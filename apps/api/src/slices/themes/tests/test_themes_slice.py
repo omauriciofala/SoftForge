@@ -172,3 +172,103 @@ async def test_workspace_theme_rbac_permissions(client: AsyncClient) -> None:
     )
     assert viewer_patch_resp.status_code == 403
     assert viewer_patch_resp.json()["error"] == "FORBIDDEN"
+
+
+@pytest.mark.asyncio
+async def test_workspace_theme_font_family_catalog(client: AsyncClient) -> None:
+    """Valida o catálogo de fontes por região e o bloqueio de stacks fora do catálogo."""
+    email = f"theme_fonts_{uuid.uuid4().hex[:6]}@softforge.com"
+    await client.post(
+        "/api/v1/auth/register",
+        json={"email": email, "password": "Password123!", "full_name": "Font Owner"},
+    )
+    login_resp = await client.post(
+        "/api/v1/auth/login",
+        json={"email": email, "password": "Password123!"},
+    )
+    headers = {"Authorization": f"Bearer {login_resp.json()['access_token']}"}
+
+    ws_resp = await client.post(
+        "/api/v1/workspaces",
+        json={"name": "Font Workspace", "slug": f"font-ws-{uuid.uuid4().hex[:6]}"},
+        headers=headers,
+    )
+    workspace_id = ws_resp.json()["id"]
+
+    # 1. Atualização válida: 4 slots do catálogo
+    valid_payload = {
+        "tokens_override": {
+            "typography": {
+                "font_family": '"Inter", system-ui, -apple-system, sans-serif',
+                "font_family_menu": '"Inter", system-ui, -apple-system, sans-serif',
+                "font_family_heading": '"Inter", system-ui, -apple-system, sans-serif',
+                "font_family_mono": '"Victor Mono", ui-monospace, SFMono-Regular, Menlo, monospace',
+            }
+        }
+    }
+    update_resp = await client.patch(
+        f"/api/v1/workspaces/{workspace_id}/theme",
+        json=valid_payload,
+        headers=headers,
+    )
+    assert update_resp.status_code == 200
+    data = update_resp.json()
+    assert (
+        data["css_variables"]["--sf-font-family"]
+        == '"Inter", system-ui, -apple-system, sans-serif'
+    )
+    assert (
+        data["css_variables"]["--sf-font-family-menu"]
+        == '"Inter", system-ui, -apple-system, sans-serif'
+    )
+    assert (
+        data["css_variables"]["--sf-font-family-heading"]
+        == '"Inter", system-ui, -apple-system, sans-serif'
+    )
+    assert (
+        data["css_variables"]["--sf-font-family-mono"]
+        == '"Victor Mono", ui-monospace, SFMono-Regular, Menlo, monospace'
+    )
+    assert (
+        data["tokens_override"]["typography"]["font_family_mono"]
+        == '"Victor Mono", ui-monospace, SFMono-Regular, Menlo, monospace'
+    )
+
+    get_resp = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/theme",
+        headers=headers,
+    )
+    assert get_resp.status_code == 200
+    get_data = get_resp.json()
+    assert (
+        get_data["css_variables"]["--sf-font-family"]
+        == '"Inter", system-ui, -apple-system, sans-serif'
+    )
+    assert (
+        get_data["css_variables"]["--sf-font-family-menu"]
+        == '"Inter", system-ui, -apple-system, sans-serif'
+    )
+    assert (
+        get_data["css_variables"]["--sf-font-family-heading"]
+        == '"Inter", system-ui, -apple-system, sans-serif'
+    )
+    assert (
+        get_data["css_variables"]["--sf-font-family-mono"]
+        == '"Victor Mono", ui-monospace, SFMono-Regular, Menlo, monospace'
+    )
+
+    # 2. Stack fora do catálogo deve ser rejeitada
+    invalid_payload = {
+        "tokens_override": {
+            "typography": {
+                "font_family": "Comic Sans MS, cursive",
+            }
+        }
+    }
+    invalid_resp = await client.patch(
+        f"/api/v1/workspaces/{workspace_id}/theme",
+        json=invalid_payload,
+        headers=headers,
+    )
+    assert invalid_resp.status_code == 400
+    assert invalid_resp.json()["error"] == "INVALID_FONT_FAMILY"

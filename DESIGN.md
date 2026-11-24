@@ -9,7 +9,7 @@
 ## 1. Separação Arquitetural: `/temas` (Operador) vs. `/design-system` (Engenharia & Agentes)
 
 1. **`/temas` (Opções do Tema — Operador do Workspace) & `/conta/perfil` (Preferência Individual da Sessão):**
-   - `/temas` é destinado ao administrador do tenant para configurar globalmente **Cor Primária**, **Intensidade do Arredondamento (`border-radius` de `0px` a `24px`)**, **Escala Global de Tipografia (`font_scale` de `85%` a `125%`)**, **Logotipo** e **CSS Customizado**.
+   - `/temas` é destinado ao administrador do tenant para configurar globalmente **Cor Primária**, **Intensidade do Arredondamento (`border-radius` de `0px` a `24px`)**, **Escala Global de Tipografia (`font_scale` de `85%` a `125%`)**, **Famílias de Fonte por Região**, **Logotipo** e **CSS Customizado**.
    - `/conta/perfil` permite que cada usuário ajuste sua própria **Escala Individual de Fontes (`preferred_font_scale` de `85%` a `125%`)** exclusivamente para a sua conta/sessão, sobrescrevendo o valor global de `/temas` (ou voltando a herdar com 1 clique).
    - Propaga instantaneamente as variáveis CSS universais (`--sf-color-primary`, `--sf-radius`, `--sf-font-scale`, `--primary`, `--radius`) em todo o DOM.
 2. **`/design-system` (`DESIGN.md` — Engenharia, Templates e UX/UI):**
@@ -46,6 +46,21 @@
 | **`DataTableCard` — Cabeçalho (`<th>`)** | `11px` (`0.6875rem`) | — | `text-[11px] font-bold uppercase tracking-wider text-muted-foreground` |
 | **`DataTableCard` — Células (`<td>`)** | `12px–13px` (`0.75rem–0.8125rem`) | `15px` (Kebab `28x28px`) | `text-xs text-foreground` |
 | **Monospace Técnico (`#001`, Datas, Moeda, LPU)** | `11px–12px` (`0.6875rem–0.75rem`) | — | `font-mono text-xs font-semibold text-primary` |
+
+### 2.2 Famílias de Fonte por Região (`/temas/tipografia`)
+
+O operador do workspace escolhe a família de fonte de **4 regiões independentes**. Cada região consome uma variável CSS universal e aceita o mesmo catálogo (Inter, System UI, Victor Mono, Monospace):
+
+| Região | Variável CSS | Classes utilitárias | Onde se aplica |
+| :--- | :--- | :--- | :--- |
+| **Corpo / Global** | `--sf-font-family` | `font-sans` | `body`, textos corridos, tabelas, formulários e cards |
+| **Menus & Navegação** | `--sf-font-family-menu` | `font-menu` | `nav`, `aside`, sidebar principal, sub-sidebar, abas e breadcrumbs |
+| **Títulos & Destaques** | `--sf-font-family-heading` | `font-heading` | `h1`–`h6`, títulos de página, cards e modais |
+| **Código & Dados** | `--sf-font-family-mono` | `font-mono` | IDs, timestamps, moeda, blocos de código e terminal |
+
+- **Precedência:** `tokens_override.typography` do workspace > padrão do manifesto do tema. A escala global (`--sf-font-scale`) continua independente e multiplica os tamanhos.
+- **Carregamento:** as fontes são self-hosted via `@fontsource` (Inter e Victor Mono), sem requisições a terceiros. As fontes nativas (System UI e Monospace) não exigem download.
+- **Backend:** `FONT_FAMILY_CATALOG` em `apps/api/src/slices/themes/service.py` valida as stacks contra o catálogo antes de persistir; o frontend espelha o catálogo em `apps/web/src/features/themes/fontCatalog.ts`.
 
 ---
 

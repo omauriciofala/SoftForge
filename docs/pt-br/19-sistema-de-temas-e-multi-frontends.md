@@ -63,7 +63,10 @@ Todo tema localizado no diretório raiz `themes/{nome-do-tema}/` contém um mani
       "accent": "#f1f5f9"
     },
     "typography": {
-      "font_family": "Inter, system-ui, -apple-system, sans-serif",
+      "font_family": "\"Inter\", system-ui, -apple-system, sans-serif",
+      "font_family_menu": "\"Inter\", system-ui, -apple-system, sans-serif",
+      "font_family_heading": "\"Inter\", system-ui, -apple-system, sans-serif",
+      "font_family_mono": "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
       "font_size_base": "16px",
       "line_height": "1.5"
     },
@@ -97,6 +100,11 @@ O SoftForge injeta os tokens no elemento raiz (`:root`) do HTML, permitindo reut
 | Borda | `--sf-color-border` | `border-border` | `var(--sf-color-border)` |
 | Raio de Borda | `--sf-radius` | `rounded-lg` | `var(--sf-radius)` |
 | Fonte Principal | `--sf-font-family` | `font-sans` | `var(--sf-font-family)` |
+| Fonte de Menus | `--sf-font-family-menu` | `font-menu` | `var(--sf-font-family-menu)` |
+| Fonte de Títulos | `--sf-font-family-heading` | `font-heading` | `var(--sf-font-family-heading)` |
+| Fonte de Código | `--sf-font-family-mono` | `font-mono` | `var(--sf-font-family-mono)` |
+
+> **Famílias por região:** o operador escolhe em `/temas/tipografia` a fonte de 4 regiões independentes (Corpo, Menus, Títulos e Código) a partir do catálogo Inter, System UI, Victor Mono e Monospace. As fontes são self-hosted via `@fontsource`; o backend valida as stacks em `FONT_FAMILY_CATALOG` antes de persistir.
 
 ---
 

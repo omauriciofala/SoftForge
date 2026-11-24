@@ -42,7 +42,10 @@ DEFAULT_FALLBACK_MANIFEST = ThemeManifest(
             "accent": "#f1f5f9",
         },
         typography={
-            "font_family": "Inter, system-ui, -apple-system, sans-serif",
+            "font_family": '"Inter", system-ui, -apple-system, sans-serif',
+            "font_family_menu": '"Inter", system-ui, -apple-system, sans-serif',
+            "font_family_heading": '"Inter", system-ui, -apple-system, sans-serif',
+            "font_family_mono": "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
             "font_size_base": "16px",
             "font_scale": "100%",
             "line_height": "1.5",
@@ -55,6 +58,23 @@ DEFAULT_FALLBACK_MANIFEST = ThemeManifest(
         stylesheets=["/src/index.css"],
         scripts=["/src/main.tsx"],
     ),
+)
+
+
+# Catálogo de fontes permitidas no workspace.
+# Espelha apps/web/src/features/themes/fontCatalog.ts — mantenha os dois lados sincronizados.
+FONT_FAMILY_CATALOG: dict[str, str] = {
+    "inter": '"Inter", system-ui, -apple-system, sans-serif',
+    "system": 'system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+    "victor-mono": '"Victor Mono", ui-monospace, SFMono-Regular, Menlo, monospace',
+    "mono": "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
+}
+ALLOWED_FONT_FAMILIES: set[str] = set(FONT_FAMILY_CATALOG.values())
+FONT_FAMILY_KEYS: tuple[str, ...] = (
+    "font_family",
+    "font_family_menu",
+    "font_family_heading",
+    "font_family_mono",
 )
 
 
@@ -144,6 +164,11 @@ class ThemeService:
         font_family = typography.get(
             "font_family", "system-ui, -apple-system, BlinkMacSystemFont, sans-serif"
         )
+        font_family_menu = typography.get("font_family_menu") or font_family
+        font_family_heading = typography.get("font_family_heading") or font_family
+        font_family_mono = typography.get(
+            "font_family_mono", "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace"
+        )
         font_size_base = str(typography.get("font_size_base", "16px")).strip()
         raw_scale = str(typography.get("font_scale", "")).strip()
 
@@ -179,6 +204,9 @@ class ThemeService:
             "--sf-color-accent": accent,
             "--sf-radius": radius,
             "--sf-font-family": font_family,
+            "--sf-font-family-menu": font_family_menu,
+            "--sf-font-family-heading": font_family_heading,
+            "--sf-font-family-mono": font_family_mono,
             "--sf-font-scale": f"{scale_factor:g}",
             "--sf-font-size-base": effective_base_px,
         }
@@ -294,6 +322,21 @@ class ThemeService:
         if data.custom_css is not None:
             theme_record.custom_css = data.custom_css
         if data.tokens_override is not None:
+            typography_override = data.tokens_override.get("typography")
+            if isinstance(typography_override, dict):
+                for key in FONT_FAMILY_KEYS:
+                    value = typography_override.get(key)
+                    if value is None:
+                        continue
+                    if not isinstance(value, str) or value.strip() not in ALLOWED_FONT_FAMILIES:
+                        raise AppException(
+                            message=(
+                                f"Fonte inválida em tokens_override.typography.{key}. "
+                                "Use uma das fontes do catálogo do sistema."
+                            ),
+                            code="INVALID_FONT_FAMILY",
+                            status_code=400,
+                        )
             theme_record.tokens_override = data.tokens_override
 
         await session.commit()

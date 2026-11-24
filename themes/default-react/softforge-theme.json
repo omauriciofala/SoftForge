@@ -20,7 +20,10 @@
       "accent": "#f1f5f9"
     },
     "typography": {
-      "font_family": "Inter, system-ui, -apple-system, sans-serif",
+      "font_family": "\"Inter\", system-ui, -apple-system, sans-serif",
+      "font_family_menu": "\"Inter\", system-ui, -apple-system, sans-serif",
+      "font_family_heading": "\"Inter\", system-ui, -apple-system, sans-serif",
+      "font_family_mono": "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
       "font_size_base": "16px",
       "font_scale": "100%",
       "line_height": "1.5"
