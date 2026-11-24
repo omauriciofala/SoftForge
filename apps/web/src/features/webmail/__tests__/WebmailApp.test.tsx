@@ -666,4 +666,173 @@ describe("App E-mail (`email` / `/mail/*`)", () => {
     expect(window.localStorage.getItem("softforge_webmail_list_collapsed")).toBe("0");
     expect(listEl.className).toContain("md:flex");
   });
+
+  it("exibe a barra 'Não é spam' na pasta Spam e move a mensagem para a Caixa de Entrada ao clicar", async () => {
+    window.history.replaceState(null, "", "/mail/spam");
+    const postSpy = vi
+      .spyOn(AXIOS_INSTANCE, "post")
+      .mockImplementation(async () => {
+        return {
+          data: {
+            updated_count: 1,
+            action: "not_spam",
+            allowlisted_senders: ["spam@cliente.com"],
+          },
+        } as never;
+      });
+
+    const personalAccount = {
+      id: "acc-pessoal",
+      workspace_id: "ws-mail-1",
+      domain_id: "dom-1",
+      email_address: "usuario@example.com",
+      display_name: "Mauricio",
+      stalwart_account_id: "p1",
+      account_type: "personal",
+      owner_user_id: "u-owner",
+      person_id: null,
+      aliases: [],
+      quota_bytes: 0,
+      used_quota_bytes: 0,
+      is_active: true,
+      can_send: true,
+      can_manage: true,
+      unread_count: 1,
+      session_state: "s1",
+      effective_signature: null,
+      members: [],
+    };
+
+    vi.spyOn(AXIOS_INSTANCE, "get").mockImplementation(async (url: string) => {
+      if (url.endsWith("/webmail/state")) {
+        return {
+          data: {
+            configured: true,
+            total_unread: 1,
+            personal_unread: 1,
+            shared_unread: 0,
+            folder_unreads: { inbox: 0, drafts: 0, spam: 1 },
+            personal_accounts: [personalAccount],
+            shared_accounts: [],
+            accounts: [personalAccount],
+            custom_mailboxes: [],
+            personal_smtp: {
+              is_configured: true,
+              is_enabled: true,
+              from_email: "usuario@example.com",
+              from_name: "Mauricio",
+            },
+          },
+        } as never;
+      }
+      if (url.includes("/webmail/threads/")) {
+        return {
+          data: {
+            thread_id: "th-spam",
+            account_id: "acc-pessoal",
+            account_email: "usuario@example.com",
+            subject: "Oferta imperdível",
+            messages: [
+              {
+                id: "em-spam-1",
+                thread_id: "th-spam",
+                account_id: "acc-pessoal",
+                account_email: "usuario@example.com",
+                subject: "Oferta imperdível",
+                from_addresses: [{ name: "Spammer", email: "spam@cliente.com" }],
+                to_addresses: [{ name: "Mauricio", email: "usuario@example.com" }],
+                cc_addresses: [],
+                bcc_addresses: [],
+                reply_to_addresses: [],
+                received_at: "2026-11-20T14:00:00Z",
+                sent_at: "2026-11-20T14:00:00Z",
+                is_unread: false,
+                is_starred: false,
+                is_draft: false,
+                mailbox_ids: ["mb-junk"],
+                html_body: "<p>Oferta imperdível</p>",
+                text_body: "Oferta imperdível",
+                attachments: [],
+                message_id_header: ["<spam-1@cliente.com>"],
+                references: [],
+                sender_person_id: null,
+                sender_person_name: null,
+              },
+            ],
+          },
+        } as never;
+      }
+      if (url.includes("/webmail/threads")) {
+        return {
+          data: {
+            items: [
+              {
+                thread_id: "th-spam",
+                latest_email_id: "em-spam-1",
+                account_id: "acc-pessoal",
+                account_email: "usuario@example.com",
+                account_display_name: "Mauricio",
+                subject: "Oferta imperdível",
+                preview: "Oferta imperdível",
+                from_addresses: [{ name: "Spammer", email: "spam@cliente.com" }],
+                to_addresses: [{ name: "Mauricio", email: "usuario@example.com" }],
+                received_at: "2026-11-20T14:00:00Z",
+                sent_at: "2026-11-20T14:00:00Z",
+                is_unread: false,
+                is_starred: false,
+                has_attachment: false,
+                message_count: 1,
+                mailbox_ids: ["mb-junk"],
+                sender_person_id: null,
+                sender_person_name: null,
+              },
+            ],
+            total: 1,
+            has_more: false,
+          },
+        } as never;
+      }
+      return { data: {} } as never;
+    });
+
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={qc}>
+        <RouterProvider>
+          <WebmailView />
+        </RouterProvider>
+      </QueryClientProvider>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("Spammer")).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByText("Spammer"));
+
+    await waitFor(() => {
+      expect(screen.getByTestId("webmail-not-spam-bar")).toBeInTheDocument();
+    });
+    const notSpamBtn = screen.getByTestId("webmail-not-spam-btn");
+    expect(notSpamBtn.textContent).toContain("Não é spam");
+
+    fireEvent.click(notSpamBtn);
+
+    await waitFor(() => {
+      expect(postSpy).toHaveBeenCalledWith(
+        expect.stringContaining("/webmail/messages/actions"),
+        expect.objectContaining({
+          action: "not_spam",
+          targets: [
+            expect.objectContaining({
+              account_id: "acc-pessoal",
+              email_ids: ["em-spam-1"],
+              sender_emails: ["spam@cliente.com"],
+            }),
+          ],
+        })
+      );
+    });
+  });
 });

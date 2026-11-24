@@ -30,6 +30,7 @@ from src.slices.webmail.models import (
     WebmailAccountMember,
     WebmailDomain,
     WebmailSignature,
+    WebmailSpamAllowlist,
     WebmailUserSmtpConfig,
 )
 from src.slices.webmail.schemas import (
@@ -1362,6 +1363,7 @@ async def _resolve_or_create_role_mailbox(
         return str(found["id"])
     role_defaults = {
         "archive": "Archive",
+        "inbox": "INBOX",
         "junk": "Junk Mail",
         "trash": "Deleted Items",
         "drafts": "Drafts",
@@ -1376,6 +1378,70 @@ async def _resolve_or_create_role_mailbox(
     return str(created["id"])
 
 
+_SPAM_SENDER_RE = re.compile(r"^[^@\s<>]+@[^@\s<>]+\.[^@\s<>]+$")
+
+
+def _normalize_spam_senders(senders: list[str]) -> list[str]:
+    clean: list[str] = []
+    seen: set[str] = set()
+    for raw in senders:
+        addr = str(raw or "").strip().lower()
+        if addr.startswith("<") and addr.endswith(">"):
+            addr = addr[1:-1].strip()
+        if not addr or not _SPAM_SENDER_RE.match(addr):
+            continue
+        if addr not in seen:
+            seen.add(addr)
+            clean.append(addr)
+    return clean
+
+
+async def _list_spam_allowlist(session: AsyncSession, account_id: uuid.UUID) -> list[str]:
+    rows = await session.scalars(
+        select(WebmailSpamAllowlist.sender_email)
+        .where(WebmailSpamAllowlist.account_id == account_id)
+        .order_by(WebmailSpamAllowlist.sender_email.asc())
+    )
+    return list(rows.all())
+
+
+async def _upsert_spam_allowlist(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    account_id: uuid.UUID,
+    senders: list[str],
+    user_id: uuid.UUID | None,
+) -> list[str]:
+    """Persiste remetentes na allowlist de spam da conta e devolve a lista completa."""
+    clean = _normalize_spam_senders(senders)
+    if clean:
+        existing = set(
+            (
+                await session.scalars(
+                    select(WebmailSpamAllowlist.sender_email).where(
+                        WebmailSpamAllowlist.workspace_id == workspace_id,
+                        WebmailSpamAllowlist.account_id == account_id,
+                        WebmailSpamAllowlist.sender_email.in_(clean),
+                    )
+                )
+            ).all()
+        )
+        for sender in clean:
+            if sender in existing:
+                continue
+            session.add(
+                WebmailSpamAllowlist(
+                    workspace_id=workspace_id,
+                    account_id=account_id,
+                    sender_email=sender,
+                    created_by_id=user_id,
+                )
+            )
+            existing.add(sender)
+        await session.commit()
+    return await _list_spam_allowlist(session, account_id)
+
+
 async def apply_message_actions(
     session: AsyncSession,
     workspace_id: uuid.UUID,
@@ -1386,6 +1452,7 @@ async def apply_message_actions(
     client = get_stalwart_client()
     total_updated = 0
     action: WebmailActionType = payload.action
+    allowlisted_senders: list[str] = []
 
     for target in payload.targets:
         acc = await _assert_account_access(
@@ -1414,6 +1481,9 @@ async def apply_message_actions(
         elif action == "spam":
             mb_id = await _resolve_or_create_role_mailbox(client, acc, "junk")
             patch = {"mailboxIds": {mb_id: True}}
+        elif action == "not_spam":
+            mb_id = await _resolve_or_create_role_mailbox(client, acc, "inbox")
+            patch = {"mailboxIds": {mb_id: True}}
         elif action == "trash":
             mb_id = await _resolve_or_create_role_mailbox(client, acc, "trash")
             patch = {"mailboxIds": {mb_id: True}}
@@ -1429,7 +1499,33 @@ async def apply_message_actions(
             updates=updates,
         )
 
-    return WebmailMessageActionResponse(updated_count=total_updated, action=action)
+        if action == "not_spam" and target.sender_emails:
+            full_allowlist = await _upsert_spam_allowlist(
+                session,
+                workspace_id,
+                acc.id,
+                target.sender_emails,
+                user.id,
+            )
+            for sender in _normalize_spam_senders(target.sender_emails):
+                if sender not in allowlisted_senders:
+                    allowlisted_senders.append(sender)
+            try:
+                await client.set_spam_allowlist(
+                    acc.email_address,
+                    acc.stalwart_account_id,
+                    full_allowlist,
+                )
+            except Exception as exc:  # noqa: BLE001
+                logger.warning(
+                    f"[Webmail] Falha ao sincronizar allowlist de spam de {acc.email_address}: {exc}"
+                )
+
+    return WebmailMessageActionResponse(
+        updated_count=total_updated,
+        action=action,
+        allowlisted_senders=allowlisted_senders,
+    )
 
 
 async def upload_attachment_blob(

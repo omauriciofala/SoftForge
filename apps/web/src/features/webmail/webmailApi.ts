@@ -13,6 +13,7 @@ export type WebmailActionType =
   | "archive"
   | "move"
   | "spam"
+  | "not_spam"
   | "trash"
   | "delete_permanent";
 
@@ -232,6 +233,7 @@ export interface WebmailThreadDetailResponse {
 export interface WebmailActionTarget {
   account_id: string;
   email_ids: string[];
+  sender_emails?: string[];
 }
 
 export interface WebmailUploadedBlob {
@@ -528,7 +530,7 @@ export const webmailApi = {
       targets: WebmailActionTarget[];
       target_mailbox_id?: string | null;
     }
-  ): Promise<{ updated_count: number; action: WebmailActionType }> => {
+  ): Promise<{ updated_count: number; action: WebmailActionType; allowlisted_senders?: string[] }> => {
     const res = await AXIOS_INSTANCE.post(`${base(workspaceId)}/messages/actions`, payload);
     return res.data;
   },

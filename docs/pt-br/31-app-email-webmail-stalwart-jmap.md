@@ -31,6 +31,7 @@ O **App `E-mail`** (`/mail/*`) integra **JMAP RFC 8620/8621**, **JMAP Sieve RFC 
 - `/mail/inbox` e `/mail/inbox/<accountId>` — Repositório Pessoal (`Entrada`)
 - `/mail/compartilhado` e `/mail/compartilhado/<accountId>` — Caixas Compartilhadas da Equipe
 - `/mail/favoritos`, `/mail/enviados`, `/mail/rascunhos`, `/mail/arquivo`, `/mail/spam`, `/mail/lixeira`
+- `/mail/spam` — ao abrir uma mensagem, exibe a barra **Não é spam** (padrão Gmail): move a mensagem para a Caixa de Entrada e registra o remetente na allowlist (`webmail_spam_allowlist` + script Sieve gerenciado `sf_auto_forward`)
 - `/mail/pasta/<accountId>/<mailboxId>` — Pastas Personalizadas do repositório pessoal
 - `/mail/config/smtp` — SMTP Pessoal global do usuário (`/mail/config/{contas,dominios,assinaturas,ferias}` para administração/preferências)
 
