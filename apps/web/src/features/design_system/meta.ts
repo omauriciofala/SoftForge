@@ -89,6 +89,12 @@ export const DESIGN_SECTIONS: DesignSectionMeta[] = [
     summary: "Cabeçalhos de cards, alertas contextuais e janelas modais.",
   },
   {
+    id: "feed-chat",
+    title: "Feed de Chat & Mensagens",
+    groupId: "componentes",
+    summary: "Feed rolável com bolhas pastel, divisor diário e composer.",
+  },
+  {
     id: "inventario-telas",
     title: "Inventário de Fatias & Rotas",
     groupId: "governanca",

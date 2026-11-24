@@ -260,6 +260,9 @@ describe("InterviewWorkspaceModal — Terminal TUI, Chat Vinculado, Compilação
     fireEvent.click(screen.getByRole("button", { name: "Enviar" }));
 
     expect(await screen.findByText("Definir objetivo e arquivos-alvo.")).toBeInTheDocument();
+    expect(screen.getByTestId("chat-feed-scroll-container")).toBeInTheDocument();
+    const userMsgEl = document.querySelector('[data-chat-message-id="msg-u1"]');
+    expect(userMsgEl?.firstElementChild?.className).toContain("bg-primary/10");
     expect(fetchSpy).toHaveBeenCalledWith(
       expect.stringContaining("/ai-chat/conversations/conv-1/messages/stream"),
       expect.objectContaining({ method: "POST" })

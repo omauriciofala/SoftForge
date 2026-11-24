@@ -186,7 +186,7 @@ describe("AiChatView (/home/chat) — Integração com Catálogo, Agêntico e SS
     expect(mockNavigate).toHaveBeenCalledWith("/ia/provedores");
   });
 
-  it("exibe atalho Provedores de IA no Drawer do Owner para /ia/provedores e oculta para member", async () => {
+  it("exibe atalho Provedores de IA no Drawer do Owner e libera apenas Acessibilidade (fonte) para member", async () => {
     mockBackendEndpoints({ configured: true });
     const user = userEvent.setup();
 
@@ -216,12 +216,21 @@ describe("AiChatView (/home/chat) — Integração com Catálogo, Agêntico e SS
     mockBackendEndpoints({ configured: false });
     render(<AiChatView />);
 
-    await screen.findByRole("complementary", {
-      name: "Histórico de conversas de IA",
+    const memberGearBtn = await screen.findByRole("button", {
+      name: "Configurações do Slice Assistente IA",
     });
-    expect(
-      screen.queryByRole("button", { name: "Configurações do Slice Assistente IA" })
-    ).not.toBeInTheDocument();
+    await user.click(memberGearBtn);
+
+    const memberDrawer = await screen.findByRole("dialog", {
+      name: "Painel de Operações de Assistente IA",
+    });
+    expect(within(memberDrawer).getByTestId("drawer-accessibility-section")).toBeInTheDocument();
+    expect(within(memberDrawer).queryByTestId("ai-chat-drawer-providers-card")).not.toBeInTheDocument();
+
+    const feedEl = screen.getByTestId("chat-feed-scroll-container");
+    expect(feedEl.style.getPropertyValue("--sf-chat-font-size")).toBe("13px");
+    await user.click(within(memberDrawer).getByTestId("chat-font-increase-btn"));
+    expect(feedEl.style.getPropertyValue("--sf-chat-font-size")).toBe("14px");
   });
 
   it("preenche template da Biblioteca de Prompts ({{variáveis}}) e executa streaming SSE com botão Parar", async () => {
@@ -344,6 +353,13 @@ describe("AiChatView (/home/chat) — Integração com Catálogo, Agêntico e SS
     await waitFor(() => {
       expect(screen.getByText(/criptografia encv1: validada/i)).toBeInTheDocument();
     });
+
+    // Valida feed fluido com bolha pastel para usuário, divisor diário e sem Card encaixotando
+    expect(screen.getByTestId("chat-feed-scroll-container")).toBeInTheDocument();
+    expect(screen.getByTestId("chat-date-divider")).toBeInTheDocument();
+    const userBubbleWrapper = document.querySelector('[data-chat-message-id="msg-u-1"]');
+    expect(userBubbleWrapper?.firstElementChild?.className).toContain("bg-primary/10");
+    expect(userBubbleWrapper?.firstElementChild?.className).not.toMatch(/(^|\s)bg-primary(\s|$)/);
   });
 
   it("permite interromper geração em streaming pelo botão Parar (AbortController)", async () => {

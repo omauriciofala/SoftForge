@@ -1,5 +1,6 @@
 import React, { useSyncExternalStore } from "react";
 import { IconChevronRight, IconCpu } from "@tabler/icons-react";
+import { ChatFontAccessibilityControl } from "@/components/ui/chat-feed";
 import type {
   SliceSettingsContribution,
   SliceSettingsRenderContext,
@@ -80,6 +81,9 @@ const AiChatProvidersAuxCard: React.FC<{ ctx: SliceSettingsRenderContext }> = ({
 
 export const SLICE_SETTINGS: SliceSettingsContribution = {
   sliceIds: ["ai_chat"],
+  renderTopBlocks: () => (
+    <ChatFontAccessibilityControl description="Preferência pessoal compartilhada entre Chat IA, Inbox e Grupos." />
+  ),
   paramPresets: [
     {
       key: "default_rag_enabled",

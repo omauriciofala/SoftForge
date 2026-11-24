@@ -225,4 +225,21 @@ describe("DesignSystemView — Vitrine limpa e sem poluição textual", () => {
     expect(screen.getByText("Total no período")).toBeInTheDocument();
     expect(screen.getByText(/Exemplo de Uso — <PeriodListingFilters \/>/i)).toBeInTheDocument();
   });
+
+  it("renderiza seção /design/feed-chat com <ChatFeed />, <ChatComposer />, divisor diário e acessibilidade", () => {
+    mockSegments = ["design", "feed-chat"];
+    render(<DesignSystemView />);
+
+    expect(screen.getByTestId("chat-feed-scroll-container")).toBeInTheDocument();
+    expect(screen.getAllByTestId("chat-date-divider").length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByTestId("drawer-accessibility-section")).toBeInTheDocument();
+    expect(
+      screen.getByText(/Exemplo de Uso — <ChatFeed \/> \+ <ChatComposer \/>/i)
+    ).toBeInTheDocument();
+
+    const input = screen.getByPlaceholderText(/Escreva uma mensagem de teste/i);
+    fireEvent.change(input, { target: { value: "Mensagem nova na vitrine" } });
+    fireEvent.click(screen.getByRole("button", { name: "Enviar" }));
+    expect(screen.getByText("Mensagem nova na vitrine")).toBeInTheDocument();
+  });
 });

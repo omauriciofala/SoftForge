@@ -11,7 +11,6 @@ import {
   IconPencil,
   IconPlayerPlay,
   IconRobot,
-  IconSend,
   IconSourceCode,
   IconSparkles,
   IconTemplate,
@@ -19,6 +18,15 @@ import {
   IconX,
 } from "@tabler/icons-react";
 import { Button } from "@/components/ui/button";
+import { ChatComposer, type ChatComposerHandle } from "@/components/ui/chat-composer";
+import {
+  ChatDateDivider,
+  ChatFeed,
+  ChatFeedBubble,
+  type ChatFeedHandle,
+  buildFirstMessageIdByDayMap,
+  getMessageLocalDayKey,
+} from "@/components/ui/chat-feed";
 import { ClearableInput } from "@/components/ui/clearable-input";
 import { MarkdownRenderer } from "@/components/ui/markdown-renderer";
 import { Modal } from "@/components/ui/modal";
@@ -220,7 +228,8 @@ export const InterviewWorkspaceModal: React.FC<InterviewWorkspaceModalProps> = (
   const [selfEvaluation, setSelfEvaluation] = useState<DevTaskSelfEvaluation | null>(null);
 
   const chatAbortRef = useRef<AbortController | null>(null);
-  const chatInputRef = useRef<HTMLTextAreaElement | null>(null);
+  const chatInputRef = useRef<ChatComposerHandle | null>(null);
+  const interviewFeedRef = useRef<ChatFeedHandle | null>(null);
   const tuiPaneRef = useRef<EmbeddedTerminalPaneHandle | null>(null);
   const tuiSessionRef = useRef<{
     sessionId: string;
@@ -425,6 +434,10 @@ export const InterviewWorkspaceModal: React.FC<InterviewWorkspaceModalProps> = (
     () => parseLinesList(acceptanceCriteriaText),
     [acceptanceCriteriaText]
   );
+  const interviewFirstMessageByDay = useMemo(
+    () => buildFirstMessageIdByDayMap(messages),
+    [messages]
+  );
 
   const canClosePlan = Boolean(
     planMarkdown.trim().length >= 2 &&
@@ -441,14 +454,14 @@ export const InterviewWorkspaceModal: React.FC<InterviewWorkspaceModalProps> = (
   }, []);
 
   const handleSendChatMessage = useCallback(
-    async (overridePrompt?: string) => {
+    async (overridePrompt?: string, clearComposer = false) => {
       if (!task || !workspaceId || isSendingMsg) return;
       const cleanContent = (overridePrompt ?? chatInput).trim();
       if (!cleanContent) return;
 
       setChatError(null);
       setIsSendingMsg(true);
-      if (!overridePrompt) {
+      if (!overridePrompt || clearComposer) {
         setChatInput("");
       }
 
@@ -518,7 +531,7 @@ export const InterviewWorkspaceModal: React.FC<InterviewWorkspaceModalProps> = (
         }
         setStreamingContent("");
         setMessages((prev) => prev.filter((m) => m.id !== tempUserMsg.id));
-        if (!overridePrompt) {
+        if (!overridePrompt || clearComposer) {
           setChatInput(cleanContent);
         }
         setChatError(
@@ -1238,110 +1251,108 @@ export const InterviewWorkspaceModal: React.FC<InterviewWorkspaceModalProps> = (
             </div>
           )}
 
-          {loadingChat ? (
-            <div className="rounded-md border border-border bg-card p-4 text-muted-foreground">
-              Carregando histórico da entrevista...
-            </div>
-          ) : messages.length === 0 && !streamingContent ? (
-            <div className="rounded-md border border-border bg-card p-4 space-y-3">
-              <div className="flex items-center gap-2 font-semibold text-foreground">
-                <IconRobot size={15} className="text-primary" />
-                <span>Inicie a entrevista antes de gerar o plano</span>
-              </div>
-              <p className="text-muted-foreground leading-relaxed">
-                O chat fica vinculado ao código <strong className="font-mono">{taskCode}</strong> e
-                injeta apenas o contexto curado da tarefa para economizar tokens. Quando terminar,
-                clique em <strong>Compilar</strong> para estruturar as decisões na aba Compilação.
-              </p>
-              <div className="flex flex-wrap gap-1.5">
-                {INTERVIEW_SUGGESTIONS.map((sug) => (
-                  <Button
-                    key={sug.label}
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    disabled={isSendingMsg}
-                    onClick={() => void handleSendChatMessage(sug.prompt)}
-                    className="h-7 text-[11px]"
-                  >
-                    {sug.label}
-                  </Button>
-                ))}
-              </div>
-            </div>
-          ) : (
-            <div className="space-y-2.5" data-testid="interview-chat-messages">
-              {messages.map((m) => (
-                <div
-                  key={m.id}
-                  className={`rounded-md border p-3 space-y-1.5 ${
-                    m.role === "user"
-                      ? "border-primary/30 bg-primary/5"
-                      : "border-border bg-card"
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-2 text-[10px] font-mono text-muted-foreground">
-                    <span className="font-semibold text-foreground">
-                      {m.role === "user" ? "Operador" : `Assistente${m.model ? ` · ${m.model}` : ""}`}
-                    </span>
-                    <span>{new Date(m.created_at).toLocaleTimeString("pt-BR")}</span>
+          <div className="flex flex-col h-[460px] min-h-[360px] overflow-hidden rounded-lg border border-border bg-background">
+            <ChatFeed
+              ref={interviewFeedRef}
+              scrollKey={`interview-${task.id}`}
+              followTrigger={`${messages.length}:${streamingContent.length}:${isSendingMsg ? 1 : 0}`}
+              isLoading={loadingChat}
+              loadingState={
+                <div className="p-4 text-xs text-muted-foreground">
+                  Carregando histórico da entrevista...
+                </div>
+              }
+              isEmpty={messages.length === 0 && !streamingContent}
+              emptyState={
+                <div className="rounded-md border border-border bg-card p-4 space-y-3">
+                  <div className="flex items-center gap-2 font-semibold text-foreground">
+                    <IconRobot size={15} className="text-primary" />
+                    <span>Inicie a entrevista antes de gerar o plano</span>
                   </div>
-                  <div className="whitespace-pre-wrap break-words">
-                    <MarkdownRenderer size="sm" content={m.content} />
+                  <p className="text-muted-foreground leading-relaxed">
+                    O chat fica vinculado ao código <strong className="font-mono">{taskCode}</strong> e
+                    injeta apenas o contexto curado da tarefa para economizar tokens. Quando terminar,
+                    clique em <strong>Compilar</strong> para estruturar as decisões na aba Compilação.
+                  </p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {INTERVIEW_SUGGESTIONS.map((sug) => (
+                      <Button
+                        key={sug.label}
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={isSendingMsg}
+                        onClick={() => void handleSendChatMessage(sug.prompt)}
+                        className="h-7 text-[11px]"
+                      >
+                        {sug.label}
+                      </Button>
+                    ))}
                   </div>
                 </div>
-              ))}
-              {streamingContent && (
-                <div className="rounded-md border border-border bg-card p-3 space-y-1.5">
-                  <div className="text-[10px] font-mono font-semibold text-primary">
-                    Assistente (respondendo...)
-                  </div>
-                  <MarkdownRenderer size="sm" content={streamingContent} />
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* Caixa de envio de mensagem */}
-          <div className="rounded-md border border-border bg-card p-3 space-y-2">
-            <label
-              htmlFor="interview-chat-input"
-              className="block text-xs font-normal text-muted-foreground"
+              }
             >
-              Responder ou questionar o assistente
-            </label>
-            <textarea
-              id="interview-chat-input"
+              <div className="space-y-3" data-testid="interview-chat-messages">
+                {messages.map((m, idx) => {
+                  const isUser = m.role === "user";
+                  const dayKey = getMessageLocalDayKey(m.created_at);
+                  const prevDayKey =
+                    idx > 0 ? getMessageLocalDayKey(messages[idx - 1].created_at) : "";
+                  const showDateDivider = Boolean(dayKey && dayKey !== prevDayKey);
+
+                  return (
+                    <React.Fragment key={m.id}>
+                      {showDateDivider && <ChatDateDivider isoDate={m.created_at} />}
+                      <ChatFeedBubble
+                        messageId={m.id}
+                        surface={isUser ? "outbound" : "inbound"}
+                        timestamp={m.created_at}
+                        firstDayMessageId={
+                          dayKey ? interviewFirstMessageByDay.get(dayKey) : undefined
+                        }
+                        onJumpToFirstOfDay={(id) => interviewFeedRef.current?.jumpToMessage(id)}
+                        footerLeft={
+                          <span className="font-mono font-semibold text-foreground">
+                            {isUser
+                              ? "Operador"
+                              : `Assistente${m.model ? ` · ${m.model}` : ""}`}
+                          </span>
+                        }
+                      >
+                        <MarkdownRenderer size="sm" variant="default" content={m.content} />
+                      </ChatFeedBubble>
+                    </React.Fragment>
+                  );
+                })}
+                {streamingContent && (
+                  <ChatFeedBubble
+                    surface="inbound"
+                    footerLeft={
+                      <span className="font-mono font-semibold text-primary">
+                        Assistente (respondendo...)
+                      </span>
+                    }
+                  >
+                    <MarkdownRenderer size="sm" variant="default" content={streamingContent} />
+                  </ChatFeedBubble>
+                )}
+              </div>
+            </ChatFeed>
+
+            <ChatComposer
               ref={chatInputRef}
-              rows={3}
+              entityKey={`interview-${task.id}`}
+              inputId="interview-chat-input"
+              label="Responder ou questionar o assistente"
               value={chatInput}
-              onChange={(e) => setChatInput(e.target.value)}
-              onKeyDown={(e) => {
-                if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
-                  e.preventDefault();
-                  void handleSendChatMessage();
-                }
-              }}
+              onChange={setChatInput}
+              onSend={(text) => handleSendChatMessage(text, true)}
+              isSending={isSendingMsg}
               disabled={isSendingMsg || isCompiling}
+              sendLabel={isSendingMsg ? "Enviando..." : "Enviar"}
+              hintText="Enter envia · Shift+Enter quebra linha"
               placeholder="Responda às perguntas do assistente, delimite o que fica fora de escopo ou informe arquivos afetados..."
-              className="w-full rounded-md border border-input bg-background px-3 py-2 text-xs text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-hidden resize-y"
             />
-            <div className="flex items-center justify-between gap-2 flex-wrap">
-              <span className="font-mono text-[11px] text-muted-foreground">
-                Ctrl+Enter para enviar
-              </span>
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                disabled={isSendingMsg || isCompiling || !chatInput.trim()}
-                onClick={() => void handleSendChatMessage()}
-                className="h-7 text-xs gap-1.5"
-              >
-                <IconSend size={13} />
-                <span>{isSendingMsg ? "Enviando..." : "Enviar"}</span>
-              </Button>
-            </div>
           </div>
         </div>
       )}
