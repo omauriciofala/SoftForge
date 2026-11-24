@@ -27,6 +27,9 @@ from src.config import settings
 from src.slices.terminal.schemas import (
     AgentExecutorProfile,
     TerminalActivityState,
+    TerminalAgentSettingItem,
+    TerminalAgentSettingsResponse,
+    TerminalAgentSettingsUpdateRequest,
     TerminalAllowedCwd,
     TerminalCatalogResponse,
     TerminalProfileInfo,
@@ -51,6 +54,116 @@ _provisional_agent_codes: dict[str, dict[str, str]] = {}
 
 def _is_agent_profile(profile: str) -> bool:
     return profile in _AGENT_PROFILES
+
+
+DRAWER_AGENT_PROFILES: tuple[AgentExecutorProfile, ...] = (
+    "opencode",
+    "agy",
+    "claude",
+    "codex",
+    "hermes",
+)
+
+_ephemeral_sessions_cache: dict[str, dict[str, Any]] = {}
+
+
+def _runtime_state_dir() -> Path:
+    base_dir = Path(settings.STORAGE_LOCAL_DIR) / "_terminal_runtime"
+    try:
+        base_dir.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        base_dir = Path("/tmp/softforge_terminal_runtime")
+        base_dir.mkdir(parents=True, exist_ok=True)
+    return base_dir
+
+
+def _ephemeral_sessions_file() -> Path:
+    return _runtime_state_dir() / "ephemeral_sessions.json"
+
+
+def _load_ephemeral_store() -> dict[str, dict[str, Any]]:
+    path = _ephemeral_sessions_file()
+    data: dict[str, dict[str, Any]] = {}
+    if path.exists():
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(raw, dict):
+                for sid, entry in raw.items():
+                    if isinstance(entry, dict) and entry.get("workspace_id"):
+                        data[str(sid)] = {
+                            "workspace_id": str(entry.get("workspace_id", "")),
+                            "profile": str(entry.get("profile", "")),
+                            "purpose": str(entry.get("purpose", "drawer")),
+                            "created_at": float(entry.get("created_at", 0.0)),
+                        }
+        except Exception:
+            pass
+    for sid, entry in _ephemeral_sessions_cache.items():
+        data.setdefault(sid, entry)
+    return data
+
+
+def _save_ephemeral_store(data: dict[str, dict[str, Any]]) -> None:
+    _ephemeral_sessions_cache.clear()
+    _ephemeral_sessions_cache.update(data)
+    path = _ephemeral_sessions_file()
+    tmp_path = path.with_suffix(".json.tmp")
+    try:
+        tmp_path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        tmp_path.replace(path)
+    except OSError:
+        pass
+
+
+def _mark_ephemeral_session(
+    session_id: str,
+    workspace_id: str,
+    *,
+    profile: str = "",
+    purpose: str = "drawer",
+) -> None:
+    data = _load_ephemeral_store()
+    data[session_id] = {
+        "workspace_id": workspace_id,
+        "profile": profile,
+        "purpose": purpose,
+        "created_at": time.time(),
+    }
+    _save_ephemeral_store(data)
+
+
+def _clear_ephemeral_session(session_id: str) -> None:
+    data = _load_ephemeral_store()
+    if session_id in data:
+        del data[session_id]
+        _save_ephemeral_store(data)
+
+
+def _prune_ephemeral_sessions(workspace_id: str, live_session_ids: set[str]) -> set[str]:
+    data = _load_ephemeral_store()
+    to_remove = [
+        sid
+        for sid, entry in data.items()
+        if entry.get("workspace_id") == workspace_id and sid not in live_session_ids
+    ]
+    if to_remove:
+        for sid in to_remove:
+            data.pop(sid, None)
+        _save_ephemeral_store(data)
+    return {
+        sid
+        for sid, entry in data.items()
+        if entry.get("workspace_id") == workspace_id
+    }
+
+
+def _get_ephemeral_session_ids(workspace_id: str) -> set[str]:
+    data = _load_ephemeral_store()
+    return {
+        sid
+        for sid, entry in data.items()
+        if entry.get("workspace_id") == workspace_id
+    }
 
 
 def _provisional_codes_file() -> Path:
@@ -408,7 +521,7 @@ async def _enrich_host_session_dict(
     raw_copy = dict(raw_session)
     sid = str(raw_copy.get("id", ""))
     prof = str(raw_copy.get("profile", "host_bash"))
-    if not _is_agent_profile(prof):
+    if not _is_agent_profile(prof) or sid in _get_ephemeral_session_ids(str(workspace_id)):
         raw_copy.setdefault("task_code", None)
         raw_copy.setdefault("task_persisted", False)
         raw_copy.setdefault("task_id", None)
@@ -1151,21 +1264,34 @@ async def get_terminal_catalog(
 async def list_terminal_sessions(
     workspace_id: uuid.UUID,
     db: AsyncSession | None = None,
+    *,
+    include_ephemeral: bool = False,
 ) -> list[TerminalSessionResponse]:
     ws_str = str(workspace_id)
     results: list[TerminalSessionResponse] = []
 
+    local_sessions = local_pty_manager.list_for_workspace(ws_str)
+    local_live_ids = {s.id for s in local_sessions}
+
     bridge_res = await _bridge_rpc({"cmd": "list", "workspace_id": ws_str}, timeout=2.0)
     if bridge_res and bridge_res.get("ok"):
         raw_sessions = [dict(r) for r in bridge_res.get("sessions", [])]
-        _prune_provisional_codes(ws_str, {str(r.get("id", "")) for r in raw_sessions})
+        host_live_ids = {str(r.get("id", "")) for r in raw_sessions}
+        _prune_provisional_codes(ws_str, host_live_ids)
+        ephemeral_ids = _prune_ephemeral_sessions(ws_str, host_live_ids | local_live_ids)
+
+        visible_raw_sessions = (
+            raw_sessions
+            if include_ephemeral
+            else [r for r in raw_sessions if str(r.get("id", "")) not in ephemeral_ids]
+        )
 
         agent_sids: list[str] = []
         provisional_by_sid: dict[str, str] = {}
-        for raw_copy in raw_sessions:
+        for raw_copy in visible_raw_sessions:
             sid = str(raw_copy.get("id", ""))
             prof = str(raw_copy.get("profile", "host_bash"))
-            if _is_agent_profile(prof):
+            if _is_agent_profile(prof) and sid not in ephemeral_ids:
                 agent_sids.append(sid)
                 stored_prov = _get_stored_provisional_code(
                     sid, str(raw_copy.get("title") or "")
@@ -1180,7 +1306,7 @@ async def list_terminal_sessions(
             b["code"] for b in bound_map.values() if b.get("code")
         }
 
-        for raw_copy in raw_sessions:
+        for raw_copy in visible_raw_sessions:
             sid = str(raw_copy.get("id", ""))
             prof = str(raw_copy.get("profile", "host_bash"))
             alive = bool(raw_copy.get("is_alive", True))
@@ -1203,7 +1329,7 @@ async def list_terminal_sessions(
                 "task_title": None,
                 "task_status": None,
             }
-            if _is_agent_profile(prof):
+            if _is_agent_profile(prof) and sid not in ephemeral_ids:
                 bound = bound_map.get(sid)
                 if bound:
                     _clear_provisional_code(sid)
@@ -1240,8 +1366,13 @@ async def list_terminal_sessions(
                     activity_state=state,
                 )
             )
+    else:
+        ephemeral_ids = _get_ephemeral_session_ids(ws_str)
 
-    results.extend(local_pty_manager.list_for_workspace(ws_str))
+    if include_ephemeral:
+        results.extend(local_sessions)
+    else:
+        results.extend(s for s in local_sessions if s.id not in ephemeral_ids)
     results.sort(key=lambda x: x.created_at)
     return results
 
@@ -1259,23 +1390,29 @@ async def create_terminal_session(
     if req.profile != "container_shell":
         provisional_code: str | None = None
         resolved_title = req.title
-        if _is_agent_profile(req.profile):
+        if _is_agent_profile(req.profile) and not req.ephemeral:
             provisional_code = await _generate_unique_provisional_code(db, workspace_id)
             resolved_title = provisional_code
+        elif req.ephemeral and not resolved_title:
+            resolved_title = req.profile
+
+        bridge_payload: dict[str, Any] = {
+            "cmd": "create",
+            "workspace_id": ws_str,
+            "user_id": str(user_id),
+            "user_email": user_email,
+            "profile": req.profile,
+            "title": resolved_title,
+            "cwd": req.cwd,
+            "cols": req.cols,
+            "rows": req.rows,
+            "skip_permissions": req.skip_permissions,
+        }
+        if req.ephemeral:
+            bridge_payload["active_task_marker"] = None
 
         bridge_res = await _bridge_rpc(
-            {
-                "cmd": "create",
-                "workspace_id": ws_str,
-                "user_id": str(user_id),
-                "user_email": user_email,
-                "profile": req.profile,
-                "title": resolved_title,
-                "cwd": req.cwd,
-                "cols": req.cols,
-                "rows": req.rows,
-                "skip_permissions": req.skip_permissions,
-            },
+            bridge_payload,
             timeout=4.0,
         )
         if bridge_res:
@@ -1285,8 +1422,16 @@ async def create_terminal_session(
                     detail=bridge_res.get("error", "Falha ao criar sessão PTY no host."),
                 )
             sess_payload = dict(bridge_res["session"])
+            sid = str(sess_payload["id"])
+            if req.ephemeral:
+                _mark_ephemeral_session(
+                    sid,
+                    ws_str,
+                    profile=req.profile,
+                    purpose="drawer",
+                )
+                return TerminalSessionResponse(**sess_payload, execution_target="host")
             if provisional_code:
-                sid = str(sess_payload["id"])
                 _set_provisional_code(sid, ws_str, provisional_code)
                 sess_payload["title"] = provisional_code
                 return TerminalSessionResponse(
@@ -1317,6 +1462,13 @@ async def create_terminal_session(
         cols=req.cols,
         rows=req.rows,
     )
+    if req.ephemeral:
+        _mark_ephemeral_session(
+            local_sess.session_id,
+            ws_str,
+            profile=req.profile,
+            purpose="drawer",
+        )
     return local_sess.to_response()
 
 
@@ -1331,6 +1483,7 @@ async def spawn_agent_session_for_task(
     initial_prompt: str,
     skip_permissions: bool = True,
     active_task_marker: dict[str, Any] | None = None,
+    ephemeral: bool = False,
     cols: int = 120,
     rows: int = 34,
 ) -> TerminalSessionResponse:
@@ -1350,7 +1503,7 @@ async def spawn_agent_session_for_task(
             "rows": rows,
             "skip_permissions": skip_permissions,
             "initial_prompt": initial_prompt,
-            "active_task_marker": active_task_marker,
+            "active_task_marker": None if ephemeral else active_task_marker,
         },
         timeout=6.0,
     )
@@ -1369,11 +1522,18 @@ async def spawn_agent_session_for_task(
         )
     sess_payload = dict(bridge_res["session"])
     sess_payload["title"] = clean_code
+    if ephemeral:
+        _mark_ephemeral_session(
+            str(sess_payload["id"]),
+            ws_str,
+            profile=profile,
+            purpose="interview",
+        )
     return TerminalSessionResponse(
         **sess_payload,
         execution_target="host",
         task_code=clean_code,
-        task_persisted=True,
+        task_persisted=not ephemeral,
     )
 
 
@@ -1453,6 +1613,7 @@ async def close_terminal_session(
     if local_sess:
         local_pty_manager.close(local_sess)
         _clear_provisional_code(session_id)
+        _clear_ephemeral_session(session_id)
         return
 
     bridge_res = await _bridge_rpc(
@@ -1469,6 +1630,7 @@ async def close_terminal_session(
                 db, workspace_id, session_id, unfinished_task_action
             )
         _clear_provisional_code(session_id)
+        _clear_ephemeral_session(session_id)
         return
 
     raise HTTPException(
@@ -2262,4 +2424,196 @@ async def send_terminal_session_input(
         status_code=status.HTTP_404_NOT_FOUND,
         detail="Sessão de terminal não encontrada.",
     )
+
+
+async def promote_terminal_session(
+    *,
+    workspace_id: uuid.UUID,
+    session_id: str,
+    db: AsyncSession | None = None,
+) -> TerminalSessionResponse:
+    """Remove o marcador efêmero da sessão do drawer, promovendo-a ao Console /ia/<agente>."""
+    all_sessions = await list_terminal_sessions(
+        workspace_id, db=db, include_ephemeral=True
+    )
+    target = next((s for s in all_sessions if s.id == session_id), None)
+    if target is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Sessão de terminal não encontrada.",
+        )
+
+    _clear_ephemeral_session(session_id)
+
+    if target.execution_target == "host" and _is_agent_profile(target.profile):
+        raw_payload = target.model_dump()
+        enriched = await _enrich_host_session_dict(db, workspace_id, raw_payload)
+        return TerminalSessionResponse(**enriched)
+    return target
+
+
+async def get_terminal_agent_settings(
+    db: AsyncSession,
+    workspace_id: uuid.UUID,
+) -> TerminalAgentSettingsResponse:
+    from sqlalchemy import select
+
+    from src.slices.terminal.models import TerminalAgentSetting
+
+    rows = (
+        await db.execute(
+            select(TerminalAgentSetting).where(
+                TerminalAgentSetting.workspace_id == workspace_id
+            )
+        )
+    ).scalars().all()
+    row_map = {r.agent_profile: bool(r.is_enabled) for r in rows}
+    items = [
+        TerminalAgentSettingItem(
+            agent_profile=prof,
+            is_enabled=row_map.get(prof, True),
+        )
+        for prof in DRAWER_AGENT_PROFILES
+    ]
+    return TerminalAgentSettingsResponse(items=items)
+
+
+async def update_terminal_agent_settings(
+    db: AsyncSession,
+    workspace_id: uuid.UUID,
+    user_id: uuid.UUID | None,
+    req: TerminalAgentSettingsUpdateRequest,
+) -> TerminalAgentSettingsResponse:
+    from sqlalchemy import select
+
+    from src.slices.terminal.models import TerminalAgentSetting
+
+    rows = (
+        await db.execute(
+            select(TerminalAgentSetting).where(
+                TerminalAgentSetting.workspace_id == workspace_id
+            )
+        )
+    ).scalars().all()
+    existing_by_profile = {r.agent_profile: r for r in rows}
+
+    next_state: dict[AgentExecutorProfile, bool] = {
+        prof: bool(existing_by_profile[prof].is_enabled)
+        if prof in existing_by_profile
+        else True
+        for prof in DRAWER_AGENT_PROFILES
+    }
+    for item in req.items:
+        next_state[item.agent_profile] = bool(item.is_enabled)
+
+    if sum(1 for enabled in next_state.values() if enabled) < 1:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Mantenha pelo menos 1 agente habilitado no Terminal de Agentes.",
+        )
+
+    for prof in DRAWER_AGENT_PROFILES:
+        row = existing_by_profile.get(prof)
+        if row is None:
+            row = TerminalAgentSetting(
+                workspace_id=workspace_id,
+                agent_profile=prof,
+                is_enabled=next_state[prof],
+                updated_by_user_id=user_id,
+            )
+            db.add(row)
+        else:
+            row.is_enabled = next_state[prof]
+            row.updated_by_user_id = user_id
+
+    await db.commit()
+    return TerminalAgentSettingsResponse(
+        items=[
+            TerminalAgentSettingItem(agent_profile=prof, is_enabled=next_state[prof])
+            for prof in DRAWER_AGENT_PROFILES
+        ]
+    )
+
+
+_TUI_BORDER_LINE_RE = re.compile(r"^[─━│┃╭╮╰╯┌┐└┘═║╔╗╚╝>•❯*>\s\-_]{2,}$")
+
+
+def _clean_terminal_transcript(raw_text: str, max_chars: int = 24000) -> str:
+    """Remove sequências ANSI e bordas decorativas TUI preservando diálogo e código."""
+    if not raw_text:
+        return ""
+    stripped = strip_ansi_sequences(raw_text)
+    cleaned_lines: list[str] = []
+    blank_streak = 0
+    for raw_line in stripped.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
+        line = raw_line.rstrip()
+        trimmed = line.strip()
+        if not trimmed:
+            blank_streak += 1
+            if blank_streak <= 1 and cleaned_lines:
+                cleaned_lines.append("")
+            continue
+        if _TUI_BORDER_LINE_RE.match(trimmed):
+            continue
+        if len(trimmed) == 1 and trimmed in "─━│┃╭╮╰╯┌┐└┘•❯":
+            continue
+        blank_streak = 0
+        cleaned_lines.append(line)
+
+    result = "\n".join(cleaned_lines).strip()
+    if len(result) > max_chars:
+        return result[-max_chars:].lstrip()
+    return result
+
+
+async def get_terminal_session_transcript(
+    *,
+    workspace_id: uuid.UUID,
+    session_id: str,
+    max_chars: int = 24000,
+) -> str:
+    """Extrai transcrição limpa do RingBuffer da sessão PTY (local ou ponte host)."""
+    ws_str = str(workspace_id)
+    local_sess = local_pty_manager.get_session(ws_str, session_id)
+    if local_sess:
+        raw = local_sess.buffer.snapshot().decode("utf-8", errors="replace")
+        return _clean_terminal_transcript(raw, max_chars=max_chars)
+
+    host, port, token = _bridge_settings()
+    if token:
+        writer: asyncio.StreamWriter | None = None
+        try:
+            reader, opened_writer = await asyncio.wait_for(
+                asyncio.open_connection(host, port, limit=8 * 1024 * 1024), timeout=3.5
+            )
+            writer = opened_writer
+            attach_req = {
+                "auth": token,
+                "cmd": "attach",
+                "workspace_id": ws_str,
+                "session_id": session_id,
+            }
+            opened_writer.write((json.dumps(attach_req) + "\n").encode("utf-8"))
+            await opened_writer.drain()
+            first_line = await asyncio.wait_for(reader.readline(), timeout=3.5)
+            if first_line:
+                first_msg = json.loads(first_line.decode("utf-8"))
+                if first_msg.get("ok"):
+                    raw_bytes = base64.b64decode(first_msg.get("data_b64", ""))
+                    raw = raw_bytes.decode("utf-8", errors="replace")
+                    return _clean_terminal_transcript(raw, max_chars=max_chars)
+        except Exception as exc:
+            logger.debug("Falha ao ler transcript via Host PTY Bridge: %s", exc)
+        finally:
+            if writer is not None:
+                try:
+                    writer.close()
+                except Exception:
+                    pass
+
+    raise HTTPException(
+        status_code=status.HTTP_404_NOT_FOUND,
+        detail="Sessão de terminal não encontrada para extração de transcrição.",
+    )
+
 

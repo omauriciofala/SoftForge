@@ -1,5 +1,8 @@
+import uuid
+
 import pytest
 from httpx import AsyncClient
+from sqlalchemy.ext.asyncio import AsyncSession
 
 
 @pytest.mark.asyncio
@@ -629,6 +632,293 @@ async def test_terminal_catalog_merges_active_project_dev_paths_with_dev_first_g
     assert "/var/www/custom.redepronta.com" not in cwd_paths
     assert "/var/www/dev-legacy.redepronta.com" not in cwd_paths
     assert "/var/www/unsafe.redepronta.com" not in cwd_paths
+
+
+@pytest.mark.asyncio
+async def test_terminal_agent_settings_crud_validation_and_rbac(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    auth_headers: dict[str, str],
+    test_workspace: dict,
+) -> None:
+    from sqlalchemy import select
+
+    from src.slices.auth.models import User
+    from src.slices.workspaces.models import WorkspaceMember, WorkspaceRole
+
+    ws_id = test_workspace["id"]
+
+    # 1. Default sem registros: retorna os 5 agentes habilitados com opencode em primeiro
+    res_get = await client.get(
+        f"/api/v1/workspaces/{ws_id}/terminal/agent-settings",
+        headers=auth_headers,
+    )
+    assert res_get.status_code == 200, res_get.text
+    items = res_get.json()["items"]
+    assert [it["agent_profile"] for it in items] == [
+        "opencode",
+        "agy",
+        "claude",
+        "codex",
+        "hermes",
+    ]
+    assert all(it["is_enabled"] is True for it in items)
+
+    # 2. Atualização válida persiste no banco (desabilita codex e hermes)
+    res_put = await client.put(
+        f"/api/v1/workspaces/{ws_id}/terminal/agent-settings",
+        headers=auth_headers,
+        json={
+            "items": [
+                {"agent_profile": "opencode", "is_enabled": True},
+                {"agent_profile": "agy", "is_enabled": True},
+                {"agent_profile": "claude", "is_enabled": True},
+                {"agent_profile": "codex", "is_enabled": False},
+                {"agent_profile": "hermes", "is_enabled": False},
+            ]
+        },
+    )
+    assert res_put.status_code == 200, res_put.text
+    updated_map = {it["agent_profile"]: it["is_enabled"] for it in res_put.json()["items"]}
+    assert updated_map == {
+        "opencode": True,
+        "agy": True,
+        "claude": True,
+        "codex": False,
+        "hermes": False,
+    }
+
+    res_get2 = await client.get(
+        f"/api/v1/workspaces/{ws_id}/terminal/agent-settings",
+        headers=auth_headers,
+    )
+    assert res_get2.status_code == 200
+    assert {it["agent_profile"]: it["is_enabled"] for it in res_get2.json()["items"]} == updated_map
+
+    # 3. Regra de domínio: rejeita desabilitar todos os agentes (mínimo 1 ativo) -> 422
+    res_zero = await client.put(
+        f"/api/v1/workspaces/{ws_id}/terminal/agent-settings",
+        headers=auth_headers,
+        json={
+            "items": [
+                {"agent_profile": "opencode", "is_enabled": False},
+                {"agent_profile": "agy", "is_enabled": False},
+                {"agent_profile": "claude", "is_enabled": False},
+                {"agent_profile": "codex", "is_enabled": False},
+                {"agent_profile": "hermes", "is_enabled": False},
+            ]
+        },
+    )
+    assert res_zero.status_code == 422
+
+    # 4. RBAC negativa: usuário MEMBER recebe 403 em GET/PUT /agent-settings e POST /promote
+    member_email = f"member_{uuid.uuid4().hex[:8]}@softforge.com"
+    await client.post(
+        "/api/v1/auth/register",
+        json={"email": member_email, "password": "Password123!", "full_name": "Member Terminal"},
+    )
+    member_login = await client.post(
+        "/api/v1/auth/login",
+        json={"email": member_email, "password": "Password123!"},
+    )
+    member_token = member_login.json()["access_token"]
+    member_headers = {"Authorization": f"Bearer {member_token}"}
+
+    u_row = (await db_session.execute(select(User).where(User.email == member_email))).scalar_one()
+    db_session.add(
+        WorkspaceMember(
+            workspace_id=uuid.UUID(ws_id),
+            user_id=u_row.id,
+            role=WorkspaceRole.MEMBER,
+        )
+    )
+    await db_session.commit()
+
+    assert (
+        await client.get(
+            f"/api/v1/workspaces/{ws_id}/terminal/agent-settings",
+            headers=member_headers,
+        )
+    ).status_code == 403
+    assert (
+        await client.put(
+            f"/api/v1/workspaces/{ws_id}/terminal/agent-settings",
+            headers=member_headers,
+            json={"items": [{"agent_profile": "opencode", "is_enabled": True}]},
+        )
+    ).status_code == 403
+    assert (
+        await client.post(
+            f"/api/v1/workspaces/{ws_id}/terminal/sessions/fake-sid/promote",
+            headers=member_headers,
+        )
+    ).status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_terminal_ephemeral_sessions_isolation_promote_and_close(
+    client: AsyncClient,
+    auth_headers: dict[str, str],
+    test_workspace: dict,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from src.slices.terminal import service as term_service
+
+    ws_id = test_workspace["id"]
+    fake_host_sessions: dict[str, dict] = {}
+
+    async def fake_bridge_rpc(payload: dict, timeout: float = 3.0) -> dict | None:
+        _ = timeout
+        cmd = payload.get("cmd")
+        if cmd == "create":
+            sid = str(uuid.uuid4())
+            assert payload.get("active_task_marker") is None
+            sess = {
+                "id": sid,
+                "workspace_id": ws_id,
+                "user_id": payload.get("user_id", str(uuid.uuid4())),
+                "user_email": payload.get("user_email", "owner@softforge.com"),
+                "profile": payload.get("profile", "opencode"),
+                "title": payload.get("title") or payload.get("profile", "opencode"),
+                "cwd": payload.get("cwd") or "/var/www/dev-softforge.redepronta.com",
+                "cols": payload.get("cols", 120),
+                "rows": payload.get("rows", 34),
+                "pid": 42424,
+                "is_alive": True,
+                "exit_code": None,
+                "created_at": 1700000000.0,
+                "last_activity_at": 1700000000.0,
+                "attached_clients": 0,
+            }
+            fake_host_sessions[sid] = sess
+            return {"ok": True, "session": dict(sess)}
+        if cmd == "list":
+            return {"ok": True, "sessions": [dict(v) for v in fake_host_sessions.values()]}
+        if cmd == "close":
+            sid = str(payload.get("session_id", ""))
+            if sid in fake_host_sessions:
+                del fake_host_sessions[sid]
+                return {"ok": True}
+            return {"ok": False, "error": "not found"}
+        if cmd == "profiles":
+            return {"ok": True, "allowed_cwds": []}
+        return {"ok": False}
+
+    monkeypatch.setattr(term_service, "_bridge_rpc", fake_bridge_rpc)
+
+    # 1. Cria sessão efêmera do OpenCode (sem polluição no /ia/<agente>)
+    res_eph = await client.post(
+        f"/api/v1/workspaces/{ws_id}/terminal/sessions",
+        headers=auth_headers,
+        json={
+            "profile": "opencode",
+            "cols": 120,
+            "rows": 34,
+            "ephemeral": True,
+        },
+    )
+    assert res_eph.status_code == 201, res_eph.text
+    eph_sid = res_eph.json()["id"]
+    assert eph_sid in term_service._get_ephemeral_session_ids(ws_id)
+
+    # 2. list_terminal_sessions público oculta a sessão efêmera
+    res_list_hidden = await client.get(
+        f"/api/v1/workspaces/{ws_id}/terminal/sessions",
+        headers=auth_headers,
+    )
+    assert res_list_hidden.status_code == 200
+    assert all(it["id"] != eph_sid for it in res_list_hidden.json()["items"])
+
+    # 3. Promover sessão ('Abrir no Console') remove flag efêmero e a torna visível
+    res_promote = await client.post(
+        f"/api/v1/workspaces/{ws_id}/terminal/sessions/{eph_sid}/promote",
+        headers=auth_headers,
+    )
+    assert res_promote.status_code == 200, res_promote.text
+    promoted = res_promote.json()
+    assert promoted["id"] == eph_sid
+    assert eph_sid not in term_service._get_ephemeral_session_ids(ws_id)
+
+    res_list_after_promote = await client.get(
+        f"/api/v1/workspaces/{ws_id}/terminal/sessions",
+        headers=auth_headers,
+    )
+    assert any(it["id"] == eph_sid for it in res_list_after_promote.json()["items"])
+
+    # 4. Cria segunda sessão efêmera e fecha direto via DELETE -> limpa registro efêmero
+    res_eph2 = await client.post(
+        f"/api/v1/workspaces/{ws_id}/terminal/sessions",
+        headers=auth_headers,
+        json={"profile": "agy", "cols": 120, "rows": 34, "ephemeral": True},
+    )
+    assert res_eph2.status_code == 201
+    eph2_sid = res_eph2.json()["id"]
+    assert eph2_sid in term_service._get_ephemeral_session_ids(ws_id)
+
+    res_del = await client.delete(
+        f"/api/v1/workspaces/{ws_id}/terminal/sessions/{eph2_sid}",
+        headers=auth_headers,
+    )
+    assert res_del.status_code == 204
+    assert eph2_sid not in term_service._get_ephemeral_session_ids(ws_id)
+
+    await client.delete(
+        f"/api/v1/workspaces/{ws_id}/terminal/sessions/{eph_sid}",
+        headers=auth_headers,
+    )
+
+
+@pytest.mark.asyncio
+async def test_get_terminal_session_transcript_strips_ansi_and_tui_borders(
+    test_workspace: dict,
+) -> None:
+    import uuid as uuid_lib
+
+    from fastapi import HTTPException
+
+    from src.slices.terminal import service as term_service
+
+    ws_id = uuid_lib.UUID(test_workspace["id"])
+    raw_sample = (
+        "\x1b[36m╭──────────────╮\x1b[0m\r\n"
+        "\x1b[1mEntrevista WT6-ABC\x1b[0m\r\n"
+        "───────────────\r\n"
+        "Decisão: Manter 3 abas no modal.\r\n"
+        "Arquivo afetado: `apps/web/src/features/dev_tasks/InterviewWorkspaceModal.tsx`\r\n"
+    ).encode()
+
+    fake_sess = term_service.local_pty_manager.spawn(
+        workspace_id=str(ws_id),
+        user_id=str(uuid_lib.uuid4()),
+        user_email="owner@softforge.com",
+        profile="container_shell",
+        title="transcript-test",
+        cwd="/app",
+        cols=100,
+        rows=30,
+    )
+    try:
+        fake_sess.buffer.append(raw_sample)
+        cleaned = await term_service.get_terminal_session_transcript(
+            workspace_id=ws_id,
+            session_id=fake_sess.session_id,
+        )
+        assert "\x1b[" not in cleaned
+        assert "───────────────" not in cleaned
+        assert "Entrevista WT6-ABC" in cleaned
+        assert "Decisão: Manter 3 abas no modal." in cleaned
+        assert "InterviewWorkspaceModal.tsx" in cleaned
+
+        with pytest.raises(HTTPException) as exc_info:
+            await term_service.get_terminal_session_transcript(
+                workspace_id=ws_id,
+                session_id="inexistente-999",
+            )
+        assert exc_info.value.status_code == 404
+    finally:
+        term_service.local_pty_manager.close(fake_sess)
+
+
 
 
 

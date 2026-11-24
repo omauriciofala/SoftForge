@@ -2,12 +2,18 @@ import { cleanup, render, screen, waitFor, within } from "@testing-library/react
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ConversaGroupsView } from "@/features/conversa_groups/ConversaGroupsView";
+import { ConversaThreadAuditView } from "@/features/conversa_conversas/ConversaThreadAuditView";
 import { ConversaInboxView } from "@/features/conversa_inbox/ConversaInboxView";
+import { ChatFormattedBody } from "@/features/conversa_inbox/components/ChatFormattedBody";
 import {
   CHAT_FONT_SIZE_STORAGE_KEY,
   DEFAULT_CHAT_FONT_SIZE,
+  getChatFontSize,
+  increaseChatFontSize,
   resetChatFontSize,
 } from "@/features/conversa_inbox/chatAccessibility";
+import { SLICE_SETTINGS } from "@/features/conversa_inbox/settings";
+import type { SliceSettingsRenderContext } from "@/features/settings-registry";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
 
 vi.mock("@/features/auth/AuthContext", async (importOriginal) => {
@@ -440,5 +446,171 @@ describe("Conversa Inbox & Grupos — Acessibilidade (Fonte) no Drawer, Interrup
     });
     expect(threadAiSwitch).toBeEnabled();
     expect(threadAiSwitch).toHaveAttribute("aria-checked", "true");
+  });
+
+  it("preserva tamanho de fonte em memória quando localStorage.setItem falha e evita leituras repetidas em getChatFontSize", () => {
+    const getItemSpy = vi.spyOn(Storage.prototype, "getItem");
+    const setItemSpy = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new DOMException("QuotaExceededError", "QuotaExceededError");
+    });
+
+    const before = getChatFontSize();
+    expect(getItemSpy).not.toHaveBeenCalled();
+
+    const increased = increaseChatFontSize();
+    expect(increased).toBe(before + 1);
+    expect(setItemSpy).toHaveBeenCalled();
+    expect(getChatFontSize()).toBe(before + 1);
+    expect(getItemSpy).not.toHaveBeenCalled();
+  });
+
+  it("remove text-xs fixo do wrapper de bloco de código em ChatFormattedBody preservando escala em --sf-chat-font-size", () => {
+    const { container } = render(
+      <ChatFormattedBody text={"```ts\nconst ok = true;\n```"} />
+    );
+    const codePre = container.querySelector("pre");
+    expect(codePre).not.toBeNull();
+    expect(codePre?.className).toContain("text-[0.92em]");
+    const wrapper = codePre?.parentElement;
+    expect(wrapper?.className).not.toContain("text-xs");
+  });
+
+  it("trava switch IA Geral durante loading inicial e exibe alerta se GET /conversa/agent/config falhar", async () => {
+    let rejectCfg!: (err: Error) => void;
+    const pendingPromise = new Promise<never>((_resolve, reject) => {
+      rejectCfg = reject;
+    });
+    vi.spyOn(AXIOS_INSTANCE, "get").mockReturnValueOnce(pendingPromise as never);
+
+    const globalSectionDef = SLICE_SETTINGS.find(
+      (s) => s.sliceIds?.includes("conversa_inbox") && !s.sliceIds?.includes("conversa_groups")
+    );
+    expect(globalSectionDef?.renderTopBlocks).toBeDefined();
+
+    const mockSettingsCtx: SliceSettingsRenderContext = {
+      workspaceId: "ws-acc-1",
+      sliceId: "conversa_inbox",
+      sliceLabel: "Caixa de Entrada",
+      sliceSlug: "conversa_inbox",
+      workspaceName: "Workspace Acessibilidade",
+      workspaceSlug: "ws-acc",
+      userRole: "owner",
+      customParams: {},
+      setCustomParams: vi.fn(),
+      saving: false,
+      activeCustomModalKey: null,
+      openCustomModal: vi.fn(),
+      closeModal: vi.fn(),
+      openParametersModal: vi.fn(),
+      closeDrawer: vi.fn(),
+      navigate: vi.fn(),
+      persistSettingsAndCloseModal: vi.fn().mockResolvedValue(undefined),
+      copyToClipboard: vi.fn().mockResolvedValue(undefined),
+    };
+
+    render(<>{globalSectionDef!.renderTopBlocks!(mockSettingsCtx)}</>);
+
+    const sw = screen.getByRole("switch", { name: "Alternar IA Geral na Caixa de Entrada" });
+    expect(sw).toBeDisabled();
+
+    rejectCfg(new Error("Network error"));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      /Não foi possível carregar a configuração de IA Geral/i
+    );
+    expect(sw).toBeEnabled();
+  });
+
+  it("desabilita interruptor IA para papel viewer e executa rollback em falhas de PATCH e PUT", async () => {
+    mockRole = "viewer";
+    const { patchSpy, putSpy } = setupMockEndpoints({ aiPaused: false, globalAiEnabled: true });
+    const user = userEvent.setup();
+
+    render(<ConversaInboxView />);
+    await screen.findByText("Olá, gostaria de ajustar o tamanho da leitura.");
+
+    const viewerToggle = screen.getByTestId("inbox-thread-ai-toggle");
+    const viewerSwitch = within(viewerToggle).getByRole("switch");
+    expect(viewerSwitch).toBeDisabled();
+    await user.click(viewerSwitch);
+    expect(patchSpy).not.toHaveBeenCalled();
+
+    cleanup();
+    mockRole = "owner";
+    patchSpy.mockRejectedValueOnce(new Error("500 patch fail"));
+    putSpy.mockRejectedValueOnce(new Error("500 put fail"));
+
+    render(<ConversaInboxView />);
+    await screen.findByText("Olá, gostaria de ajustar o tamanho da leitura.");
+    const ownerSwitch = within(screen.getByTestId("inbox-thread-ai-toggle")).getByRole("switch");
+    expect(ownerSwitch).toHaveAttribute("aria-checked", "true");
+
+    await user.click(ownerSwitch);
+    await waitFor(() => {
+      expect(patchSpy).toHaveBeenCalled();
+    });
+    await waitFor(() => {
+      expect(ownerSwitch).toHaveAttribute("aria-checked", "true");
+    });
+
+    await user.click(
+      screen.getByRole("button", { name: "Painel de Operações da Caixa de Entrada" })
+    );
+    const drawer = await screen.findByRole("dialog", {
+      name: "Painel de Operações de Caixa de Entrada",
+    });
+    const globalSwitch = within(drawer).getByRole("switch", {
+      name: "Alternar IA Geral na Caixa de Entrada",
+    });
+    await user.click(globalSwitch);
+    await waitFor(() => {
+      expect(putSpy).toHaveBeenCalled();
+    });
+    expect(await within(drawer).findByRole("alert")).toHaveTextContent(
+      /Não foi possível atualizar a configuração de IA Geral/i
+    );
+    expect(globalSwitch).toHaveAttribute("aria-checked", "true");
+    expect(ownerSwitch).toHaveAttribute("aria-checked", "true");
+  });
+
+  it("reflete 'IA desligada (IA Geral)' na auditoria de conversa quando agent/config está desativado", async () => {
+    mockRole = "owner";
+    mockRouterState.pathname = "/crm/conversas/CNV-0001";
+    mockRouterState.segments = ["crm", "conversas", "CNV-0001"];
+
+    vi.spyOn(AXIOS_INSTANCE, "get").mockImplementation(async (url: string) => {
+      if (url.includes("/conversa/agent/config")) {
+        return { data: { is_enabled: false } } as never;
+      }
+      if (url.includes("/conversa/threads/by-ref/CNV-0001")) {
+        return {
+          data: {
+            id: "th-1",
+            code: "CNV-0001",
+            workspace_id: "ws-acc-1",
+            contact_id: "ct-1",
+            contact_name: "Ana Cliente",
+            contact_wa_identity: "5531999110001",
+            contact_phone: "5531999110001",
+            channel: "whatsapp",
+            status: "open",
+            ai_paused: false,
+            unread_count: 0,
+            window_open: true,
+            is_test: false,
+            started_at: "2026-11-23T10:00:00Z",
+            closed_at: null,
+            messages_count: 1,
+          },
+        } as never;
+      }
+      if (url.includes("/conversa/threads/th-1/messages")) {
+        return { data: [] } as never;
+      }
+      return { data: [] } as never;
+    });
+
+    render(<ConversaThreadAuditView />);
+
+    expect(await screen.findByText("IA desligada (IA Geral)")).toBeInTheDocument();
   });
 });

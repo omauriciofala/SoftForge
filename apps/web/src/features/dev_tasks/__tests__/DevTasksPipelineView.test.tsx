@@ -728,4 +728,87 @@ describe("DevTasksView — Pipeline de 6 Estágios, Subtarefas e Homologação",
     expect(screen.getByText("92/100")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Entrevista" })).toBeInTheDocument();
   });
+
+  it("remove kebab 'Ações dos filtros' e exibe botão inline condicional 'Limpar' preservando a aba /ia/tarefas/entrevista", async () => {
+    const interviewTask = {
+      id: "task-filter-1",
+      task_number: 249,
+      code: "YAZ-999",
+      formatted_number: "YAZ-999",
+      slice_name: "dev_tasks",
+      workspace_id: "ws-1",
+      project_id: "proj-1",
+      project_slug: "softforge-core",
+      title: "Filtro na entrevista",
+      instruction: "Manter na mesma aba ao limpar",
+      description: "Manter na mesma aba ao limpar",
+      domain_target: "softforge.redepronta.com",
+      task_type: "feature",
+      priority: "medium",
+      status: "interview",
+      target_files: ["DevTasksView.tsx"],
+      acceptance_criteria: ["Permanecer em entrevista"],
+      verification_command: "npm test",
+      verification_output: null,
+      git_branch: null,
+      assigned_agent: "antigravity",
+      created_by_id: null,
+      created_at: "2026-11-23T00:00:00Z",
+      updated_at: "2026-11-23T00:00:00Z",
+      subtasks_total: 0,
+      subtasks_completed: 0,
+      subtasks: [],
+      notes: [],
+    };
+
+    vi.spyOn(AXIOS_INSTANCE, "get").mockImplementation(async (url: string) => {
+      if (url.includes("/dev-tasks")) {
+        return { data: { items: [interviewTask], total: 1 } } as never;
+      }
+      if (url.includes("/projects")) {
+        return {
+          data: {
+            items: [
+              { id: "proj-1", name: "SoftForge Core", slug: "softforge-core" },
+            ],
+          },
+        } as never;
+      }
+      return { data: [] } as never;
+    });
+
+    window.history.replaceState(null, "", "/ia/tarefas/entrevista?project=softforge-core");
+
+    render(
+      <RouterProvider>
+        <DevTasksView />
+      </RouterProvider>
+    );
+
+    expect(await screen.findByText("YAZ-999")).toBeInTheDocument();
+    expect(screen.queryByTitle("Ações dos filtros")).toBeNull();
+
+    // Com ?project ativo, botão inline Limpar está visível
+    const clearBtnFromUrl = screen.getByRole("button", { name: /^Limpar$/i });
+    fireEvent.click(clearBtnFromUrl);
+
+    await waitFor(() => {
+      expect(window.location.pathname).toBe("/ia/tarefas/entrevista");
+      expect(window.location.search).toBe("");
+      expect(screen.queryByRole("button", { name: /^Limpar$/i })).toBeNull();
+    });
+
+    // Digitar busca exibe botão inline Limpar; clicar limpa mantendo a aba
+    const searchInput = screen.getByPlaceholderText("Buscar código, título ou slice...") as HTMLInputElement;
+    fireEvent.change(searchInput, { target: { value: "entrevista" } });
+
+    const clearBtnFromSearch = await screen.findByRole("button", { name: /^Limpar$/i });
+    fireEvent.click(clearBtnFromSearch);
+
+    await waitFor(() => {
+      expect(searchInput.value).toBe("");
+      expect(window.location.pathname).toBe("/ia/tarefas/entrevista");
+      expect(screen.queryByRole("button", { name: /^Limpar$/i })).toBeNull();
+    });
+  });
 });

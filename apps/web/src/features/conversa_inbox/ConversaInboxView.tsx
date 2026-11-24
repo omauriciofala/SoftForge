@@ -1743,7 +1743,15 @@ export const ConversaInboxView: React.FC = () => {
   };
 
   const handleToggleThreadAi = async (enabled: boolean) => {
-    if (!activeWorkspace || !activeThread || !globalAiEnabled || togglingAi) return;
+    if (
+      !activeWorkspace ||
+      activeWorkspace.role === "viewer" ||
+      !activeThread ||
+      !globalAiEnabled ||
+      togglingAi
+    ) {
+      return;
+    }
     const threadId = activeThread.id;
     const prevPaused = activeThread.ai_paused;
     const nextPaused = !enabled;
@@ -2196,38 +2204,47 @@ export const ConversaInboxView: React.FC = () => {
               </div>
 
               <div className="flex items-center gap-2.5 shrink-0">
-                <div
-                  data-testid="inbox-thread-ai-toggle"
-                  title={
-                    !globalAiEnabled
-                      ? "IA geral desligada no Painel de Operações"
-                      : activeThread.ai_paused
-                        ? "IA desligada nesta conversa (clique para ligar)"
-                        : "IA ligada nesta conversa (clique para desligar)"
-                  }
-                  className="hidden sm:flex items-center gap-1.5 text-xs text-muted-foreground border border-border rounded-md px-2.5 py-1 bg-background"
-                >
-                  <IconRobot
-                    className={cn(
-                      "h-3.5 w-3.5",
-                      globalAiEnabled && !activeThread.ai_paused
-                        ? "text-primary"
-                        : "text-muted-foreground"
-                    )}
-                  />
-                  <span className="font-medium text-foreground">IA</span>
-                  <Switch
-                    size="sm"
-                    checked={globalAiEnabled && !activeThread.ai_paused}
-                    disabled={!globalAiEnabled || togglingAi}
-                    onCheckedChange={handleToggleThreadAi}
-                    aria-label={
-                      globalAiEnabled
-                        ? "Ligar ou desligar IA nesta conversa"
-                        : "IA geral desligada no Painel de Operações"
-                    }
-                  />
-                </div>
+                {(() => {
+                  const isViewerRole = activeWorkspace?.role === "viewer";
+                  return (
+                    <div
+                      data-testid="inbox-thread-ai-toggle"
+                      title={
+                        isViewerRole
+                          ? "Visualizadores não podem alterar a IA da conversa"
+                          : !globalAiEnabled
+                            ? "IA geral desligada no Painel de Operações"
+                            : activeThread.ai_paused
+                              ? "IA desligada nesta conversa (clique para ligar)"
+                              : "IA ligada nesta conversa (clique para desligar)"
+                      }
+                      className="hidden sm:flex items-center gap-1.5 text-xs text-muted-foreground border border-border rounded-md px-2.5 py-1 bg-background"
+                    >
+                      <IconRobot
+                        className={cn(
+                          "h-3.5 w-3.5",
+                          globalAiEnabled && !activeThread.ai_paused
+                            ? "text-primary"
+                            : "text-muted-foreground"
+                        )}
+                      />
+                      <span className="font-medium text-foreground">IA</span>
+                      <Switch
+                        size="sm"
+                        checked={globalAiEnabled && !activeThread.ai_paused}
+                        disabled={!globalAiEnabled || togglingAi || isViewerRole}
+                        onCheckedChange={handleToggleThreadAi}
+                        aria-label={
+                          isViewerRole
+                            ? "Visualizadores não podem alterar a IA nesta conversa"
+                            : globalAiEnabled
+                              ? "Ligar ou desligar IA nesta conversa"
+                              : "IA geral desligada no Painel de Operações"
+                        }
+                      />
+                    </div>
+                  );
+                })()}
 
                 <Button
                   variant="outline"

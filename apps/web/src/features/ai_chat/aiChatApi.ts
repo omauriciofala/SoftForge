@@ -92,8 +92,16 @@ export interface AiCatalogModelOption {
   is_primary_for?: string[];
 }
 
+export interface AiCatalogConnectionOverview {
+  id: string;
+  name: string;
+  provider_slug: string;
+  is_active: boolean;
+}
+
 export interface AiCatalogPublicOverview {
   models: AiCatalogModelOption[];
+  connections?: AiCatalogConnectionOverview[];
   capabilities?: Array<{
     capability: string;
     is_configured: boolean;

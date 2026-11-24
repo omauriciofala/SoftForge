@@ -1,31 +1,45 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   IconAlertTriangle,
+  IconBrandOpenai,
   IconCheck,
+  IconCodeAsterisk,
   IconEye,
   IconFileDescription,
   IconListCheck,
   IconMessages,
   IconPencil,
+  IconPlayerPlay,
   IconRobot,
   IconSend,
+  IconSourceCode,
   IconSparkles,
   IconTemplate,
+  IconTerminal2,
   IconX,
 } from "@tabler/icons-react";
 import { Button } from "@/components/ui/button";
 import { ClearableInput } from "@/components/ui/clearable-input";
 import { MarkdownRenderer } from "@/components/ui/markdown-renderer";
 import { Modal } from "@/components/ui/modal";
+import type {
+  EmbeddedTerminalPaneHandle,
+  EmbeddedTerminalPaneProps,
+  EmbeddedTerminalWsStatus,
+} from "@/features/terminal/components/EmbeddedTerminalPane";
 import type { DevTask } from "./DevTasksView";
 import {
+  type InterviewTerminalAgentProfile,
+  closeInterviewTerminalSession,
   compileTaskInterview,
   createTaskInterviewConversation,
   draftPlanFromCompilation,
+  getDevTaskById,
   getTaskInterviewConversation,
   listTaskInterviewConversations,
   promoteTaskToPlan,
   selfEvaluateTask,
+  startTaskInterviewTerminal,
   streamTaskInterviewMessage,
   updateTaskCompilation,
 } from "./interviewApi";
@@ -42,7 +56,69 @@ import {
   estimatePromptTokens,
 } from "./promptEditorUtils";
 
-export type InterviewTabKey = "chat" | "compilation";
+const embeddedTerminalModules = import.meta.glob<{
+  EmbeddedTerminalPane: React.ForwardRefExoticComponent<
+    EmbeddedTerminalPaneProps & React.RefAttributes<EmbeddedTerminalPaneHandle>
+  >;
+}>("../terminal/components/EmbeddedTerminalPane.tsx");
+
+const LazyEmbeddedTerminalPane =
+  Object.keys(embeddedTerminalModules).length > 0
+    ? React.lazy(() =>
+        Object.values(embeddedTerminalModules)[0]().then((m) => ({
+          default: m.EmbeddedTerminalPane,
+        }))
+      )
+    : null;
+
+export type InterviewTabKey = "terminal" | "chat" | "compilation";
+
+const INTERVIEW_TERMINAL_AGENTS: Array<{
+  id: InterviewTerminalAgentProfile;
+  label: string;
+  description: string;
+}> = [
+  {
+    id: "agy",
+    label: "Gemini (Agy)",
+    description: "Inicia com /grill-me em modo somente leitura no repositório.",
+  },
+  {
+    id: "claude",
+    label: "Claude",
+    description: "Claude Code CLI com roteiro estruturado de entrevista.",
+  },
+  {
+    id: "codex",
+    label: "Codex",
+    description: "OpenAI Codex CLI com exploração prévia em modo somente leitura.",
+  },
+  {
+    id: "opencode",
+    label: "OpenCode",
+    description: "OpenCode CLI com suporte a AGENTS.md e MCP.",
+  },
+  {
+    id: "hermes",
+    label: "Hermes",
+    description: "Hermes Agent TUI conectado ao gateway local agy1.",
+  },
+];
+
+function renderAgentIcon(agent: InterviewTerminalAgentProfile, size = 15) {
+  switch (agent) {
+    case "agy":
+      return <IconSparkles size={size} />;
+    case "claude":
+      return <IconCodeAsterisk size={size} />;
+    case "codex":
+      return <IconBrandOpenai size={size} />;
+    case "opencode":
+      return <IconSourceCode size={size} />;
+    default:
+      return <IconRobot size={size} />;
+  }
+}
 
 export interface InterviewWorkspaceModalProps {
   open: boolean;
@@ -89,13 +165,31 @@ export const InterviewWorkspaceModal: React.FC<InterviewWorkspaceModalProps> = (
   open,
   workspaceId,
   task,
-  initialTab = "chat",
+  initialTab = "terminal",
   onClose,
   onTaskUpdated,
 }) => {
   const [activeTab, setActiveTab] = useState<InterviewTabKey>(initialTab);
 
-  // Estado da aba 1: Chat vinculado à DevTask
+  // Estado da aba 1: Terminal TUI Embutido (efêmero, sem safety-gate)
+  const [selectedAgent, setSelectedAgent] = useState<InterviewTerminalAgentProfile>("agy");
+  const [tuiSession, setTuiSession] = useState<{
+    sessionId: string;
+    agentProfile: InterviewTerminalAgentProfile;
+    cwd: string;
+  } | null>(null);
+  const [isStartingTui, setIsStartingTui] = useState(false);
+  const [tuiError, setTuiError] = useState<string | null>(null);
+  const [tuiWsStatus, setTuiWsStatus] = useState<EmbeddedTerminalWsStatus>("disconnected");
+  const [tuiActivityState, setTuiActivityState] = useState<
+    "idle" | "working" | "waiting_input"
+  >("idle");
+  const [pendingTuiAction, setPendingTuiAction] = useState<
+    "close_modal" | "change_agent" | "promote_plan" | null
+  >(null);
+  const [isStoppingTui, setIsStoppingTui] = useState(false);
+
+  // Estado da aba 2: Chat vinculado à DevTask
   const [conversationId, setConversationId] = useState<string | null>(null);
   const [messages, setMessages] = useState<InterviewMessageItem[]>([]);
   const [loadingChat, setLoadingChat] = useState(false);
@@ -127,15 +221,40 @@ export const InterviewWorkspaceModal: React.FC<InterviewWorkspaceModalProps> = (
 
   const chatAbortRef = useRef<AbortController | null>(null);
   const chatInputRef = useRef<HTMLTextAreaElement | null>(null);
+  const tuiPaneRef = useRef<EmbeddedTerminalPaneHandle | null>(null);
+  const tuiSessionRef = useRef<{
+    sessionId: string;
+    agentProfile: InterviewTerminalAgentProfile;
+    cwd: string;
+  } | null>(null);
+  tuiSessionRef.current = tuiSession;
+  const tuiActivityRef = useRef<"idle" | "working" | "waiting_input">("idle");
+  tuiActivityRef.current = tuiActivityState;
+  const workspaceIdRef = useRef(workspaceId);
+  workspaceIdRef.current = workspaceId;
+  const compilationDirtyRef = useRef(false);
+  const lastSyncedSummaryRef = useRef("");
 
   useEffect(() => {
     if (!open || !task) {
       chatAbortRef.current?.abort();
       chatAbortRef.current = null;
+      setTuiSession(null);
+      setTuiError(null);
+      setTuiActivityState("idle");
+      setTuiWsStatus("disconnected");
+      setPendingTuiAction(null);
+      compilationDirtyRef.current = false;
       return;
     }
 
     setActiveTab(initialTab);
+    setSelectedAgent("agy");
+    setTuiSession(null);
+    setTuiError(null);
+    setTuiActivityState("idle");
+    setTuiWsStatus("disconnected");
+    setPendingTuiAction(null);
     setChatInput("");
     setStreamingContent("");
     setChatError(null);
@@ -144,7 +263,10 @@ export const InterviewWorkspaceModal: React.FC<InterviewWorkspaceModalProps> = (
     setCurationMetrics(null);
     setCompilationPreviewMode(false);
 
-    setCompilationText(task.interview_summary || "");
+    const summary = task.interview_summary || "";
+    compilationDirtyRef.current = false;
+    lastSyncedSummaryRef.current = summary;
+    setCompilationText(summary);
     setPlanMarkdown(task.plan_markdown || "");
     setTargetFilesText(formatLinesList(task.target_files));
     setAcceptanceCriteriaText(formatLinesList(task.acceptance_criteria));
@@ -191,6 +313,103 @@ export const InterviewWorkspaceModal: React.FC<InterviewWorkspaceModalProps> = (
       cancelled = true;
     };
   }, [open, task?.id, workspaceId, initialTab]);
+
+  // Cleanup best-effort se o modal for desmontado bruscamente com sessão TUI ativa
+  useEffect(() => {
+    return () => {
+      const activeTui = tuiSessionRef.current;
+      const wsId = workspaceIdRef.current;
+      if (!activeTui || !wsId) return;
+      const token =
+        typeof window !== "undefined"
+          ? window.localStorage.getItem("softforge_access_token") || ""
+          : "";
+      try {
+        if (typeof fetch !== "undefined") {
+          const origin =
+            typeof window !== "undefined" &&
+            window.location?.origin &&
+            window.location.origin !== "null"
+              ? window.location.origin
+              : "http://localhost";
+          const url = new URL(
+            `/api/v1/workspaces/${wsId}/terminal/sessions/${activeTui.sessionId}`,
+            origin
+          ).toString();
+          void Promise.resolve(
+            fetch(url, {
+              method: "DELETE",
+              keepalive: true,
+              headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+            })
+          ).catch(() => undefined);
+        }
+      } catch {
+        // Ignora erro na desmontagem
+      }
+    };
+  }, []);
+
+  // Polling leve enquanto sessão TUI está aberta para refletir consolidação híbrida via CLI/MCP
+  useEffect(() => {
+    if (!open || !tuiSession || !workspaceId || !task?.id) return;
+    let stopped = false;
+
+    const timer = window.setInterval(() => {
+      if (stopped) return;
+      void (async () => {
+        try {
+          const polled = await getDevTaskById(workspaceId, task.id);
+          if (stopped) return;
+
+          const nextSummary = polled.interview_summary || "";
+          if (
+            !compilationDirtyRef.current &&
+            nextSummary &&
+            nextSummary !== lastSyncedSummaryRef.current
+          ) {
+            lastSyncedSummaryRef.current = nextSummary;
+            setCompilationText(nextSummary);
+            if (polled.self_evaluation) {
+              setSelfEvaluation(polled.self_evaluation);
+            }
+            if (polled.plan_markdown) setPlanMarkdown(polled.plan_markdown);
+            if (polled.target_files) setTargetFilesText(formatLinesList(polled.target_files));
+            if (polled.acceptance_criteria) {
+              setAcceptanceCriteriaText(formatLinesList(polled.acceptance_criteria));
+            }
+            if (polled.verification_command) {
+              setVerificationCommand(polled.verification_command);
+            }
+            if (polled.execution_prompt) setExecutionPrompt(polled.execution_prompt);
+            onTaskUpdated(polled);
+          }
+
+          if (polled.status === "planned") {
+            const sidToClose = tuiSessionRef.current?.sessionId;
+            if (sidToClose) {
+              tuiSessionRef.current = null;
+              setTuiSession(null);
+              try {
+                await closeInterviewTerminalSession(workspaceId, sidToClose);
+              } catch {
+                // Ignora se sessão já foi encerrada
+              }
+            }
+            onTaskUpdated(polled);
+            onClose();
+          }
+        } catch {
+          // Ignora falha transitória de polling
+        }
+      })();
+    }, 4000);
+
+    return () => {
+      stopped = true;
+      window.clearInterval(timer);
+    };
+  }, [open, tuiSession, workspaceId, task?.id, onTaskUpdated, onClose]);
 
   const compilationTokens = useMemo(
     () => estimatePromptTokens(compilationText),
@@ -317,6 +536,43 @@ export const InterviewWorkspaceModal: React.FC<InterviewWorkspaceModalProps> = (
     [task, workspaceId, isSendingMsg, chatInput, conversationId]
   );
 
+  const handleStartInterviewTerminal = useCallback(async () => {
+    if (!task || !workspaceId || isStartingTui) return;
+    setIsStartingTui(true);
+    setTuiError(null);
+    try {
+      const dims = tuiPaneRef.current?.getDimensions();
+      const res = await startTaskInterviewTerminal(workspaceId, task.id, {
+        agent_profile: selectedAgent,
+        cols: dims?.cols || 120,
+        rows: dims?.rows || 34,
+      });
+      setTuiActivityState("idle");
+      setTuiSession({
+        sessionId: res.session_id,
+        agentProfile: res.agent_profile,
+        cwd: res.cwd,
+      });
+      onTaskUpdated(res.task);
+    } catch (err: unknown) {
+      const statusCode = (err as { response?: { status?: number } })?.response?.status;
+      if (statusCode === 403) {
+        setTuiError(
+          "Iniciar o terminal TUI requer papel Admin ou Owner neste workspace. Você pode conduzir a entrevista pelas abas Chat ou Compilação."
+        );
+      } else {
+        setTuiError(
+          extractErrorMsg(
+            err,
+            "Ponte PTY do host indisponível no momento. Utilize as abas Chat ou Compilação."
+          )
+        );
+      }
+    } finally {
+      setIsStartingTui(false);
+    }
+  }, [task, workspaceId, isStartingTui, selectedAgent, onTaskUpdated]);
+
   const handleCompileInterview = useCallback(async () => {
     if (!task || !workspaceId || isCompiling) return;
     setIsCompiling(true);
@@ -325,10 +581,13 @@ export const InterviewWorkspaceModal: React.FC<InterviewWorkspaceModalProps> = (
     try {
       const res = await compileTaskInterview(workspaceId, task.id, {
         conversation_id: conversationId,
+        terminal_session_id: tuiSessionRef.current?.sessionId || null,
         additional_notes: compilationText.trim() || null,
         use_ai: true,
         save: true,
       });
+      compilationDirtyRef.current = false;
+      lastSyncedSummaryRef.current = res.compiled_markdown;
       setCompilationText(res.compiled_markdown);
       setCurationMetrics(res.curation);
       setSelfEvaluation(res.self_evaluation);
@@ -390,6 +649,8 @@ export const InterviewWorkspaceModal: React.FC<InterviewWorkspaceModalProps> = (
     setCompilationError(null);
     try {
       const updated = await updateTaskCompilation(workspaceId, task.id, compilationText);
+      compilationDirtyRef.current = false;
+      lastSyncedSummaryRef.current = compilationText;
       const evaluated = await selfEvaluateTask(workspaceId, task.id, {
         interview_summary: compilationText,
         plan_markdown: planMarkdown || updated.plan_markdown || null,
@@ -491,7 +752,7 @@ export const InterviewWorkspaceModal: React.FC<InterviewWorkspaceModalProps> = (
     showTempFeedback,
   ]);
 
-  const handlePromoteToPlan = useCallback(async () => {
+  const executePromoteToPlan = useCallback(async () => {
     if (!task || !workspaceId || isPromotingPlan || !canClosePlan) return;
     setIsPromotingPlan(true);
     setCompilationError(null);
@@ -529,22 +790,107 @@ export const InterviewWorkspaceModal: React.FC<InterviewWorkspaceModalProps> = (
     onClose,
   ]);
 
+  const stopActiveTuiSession = useCallback(async () => {
+    const cur = tuiSessionRef.current;
+    if (!cur || !workspaceId) return;
+    setIsStoppingTui(true);
+    tuiSessionRef.current = null;
+    setTuiSession(null);
+    setTuiActivityState("idle");
+    setTuiWsStatus("disconnected");
+    try {
+      await closeInterviewTerminalSession(workspaceId, cur.sessionId);
+    } catch {
+      // Ignora caso sessão já encerrada
+    } finally {
+      setIsStoppingTui(false);
+    }
+  }, [workspaceId]);
+
+  const runTuiGuardedAction = useCallback(
+    async (
+      action: "close_modal" | "change_agent" | "promote_plan",
+      force = false
+    ) => {
+      if (tuiSessionRef.current) {
+        if (!force && tuiActivityRef.current === "working") {
+          setPendingTuiAction(action);
+          return;
+        }
+        setPendingTuiAction(null);
+        await stopActiveTuiSession();
+      } else {
+        setPendingTuiAction(null);
+      }
+
+      if (action === "close_modal") {
+        onClose();
+      } else if (action === "change_agent") {
+        setTuiError(null);
+        setActiveTab("terminal");
+      } else if (action === "promote_plan") {
+        await executePromoteToPlan();
+      }
+    },
+    [stopActiveTuiSession, onClose, executePromoteToPlan]
+  );
+
+  const handleRequestCloseModal = useCallback(() => {
+    void runTuiGuardedAction("close_modal");
+  }, [runTuiGuardedAction]);
+
+  const handleRequestChangeAgent = useCallback(() => {
+    void runTuiGuardedAction("change_agent");
+  }, [runTuiGuardedAction]);
+
+  const handlePromoteToPlan = useCallback(() => {
+    void runTuiGuardedAction("promote_plan");
+  }, [runTuiGuardedAction]);
+
   if (!task) return null;
 
   const taskCode = task.code || task.formatted_number || `#${task.task_number}`;
 
+  const tuiDotClass =
+    tuiActivityState === "working"
+      ? "bg-amber-500 animate-pulse"
+      : tuiActivityState === "waiting_input"
+        ? "bg-red-500 animate-pulse"
+        : tuiWsStatus === "connected"
+          ? "bg-emerald-500"
+          : "bg-amber-500";
+
   return (
     <Modal
       open={open}
-      onClose={onClose}
+      onClose={handleRequestCloseModal}
       size="xl"
       allowFullscreenToggle
+      closeOnEsc={!tuiSession}
       icon={<IconMessages size={18} className="text-primary" />}
       title={`Entrevista — ${taskCode}`}
       subtitle={task.title}
       subHeader={
         <div className="flex flex-wrap items-center justify-between gap-2.5">
           <div role="tablist" aria-label="Etapas da Entrevista" className="flex items-center gap-1.5">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "terminal"}
+              data-testid="interview-tab-terminal"
+              onClick={() => setActiveTab("terminal")}
+              className={`inline-flex items-center gap-1.5 rounded-md border px-3 py-1 text-xs font-medium transition-colors ${
+                activeTab === "terminal"
+                  ? "border-primary bg-primary/10 text-primary"
+                  : "border-border bg-card text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              <IconTerminal2 size={14} />
+              <span>Terminal TUI</span>
+              {tuiSession && (
+                <span className={`h-2 w-2 rounded-full ${tuiDotClass}`} />
+              )}
+            </button>
             <button
               type="button"
               role="tab"
@@ -620,19 +966,24 @@ export const InterviewWorkspaceModal: React.FC<InterviewWorkspaceModalProps> = (
               type="button"
               size="sm"
               variant="outline"
-              onClick={onClose}
-              disabled={isPromotingPlan || isCompiling || isDraftingPlan}
+              data-testid="interview-modal-close-btn"
+              onClick={handleRequestCloseModal}
+              disabled={isPromotingPlan || isCompiling || isDraftingPlan || isStoppingTui}
               className="h-8 text-xs"
             >
               Fechar
             </Button>
-            {activeTab === "chat" ? (
+            {activeTab === "terminal" || activeTab === "chat" ? (
               <Button
                 type="button"
                 size="sm"
                 variant="default"
                 data-testid="interview-compile-btn"
-                disabled={isCompiling || isSendingMsg}
+                disabled={
+                  isCompiling ||
+                  isSendingMsg ||
+                  (activeTab === "terminal" && !tuiSession)
+                }
                 onClick={() => void handleCompileInterview()}
                 className="h-8 text-xs gap-1.5"
               >
@@ -673,7 +1024,185 @@ export const InterviewWorkspaceModal: React.FC<InterviewWorkspaceModalProps> = (
         </>
       }
     >
-      {activeTab === "chat" ? (
+      {pendingTuiAction && (
+        <div
+          data-testid="interview-tui-working-confirm"
+          role="alert"
+          className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-md border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-foreground"
+        >
+          <div className="flex items-start gap-2 min-w-0">
+            <IconAlertTriangle size={15} className="shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
+            <span>
+              O agente está trabalhando nesta sessão TUI. Confirma encerrar a sessão efêmera agora?
+            </span>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => setPendingTuiAction(null)}
+              className="h-7 text-[11px]"
+            >
+              Continuar na Entrevista
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="destructive"
+              data-testid="interview-tui-confirm-stop-btn"
+              disabled={isStoppingTui}
+              onClick={() => void runTuiGuardedAction(pendingTuiAction, true)}
+              className="h-7 text-[11px]"
+            >
+              {isStoppingTui ? "Encerrando..." : "Encerrar sessão"}
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {/* Aba Terminal TUI: Pré-início enxuto ou EmbeddedTerminalPane vivo mesmo ao alternar abas */}
+      {activeTab === "terminal" && !tuiSession && (
+        <div data-testid="interview-tui-prestart" className="space-y-4 text-xs">
+          <div className="rounded-md border border-border bg-muted/25 p-3 space-y-1">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <span className="font-semibold text-foreground">Instrução inicial da tarefa</span>
+              <span className="font-mono text-[11px] text-muted-foreground">
+                Domínio: {task.domain_target || "softforge.redepronta.com"}
+              </span>
+            </div>
+            <p className="text-xs text-muted-foreground whitespace-pre-wrap break-words leading-relaxed">
+              {(task.instruction || task.description || "").trim() || "Sem instrução detalhada inicial."}
+            </p>
+          </div>
+
+          {tuiError && (
+            <div
+              data-testid="interview-tui-error"
+              role="alert"
+              className="rounded-md border border-destructive/30 bg-destructive/10 p-3 flex flex-wrap items-center justify-between gap-2 text-destructive"
+            >
+              <div className="flex items-start gap-2 min-w-0">
+                <IconAlertTriangle size={15} className="shrink-0 mt-0.5" />
+                <span>{tuiError}</span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setActiveTab("chat")}
+                  className="h-7 text-[11px]"
+                >
+                  Usar Chat
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setActiveTab("compilation")}
+                  className="h-7 text-[11px]"
+                >
+                  Ir para Compilação
+                </Button>
+              </div>
+            </div>
+          )}
+
+          <div className="rounded-md border border-border bg-card p-4 space-y-3">
+            <div className="space-y-0.5">
+              <h3 className="text-xs font-semibold text-foreground">
+                Escolha o Agente para conduzir a entrevista TUI
+              </h3>
+              <p className="text-[11px] text-muted-foreground">
+                Sessão efêmera isolada, somente leitura (sem safety-gate), herdando automaticamente o diretório DEV do projeto.
+              </p>
+            </div>
+
+            <div
+              role="radiogroup"
+              aria-label="Agente de entrevista"
+              className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2"
+            >
+              {INTERVIEW_TERMINAL_AGENTS.map((ag) => {
+                const isSelected = selectedAgent === ag.id;
+                return (
+                  <button
+                    key={ag.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={isSelected}
+                    data-testid={`interview-agent-option-${ag.id}`}
+                    onClick={() => setSelectedAgent(ag.id)}
+                    className={`rounded-md border p-3 text-left transition-colors space-y-1 ${
+                      isSelected
+                        ? "border-primary bg-primary/10 text-foreground"
+                        : "border-border bg-background text-muted-foreground hover:border-border/80 hover:text-foreground"
+                    }`}
+                  >
+                    <div className="flex items-center gap-2 font-semibold text-xs text-foreground">
+                      <span className="text-primary">{renderAgentIcon(ag.id, 15)}</span>
+                      <span>{ag.label}</span>
+                    </div>
+                    <p className="text-[11px] text-muted-foreground leading-snug">
+                      {ag.description}
+                    </p>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex items-center justify-end pt-1">
+              <Button
+                type="button"
+                size="sm"
+                variant="default"
+                data-testid="interview-tui-start-btn"
+                disabled={isStartingTui}
+                onClick={() => void handleStartInterviewTerminal()}
+                className="h-8 px-4 text-xs gap-1.5"
+              >
+                <IconPlayerPlay size={14} />
+                <span>{isStartingTui ? "Iniciando..." : "Iniciar"}</span>
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {tuiSession && LazyEmbeddedTerminalPane && (
+        <div
+          data-testid="interview-tui-pane-wrapper"
+          className={
+            activeTab === "terminal"
+              ? "flex flex-col h-[520px] min-h-[420px] flex-1 overflow-hidden rounded-md border border-border bg-background"
+              : "hidden"
+          }
+        >
+          <React.Suspense fallback={<div className="p-4 text-xs text-muted-foreground">Carregando emulador TUI...</div>}>
+            <LazyEmbeddedTerminalPane
+              ref={tuiPaneRef}
+              workspaceId={workspaceId}
+              sessionId={tuiSession.sessionId}
+              profile={tuiSession.agentProfile}
+              active={open && activeTab === "terminal"}
+              showCompactToolbar
+              agentLabel={
+                INTERVIEW_TERMINAL_AGENTS.find((a) => a.id === tuiSession.agentProfile)?.label ||
+                tuiSession.agentProfile
+              }
+              agentIcon={renderAgentIcon(tuiSession.agentProfile, 14)}
+              cwd={tuiSession.cwd}
+              onChangeAgent={handleRequestChangeAgent}
+              onStatusChange={setTuiWsStatus}
+              onActivityChange={(_sid, st) => setTuiActivityState(st)}
+              containerClassName="bg-card"
+            />
+          </React.Suspense>
+        </div>
+      )}
+
+      {activeTab === "chat" && (
         <div className="space-y-4 text-xs">
           {/* Contexto curado resumido da tarefa */}
           <div className="rounded-md border border-border bg-muted/25 p-3 space-y-1">
@@ -815,7 +1344,9 @@ export const InterviewWorkspaceModal: React.FC<InterviewWorkspaceModalProps> = (
             </div>
           </div>
         </div>
-      ) : (
+      )}
+
+      {activeTab === "compilation" && (
         <div className="space-y-4 text-xs">
           {compilationError && (
             <div
@@ -917,7 +1448,10 @@ export const InterviewWorkspaceModal: React.FC<InterviewWorkspaceModalProps> = (
                 id="interview-compilation-editor"
                 rows={12}
                 value={compilationText}
-                onChange={(e) => setCompilationText(e.target.value)}
+                onChange={(e) => {
+                  compilationDirtyRef.current = true;
+                  setCompilationText(e.target.value);
+                }}
                 disabled={isCompiling || isSavingCompilation}
                 placeholder="Clique em 'Compilar' na aba Chat ou em 'Modelo' para estruturar Objetivo, Contexto, Escopo (Inclui / Não inclui), Decisões, Premissas, Perguntas em Aberto, Riscos, Arquivos, Critérios de Aceite, Verificação e Parking Lot..."
                 className="w-full rounded-md border border-input bg-background px-3.5 py-2.5 font-mono text-xs leading-relaxed text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-hidden resize-y"

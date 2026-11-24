@@ -109,18 +109,6 @@ class AiConversation(Base):
         String(120),
         nullable=True,
     )
-    prompt_tokens: Mapped[int | None] = mapped_column(
-        Integer,
-        nullable=True,
-    )
-    completion_tokens: Mapped[int | None] = mapped_column(
-        Integer,
-        nullable=True,
-    )
-    latency_ms: Mapped[int | None] = mapped_column(
-        Integer,
-        nullable=True,
-    )
 
     messages: Mapped[list["AiMessage"]] = relationship(
         "AiMessage",

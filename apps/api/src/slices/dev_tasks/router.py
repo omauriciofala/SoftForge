@@ -28,6 +28,8 @@ from src.slices.dev_tasks.schemas import (
     DevTaskExecuteRequest,
     DevTaskExecuteResponse,
     DevTaskFail,
+    DevTaskInterviewTerminalRequest,
+    DevTaskInterviewTerminalResponse,
     DevTaskListResponse,
     DevTaskNoteCreate,
     DevTaskNoteResponse,
@@ -62,6 +64,7 @@ from src.slices.dev_tasks.service import (
     resolve_project_ref_for_dev_task,
     return_dev_task,
     start_interview_dev_task,
+    start_interview_terminal_session,
     submit_dev_task,
     update_dev_task,
 )
@@ -303,6 +306,37 @@ async def compile_interview(
         req=req or DevTaskCompileInterviewRequest(),
         user_id=current_user.id,
     )
+
+
+@router.post("/{task_id}/interview/terminal", response_model=DevTaskInterviewTerminalResponse)
+async def start_interview_terminal(
+    workspace_id: uuid.UUID,
+    task_id: str,
+    req: DevTaskInterviewTerminalRequest,
+    current_user: Annotated[User, Depends(get_current_user)],
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+    request: Request,
+) -> DevTaskInterviewTerminalResponse:
+    _ = membership
+    result = await start_interview_terminal_session(
+        session=session,
+        workspace_id=workspace_id,
+        task_id=task_id,
+        req=req,
+        user_id=current_user.id,
+        user_email=current_user.email,
+    )
+    await log_audit_event(
+        action="dev_task.interview_terminal_started",
+        resource_type="dev_task",
+        resource_id=str(result.task.id),
+        workspace_id=workspace_id,
+        user_id=current_user.id,
+        user_email=current_user.email,
+        request=request,
+    )
+    return result
 
 
 @router.post("/{task_id}/interview/draft-plan", response_model=DevTaskDraftPlanResponse)

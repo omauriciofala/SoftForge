@@ -71,8 +71,12 @@ async def get_catalog_endpoint(
     workspace_id: uuid.UUID,
     _member: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.VIEWER))],
     session: Annotated[AsyncSession, Depends(get_db)],
+    capability: AiCapabilityLiteral | None = Query(
+        default=None,
+        description="Filtra os modelos ativos retornados pela capacidade informada (ex.: chat, audio_transcription).",
+    ),
 ) -> AiCatalogResponse:
-    return await get_public_catalog(session, workspace_id)
+    return await get_public_catalog(session, workspace_id, capability=capability)
 
 
 @router.get(

@@ -474,14 +474,28 @@ export const WebmailView: React.FC = () => {
   const handleApplyAction = async (
     action: WebmailActionType,
     accountId: string,
-    emailIds: string[]
+    emailIds: string[],
+    senderEmails?: string[]
   ) => {
     try {
       await webmailApi.applyActions(workspaceId, {
         action,
-        targets: [{ account_id: accountId, email_ids: emailIds }],
+        targets: [
+          {
+            account_id: accountId,
+            email_ids: emailIds,
+            ...(senderEmails && senderEmails.length
+              ? { sender_emails: senderEmails }
+              : {}),
+          },
+        ],
       });
-      if (action === "archive" || action === "spam" || action === "trash") {
+      if (
+        action === "archive" ||
+        action === "spam" ||
+        action === "not_spam" ||
+        action === "trash"
+      ) {
         setSelectedThreadRef(null);
       }
       setCheckedEmails({});
@@ -962,11 +976,17 @@ export const WebmailView: React.FC = () => {
               thread={threadDetailQuery.data || null}
               loading={threadDetailQuery.isFetching}
               isListCollapsed={isListCollapsed}
+              isSpamFolder={effectiveFolder === "spam"}
               onToggleListCollapsed={toggleListCollapsed}
               onReplyAction={handleReplyAction}
-              onMessageAction={(action, emailIds) => {
+              onMessageAction={(action, emailIds, senderEmails) => {
                 if (selectedThreadRef) {
-                  void handleApplyAction(action, selectedThreadRef.accountId, emailIds);
+                  void handleApplyAction(
+                    action,
+                    selectedThreadRef.accountId,
+                    emailIds,
+                    senderEmails
+                  );
                 }
               }}
               onDownloadAttachment={(msgId, att) => void handleDownloadAttachment(msgId, att)}

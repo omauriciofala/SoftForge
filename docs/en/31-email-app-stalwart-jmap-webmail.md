@@ -24,6 +24,7 @@ The **`E-mail` App** (`/mail/*`) is SoftForge's native corporate webmail client 
 ## Primary Routes
 
 - `/mail/inbox`, `/mail/favoritos`, `/mail/enviados`, `/mail/rascunhos`, `/mail/arquivo`, `/mail/spam`, `/mail/lixeira`
+- `/mail/spam` — opening a message shows the **Não é spam** (Not spam) bar, Gmail-style: moves the message to the Inbox and records the sender in the allowlist (`webmail_spam_allowlist` + managed Sieve script `sf_auto_forward`)
 - `/mail/config/{contas,dominios,assinaturas,ferias}` — Account/team management & Sieve forwarding, domains/DKIM/catch-all, signatures, and JMAP `VacationResponse`.
 
 ## Native MCP Tools (`slices/webmail/mcp.py`)

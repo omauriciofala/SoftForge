@@ -189,6 +189,7 @@ export const ConversaThreadAuditView: React.FC = () => {
 
   const [thread, setThread] = useState<AuditThreadDetail | null>(null);
   const [messages, setMessages] = useState<AuditMessageItem[]>([]);
+  const [globalAiEnabled, setGlobalAiEnabled] = useState(true);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -247,11 +248,21 @@ export const ConversaThreadAuditView: React.FC = () => {
       const loadedThread = threadRes.data;
       setThread(loadedThread);
 
-      const msgsRes = await AXIOS_INSTANCE.get<AuditMessageItem[]>(
-        `/api/v1/workspaces/${workspaceId}/conversa/threads/${loadedThread.id}/messages`
-      );
+      const [msgsRes, agentCfgRes] = await Promise.all([
+        AXIOS_INSTANCE.get<AuditMessageItem[]>(
+          `/api/v1/workspaces/${workspaceId}/conversa/threads/${loadedThread.id}/messages`
+        ),
+        AXIOS_INSTANCE.get<{ is_enabled?: boolean }>(
+          `/api/v1/workspaces/${workspaceId}/conversa/agent/config`
+        ).catch(() => ({ data: { is_enabled: true } })),
+      ]);
       if (fetchReqSeqRef.current !== reqSeq) return;
       setMessages(msgsRes.data);
+      setGlobalAiEnabled(
+        typeof agentCfgRes?.data?.is_enabled === "boolean"
+          ? agentCfgRes.data.is_enabled
+          : true
+      );
     } catch (err: any) {
       if (fetchReqSeqRef.current !== reqSeq) return;
       setErrorMsg(
@@ -638,7 +649,11 @@ export const ConversaThreadAuditView: React.FC = () => {
               <div className="flex items-center justify-between gap-2 pt-1 border-t border-border/60">
                 <span className="text-muted-foreground">Automação IA:</span>
                 <span className="font-medium text-foreground">
-                  {thread.ai_paused ? "IA desligada nesta conversa" : "IA ativa"}
+                  {!globalAiEnabled
+                    ? "IA desligada (IA Geral)"
+                    : thread.ai_paused
+                      ? "IA desligada nesta conversa"
+                      : "IA ativa"}
                 </span>
               </div>
             </div>

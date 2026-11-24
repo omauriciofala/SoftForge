@@ -39,47 +39,99 @@ def _normalize_forward_targets(raw_targets: list[str]) -> list[str]:
     return clean
 
 
+def _normalize_allowlist_senders(raw_senders: list[str]) -> list[str]:
+    clean: list[str] = []
+    seen: set[str] = set()
+    for item in raw_senders:
+        addr = str(item or "").strip().lower()
+        if not addr or any(ch in addr for ch in ('"', "\\", "\r", "\n", ";", " ")):
+            continue
+        if not _EMAIL_ADDR_RE.match(addr):
+            continue
+        if addr not in seen:
+            seen.add(addr)
+            clean.append(addr)
+    return clean
+
+
+def build_managed_sieve_script(
+    forward_to: list[str],
+    *,
+    keep_copy: bool = True,
+    skip_spam: bool = True,
+    allowlist_senders: list[str] | None = None,
+    forwarding_enabled: bool = True,
+) -> str:
+    """Gera script Sieve combinado: encaminhamento + allowlist de remetentes não-spam."""
+    targets = _normalize_forward_targets(forward_to)
+    allowlist = _normalize_allowlist_senders(list(allowlist_senders or []))
+    if not targets and not allowlist:
+        raise AppException(
+            message="Informe ao menos um e-mail válido para encaminhamento.",
+            status_code=400,
+            code="EMPTY_FORWARD_TARGETS",
+        )
+    meta_dict: dict[str, Any] = {
+        "forward_to": targets,
+        "keep_copy": bool(keep_copy),
+        "skip_spam": bool(skip_spam),
+    }
+    if allowlist:
+        meta_dict["allowlist"] = allowlist
+    if not forwarding_enabled:
+        meta_dict["forwarding_enabled"] = False
+    meta = json.dumps(meta_dict, separators=(",", ":"))
+    caps: list[str] = ['"mailbox"']
+    if targets and keep_copy and forwarding_enabled:
+        caps.insert(0, '"copy"')
+    if allowlist:
+        caps.extend(['"fileinto"', '"imap4flags"'])
+    lines = [
+        f"{_SIEVE_META_PREFIX} {meta}",
+        f"require [{', '.join(caps)}];",
+    ]
+    if allowlist:
+        addresses = ", ".join(f'"{addr}"' for addr in allowlist)
+        lines.extend(
+            [
+                f'if address :is "from" [{addresses}] {{',
+                '    addflag "$notjunk";',
+                '    removeflag "$junk";',
+                '    fileinto "INBOX";',
+                "}",
+            ]
+        )
+    if targets and forwarding_enabled:
+        redirects = "\n".join(
+            f'    redirect :copy "{addr}";' if keep_copy else f'    redirect "{addr}";'
+            for addr in targets
+        )
+        if skip_spam:
+            lines.extend(
+                [
+                    "if not anyof (",
+                    '    header :contains "X-Spam-Status" "Yes",',
+                    '    header :is "X-Spam-Flag" "YES"',
+                    ") {",
+                    redirects,
+                    "}",
+                ]
+            )
+        else:
+            lines.append("\n".join(line.lstrip() for line in redirects.splitlines()))
+    return "\n".join(lines) + "\n"
+
+
 def build_forwarding_sieve_script(
     forward_to: list[str],
     *,
     keep_copy: bool = True,
     skip_spam: bool = True,
 ) -> str:
-    """Gera script Sieve determinístico para encaminhamento com proteção anti-spam."""
-    targets = _normalize_forward_targets(forward_to)
-    if not targets:
-        raise AppException(
-            message="Informe ao menos um e-mail válido para encaminhamento.",
-            status_code=400,
-            code="EMPTY_FORWARD_TARGETS",
-        )
-    meta = json.dumps(
-        {"forward_to": targets, "keep_copy": bool(keep_copy), "skip_spam": bool(skip_spam)},
-        separators=(",", ":"),
+    """Compatibilidade: gera script de encaminhamento sem allowlist."""
+    return build_managed_sieve_script(
+        forward_to, keep_copy=keep_copy, skip_spam=skip_spam, allowlist_senders=None
     )
-    caps = ['"copy"', '"mailbox"'] if keep_copy else ['"mailbox"']
-    redirects = "\n".join(
-        f'    redirect :copy "{addr}";' if keep_copy else f'    redirect "{addr}";'
-        for addr in targets
-    )
-    lines = [
-        f"{_SIEVE_META_PREFIX} {meta}",
-        f"require [{', '.join(caps)}];",
-    ]
-    if skip_spam:
-        lines.extend(
-            [
-                "if not anyof (",
-                '    header :contains "X-Spam-Status" "Yes",',
-                '    header :is "X-Spam-Flag" "YES"',
-                ") {",
-                redirects,
-                "}",
-            ]
-        )
-    else:
-        lines.append("\n".join(line.lstrip() for line in redirects.splitlines()))
-    return "\n".join(lines) + "\n"
 
 
 def parse_forwarding_sieve_script(script_text: str) -> dict[str, Any]:
@@ -99,6 +151,10 @@ def parse_forwarding_sieve_script(script_text: str) -> dict[str, Any]:
                         ],
                         "keep_copy": bool(parsed.get("keep_copy", True)),
                         "skip_spam": bool(parsed.get("skip_spam", True)),
+                        "allowlist": _normalize_allowlist_senders(
+                            list(parsed.get("allowlist") or [])
+                        ),
+                        "forwarding_enabled": bool(parsed.get("forwarding_enabled", True)),
                     }
             except json.JSONDecodeError:
                 pass
@@ -110,6 +166,8 @@ def parse_forwarding_sieve_script(script_text: str) -> dict[str, Any]:
         "forward_to": list(dict.fromkeys(targets)),
         "keep_copy": has_copy,
         "skip_spam": has_spam_guard,
+        "allowlist": [],
+        "forwarding_enabled": True,
     }
 
 _STRIPPED_TAGS = {"script", "iframe", "object", "embed", "form", "meta", "link", "base", "applet"}
@@ -1046,98 +1104,80 @@ class StalwartClient:
         if "singleton" in not_upd:
             raise AppException(message=f"Erro ao salvar resposta de férias: {not_upd['singleton']}", status_code=400)
 
-    async def get_forwarding_rule(
-        self,
-        mailbox_email: str,
-        stalwart_account_id: str,
-    ) -> dict[str, Any]:
+    async def _find_managed_sieve_script(
+        self, mailbox_email: str, stalwart_account_id: str
+    ) -> dict[str, Any] | None:
         res = await self.jmap_call(
             ["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:sieve"],
             [["SieveScript/get", {"accountId": stalwart_account_id}, "0"]],
             mailbox_email=mailbox_email,
         )
         scripts = list(res["methodResponses"][0][1].get("list") or [])
-        target = next(
+        return next(
             (s for s in scripts if str(s.get("name") or "") == MANAGED_FORWARD_SCRIPT_NAME),
             None,
         )
-        if not target:
-            return {"is_enabled": False, "forward_to": [], "keep_copy": True, "skip_spam": True}
 
-        blob_id = str(target.get("blobId") or "")
-        parsed: dict[str, Any] = {"forward_to": [], "keep_copy": True, "skip_spam": True}
-        if blob_id:
-            raw_bytes, _ = await self.download_blob(
-                mailbox_email,
-                stalwart_account_id,
-                blob_id,
-                f"{MANAGED_FORWARD_SCRIPT_NAME}.sieve",
-                "application/sieve",
-            )
-            parsed = parse_forwarding_sieve_script(raw_bytes.decode("utf-8", errors="ignore"))
-        return {
-            "is_enabled": bool(target.get("isActive")),
-            "forward_to": parsed.get("forward_to", []),
-            "keep_copy": bool(parsed.get("keep_copy", True)),
-            "skip_spam": bool(parsed.get("skip_spam", True)),
-        }
-
-    async def set_forwarding_rule(
-        self,
-        mailbox_email: str,
-        stalwart_account_id: str,
-        *,
-        is_enabled: bool,
-        forward_to: list[str],
-        keep_copy: bool = True,
-        skip_spam: bool = True,
+    async def _read_managed_sieve_config(
+        self, mailbox_email: str, stalwart_account_id: str
     ) -> dict[str, Any]:
-        clean_targets = _normalize_forward_targets(forward_to)
-        res = await self.jmap_call(
-            ["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:sieve"],
-            [["SieveScript/get", {"accountId": stalwart_account_id}, "0"]],
-            mailbox_email=mailbox_email,
-        )
-        scripts = list(res["methodResponses"][0][1].get("list") or [])
-        existing = next(
-            (s for s in scripts if str(s.get("name") or "") == MANAGED_FORWARD_SCRIPT_NAME),
-            None,
-        )
-
-        if not clean_targets:
-            if is_enabled:
-                raise AppException(
-                    message="Informe ao menos um e-mail de destino para ativar o encaminhamento.",
-                    status_code=400,
-                )
-            if existing and existing.get("id"):
-                calls: list[list[Any]] = []
-                if existing.get("isActive"):
-                    calls.append(
-                        [
-                            "SieveScript/set",
-                            {"accountId": stalwart_account_id, "onSuccessDeactivateScript": True},
-                            "0",
-                        ]
-                    )
-                calls.append(
-                    [
-                        "SieveScript/set",
-                        {"accountId": stalwart_account_id, "destroy": [existing["id"]]},
-                        "1",
-                    ]
-                )
-                await self.jmap_call(["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:sieve"], calls, mailbox_email=mailbox_email)
+        target = await self._find_managed_sieve_script(mailbox_email, stalwart_account_id)
+        if not target or not target.get("blobId"):
             return {
-                "is_enabled": False,
                 "forward_to": [],
-                "keep_copy": bool(keep_copy),
-                "skip_spam": bool(skip_spam),
+                "keep_copy": True,
+                "skip_spam": True,
+                "allowlist": [],
+                "forwarding_enabled": True,
             }
-
-        script_src = build_forwarding_sieve_script(
-            clean_targets, keep_copy=keep_copy, skip_spam=skip_spam
+        raw_bytes, _ = await self.download_blob(
+            mailbox_email,
+            stalwart_account_id,
+            str(target["blobId"]),
+            f"{MANAGED_FORWARD_SCRIPT_NAME}.sieve",
+            "application/sieve",
         )
+        return parse_forwarding_sieve_script(raw_bytes.decode("utf-8", errors="ignore"))
+
+    async def _delete_managed_sieve_script(
+        self,
+        mailbox_email: str,
+        stalwart_account_id: str,
+        existing: dict[str, Any] | None,
+    ) -> None:
+        if not existing or not existing.get("id"):
+            return
+        calls: list[list[Any]] = []
+        if existing.get("isActive"):
+            calls.append(
+                [
+                    "SieveScript/set",
+                    {"accountId": stalwart_account_id, "onSuccessDeactivateScript": True},
+                    "0",
+                ]
+            )
+        calls.append(
+            [
+                "SieveScript/set",
+                {"accountId": stalwart_account_id, "destroy": [existing["id"]]},
+                "1",
+            ]
+        )
+        await self.jmap_call(
+            ["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:sieve"],
+            calls,
+            mailbox_email=mailbox_email,
+        )
+
+    async def _write_managed_sieve_script(
+        self,
+        mailbox_email: str,
+        stalwart_account_id: str,
+        script_src: str,
+        *,
+        existing: dict[str, Any] | None,
+        activate: bool,
+    ) -> None:
         uploaded = await self.upload_blob(
             mailbox_email,
             stalwart_account_id,
@@ -1165,13 +1205,13 @@ class StalwartClient:
         if existing and existing.get("id"):
             script_id = str(existing["id"])
             set_args["update"] = {script_id: {"blobId": blob_id}}
-            if is_enabled:
+            if activate:
                 set_args["onSuccessActivateScript"] = script_id
             elif existing.get("isActive"):
                 set_args["onSuccessDeactivateScript"] = True
         else:
             set_args["create"] = {"s0": {"name": MANAGED_FORWARD_SCRIPT_NAME, "blobId": blob_id}}
-            if is_enabled:
+            if activate:
                 set_args["onSuccessActivateScript"] = "#s0"
 
         set_res = await self.jmap_call(
@@ -1186,9 +1226,133 @@ class StalwartClient:
                     message=f"Stalwart recusou salvar regra Sieve ({err_key}): {set_body[err_key]}",
                     status_code=400,
                 )
+
+    async def get_forwarding_rule(
+        self,
+        mailbox_email: str,
+        stalwart_account_id: str,
+    ) -> dict[str, Any]:
+        target = await self._find_managed_sieve_script(mailbox_email, stalwart_account_id)
+        if not target:
+            return {
+                "is_enabled": False,
+                "forward_to": [],
+                "keep_copy": True,
+                "skip_spam": True,
+                "allowlist": [],
+            }
+        parsed = await self._read_managed_sieve_config(mailbox_email, stalwart_account_id)
+        return {
+            "is_enabled": bool(target.get("isActive"))
+            and bool(parsed.get("forwarding_enabled", True))
+            and bool(parsed.get("forward_to")),
+            "forward_to": parsed.get("forward_to", []),
+            "keep_copy": bool(parsed.get("keep_copy", True)),
+            "skip_spam": bool(parsed.get("skip_spam", True)),
+            "allowlist": parsed.get("allowlist", []),
+        }
+
+    async def set_forwarding_rule(
+        self,
+        mailbox_email: str,
+        stalwart_account_id: str,
+        *,
+        is_enabled: bool,
+        forward_to: list[str],
+        keep_copy: bool = True,
+        skip_spam: bool = True,
+    ) -> dict[str, Any]:
+        clean_targets = _normalize_forward_targets(forward_to)
+        existing = await self._find_managed_sieve_script(mailbox_email, stalwart_account_id)
+        parsed = await self._read_managed_sieve_config(mailbox_email, stalwart_account_id)
+        allowlist = list(parsed.get("allowlist") or [])
+
+        if not clean_targets:
+            if is_enabled:
+                raise AppException(
+                    message="Informe ao menos um e-mail de destino para ativar o encaminhamento.",
+                    status_code=400,
+                )
+            if allowlist:
+                script_src = build_managed_sieve_script(
+                    [],
+                    keep_copy=keep_copy,
+                    skip_spam=skip_spam,
+                    allowlist_senders=allowlist,
+                    forwarding_enabled=False,
+                )
+                await self._write_managed_sieve_script(
+                    mailbox_email,
+                    stalwart_account_id,
+                    script_src,
+                    existing=existing,
+                    activate=True,
+                )
+            else:
+                await self._delete_managed_sieve_script(
+                    mailbox_email, stalwart_account_id, existing
+                )
+            return {
+                "is_enabled": False,
+                "forward_to": [],
+                "keep_copy": bool(keep_copy),
+                "skip_spam": bool(skip_spam),
+                "allowlist": allowlist,
+            }
+
+        script_src = build_managed_sieve_script(
+            clean_targets,
+            keep_copy=keep_copy,
+            skip_spam=skip_spam,
+            allowlist_senders=allowlist,
+            forwarding_enabled=is_enabled,
+        )
+        await self._write_managed_sieve_script(
+            mailbox_email,
+            stalwart_account_id,
+            script_src,
+            existing=existing,
+            activate=bool(is_enabled) or bool(allowlist),
+        )
         return {
             "is_enabled": bool(is_enabled),
             "forward_to": clean_targets,
             "keep_copy": bool(keep_copy),
             "skip_spam": bool(skip_spam),
+            "allowlist": allowlist,
         }
+
+    async def set_spam_allowlist(
+        self,
+        mailbox_email: str,
+        stalwart_account_id: str,
+        senders: list[str],
+    ) -> dict[str, Any]:
+        """Sincroniza a lista de remetentes 'não é spam' no script Sieve gerenciado."""
+        allowlist = _normalize_allowlist_senders(senders)
+        existing = await self._find_managed_sieve_script(mailbox_email, stalwart_account_id)
+        parsed = await self._read_managed_sieve_config(mailbox_email, stalwart_account_id)
+        forward_to = list(parsed.get("forward_to") or [])
+        keep_copy = bool(parsed.get("keep_copy", True))
+        skip_spam = bool(parsed.get("skip_spam", True))
+        forwarding_enabled = bool(parsed.get("forwarding_enabled", True))
+
+        if not forward_to and not allowlist:
+            await self._delete_managed_sieve_script(mailbox_email, stalwart_account_id, existing)
+            return {"allowlist": []}
+
+        script_src = build_managed_sieve_script(
+            forward_to if forwarding_enabled else [],
+            keep_copy=keep_copy,
+            skip_spam=skip_spam,
+            allowlist_senders=allowlist,
+            forwarding_enabled=forwarding_enabled,
+        )
+        await self._write_managed_sieve_script(
+            mailbox_email,
+            stalwart_account_id,
+            script_src,
+            existing=existing,
+            activate=bool(allowlist) or (forwarding_enabled and bool(forward_to)),
+        )
+        return {"allowlist": allowlist}

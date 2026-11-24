@@ -313,7 +313,7 @@ export const DevTasksView: React.FC = () => {
   const [copiedPromptRef, setCopiedPromptRef] = useState<string | null>(null);
   const [copiedExecPromptRef, setCopiedExecPromptRef] = useState<string | null>(null);
   const [interviewModalTask, setInterviewModalTask] = useState<DevTask | null>(null);
-  const [interviewInitialTab, setInterviewInitialTab] = useState<InterviewTabKey>("chat");
+  const [interviewInitialTab, setInterviewInitialTab] = useState<InterviewTabKey>("terminal");
   const [showReopenForm, setShowReopenForm] = useState(false);
   const [reopenReason, setReopenReason] = useState("");
   const [isReopening, setIsReopening] = useState(false);
@@ -625,7 +625,7 @@ export const DevTasksView: React.FC = () => {
     void fetchTasks();
   };
 
-  const openInterviewModal = (task: DevTask, tab: InterviewTabKey = "chat") => {
+  const openInterviewModal = (task: DevTask, tab: InterviewTabKey = "terminal") => {
     setInterviewInitialTab(tab);
     setInterviewModalTask(task);
   };
@@ -842,6 +842,20 @@ export const DevTasksView: React.FC = () => {
     }
   };
 
+  const hasActiveFilters = Boolean(
+    searchQuery.trim() || projectFilter || sliceFilter || typeFilter
+  );
+
+  const clearInlineFilters = () => {
+    setProjectFilter("");
+    setSliceFilter("");
+    setTypeFilter("");
+    setSearchQuery("");
+    if (new URLSearchParams(search).has("project")) {
+      navigate(pathname, { replace: true });
+    }
+  };
+
   const resetFilters = () => {
     setProjectFilter("");
     setSliceFilter("");
@@ -951,16 +965,19 @@ export const DevTasksView: React.FC = () => {
                 searchPlaceholder="Buscar tipo..."
               />
             </div>
+            {hasActiveFilters && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={clearInlineFilters}
+                className="h-8 px-2 text-xs text-muted-foreground hover:text-foreground gap-1 shrink-0"
+              >
+                <IconX size={13} />
+                <span>Limpar</span>
+              </Button>
+            )}
           </div>
-        }
-        kebabMenu={
-          <ActionMenu align="right" title="Ações dos filtros">
-            <ActionMenuItem
-              icon={<IconX size={14} />}
-              label="Limpar"
-              onClick={resetFilters}
-            />
-          </ActionMenu>
         }
       />
 
@@ -1093,7 +1110,7 @@ export const DevTasksView: React.FC = () => {
                           <ActionMenuItem
                             icon={<IconMessages size={14} />}
                             label="Entrevista"
-                            onClick={() => openInterviewModal(task, "chat")}
+                            onClick={() => openInterviewModal(task, "terminal")}
                           />
                         </>
                       )}
@@ -1374,8 +1391,8 @@ export const DevTasksView: React.FC = () => {
                       type="button"
                       size="sm"
                       variant="default"
-                      onClick={() => openInterviewModal(selectedTask, "chat")}
-                      title="Abrir assistente de entrevista (Chat + Compilação)"
+                      onClick={() => openInterviewModal(selectedTask, "terminal")}
+                      title="Abrir assistente de entrevista (Terminal TUI + Chat + Compilação)"
                       className="h-7 px-2.5 text-[11px] gap-1"
                     >
                       <IconMessages size={13} />
@@ -1663,7 +1680,7 @@ export const DevTasksView: React.FC = () => {
                       type="button"
                       size="sm"
                       variant="default"
-                      onClick={() => openInterviewModal(selectedTask, "chat")}
+                      onClick={() => openInterviewModal(selectedTask, "terminal")}
                       className="h-7 text-xs gap-1"
                     >
                       <IconMessages size={13} />

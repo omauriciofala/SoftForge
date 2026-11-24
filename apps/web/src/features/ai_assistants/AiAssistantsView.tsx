@@ -45,7 +45,8 @@ export const AiAssistantsView: React.FC = () => {
   const [description, setDescription] = useState("");
   const [systemPrompt, setSystemPrompt] = useState("");
   const [promptTemplateId, setPromptTemplateId] = useState("");
-  const [selectedModelKey, setSelectedModelKey] = useState("");
+  const [selectedConnectionId, setSelectedConnectionId] = useState("");
+  const [selectedModelId, setSelectedModelId] = useState("");
   const [temperature, setTemperature] = useState("0.7");
   const [ragEnabled, setRagEnabled] = useState(true);
   const [isDefault, setIsDefault] = useState(false);
@@ -64,14 +65,15 @@ export const AiAssistantsView: React.FC = () => {
   });
 
   const catalogQuery = useQuery({
-    queryKey: aiProvidersKeys.catalog(wsId),
-    queryFn: () => getAiCatalog(wsId),
+    queryKey: [...aiProvidersKeys.catalog(wsId), "chat"],
+    queryFn: () => getAiCatalog(wsId, "chat"),
     enabled: Boolean(wsId),
   });
 
   const assistants = assistantsQuery.data || [];
   const prompts = promptsQuery.data || [];
   const catalogModels = catalogQuery.data?.models || [];
+  const rawCatalogConnections = catalogQuery.data?.connections;
 
   const invalidate = () => {
     void queryClient.invalidateQueries({ queryKey: aiAssistantsKeys.all(wsId) });
@@ -79,11 +81,8 @@ export const AiAssistantsView: React.FC = () => {
 
   const saveMutation = useMutation({
     mutationFn: async () => {
-      const [connIdPart, ...modelParts] = selectedModelKey
-        ? selectedModelKey.split("::")
-        : ["", ""];
-      const modelOverride = modelParts.join("::") || null;
-      const connId = connIdPart || null;
+      const connId = selectedConnectionId.trim() || null;
+      const modelOverride = connId ? selectedModelId.trim() || null : null;
       const parsedTemp = Math.min(2, Math.max(0, Number(temperature) || 0.7));
 
       const payload = {
@@ -142,17 +141,81 @@ export const AiAssistantsView: React.FC = () => {
     [prompts]
   );
 
-  const modelOptions: SearchableOption[] = useMemo(
+  const chatCatalogModels = useMemo(
     () =>
-      catalogModels
-        .filter((m) => m.capabilities.includes("chat") || m.capabilities.length === 0)
-        .map((m) => ({
-          value: `${m.connection_id}::${m.model_id}`,
-          label: `${m.display_name}`,
-          subtitle: `${m.connection_name} · ${m.model_id}`,
-        })),
+      catalogModels.filter(
+        (m) => m.capabilities.includes("chat") || m.capabilities.length === 0
+      ),
     [catalogModels]
   );
+
+  const catalogConnections = useMemo(() => {
+    if (Array.isArray(rawCatalogConnections) && rawCatalogConnections.length > 0) {
+      return rawCatalogConnections;
+    }
+    const seen = new Map<string, { id: string; name: string; provider_slug: string; is_active: boolean }>();
+    for (const m of chatCatalogModels) {
+      if (!seen.has(m.connection_id)) {
+        seen.set(m.connection_id, {
+          id: m.connection_id,
+          name: m.connection_name,
+          provider_slug: m.provider_slug,
+          is_active: true,
+        });
+      }
+    }
+    return Array.from(seen.values());
+  }, [rawCatalogConnections, chatCatalogModels]);
+
+  const connectionMap = useMemo(() => {
+    const map = new Map<string, { name: string; provider_slug: string }>();
+    for (const c of catalogConnections) {
+      map.set(c.id, { name: c.name, provider_slug: c.provider_slug });
+    }
+    for (const m of catalogModels) {
+      if (!map.has(m.connection_id)) {
+        map.set(m.connection_id, { name: m.connection_name, provider_slug: m.provider_slug });
+      }
+    }
+    return map;
+  }, [catalogConnections, catalogModels]);
+
+  const connectionOptions: SearchableOption[] = useMemo(
+    () =>
+      catalogConnections
+        .filter((c) => c.is_active)
+        .map((c) => ({
+          value: c.id,
+          label: c.name,
+          subtitle: c.provider_slug.toUpperCase(),
+        })),
+    [catalogConnections]
+  );
+
+  const connectionModelOptions: SearchableOption[] = useMemo(() => {
+    if (!selectedConnectionId) return [];
+    return chatCatalogModels
+      .filter((m) => m.connection_id === selectedConnectionId)
+      .map((m) => ({
+        value: m.model_id,
+        label: m.display_name || m.model_id,
+        subtitle: m.model_id,
+      }));
+  }, [chatCatalogModels, selectedConnectionId]);
+
+  const handleConnectionChange = (nextConnId: string) => {
+    setSelectedConnectionId(nextConnId);
+    if (!nextConnId) {
+      setSelectedModelId("");
+      return;
+    }
+    const belongsToNext = chatCatalogModels.some(
+      (m) => m.connection_id === nextConnId && m.model_id === selectedModelId
+    );
+    if (!belongsToNext) {
+      setSelectedModelId("");
+    }
+  };
 
   const openCreateModal = () => {
     setEditing(null);
@@ -160,7 +223,8 @@ export const AiAssistantsView: React.FC = () => {
     setDescription("");
     setSystemPrompt("Você é um assistente especialista do Workspace. Responda em português de forma clara.");
     setPromptTemplateId("");
-    setSelectedModelKey("");
+    setSelectedConnectionId("");
+    setSelectedModelId("");
     setTemperature("0.7");
     setRagEnabled(true);
     setIsDefault(false);
@@ -174,11 +238,8 @@ export const AiAssistantsView: React.FC = () => {
     setDescription(a.description || "");
     setSystemPrompt(a.system_prompt);
     setPromptTemplateId(a.prompt_template_id || "");
-    setSelectedModelKey(
-      a.provider_connection_id && a.model_override
-        ? `${a.provider_connection_id}::${a.model_override}`
-        : ""
-    );
+    setSelectedConnectionId(a.provider_connection_id || "");
+    setSelectedModelId(a.model_override || "");
     setTemperature(String(a.temperature ?? 0.7));
     setRagEnabled(a.rag_enabled);
     setIsDefault(a.is_default);
@@ -247,7 +308,7 @@ export const AiAssistantsView: React.FC = () => {
               <tr className="border-b border-border bg-muted/40 text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
                 <th className="w-12 py-2.5 px-3 text-center">Ações</th>
                 <th className="py-2.5 px-3">Nome</th>
-                <th className="py-2.5 px-3">Modelo</th>
+                <th className="py-2.5 px-3">Provedor / Modelo</th>
                 <th className="py-2.5 px-3">Temp</th>
                 <th className="py-2.5 px-3">RAG</th>
                 <th className="py-2.5 px-3">Padrão</th>
@@ -288,8 +349,35 @@ export const AiAssistantsView: React.FC = () => {
                       </div>
                     )}
                   </td>
-                  <td className="py-2 px-3 font-mono text-muted-foreground">
-                    {item.model_override || "Rota Padrão (Chat)"}
+                  <td className="py-2 px-3">
+                    {(() => {
+                      const connInfo = item.provider_connection_id
+                        ? connectionMap.get(item.provider_connection_id)
+                        : undefined;
+                      if (item.provider_connection_id) {
+                        return (
+                          <div>
+                            <div className="font-medium text-foreground">
+                              {connInfo?.name || "Conexão vinculada"}
+                            </div>
+                            <div className="text-[11px] font-mono text-muted-foreground">
+                              {item.model_override || "Padrão da conexão"}
+                            </div>
+                          </div>
+                        );
+                      }
+                      if (item.model_override) {
+                        return (
+                          <div>
+                            <div className="text-muted-foreground">Rota Padrão (Chat)</div>
+                            <div className="text-[11px] font-mono text-foreground">
+                              {item.model_override}
+                            </div>
+                          </div>
+                        );
+                      }
+                      return <span className="font-mono text-muted-foreground">Rota Padrão (Chat)</span>;
+                    })()}
                   </td>
                   <td className="py-2 px-3 font-mono">{item.temperature.toFixed(1)}</td>
                   <td className="py-2 px-3">{item.rag_enabled ? "Sim" : "Não"}</td>
@@ -357,35 +445,65 @@ export const AiAssistantsView: React.FC = () => {
             />
           </div>
 
+          <div className="space-y-1">
+            <label className="text-xs font-normal text-muted-foreground">
+              Prompt Base da Biblioteca (Opcional)
+            </label>
+            <SearchableSelect
+              options={promptOptions}
+              value={promptTemplateId}
+              onChange={(val) => {
+                setPromptTemplateId(val);
+                const found = prompts.find((p) => p.id === val);
+                if (found && !editing) {
+                  setSystemPrompt(found.content);
+                }
+              }}
+              placeholder="Selecionar template..."
+            />
+          </div>
+
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div className="space-y-1">
+            <div className="space-y-1" data-testid="assistant-connection-field">
               <label className="text-xs font-normal text-muted-foreground">
-                Prompt Base da Biblioteca (Opcional)
+                Provedor / Conexão (Opcional)
               </label>
               <SearchableSelect
-                options={promptOptions}
-                value={promptTemplateId}
-                onChange={(val) => {
-                  setPromptTemplateId(val);
-                  const found = prompts.find((p) => p.id === val);
-                  if (found && !editing) {
-                    setSystemPrompt(found.content);
-                  }
-                }}
-                placeholder="Selecionar template..."
+                options={connectionOptions}
+                value={selectedConnectionId}
+                onChange={handleConnectionChange}
+                placeholder="Herdar rota padrão (Chat)"
               />
             </div>
 
-            <div className="space-y-1">
+            <div className="space-y-1" data-testid="assistant-model-field">
               <label className="text-xs font-normal text-muted-foreground">
                 Modelo Específico (Opcional)
               </label>
-              <SearchableSelect
-                options={modelOptions}
-                value={selectedModelKey}
-                onChange={setSelectedModelKey}
-                placeholder="Herdar rota padrão do Catálogo"
-              />
+              {!selectedConnectionId ? (
+                <SearchableSelect
+                  options={[]}
+                  value=""
+                  onChange={() => {}}
+                  placeholder="Selecione um provedor para escolher modelo..."
+                  disabled
+                  clearable={false}
+                />
+              ) : connectionModelOptions.length > 0 ? (
+                <SearchableSelect
+                  options={connectionModelOptions}
+                  value={selectedModelId}
+                  onChange={setSelectedModelId}
+                  placeholder="Selecionar modelo de chat..."
+                />
+              ) : (
+                <ClearableInput
+                  value={selectedModelId}
+                  onChange={(e) => setSelectedModelId(e.target.value)}
+                  onClear={() => setSelectedModelId("")}
+                  placeholder="Digite o ID do modelo manualmente..."
+                />
+              )}
             </div>
           </div>
 

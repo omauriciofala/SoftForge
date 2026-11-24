@@ -52,6 +52,10 @@ class TerminalSessionCreateRequest(BaseModel):
         default=True,
         description="Quando verdadeiro nos perfis 'agy', 'claude', 'codex' e 'opencode', inicia respectivamente com '--dangerously-skip-permissions', '--dangerously-bypass-approvals-and-sandbox' ou '--auto'",
     )
+    ephemeral: bool = Field(
+        default=False,
+        description="Quando verdadeiro, cria sessão efêmera para o drawer global ou entrevista (oculta em /ia/<agente> até promoção e sem marcador safety-gate)",
+    )
 
 
 class TerminalResizeRequest(BaseModel):
@@ -179,4 +183,28 @@ class TerminalSnippetUpdateRequest(BaseModel):
 class TerminalSnippetListResponse(BaseModel):
     items: list[TerminalSnippetItem] = Field(
         ..., description="Catálogo consolidado de comandos rápidos (nativos + customizados do workspace)"
+    )
+
+
+class TerminalAgentSettingItem(BaseModel):
+    agent_profile: AgentExecutorProfile = Field(
+        ..., description="Perfil do agente IA no drawer global Terminal de Agentes"
+    )
+    is_enabled: bool = Field(
+        ..., description="Indica se o agente está habilitado e visível no drawer do workspace"
+    )
+
+
+class TerminalAgentSettingsResponse(BaseModel):
+    items: list[TerminalAgentSettingItem] = Field(
+        ...,
+        description="Configuração ordenada de habilitação dos 5 agentes no Terminal de Agentes",
+    )
+
+
+class TerminalAgentSettingsUpdateRequest(BaseModel):
+    items: list[TerminalAgentSettingItem] = Field(
+        ...,
+        min_length=1,
+        description="Lista de alterações de visibilidade por perfil de agente no workspace",
     )

@@ -1,4 +1,4 @@
-import { useEffect, useSyncExternalStore } from "react";
+import { useSyncExternalStore } from "react";
 
 export const CHAT_FONT_SIZE_STORAGE_KEY = "softforge_conversa_chat_font_size_px";
 export const CONVERSA_AGENT_CONFIG_UPDATED_EVENT = "softforge:conversa-agent-config-updated";
@@ -26,6 +26,7 @@ function readStoredChatFontSize(): number {
 }
 
 let cachedFontSize: number = readStoredChatFontSize();
+let storageUnavailable = false;
 const fontListeners = new Set<() => void>();
 let storageListenerAttached = false;
 
@@ -38,6 +39,7 @@ function ensureStorageListener(): void {
   storageListenerAttached = true;
   window.addEventListener("storage", (event) => {
     if (event.key !== CHAT_FONT_SIZE_STORAGE_KEY) return;
+    storageUnavailable = false;
     const next = readStoredChatFontSize();
     if (next !== cachedFontSize) {
       cachedFontSize = next;
@@ -47,10 +49,6 @@ function ensureStorageListener(): void {
 }
 
 export function getChatFontSize(): number {
-  const fresh = readStoredChatFontSize();
-  if (fresh !== cachedFontSize) {
-    cachedFontSize = fresh;
-  }
   return cachedFontSize;
 }
 
@@ -60,8 +58,9 @@ export function setChatFontSize(sizePx: number): number {
   if (typeof window !== "undefined") {
     try {
       window.localStorage.setItem(CHAT_FONT_SIZE_STORAGE_KEY, String(next));
+      storageUnavailable = false;
     } catch {
-      // Ignora erro de quota/privacidade mantendo estado em memória
+      storageUnavailable = true;
     }
   }
   notifyFontListeners();
@@ -82,6 +81,12 @@ export function resetChatFontSize(): number {
 
 function subscribeFontSize(listener: () => void): () => void {
   ensureStorageListener();
+  if (fontListeners.size === 0 && !storageUnavailable) {
+    const synced = readStoredChatFontSize();
+    if (synced !== cachedFontSize) {
+      cachedFontSize = synced;
+    }
+  }
   fontListeners.add(listener);
   return () => {
     fontListeners.delete(listener);
@@ -89,21 +94,11 @@ function subscribeFontSize(listener: () => void): () => void {
 }
 
 export function useChatFontSize(): number {
-  const size = useSyncExternalStore(
+  return useSyncExternalStore(
     subscribeFontSize,
     getChatFontSize,
     () => DEFAULT_CHAT_FONT_SIZE
   );
-
-  useEffect(() => {
-    const synced = readStoredChatFontSize();
-    if (synced !== cachedFontSize) {
-      cachedFontSize = synced;
-      notifyFontListeners();
-    }
-  }, []);
-
-  return size;
 }
 
 export function emitConversaAgentConfigUpdated(isEnabled: boolean): void {

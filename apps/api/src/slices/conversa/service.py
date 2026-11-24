@@ -13,6 +13,7 @@ from typing import cast as typing_cast
 
 import httpx
 from sqlalchemy import String, cast, exists, func, or_, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.config import settings
@@ -55,6 +56,7 @@ from src.slices.conversa.schemas import (
     ConversaGroupAddParticipantsResponse,
     ConversaGroupCreate,
     ConversaGroupMessageCreate,
+    ConversaGroupOpenDirectChatRequest,
     ConversaGroupParticipantFailure,
     ConversaGroupParticipantInput,
     ConversaGroupParticipantResponse,
@@ -3420,6 +3422,7 @@ async def list_group_participants(
             results.append(
                 ConversaGroupParticipantResponse(
                     jid=jid or f"{mention_token}@s.whatsapp.net",
+                    contact_id=matched_contact.id if matched_contact else None,
                     mention_token=mention_token,
                     lid_token=lid_token,
                     phone=raw_phone,
@@ -3485,6 +3488,7 @@ async def list_group_participants(
         results.append(
             ConversaGroupParticipantResponse(
                 jid=s_jid,
+                contact_id=matched_contact.id if matched_contact else None,
                 mention_token=s_tok,
                 lid_token=lid_tok,
                 phone=eff_phone,
@@ -3509,6 +3513,193 @@ async def list_group_participants(
         )
     )
     return results
+
+
+async def open_direct_chat_from_group(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    group_id: uuid.UUID,
+    req: ConversaGroupOpenDirectChatRequest,
+) -> ConversaThreadResponse:
+    """Resolve ou cria contato orgânico a partir de remetente de grupo e abre/reutiliza conversa 1:1."""
+    group = (
+        await session.execute(
+            select(ConversaWhatsAppGroup).where(
+                ConversaWhatsAppGroup.workspace_id == workspace_id,
+                ConversaWhatsAppGroup.id == group_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if group is None:
+        raise NotFoundException(message="Grupo de WhatsApp não encontrado.")
+
+    clean_jid = (req.sender_jid or "").strip()
+    jid_low = clean_jid.lower()
+    is_lid = jid_low.endswith("@lid")
+    jid_user_tok = _extract_jid_user_token(clean_jid) if clean_jid else ""
+
+    explicit_phone_digits = re.sub(r"\D+", "", str(req.sender_phone or ""))
+    jid_phone_digits = (
+        re.sub(r"\D+", "", jid_user_tok)
+        if (jid_user_tok and not is_lid and jid_user_tok.lower() not in ("operator", "unknown", "system"))
+        else ""
+    )
+    phone_digits = (
+        explicit_phone_digits
+        if len(explicit_phone_digits) >= 8
+        else (jid_phone_digits if len(jid_phone_digits) >= 8 else "")
+    )
+
+    matched_contact: ConversaContact | None = None
+    if req.contact_id is not None:
+        matched_contact = (
+            await session.execute(
+                select(ConversaContact).where(
+                    ConversaContact.workspace_id == workspace_id,
+                    ConversaContact.id == req.contact_id,
+                )
+            )
+        ).scalar_one_or_none()
+
+    if matched_contact is None:
+        ws_contacts = list(
+            (
+                await session.execute(
+                    select(ConversaContact).where(ConversaContact.workspace_id == workspace_id)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        valid_tok = (
+            jid_user_tok.lower()
+            if jid_user_tok and jid_user_tok.lower() not in ("operator", "unknown", "system")
+            else ""
+        )
+        for cand in ws_contacts:
+            c_ident = (cand.wa_identity or "").strip().lower()
+            c_uid = (cand.wa_user_id or "").strip().lower()
+            if jid_low and jid_low in (c_ident, c_uid):
+                matched_contact = cand
+                break
+            if valid_tok:
+                ident_tok = _extract_jid_user_token(c_ident).lower() if c_ident else ""
+                uid_tok = _extract_jid_user_token(c_uid).lower() if c_uid else ""
+                if valid_tok in (ident_tok, uid_tok):
+                    matched_contact = cand
+                    break
+
+        if matched_contact is None and phone_digits:
+            exact_keys, suffix_keys = _br_phone_lookup_keys(phone_digits)
+            for cand in ws_contacts:
+                c_phone = re.sub(r"\D+", "", str(cand.phone or ""))
+                c_ident_digits = (
+                    re.sub(r"\D+", "", _extract_jid_user_token(cand.wa_identity or ""))
+                    if not (cand.wa_identity or "").strip().lower().endswith("@lid")
+                    else ""
+                )
+                cand_values = [v for v in (c_phone, c_ident_digits) if len(v) >= 8]
+                if any(v in exact_keys or v[-10:] in suffix_keys or v[-8:] in suffix_keys for v in cand_values):
+                    matched_contact = cand
+                    break
+
+    if matched_contact is None:
+        if not phone_digits:
+            raise AppException(
+                message="Participante não possui contato vinculado ou telefone identificável para conversa direta.",
+                status_code=400,
+                code="GROUP_PARTICIPANT_PHONE_REQUIRED",
+            )
+
+        linked_person: Any | None = None
+        try:
+            from src.slices.pessoas.models import PessoasPerson
+        except ModuleNotFoundError:  # pragma: no cover
+            PessoasPerson = None  # type: ignore[assignment,misc]
+
+        if PessoasPerson is not None:
+            exact_keys, suffix_keys = _br_phone_lookup_keys(phone_digits)
+            person_by_exact: dict[str, Any | None] = {}
+            person_by_suffix: dict[str, Any | None] = {}
+            p_rows = (
+                await session.scalars(
+                    select(PessoasPerson).where(
+                        PessoasPerson.workspace_id == workspace_id,
+                        PessoasPerson.is_trashed.is_(False),
+                    )
+                )
+            ).all()
+            for p in p_rows:
+                for raw_p_phone in (p.ct_whatsapp_phone, p.ct_mobile_phone):
+                    p_ek, p_sk = _br_phone_lookup_keys(raw_p_phone)
+                    for ek in p_ek:
+                        _register_unique_person_phone_key(person_by_exact, ek, p)
+                    for sk in p_sk:
+                        _register_unique_person_phone_key(person_by_suffix, sk, p)
+            for ek in exact_keys:
+                if person_by_exact.get(ek) is not None:
+                    linked_person = person_by_exact[ek]
+                    break
+            if linked_person is None:
+                for sk in suffix_keys:
+                    if person_by_suffix.get(sk) is not None:
+                        linked_person = person_by_suffix[sk]
+                        break
+
+        initial_ficha: dict[str, Any] = {}
+        try:
+            from src.slices.brasilapi.service import resolve_brazil_ddd_from_phone
+
+            ddd_info = resolve_brazil_ddd_from_phone(phone_digits)
+            if ddd_info:
+                initial_ficha.setdefault("ddd", ddd_info[0])
+                initial_ficha.setdefault("uf", ddd_info[1])
+                initial_ficha.setdefault("estado", ddd_info[2])
+        except ImportError:
+            pass
+
+        clean_sender_name = (req.sender_name or "").strip()
+        if clean_sender_name and _is_generic_group_sender_name(
+            clean_sender_name, jid_user_tok or phone_digits
+        ):
+            clean_sender_name = ""
+        person_display = (
+            (getattr(linked_person, "profile_name", None) or getattr(linked_person, "name", None) or "").strip()
+            if linked_person is not None
+            else ""
+        )
+        contact_name = clean_sender_name or person_display or phone_digits
+
+        matched_contact = ConversaContact(
+            workspace_id=workspace_id,
+            channel="whatsapp",
+            wa_identity=phone_digits,
+            phone=phone_digits,
+            wa_user_id=clean_jid if (is_lid and jid_user_tok) else None,
+            name=contact_name[:160],
+            name_source="perfil",
+            source="organico",
+            person_id=linked_person.id if linked_person is not None else None,
+            ficha=initial_ficha,
+        )
+        session.add(matched_contact)
+        await session.flush()
+
+        if linked_person is not None:
+            if not getattr(linked_person, "is_contact", False):
+                linked_person.is_contact = True
+            if getattr(linked_person, "whatsapp_contact_id", None) is None:
+                linked_person.whatsapp_contact_id = matched_contact.id
+            session.add(linked_person)
+
+        await session.commit()
+        await session.refresh(matched_contact)
+
+    return await create_or_get_thread(
+        session,
+        workspace_id,
+        ConversaThreadCreate(contact_id=matched_contact.id, channel="whatsapp"),
+    )
 
 
 async def list_group_messages(
@@ -4615,7 +4806,14 @@ async def get_or_create_agent_config(
         external_bot_enabled=False,
     )
     session.add(cfg)
-    await session.commit()
+    try:
+        await session.commit()
+    except IntegrityError:
+        await session.rollback()
+        existing = (await session.execute(stmt)).scalar_one_or_none()
+        if existing is not None:
+            return existing
+        raise
     await session.refresh(cfg)
     return cfg
 
@@ -4846,8 +5044,14 @@ async def get_results_summary(
     resolved_threads_count = sum(
         1 for t in real_threads if t.status in ("resolved", "closed") or t.closed_at is not None
     )
-    agent_cfg = await get_or_create_agent_config(session, workspace_id)
-    if agent_cfg.is_enabled:
+    agent_is_enabled = (
+        await session.execute(
+            select(ConversaAgentConfig.is_enabled).where(
+                ConversaAgentConfig.workspace_id == workspace_id
+            )
+        )
+    ).scalar_one_or_none()
+    if agent_is_enabled is None or agent_is_enabled:
         ai_active_count = sum(1 for t in real_threads if not t.ai_paused)
         ai_active_pct = (
             round((ai_active_count / len(real_threads)) * 100.0, 1)

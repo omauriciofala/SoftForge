@@ -196,6 +196,10 @@ export const ProjectsView: React.FC = () => {
     }
   };
 
+  const hasActiveFilters = Boolean(
+    search.trim() || kindFilter || statusFilter || includeArchived
+  );
+
   const resetFilters = () => {
     setSearch("");
     setKindFilter("");
@@ -267,16 +271,19 @@ export const ProjectsView: React.FC = () => {
                 label="Arquivados"
               />
             </div>
+            {hasActiveFilters && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={resetFilters}
+                className="h-8 px-2 text-xs text-muted-foreground hover:text-foreground gap-1 shrink-0"
+              >
+                <IconX size={13} />
+                <span>Limpar</span>
+              </Button>
+            )}
           </div>
-        }
-        kebabMenu={
-          <ActionMenu align="right" title="Ações dos filtros">
-            <ActionMenuItem
-              icon={<IconX size={14} />}
-              label="Limpar filtros"
-              onClick={resetFilters}
-            />
-          </ActionMenu>
         }
       />
 

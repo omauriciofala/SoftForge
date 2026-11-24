@@ -208,6 +208,21 @@ async def get_ai_settings_overview(
     ws_cfg, user_cfg = await get_provider_configs(session, workspace_id, user_id)
 
     resolved_catalog = await _try_resolve_catalog_chat_route(session, workspace_id)
+    if resolved_catalog is None:
+        _, _, asst_conn_id, asst_model_override, _, _ = await _resolve_optional_assistant(
+            session,
+            workspace_id,
+            user_id,
+            None,
+        )
+        clean_asst_model = (asst_model_override or "").strip() or None
+        if asst_conn_id is not None or clean_asst_model is not None:
+            resolved_catalog = await _try_resolve_catalog_chat_route(
+                session,
+                workspace_id,
+                connection_id_override=asst_conn_id,
+                model_override=clean_asst_model,
+            )
     if resolved_catalog is not None:
         primary_conn = resolved_catalog.primary.connection
         return AiSettingsOverviewResponse(
