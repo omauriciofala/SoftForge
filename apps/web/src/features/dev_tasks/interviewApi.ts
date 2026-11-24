@@ -205,6 +205,7 @@ export async function compileTaskInterview(
   taskId: string,
   payload: {
     conversation_id?: string | null;
+    terminal_session_id?: string | null;
     additional_notes?: string | null;
     use_ai?: boolean;
     save?: boolean;
@@ -213,6 +214,56 @@ export async function compileTaskInterview(
   const res = await AXIOS_INSTANCE.post<CompileInterviewResponse>(
     `/api/v1/workspaces/${workspaceId}/dev-tasks/${taskId}/interview/compile`,
     payload
+  );
+  return res.data;
+}
+
+export type InterviewTerminalAgentProfile =
+  | "agy"
+  | "claude"
+  | "codex"
+  | "opencode"
+  | "hermes";
+
+export interface StartInterviewTerminalResponse {
+  task: DevTask;
+  session_id: string;
+  agent_profile: InterviewTerminalAgentProfile;
+  cwd: string;
+  prompt_preview: string;
+}
+
+export async function startTaskInterviewTerminal(
+  workspaceId: string,
+  taskId: string,
+  payload: {
+    agent_profile: InterviewTerminalAgentProfile;
+    cols?: number;
+    rows?: number;
+  }
+): Promise<StartInterviewTerminalResponse> {
+  const res = await AXIOS_INSTANCE.post<StartInterviewTerminalResponse>(
+    `/api/v1/workspaces/${workspaceId}/dev-tasks/${taskId}/interview/terminal`,
+    payload
+  );
+  return res.data;
+}
+
+export async function closeInterviewTerminalSession(
+  workspaceId: string,
+  sessionId: string
+): Promise<void> {
+  await AXIOS_INSTANCE.delete(
+    `/api/v1/workspaces/${workspaceId}/terminal/sessions/${sessionId}`
+  );
+}
+
+export async function getDevTaskById(
+  workspaceId: string,
+  taskId: string
+): Promise<DevTask> {
+  const res = await AXIOS_INSTANCE.get<DevTask>(
+    `/api/v1/workspaces/${workspaceId}/dev-tasks/${taskId}`
   );
   return res.data;
 }

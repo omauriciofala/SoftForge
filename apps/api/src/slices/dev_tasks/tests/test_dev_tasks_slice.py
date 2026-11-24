@@ -1880,3 +1880,159 @@ async def test_dev_tasks_interview_assistant_compile_draft_self_eval_and_guardra
     )
     assert "Prompt de Execução Curado:" in bootstrap_prompt
     assert task_code in bootstrap_prompt
+
+
+@pytest.mark.asyncio
+async def test_dev_tasks_interview_terminal_rbac_lifecycle_and_compile(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    auth_headers: dict[str, str],
+    test_workspace: dict,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from sqlalchemy import select
+
+    from src.slices.auth.models import User
+    from src.slices.dev_tasks import service as dt_service
+    from src.slices.terminal import service as term_service
+    from src.slices.terminal.schemas import TerminalSessionResponse
+    from src.slices.workspaces.models import WorkspaceMember, WorkspaceRole
+
+    ws_id = test_workspace["id"]
+
+    # Criar tarefa em '1. Nova' (new) -> rejeita /interview/terminal antes de entrar em '2. Entrevista'
+    res_create = await client.post(
+        f"/api/v1/workspaces/{ws_id}/dev-tasks",
+        headers=auth_headers,
+        json={
+            "title": "Entrevista TUI embutida H6Y",
+            "description": "Embutir terminal TUI com seletor de agente no modal de entrevista.",
+            "slice_name": "dev_tasks",
+            "status": "new",
+        },
+    )
+    assert res_create.status_code == 201, res_create.text
+    task = res_create.json()
+    task_id = task["id"]
+    task_code = task["code"]
+
+    res_wrong_stage = await client.post(
+        f"/api/v1/workspaces/{ws_id}/dev-tasks/{task_id}/interview/terminal",
+        headers=auth_headers,
+        json={"agent_profile": "agy"},
+    )
+    assert res_wrong_stage.status_code == 400
+
+    # Confirmar proposta: draft -> new ('1. Nova') -> mover para '2. Entrevista'
+    res_confirm = await client.post(
+        f"/api/v1/workspaces/{ws_id}/dev-tasks/{task_id}/confirm-new",
+        headers=auth_headers,
+    )
+    assert res_confirm.status_code == 200, res_confirm.text
+
+    res_iv = await client.post(
+        f"/api/v1/workspaces/{ws_id}/dev-tasks/{task_id}/interview",
+        headers=auth_headers,
+    )
+    assert res_iv.status_code == 200, res_iv.text
+
+    # RBAC negativa: usuário MEMBER recebe 403 em /interview/terminal
+    member_email = f"member_iv_{uuid.uuid4().hex[:8]}@softforge.com"
+    await client.post(
+        "/api/v1/auth/register",
+        json={"email": member_email, "password": "Password123!", "full_name": "Member IV"},
+    )
+    member_login = await client.post(
+        "/api/v1/auth/login",
+        json={"email": member_email, "password": "Password123!"},
+    )
+    member_headers = {"Authorization": f"Bearer {member_login.json()['access_token']}"}
+    u_row = (await db_session.execute(select(User).where(User.email == member_email))).scalar_one()
+    db_session.add(
+        WorkspaceMember(
+            workspace_id=uuid.UUID(ws_id),
+            user_id=u_row.id,
+            role=WorkspaceRole.MEMBER,
+        )
+    )
+    await db_session.commit()
+
+    res_forbidden = await client.post(
+        f"/api/v1/workspaces/{ws_id}/dev-tasks/{task_id}/interview/terminal",
+        headers=member_headers,
+        json={"agent_profile": "agy"},
+    )
+    assert res_forbidden.status_code == 403
+
+    # ADMIN dispara PTY efêmero sem safety-gate e com prompt /grill-me sem sobrescrever task.terminal_session_id
+    captured_spawn_kwargs: dict = {}
+
+    async def fake_spawn(**kwargs) -> TerminalSessionResponse:
+        captured_spawn_kwargs.update(kwargs)
+        return TerminalSessionResponse(
+            id="iv-tui-sess-01",
+            workspace_id=ws_id,
+            user_id=str(kwargs["user_id"]),
+            user_email=kwargs["user_email"],
+            profile=kwargs["profile"],
+            title=task_code,
+            cwd=kwargs["cwd"],
+            cols=kwargs.get("cols", 120),
+            rows=kwargs.get("rows", 34),
+            pid=51515,
+            is_alive=True,
+            exit_code=None,
+            created_at=1700000000.0,
+            last_activity_at=1700000000.0,
+            attached_clients=0,
+            execution_target="host",
+            activity_state="idle",
+            task_code=task_code,
+            task_persisted=False,
+        )
+
+    monkeypatch.setattr(dt_service, "spawn_agent_session_for_task", fake_spawn)
+
+    res_start = await client.post(
+        f"/api/v1/workspaces/{ws_id}/dev-tasks/{task_id}/interview/terminal",
+        headers=auth_headers,
+        json={"agent_profile": "agy", "cols": 130, "rows": 36},
+    )
+    assert res_start.status_code == 200, res_start.text
+    started = res_start.json()
+    assert started["session_id"] == "iv-tui-sess-01"
+    assert started["agent_profile"] == "agy"
+    assert started["cwd"] == "/var/www/dev-softforge.redepronta.com"
+    assert started["prompt_preview"].startswith("/grill-me ")
+    assert captured_spawn_kwargs["active_task_marker"] is None
+    assert captured_spawn_kwargs["ephemeral"] is True
+    assert captured_spawn_kwargs["skip_permissions"] is True
+    assert started["task"]["terminal_session_id"] is None
+
+    # Compilar com terminal_session_id incorpora transcrição limpa do RingBuffer PTY
+    async def fake_transcript(*, workspace_id: uuid.UUID, session_id: str, max_chars: int = 24000) -> str:
+        _ = (workspace_id, max_chars)
+        assert session_id == "iv-tui-sess-01"
+        return (
+            "Decisão: Manter 3 abas no InterviewWorkspaceModal.\n"
+            "Arquivo: `apps/web/src/features/dev_tasks/InterviewWorkspaceModal.tsx`\n"
+            "Critério de aceite: Preservar TUI viva ao trocar abas.\n"
+            "./tools/sf-cli/target/release/sf audit-design"
+        )
+
+    monkeypatch.setattr(term_service, "get_terminal_session_transcript", fake_transcript)
+
+    res_compile = await client.post(
+        f"/api/v1/workspaces/{ws_id}/dev-tasks/{task_id}/interview/compile",
+        headers=auth_headers,
+        json={
+            "terminal_session_id": "iv-tui-sess-01",
+            "use_ai": False,
+            "save": True,
+        },
+    )
+    assert res_compile.status_code == 200, res_compile.text
+    compiled = res_compile.json()["compiled_markdown"]
+    assert "InterviewWorkspaceModal.tsx" in compiled
+    assert "Manter 3 abas" in compiled
+

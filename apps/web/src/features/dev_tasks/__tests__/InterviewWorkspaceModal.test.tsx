@@ -4,7 +4,54 @@ import { AXIOS_INSTANCE } from "@/lib/api-client";
 import type { DevTask } from "../DevTasksView";
 import { InterviewWorkspaceModal } from "../InterviewWorkspaceModal";
 
-describe("InterviewWorkspaceModal — Chat Vinculado, Compilação e Promoção para Plano", () => {
+vi.mock("@/features/terminal/components/EmbeddedTerminalPane", async () => {
+  const React = await import("react");
+  return {
+    EmbeddedTerminalPane: React.forwardRef(
+      (
+        props: {
+          sessionId: string | null;
+          profile?: string;
+          onStatusChange?: (status: "connected") => void;
+          onActivityChange?: (sid: string, state: "idle" | "working") => void;
+          onChangeAgent?: () => void;
+        },
+        ref: React.Ref<unknown>
+      ) => {
+        React.useImperativeHandle(ref, () => ({
+          sendRawInput: vi.fn(),
+          copySelection: vi.fn().mockResolvedValue(true),
+          pasteClipboard: vi.fn().mockResolvedValue(true),
+          fit: vi.fn(),
+          focus: vi.fn(),
+          reconnect: vi.fn(),
+          getSelection: vi.fn().mockReturnValue(""),
+          getDimensions: vi.fn().mockReturnValue({ cols: 120, rows: 34 }),
+        }));
+        React.useEffect(() => {
+          props.onStatusChange?.("connected");
+        }, [props.sessionId]);
+        return (
+          <div data-testid={`mock-iv-xterm-${props.profile || "unknown"}-${props.sessionId}`}>
+            <button
+              type="button"
+              onClick={() => props.sessionId && props.onActivityChange?.(props.sessionId, "working")}
+            >
+              Simular working TUI
+            </button>
+            {props.onChangeAgent && (
+              <button type="button" onClick={props.onChangeAgent}>
+                Trocar Agente Mock
+              </button>
+            )}
+          </div>
+        );
+      }
+    ),
+  };
+});
+
+describe("InterviewWorkspaceModal — Terminal TUI, Chat Vinculado, Compilação e Promoção para Plano", () => {
   const baseTask: DevTask = {
     id: "task-iv-1",
     task_number: 220,
@@ -199,10 +246,15 @@ describe("InterviewWorkspaceModal — Chat Vinculado, Compilação e Promoção 
       />
     );
 
-    expect(await screen.findByTestId("interview-tab-chat")).toBeInTheDocument();
+    expect(await screen.findByTestId("interview-tab-terminal")).toHaveAttribute(
+      "aria-selected",
+      "true"
+    );
+    expect(screen.getByTestId("interview-tab-chat")).toBeInTheDocument();
     expect(screen.getByTestId("interview-tab-compilation")).toBeInTheDocument();
 
-    // Enviar mensagem no Chat -> cria conversa com dev_task_id e consome SSE
+    // Alterna para aba Chat -> envia mensagem com dev_task_id e consome SSE
+    fireEvent.click(screen.getByTestId("interview-tab-chat"));
     const chatBox = await screen.findByLabelText("Responder ou questionar o assistente");
     fireEvent.change(chatBox, { target: { value: "Qual o recorte principal?" } });
     fireEvent.click(screen.getByRole("button", { name: "Enviar" }));
@@ -256,5 +308,157 @@ describe("InterviewWorkspaceModal — Chat Vinculado, Compilação e Promoção 
       );
       expect(onClose).toHaveBeenCalled();
     });
+  });
+
+  it("aba Terminal TUI: exibe 5 agentes, inicia PTY efêmero, sobrevive à troca de abas, bloqueia Esc, compila transcrição e confirma working ao fechar", async () => {
+    vi.spyOn(AXIOS_INSTANCE, "get").mockImplementation(async (url: string) => {
+      if (url.includes("/ai-chat/conversations")) {
+        return { data: [] } as never;
+      }
+      if (url.endsWith(`/dev-tasks/${baseTask.id}`)) {
+        return { data: baseTask } as never;
+      }
+      return { data: {} } as never;
+    });
+
+    const compiledMd =
+      "## Objetivo\n- Entrevista TUI concluída.\n\n## Arquivos e Áreas Afetadas\n- `apps/web/src/features/dev_tasks/InterviewWorkspaceModal.tsx`\n\n## Critérios de Aceite\n- Manter 3 abas.\n\n## Verificação\n- `python3 tools/scripts/verify.py`";
+
+    const selfEval = {
+      score: 90,
+      readiness: "ready" as const,
+      can_promote_to_plan: true,
+      estimated_tokens: 120,
+      checks: [],
+      open_questions: [],
+      warnings: [],
+      evaluated_at: "2026-11-24T02:00:00Z",
+    };
+
+    const postSpy = vi
+      .spyOn(AXIOS_INSTANCE, "post")
+      .mockImplementation(async (url: string) => {
+        if (url.endsWith("/interview/terminal")) {
+          return {
+            data: {
+              task: baseTask,
+              session_id: "iv-sess-1",
+              agent_profile: "claude",
+              cwd: "/var/www/dev-softforge.redepronta.com",
+              prompt_preview: "Entrevista técnica estilo /grill-me...",
+            },
+          } as never;
+        }
+        if (url.endsWith("/interview/compile")) {
+          return {
+            data: {
+              task: { ...baseTask, interview_summary: compiledMd, self_evaluation: selfEval },
+              compiled_markdown: compiledMd,
+              conversation_id: null,
+              messages_used: 0,
+              used_llm: false,
+              curation: {
+                raw_tokens: 200,
+                compiled_tokens: 100,
+                tokens_saved: 100,
+                reduction_pct: 50.0,
+              },
+              self_evaluation: selfEval,
+            },
+          } as never;
+        }
+        return { data: {} } as never;
+      });
+
+    const deleteSpy = vi
+      .spyOn(AXIOS_INSTANCE, "delete")
+      .mockResolvedValue({ data: {} } as never);
+
+    const onClose = vi.fn();
+    const onTaskUpdated = vi.fn();
+
+    render(
+      <InterviewWorkspaceModal
+        open={true}
+        workspaceId="ws-1"
+        task={baseTask}
+        onClose={onClose}
+        onTaskUpdated={onTaskUpdated}
+      />
+    );
+
+    // Pré-início exibe exatamente os 5 seletores de agente + Iniciar
+    expect(await screen.findByTestId("interview-tui-prestart")).toBeInTheDocument();
+    for (const agentId of ["agy", "claude", "codex", "opencode", "hermes"]) {
+      expect(screen.getByTestId(`interview-agent-option-${agentId}`)).toBeInTheDocument();
+    }
+
+    fireEvent.click(screen.getByTestId("interview-agent-option-claude"));
+    fireEvent.click(screen.getByTestId("interview-tui-start-btn"));
+
+    await waitFor(() => {
+      expect(postSpy).toHaveBeenCalledWith(
+        "/api/v1/workspaces/ws-1/dev-tasks/task-iv-1/interview/terminal",
+        expect.objectContaining({ agent_profile: "claude", cols: 120, rows: 34 })
+      );
+    });
+
+    expect(await screen.findByTestId("mock-iv-xterm-claude-iv-sess-1")).toBeInTheDocument();
+
+    // Alternar para Chat e Compilação mantém o pane TUI vivo montado no DOM
+    fireEvent.click(screen.getByTestId("interview-tab-chat"));
+    expect(screen.getByTestId("mock-iv-xterm-claude-iv-sess-1")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId("interview-tab-terminal"));
+
+    // Esc não fecha modal com TUI ativa
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(onClose).not.toHaveBeenCalled();
+
+    // Compilar direto da aba Terminal TUI envia terminal_session_id
+    fireEvent.click(screen.getByTestId("interview-compile-btn"));
+    await waitFor(() => {
+      expect(postSpy).toHaveBeenCalledWith(
+        "/api/v1/workspaces/ws-1/dev-tasks/task-iv-1/interview/compile",
+        expect.objectContaining({ terminal_session_id: "iv-sess-1" })
+      );
+    });
+
+    // Simula agente working -> fechar modal exige confirmação e encerra sessão PTY ao confirmar
+    fireEvent.click(screen.getByTestId("interview-tab-terminal"));
+    fireEvent.click(screen.getByText("Simular working TUI"));
+    fireEvent.click(screen.getByTestId("interview-modal-close-btn"));
+    expect(await screen.findByTestId("interview-tui-working-confirm")).toBeInTheDocument();
+    expect(onClose).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByTestId("interview-tui-confirm-stop-btn"));
+    await waitFor(() => {
+      expect(deleteSpy).toHaveBeenCalledWith(
+        "/api/v1/workspaces/ws-1/terminal/sessions/iv-sess-1"
+      );
+      expect(onClose).toHaveBeenCalled();
+    });
+  });
+
+  it("exibe erro amigável com atalhos para Chat e Compilação quando POST /interview/terminal retorna 403", async () => {
+    vi.spyOn(AXIOS_INSTANCE, "get").mockResolvedValue({ data: [] } as never);
+    vi.spyOn(AXIOS_INSTANCE, "post").mockRejectedValue({
+      response: { status: 403, data: { detail: "Forbidden" } },
+    });
+
+    render(
+      <InterviewWorkspaceModal
+        open={true}
+        workspaceId="ws-1"
+        task={baseTask}
+        onClose={vi.fn()}
+        onTaskUpdated={vi.fn()}
+      />
+    );
+
+    fireEvent.click(await screen.findByTestId("interview-tui-start-btn"));
+    expect(await screen.findByTestId("interview-tui-error")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Usar Chat" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Ir para Compilação" })).toBeInTheDocument();
   });
 });

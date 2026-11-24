@@ -740,12 +740,76 @@ def _append_bullet(target: list[str], seen: set[str], value: str) -> None:
         target.append(clipped)
 
 
+def build_interview_bootstrap_prompt(
+    task: DevTask,
+    *,
+    agent_profile: str,
+    cwd: str,
+) -> str:
+    """Gera prompt bootstrap estilo /grill-me (Momento 1 somente leitura, sem safety-gate)."""
+    code = (task.code or task.formatted_number or str(task.id)).strip().upper()
+    domain_clean = (
+        (task.domain_target or "softforge.redepronta.com")
+        .strip()
+        .removeprefix("dev-")
+    )
+    raw_instr = (getattr(task, "instruction", None) or task.description or "").strip()
+    prev_summary = (task.interview_summary or "").strip()
+
+    reopen_note: str | None = None
+    notes_list = list(getattr(task, "notes", None) or [])
+    for note in reversed(notes_list):
+        content = (getattr(note, "content", None) or "").strip()
+        if not content:
+            continue
+        if "reaberta" in content.lower() or "homologação" in content.lower():
+            reopen_note = content
+            break
+
+    lines: list[str] = []
+    if agent_profile == "agy":
+        lines.append(
+            f"/grill-me Conduza a entrevista técnica interativa da tarefa {code} — {task.title}"
+        )
+    else:
+        lines.append(
+            f"Entrevista técnica estilo /grill-me para a tarefa {code} — {task.title}"
+        )
+
+    lines.extend(
+        [
+            f"Slice: {task.slice_name or 'core'} | Domínio: {domain_clean} | Diretório DEV: {cwd}",
+            "",
+            "Regras obrigatórias de Momento 1 (Entrevista — SOMENTE LEITURA):",
+            "- Explore o repositório em modo somente leitura antes de perguntar o que o código já responde.",
+            "- Faça 1 pergunta curta por vez, sempre com sua recomendação objetiva.",
+            "- NÃO edite código, NÃO crie arquivos e NÃO crie marcador safety-gate durante esta entrevista.",
+            (
+                "- Consolidação híbrida: se o operador aprovar fechar o plano, você pode gravar/fechar '3. Plano' via "
+                f"`python3 tools/scripts/dev_tasks.py plan {code}` ou MCP (plan_markdown, target_files, acceptance_criteria, "
+                "verification_command, execution_prompt), ou aguardar o operador clicar em 'Compilar' no modal."
+            ),
+        ]
+    )
+
+    if raw_instr:
+        lines.extend(["", f"Instrução inicial da tarefa:\n{raw_instr[:1800]}"])
+    if prev_summary:
+        lines.extend(["", f"Compilação anterior:\n{prev_summary[:1800]}"])
+    if reopen_note:
+        lines.extend(["", f"Nota prévia de reabertura/homologação:\n{reopen_note[:600]}"])
+
+    return "\n".join(lines).strip()
+
+
 def _deterministic_compile_interview(
     task: DevTask,
     messages: list[tuple[str, str]],
     additional_notes: str | None,
+    *,
+    terminal_transcript: str | None = None,
 ) -> str:
-    """Consolida instrução, compilação prévia, chat e notas nas 12 seções sem perder decisões."""
+    """Consolida instrução, compilação prévia, chat, terminal TUI e notas nas 12 seções sem perder decisões."""
     existing = parse_compilation_sections(task.interview_summary)
     buckets: dict[str, list[str]] = {k: [] for k in INTERVIEW_SECTION_TITLES}
     seen_map: dict[str, set[str]] = {k: set() for k in INTERVIEW_SECTION_TITLES}
@@ -766,6 +830,8 @@ def _deterministic_compile_interview(
         if content.startswith("**[Resposta Simulada"):
             continue
         raw_sources.append((role, content))
+    if terminal_transcript and terminal_transcript.strip():
+        raw_sources.append(("terminal", terminal_transcript.strip()))
     if additional_notes and additional_notes.strip():
         raw_sources.append(("notes", additional_notes.strip()))
 
@@ -860,13 +926,33 @@ async def compile_dev_task_interview(
     conv_id, messages = await _load_task_conversation_messages(
         session, workspace_id, task.id, req.conversation_id
     )
+    terminal_transcript = ""
+    if req.terminal_session_id and req.terminal_session_id.strip():
+        try:
+            from src.slices.terminal.service import get_terminal_session_transcript
+
+            terminal_transcript = await get_terminal_session_transcript(
+                workspace_id=workspace_id,
+                session_id=req.terminal_session_id.strip(),
+            )
+        except ImportError:
+            terminal_transcript = ""
+        except Exception as exc:
+            logger.warning("Não foi possível obter transcrição TUI na compilação: %s", exc)
+            terminal_transcript = ""
+
     notes_text = (req.additional_notes or "").strip()
     raw_chat_dump = "\n".join(
         f"[{role}] {content}" for role, content in messages[-24:]
     )
     raw_input_for_metrics = "\n\n".join(
         part
-        for part in ((task.description or "").strip(), raw_chat_dump, notes_text)
+        for part in (
+            (task.description or "").strip(),
+            raw_chat_dump,
+            terminal_transcript,
+            notes_text,
+        )
         if part
     ) or task.title
 
@@ -875,7 +961,12 @@ async def compile_dev_task_interview(
     provider_used: str | None = None
     model_used: str | None = None
 
-    if req.use_ai and (messages or notes_text or (task.description or "").strip()):
+    if req.use_ai and (
+        messages
+        or notes_text
+        or terminal_transcript
+        or (task.description or "").strip()
+    ):
         headings_list = "\n".join(f"## {h}" for h in INTERVIEW_SECTION_TITLES)
         system_prompt = (
             "Você é o Compilador de Entrevista do SoftForge. "
@@ -886,7 +977,8 @@ async def compile_dev_task_interview(
             f"Tarefa: {task.code} — {task.title} (Slice: {task.slice_name})\n"
             f"Instrução inicial:\n{(task.description or '').strip()[:1500]}\n\n"
             f"Compilação anterior:\n{(task.interview_summary or '').strip()[:1800]}\n\n"
-            f"Histórico da entrevista:\n{raw_chat_dump[:6000]}\n\n"
+            f"Histórico da entrevista (Chat):\n{raw_chat_dump[:4000]}\n\n"
+            f"Transcrição da sessão Terminal TUI:\n{terminal_transcript[:6000]}\n\n"
             f"Notas adicionais:\n{notes_text[:1500]}"
         )
         llm_out, prov, mod = await _try_llm_complete(
@@ -907,7 +999,12 @@ async def compile_dev_task_interview(
                 model_used = mod
 
     if compiled_md is None:
-        compiled_md = _deterministic_compile_interview(task, messages, notes_text)
+        compiled_md = _deterministic_compile_interview(
+            task,
+            messages,
+            notes_text,
+            terminal_transcript=terminal_transcript,
+        )
 
     curation = _curation_metrics(raw_input_for_metrics, compiled_md)
     self_eval = evaluate_dev_task_readiness(
@@ -931,7 +1028,8 @@ async def compile_dev_task_interview(
             note_type=DevTaskNoteType.DECISION.value,
             content=(
                 f"Compilação da entrevista atualizada (~{curation.compiled_tokens} tokens, "
-                f"{len(messages)} msg(s) analisada(s))."
+                f"{len(messages)} msg(s) analisada(s)"
+                f"{', com transcrição TUI' if terminal_transcript else ''})."
             ),
         )
         session.add(note)

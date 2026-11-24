@@ -319,6 +319,23 @@ class DevTaskExecuteResponse(BaseModel):
     prompt_preview: str
 
 
+class DevTaskInterviewTerminalRequest(BaseModel):
+    agent_profile: AgentExecutorProfile = Field(
+        default="agy",
+        description="Perfil do agente PTY que conduzirá a entrevista ('agy', 'claude', 'codex', 'opencode' ou 'hermes')",
+    )
+    cols: int = Field(default=120, ge=20, le=500, description="Largura inicial em colunas")
+    rows: int = Field(default=34, ge=5, le=200, description="Altura inicial em linhas")
+
+
+class DevTaskInterviewTerminalResponse(BaseModel):
+    task: DevTaskResponse
+    session_id: str
+    agent_profile: AgentExecutorProfile
+    cwd: str
+    prompt_preview: str
+
+
 class DevTaskSelfEvaluationCheck(BaseModel):
     id: str
     label: str
@@ -348,6 +365,11 @@ class DevTaskCompileInterviewRequest(BaseModel):
     conversation_id: uuid.UUID | None = Field(
         default=None,
         description="ID opcional da conversa vinculada em ai_conversations (usa a mais recente da tarefa se omitido)",
+    )
+    terminal_session_id: str | None = Field(
+        default=None,
+        max_length=64,
+        description="ID opcional da sessão PTY de entrevista para extrair transcrição limpa do RingBuffer",
     )
     additional_notes: str | None = Field(
         default=None,

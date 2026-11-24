@@ -2534,3 +2534,86 @@ async def update_terminal_agent_settings(
         ]
     )
 
+
+_TUI_BORDER_LINE_RE = re.compile(r"^[─━│┃╭╮╰╯┌┐└┘═║╔╗╚╝>•❯*>\s\-_]{2,}$")
+
+
+def _clean_terminal_transcript(raw_text: str, max_chars: int = 24000) -> str:
+    """Remove sequências ANSI e bordas decorativas TUI preservando diálogo e código."""
+    if not raw_text:
+        return ""
+    stripped = strip_ansi_sequences(raw_text)
+    cleaned_lines: list[str] = []
+    blank_streak = 0
+    for raw_line in stripped.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
+        line = raw_line.rstrip()
+        trimmed = line.strip()
+        if not trimmed:
+            blank_streak += 1
+            if blank_streak <= 1 and cleaned_lines:
+                cleaned_lines.append("")
+            continue
+        if _TUI_BORDER_LINE_RE.match(trimmed):
+            continue
+        if len(trimmed) == 1 and trimmed in "─━│┃╭╮╰╯┌┐└┘•❯":
+            continue
+        blank_streak = 0
+        cleaned_lines.append(line)
+
+    result = "\n".join(cleaned_lines).strip()
+    if len(result) > max_chars:
+        return result[-max_chars:].lstrip()
+    return result
+
+
+async def get_terminal_session_transcript(
+    *,
+    workspace_id: uuid.UUID,
+    session_id: str,
+    max_chars: int = 24000,
+) -> str:
+    """Extrai transcrição limpa do RingBuffer da sessão PTY (local ou ponte host)."""
+    ws_str = str(workspace_id)
+    local_sess = local_pty_manager.get_session(ws_str, session_id)
+    if local_sess:
+        raw = local_sess.buffer.snapshot().decode("utf-8", errors="replace")
+        return _clean_terminal_transcript(raw, max_chars=max_chars)
+
+    host, port, token = _bridge_settings()
+    if token:
+        writer: asyncio.StreamWriter | None = None
+        try:
+            reader, opened_writer = await asyncio.wait_for(
+                asyncio.open_connection(host, port, limit=8 * 1024 * 1024), timeout=3.5
+            )
+            writer = opened_writer
+            attach_req = {
+                "auth": token,
+                "cmd": "attach",
+                "workspace_id": ws_str,
+                "session_id": session_id,
+            }
+            opened_writer.write((json.dumps(attach_req) + "\n").encode("utf-8"))
+            await opened_writer.drain()
+            first_line = await asyncio.wait_for(reader.readline(), timeout=3.5)
+            if first_line:
+                first_msg = json.loads(first_line.decode("utf-8"))
+                if first_msg.get("ok"):
+                    raw_bytes = base64.b64decode(first_msg.get("data_b64", ""))
+                    raw = raw_bytes.decode("utf-8", errors="replace")
+                    return _clean_terminal_transcript(raw, max_chars=max_chars)
+        except Exception as exc:
+            logger.debug("Falha ao ler transcript via Host PTY Bridge: %s", exc)
+        finally:
+            if writer is not None:
+                try:
+                    writer.close()
+                except Exception:
+                    pass
+
+    raise HTTPException(
+        status_code=status.HTTP_404_NOT_FOUND,
+        detail="Sessão de terminal não encontrada para extração de transcrição.",
+    )
+
+
