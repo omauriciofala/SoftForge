@@ -182,4 +182,55 @@ describe("ProjectsView — Hub de Contexto de Código & Produto (/ia/projetos)",
       expect(window.location.pathname).toBe("/ia/agy");
     });
   });
+
+  it("remove kebab 'Ações dos filtros' e exibe botão inline 'Limpar' apenas quando há filtros ativos", async () => {
+    vi.spyOn(AXIOS_INSTANCE, "get").mockImplementation(async (url: string) => {
+      if (url.includes("/projects")) {
+        return {
+          data: {
+            items: [sampleProject],
+            total: 1,
+            limit: 100,
+            offset: 0,
+          },
+        } as never;
+      }
+      return { data: [] } as never;
+    });
+
+    render(
+      <RouterProvider>
+        <ProjectsView />
+      </RouterProvider>
+    );
+
+    expect(await screen.findByText("SoftForge Core")).toBeInTheDocument();
+    expect(screen.queryByTitle("Ações dos filtros")).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Limpar$/i })).toBeNull();
+
+    const searchInput = screen.getByPlaceholderText(
+      "Buscar por nome, slug, domínio ou stack..."
+    ) as HTMLInputElement;
+    fireEvent.change(searchInput, { target: { value: "SoftForge" } });
+
+    const clearBtn = await screen.findByRole("button", { name: /^Limpar$/i });
+    fireEvent.click(clearBtn);
+
+    await waitFor(() => {
+      expect(searchInput.value).toBe("");
+      expect(screen.queryByRole("button", { name: /^Limpar$/i })).toBeNull();
+    });
+
+    const archivedSwitch = screen.getByRole("switch", { name: /Arquivados/i });
+    fireEvent.click(archivedSwitch);
+    expect(archivedSwitch).toHaveAttribute("aria-checked", "true");
+
+    const clearFromSwitchBtn = await screen.findByRole("button", { name: /^Limpar$/i });
+    fireEvent.click(clearFromSwitchBtn);
+
+    await waitFor(() => {
+      expect(archivedSwitch).toHaveAttribute("aria-checked", "false");
+      expect(screen.queryByRole("button", { name: /^Limpar$/i })).toBeNull();
+    });
+  });
 });
