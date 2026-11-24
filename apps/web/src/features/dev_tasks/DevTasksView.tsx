@@ -67,6 +67,8 @@ type StatusFilterKey =
 const SUB_ROUTE_TO_STATUS: Record<string, StatusFilterKey> = {
   todas: "all",
   all: "all",
+  abertas: "new",
+  aberta: "new",
   nova: "new",
   new: "new",
   rascunho: "draft",
@@ -188,12 +190,12 @@ const PRIORITY_META: Record<string, { label: string; className: string }> = {
 
 const STATUS_META: Record<string, { label: string; dotClass: string; textClass: string }> = {
   new: {
-    label: "1. Nova",
+    label: "1. Aberta",
     dotClass: "bg-indigo-500",
     textClass: "font-medium text-indigo-600 dark:text-indigo-400",
   },
   draft: {
-    label: "1. Nova · Rascunho",
+    label: "1. Aberta · Rascunho",
     dotClass: "bg-slate-400",
     textClass: "text-muted-foreground",
   },
@@ -245,7 +247,7 @@ const STATUS_META: Record<string, { label: string; dotClass: string; textClass: 
 };
 
 const PIPELINE_STAGES: { key: string; label: string }[] = [
-  { key: "new", label: "1. Nova" },
+  { key: "new", label: "1. Aberta" },
   { key: "interview", label: "2. Entrevista" },
   { key: "planned", label: "3. Plano" },
   { key: "in_progress", label: "4. Em Execução" },
@@ -265,7 +267,7 @@ function getTaskInstruction(task: DevTask): string {
 }
 
 function normalizeStatusKey(status: string): string {
-  if (status === "nova") return "new";
+  if (status === "abertas" || status === "aberta" || status === "nova") return "new";
   if (status === "rascunho") return "draft";
   if (status === "todo") return "planned";
   if (status === "homologation") return "review";
@@ -795,7 +797,7 @@ export const DevTasksView: React.FC = () => {
         (err as { response?: { data?: { message?: string; detail?: string } } })?.response?.data
           ?.message ||
         (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail ||
-        "Não foi possível confirmar a tarefa em 1. Nova.";
+        "Não foi possível confirmar a tarefa em 1. Aberta.";
       setActionError(detail);
       setErrorMsg(detail);
     } finally {
@@ -1225,10 +1227,10 @@ export const DevTasksView: React.FC = () => {
           ) : (
             <button
               type="button"
-              onClick={() => navigate("/ia/tarefas/nova")}
+              onClick={() => navigate("/ia/tarefas/abertas")}
               className="text-xs font-medium text-primary hover:underline"
             >
-              Ver todas em 1. Nova
+              Ver todas em 1. Aberta
             </button>
           )}
         </div>
@@ -1557,7 +1559,7 @@ export const DevTasksView: React.FC = () => {
                           variant="default"
                           disabled={isTransitioningTask}
                           onClick={() => void handleConfirmNewTask(selectedTask)}
-                          title="Confirmar rascunho em 1. Nova"
+                          title="Confirmar rascunho em 1. Aberta"
                           className="h-7 px-2.5 text-[11px] gap-1"
                         >
                           <IconCheck size={13} />

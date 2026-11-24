@@ -7,10 +7,10 @@ description: "Gerencia tarefas autônomas de desenvolvimento criadas e executada
 
 > *"Never declare victory without automated verification. Never mix planning with execution."*
 
-**Regra de Domínio Inegociável (`ADR-0011` + Errata `JQ9-L4U`):** As tarefas de `/ia/tarefas/*` (`DevTasks`) seguem um **Pipeline Canônico de 6 Estágios** (`1. Nova` com subestado `Rascunho` → `2. Entrevista` → `3. Plano` → `4. Em Execução` → `5. Homologação` → `6. Concluída`) com separação estrita em **2 Momentos** e **Controlador Único em Produção (`softforge-prod-api`)**:
+**Regra de Domínio Inegociável (`ADR-0011` + Errata `JQ9-L4U`):** As tarefas de `/ia/tarefas/*` (`DevTasks`) seguem um **Pipeline Canônico de 6 Estágios** (`1. Aberta` com subestado `Rascunho`, listada em `/ia/tarefas/abertas` `Abertas` → `2. Entrevista` → `3. Plano` → `4. Em Execução` → `5. Homologação` → `6. Concluída`) com separação estrita em **2 Momentos** e **Controlador Único em Produção (`softforge-prod-api`)**:
 
-1. **Momento 1 (Definição): `1. Nova` (`draft` / `new`) → `2. Entrevista` (`interview`) → `3. Plano` (`planned`):**
-   - Agentes/MCP/CLI criam tarefa-raiz em `1. Nova · Rascunho` (`draft`, padrão) aguardando confirmação humana; o modal UI salva direto como confirmada em `1. Nova` (`new`).
+1. **Momento 1 (Definição): `1. Aberta` (`draft` / `new`) → `2. Entrevista` (`interview`) → `3. Plano` (`planned`):**
+   - Agentes/MCP/CLI criam tarefa-raiz em `1. Aberta · Rascunho` (`draft`, padrão) aguardando confirmação humana; o modal UI (`Nova Tarefa`) salva direto como confirmada em `1. Aberta` (`new`).
    - Apenas tarefas confirmadas (`new`) iniciam `2. Entrevista` (`interview`); `plan_dev_task` fecha o contrato obrigatório (`plan_markdown`, `target_files`, `acceptance_criteria`, `verification_command`) exclusivamente a partir de `interview` (ou em revisão de `planned`/`review`/`blocked`).
    - O `dev_tasks.py plan` move para `3. Plano` (`planned`) e espelha automaticamente `Planos/YYYY-MM-DD - [XXX-XXX] <Título>.md` no Obsidian. Para ajustes no plano após entrevista, `reopen-interview` retorna de `planned` para `interview` preservando o plano.
    - **O turno encerra em `3. Plano`.** É proibido codificar sem o comando explícito `executar XXX-XXX`.
@@ -35,7 +35,7 @@ description: "Gerencia tarefas autônomas de desenvolvimento criadas e executada
 ## 2. Catálogo de Comandos CLI & Tools MCP
 
 ```bash
-# Momento 1 — Criar rascunho em 1. Nova, confirmar, iniciar 2. Entrevista e fechar 3. Plano (espelha Planos/ no Obsidian)
+# Momento 1 — Criar rascunho em 1. Aberta, confirmar, iniciar 2. Entrevista e fechar 3. Plano (espelha Planos/ no Obsidian)
 python3 tools/scripts/dev_tasks.py create --slice "dev_tasks" --task-type "feature" --priority "high" --title "Título"
 python3 tools/scripts/dev_tasks.py confirm XXX-XXX --author "Operador"
 python3 tools/scripts/dev_tasks.py interview XXX-XXX

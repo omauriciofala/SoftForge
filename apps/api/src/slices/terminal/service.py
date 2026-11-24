@@ -477,10 +477,10 @@ async def _handle_unfinished_task_on_close(
                     status_label = "em 2. Entrevista"
                 elif task.status == DevTaskStatus.NEW.value:
                     task.status = DevTaskStatus.NEW.value
-                    status_label = "em 1. Nova"
+                    status_label = "em 1. Aberta"
                 elif task.status == DevTaskStatus.DRAFT.value:
                     task.status = DevTaskStatus.DRAFT.value
-                    status_label = "em 1. Nova · Rascunho"
+                    status_label = "em 1. Aberta · Rascunho"
                 else:
                     task.status = DevTaskStatus.PLANNED.value
                     status_label = "em 3. Plano"

@@ -11,9 +11,9 @@
 
 A fatia **DevTasks** (`dev_tasks`) orquestra o ciclo completo das tarefas agênticas entre **Gemini**, **Claude**, **Codex**, **OpenCode** e **Hermes** com código alfanumérico único **`XXX-XXX`** sem caracteres ambíguos (`0/O/1/I`):
 
-1. **`1. Nova` (`new` / subestado `draft`):** Porta de entrada do pipeline (`/ia/tarefas/nova`). Possui dois estados distintos:
-   - **`draft` (`1. Nova · Rascunho`):** Proposta criada por agente, MCP, CLI (sem `--initial-status new`) ou processo futuro, aguardando revisão e confirmação humana. Exibe marcador `Rascunho` na grade e não entra em `attention_total`.
-   - **`new` (`1. Nova`):** Tarefa confirmada pelo operador (via botão **Nova Tarefa** na UI, `POST /confirm-new`, `confirm_dev_task` no MCP ou `dev_tasks.py confirm` no CLI), pronta para iniciar a entrevista.
+1. **`1. Aberta` (`new` / subestado `draft` — aba `Abertas`):** Porta de entrada do pipeline (`/ia/tarefas/abertas`, mantendo `/ia/tarefas/nova` como alias retrocompatível). Possui dois estados distintos:
+   - **`draft` (`1. Aberta · Rascunho`):** Proposta criada por agente, MCP, CLI (sem `--initial-status new`) ou processo futuro, aguardando revisão e confirmação humana. Exibe marcador `Rascunho` na grade e não entra em `attention_total`.
+   - **`new` (`1. Aberta`):** Tarefa confirmada pelo operador (via botão **Nova Tarefa** na UI, `POST /confirm-new`, `confirm_dev_task` no MCP ou `dev_tasks.py confirm` no CLI), pronta para iniciar a entrevista.
 2. **`2. Entrevista` (`interview`):** Estágio de alinhamento de escopo (`/grill-me`), acessível exclusivamente a partir de `new` (ou via `POST /reopen-interview` a partir de `planned`). Possui fluxo assistido em **3 abas** no `InterviewWorkspaceModal` (`/ia/tarefas/*`):
    - **Terminal TUI *(aba padrão)*:** Embute terminal interativo (`@xterm/xterm`) no modal com tela pré-início para seleção do agente executor (`opencode`, `agy`, `claude`, `codex` ou `hermes`). Dispara `POST /api/v1/workspaces/{workspace_id}/dev-tasks/{task_id}/interview/terminal` (RBAC `admin`, auditoria `dev_task.interview_terminal_started`) iniciando sessão PTY efêmera isolada de `/ia/<agente>` (sem marcador ativo no `safety-gate` e sem alterar `task.terminal_session_id`) com prompt inicial `/grill-me` somente leitura; mantém montagem persistente entre abas, executa polling leve (4s) para refletir consolidação via CLI/MCP, exige confirmação ao tentar fechar em estado `working` e permite acionar **Compilar** enviando `terminal_session_id` para consolidar a transcrição ANSI/TUI sanitizada (`get_terminal_session_transcript`) via `POST /interview/compile`.
    - **Chat:** Conversa vinculada à tarefa em `ai_conversations` (`dev_task_id`) com injeção curada de metadados/compilação para economia de tokens e ação explícita **Compilar** (`POST /interview/compile`).
@@ -36,7 +36,7 @@ A fatia **DevTasks** (`dev_tasks`) orquestra o ciclo completo das tarefas agênt
 ## 3. Uso via Terminal (CLI)
 
 ```bash
-# Criar em 1. Nova · Rascunho (draft), confirmar para 1. Nova (new), iniciar 2. Entrevista e fechar 3. Plano
+# Criar em 1. Aberta · Rascunho (draft), confirmar para 1. Aberta (new), iniciar 2. Entrevista e fechar 3. Plano
 python3 tools/scripts/dev_tasks.py create --slice "core" --title "Ajustar filtro"
 python3 tools/scripts/dev_tasks.py confirm XXX-XXX --author "Operador"
 python3 tools/scripts/dev_tasks.py interview XXX-XXX
@@ -66,8 +66,8 @@ Tools nativas expostas em `/api/v1/mcp` e `python3 tools/scripts/dev_tasks.py mc
 - `list_dev_tasks` (`root_only`, filtros por estágio incluindo `new` e `draft`, slice e prioridade)
 - `get_dev_task` (inclui plano, commit, versão e árvore `subtasks`)
 - `create_dev_task` (suporta `parent_task_id` e `initial_status` `'draft' | 'new'` para raízes)
-- `confirm_dev_task` (`1. Nova · Rascunho` (`draft`) -> `1. Nova` (`new`))
-- `start_interview_dev_task` (`1. Nova` (`new`) -> `2. Entrevista` (`interview`))
+- `confirm_dev_task` (`1. Aberta · Rascunho` (`draft`) -> `1. Aberta` (`new`))
+- `start_interview_dev_task` (`1. Aberta` (`new`) -> `2. Entrevista` (`interview`))
 - `plan_dev_task` (`2. Entrevista` -> `3. Plano`)
 - `reopen_interview_dev_task` (`3. Plano` -> `2. Entrevista` preservando plano)
 - `claim_dev_task`

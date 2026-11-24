@@ -104,7 +104,7 @@ async def test_dev_tasks_api_6stage_lifecycle(client: AsyncClient) -> None:
         )
         assert bad_create.status_code == 400
 
-    # 2. Criar tarefa sem initial_status (mesmo enviando contrato completo) -> nasce em 'draft' (1. Nova · Rascunho)
+    # 2. Criar tarefa sem initial_status (mesmo enviando contrato completo) -> nasce em 'draft' (1. Aberta · Rascunho)
     task_res = await client.post(
         f"/api/v1/workspaces/{workspace_id}/dev-tasks",
         json={
@@ -135,7 +135,7 @@ async def test_dev_tasks_api_6stage_lifecycle(client: AsyncClient) -> None:
         headers=headers,
     )
     assert iv_before_confirm.status_code == 400
-    assert "confirme a nova primeiro" in iv_before_confirm.json()["message"].lower()
+    assert "confirme o rascunho em '1. aberta' primeiro" in iv_before_confirm.json()["message"].lower()
 
     plan_from_draft = await client.post(
         f"/api/v1/workspaces/{workspace_id}/dev-tasks/{task_code}/plan",
@@ -156,7 +156,7 @@ async def test_dev_tasks_api_6stage_lifecycle(client: AsyncClient) -> None:
     )
     assert claim_from_draft.status_code == 400
 
-    # 3. Confirmar proposta: draft -> new ('1. Nova')
+    # 3. Confirmar proposta: draft -> new ('1. Aberta')
     confirm_res = await client.post(
         f"/api/v1/workspaces/{workspace_id}/dev-tasks/{task_code}/confirm-new",
         json={"author": "Operador"},
@@ -164,7 +164,22 @@ async def test_dev_tasks_api_6stage_lifecycle(client: AsyncClient) -> None:
     )
     assert confirm_res.status_code == 200, confirm_res.text
     assert confirm_res.json()["status"] == "new"
-    assert any("confirmado em '1. nova'" in n["content"].lower() for n in confirm_res.json()["notes"])
+    assert any("confirmado em '1. aberta'" in n["content"].lower() for n in confirm_res.json()["notes"])
+
+    # Aliases retroativos e canônicos de filtro (?status=abertas / aberta / nova)
+    list_abertas = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/dev-tasks?status=abertas",
+        headers=headers,
+    )
+    assert list_abertas.status_code == 200
+    assert any(item["code"] == task_code for item in list_abertas.json()["items"])
+
+    list_nova_alias = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/dev-tasks?status=nova",
+        headers=headers,
+    )
+    assert list_nova_alias.status_code == 200
+    assert any(item["code"] == task_code for item in list_nova_alias.json()["items"])
 
     # Reconfirmar em 'new' falha; plan direto em 'new' falha; PATCH status livre falha (422)
     reconfirm_res = await client.post(
@@ -595,7 +610,7 @@ async def test_dev_tasks_mcp_tools(client: AsyncClient) -> None:
         {"workspace_id": workspace_id, "task_id": mcp_code, "author": "antigravity"},
     )
     assert bad_iv_call.get("isError") is True
-    assert "confirme a nova primeiro" in bad_iv_call["content"][0]["text"].lower()
+    assert "confirme o rascunho em '1. aberta' primeiro" in bad_iv_call["content"][0]["text"].lower()
 
     # confirm_dev_task (draft -> new) e start_interview_dev_task (new -> interview)
     confirm_call = await handle_tool_call(
@@ -1473,12 +1488,12 @@ async def test_dev_tasks_draft_stage_lifecycle_counts_and_rbac(
         client, "draft_owner@softforge.com", "DevTasks Draft Workspace"
     )
 
-    # 1. Criar tarefa em 1. Nova · Rascunho ('draft') e 1. Nova ('new') via API
+    # 1. Criar tarefa em 1. Aberta · Rascunho ('draft') e 1. Aberta ('new') via API
     draft_res = await client.post(
         f"/api/v1/workspaces/{workspace_id}/dev-tasks",
         json={
             "title": "Ideia inicial no Editor de Prompt",
-            "instruction": "Objetivo: Validar novo fluxo de criação em 1. Nova · Rascunho.",
+            "instruction": "Objetivo: Validar novo fluxo de criação em 1. Aberta · Rascunho.",
             "slice_name": "core",
             "task_type": "feature",
             "priority": "medium",
@@ -1495,7 +1510,7 @@ async def test_dev_tasks_draft_stage_lifecycle_counts_and_rbac(
     new_res = await client.post(
         f"/api/v1/workspaces/{workspace_id}/dev-tasks",
         json={
-            "title": "Tarefa humana confirmada em 1. Nova",
+            "title": "Tarefa humana confirmada em 1. Aberta",
             "instruction": "Objetivo: Validar criação direta em 'new'.",
             "initial_status": "new",
         },
@@ -1529,7 +1544,7 @@ async def test_dev_tasks_draft_stage_lifecycle_counts_and_rbac(
         headers=owner_headers,
     )
     assert iv_draft.status_code == 400
-    assert "confirme a nova primeiro" in iv_draft.json()["message"].lower()
+    assert "confirme o rascunho em '1. aberta' primeiro" in iv_draft.json()["message"].lower()
 
     claim_draft = await client.post(
         f"/api/v1/workspaces/{workspace_id}/dev-tasks/{draft_task['id']}/claim",
@@ -1900,7 +1915,7 @@ async def test_dev_tasks_interview_terminal_rbac_lifecycle_and_compile(
 
     ws_id = test_workspace["id"]
 
-    # Criar tarefa em '1. Nova' (new) -> rejeita /interview/terminal antes de entrar em '2. Entrevista'
+    # Criar tarefa em '1. Aberta' (new) -> rejeita /interview/terminal antes de entrar em '2. Entrevista'
     res_create = await client.post(
         f"/api/v1/workspaces/{ws_id}/dev-tasks",
         headers=auth_headers,
@@ -1923,7 +1938,7 @@ async def test_dev_tasks_interview_terminal_rbac_lifecycle_and_compile(
     )
     assert res_wrong_stage.status_code == 400
 
-    # Confirmar proposta: draft -> new ('1. Nova') -> mover para '2. Entrevista'
+    # Confirmar proposta: draft -> new ('1. Aberta') -> mover para '2. Entrevista'
     res_confirm = await client.post(
         f"/api/v1/workspaces/{ws_id}/dev-tasks/{task_id}/confirm-new",
         headers=auth_headers,
