@@ -186,3 +186,36 @@ class WebmailUserSmtpConfig(Base):
     last_tested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_test_status: Mapped[str | None] = mapped_column(String(20), nullable=True)
     last_test_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class WebmailSpamAllowlist(Base):
+    """Remetentes marcados como 'não é spam' por conta de e-mail (allowlist por workspace)."""
+
+    __tablename__ = "webmail_spam_allowlist"
+    __table_args__ = (
+        UniqueConstraint(
+            "account_id",
+            "sender_email",
+            name="uq_webmail_spam_allowlist_account_sender",
+        ),
+    )
+
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    account_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("webmail_accounts.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    sender_email: Mapped[str] = mapped_column(String(255), index=True, nullable=False)
+    created_by_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        index=True,
+        nullable=True,
+    )

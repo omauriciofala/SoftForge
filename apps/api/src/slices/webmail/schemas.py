@@ -18,6 +18,7 @@ WebmailActionType = Literal[
     "archive",
     "move",
     "spam",
+    "not_spam",
     "trash",
     "delete_permanent",
 ]
@@ -249,6 +250,7 @@ class WebmailThreadDetailResponse(BaseModel):
 class WebmailActionTarget(BaseModel):
     account_id: uuid.UUID
     email_ids: list[str] = Field(min_length=1)
+    sender_emails: list[str] = Field(default_factory=list)
 
 
 class WebmailMessageActionRequest(BaseModel):
@@ -260,6 +262,7 @@ class WebmailMessageActionRequest(BaseModel):
 class WebmailMessageActionResponse(BaseModel):
     updated_count: int
     action: WebmailActionType
+    allowlisted_senders: list[str] = Field(default_factory=list)
 
 
 class WebmailUploadedBlob(BaseModel):

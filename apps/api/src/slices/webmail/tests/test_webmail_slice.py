@@ -14,7 +14,7 @@ from src.config import settings
 from src.core.errors import AppException
 from src.slices.webmail import service as webmail_service
 from src.slices.webmail import smtp_client
-from src.slices.webmail.models import WebmailUserSmtpConfig
+from src.slices.webmail.models import WebmailSpamAllowlist, WebmailUserSmtpConfig
 from src.slices.webmail.stalwart_client import (
     build_forwarding_sieve_script,
     parse_forwarding_sieve_script,
@@ -590,15 +590,33 @@ class FakeStalwartClient:
             forward_to, keep_copy=keep_copy, skip_spam=skip_spam
         )
         parsed = parse_forwarding_sieve_script(script)
+        previous = self.forwarding.get(stalwart_account_id) or {}
         state = {
             "is_enabled": bool(is_enabled),
             "forward_to": parsed["forward_to"],
             "keep_copy": parsed["keep_copy"],
             "skip_spam": parsed["skip_spam"],
+            "allowlist": list(previous.get("allowlist") or []),
             "sieve_script": script,
         }
         self.forwarding[stalwart_account_id] = state
         return {k: v for k, v in state.items() if k != "sieve_script"}
+
+    async def set_spam_allowlist(
+        self,
+        mailbox_email: str,
+        stalwart_account_id: str,
+        senders: list[str],
+    ) -> dict[str, Any]:
+        normalized = [str(s).strip().lower() for s in senders if str(s).strip()]
+        previous = self.forwarding.get(stalwart_account_id) or {}
+        state = {**previous, "allowlist": normalized}
+        state.setdefault("is_enabled", False)
+        state.setdefault("forward_to", [])
+        state.setdefault("keep_copy", True)
+        state.setdefault("skip_spam", True)
+        self.forwarding[stalwart_account_id] = state
+        return {"allowlist": normalized}
 
 
 async def _register_and_login(client: AsyncClient, email: str, full_name: str) -> dict[str, str]:
@@ -931,6 +949,85 @@ async def test_webmail_sync_acl_threads_attachments_storage_and_mcp(
     )
     assert fwd_get.status_code == 200
     assert fwd_get.json()["forward_to"] == ["mauricio@redepronta.com"]
+
+
+@pytest.mark.asyncio
+async def test_webmail_not_spam_moves_to_inbox_and_allowlists_sender(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_stalwart = FakeStalwartClient()
+    monkeypatch.setattr(webmail_service, "get_stalwart_client", lambda: fake_stalwart)
+
+    dev_headers = await _register_and_login(client, "devuser@uai21.com", "Dev User")
+    ws = (
+        await client.post(
+            "/api/v1/workspaces", json={"name": "Mail Spam WS"}, headers=dev_headers
+        )
+    ).json()
+    ws_id = ws["id"]
+
+    sync_res = await client.post(
+        f"/api/v1/workspaces/{ws_id}/webmail/admin/sync", headers=dev_headers
+    )
+    assert sync_res.status_code == 200
+    accounts_by_email = {a["email_address"]: a for a in sync_res.json()["accounts"]}
+    dev_acc = accounts_by_email["devuser@uai21.com"]
+
+    # Mensagem marcada como Spam (Junk) na caixa pessoal
+    fake_stalwart.emails["d:em-2"]["mailboxIds"] = {"mb-junk-d": True}
+
+    res = await client.post(
+        f"/api/v1/workspaces/{ws_id}/webmail/messages/actions",
+        json={
+            "action": "not_spam",
+            "targets": [
+                {
+                    "account_id": dev_acc["id"],
+                    "email_ids": ["em-2"],
+                    "sender_emails": ["noreply@parceiro.com"],
+                }
+            ],
+        },
+        headers=dev_headers,
+    )
+    assert res.status_code == 200
+    body = res.json()
+    assert body["action"] == "not_spam"
+    assert body["updated_count"] == 1
+    assert body["allowlisted_senders"] == ["noreply@parceiro.com"]
+
+    # Mensagem movida para a Caixa de Entrada (Inbox)
+    assert fake_stalwart.emails["d:em-2"]["mailboxIds"] == {"mb-in-d": True}
+    # Remetente sincronizado no script Sieve gerenciado
+    assert fake_stalwart.forwarding["d"]["allowlist"] == ["noreply@parceiro.com"]
+
+    # Persistência na allowlist do workspace
+    rows = [
+        r
+        for r in (await db_session.scalars(select(WebmailSpamAllowlist))).all()
+        if str(r.account_id) == dev_acc["id"]
+    ]
+    assert [r.sender_email for r in rows] == ["noreply@parceiro.com"]
+
+    # Idempotência: repetir com caixa alta não duplica nem falha
+    repeat = await client.post(
+        f"/api/v1/workspaces/{ws_id}/webmail/messages/actions",
+        json={
+            "action": "not_spam",
+            "targets": [
+                {
+                    "account_id": dev_acc["id"],
+                    "email_ids": ["em-2"],
+                    "sender_emails": ["Noreply@Parceiro.com"],
+                }
+            ],
+        },
+        headers=dev_headers,
+    )
+    assert repeat.status_code == 200
+    assert fake_stalwart.forwarding["d"]["allowlist"] == ["noreply@parceiro.com"]
 
 
 def test_smtp_password_encryption_roundtrip_and_tamper_guard(

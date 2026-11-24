@@ -14,6 +14,7 @@ import {
   IconMail,
   IconMailOpened,
   IconPaperclip,
+  IconShieldCheck,
   IconStar,
   IconStarFilled,
   IconTrash,
@@ -37,9 +38,14 @@ export interface WebmailReadingPaneProps {
   thread: WebmailThreadDetailResponse | null;
   loading: boolean;
   isListCollapsed?: boolean;
+  isSpamFolder?: boolean;
   onToggleListCollapsed?: () => void;
   onReplyAction: (mode: ComposeIntentMode, message: WebmailMessageDetail) => void;
-  onMessageAction: (action: WebmailActionType, emailIds: string[]) => void;
+  onMessageAction: (
+    action: WebmailActionType,
+    emailIds: string[],
+    senderEmails?: string[]
+  ) => void;
   onDownloadAttachment: (messageId: string, att: WebmailAttachmentItem) => void;
   onSaveAttachmentToStorage: (
     message: WebmailMessageDetail,
@@ -129,6 +135,7 @@ export const WebmailReadingPane: React.FC<WebmailReadingPaneProps> = ({
   thread,
   loading,
   isListCollapsed = false,
+  isSpamFolder = false,
   onToggleListCollapsed,
   onReplyAction,
   onMessageAction,
@@ -181,6 +188,15 @@ export const WebmailReadingPane: React.FC<WebmailReadingPaneProps> = ({
   const latestMessage = thread.messages[thread.messages.length - 1];
   const anyUnread = thread.messages.some((m) => m.is_unread);
   const anyStarred = thread.messages.some((m) => m.is_starred);
+  const spamSenderEmails = isSpamFolder
+    ? Array.from(
+        new Set(
+          thread.messages.flatMap((m) =>
+            m.from_addresses.map((addr) => addr.email.toLowerCase())
+          )
+        )
+      )
+    : [];
 
   const toggleExpand = (id: string) => {
     setExpandedMessageId((prev) => (prev === id ? null : id));
@@ -310,6 +326,28 @@ export const WebmailReadingPane: React.FC<WebmailReadingPaneProps> = ({
           </button>
         </div>
       </div>
+
+      {isSpamFolder && (
+        <div
+          data-testid="webmail-not-spam-bar"
+          className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/60 px-5 py-2"
+        >
+          <span className="text-xs text-muted-foreground">
+            Esta mensagem está na pasta Spam. Se ela não é spam, mova para a Caixa de
+            Entrada.
+          </span>
+          <Button
+            size="sm"
+            variant="outline"
+            className="h-7 gap-1.5 text-xs"
+            data-testid="webmail-not-spam-btn"
+            onClick={() => onMessageAction("not_spam", allEmailIds, spamSenderEmails)}
+          >
+            <IconShieldCheck size={14} />
+            <span>Não é spam</span>
+          </Button>
+        </div>
+      )}
 
       {/* Lista de mensagens da thread */}
       <div className="flex-1 min-h-0 overflow-y-auto px-5 py-4 flex flex-col gap-3">
