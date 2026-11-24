@@ -266,7 +266,7 @@ async def cmd_confirm(args: argparse.Namespace) -> None:
             if args.json:
                 print(json.dumps(DevTaskResponse.model_validate(task).model_dump(mode="json"), indent=2, ensure_ascii=False))
             else:
-                print(f"✅ Tarefa {task.code} confirmada em '1. Nova' ({task.status}).")
+                print(f"✅ Tarefa {task.code} confirmada em '1. Aberta' ({task.status}).")
         except Exception as exc:
             await session.rollback()
             print(f"❌ Falha ao confirmar tarefa: {exc}", file=sys.stderr)
@@ -524,6 +524,8 @@ def build_parser() -> argparse.ArgumentParser:
         "--status",
         choices=[
             "new",
+            "aberta",
+            "abertas",
             "nova",
             "draft",
             "rascunho",
@@ -555,7 +557,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_get.add_argument("--json", action="store_true", help="Saída em formato JSON")
 
     # create
-    p_create = subparsers.add_parser("create", help="Criar tarefa-raiz ('draft' ou 'new' em 1. Nova) ou subtarefa ('planned')")
+    p_create = subparsers.add_parser("create", help="Criar tarefa-raiz ('draft' ou 'new' em 1. Aberta) ou subtarefa ('planned')")
     p_create.add_argument("--title", required=True, help="Título conciso da tarefa")
     p_create.add_argument("--instruction", help="Instrução detalhada para o agente executar a tarefa")
     p_create.add_argument("--description", help="Alias para --instruction")
@@ -579,14 +581,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_create.add_argument("--json", action="store_true", help="Saída em formato JSON")
 
     # confirm
-    p_confirm = subparsers.add_parser("confirm", help="Confirmar proposta em '1. Nova · Rascunho' (draft) para '1. Nova' (new)")
+    p_confirm = subparsers.add_parser("confirm", help="Confirmar proposta em '1. Aberta · Rascunho' (draft) para '1. Aberta' (new)")
     p_confirm.add_argument("task_id", help="Código da tarefa (ex: K7M-9P2), número legado (#001) ou UUID")
     p_confirm.add_argument("--author", default="Operador", help="Autor da confirmação")
     p_confirm.add_argument("--workspace-id", help="UUID do workspace (opcional)")
     p_confirm.add_argument("--json", action="store_true", help="Saída em formato JSON")
 
     # interview
-    p_interview = subparsers.add_parser("interview", help="Mover tarefa confirmada de '1. Nova' (new) para '2. Entrevista'")
+    p_interview = subparsers.add_parser("interview", help="Mover tarefa confirmada de '1. Aberta' (new) para '2. Entrevista'")
     p_interview.add_argument("task_id", help="Código da tarefa (ex: K7M-9P2), número legado (#001) ou UUID")
     p_interview.add_argument("--author", default="antigravity", help="Autor da transição")
     p_interview.add_argument("--workspace-id", help="UUID do workspace (opcional)")

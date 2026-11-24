@@ -227,7 +227,7 @@ async def delete_item(
         not in (DevTaskStatus.DRAFT.value, DevTaskStatus.NEW.value)
     ):
         raise AppException(
-            message="Apenas administradores ou proprietários podem excluir tarefas após '1. Nova' (draft/new).",
+            message="Apenas administradores ou proprietários podem excluir tarefas após '1. Aberta' (draft/new).",
             status_code=status.HTTP_403_FORBIDDEN,
         )
     await delete_dev_task(session, workspace_id, task.id)

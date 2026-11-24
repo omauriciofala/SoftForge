@@ -48,6 +48,8 @@ class DevTaskStatus(enum.StrEnum):
 
 
 _STATUS_ALIASES: dict[str, str] = {
+    "aberta": DevTaskStatus.NEW.value,
+    "abertas": DevTaskStatus.NEW.value,
     "nova": DevTaskStatus.NEW.value,
     "new": DevTaskStatus.NEW.value,
     "rascunho": DevTaskStatus.DRAFT.value,
@@ -59,7 +61,7 @@ _STATUS_ALIASES: dict[str, str] = {
 
 
 def normalize_dev_task_status(raw: str | None) -> str | None:
-    """Normaliza aliases retroativos ('nova' -> 'new', 'rascunho' -> 'draft', 'todo' -> 'planned', 'homologation' -> 'review')."""
+    """Normaliza aliases retroativos ('aberta'/'abertas'/'nova' -> 'new', 'rascunho' -> 'draft', 'todo' -> 'planned', 'homologation' -> 'review')."""
     if raw is None:
         return None
     cleaned = raw.strip().lower()

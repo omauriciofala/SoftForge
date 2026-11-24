@@ -34,11 +34,11 @@ describe("DevTasksView — Pipeline de 6 Estágios, Subtarefas e Homologação",
     cleanup();
   });
 
-  it("declara os estágios na sub-sidebar com Nova e rótulos de uma palavra", () => {
+  it("declara os estágios na sub-sidebar com Abertas e rótulos de uma palavra", () => {
     const items = DEV_TASKS_SUB_NAV[0].items.map((i) => ({ id: i.id, title: i.title }));
     expect(items).toEqual([
       { id: "todas", title: "Todas" },
-      { id: "nova", title: "Nova" },
+      { id: "abertas", title: "Abertas" },
       { id: "entrevista", title: "Entrevista" },
       { id: "plano", title: "Plano" },
       { id: "execucao", title: "Execução" },
@@ -415,7 +415,7 @@ describe("DevTasksView — Pipeline de 6 Estágios, Subtarefas e Homologação",
     });
   });
 
-  it("cria tarefa em 1. Nova via Nova Tarefa, agrupa new+draft com badge Rascunho, confirma via confirm-new e inicia entrevista", async () => {
+  it("cria tarefa em 1. Aberta via Nova Tarefa, agrupa new+draft em /ia/tarefas/abertas (e alias /nova) com badge Rascunho, confirma via confirm-new e inicia entrevista", async () => {
     const clipboardSpy = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", {
       value: { writeText: clipboardSpy },
@@ -460,8 +460,8 @@ describe("DevTasksView — Pipeline de 6 Estágios, Subtarefas e Homologação",
       code: "NEW-456",
       formatted_number: "NEW-456",
       title: "Tarefa confirmada pronta para entrevista",
-      instruction: "Objetivo: Iniciar fluxo da 1. Nova",
-      description: "Objetivo: Iniciar fluxo da 1. Nova",
+      instruction: "Objetivo: Iniciar fluxo da 1. Aberta",
+      description: "Objetivo: Iniciar fluxo da 1. Aberta",
       status: "new",
     };
 
@@ -518,7 +518,7 @@ describe("DevTasksView — Pipeline de 6 Estágios, Subtarefas e Homologação",
 
     expect(await screen.findByText("ZXY-789")).toBeInTheDocument();
 
-    // 1. Botão primário 'Nova Tarefa' abre o modal Editor de Prompt limpo e salva direto em 1. Nova (initial_status: "new")
+    // 1. Botão primário 'Nova Tarefa' abre o modal Editor de Prompt limpo e salva direto em 1. Aberta (initial_status: "new")
     fireEvent.click(screen.getByRole("button", { name: "Nova Tarefa" }));
     const promptTextarea = await screen.findByLabelText("Prompt da Tarefa");
     expect((promptTextarea as HTMLTextAreaElement).value).toBe("");
@@ -541,9 +541,9 @@ describe("DevTasksView — Pipeline de 6 Estágios, Subtarefas e Homologação",
       expect.anything()
     );
 
-    // 2. Na aba /ia/tarefas/nova: agrupa new + draft, mostra badge Rascunho e "1 pendente de revisão"
+    // 2. Na aba canônica /ia/tarefas/abertas: agrupa new + draft, mostra badge Rascunho e "1 pendente de revisão"
     cleanup();
-    window.history.replaceState(null, "", "/ia/tarefas/nova");
+    window.history.replaceState(null, "", "/ia/tarefas/abertas");
     render(
       <RouterProvider>
         <DevTasksView />
@@ -557,13 +557,14 @@ describe("DevTasksView — Pipeline de 6 Estágios, Subtarefas e Homologação",
       "1 pendente de revisão"
     );
 
-    // Subfiltro /ia/tarefas/rascunho exibe apenas Rascunho e oculta NEW-456
+    // Subfiltro /ia/tarefas/rascunho exibe apenas Rascunho e oculta NEW-456, e link aponta para /ia/tarefas/abertas
     fireEvent.click(screen.getByRole("button", { name: "Ver Rascunhos" }));
     await waitFor(() => {
       expect(window.location.pathname).toBe("/ia/tarefas/rascunho");
       expect(screen.getByText("ZXY-789")).toBeInTheDocument();
       expect(screen.queryByText("NEW-456")).toBeNull();
     });
+    expect(screen.getByRole("button", { name: "Ver todas em 1. Aberta" })).toBeInTheDocument();
 
     // Abrir Drawer em Rascunho: testar Confirmar -> confirm-new
     fireEvent.click(screen.getByText("Adicionar exportação CSV"));
@@ -576,7 +577,7 @@ describe("DevTasksView — Pipeline de 6 Estágios, Subtarefas e Homologação",
       );
     });
 
-    // Voltar para /ia/tarefas/nova e restaurar draftTask no estado para testar Editar, Copiar Prompt e Excluir
+    // Alias retrocompatível /ia/tarefas/nova também carrega normalmente e restaurar draftTask no estado para testar Editar, Copiar Prompt e Excluir
     currentItems = [draftTask, newTask];
     cleanup();
     window.history.replaceState(null, "", "/ia/tarefas/nova");

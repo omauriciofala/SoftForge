@@ -1,4 +1,4 @@
-"""Confirma em lote tarefas em '1. Nova · Rascunho' (`draft`) para '1. Nova' (`new`).
+"""Confirma em lote tarefas em '1. Aberta · Rascunho' (`draft`) para '1. Aberta' (`new`).
 
 Modo padrão é DRY-RUN (nenhuma escrita no banco). Passe `--apply` para confirmar.
 Uso típico (após deploy da JQ9-L4U):
@@ -83,7 +83,7 @@ async def _run_local(workspace_id: str | None, author: str, apply: bool) -> int:
             await confirm_new_dev_task(session, ws_id, t.id, author=author)
             confirmed += 1
         await session.commit()
-        print(f"✅ {confirmed} rascunho(s) confirmado(s) para '1. Nova' (new).")
+        print(f"✅ {confirmed} rascunho(s) confirmado(s) para '1. Aberta' (new).")
         return 0
 
 

@@ -10,10 +10,10 @@
    - Todo desenvolvimento, refatoração ou migração ocorre exclusivamente no ambiente de desenvolvimento (`/var/www/dev-<dominio>`, branch `dev`).
    - **NUNCA** edite o diretório de produção (`/var/www/<dominio>`) diretamente nem incremente versão em commits de `dev`.
    - A promoção para produção ocorre exclusivamente quando o usuário enviar **`/sf-atualiza-prod`** (`/var/www/dev-softforge.redepronta.com/scripts/sf-atualiza-prod.sh`). Script nativo do projeto (self-contained), sem dependência da lógica multi-domínio do CoreDebian.
-2. **Pipeline de 6 Estágios (`1. Nova` com subestado `Rascunho`), Separação em 2 Momentos e Controlador Único em Produção (`/ia/tarefas/*` — `dev_tasks.py`):**
+2. **Pipeline de 6 Estágios (`1. Aberta` / aba `Abertas` com subestado `Rascunho`), Separação em 2 Momentos e Controlador Único em Produção (`/ia/tarefas/*` — `dev_tasks.py`):**
    - `tools/scripts/dev_tasks.py` opera por padrão contra o Controlador Único em produção (`softforge-prod-api`, usando `--env dev` apenas em testes automatizados) e gera/atualiza automaticamente `Planos/` (no `plan`) e `Relatórios/` (no `submit`/`approve`) no Obsidian.
    - **TODA demanda de código** executada por qualquer agente (`Gemini`, `Claude`, `Codex`, `Hermes`) segue estritamente dois momentos com trava determinística em 3 camadas (API/CLI + `safety-gate.py` + `.git/hooks/commit-msg`):
-     1. **Momento 1 (Definição):** `create` (`1. Nova · Rascunho` / `draft` para agentes/CLI/MCP, ou `1. Nova` / `new` quando criada pelo humano na UI) → `confirm` (`1. Nova` / `new`) → `interview` (`2. Entrevista` / `interview`) → `plan` (`3. Plano` / `planned`, exigindo `plan_markdown`, `target_files`, `acceptance_criteria` e `verification_command`; tarefa-raiz não fecha plano sem passar por entrevista e `PATCH` não altera `status`). **Encerre o turno em `3. Plano` sem editar código.**
+     1. **Momento 1 (Definição):** `create` (`1. Aberta · Rascunho` / `draft` para agentes/CLI/MCP, ou `1. Aberta` / `new` quando criada pelo humano na UI) → `confirm` (`1. Aberta` / `new`) → `interview` (`2. Entrevista` / `interview`) → `plan` (`3. Plano` / `planned`, exigindo `plan_markdown`, `target_files`, `acceptance_criteria` e `verification_command`; tarefa-raiz não fecha plano sem passar por entrevista e `PATCH` não altera `status`). **Encerre o turno em `3. Plano` sem editar código.**
      2. **Momento 2 (Execução — após `executar XXX-XXX`):**
         ```bash
         python3 tools/scripts/dev_tasks.py claim <codigo> --agent "<agente>"

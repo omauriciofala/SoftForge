@@ -186,7 +186,7 @@ export const TaskPromptModal: React.FC<TaskPromptModalProps> = ({
       onClose();
     } catch (err: unknown) {
       setErrorMessage(
-        extractApiErrorMessage(err, "Não foi possível salvar a tarefa em 1. Nova.")
+        extractApiErrorMessage(err, "Não foi possível salvar a tarefa em 1. Aberta.")
       );
     } finally {
       setIsSaving(false);
@@ -220,8 +220,8 @@ export const TaskPromptModal: React.FC<TaskPromptModalProps> = ({
       }
       subtitle={
         isEditingDraft
-          ? "Edite o rascunho em 1. Nova antes de confirmar e iniciar a entrevista."
-          : "Salva em 1. Nova (confirmada) pronta para iniciar a entrevista com o agente."
+          ? "Edite o rascunho em 1. Aberta antes de confirmar e iniciar a entrevista."
+          : "Salva em 1. Aberta (confirmada) pronta para iniciar a entrevista com o agente."
       }
       subHeader={
         <div className="flex flex-wrap items-center justify-between gap-2.5">
@@ -233,7 +233,7 @@ export const TaskPromptModal: React.FC<TaskPromptModalProps> = ({
               <span
                 className={`h-1.5 w-1.5 rounded-full ${isEditingDraft ? "bg-slate-400" : "bg-indigo-500"}`}
               />
-              <span>{isEditingDraft ? "1. Nova · Rascunho" : "1. Nova"}</span>
+              <span>{isEditingDraft ? "1. Aberta · Rascunho" : "1. Aberta"}</span>
             </span>
             <span
               data-testid="task-prompt-tokens"

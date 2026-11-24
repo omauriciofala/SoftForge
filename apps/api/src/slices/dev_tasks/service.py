@@ -400,7 +400,7 @@ async def create_dev_task(
             raise AppException(
                 message=(
                     f"Estágio inicial inválido para tarefa-raiz ('{req.initial_status}'). "
-                    "Tarefas-raiz iniciam apenas em 'draft' (1. Nova · Rascunho) ou 'new' (1. Nova). "
+                    "Tarefas-raiz iniciam apenas em 'draft' (1. Aberta · Rascunho) ou 'new' (1. Aberta). "
                     "Use /confirm-new, /interview e /plan para avançar."
                 ),
                 status_code=400,
@@ -887,14 +887,14 @@ async def confirm_new_dev_task(
     task_id: uuid.UUID | str | int,
     author: str = "Operador",
 ) -> DevTask:
-    """Confirma uma proposta em '1. Nova · Rascunho' (draft) para '1. Nova' (new)."""
+    """Confirma uma proposta em '1. Aberta · Rascunho' (draft) para '1. Aberta' (new)."""
     task = await resolve_dev_task_by_ref(session, workspace_id, task_id)
     current_status = normalize_dev_task_status(task.status)
     if current_status != DevTaskStatus.DRAFT.value:
         raise AppException(
             message=(
                 f"A tarefa {task.formatted_number} está em '{task.status}'. "
-                "Apenas tarefas em '1. Nova · Rascunho' (draft) podem ser confirmadas em '1. Nova' (new)."
+                "Apenas tarefas em '1. Aberta · Rascunho' (draft) podem ser confirmadas em '1. Aberta' (new)."
             ),
             status_code=400,
         )
@@ -905,7 +905,7 @@ async def confirm_new_dev_task(
         task_id=task.id,
         author=(author or "").strip() or "Operador",
         note_type=DevTaskNoteType.DECISION.value,
-        content=f"Rascunho {task.formatted_number} confirmado em '1. Nova' ({DevTaskStatus.NEW.value}).",
+        content=f"Rascunho {task.formatted_number} confirmado em '1. Aberta' ({DevTaskStatus.NEW.value}).",
     )
     session.add(note)
     await session.flush()
@@ -925,8 +925,8 @@ async def start_interview_dev_task(
     if current_status == DevTaskStatus.DRAFT.value:
         raise AppException(
             message=(
-                f"A tarefa {task.formatted_number} ainda está em '1. Nova · Rascunho' (draft). "
-                "Confirme a nova primeiro antes de iniciar '2. Entrevista'."
+                f"A tarefa {task.formatted_number} ainda está em '1. Aberta · Rascunho' (draft). "
+                "Confirme o rascunho em '1. Aberta' primeiro antes de iniciar '2. Entrevista'."
             ),
             status_code=400,
         )
@@ -934,7 +934,7 @@ async def start_interview_dev_task(
         raise AppException(
             message=(
                 f"A tarefa {task.formatted_number} está em '{task.status}'. "
-                "Apenas tarefas confirmadas em '1. Nova' (new) podem iniciar '2. Entrevista' por esta transição."
+                "Apenas tarefas confirmadas em '1. Aberta' (new) podem iniciar '2. Entrevista' por esta transição."
             ),
             status_code=400,
         )
@@ -945,7 +945,7 @@ async def start_interview_dev_task(
         task_id=task.id,
         author=author or "agent",
         note_type=DevTaskNoteType.DECISION.value,
-        content=f"Tarefa {task.formatted_number} movida de '1. Nova' para '2. Entrevista' ({DevTaskStatus.INTERVIEW.value}).",
+        content=f"Tarefa {task.formatted_number} movida de '1. Aberta' para '2. Entrevista' ({DevTaskStatus.INTERVIEW.value}).",
     )
     session.add(note)
     await session.flush()
@@ -1011,15 +1011,15 @@ async def claim_dev_task(
     if task.status == DevTaskStatus.DRAFT.value:
         raise AppException(
             message=(
-                f"A tarefa {task.formatted_number} ainda está em '1. Nova · Rascunho' (draft). "
-                "Confirme em '1. Nova', conclua '2. Entrevista' e feche o contrato em '3. Plano' antes de assumir a execução."
+                f"A tarefa {task.formatted_number} ainda está em '1. Aberta · Rascunho' (draft). "
+                "Confirme em '1. Aberta', conclua '2. Entrevista' e feche o contrato em '3. Plano' antes de assumir a execução."
             ),
             status_code=400,
         )
     if task.status == DevTaskStatus.NEW.value:
         raise AppException(
             message=(
-                f"A tarefa {task.formatted_number} ainda está em '1. Nova' (new). "
+                f"A tarefa {task.formatted_number} ainda está em '1. Aberta' (new). "
                 "Inicie '2. Entrevista' e feche o contrato em '3. Plano' antes de assumir a execução."
             ),
             status_code=400,
@@ -1179,12 +1179,12 @@ async def submit_dev_task(
 
     if task.status == DevTaskStatus.DRAFT.value:
         raise AppException(
-            message="Não é possível entregar uma tarefa ainda em '1. Nova · Rascunho'.",
+            message="Não é possível entregar uma tarefa ainda em '1. Aberta · Rascunho'.",
             status_code=400,
         )
     if task.status == DevTaskStatus.NEW.value:
         raise AppException(
-            message="Não é possível entregar uma tarefa ainda em '1. Nova'.",
+            message="Não é possível entregar uma tarefa ainda em '1. Aberta'.",
             status_code=400,
         )
     if task.status == DevTaskStatus.INTERVIEW.value:

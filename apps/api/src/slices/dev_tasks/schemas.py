@@ -73,8 +73,8 @@ class DevTaskCreate(BaseModel):
     initial_status: str | None = Field(
         default=None,
         description=(
-            "Estágio inicial para tarefa-raiz: 'draft' (padrão, proposta pendente de revisão) "
-            "ou 'new' (confirmada pelo humano). Subtarefas nascem em 'planned'."
+            "Estágio inicial para tarefa-raiz: 'draft' (padrão, proposta pendente de revisão em 1. Aberta · Rascunho) "
+            "ou 'new' (confirmada pelo humano em 1. Aberta). Subtarefas nascem em 'planned'."
         ),
     )
     git_branch: str | None = Field(default=None, max_length=100, description="Branch git de trabalho")

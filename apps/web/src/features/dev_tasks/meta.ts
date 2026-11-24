@@ -16,7 +16,7 @@ export const DEV_TASKS_SUB_NAV: SubNavGroup[] = [
     label: "Estágios",
     items: [
       { id: "todas", title: "Todas", icon: IconListCheck },
-      { id: "nova", title: "Nova", icon: IconPencil },
+      { id: "abertas", title: "Abertas", icon: IconPencil },
       { id: "entrevista", title: "Entrevista", icon: IconMessages },
       { id: "plano", title: "Plano", icon: IconFileText },
       { id: "execucao", title: "Execução", icon: IconPlayerPlay },

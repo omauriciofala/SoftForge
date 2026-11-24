@@ -66,13 +66,13 @@ describe("Editor de Prompt (dev_tasks) — Curadoria e Economia de Tokens", () =
   });
 });
 
-describe("<TaskPromptModal /> — Abertura limpa em 1. Nova", () => {
+describe("<TaskPromptModal /> — Abertura limpa em 1. Aberta", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
     window.localStorage.clear();
   });
 
-  it("abre sempre limpo sem Favoritos, Histórico ou Slash Commands e salva em 1. Nova (new) com título derivado", async () => {
+  it("abre sempre limpo sem Favoritos, Histórico ou Slash Commands e salva em 1. Aberta (new) com título derivado", async () => {
     window.localStorage.setItem("softforge_prompt_editor_draft_ws-1_todas", "Rascunho antigo");
 
     const postSpy = vi.spyOn(AXIOS_INSTANCE, "post").mockResolvedValueOnce({
@@ -103,7 +103,7 @@ describe("<TaskPromptModal /> — Abertura limpa em 1. Nova", () => {
 
     expect(titleInput.value).toBe("");
     expect(promptTextarea.value).toBe("");
-    expect(screen.getByTestId("task-prompt-stage-pill").textContent).toBe("1. Nova");
+    expect(screen.getByTestId("task-prompt-stage-pill").textContent).toBe("1. Aberta");
     expect(screen.getByTestId("task-prompt-tokens").textContent).toBe("~0 tokens");
 
     // Garante ausência de Favoritos, Histórico e Slash Commands
@@ -195,7 +195,7 @@ describe("<TaskPromptModal /> — Abertura limpa em 1. Nova", () => {
       />
     );
 
-    expect(screen.getByTestId("task-prompt-stage-pill").textContent).toBe("1. Nova · Rascunho");
+    expect(screen.getByTestId("task-prompt-stage-pill").textContent).toBe("1. Aberta · Rascunho");
     const titleInput = screen.getByLabelText("Título (opcional)") as HTMLInputElement;
     const promptTextarea = screen.getByLabelText("Prompt da Tarefa") as HTMLTextAreaElement;
     expect(titleInput.value).toBe("Título original");
@@ -235,7 +235,7 @@ describe("<TaskPromptModal /> — Abertura limpa em 1. Nova", () => {
         onClose={onClose}
       />
     );
-    expect(screen.getByTestId("task-prompt-stage-pill").textContent).toBe("1. Nova");
+    expect(screen.getByTestId("task-prompt-stage-pill").textContent).toBe("1. Aberta");
   });
 
   it("exibe erro inline caso a API retorne HTTP 403 no ambiente DEV", async () => {
