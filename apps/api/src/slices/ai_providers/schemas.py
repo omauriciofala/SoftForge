@@ -214,7 +214,15 @@ class AiCapabilityStatusItem(BaseModel):
     has_fallback: bool = False
 
 
+class AiCatalogConnectionItem(BaseModel):
+    id: uuid.UUID
+    name: str
+    provider_slug: str
+    is_active: bool = True
+
+
 class AiCatalogResponse(BaseModel):
     workspace_id: uuid.UUID
     capabilities: list[AiCapabilityStatusItem] = Field(default_factory=list)
+    connections: list[AiCatalogConnectionItem] = Field(default_factory=list)
     models: list[AiCatalogModelItem] = Field(default_factory=list)

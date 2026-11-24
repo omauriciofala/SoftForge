@@ -368,6 +368,18 @@ def _run_container_tooling_tests(root_dir: Path, container: str) -> bool:
                 print(f"[FAIL] [Tooling Tests] Falha ao copiar tools/{sub}: {cp_res.stderr}")
                 return False
 
+    root_scripts_path = root_dir / "scripts"
+    if root_scripts_path.exists():
+        cp_scripts = subprocess.run(
+            ["docker", "cp", str(root_scripts_path), f"{container}:/tmp/sf_verify/"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if cp_scripts.returncode != 0:
+            print(f"[FAIL] [Tooling Tests] Falha ao copiar scripts/: {cp_scripts.stderr}")
+            return False
+
     return run_step(
         "Tooling Tests (tools/tests)",
         [

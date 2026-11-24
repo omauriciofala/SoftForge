@@ -384,4 +384,136 @@ describe("AiChatView (/home/chat) — Integração com Catálogo, Agêntico e SS
       expect(screen.queryByTestId("ai-chat-stop-btn")).not.toBeInTheDocument();
     });
   });
+
+  it("isola falha HTTP 500 de /ai-chat/conversations com Promise.allSettled sem exibir CTA falso de não configurado", async () => {
+    const user = userEvent.setup();
+    let failConversations = true;
+
+    vi.spyOn(AXIOS_INSTANCE, "get").mockImplementation(async (url: string) => {
+      if (url.endsWith("/ai-chat/settings")) {
+        return {
+          data: {
+            active_source: "catalog",
+            catalog_configured: true,
+            active_connection_id: "conn-1",
+            active_connection_name: "OpenRouter Principal",
+            effective_provider: "openrouter",
+            effective_model: "openai/gpt-4o-mini",
+          },
+        } as never;
+      }
+      if (url.endsWith("/ai-chat/conversations")) {
+        if (failConversations) {
+          throw new Error("Request failed with status code 500");
+        }
+        return { data: [] } as never;
+      }
+      if (url.includes("/ai-assistants")) {
+        return { data: [] } as never;
+      }
+      if (url.includes("/ai-providers/catalog")) {
+        return { data: { connections: [], models: [] } } as never;
+      }
+      if (url.includes("/ai-prompts")) {
+        return { data: [] } as never;
+      }
+      return { data: {} } as never;
+    });
+
+    render(<AiChatView />);
+
+    await waitFor(() => {
+      expect(
+        screen.getByText(/Não foi possível carregar o histórico de conversas/i)
+      ).toBeInTheDocument();
+    });
+    expect(screen.queryByTestId("ai-chat-unconfigured-cta")).not.toBeInTheDocument();
+
+    failConversations = false;
+    await user.click(screen.getByRole("button", { name: /Tentar novamente/i }));
+
+    await waitFor(() => {
+      expect(
+        screen.queryByText(/Não foi possível carregar o histórico de conversas/i)
+      ).not.toBeInTheDocument();
+    });
+  });
+
+  it("reconhece prontidão via Assistente com conexão vinculada mesmo se settings.active_source vier unconfigured", async () => {
+    vi.spyOn(AXIOS_INSTANCE, "get").mockImplementation(async (url: string) => {
+      if (url.endsWith("/ai-chat/settings")) {
+        return {
+          data: {
+            active_source: "unconfigured",
+            catalog_configured: false,
+            active_connection_id: null,
+            active_connection_name: null,
+            effective_provider: null,
+            effective_model: null,
+          },
+        } as never;
+      }
+      if (url.endsWith("/ai-chat/conversations")) {
+        return { data: [] } as never;
+      }
+      if (url.includes("/ai-assistants")) {
+        return {
+          data: [
+            {
+              id: "asst-linked-1",
+              name: "Assistente Direto",
+              slug: "assistente-direto",
+              description: "Com vínculo próprio",
+              icon: "robot",
+              system_prompt: "Responda.",
+              provider_connection_id: "conn-openrouter-1",
+              model_override: "anthropic/claude-3.5-sonnet",
+              temperature: 0.5,
+              rag_enabled: true,
+              is_default: true,
+              is_active: true,
+            },
+          ],
+        } as never;
+      }
+      if (url.includes("/ai-providers/catalog")) {
+        return {
+          data: {
+            connections: [
+              {
+                id: "conn-openrouter-1",
+                name: "OpenRouter (Uso Geral)",
+                provider_slug: "openrouter",
+                is_active: true,
+              },
+            ],
+            models: [
+              {
+                connection_id: "conn-openrouter-1",
+                connection_name: "OpenRouter (Uso Geral)",
+                provider_slug: "openrouter",
+                model_id: "anthropic/claude-3.5-sonnet",
+                display_name: "Claude 3.5 Sonnet",
+                capabilities: ["chat"],
+              },
+            ],
+          },
+        } as never;
+      }
+      if (url.includes("/ai-prompts")) {
+        return { data: [] } as never;
+      }
+      return { data: {} } as never;
+    });
+
+    render(<AiChatView />);
+
+    await screen.findByTestId("ai-chat-model-selector");
+    await waitFor(() => {
+      expect(screen.queryByTestId("ai-chat-unconfigured-cta")).not.toBeInTheDocument();
+    });
+    expect(
+      screen.getByText(/Padrão do Assistente \(anthropic\/claude-3\.5-sonnet\)/i)
+    ).toBeInTheDocument();
+  });
 });

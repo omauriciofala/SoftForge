@@ -8,6 +8,7 @@ import {
   IconEdit,
   IconMessagePlus,
   IconPlayerStop,
+  IconRefresh,
   IconRobot,
   IconSearch,
   IconSend,
@@ -35,6 +36,7 @@ import {
   renderPromptTemplateLocally,
   streamAiChatMessage,
   type AiAssistantOption,
+  type AiCatalogConnectionOverview,
   type AiCatalogModelOption,
   type AiCatalogPublicOverview,
   type AiConversationDetail,
@@ -92,9 +94,11 @@ export const AiChatView: React.FC = () => {
   const [assistants, setAssistants] = useState<AiAssistantOption[]>([]);
   const [selectedAssistantId, setSelectedAssistantId] = useState<string>("");
   const [catalogModels, setCatalogModels] = useState<AiCatalogModelOption[]>([]);
+  const [catalogConnections, setCatalogConnections] = useState<AiCatalogConnectionOverview[]>([]);
   const [selectedModelKey, setSelectedModelKey] = useState<string>(ROUTE_DEFAULT_MODEL_VALUE);
   const [promptTemplates, setPromptTemplates] = useState<AiPromptTemplateOption[]>([]);
   const [isLoadingInitial, setIsLoadingInitial] = useState(true);
+  const [initError, setInitError] = useState<string | null>(null);
 
   // Composer e Streaming SSE
   const [messageInput, setMessageInput] = useState(() => {
@@ -160,47 +164,92 @@ export const AiChatView: React.FC = () => {
   const loadWorkspaceAiData = useCallback(async () => {
     if (!wsId) return;
     setIsLoadingInitial(true);
+    setInitError(null);
     try {
-      const [settingsRes, convsRes, assistantsRes, catalogRes, promptsRes] = await Promise.all([
-        AXIOS_INSTANCE.get<AiSettingsOverview>(`/api/v1/workspaces/${wsId}/ai-chat/settings`),
-        AXIOS_INSTANCE.get<AiConversationSummary[]>(
-          `/api/v1/workspaces/${wsId}/ai-chat/conversations`
-        ),
-        AXIOS_INSTANCE.get<AiAssistantOption[]>(
-          `/api/v1/workspaces/${wsId}/ai-assistants?active_only=true`
-        ).catch(() => ({ data: [] as AiAssistantOption[] })),
-        AXIOS_INSTANCE.get<AiCatalogPublicOverview>(
-          `/api/v1/workspaces/${wsId}/ai-providers/catalog?capability=chat`
-        ).catch(() => ({ data: { models: [] } as AiCatalogPublicOverview })),
-        AXIOS_INSTANCE.get<AiPromptTemplateOption[]>(
-          `/api/v1/workspaces/${wsId}/ai-prompts?active_only=true`
-        ).catch(() => ({ data: [] as AiPromptTemplateOption[] })),
-      ]);
+      const [settingsRes, convsRes, assistantsRes, catalogRes, promptsRes] =
+        await Promise.allSettled([
+          AXIOS_INSTANCE.get<AiSettingsOverview>(`/api/v1/workspaces/${wsId}/ai-chat/settings`),
+          AXIOS_INSTANCE.get<AiConversationSummary[]>(
+            `/api/v1/workspaces/${wsId}/ai-chat/conversations`
+          ),
+          AXIOS_INSTANCE.get<AiAssistantOption[]>(
+            `/api/v1/workspaces/${wsId}/ai-assistants?active_only=true`
+          ),
+          AXIOS_INSTANCE.get<AiCatalogPublicOverview>(
+            `/api/v1/workspaces/${wsId}/ai-providers/catalog?capability=chat`
+          ),
+          AXIOS_INSTANCE.get<AiPromptTemplateOption[]>(
+            `/api/v1/workspaces/${wsId}/ai-prompts?active_only=true`
+          ),
+        ]);
 
-      setSettings(settingsRes.data);
-      const convList = Array.isArray(convsRes.data) ? convsRes.data : [];
-      setConversations(convList);
-
-      const asstList = Array.isArray(assistantsRes.data) ? assistantsRes.data : [];
-      setAssistants(asstList);
-      const defaultAsst = asstList.find((a) => a.is_default) || asstList[0];
-      if (defaultAsst) {
-        setSelectedAssistantId((curr) => curr || defaultAsst.id);
+      if (settingsRes.status === "fulfilled") {
+        setSettings(settingsRes.value.data);
+      } else {
+        console.error("Falha ao carregar configurações de IA:", settingsRes.reason);
+        setSettings(null);
+        setInitError(
+          "Não foi possível verificar as configurações dos provedores de IA. Tente novamente."
+        );
       }
 
-      const catModels = Array.isArray(catalogRes.data?.models) ? catalogRes.data.models : [];
-      setCatalogModels(catModels);
-
-      const promptList = Array.isArray(promptsRes.data) ? promptsRes.data : [];
-      setPromptTemplates(promptList);
-
-      if (convList.length > 0) {
-        await loadConversationDetail(convList[0].id);
+      if (convsRes.status === "fulfilled") {
+        const convList = Array.isArray(convsRes.value.data) ? convsRes.value.data : [];
+        setConversations(convList);
+        setChatError(null);
+        if (convList.length > 0) {
+          await loadConversationDetail(convList[0].id);
+        } else {
+          setActiveConversation(null);
+        }
       } else {
+        console.error("Erro ao carregar conversas de IA:", convsRes.reason);
+        setConversations([]);
         setActiveConversation(null);
+        setChatError("Não foi possível carregar o histórico de conversas do Chat de IA.");
+      }
+
+      if (assistantsRes.status === "fulfilled") {
+        const asstList = Array.isArray(assistantsRes.value.data) ? assistantsRes.value.data : [];
+        setAssistants(asstList);
+        const defaultAsst = asstList.find((a) => a.is_default) || asstList[0];
+        if (defaultAsst) {
+          setSelectedAssistantId((curr) => curr || defaultAsst.id);
+        }
+      } else {
+        setAssistants([]);
+      }
+
+      if (catalogRes.status === "fulfilled") {
+        const rawModels = Array.isArray(catalogRes.value.data?.models)
+          ? catalogRes.value.data.models
+          : [];
+        const chatModels = rawModels.filter(
+          (m) =>
+            !Array.isArray(m.capabilities) ||
+            m.capabilities.length === 0 ||
+            m.capabilities.includes("chat")
+        );
+        setCatalogModels(chatModels);
+        setCatalogConnections(
+          Array.isArray(catalogRes.value.data?.connections)
+            ? catalogRes.value.data.connections
+            : []
+        );
+      } else {
+        setCatalogModels([]);
+        setCatalogConnections([]);
+      }
+
+      if (promptsRes.status === "fulfilled") {
+        const promptList = Array.isArray(promptsRes.value.data) ? promptsRes.value.data : [];
+        setPromptTemplates(promptList);
+      } else {
+        setPromptTemplates([]);
       }
     } catch (err) {
-      console.error("Falha ao inicializar Assistente IA:", err);
+      console.error("Falha inesperada ao inicializar Assistente IA:", err);
+      setInitError("Erro inesperado ao inicializar o Chat de IA.");
     } finally {
       setIsLoadingInitial(false);
     }
@@ -230,15 +279,25 @@ export const AiChatView: React.FC = () => {
     }));
   }, [assistants]);
 
+  const selectedAssistant = useMemo(
+    () => assistants.find((a) => a.id === selectedAssistantId) ?? null,
+    [assistants, selectedAssistantId]
+  );
+
   const modelOptions = useMemo<SearchableOption[]>(() => {
-    const baseLabel = settings?.effective_model
-      ? `Padrão (${providerDisplayName(settings.effective_provider)} · ${settings.effective_model})`
-      : "Padrão da Rota (Chat)";
+    const assistantModel = (selectedAssistant?.model_override || "").trim();
+    const baseLabel = assistantModel
+      ? `Padrão do Assistente (${assistantModel})`
+      : settings?.effective_model
+        ? `Padrão (${providerDisplayName(settings.effective_provider)} · ${settings.effective_model})`
+        : "Padrão da Rota (Chat)";
     const list: SearchableOption[] = [
       {
         value: ROUTE_DEFAULT_MODEL_VALUE,
         label: baseLabel,
-        subtitle: "Usa a rota configurada em /ia/provedores ou do Assistente",
+        subtitle: assistantModel
+          ? "Usa conexão e modelo definidos no Assistente selecionado"
+          : "Usa a rota configurada em /ia/provedores ou do Assistente",
       },
     ];
     for (const m of catalogModels) {
@@ -249,7 +308,12 @@ export const AiChatView: React.FC = () => {
       });
     }
     return list;
-  }, [catalogModels, settings?.effective_model, settings?.effective_provider]);
+  }, [
+    catalogModels,
+    selectedAssistant?.model_override,
+    settings?.effective_model,
+    settings?.effective_provider,
+  ]);
 
   const parsedModelSelection = useMemo(() => {
     if (!selectedModelKey || selectedModelKey === ROUTE_DEFAULT_MODEL_VALUE) {
@@ -267,6 +331,28 @@ export const AiChatView: React.FC = () => {
 
   const isConfigured = Boolean(settings && settings.active_source !== "unconfigured");
 
+  const assistantHasProvider = useMemo(() => {
+    if (!selectedAssistant) return false;
+    const connId = selectedAssistant.provider_connection_id;
+    if (connId) {
+      if (catalogConnections.length > 0) {
+        return catalogConnections.some((c) => c.id === connId && c.is_active);
+      }
+      return true;
+    }
+    const asstModel = (selectedAssistant.model_override || "").trim();
+    if (asstModel) {
+      return catalogModels.some((m) => m.model_id === asstModel);
+    }
+    return false;
+  }, [selectedAssistant, catalogConnections, catalogModels]);
+
+  const manualModelSelected = Boolean(
+    parsedModelSelection.connectionId && parsedModelSelection.modelId
+  );
+
+  const isReadyToChat = isConfigured || assistantHasProvider || manualModelSelected;
+
   useEffect(() => {
     if (isConfigured) {
       const modelSuffix = settings?.effective_model ? ` · ${settings.effective_model}` : "";
@@ -276,13 +362,42 @@ export const AiChatView: React.FC = () => {
       });
       return;
     }
+    if (assistantHasProvider) {
+      const asstModel = (selectedAssistant?.model_override || "").trim();
+      setAiChatConnectionSnapshot({
+        isConfigured: true,
+        statusText: asstModel
+          ? `Ativo via Assistente · ${asstModel}`
+          : "Ativo via conexão do Assistente",
+      });
+      return;
+    }
+    if (manualModelSelected) {
+      setAiChatConnectionSnapshot({
+        isConfigured: true,
+        statusText: `Ativo via seleção: ${parsedModelSelection.modelId}`,
+      });
+      return;
+    }
     setAiChatConnectionSnapshot({
       isConfigured: false,
       statusText: isLoadingInitial
         ? "Carregando catálogo de provedores..."
-        : "Rota de chat não configurada em /ia/provedores",
+        : initError
+          ? "Falha ao verificar provedores de IA"
+          : "Rota de chat não configurada em /ia/provedores",
     });
-  }, [isConfigured, isLoadingInitial, settings?.effective_provider, settings?.effective_model]);
+  }, [
+    isConfigured,
+    assistantHasProvider,
+    manualModelSelected,
+    isLoadingInitial,
+    initError,
+    settings?.effective_provider,
+    settings?.effective_model,
+    selectedAssistant?.model_override,
+    parsedModelSelection.modelId,
+  ]);
 
   const handleAssistantChange = (assistantId: string) => {
     setSelectedAssistantId(assistantId);
@@ -362,7 +477,7 @@ export const AiChatView: React.FC = () => {
     const textToSend = (customPrompt ?? messageInput).trim();
     if (!textToSend) return;
 
-    if (!isConfigured) {
+    if (!isReadyToChat) {
       navigate("/ia/provedores");
       return;
     }
@@ -764,8 +879,35 @@ export const AiChatView: React.FC = () => {
             )}
           </div>
 
+          {/* Alerta de falha ao verificar configurações sem mascarar como "não configurado" */}
+          {!isLoadingInitial && initError && (
+            <Card
+              data-testid="ai-chat-init-error"
+              className="border-destructive/40 bg-destructive/10 shadow-xs"
+            >
+              <CardContent className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div className="space-y-1">
+                  <p className="text-sm font-semibold text-destructive">
+                    Falha ao inicializar o Chat de IA
+                  </p>
+                  <p className="text-xs text-destructive/90">{initError}</p>
+                </div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => void loadWorkspaceAiData()}
+                  className="gap-1.5 shrink-0"
+                >
+                  <IconRefresh size={14} />
+                  Tentar novamente
+                </Button>
+              </CardContent>
+            </Card>
+          )}
+
           {/* CTA de Provedor não configurado — direciona para /ia/provedores sem modal duplicado */}
-          {!isLoadingInitial && !isConfigured && (
+          {!isLoadingInitial && !initError && settings !== null && !isReadyToChat && (
             <Card
               data-testid="ai-chat-unconfigured-cta"
               className="border-primary/40 bg-primary/5 shadow-xs"
@@ -934,17 +1076,29 @@ export const AiChatView: React.FC = () => {
 
               {/* Erro de Envio / Conexão */}
               {chatError && (
-                <div className="rounded-lg border border-destructive/40 bg-destructive/10 px-3.5 py-2.5 text-xs text-destructive flex items-center justify-between gap-3">
+                <div className="rounded-lg border border-destructive/40 bg-destructive/10 px-3.5 py-2.5 text-xs text-destructive flex flex-wrap items-center justify-between gap-3">
                   <span className="whitespace-pre-wrap break-words">{chatError}</span>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => navigate("/ia/provedores")}
-                    className="shrink-0 h-7 text-xs"
-                  >
-                    Abrir Provedores
-                  </Button>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => void loadWorkspaceAiData()}
+                      className="h-7 text-xs gap-1"
+                    >
+                      <IconRefresh size={13} />
+                      Tentar novamente
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => navigate("/ia/provedores")}
+                      className="h-7 text-xs"
+                    >
+                      Abrir Provedores
+                    </Button>
+                  </div>
                 </div>
               )}
 

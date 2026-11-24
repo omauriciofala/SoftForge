@@ -28,6 +28,7 @@ from src.slices.ai_providers.schemas import (
     AiCapabilityRouteResponse,
     AiCapabilityRouteUpsert,
     AiCapabilityStatusItem,
+    AiCatalogConnectionItem,
     AiCatalogModelItem,
     AiCatalogResponse,
     AiConnectionTestResponse,
@@ -705,6 +706,8 @@ async def get_usage_summary(
 async def get_public_catalog(
     session: AsyncSession,
     workspace_id: uuid.UUID,
+    *,
+    capability: AiCapabilityLiteral | None = None,
 ) -> AiCatalogResponse:
     """Retorna o catálogo ativo (modelos habilitados + status das capacidades) sem expor credenciais."""
     routes = await list_capability_routes(session, workspace_id)
@@ -727,7 +730,33 @@ async def get_public_catalog(
             )
         )
 
-    models = await list_models(session, workspace_id, enabled_only=True)
+    models = await list_models(
+        session,
+        workspace_id,
+        enabled_only=True,
+        capability=capability,
+    )
+    active_conns = list(
+        (
+            await session.scalars(
+                select(AiProviderConnection)
+                .where(
+                    AiProviderConnection.workspace_id == workspace_id,
+                    AiProviderConnection.is_active.is_(True),
+                )
+                .order_by(AiProviderConnection.name.asc())
+            )
+        ).all()
+    )
+    catalog_connections = [
+        AiCatalogConnectionItem(
+            id=conn.id,
+            name=conn.name,
+            provider_slug=conn.provider_slug,
+            is_active=bool(conn.is_active),
+        )
+        for conn in active_conns
+    ]
     catalog_models = [
         AiCatalogModelItem(
             connection_id=m.connection_id,
@@ -745,5 +774,6 @@ async def get_public_catalog(
     return AiCatalogResponse(
         workspace_id=workspace_id,
         capabilities=cap_statuses,
+        connections=catalog_connections,
         models=catalog_models,
     )
