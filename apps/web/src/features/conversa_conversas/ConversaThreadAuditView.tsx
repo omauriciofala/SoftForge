@@ -638,7 +638,7 @@ export const ConversaThreadAuditView: React.FC = () => {
               <div className="flex items-center justify-between gap-2 pt-1 border-t border-border/60">
                 <span className="text-muted-foreground">Automação IA:</span>
                 <span className="font-medium text-foreground">
-                  {thread.ai_paused ? "Pausada nesta conversa" : "Ativa"}
+                  {thread.ai_paused ? "IA desligada nesta conversa" : "IA ativa"}
                 </span>
               </div>
             </div>

@@ -99,6 +99,10 @@ import {
 } from "@/features/conversa_inbox/components/chatMediaPresentation";
 import { useExclusiveMediaPlayback } from "@/features/conversa_inbox/components/exclusiveMediaPlayback";
 import {
+  subscribeConversaAgentConfigUpdated,
+  useChatFontSize,
+} from "@/features/conversa_inbox/chatAccessibility";
+import {
   getChatBubbleSurfaceClass,
   getChatDocumentCardClass,
   getChatDocumentDownloadBtnClass,
@@ -287,11 +291,19 @@ interface InboxThreadListItemsProps {
   loadingThreads: boolean;
   threads: ConversaThreadItem[];
   selectedThreadId: string | null;
+  globalAiEnabled: boolean;
   onSelectThread: (threadId: string) => void;
 }
 
 const InboxThreadListItems: React.FC<InboxThreadListItemsProps> = React.memo(
-  ({ workspaceId, loadingThreads, threads, selectedThreadId, onSelectThread }) => {
+  ({
+    workspaceId,
+    loadingThreads,
+    threads,
+    selectedThreadId,
+    globalAiEnabled,
+    onSelectThread,
+  }) => {
     if (loadingThreads && threads.length === 0) {
       return (
         <div className="p-6 text-center text-xs text-muted-foreground">
@@ -395,11 +407,11 @@ const InboxThreadListItems: React.FC<InboxThreadListItemsProps> = React.memo(
                         </span>
                       </>
                     )}
-                    {t.ai_paused && (
+                    {globalAiEnabled && t.ai_paused && (
                       <>
                         <span>·</span>
                         <span className="text-amber-600 dark:text-amber-400">
-                          IA pausada
+                          IA desligada
                         </span>
                       </>
                     )}
@@ -1009,6 +1021,35 @@ export const ConversaInboxView: React.FC = () => {
   const [includeTests, setIncludeTests] = useState(false);
   const [showAdvancedFilters, setShowAdvancedFilters] = useState(false);
   const [isSliceDrawerOpen, setIsSliceDrawerOpen] = useState(false);
+  const chatFontSize = useChatFontSize();
+  const [globalAiEnabled, setGlobalAiEnabled] = useState(true);
+  const [togglingAi, setTogglingAi] = useState(false);
+
+  useEffect(() => {
+    if (!activeWorkspace) return;
+    let cancelled = false;
+    setGlobalAiEnabled(true);
+    AXIOS_INSTANCE.get<{ is_enabled?: boolean }>(
+      `/api/v1/workspaces/${activeWorkspace.id}/conversa/agent/config`
+    )
+      .then((res) => {
+        if (cancelled) return;
+        if (typeof res?.data?.is_enabled === "boolean") {
+          setGlobalAiEnabled(res.data.is_enabled);
+        }
+      })
+      .catch(() => {
+        // Mantém fallback ligado para compatibilidade quando endpoint ainda não respondeu
+      });
+
+    const unsubscribe = subscribeConversaAgentConfigUpdated((enabled) => {
+      if (!cancelled) setGlobalAiEnabled(enabled);
+    });
+    return () => {
+      cancelled = true;
+      unsubscribe();
+    };
+  }, [activeWorkspace]);
   const [transcribingIds, setTranscribingIds] = useState<Record<string, boolean>>({});
   const [transcriptionErrorsById, setTranscriptionErrorsById] = useState<Record<string, string>>(
     {}
@@ -1701,16 +1742,37 @@ export const ConversaInboxView: React.FC = () => {
     }
   };
 
-  const handleToggleAiPaused = async (checked: boolean) => {
-    if (!activeWorkspace || !activeThread) return;
+  const handleToggleThreadAi = async (enabled: boolean) => {
+    if (!activeWorkspace || !activeThread || !globalAiEnabled || togglingAi) return;
+    const threadId = activeThread.id;
+    const prevPaused = activeThread.ai_paused;
+    const nextPaused = !enabled;
+
+    setTogglingAi(true);
+    setThreads((prev) => {
+      const next = prev.map((t) =>
+        t.id === threadId ? { ...t, ai_paused: nextPaused } : t
+      );
+      threadsSigRef.current = buildThreadsSignature(next);
+      return next;
+    });
     try {
       await AXIOS_INSTANCE.patch(
-        `/api/v1/workspaces/${activeWorkspace.id}/conversa/threads/${activeThread.id}`,
-        { ai_paused: checked }
+        `/api/v1/workspaces/${activeWorkspace.id}/conversa/threads/${threadId}`,
+        { ai_paused: nextPaused }
       );
       await fetchThreads({ silent: true, force: true });
     } catch (err) {
-      console.error("Erro ao alternar pausa da IA:", err);
+      setThreads((prev) => {
+        const reverted = prev.map((t) =>
+          t.id === threadId ? { ...t, ai_paused: prevPaused } : t
+        );
+        threadsSigRef.current = buildThreadsSignature(reverted);
+        return reverted;
+      });
+      console.error("Erro ao alternar IA na conversa:", err);
+    } finally {
+      setTogglingAi(false);
     }
   };
 
@@ -1953,6 +2015,7 @@ export const ConversaInboxView: React.FC = () => {
             loadingThreads={loadingThreads}
             threads={filteredThreads}
             selectedThreadId={selectedThreadId}
+            globalAiEnabled={globalAiEnabled}
             onSelectThread={setSelectedThreadId}
           />
         </div>
@@ -2002,19 +2065,25 @@ export const ConversaInboxView: React.FC = () => {
       >
         {!activeThread ? (
           <div className="relative flex-1 flex flex-col items-center justify-center p-8 text-center">
-            {activeWorkspace.role === "owner" && (
-              <div className="absolute top-4 right-6 z-10 flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setIsSliceDrawerOpen(true)}
-                  title="Painel de Operações: Caixa de Entrada (Exclusivo Owner)"
-                  aria-label="Painel de Operações da Caixa de Entrada"
-                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-border bg-card text-muted-foreground hover:text-primary hover:border-primary/40 transition-colors shadow-2xs"
-                >
-                  <IconSettings size={16} stroke={1.8} />
-                </button>
-              </div>
-            )}
+            <div className="absolute top-4 right-6 z-10 flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setIsSliceDrawerOpen(true)}
+                title={
+                  activeWorkspace.role === "owner"
+                    ? "Painel de Operações: Caixa de Entrada (Exclusivo Owner)"
+                    : "Acessibilidade e Configurações da Caixa de Entrada"
+                }
+                aria-label={
+                  activeWorkspace.role === "owner"
+                    ? "Painel de Operações da Caixa de Entrada"
+                    : "Acessibilidade e Configurações da Caixa de Entrada"
+                }
+                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-border bg-card text-muted-foreground hover:text-primary hover:border-primary/40 transition-colors shadow-2xs"
+              >
+                <IconSettings size={16} stroke={1.8} />
+              </button>
+            </div>
             <div className="h-12 w-12 rounded-2xl bg-primary/10 text-primary border border-primary/20 flex items-center justify-center mb-3">
               <IconInbox className="h-6 w-6" />
             </div>
@@ -2127,13 +2196,36 @@ export const ConversaInboxView: React.FC = () => {
               </div>
 
               <div className="flex items-center gap-2.5 shrink-0">
-                <div className="hidden sm:flex items-center gap-1.5 text-xs text-muted-foreground border border-border rounded-md px-2.5 py-1 bg-background">
-                  <IconRobot className="h-3.5 w-3.5 text-primary" />
-                  <span>Pausar IA</span>
+                <div
+                  data-testid="inbox-thread-ai-toggle"
+                  title={
+                    !globalAiEnabled
+                      ? "IA geral desligada no Painel de Operações"
+                      : activeThread.ai_paused
+                        ? "IA desligada nesta conversa (clique para ligar)"
+                        : "IA ligada nesta conversa (clique para desligar)"
+                  }
+                  className="hidden sm:flex items-center gap-1.5 text-xs text-muted-foreground border border-border rounded-md px-2.5 py-1 bg-background"
+                >
+                  <IconRobot
+                    className={cn(
+                      "h-3.5 w-3.5",
+                      globalAiEnabled && !activeThread.ai_paused
+                        ? "text-primary"
+                        : "text-muted-foreground"
+                    )}
+                  />
+                  <span className="font-medium text-foreground">IA</span>
                   <Switch
-                    checked={activeThread.ai_paused}
-                    onCheckedChange={handleToggleAiPaused}
-                    aria-label="Pausar Agente IA nesta conversa"
+                    size="sm"
+                    checked={globalAiEnabled && !activeThread.ai_paused}
+                    disabled={!globalAiEnabled || togglingAi}
+                    onCheckedChange={handleToggleThreadAi}
+                    aria-label={
+                      globalAiEnabled
+                        ? "Ligar ou desligar IA nesta conversa"
+                        : "IA geral desligada no Painel de Operações"
+                    }
                   />
                 </div>
 
@@ -2169,17 +2261,23 @@ export const ConversaInboxView: React.FC = () => {
                   <span className="hidden lg:inline">Ficha</span>
                 </Button>
 
-                {activeWorkspace.role === "owner" && (
-                  <button
-                    type="button"
-                    onClick={() => setIsSliceDrawerOpen(true)}
-                    title="Painel de Operações: Caixa de Entrada (Exclusivo Owner)"
-                    aria-label="Painel de Operações da Caixa de Entrada"
-                    className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-border bg-card text-muted-foreground hover:text-primary hover:border-primary/40 transition-colors shadow-2xs"
-                  >
-                    <IconSettings size={16} stroke={1.8} />
-                  </button>
-                )}
+                <button
+                  type="button"
+                  onClick={() => setIsSliceDrawerOpen(true)}
+                  title={
+                    activeWorkspace.role === "owner"
+                      ? "Painel de Operações: Caixa de Entrada (Exclusivo Owner)"
+                      : "Acessibilidade e Configurações da Caixa de Entrada"
+                  }
+                  aria-label={
+                    activeWorkspace.role === "owner"
+                      ? "Painel de Operações da Caixa de Entrada"
+                      : "Acessibilidade e Configurações da Caixa de Entrada"
+                  }
+                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-border bg-card text-muted-foreground hover:text-primary hover:border-primary/40 transition-colors shadow-2xs"
+                >
+                  <IconSettings size={16} stroke={1.8} />
+                </button>
               </div>
             </header>
 
@@ -2199,6 +2297,8 @@ export const ConversaInboxView: React.FC = () => {
             <div className="relative flex-1 min-h-0 flex flex-col overflow-hidden">
               <div
                 ref={messagesContainerRef}
+                data-chat-font-size={chatFontSize}
+                style={{ "--sf-chat-font-size": `${chatFontSize}px` } as React.CSSProperties}
                 className="flex-1 overflow-y-auto p-4 md:p-6 space-y-3 bg-muted/10 min-h-0"
               >
                 <InboxMessageTimeline
@@ -2702,15 +2802,13 @@ export const ConversaInboxView: React.FC = () => {
         }}
       />
 
-      {activeWorkspace.role === "owner" && (
-        <SliceSettingsDrawer
-          open={isSliceDrawerOpen}
-          onClose={() => setIsSliceDrawerOpen(false)}
-          sliceId="conversa_inbox"
-          sliceLabel="Caixa de Entrada"
-          sliceSlug="crm/inbox"
-        />
-      )}
+      <SliceSettingsDrawer
+        open={isSliceDrawerOpen}
+        onClose={() => setIsSliceDrawerOpen(false)}
+        sliceId="conversa_inbox"
+        sliceLabel="Caixa de Entrada"
+        sliceSlug="crm/inbox"
+      />
     </div>
   );
 };

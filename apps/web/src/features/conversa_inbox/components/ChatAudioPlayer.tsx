@@ -551,7 +551,7 @@ export const ChatAudioPlayer: React.FC<ChatAudioPlayerProps> = ({
               </div>
               <p
                 data-testid="chat-audio-transcription-text"
-                className="text-xs leading-relaxed text-foreground whitespace-pre-wrap break-words select-text"
+                className="text-[length:calc(var(--sf-chat-font-size,13px)*0.95)] leading-relaxed text-foreground whitespace-pre-wrap break-words select-text"
               >
                 {displayedTranscription}
               </p>

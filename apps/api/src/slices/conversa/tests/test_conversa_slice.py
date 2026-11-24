@@ -684,6 +684,49 @@ async def test_conversa_agent_lab_and_results_capi_isolation(client: AsyncClient
     assert summary["ctwa_attributed_leads"] == 1
     assert summary["avg_lab_judge_score"] >= 70
 
+    # 7. Garantir que desligar a chave mestre IA Geral zera ai_active_pct mesmo com threads ativas
+    thread_resp = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/conversa/threads",
+        json={"contact_id": real_contact_id, "channel": "whatsapp"},
+        headers=headers,
+    )
+    assert thread_resp.status_code in (200, 201)
+
+    summary_on = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/conversa/results/summary",
+        headers=headers,
+    )
+    assert summary_on.status_code == 200
+    assert summary_on.json()["ai_active_pct"] == 100.0
+
+    disable_ai = await client.put(
+        f"/api/v1/workspaces/{workspace_id}/conversa/agent/config",
+        json={"is_enabled": False},
+        headers=headers,
+    )
+    assert disable_ai.status_code == 200
+    assert disable_ai.json()["is_enabled"] is False
+
+    summary_off = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/conversa/results/summary",
+        headers=headers,
+    )
+    assert summary_off.status_code == 200
+    assert summary_off.json()["ai_active_pct"] == 0.0
+
+    reenable_ai = await client.put(
+        f"/api/v1/workspaces/{workspace_id}/conversa/agent/config",
+        json={"is_enabled": True},
+        headers=headers,
+    )
+    assert reenable_ai.status_code == 200
+    summary_restored = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/conversa/results/summary",
+        headers=headers,
+    )
+    assert summary_restored.status_code == 200
+    assert summary_restored.json()["ai_active_pct"] == 100.0
+
 
 @pytest.mark.asyncio
 async def test_conversa_etl_uuidv5_determinism(client: AsyncClient) -> None:
