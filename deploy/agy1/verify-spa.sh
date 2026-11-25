@@ -18,6 +18,10 @@ if [[ "${ENV_NAME}" == "staging" ]]; then
     "dev-softforge.agy1.redepronta.com"
     "dev-skills.redepronta.com"
     "dev-skills.agy1.redepronta.com"
+    "dev-docs.agy1.redepronta.com"
+  )
+  OPTIONAL_DNS_HOSTS=(
+    "dev-docs.redepronta.com"
   )
   WEB_CONTAINER="softforge-dev-web"
   API_CONTAINER="softforge-dev-api"
@@ -29,6 +33,10 @@ else
     "softforge.agy1.redepronta.com"
     "skills.redepronta.com"
     "skills.agy1.redepronta.com"
+    "docs.agy1.redepronta.com"
+  )
+  OPTIONAL_DNS_HOSTS=(
+    "docs.redepronta.com"
   )
   WEB_CONTAINER="softforge-prod-web"
   API_CONTAINER="softforge-prod-api"
@@ -92,6 +100,14 @@ echo "=== Verificação SPA na API (${ENV_NAME}: ${BASE_URL}) ==="
 
 for h in "${HOSTS[@]}"; do
   check_html_page "https://${h}/" "1"
+done
+
+for h in "${OPTIONAL_DNS_HOSTS[@]}"; do
+  if getent ahosts "${h}" >/dev/null 2>&1; then
+    check_html_page "https://${h}/" "1"
+  else
+    echo "[AVISO] DNS ainda não propagado para ${h} (criar registro A -> 203.0.113.10 na Cloudflare)"
+  fi
 done
 
 check_html_page "${BASE_URL}/ia/tarefas" "1"

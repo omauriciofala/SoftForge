@@ -75,12 +75,10 @@
    ```
 3. **Frontend Feature (`meta.ts` + `*View.tsx` + `settings.tsx` opcional):**
    - Crie `apps/web/src/features/<nome_da_fatia>/meta.ts` com `export const FEATURE_META` (`slug`, `label`, `icon`, `subNav` opcional) e `<Nome>View.tsx` reexportando `export { FEATURE_META } from "./meta";` (carregada via `React.lazy`). Se a fatia possuir cadastros auxiliares ou parâmetros na engrenagem do Owner, declare-os em `settings.tsx` (`SLICE_SETTINGS`). Siga estritamente `/DESIGN.md`: topo `<PageHeader />` ou `<ListingHeader />` (`border-b pb-4`), componentes de `@/components/ui/`, Tailwind CSS e ícones `@tabler/icons-react`.
-4. **Testes, Documentação (`/docs`), OpenAPI e Guardrails:**
-   - **Capítulo do `/docs` só quando muda o estado permanente.** O portal público `/docs` é um *manual de referência* (como o sistema funciona hoje), não um changelog. Atualize `docs/pt-br/` (+ `docs/en/`) **apenas** para: nova fatia vertical, contrato/OpenAPI alterado, arquitetura/deploy/topologia ou UX visível ao usuário final. Refactor interno, CSS, bugfix e performance **não** exigem capítulo; o histórico de mudanças pertence ao `Change-log.md` do Obsidian.
-   - Ao alterar um capítulo, sincronize-o para `apps/web/src/features/docs/docsData.ts` via `sync_docs_portal.py`.
-   - **Revisão do manual por release (pós-promoção):** a atualização dos capítulos afetados é feita em lote **após** `/sf-atualiza-prod`, pelo subagente `/sf-docs-release` (a partir do manifest gerado por `scripts/sf-docs-release.py prepare`). Não é tarefa do desenvolvimento da fatia.
+4. **Testes, Manual do Desenvolvedor (App `Docs`), OpenAPI e Guardrails:**
+   - **Manual de estado permanente em `/developers` (`manual-do-desenvolvedor`):** O portal público (`https://docs.redepronta.com/developers` + `/llms.txt` + Scalar em `/developers/referencia`) reside nativamente no App `Docs` (PostgreSQL + revisão versionada, 100% PT-BR; VitePress e `docs/en/` foram aposentados). Atualize páginas via painel `/doc/manual-dev` ou MCP `upsert_docs_page` **apenas** para: nova fatia vertical, contrato/OpenAPI alterado, arquitetura/deploy/topologia ou UX visível ao usuário final. Refactor interno, CSS, bugfix e performance pertencem apenas ao `Change-log.md` do Obsidian.
+   - **Revisão do manual por release (pós-promoção):** a atualização das páginas afetadas é feita em lote **após** `/sf-atualiza-prod`, pelo subagente `/sf-docs-release` via MCP nativo (`get_docs_page` / `upsert_docs_page` a partir do manifest gerado por `scripts/sf-docs-release.py prepare`). Não é tarefa do desenvolvimento da fatia.
    ```bash
-   python3 tools/scripts/sync_docs_portal.py   # apenas se houver capítulo novo/alterado
    python3 tools/scripts/export_openapi.py
    python3 tools/scripts/verify.py
    ```

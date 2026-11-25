@@ -8,7 +8,7 @@ prefixo **`sf-*`**, alinhados ao CLI nativo em Rust (`tools/sf-cli/.../sf`).
 - **Scripts nativos** → `scripts/sf-<nome>.sh` (ou `.py`).
 - **Skills nativas** → `.agents/skills/sf-<nome>/SKILL.md`.
 - Scripts de **tooling de build/teste** (pipeline) permanecem em `tools/scripts/`
-  (`verify.py`, `export_openapi.py`, `sync_docs_portal.py`, `dev_tasks.py`, …).
+  (`verify.py`, `export_openapi.py`, `migrate_docs_etl.py`, `dev_tasks.py`, …).
 - Scripts de **ops do servidor `agy1`** específicos do projeto podem residir aqui ou em
   `deploy/agy1/` (ex.: `dev-env.sh`, `verify-spa.sh`).
 

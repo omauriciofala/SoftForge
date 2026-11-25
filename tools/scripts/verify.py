@@ -484,16 +484,6 @@ def main(argv: list[str] | None = None) -> None:
         ):
             success = False
 
-    # 0.5 Sincronização Automática do Portal de Documentação (/docs/* <- docs/pt-br/*.md)
-    sync_docs_script = root_dir / "tools" / "scripts" / "sync_docs_portal.py"
-    if sync_docs_script.exists():
-        if not run_step(
-            "Docs Portal Sync (sync_docs_portal.py)",
-            [py_exec, str(sync_docs_script)],
-            cwd=root_dir,
-        ):
-            success = False
-
     # 0.75 Validação da Topologia Sanitizada & Templates Compose (verify-topology.sh)
     topology_script = root_dir / "deploy" / "agy1" / "verify-topology.sh"
     if topology_script.exists():

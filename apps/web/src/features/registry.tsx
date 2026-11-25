@@ -9,6 +9,8 @@ import {
   IconBarcode,
   IconBell,
   IconBolt,
+  IconBook2,
+  IconBooks,
   IconBoxMultiple,
   IconBrain,
   IconBrandOpenai,
@@ -21,6 +23,7 @@ import {
   IconChartBar,
   IconChartPie,
   IconClipboardList,
+  IconCode,
   IconCodeAsterisk,
   IconCoins,
   IconCpu,
@@ -49,6 +52,7 @@ import {
   IconPuzzle,
   IconRobot,
   IconScale,
+  IconSearch,
   IconSend,
   IconServer,
   IconSettings,
@@ -253,6 +257,17 @@ export const APP_CATALOG: Record<string, AppMetadata> = {
     description: "Explorador hierárquico de pastas e arquivos com permissões granulares (ACL), Meus Arquivos, Links Externos e Lixeira.",
     icon: IconFolders,
     order: 8,
+  },
+  docs: {
+    id: "docs",
+    slug: "doc",
+    aliases: ["docs", "documentacao", "documentos", "wiki", "bookstack"],
+    label: "Docs",
+    subtitle: "Estantes, Livros & Manual Dev",
+    description:
+      "Base de conhecimento corporativa (Estantes, Livros, Capítulos e Páginas Markdown) e Manual do Desenvolvedor.",
+    icon: IconBook2,
+    order: 8.5,
   },
   agentico: {
     id: "agentico",
@@ -1560,6 +1575,62 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     order: 110,
     showInSidebar: false,
   },
+
+  // =========================================================================
+  // APP: Docs (`appId: "docs"` — rotas `/doc/<slug>`)
+  // =========================================================================
+  docs: {
+    id: "docs",
+    appId: "docs",
+    slug: "estantes",
+    aliases: ["docs", "doc-estantes", "shelves", "wiki"],
+    label: "Estantes",
+    icon: IconBooks,
+    exportName: "DocsAdminView",
+    category: "addon",
+    order: 1,
+    showInSidebar: true,
+    sidebarSection: "Acervo",
+  },
+  docs_livros: {
+    id: "docs_livros",
+    appId: "docs",
+    slug: "livros",
+    aliases: ["books", "doc-livros"],
+    label: "Livros",
+    icon: IconBook2,
+    exportName: "DocsAdminView",
+    category: "addon",
+    order: 2,
+    showInSidebar: true,
+    sidebarSection: "Acervo",
+  },
+  docs_busca: {
+    id: "docs_busca",
+    appId: "docs",
+    slug: "busca",
+    aliases: ["search", "doc-busca"],
+    label: "Busca Global",
+    icon: IconSearch,
+    exportName: "DocsAdminView",
+    category: "addon",
+    order: 3,
+    showInSidebar: true,
+    sidebarSection: "Acervo",
+  },
+  docs_manual_dev: {
+    id: "docs_manual_dev",
+    appId: "docs",
+    slug: "manual-dev",
+    aliases: ["developers", "manual-desenvolvedor"],
+    label: "Manual Dev",
+    icon: IconCode,
+    exportName: "DocsAdminView",
+    category: "addon",
+    order: 4,
+    showInSidebar: true,
+    sidebarSection: "Desenvolvedores",
+  },
 };
 
 // Descoberta dinâmica de todas as views presentes em apps/web/src/features/<feature>/*View.tsx (Code-Splitting via React.lazy)
@@ -1682,7 +1753,6 @@ export function getRegisteredFeatures(): RegisteredFeature[] {
     if (
       featureId === "dashboard" ||
       featureId === "auth" ||
-      featureId === "docs" ||
       featureId === "workspaces"
     ) {
       continue;
@@ -1828,6 +1898,22 @@ export function getRegisteredFeatures(): RegisteredFeature[] {
           ...entry,
           appId: entry.appId || "conta",
           Component: profileFeature.Component,
+        });
+      }
+    }
+  }
+
+  // Propaga as views virtuais do App `Docs` reutilizando o componente `DocsAdminView`
+  const docsFeature = discovered.get("docs");
+  if (docsFeature) {
+    const virtualDocsIds = ["docs_livros", "docs_manual_dev", "docs_busca"];
+    for (const vId of virtualDocsIds) {
+      const entry = FEATURE_CATALOG[vId];
+      if (entry && !discovered.has(vId)) {
+        discovered.set(vId, {
+          ...entry,
+          appId: entry.appId || "docs",
+          Component: docsFeature.Component,
         });
       }
     }

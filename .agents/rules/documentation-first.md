@@ -20,10 +20,10 @@ O SoftForge é um framework **AI-Native** operado por humanos e agentes autônom
    - **`Change-log.md`**: Registro por versão SemVer (`vX.Y.Z`) + seção `## 🚧 [Em Homologação — DEV]`.
 
 2. **No Repositório de Código (`/var/www/dev-<dominio>/`):**
-   - **`apps/api/openapi.json`**: Exportado automaticamente via `python3 tools/scripts/export_openapi.py` (com `Field(description="...")` claros nos schemas Pydantic).
-   - **`docs/pt-br/*.md` e Portal `/docs/*` (`apps/web/src/features/docs/docsData.ts`)**: Guias técnicos do projeto em **Português (PT-BR)** como idioma padrão (e `docs/en/*.md` quando aplicável). O portal é um **manual de estado permanente** (*como o sistema funciona hoje*), não um changelog. Atualize um capítulo **apenas** quando mudar o estado permanente:
+   - **`apps/api/openapi.json` & Referência Viva `/developers`**: Exportado automaticamente via `python3 tools/scripts/export_openapi.py` (com `Field(description="...")` claros nos schemas Pydantic) e publicado automaticamente em `/developers/openapi.json`, `/developers/openapi.yaml` e Scalar (`/developers/referencia`).
+   - **App `Docs` (`https://docs.redepronta.com` + `/developers`, Admin em `/doc/*`)**: Manual do Desenvolvedor (estante pública `SoftForge` -> livro `manual-do-desenvolvedor`, 100% **PT-BR**) e base de conhecimento interna (Estantes, Livros, Capítulos e Páginas Markdown versionadas). O portal é um **manual de estado permanente** (*como o sistema funciona hoje*), não um changelog. Atualize páginas em `manual-do-desenvolvedor` via painel `/doc/manual-dev` ou MCP (`upsert_docs_page`) **apenas** quando mudar o estado permanente:
 
-     | Tipo de mudança | Capítulo `/docs` (PT + EN)? |
+     | Tipo de mudança | Atualiza `manual-do-desenvolvedor` (App Docs)? |
      |---|---|
      | Nova fatia vertical | **Sim** |
      | Contrato/OpenAPI alterado | **Sim** |
@@ -31,9 +31,4 @@ O SoftForge é um framework **AI-Native** operado por humanos e agentes autônom
      | UX visível ao usuário final | **Sim** |
      | Refactor interno, CSS, bugfix, performance | **Não** |
 
-     Ao alterar um capítulo, execute `python3 tools/scripts/sync_docs_portal.py` (também executado automaticamente pelo `python3 tools/scripts/verify.py`) para sincronizar a rota `/docs/inicio-rapido` na SPA React.
-   - **Build estático da documentação (Linux/Debian):**
-     ```bash
-     python3 tools/scripts/sync_docs_portal.py
-     cd docs && npx vitepress build
-     ```
+     > Nota: O pipeline legado em VitePress (`docs/`, `docs/en/`, `docsData.ts`, `sync_docs_portal.py`) foi aposentado conforme `ADR-0020`. Para consultar guias publicados via IA, utilize `/llms.txt`, `/llms-full.txt` ou as tools MCP `list_docs_shelves` / `get_docs_page`.

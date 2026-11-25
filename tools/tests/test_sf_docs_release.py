@@ -1,4 +1,4 @@
-"""Testes determinísticos do `scripts/sf-docs-release.py` (docs pós-release por release)."""
+"""Testes determinísticos do `scripts/sf-docs-release.py` (docs pós-release via App Docs / MCP)."""
 from __future__ import annotations
 
 import importlib.util
@@ -34,24 +34,31 @@ def test_filter_release_tasks(mod) -> None:
     assert mod.filter_release_tasks(tasks, "v9.9.9") == []
 
 
+def test_load_chapter_catalog_has_33_guides(mod) -> None:
+    catalog = mod.load_chapter_catalog()
+    assert len(catalog) == 33
+    assert any(item["slug"] == "inicio-rapido" for item in catalog)
+
+
 def test_map_candidates_strong_signals(mod, tmp_path: Path) -> None:
     catalog = [
-        {"pt": "22-fatia-dev-tasks-e-mcp-para-ia.md", "en": "22-dev-tasks-slice-and-ai-mcp.md", "slug": "dev-tasks", "cat_pt": "x", "cat_en": "y"},
-        {"pt": "25-deploy-em-producao.md", "en": "25-production-deployment.md", "slug": "deploy", "cat_pt": "x", "cat_en": "y"},
+        {"pt": "22-fatia-dev-tasks-e-mcp-para-ia.md", "slug": "dev-tasks-e-mcp", "cat_pt": "IA", "title": "DevTasks"},
+        {"pt": "25-deploy-em-producao.md", "slug": "deploy-em-producao", "cat_pt": "Arq", "title": "Deploy"},
     ]
     tasks = [
-        {"code": "ZZZ-999", "slice_name": "dev_tasks", "target_files": ["docs/pt-br/25-deploy-em-producao.md"]},
+        {"code": "ZZZ-999", "slice_name": "dev_tasks", "target_files": ["25-deploy-em-producao.md"]},
     ]
     candidates = mod.map_candidates(tasks, catalog, tmp_path)
-    names = {c["pt"] for c in candidates}
-    assert "25-deploy-em-producao.md" in names  # arquivo-alvo direto
-    assert "22-fatia-dev-tasks-e-mcp-para-ia.md" in names  # slice no nome do capítulo
+    slugs = {c["slug"] for c in candidates}
+    assert "deploy-em-producao" in slugs
+    assert "dev-tasks-e-mcp" in slugs
     assert all(c["reasons"] for c in candidates)
 
 
 def test_map_candidates_ignores_generic_mentions(mod, tmp_path: Path) -> None:
-    # Sem sinal forte (nem arquivo-alvo direto, nem slice no nome) => nenhum candidato.
-    catalog = [{"pt": "10-fatia-auditoria-compliance.md", "en": "10-audit-and-compliance.md", "slug": "auditoria", "cat_pt": "x", "cat_en": "y"}]
+    catalog = [
+        {"pt": "10-fatia-auditoria-compliance.md", "slug": "auditoria-e-compliance", "cat_pt": "Core", "title": "Auditoria"},
+    ]
     tasks = [{"code": "QQQ-000", "slice_name": "infra", "target_files": ["apps/api/src/slices/auth/models.py"]}]
     assert mod.map_candidates(tasks, catalog, tmp_path) == []
 
@@ -61,6 +68,7 @@ def test_build_manifest_empty(mod) -> None:
     assert manifest["task_count"] == 0
     assert manifest["candidate_count"] == 0
     assert manifest["version"] == "v0.0.0"
+    assert manifest["target_book_slug"] == "manual-do-desenvolvedor"
 
 
 def test_selftest_subcommand(mod) -> None:
