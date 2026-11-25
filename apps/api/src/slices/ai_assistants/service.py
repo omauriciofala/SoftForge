@@ -221,6 +221,19 @@ async def render_saved_prompt_template(
 # =========================================================================
 
 
+def _normalize_interaction_scopes(scopes: list[str] | None) -> list[str]:
+    if not scopes:
+        return []
+    seen: set[str] = set()
+    ordered: list[str] = []
+    for raw in scopes:
+        clean = str(raw).strip().lower()
+        if clean and clean not in seen:
+            seen.add(clean)
+            ordered.append(clean)
+    return ordered
+
+
 async def ensure_default_assistant(
     session: AsyncSession,
     workspace_id: uuid.UUID,
@@ -267,6 +280,7 @@ async def ensure_default_assistant(
         description="Assistente padrão de produtividade conectado ao Catálogo e RAG do Workspace.",
         icon="sparkles",
         system_prompt=DEFAULT_ASSISTANT_SYSTEM_PROMPT,
+        interaction_scopes=["ai_chat"],
         temperature=0.7,
         rag_enabled=True,
         is_default=True,
@@ -283,13 +297,44 @@ async def list_assistants(
     workspace_id: uuid.UUID,
     *,
     active_only: bool = False,
+    scope: str | None = None,
 ) -> list[AiAssistant]:
     await ensure_default_assistant(session, workspace_id)
     stmt = select(AiAssistant).where(AiAssistant.workspace_id == workspace_id)
     if active_only:
         stmt = stmt.where(AiAssistant.is_active.is_(True))
     stmt = stmt.order_by(AiAssistant.is_default.desc(), AiAssistant.name.asc())
-    return list((await session.scalars(stmt)).all())
+    items = list((await session.scalars(stmt)).all())
+    clean_scope = (scope or "").strip().lower()
+    if clean_scope:
+        return [
+            item
+            for item in items
+            if clean_scope in _normalize_interaction_scopes(item.interaction_scopes)
+        ]
+    return items
+
+
+async def resolve_default_assistant_for_scope(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    scope: str,
+) -> AiAssistant | None:
+    """Retorna o assistente ativo com o escopo informado, priorizando is_default=True e depois ordem alfabética."""
+    clean_scope = scope.strip().lower()
+    stmt = (
+        select(AiAssistant)
+        .where(
+            AiAssistant.workspace_id == workspace_id,
+            AiAssistant.is_active.is_(True),
+        )
+        .order_by(AiAssistant.is_default.desc(), AiAssistant.name.asc())
+    )
+    candidates = list((await session.scalars(stmt)).all())
+    for item in candidates:
+        if clean_scope in _normalize_interaction_scopes(item.interaction_scopes):
+            return item
+    return None
 
 
 async def get_assistant_or_404(
@@ -346,6 +391,12 @@ async def create_assistant(
     *,
     user_id: uuid.UUID,
 ) -> AiAssistant:
+    clean_model = (req.model_override or "").strip()
+    if req.provider_connection_id is None or not clean_model:
+        raise AppException(
+            message="Configure Provedor / Conexão e Modelo obrigatórios para criar o Assistente.",
+            status_code=400,
+        )
     await _validate_assistant_refs(
         session,
         workspace_id,
@@ -369,7 +420,8 @@ async def create_assistant(
         system_prompt=req.system_prompt.strip(),
         prompt_template_id=req.prompt_template_id,
         provider_connection_id=req.provider_connection_id,
-        model_override=req.model_override.strip() if req.model_override else None,
+        model_override=clean_model,
+        interaction_scopes=_normalize_interaction_scopes(list(req.interaction_scopes)),
         temperature=req.temperature,
         max_tokens=req.max_tokens,
         rag_enabled=req.rag_enabled,
@@ -390,6 +442,17 @@ async def update_assistant(
     req: AiAssistantUpdate,
 ) -> AiAssistant:
     assistant = await get_assistant_or_404(session, workspace_id, assistant_id)
+    if "provider_connection_id" in req.model_fields_set and req.provider_connection_id is None:
+        raise AppException(
+            message="Provedor / Conexão é obrigatório para o Assistente.",
+            status_code=400,
+        )
+    if "model_override" in req.model_fields_set and not (req.model_override or "").strip():
+        raise AppException(
+            message="Modelo é obrigatório para o Assistente.",
+            status_code=400,
+        )
+
     await _validate_assistant_refs(
         session,
         workspace_id,
@@ -424,6 +487,8 @@ async def update_assistant(
         assistant.provider_connection_id = req.provider_connection_id
     if "model_override" in req.model_fields_set:
         assistant.model_override = req.model_override.strip() if req.model_override else None
+    if "interaction_scopes" in req.model_fields_set and req.interaction_scopes is not None:
+        assistant.interaction_scopes = _normalize_interaction_scopes(list(req.interaction_scopes))
     if req.temperature is not None:
         assistant.temperature = req.temperature
     if "max_tokens" in req.model_fields_set:
@@ -432,6 +497,12 @@ async def update_assistant(
         assistant.rag_enabled = req.rag_enabled
     if req.is_active is not None:
         assistant.is_active = req.is_active
+
+    if assistant.provider_connection_id is None or not (assistant.model_override or "").strip():
+        raise AppException(
+            message="Configure Provedor / Conexão e Modelo obrigatórios para salvar o Assistente.",
+            status_code=400,
+        )
 
     assistant.updated_at = datetime.now(UTC)
     session.add(assistant)

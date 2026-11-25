@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.errors import AppException
 from src.slices.ai_providers.crypto import decrypt_api_key, encrypt_api_key, mask_api_key
-from src.slices.ai_providers.gateway import chat_complete, transcribe_audio
+from src.slices.ai_providers.gateway import chat_complete, resolve_route, transcribe_audio
 
 
 async def _register_user_headers(client: AsyncClient, prefix: str) -> tuple[dict[str, str], str]:
@@ -302,9 +302,13 @@ async def test_legacy_ai_provider_config_auto_migrates_with_encv1(
         headers=auth_headers,
     )
     assert routes_res.status_code == 200
-    chat_route = next(r for r in routes_res.json() if r["capability"] == "chat")
-    assert chat_route["is_configured"] is True
-    assert chat_route["primary_model"] == "openai/gpt-4o-mini"
+    route_caps = {r["capability"] for r in routes_res.json()}
+    assert route_caps == {"audio_transcription", "fast_task", "embeddings"}
+    assert "chat" not in route_caps
+
+    resolved_chat = await resolve_route(db_session, ws_uuid, "chat")
+    assert resolved_chat.primary.connection.id == row.id
+    assert resolved_chat.primary.model_id == "openai/gpt-4o-mini"
 
 
 @pytest.mark.asyncio

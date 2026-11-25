@@ -1,5 +1,7 @@
 import { AXIOS_INSTANCE } from "@/lib/api-client";
 
+export type AiAssistantScope = "ai_chat" | "dev_tasks";
+
 export interface AiAssistantItem {
   id: string;
   workspace_id: string;
@@ -11,6 +13,7 @@ export interface AiAssistantItem {
   prompt_template_id?: string | null;
   provider_connection_id?: string | null;
   model_override?: string | null;
+  interaction_scopes?: string[];
   temperature: number;
   max_tokens?: number | null;
   rag_enabled: boolean;
@@ -27,8 +30,9 @@ export interface AiAssistantPayload {
   icon?: string;
   system_prompt: string;
   prompt_template_id?: string | null;
-  provider_connection_id?: string | null;
-  model_override?: string | null;
+  provider_connection_id: string;
+  model_override: string;
+  interaction_scopes: AiAssistantScope[];
   temperature: number;
   max_tokens?: number | null;
   rag_enabled: boolean;
@@ -42,11 +46,15 @@ export const aiAssistantsKeys = {
 
 export async function listAiAssistants(
   wsId: string,
-  activeOnly = false
+  activeOnly = false,
+  scope?: AiAssistantScope
 ): Promise<AiAssistantItem[]> {
+  const params: Record<string, string | boolean> = {};
+  if (activeOnly) params.active_only = true;
+  if (scope) params.scope = scope;
   const { data } = await AXIOS_INSTANCE.get<AiAssistantItem[]>(
     `/api/v1/workspaces/${wsId}/ai-assistants`,
-    { params: activeOnly ? { active_only: true } : undefined }
+    { params: Object.keys(params).length > 0 ? params : undefined }
   );
   return data;
 }

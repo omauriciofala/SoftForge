@@ -75,6 +75,8 @@ describe("App Agêntico — Catálogo, Slugs Curtos e Compatibilidade de Rotas L
     const devTasks = resolveFeatureBySlug("tarefas", features);
     expect(devTasks?.id).toBe("dev_tasks");
     expect(devTasks?.appId).toBe("agentico");
+    expect(devTasks?.slug).toBe("tarefas");
+    expect(devTasks?.label).toBe("Tarefas de IA");
     expect(getFeatureBasePath(devTasks!, "todas")).toBe("/ia/tarefas/todas");
 
     const agySlice = resolveFeatureBySlug("agy", features, "agentico");

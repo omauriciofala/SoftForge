@@ -57,6 +57,7 @@ class DevTaskCreate(BaseModel):
     description: str | None = Field(default=None, description="Alias para instrução detalhada do agente")
     slice_name: str = Field(default="core", min_length=1, max_length=100, description="Fatia vertical (slice) alvo da tarefa")
     project_id: uuid.UUID | None = Field(default=None, description="ID do projeto vinculado (opcional)")
+    assistant_id: uuid.UUID | None = Field(default=None, description="ID do assistente de IA vinculado para entrevista/execução (opcional)")
     parent_task_id: str | uuid.UUID | None = Field(
         default=None,
         description="UUID ou código XXX-XXX da Tarefa-Mãe (quando for subtarefa para subagente)",
@@ -102,6 +103,7 @@ class DevTaskUpdate(BaseModel):
     description: str | None = None
     slice_name: str | None = Field(default=None, min_length=1, max_length=100)
     project_id: uuid.UUID | None = None
+    assistant_id: uuid.UUID | None = None
     task_type: DevTaskType | None = None
     priority: DevTaskPriority | None = None
     target_files: list[str] | None = None
@@ -159,6 +161,7 @@ class DevTaskPlan(BaseModel):
     instruction: str | None = Field(default=None, description="Instrução técnica consolidada")
     execution_prompt: str | None = Field(default=None, description="Prompt curado de execução para disparo do agente")
     project_id: uuid.UUID | None = Field(default=None, description="ID do projeto vinculado (opcional)")
+    assistant_id: uuid.UUID | None = Field(default=None, description="ID do assistente de IA vinculado (opcional)")
     domain_target: str | None = Field(default=None, max_length=120, description="Domínio alvo no servidor")
     author: str = Field(default="agent", min_length=1, max_length=100, description="Autor que fechou o plano")
 
@@ -233,6 +236,8 @@ class DevTaskResponse(BaseModel):
     project_name: str | None = None
     project_slug: str | None = None
     project_dev_path: str | None = None
+    assistant_id: uuid.UUID | None = None
+    assistant_name: str | None = None
     title: str
     instruction: str | None = None
     description: str | None = None

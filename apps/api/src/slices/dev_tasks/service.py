@@ -230,11 +230,33 @@ async def hydrate_dev_tasks_subtasks(
         except ImportError:
             pass
 
+    assistant_name_by_id: dict[uuid.UUID, str] = {}
+    assistant_ids = list({t.assistant_id for t in tasks if t.assistant_id is not None})
+    if assistant_ids:
+        try:
+            from src.slices.ai_assistants.models import AiAssistant
+
+            asst_rows = (
+                await session.execute(
+                    select(AiAssistant.id, AiAssistant.name).where(
+                        AiAssistant.workspace_id == workspace_id,
+                        AiAssistant.id.in_(assistant_ids),
+                    )
+                )
+            ).all()
+            for aid, aname in asst_rows:
+                assistant_name_by_id[aid] = str(aname)
+        except ImportError:
+            pass
+
     for t in tasks:
         info = project_info_by_id.get(t.project_id) if t.project_id is not None else None
         t.__dict__["_project_name"] = info[0] if info else None
         t.__dict__["_project_slug"] = info[1] if info else None
         t.__dict__["_project_dev_path"] = info[2] if info else None
+        t.__dict__["_assistant_name"] = (
+            assistant_name_by_id.get(t.assistant_id) if t.assistant_id is not None else None
+        )
 
 
 async def resolve_project_ref_for_dev_task(
@@ -320,6 +342,35 @@ async def _resolve_project_and_domain(
             resolved_pid = proj.id
 
     return resolved_pid, resolved_domain or "softforge.redepronta.com"
+
+
+async def _validate_optional_assistant_id(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    assistant_id: uuid.UUID | None,
+) -> uuid.UUID | None:
+    """Valida vínculo opcional com AiAssistant do Workspace preservando Deletion Test."""
+    if assistant_id is None:
+        return None
+    try:
+        from src.slices.ai_assistants.models import AiAssistant
+    except ImportError:
+        return assistant_id
+
+    found_id = (
+        await session.execute(
+            select(AiAssistant.id).where(
+                AiAssistant.id == assistant_id,
+                AiAssistant.workspace_id == workspace_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if found_id is None:
+        raise AppException(
+            message="Assistente de IA selecionado não pertence a este Workspace.",
+            status_code=400,
+        )
+    return found_id
 
 
 async def create_dev_task(
@@ -456,9 +507,16 @@ async def create_dev_task(
             extra_reserved=reserved_provisional,
         )
 
+    resolved_assistant_id = await _validate_optional_assistant_id(
+        session,
+        workspace_id,
+        req.assistant_id,
+    )
+
     task = DevTask(
         workspace_id=workspace_id,
         project_id=resolved_project_id,
+        assistant_id=resolved_assistant_id,
         parent_task_id=parent_task.id if parent_task else None,
         task_number=next_number,
         code=resolved_code,
@@ -738,6 +796,15 @@ async def update_dev_task(
         )
         task.project_id = synced_pid
         task.domain_target = synced_domain
+    if "assistant_id" in req.model_fields_set:
+        if req.assistant_id is None:
+            task.assistant_id = None
+        else:
+            task.assistant_id = await _validate_optional_assistant_id(
+                session,
+                workspace_id,
+                req.assistant_id,
+            )
     if req.task_type is not None:
         task.task_type = req.task_type.value
     if req.priority is not None:
@@ -851,6 +918,15 @@ async def plan_dev_task(
         )
         task.project_id = synced_pid
         task.domain_target = synced_domain
+    if "assistant_id" in req.model_fields_set:
+        if req.assistant_id is None:
+            task.assistant_id = None
+        else:
+            task.assistant_id = await _validate_optional_assistant_id(
+                session,
+                workspace_id,
+                req.assistant_id,
+            )
     task.status = DevTaskStatus.PLANNED.value
     task.self_evaluation = evaluate_dev_task_readiness(
         title=task.title,

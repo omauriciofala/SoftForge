@@ -92,16 +92,22 @@ describe("AiProvidersView (/ia/provedores)", () => {
           data: [
             {
               workspace_id: "ws-prov-1",
-              capability: "chat",
+              capability: "audio_transcription",
               primary_connection_id: "conn-1",
-              primary_model: "openai/gpt-4o-mini",
-              config_json: {},
+              primary_model: "whisper-large-v3-turbo",
+              config_json: { language: "pt" },
               is_configured: true,
             },
             {
               workspace_id: "ws-prov-1",
-              capability: "audio_transcription",
-              config_json: { language: "pt" },
+              capability: "fast_task",
+              config_json: {},
+              is_configured: false,
+            },
+            {
+              workspace_id: "ws-prov-1",
+              capability: "embeddings",
+              config_json: {},
               is_configured: false,
             },
           ],
@@ -133,6 +139,8 @@ describe("AiProvidersView (/ia/provedores)", () => {
     );
 
     expect(await screen.findByText("OpenRouter Principal")).toBeInTheDocument();
+    expect(screen.getByText("1 / 3")).toBeInTheDocument();
+    expect(screen.getByText("Áudio, Rápida, RAG")).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: /Nova Conexão/i }));
     expect(await screen.findByRole("dialog")).toBeInTheDocument();
@@ -141,6 +149,9 @@ describe("AiProvidersView (/ia/provedores)", () => {
     await user.click(screen.getByRole("button", { name: /Roteamento/i }));
     await waitFor(() => {
       expect(screen.getByText("Transcrição de Áudio")).toBeInTheDocument();
+      expect(screen.getByText("Tarefas Rápidas")).toBeInTheDocument();
+      expect(screen.getByText("Embeddings (RAG)")).toBeInTheDocument();
     });
+    expect(screen.queryByText("Chat & Assistentes")).not.toBeInTheDocument();
   });
 });

@@ -110,7 +110,7 @@ describe("DevTasksSidebarCounters — Contadores em Aba Agêntico, Menu Tarefas 
 
     // 2. Sub-Sidebar (/ia/tarefas/*): destrincha Abertas (new + draft) + os estágios com cores semânticas suaves (/15)
     const subSidebar = screen.getByRole("complementary", {
-      name: "Sub-navegação de Tarefas",
+      name: "Sub-navegação de Tarefas de IA",
     });
 
     const abertasEl = within(subSidebar).getByTestId("subnav-dev-tasks-count-abertas");
@@ -187,9 +187,9 @@ describe("DevTasksSidebarCounters — Contadores em Aba Agêntico, Menu Tarefas 
     });
 
     const primaryAside = screen.getByRole("complementary", { name: "Navegação principal" });
-    const collapsedTarefasLink = within(primaryAside).getByRole("link", { name: "Tarefas" });
+    const collapsedTarefasLink = within(primaryAside).getByRole("link", { name: "Tarefas de IA" });
     expect(collapsedTarefasLink.getAttribute("title")).toBe(
-      "Tarefas — 6 tarefas em atenção: 3 em Plano, 1 em Execução, 2 em Homologação"
+      "Tarefas de IA — 6 tarefas em atenção: 3 em Plano, 1 em Execução, 2 em Homologação"
     );
     expect(screen.getByTestId("session-tab-agentico-attention").textContent).toBe("6");
 

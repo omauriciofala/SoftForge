@@ -5,12 +5,14 @@ import {
   IconCopy,
   IconPencil,
   IconPlus,
+  IconRobot,
   IconSparkles,
   IconTrash,
 } from "@tabler/icons-react";
 import { Button } from "@/components/ui/button";
 import { ClearableInput } from "@/components/ui/clearable-input";
 import { Modal } from "@/components/ui/modal";
+import { SearchableSelect, type SearchableOption } from "@/components/ui/searchable-select";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
 import {
   PROMPT_STRUCTURE_BLOCKS,
@@ -29,6 +31,15 @@ export interface TaskPromptEditable {
   status?: string;
   instruction?: string | null;
   description?: string | null;
+  assistant_id?: string | null;
+  assistant_name?: string | null;
+}
+
+interface TaskAssistantOption {
+  id: string;
+  name: string;
+  model_override?: string | null;
+  is_default?: boolean;
 }
 
 export interface TaskPromptModalProps {
@@ -65,6 +76,9 @@ export const TaskPromptModal: React.FC<TaskPromptModalProps> = ({
   const [copiedFeedback, setCopiedFeedback] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState<boolean>(false);
+  const [taskAssistants, setTaskAssistants] = useState<TaskAssistantOption[]>([]);
+  const [loadingAssistants, setLoadingAssistants] = useState<boolean>(false);
+  const [selectedAssistantId, setSelectedAssistantId] = useState<string>("");
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   useEffect(() => {
@@ -72,9 +86,11 @@ export const TaskPromptModal: React.FC<TaskPromptModalProps> = ({
     if (editingTask) {
       setTitle(editingTask.title || "");
       setPrompt(editingTask.instruction ?? editingTask.description ?? "");
+      setSelectedAssistantId(editingTask.assistant_id || "");
     } else {
       setTitle("");
       setPrompt("");
+      setSelectedAssistantId("");
     }
     setTokensSavedTotal(0);
     setFeedback(null);
@@ -83,7 +99,42 @@ export const TaskPromptModal: React.FC<TaskPromptModalProps> = ({
     window.requestAnimationFrame(() => {
       textareaRef.current?.focus();
     });
-  }, [open, editingTask]);
+
+    if (!workspaceId) {
+      setTaskAssistants([]);
+      return;
+    }
+
+    let cancelled = false;
+    setLoadingAssistants(true);
+    void (async () => {
+      try {
+        const res = await AXIOS_INSTANCE.get<TaskAssistantOption[]>(
+          `/api/v1/workspaces/${workspaceId}/ai-assistants`,
+          { params: { active_only: true, scope: "dev_tasks" } }
+        );
+        if (cancelled) return;
+        const list = Array.isArray(res?.data) ? res.data : [];
+        setTaskAssistants(list);
+        const defaultAsst = list.find((a) => a.is_default) || list[0] || null;
+        if (!editingTask?.assistant_id && defaultAsst) {
+          setSelectedAssistantId(defaultAsst.id);
+        }
+      } catch {
+        if (!cancelled) {
+          setTaskAssistants([]);
+        }
+      } finally {
+        if (!cancelled) {
+          setLoadingAssistants(false);
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [open, editingTask, workspaceId]);
 
   const metrics = useMemo(() => {
     const tokens = estimatePromptTokens(prompt);
@@ -145,6 +196,35 @@ export const TaskPromptModal: React.FC<TaskPromptModalProps> = ({
     });
   }, []);
 
+  const assistantOptions = useMemo<SearchableOption[]>(() => {
+    const opts: SearchableOption[] = taskAssistants.map((a) => ({
+      value: a.id,
+      label: a.name,
+      subtitle: a.model_override || undefined,
+    }));
+    if (
+      editingTask?.assistant_id &&
+      !taskAssistants.some((a) => a.id === editingTask.assistant_id)
+    ) {
+      opts.unshift({
+        value: editingTask.assistant_id,
+        label: editingTask.assistant_name || "Assistente vinculado",
+      });
+    }
+    return opts;
+  }, [taskAssistants, editingTask?.assistant_id, editingTask?.assistant_name]);
+
+  const handleGoToAssistants = useCallback(
+    (e: React.MouseEvent<HTMLAnchorElement>) => {
+      if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+      e.preventDefault();
+      window.history.pushState({}, "", "/ia/assistentes");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+      onClose();
+    },
+    [onClose]
+  );
+
   const handleSave = useCallback(async () => {
     const cleanPrompt = prompt.trim();
     if (!workspaceId || !cleanPrompt || isSaving) return;
@@ -154,28 +234,39 @@ export const TaskPromptModal: React.FC<TaskPromptModalProps> = ({
     setErrorMessage(null);
 
     try {
-      const res = editingTask
-        ? await AXIOS_INSTANCE.patch(
-            `/api/v1/workspaces/${workspaceId}/dev-tasks/${editingTask.id}`,
-            {
-              title: resolvedTitle,
-              instruction: cleanPrompt,
-              description: cleanPrompt,
-            }
-          )
-        : await AXIOS_INSTANCE.post(
-            `/api/v1/workspaces/${workspaceId}/dev-tasks`,
-            {
-              title: resolvedTitle,
-              instruction: cleanPrompt,
-              description: cleanPrompt,
-              slice_name: "core",
-              task_type: "feature",
-              priority: "medium",
-              initial_status: "new",
-              domain_target: resolveCurrentDomainTarget(),
-            }
-          );
+      let res;
+      if (editingTask) {
+        const patchPayload: Record<string, unknown> = {
+          title: resolvedTitle,
+          instruction: cleanPrompt,
+          description: cleanPrompt,
+        };
+        if (selectedAssistantId) {
+          patchPayload.assistant_id = selectedAssistantId;
+        } else if (editingTask.assistant_id) {
+          patchPayload.assistant_id = null;
+        }
+        res = await AXIOS_INSTANCE.patch(
+          `/api/v1/workspaces/${workspaceId}/dev-tasks/${editingTask.id}`,
+          patchPayload
+        );
+      } else {
+        const postPayload: Record<string, unknown> = {
+          title: resolvedTitle,
+          instruction: cleanPrompt,
+          description: cleanPrompt,
+          slice_name: "core",
+          task_type: "feature",
+          priority: "medium",
+          initial_status: "new",
+          domain_target: resolveCurrentDomainTarget(),
+          ...(selectedAssistantId ? { assistant_id: selectedAssistantId } : {}),
+        };
+        res = await AXIOS_INSTANCE.post(
+          `/api/v1/workspaces/${workspaceId}/dev-tasks`,
+          postPayload
+        );
+      }
 
       window.dispatchEvent(
         new CustomEvent("softforge:dev-tasks-changed", {
@@ -191,7 +282,7 @@ export const TaskPromptModal: React.FC<TaskPromptModalProps> = ({
     } finally {
       setIsSaving(false);
     }
-  }, [prompt, workspaceId, isSaving, title, editingTask, onSaved, onClose]);
+  }, [prompt, workspaceId, isSaving, title, editingTask, selectedAssistantId, onSaved, onClose]);
 
   const handleTextareaKeyDown = useCallback(
     (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -365,6 +456,42 @@ export const TaskPromptModal: React.FC<TaskPromptModalProps> = ({
             Deixe em branco para gerar um título automático a partir da primeira linha do prompt.
           </p>
         </div>
+
+        {assistantOptions.length > 0 ? (
+          <div className="space-y-1.5" data-testid="task-prompt-assistant-field">
+            <label className="block text-xs font-medium text-foreground">
+              Assistente de Tarefas de IA
+            </label>
+            <SearchableSelect
+              options={assistantOptions}
+              value={selectedAssistantId}
+              onChange={setSelectedAssistantId}
+              placeholder="Selecionar assistente..."
+              disabled={isSaving}
+            />
+          </div>
+        ) : (
+          !loadingAssistants && (
+            <div
+              data-testid="task-prompt-no-assistant-notice"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground"
+            >
+              <span className="flex items-center gap-1.5">
+                <IconRobot size={14} className="shrink-0 text-amber-600 dark:text-amber-400" />
+                <span>
+                  Nenhum assistente marcado para <strong>Tarefas de IA</strong>. A tarefa ainda pode ser salva normalmente.
+                </span>
+              </span>
+              <a
+                href="/ia/assistentes"
+                onClick={handleGoToAssistants}
+                className="font-medium text-primary hover:underline"
+              >
+                Configurar em /ia/assistentes
+              </a>
+            </div>
+          )
+        )}
 
         <div className="space-y-1.5">
           <div className="flex flex-wrap items-center justify-between gap-2">

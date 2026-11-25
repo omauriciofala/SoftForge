@@ -298,6 +298,15 @@ async def resolve_route(
             )
 
     if primary_target is None:
+        if capability == "chat":
+            raise AppException(
+                message=(
+                    "Nenhum provedor/modelo configurado para Chat. "
+                    "Configure Provedor e Modelo no Assistente em Agêntico > Assistentes (/ia/assistentes)."
+                ),
+                status_code=400,
+                code="AI_CAPABILITY_NOT_CONFIGURED",
+            )
         raise AppException(
             message=(
                 f"Capacidade '{capability}' sem provedor configurado. "
