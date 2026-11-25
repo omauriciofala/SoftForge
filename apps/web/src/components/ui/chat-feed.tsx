@@ -18,6 +18,10 @@ import {
 import { cn } from "@/lib/utils";
 import { Button } from "./button";
 import {
+  ChatMessageStatusTicks,
+  type GroupReceiptSummary,
+} from "./chat-message-status-ticks";
+import {
   DEFAULT_CHAT_FONT_SIZE,
   MAX_CHAT_FONT_SIZE,
   MIN_CHAT_FONT_SIZE,
@@ -117,18 +121,63 @@ export interface ChatBubbleTimestampProps {
   isoDate: string | null | undefined;
   firstDayMessageId?: string;
   onJumpToFirstOfDay?: (messageId: string) => void;
+  direction?: "inbound" | "outbound";
+  status?: string | null;
+  deliveredAt?: string | null;
+  readAt?: string | null;
+  playedAt?: string | null;
+  isAudio?: boolean;
+  groupReceiptSummary?: GroupReceiptSummary | null;
+  errorMessage?: string | null;
+  onClickStatus?: () => void;
   className?: string;
 }
 
-/** Carimbo DD/MM/AA - HH:MM no rodapé do balão; quando clicado, salta à 1ª mensagem do dia. */
+/** Carimbo DD/MM/AA - HH:MM no rodapé do balão (com ticks opcionais em mensagens outbound). */
 export const ChatBubbleTimestamp: React.FC<ChatBubbleTimestampProps> = React.memo(
-  ({ isoDate, firstDayMessageId, onJumpToFirstOfDay, className }) => {
+  ({
+    isoDate,
+    firstDayMessageId,
+    onJumpToFirstOfDay,
+    direction,
+    status,
+    deliveredAt,
+    readAt,
+    playedAt,
+    isAudio,
+    groupReceiptSummary,
+    errorMessage,
+    onClickStatus,
+    className,
+  }) => {
     const formatted = formatChatBubbleTimestamp(isoDate);
     if (!formatted) return null;
 
+    const showTicks = direction === "outbound" && Boolean(status);
+    const ticksNode = showTicks ? (
+      <ChatMessageStatusTicks
+        status={status}
+        deliveredAt={deliveredAt}
+        readAt={readAt}
+        playedAt={playedAt}
+        isAudio={isAudio}
+        groupReceiptSummary={groupReceiptSummary}
+        errorMessage={errorMessage}
+        size="xs"
+        onClick={
+          onClickStatus
+            ? (e) => {
+                e.stopPropagation();
+                onClickStatus();
+              }
+            : undefined
+        }
+      />
+    ) : null;
+
     if (firstDayMessageId && onJumpToFirstOfDay) {
       return (
-        <div className={cn("flex justify-end", className)}>
+        <div className={cn("flex items-center justify-end gap-1", className)}>
           <button
             type="button"
             data-testid="chat-bubble-timestamp-btn"
@@ -142,6 +191,16 @@ export const ChatBubbleTimestamp: React.FC<ChatBubbleTimestampProps> = React.mem
           >
             {formatted}
           </button>
+          {ticksNode}
+        </div>
+      );
+    }
+
+    if (ticksNode) {
+      return (
+        <div className={cn("flex items-center justify-end gap-1", className)}>
+          <span className="text-[10px] opacity-75 font-mono">{formatted}</span>
+          {ticksNode}
         </div>
       );
     }

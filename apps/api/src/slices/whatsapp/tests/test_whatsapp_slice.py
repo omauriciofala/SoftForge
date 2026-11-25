@@ -2741,6 +2741,450 @@ async def test_whatsapp_connection_settings_read_phone_clear_and_call_log(
     assert any("Envie mensagem de texto por favor." in b for b in bodies)
 
 
+@pytest.mark.asyncio
+async def test_whatsapp_monotonic_receipts_and_is_from_me_initial_sent(
+    client: AsyncClient,
+) -> None:
+    """
+    Valida DKU-U2E (1:1 e motor monotônico):
+    1. `is_from_me=True` em tempo real inicia como `sent` (não `delivered`).
+    2. `receipt_type="sender"` não promove falsamente para `delivered`.
+    3. `receipt_type="read-self"` / `"played-self"` NÃO altera mensagem `outbound`.
+    4. Progressão monotônica (`sent -> delivered -> read -> played`) persiste timestamps e nunca regride.
+    """
+    email = f"wa_mono_{uuid.uuid4().hex[:6]}@softforge.com"
+    await client.post(
+        "/api/v1/auth/register",
+        json={"email": email, "password": "Password123!", "full_name": "WA Mono"},
+    )
+    login_resp = await client.post(
+        "/api/v1/auth/login",
+        json={"email": email, "password": "Password123!"},
+    )
+    headers = {"Authorization": f"Bearer {login_resp.json()['access_token']}"}
+    ws_resp = await client.post(
+        "/api/v1/workspaces",
+        json={"name": "WA Mono Org", "slug": f"wa-mono-{uuid.uuid4().hex[:6]}"},
+        headers=headers,
+    )
+    ws_id = ws_resp.json()["id"]
+
+    inst_resp = await client.post(
+        f"/api/v1/workspaces/{ws_id}/whatsapp/instances",
+        json={"name": "Instancia Mono"},
+        headers=headers,
+    )
+    assert inst_resp.status_code == 201
+    inst_id = inst_resp.json()["id"]
+
+    await client.post(
+        "/api/v1/whatsapp/webhook",
+        json={
+            "event": "whatsapp.instance.connected",
+            "payload": {"instance_id": inst_id, "phone": "5511911112222", "jid": "5511911112222@s.whatsapp.net"},
+        },
+    )
+
+    # 1. Mensagem outbound espelhada do celular (`is_from_me=True`) nasce `sent`
+    wh_out = await client.post(
+        "/api/v1/whatsapp/webhook",
+        json={
+            "event": "whatsapp.message.received",
+            "payload": {
+                "instance_id": inst_id,
+                "message_id": "MONO_OUT_1",
+                "from_phone": "5511988887777",
+                "contact_name": "Contato Mono",
+                "is_from_me": True,
+                "media_type": "audio",
+                "media_url": "https://cdn.example.com/audio.ogg",
+                "content": "Áudio enviado",
+                "timestamp": "2026-11-24T12:00:00Z",
+            },
+        },
+    )
+    assert wh_out.status_code == 200
+
+    threads = (await client.get(f"/api/v1/workspaces/{ws_id}/conversa/threads", headers=headers)).json()
+    assert len(threads) == 1
+    thread_id = threads[0]["id"]
+    assert threads[0]["last_message_direction"] == "outbound"
+    assert threads[0]["last_message_status"] == "sent"
+
+    msgs = (
+        await client.get(f"/api/v1/workspaces/{ws_id}/conversa/threads/{thread_id}/messages", headers=headers)
+    ).json()
+    assert len(msgs) == 1
+    assert msgs[0]["status"] == "sent"
+    assert msgs[0]["delivered_at"] is None
+
+    # 2. ReceiptTypeSender (`sender`) mantém `sent` (nunca promove para `delivered`)
+    await client.post(
+        "/api/v1/whatsapp/webhook",
+        json={
+            "event": "whatsapp.message.receipt",
+            "payload": {
+                "instance_id": inst_id,
+                "chat_jid": "5511988887777@s.whatsapp.net",
+                "message_ids": ["MONO_OUT_1"],
+                "status": "sent",
+                "receipt_type": "sender",
+                "timestamp": "2026-11-24T12:00:05Z",
+            },
+        },
+    )
+    msgs_after_sender = (
+        await client.get(f"/api/v1/workspaces/{ws_id}/conversa/threads/{thread_id}/messages", headers=headers)
+    ).json()
+    assert msgs_after_sender[0]["status"] == "sent"
+    assert msgs_after_sender[0]["delivered_at"] is None
+
+    # 3. `read-self` NÃO altera mensagem `outbound`
+    await client.post(
+        "/api/v1/whatsapp/webhook",
+        json={
+            "event": "whatsapp.message.receipt",
+            "payload": {
+                "instance_id": inst_id,
+                "chat_jid": "5511988887777@s.whatsapp.net",
+                "message_ids": ["MONO_OUT_1"],
+                "status": "read",
+                "receipt_type": "read-self",
+                "timestamp": "2026-11-24T12:00:10Z",
+            },
+        },
+    )
+    msgs_after_self = (
+        await client.get(f"/api/v1/workspaces/{ws_id}/conversa/threads/{thread_id}/messages", headers=headers)
+    ).json()
+    assert msgs_after_self[0]["status"] == "sent"
+    assert msgs_after_self[0]["read_at"] is None
+
+    # 4. `delivered` -> `read` -> `played` persiste timestamps sem regressão posterior
+    for r_status, r_ts in (
+        ("delivered", "2026-11-24T12:01:00Z"),
+        ("read", "2026-11-24T12:02:00Z"),
+        ("played", "2026-11-24T12:03:00Z"),
+    ):
+        resp_r = await client.post(
+            "/api/v1/whatsapp/webhook",
+            json={
+                "event": "whatsapp.message.receipt",
+                "payload": {
+                    "instance_id": inst_id,
+                    "chat_jid": "5511988887777@s.whatsapp.net",
+                    "message_ids": ["MONO_OUT_1"],
+                    "status": r_status,
+                    "receipt_type": r_status if r_status != "delivered" else "",
+                    "timestamp": r_ts,
+                },
+            },
+        )
+        assert resp_r.status_code == 200
+
+    # Recibo tardio `delivered` de outro dispositivo NÃO deve regredir `played`
+    await client.post(
+        "/api/v1/whatsapp/webhook",
+        json={
+            "event": "whatsapp.message.receipt",
+            "payload": {
+                "instance_id": inst_id,
+                "chat_jid": "5511988887777@s.whatsapp.net",
+                "message_ids": ["MONO_OUT_1"],
+                "status": "delivered",
+                "receipt_type": "",
+                "timestamp": "2026-11-24T12:04:00Z",
+            },
+        },
+    )
+
+    msgs_final = (
+        await client.get(f"/api/v1/workspaces/{ws_id}/conversa/threads/{thread_id}/messages", headers=headers)
+    ).json()
+    m_fin = msgs_final[0]
+    assert m_fin["status"] == "played"
+    assert m_fin["delivered_at"] is not None
+    assert m_fin["read_at"] is not None
+    assert m_fin["played_at"] is not None
+
+    wa_msgs = (
+        await client.get(
+            f"/api/v1/workspaces/{ws_id}/whatsapp/instances/{inst_id}/messages",
+            headers=headers,
+        )
+    ).json()
+    wa_item = next(m for m in wa_msgs if m["external_id"] == "MONO_OUT_1")
+    assert wa_item["status"] == "played"
+
+
+@pytest.mark.asyncio
+async def test_whatsapp_group_receipts_per_participant_and_race_condition_reconciliation(
+    client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """
+    Valida DKU-U2E (Grupos + Race Condition):
+    1. Grupo com participant_count=3 (2 destinatários esperados): rastreia por participante normalizando `:device`,
+       virando `delivered` quando 2/2 receberem, `read` somente quando 2/2 lerem e `played` em áudio quando 2/2 ouvirem.
+    2. Race condition: recibo `read` recebido ANTES do commit do envio é reconciliado imediatamente em
+       `send_thread_message` e `create_group_message`.
+    """
+    real_async_client = httpx.AsyncClient
+    next_ext_id = "GRP_RACE_DEFAULT"
+
+    def _custom_gw(request: httpx.Request) -> httpx.Response:
+        url_str = str(request.url)
+        if request.method == "POST" and "/messages" in url_str:
+            return httpx.Response(200, json={"ok": True, "message_id": next_ext_id})
+        return httpx.Response(200, json={"ok": True, "app_state_synced": True})
+
+    transport = httpx.MockTransport(_custom_gw)
+
+    class _PatchedClient(real_async_client):
+        def __init__(self, *args: object, **kwargs: object) -> None:
+            kwargs["transport"] = transport  # type: ignore[assignment]
+            super().__init__(*args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr("src.slices.whatsapp.service.httpx.AsyncClient", _PatchedClient)
+
+    email = f"wa_grp_rcpt_{uuid.uuid4().hex[:6]}@softforge.com"
+    await client.post(
+        "/api/v1/auth/register",
+        json={"email": email, "password": "Password123!", "full_name": "WA Group Receipt"},
+    )
+    login_resp = await client.post(
+        "/api/v1/auth/login",
+        json={"email": email, "password": "Password123!"},
+    )
+    headers = {"Authorization": f"Bearer {login_resp.json()['access_token']}"}
+    ws_id = (
+        await client.post(
+            "/api/v1/workspaces",
+            json={"name": "WA Grp Rcpt Org", "slug": f"wa-grp-rcpt-{uuid.uuid4().hex[:6]}"},
+            headers=headers,
+        )
+    ).json()["id"]
+
+    inst_id = (
+        await client.post(
+            f"/api/v1/workspaces/{ws_id}/whatsapp/instances",
+            json={"name": "inst-rcpt"},
+            headers=headers,
+        )
+    ).json()["id"]
+    await client.post(
+        "/api/v1/whatsapp/webhook",
+        json={
+            "event": "whatsapp.instance.connected",
+            "payload": {"instance_id": inst_id, "phone": "5511900001111", "jid": "5511900001111@s.whatsapp.net"},
+        },
+    )
+
+    grp = (
+        await client.post(
+            f"/api/v1/workspaces/{ws_id}/conversa/groups",
+            json={
+                "group_jid": "120363999000111@g.us",
+                "instance_name": "inst-rcpt",
+                "subject": "Equipe Recibos",
+                "participant_count": 3,
+                "is_monitored": True,
+            },
+            headers=headers,
+        )
+    ).json()
+    group_id = grp["id"]
+
+    next_ext_id = "GRP_AUDIO_1"
+    send_grp = await client.post(
+        f"/api/v1/workspaces/{ws_id}/conversa/groups/{group_id}/messages",
+        json={
+            "direction": "outbound",
+            "message_type": "audio",
+            "body": "[audio]",
+            "media_url": "https://cdn.example.com/grp_voice.ogg",
+            "is_voice_note": True,
+        },
+        headers=headers,
+    )
+    assert send_grp.status_code == 201
+    assert send_grp.json()["status"] == "sent"
+
+    # 1º participante recebe em dois aparelhos diferentes -> conta como 1 único participante (status ainda `sent`)
+    for dev_jid in ("5511977771111:12@s.whatsapp.net", "5511977771111:0@s.whatsapp.net"):
+        await client.post(
+            "/api/v1/whatsapp/webhook",
+            json={
+                "event": "whatsapp.message.receipt",
+                "payload": {
+                    "instance_id": inst_id,
+                    "chat_jid": "120363999000111@g.us",
+                    "sender_jid": dev_jid,
+                    "sender_name": "Ana Campo",
+                    "is_group": True,
+                    "message_ids": ["GRP_AUDIO_1"],
+                    "status": "delivered",
+                    "timestamp": "2026-11-24T14:00:00Z",
+                },
+            },
+        )
+    gm_step1 = (
+        await client.get(f"/api/v1/workspaces/{ws_id}/conversa/groups/{group_id}/messages", headers=headers)
+    ).json()[0]
+    assert gm_step1["status"] == "sent"
+    assert len(gm_step1["receipts_json"]) == 1
+
+    # 2º participante recebe -> 2 de 2 entregues => vira `delivered`
+    await client.post(
+        "/api/v1/whatsapp/webhook",
+        json={
+            "event": "whatsapp.message.receipt",
+            "payload": {
+                "instance_id": inst_id,
+                "chat_jid": "120363999000111@g.us",
+                "sender_jid": "5511977772222@s.whatsapp.net",
+                "sender_name": "Bruno Obra",
+                "is_group": True,
+                "message_ids": ["GRP_AUDIO_1"],
+                "status": "delivered",
+                "timestamp": "2026-11-24T14:01:00Z",
+            },
+        },
+    )
+    gm_step2 = (
+        await client.get(f"/api/v1/workspaces/{ws_id}/conversa/groups/{group_id}/messages", headers=headers)
+    ).json()[0]
+    assert gm_step2["status"] == "delivered"
+    assert gm_step2["delivered_at"] is not None
+
+    # Apenas 1º participante lê -> continua `delivered`
+    await client.post(
+        "/api/v1/whatsapp/webhook",
+        json={
+            "event": "whatsapp.message.receipt",
+            "payload": {
+                "instance_id": inst_id,
+                "chat_jid": "120363999000111@g.us",
+                "sender_jid": "5511977771111@s.whatsapp.net",
+                "is_group": True,
+                "message_ids": ["GRP_AUDIO_1"],
+                "status": "read",
+                "receipt_type": "read",
+                "timestamp": "2026-11-24T14:02:00Z",
+            },
+        },
+    )
+    gm_step3 = (
+        await client.get(f"/api/v1/workspaces/{ws_id}/conversa/groups/{group_id}/messages", headers=headers)
+    ).json()[0]
+    assert gm_step3["status"] == "delivered"
+
+    # 2º participante lê -> 2 de 2 leram => vira `read`; recibo tardio `delivered` não regride
+    await client.post(
+        "/api/v1/whatsapp/webhook",
+        json={
+            "event": "whatsapp.message.receipt",
+            "payload": {
+                "instance_id": inst_id,
+                "chat_jid": "120363999000111@g.us",
+                "sender_jid": "5511977772222@s.whatsapp.net",
+                "is_group": True,
+                "message_ids": ["GRP_AUDIO_1"],
+                "status": "read",
+                "receipt_type": "read",
+                "timestamp": "2026-11-24T14:03:00Z",
+            },
+        },
+    )
+    await client.post(
+        "/api/v1/whatsapp/webhook",
+        json={
+            "event": "whatsapp.message.receipt",
+            "payload": {
+                "instance_id": inst_id,
+                "chat_jid": "120363999000111@g.us",
+                "sender_jid": "5511977771111@s.whatsapp.net",
+                "is_group": True,
+                "message_ids": ["GRP_AUDIO_1"],
+                "status": "delivered",
+                "timestamp": "2026-11-24T14:04:00Z",
+            },
+        },
+    )
+    gm_step4 = (
+        await client.get(f"/api/v1/workspaces/{ws_id}/conversa/groups/{group_id}/messages", headers=headers)
+    ).json()[0]
+    assert gm_step4["status"] == "read"
+    assert gm_step4["read_at"] is not None
+
+    # Ambos participantes reproduzem o áudio -> `played`
+    for s_jid in ("5511977771111@s.whatsapp.net", "5511977772222@s.whatsapp.net"):
+        await client.post(
+            "/api/v1/whatsapp/webhook",
+            json={
+                "event": "whatsapp.message.receipt",
+                "payload": {
+                    "instance_id": inst_id,
+                    "chat_jid": "120363999000111@g.us",
+                    "sender_jid": s_jid,
+                    "is_group": True,
+                    "message_ids": ["GRP_AUDIO_1"],
+                    "status": "played",
+                    "receipt_type": "played",
+                    "timestamp": "2026-11-24T14:05:00Z",
+                },
+            },
+        )
+    gm_step5 = (
+        await client.get(f"/api/v1/workspaces/{ws_id}/conversa/groups/{group_id}/messages", headers=headers)
+    ).json()[0]
+    assert gm_step5["status"] == "played"
+    assert gm_step5["played_at"] is not None
+
+    # Race Condition (1:1): webhook chega ANTES da persistência de send_thread_message
+    await client.post(
+        f"/api/v1/workspaces/{ws_id}/conversa/inbound",
+        json={
+            "channel": "whatsapp",
+            "wa_identity": "5511966665555@s.whatsapp.net",
+            "phone": "5511966665555",
+            "profile_name": "Cliente Race",
+            "message_type": "text",
+            "body": "Olá!",
+        },
+        headers=headers,
+    )
+    race_thread_id = (
+        await client.get(f"/api/v1/workspaces/{ws_id}/conversa/threads", headers=headers)
+    ).json()[0]["id"]
+
+    await client.post(
+        "/api/v1/whatsapp/webhook",
+        json={
+            "event": "whatsapp.message.receipt",
+            "payload": {
+                "instance_id": inst_id,
+                "chat_jid": "5511966665555@s.whatsapp.net",
+                "message_ids": ["WA_RACE_BEFORE_COMMIT_1"],
+                "status": "read",
+                "receipt_type": "read",
+                "timestamp": "2026-11-24T14:10:00Z",
+            },
+        },
+    )
+    next_ext_id = "WA_RACE_BEFORE_COMMIT_1"
+    race_send = await client.post(
+        f"/api/v1/workspaces/{ws_id}/conversa/threads/{race_thread_id}/messages",
+        json={"message_type": "text", "body": "Oi! Já reconciliado."},
+        headers=headers,
+    )
+    assert race_send.status_code == 201
+    assert race_send.json()["status"] == "read"
+    assert race_send.json()["delivered_at"] is not None
+    assert race_send.json()["read_at"] is not None
+
+
+
 
 
 

@@ -3,6 +3,7 @@ import { AXIOS_INSTANCE } from "@/lib/api-client";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { ChatMessageStatusTicks } from "@/components/ui/chat-message-status-ticks";
 import { Input } from "@/components/ui/input";
 import { formatChatBubbleTimestamp } from "@/features/conversa_inbox/components/ChatDateDivider";
 import type {
@@ -15,9 +16,6 @@ import type {
 import { WhatsAppConversationMediaDrawer } from "./WhatsAppConversationMediaDrawer";
 import { WhatsAppMediaPreviewModal } from "./WhatsAppMediaPreviewModal";
 import {
-  IconAlertCircle,
-  IconCheck,
-  IconChecks,
   IconClock,
   IconDownload,
   IconHeadphones,
@@ -846,23 +844,13 @@ export const WhatsAppChatTab: React.FC<WhatsAppChatTabProps> = ({
                             {formatChatBubbleTimestamp(msg.created_at)}
                           </span>
                           {isOutbound && (
-                            <>
-                              {isFailed ? (
-                                <span
-                                  className="flex items-center space-x-0.5 text-rose-200"
-                                  title={msg.error_message || "Falha no envio"}
-                                >
-                                  <IconAlertCircle className="h-3 w-3" />
-                                  <span className="text-[9px]">Falha</span>
-                                </span>
-                              ) : msg.status === "sent" ? (
-                                <IconChecks className="h-3 w-3 text-emerald-200" title="Enviado ao WhatsApp" />
-                              ) : msg.status === "delivered" ? (
-                                <IconChecks className="h-3 w-3 text-sky-200" title="Entregue" />
-                              ) : (
-                                <IconCheck className="h-3 w-3 text-emerald-200" title="Processando" />
-                              )}
-                            </>
+                            <ChatMessageStatusTicks
+                              status={isFailed ? "failed" : msg.status}
+                              isAudio={isAudio}
+                              errorMessage={msg.error_message}
+                              size="xs"
+                              tone="on-dark"
+                            />
                           )}
                         </div>
                       </div>

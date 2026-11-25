@@ -25,6 +25,13 @@ import { AXIOS_INSTANCE } from "@/lib/api-client";
 import { FichaAvatarHero } from "@/components/ui/avatar-lightbox-modal";
 import { Button } from "@/components/ui/button";
 import { ChatDocumentCard, isPdfDocument } from "@/components/ui/chat-document-card";
+import { ChatMessageInfoModal } from "@/components/ui/chat-message-info-modal";
+import {
+  ChatMessageStatusTicks,
+  computeGroupReceiptSummary,
+  type GroupReceiptParticipantEntry,
+  resolveAggregateAlbumStatus,
+} from "@/components/ui/chat-message-status-ticks";
 import {
   buildConversationGallery,
   ChatGalleryModal,
@@ -126,6 +133,8 @@ interface ConversaGroupItem {
   unread_count: number;
   last_message_at?: string | null;
   last_message_preview?: string | null;
+  last_message_direction?: "inbound" | "outbound" | string | null;
+  last_message_status?: string | null;
 }
 
 interface ConversaGroupMessageItem {
@@ -153,6 +162,11 @@ interface ConversaGroupMessageItem {
   quoted_sender_name?: string | null;
   quoted_text?: string | null;
   external_id?: string | null;
+  status?: string;
+  delivered_at?: string | null;
+  read_at?: string | null;
+  played_at?: string | null;
+  receipts_json?: Record<string, GroupReceiptParticipantEntry> | null;
   metadata_json?: Record<string, unknown> | null;
   transcription_text?: string | null;
   transcription_status?: string | null;
@@ -188,7 +202,7 @@ function buildGroupsSignature(items: ConversaGroupItem[]): string {
   return items
     .map(
       (g) =>
-        `${g.id}:${g.unread_count}:${g.last_message_at || ""}:${g.last_message_preview || ""}:${g.subject}:${g.participant_count}:${g.is_monitored ? 1 : 0}`
+        `${g.id}:${g.unread_count}:${g.last_message_at || ""}:${g.last_message_preview || ""}:${g.last_message_direction || ""}:${g.last_message_status || ""}:${g.subject}:${g.participant_count}:${g.is_monitored ? 1 : 0}`
     )
     .join("|");
 }
@@ -200,14 +214,28 @@ function buildGroupMessagesSignature(items: ConversaGroupMessageItem[]): string 
   const transcribedCount = items.filter(
     (m) => Boolean(m.transcription_status && m.transcription_status !== "none")
   ).length;
+  const receiptsTotal = items.reduce(
+    (acc, m) => acc + Object.keys(m.receipts_json || {}).length,
+    0
+  );
+  const statusDigest = items.reduce(
+    (acc, m) => {
+      if (m.status === "delivered") acc.d += 1;
+      else if (m.status === "read") acc.r += 1;
+      else if (m.status === "played") acc.p += 1;
+      else if (m.status === "failed") acc.f += 1;
+      return acc;
+    },
+    { d: 0, r: 0, p: 0, f: 0 }
+  );
   const tail = items
     .slice(-20)
     .map(
       (m) =>
-        `${m.id}:${m.media_deleted ? 1 : 0}:${m.stored_file_code || ""}:${m.media_url || ""}:${m.media_thumbnail_url || ""}:${m.media_page_count ?? ""}:${m.quoted_message_id || ""}:${m.body.slice(0, 64)}:${Object.keys(m.metadata_json || {}).length}:${m.transcription_status || ""}:${(m.transcription_text || "").slice(0, 32)}`
+        `${m.id}:${m.status || "sent"}:${m.delivered_at || ""}:${m.read_at || ""}:${m.played_at || ""}:${Object.keys(m.receipts_json || {}).length}:${m.media_deleted ? 1 : 0}:${m.stored_file_code || ""}:${m.media_url || ""}:${m.media_thumbnail_url || ""}:${m.media_page_count ?? ""}:${m.quoted_message_id || ""}:${m.body.slice(0, 64)}:${Object.keys(m.metadata_json || {}).length}:${m.transcription_status || ""}:${(m.transcription_text || "").slice(0, 32)}`
     )
     .join(",");
-  return `${items.length}|${transcribedCount}|${first.id}|${last.id}|${tail}`;
+  return `${items.length}|${transcribedCount}|${receiptsTotal}|${statusDigest.d}:${statusDigest.r}:${statusDigest.p}:${statusDigest.f}|${first.id}|${last.id}|${tail}`;
 }
 
 interface GroupListItemsProps {
@@ -289,16 +317,24 @@ const GroupListItems: React.FC<GroupListItemsProps> = React.memo(
 
                 <p
                   className={cn(
-                    "text-xs truncate mt-0.5",
+                    "text-xs truncate mt-0.5 flex items-center gap-1 min-w-0",
                     g.unread_count > 0
                       ? "text-foreground font-medium"
                       : "text-muted-foreground"
                   )}
                 >
-                  <ChatLastMessagePreview
-                    preview={g.last_message_preview}
-                    fallback={g.group_jid}
-                  />
+                  {g.last_message_direction === "outbound" && g.last_message_status && (
+                    <ChatMessageStatusTicks
+                      status={g.last_message_status}
+                      size="xs"
+                    />
+                  )}
+                  <span className="truncate min-w-0">
+                    <ChatLastMessagePreview
+                      preview={g.last_message_preview}
+                      fallback={g.group_jid}
+                    />
+                  </span>
                 </p>
 
                 <div className="flex items-center justify-between gap-2 mt-1 text-[10px]">
@@ -339,6 +375,7 @@ interface GroupMessageTimelineProps {
   allMessages: ConversaGroupMessageItem[];
   visibleMessages: ConversaGroupMessageItem[];
   participants: GroupMentionParticipant[];
+  groupParticipantCount: number;
   highlightedMsgId: string | null;
   mediaIndexByMessageId: Map<string, number>;
   groupSubject?: string | null;
@@ -347,6 +384,7 @@ interface GroupMessageTimelineProps {
   onOpenLightbox: (index: number) => void;
   onOpenStoredFileStudio: (fileCodeOrId: string) => void;
   onOpenPdfViewer: (msg: ConversaGroupMessageItem) => void;
+  onShowMessageInfo: (msg: ConversaGroupMessageItem) => void;
   onReplyMessage: (msg: ConversaGroupMessageItem) => void;
   onForwardMessage: (msgs: ConversaGroupMessageItem[]) => void;
   onJumpToMessage: (messageId: string) => void;
@@ -367,6 +405,7 @@ const GroupMessageTimeline: React.FC<GroupMessageTimelineProps> = React.memo(
     allMessages,
     visibleMessages,
     participants,
+    groupParticipantCount,
     highlightedMsgId,
     mediaIndexByMessageId,
     groupSubject,
@@ -375,6 +414,7 @@ const GroupMessageTimeline: React.FC<GroupMessageTimelineProps> = React.memo(
     onOpenLightbox,
     onOpenStoredFileStudio,
     onOpenPdfViewer,
+    onShowMessageInfo,
     onReplyMessage,
     onForwardMessage,
     onJumpToMessage,
@@ -535,6 +575,9 @@ const GroupMessageTimeline: React.FC<GroupMessageTimelineProps> = React.memo(
                               )
                           : undefined
                       }
+                      onShowMessageInfo={
+                        isOutbound ? () => onShowMessageInfo(entry.lastMessage) : undefined
+                      }
                       unregisteredContacts={albumUnregisteredContacts}
                       onInsertContact={contactCards?.onInsertContact}
                       isOutbound={isOutbound}
@@ -635,6 +678,28 @@ const GroupMessageTimeline: React.FC<GroupMessageTimelineProps> = React.memo(
                         getMessageLocalDayKey(entry.lastMessage.created_at)
                       )}
                       onJumpToFirstOfDay={onJumpToMessage}
+                      direction={primary.direction}
+                      status={
+                        isOutbound
+                          ? resolveAggregateAlbumStatus(
+                              entry.messages.map((c) => c.status || "sent")
+                            )
+                          : entry.lastMessage.status
+                      }
+                      deliveredAt={entry.lastMessage.delivered_at}
+                      readAt={entry.lastMessage.read_at}
+                      playedAt={entry.lastMessage.played_at}
+                      groupReceiptSummary={
+                        isOutbound
+                          ? computeGroupReceiptSummary(
+                              entry.lastMessage.receipts_json,
+                              groupParticipantCount
+                            )
+                          : undefined
+                      }
+                      onClickStatus={
+                        isOutbound ? () => onShowMessageInfo(entry.lastMessage) : undefined
+                      }
                     />
                   </div>
                 </div>
@@ -730,6 +795,11 @@ const GroupMessageTimeline: React.FC<GroupMessageTimelineProps> = React.memo(
                           )
                       : undefined
                   }
+                  onShowMessageInfo={
+                    isOutbound && m.status !== "pending"
+                      ? () => onShowMessageInfo(m)
+                      : undefined
+                  }
                   unregisteredContacts={msgUnregisteredContacts}
                   onInsertContact={contactCards?.onInsertContact}
                   isOutbound={isOutbound}
@@ -787,6 +857,7 @@ const GroupMessageTimeline: React.FC<GroupMessageTimelineProps> = React.memo(
                         messageId={m.id}
                         src={withAuthMediaUrl(m.media_url)}
                         direction={m.direction}
+                        isPlayedByRecipient={isOutbound && m.status === "played"}
                         registerHandle={registerAudioHandle}
                         onEndedSequence={(activeRate) => {
                           const nextId = nextAutoPlayAudioById.get(m.id);
@@ -906,6 +977,22 @@ const GroupMessageTimeline: React.FC<GroupMessageTimelineProps> = React.memo(
                   isoDate={m.created_at}
                   firstDayMessageId={firstMsgIdByDay.get(getMessageLocalDayKey(m.created_at))}
                   onJumpToFirstOfDay={onJumpToMessage}
+                  direction={m.direction}
+                  status={m.status || "sent"}
+                  deliveredAt={m.delivered_at}
+                  readAt={m.read_at}
+                  playedAt={m.played_at}
+                  isAudio={m.message_type === "audio"}
+                  groupReceiptSummary={
+                    isOutbound && m.status !== "pending"
+                      ? computeGroupReceiptSummary(m.receipts_json, groupParticipantCount)
+                      : undefined
+                  }
+                  onClickStatus={
+                    isOutbound && m.status !== "pending"
+                      ? () => onShowMessageInfo(m)
+                      : undefined
+                  }
                 />
               </div>
               </div>
@@ -985,6 +1072,8 @@ export const ConversaGroupsView: React.FC = () => {
   );
 
   const [messages, setMessages] = useState<ConversaGroupMessageItem[]>([]);
+  const [pendingMessages, setPendingMessages] = useState<ConversaGroupMessageItem[]>([]);
+  const [messageInfoTarget, setMessageInfoTarget] = useState<ConversaGroupMessageItem | null>(null);
   const [participants, setParticipants] = useState<GroupMentionParticipant[]>([]);
   const [loadingParticipants, setLoadingParticipants] = useState(false);
   const [replyTarget, setReplyTarget] = useState<QuotedReplyDraft | null>(null);
@@ -1258,6 +1347,11 @@ export const ConversaGroupsView: React.FC = () => {
         : messages,
     [messages, hiddenMessagesCount, visibleMessageCount]
   );
+
+  const displayedMessages = useMemo(() => {
+    const activePending = pendingMessages.filter((pm) => pm.group_id === selectedGroupId);
+    return activePending.length > 0 ? [...visibleMessages, ...activePending] : visibleMessages;
+  }, [visibleMessages, pendingMessages, selectedGroupId]);
 
   const handleLoadOlderMessages = useCallback(() => {
     const container = messagesContainerRef.current;
@@ -2296,8 +2390,9 @@ export const ConversaGroupsView: React.FC = () => {
                   totalCount={messages.length}
                   hiddenCount={hiddenMessagesCount}
                   allMessages={messages}
-                  visibleMessages={visibleMessages}
+                  visibleMessages={displayedMessages}
                   participants={participants}
+                  groupParticipantCount={activeGroup?.participant_count ?? 1}
                   highlightedMsgId={highlightedMsgId}
                   mediaIndexByMessageId={mediaIndexByMessageId}
                   groupSubject={activeGroup?.subject}
@@ -2306,6 +2401,7 @@ export const ConversaGroupsView: React.FC = () => {
                   onOpenLightbox={setLightboxIndex}
                   onOpenStoredFileStudio={handleOpenStoredFileStudio}
                   onOpenPdfViewer={setPdfViewerTarget}
+                  onShowMessageInfo={setMessageInfoTarget}
                   onReplyMessage={handleSelectReplyMessage}
                   onForwardMessage={handleOpenForwardMessages}
                   onJumpToMessage={handleJumpToMessage}
@@ -2346,6 +2442,27 @@ export const ConversaGroupsView: React.FC = () => {
                 mentionParticipants={participants}
                 replyTarget={replyTarget}
                 onCancelReply={() => setReplyTarget(null)}
+                onOptimisticSendStart={({ tempId, body, createdAt }) => {
+                  const gid = selectedGroupIdRef.current;
+                  if (!gid) return;
+                  setPendingMessages((prev) => [
+                    ...prev,
+                    {
+                      id: tempId,
+                      group_id: gid,
+                      sender_jid: "operator@softforge",
+                      sender_name: operatorName || "Operador",
+                      direction: "outbound",
+                      message_type: "text",
+                      body,
+                      status: "pending",
+                      created_at: createdAt,
+                    },
+                  ]);
+                }}
+                onOptimisticSendEnd={(tempId) => {
+                  setPendingMessages((prev) => prev.filter((pm) => pm.id !== tempId));
+                }}
                 onMessageSent={handleAfterGroupMessageSent}
               />
             </div>
@@ -2960,6 +3077,31 @@ export const ConversaGroupsView: React.FC = () => {
           />
         );
       })()}
+
+      <ChatMessageInfoModal
+        open={Boolean(messageInfoTarget)}
+        onClose={() => setMessageInfoTarget(null)}
+        mode="group"
+        previewText={
+          messageInfoTarget ? buildMessageReplyPreviewText(messageInfoTarget) : ""
+        }
+        sentAt={messageInfoTarget?.created_at}
+        status={messageInfoTarget?.status}
+        deliveredAt={messageInfoTarget?.delivered_at}
+        readAt={messageInfoTarget?.read_at}
+        playedAt={messageInfoTarget?.played_at}
+        isAudio={messageInfoTarget?.message_type === "audio"}
+        groupParticipantCount={activeGroup?.participant_count ?? 1}
+        groupReceipts={messageInfoTarget?.receipts_json}
+        resolveParticipantLabel={(key, entry) => {
+          const tok = key.split("@")[0]?.split(":")[0]?.trim().toLowerCase() || "";
+          const phoneDigits = (entry.phone || "").replace(/\D+/g, "");
+          const matched =
+            (tok ? participantLookup.get(tok) : undefined) ||
+            (phoneDigits ? participantLookup.get(phoneDigits) : undefined);
+          return matched?.display_name || entry.name || entry.phone || null;
+        }}
+      />
 
       <SliceSettingsDrawer
         open={isSliceDrawerOpen}

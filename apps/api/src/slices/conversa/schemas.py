@@ -215,6 +215,8 @@ class ConversaThreadResponse(BaseModel):
     unread_count: int
     last_message_preview: str | None = None
     last_message_at: datetime | None = None
+    last_message_direction: str | None = None
+    last_message_status: str | None = None
     last_inbound_at: datetime | None = None
     started_at: datetime
     closed_at: datetime | None = None
@@ -288,6 +290,9 @@ class ConversaThreadMessageResponse(BaseModel):
     quoted_text: str | None = None
     external_id: str | None = None
     status: str
+    delivered_at: datetime | None = None
+    read_at: datetime | None = None
+    played_at: datetime | None = None
     transcription_text: str | None = None
     transcription_status: str = "none"
     transcription_provider: str | None = None
@@ -345,6 +350,8 @@ class ConversaGroupResponse(BaseModel):
     unread_count: int
     last_message_preview: str | None = None
     last_message_at: datetime | None = None
+    last_message_direction: str | None = None
+    last_message_status: str | None = None
     created_at: datetime
     updated_at: datetime
 
@@ -463,6 +470,11 @@ class ConversaGroupMessageResponse(BaseModel):
     quoted_sender_name: str | None = None
     quoted_text: str | None = None
     external_id: str | None = None
+    status: str = "sent"
+    delivered_at: datetime | None = None
+    read_at: datetime | None = None
+    played_at: datetime | None = None
+    receipts_json: dict[str, Any] = Field(default_factory=dict)
     transcription_text: str | None = None
     transcription_status: str = "none"
     transcription_provider: str | None = None
