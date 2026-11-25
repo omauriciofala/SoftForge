@@ -97,18 +97,18 @@ export function formatDevTasksAttentionTooltip(counts: DevTasksStageCounts): str
 export function buildDevTasksSubNavCounters(
   counts: DevTasksStageCounts
 ): Record<string, SecondarySidebarItemCounter> {
-  const novaTotal = counts.new + counts.draft;
+  const abertasTotal = counts.new + counts.draft;
   return {
-    nova: {
-      count: novaTotal,
+    abertas: {
+      count: abertasTotal,
       className: "bg-indigo-500/15 text-indigo-700 dark:text-indigo-300",
       title:
         counts.draft > 0
-          ? `${novaTotal} em Nova (${counts.draft} ${
+          ? `${abertasTotal} em Abertas (${counts.draft} ${
               counts.draft === 1 ? "pendente" : "pendentes"
             } de revisão)`
-          : `${novaTotal} em Nova`,
-      testId: "subnav-dev-tasks-count-nova",
+          : `${abertasTotal} em Abertas`,
+      testId: "subnav-dev-tasks-count-abertas",
     },
     entrevista: {
       count: counts.interview,

@@ -397,7 +397,11 @@ export const AiProvidersView: React.FC = () => {
 
   const activeConnectionsCount = connections.filter((c) => c.is_active).length;
   const enabledModelsCount = models.filter((m) => m.is_enabled).length;
-  const configuredRoutesCount = routes.filter((r) => r.is_configured).length;
+  const visibleRoutes = useMemo(
+    () => routes.filter((r) => r.capability !== "chat"),
+    [routes]
+  );
+  const configuredRoutesCount = visibleRoutes.filter((r) => r.is_configured).length;
 
   return (
     <div className="space-y-6">
@@ -440,8 +444,8 @@ export const AiProvidersView: React.FC = () => {
         />
         <KpiCard
           label="Capacidades Roteadas"
-          value={`${configuredRoutesCount} / 4`}
-          subtitle="Chat, Áudio, Rápida, RAG"
+          value={`${configuredRoutesCount} / 3`}
+          subtitle="Áudio, Rápida, RAG"
           icon={<IconRoute size={18} />}
           variant={configuredRoutesCount > 0 ? "success" : "warning"}
         />
@@ -567,7 +571,7 @@ export const AiProvidersView: React.FC = () => {
 
       {activeTab === "routes" && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          {routes.map((route) => {
+          {visibleRoutes.map((route) => {
             const meta = CAPABILITY_LABELS[route.capability];
             const draft = getDraftForRoute(route);
             const primaryModelOpts = modelOptionsForConn(

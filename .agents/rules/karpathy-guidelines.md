@@ -1,6 +1,6 @@
 # Regra de Engenharia: Princípios de Andrej Karpathy para IA
 
-> **Referência Canônica:** `.agents/skills/karpathy-guidelines/SKILL.md`  
+> **Referência Canônica:** `Skills Hub: /skill sf-ponytail` (absorve os 4 Princípios de Karpathy)  
 > Esta regra é de observância obrigatória para qualquer modelo de linguagem (LLM) ou agente autônomo operando neste repositório.
 
 ---

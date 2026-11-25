@@ -33,6 +33,7 @@ export interface StreamInterviewMessageParams {
   workspaceId: string;
   conversationId: string;
   content: string;
+  assistantId?: string | null;
   signal?: AbortSignal;
   onUserMessage?: (msg: InterviewMessageItem) => void;
   onDelta?: (deltaText: string) => void;
@@ -113,13 +114,15 @@ export async function getTaskInterviewConversation(
 export async function createTaskInterviewConversation(
   workspaceId: string,
   taskId: string,
-  title?: string
+  title?: string,
+  assistantId?: string | null
 ): Promise<InterviewConversationDetail> {
   const res = await AXIOS_INSTANCE.post<InterviewConversationDetail>(
     `/api/v1/workspaces/${workspaceId}/ai-chat/conversations`,
     {
       title: title || "Nova Conversa",
       dev_task_id: taskId,
+      ...(assistantId ? { assistant_id: assistantId } : {}),
     }
   );
   return res.data;
@@ -145,6 +148,7 @@ export async function streamTaskInterviewMessage(
     body: JSON.stringify({
       content: params.content,
       use_knowledge_rag: true,
+      ...(params.assistantId ? { assistant_id: params.assistantId } : {}),
     }),
   });
 
@@ -162,7 +166,11 @@ export async function streamTaskInterviewMessage(
   if (!response.body) {
     const syncRes = await AXIOS_INSTANCE.post<StreamInterviewMessageDone>(
       `/api/v1/workspaces/${params.workspaceId}/ai-chat/conversations/${params.conversationId}/messages`,
-      { content: params.content, use_knowledge_rag: true }
+      {
+        content: params.content,
+        use_knowledge_rag: true,
+        ...(params.assistantId ? { assistant_id: params.assistantId } : {}),
+      }
     );
     params.onDone?.(syncRes.data);
     return;
@@ -327,6 +335,31 @@ export async function promoteTaskToPlan(
 ): Promise<DevTask> {
   const res = await AXIOS_INSTANCE.post<DevTask>(
     `/api/v1/workspaces/${workspaceId}/dev-tasks/${taskId}/plan`,
+    payload
+  );
+  return res.data;
+}
+
+export interface AnswerQuestionPayload {
+  question: string;
+  answer: string;
+  author?: string;
+}
+
+export interface AnswerQuestionResponse {
+  task: DevTask;
+  compilation_markdown: string;
+  self_evaluation: DevTaskSelfEvaluation;
+  answered_question: string;
+}
+
+export async function answerQuestion(
+  workspaceId: string,
+  taskId: string,
+  payload: AnswerQuestionPayload
+): Promise<AnswerQuestionResponse> {
+  const res = await AXIOS_INSTANCE.post<AnswerQuestionResponse>(
+    `/api/v1/workspaces/${workspaceId}/dev-tasks/${taskId}/interview/answer-question`,
     payload
   );
   return res.data;

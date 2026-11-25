@@ -9,7 +9,7 @@
 ## 1. Separação Arquitetural: `/temas` (Operador) vs. `/design-system` (Engenharia & Agentes)
 
 1. **`/temas` (Opções do Tema — Operador do Workspace) & `/conta/perfil` (Preferência Individual da Sessão):**
-   - `/temas` é destinado ao administrador do tenant para configurar globalmente **Cor Primária**, **Intensidade do Arredondamento (`border-radius` de `0px` a `24px`)**, **Escala Global de Tipografia (`font_scale` de `85%` a `125%`)**, **Logotipo** e **CSS Customizado**.
+   - `/temas` é destinado ao administrador do tenant para configurar globalmente **Cor Primária**, **Intensidade do Arredondamento (`border-radius` de `0px` a `24px`)**, **Escala Global de Tipografia (`font_scale` de `85%` a `125%`)**, **Famílias de Fonte por Região**, **Logotipo** e **CSS Customizado**.
    - `/conta/perfil` permite que cada usuário ajuste sua própria **Escala Individual de Fontes (`preferred_font_scale` de `85%` a `125%`)** exclusivamente para a sua conta/sessão, sobrescrevendo o valor global de `/temas` (ou voltando a herdar com 1 clique).
    - Propaga instantaneamente as variáveis CSS universais (`--sf-color-primary`, `--sf-radius`, `--sf-font-scale`, `--primary`, `--radius`) em todo o DOM.
 2. **`/design-system` (`DESIGN.md` — Engenharia, Templates e UX/UI):**
@@ -47,6 +47,21 @@
 | **`DataTableCard` — Células (`<td>`)** | `12px–13px` (`0.75rem–0.8125rem`) | `15px` (Kebab `28x28px`) | `text-xs text-foreground` |
 | **Monospace Técnico (`#001`, Datas, Moeda, LPU)** | `11px–12px` (`0.6875rem–0.75rem`) | — | `font-mono text-xs font-semibold text-primary` |
 
+### 2.2 Famílias de Fonte por Região (`/temas/tipografia`)
+
+O operador do workspace escolhe a família de fonte de **4 regiões independentes**. Cada região consome uma variável CSS universal e aceita o mesmo catálogo (Inter, System UI, Victor Mono, Monospace):
+
+| Região | Variável CSS | Classes utilitárias | Onde se aplica |
+| :--- | :--- | :--- | :--- |
+| **Corpo / Global** | `--sf-font-family` | `font-sans` | `body`, textos corridos, tabelas, formulários e cards |
+| **Menus & Navegação** | `--sf-font-family-menu` | `font-menu` | `nav`, `aside`, sidebar principal, sub-sidebar, abas e breadcrumbs |
+| **Títulos & Destaques** | `--sf-font-family-heading` | `font-heading` | `h1`–`h6`, títulos de página, cards e modais |
+| **Código & Dados** | `--sf-font-family-mono` | `font-mono` | IDs, timestamps, moeda, blocos de código e terminal |
+
+- **Precedência:** `tokens_override.typography` do workspace > padrão do manifesto do tema. A escala global (`--sf-font-scale`) continua independente e multiplica os tamanhos.
+- **Carregamento:** as fontes são self-hosted via `@fontsource` (Inter e Victor Mono), sem requisições a terceiros. As fontes nativas (System UI e Monospace) não exigem download.
+- **Backend:** `FONT_FAMILY_CATALOG` em `apps/api/src/slices/themes/service.py` valida as stacks contra o catálogo antes de persistir; o frontend espelha o catálogo em `apps/web/src/features/themes/fontCatalog.ts`.
+
 ---
 
 ## 3. Formulários, Inputs e Controles de Entrada (`@/components/ui/`)
@@ -63,20 +78,22 @@
 | **Anexos, Imagens e Paste** | `<EntityAttachments />` / `AttachmentModal` | Suporte nativo a colagem da área de transferência (`Ctrl+V`), *Drag & Drop*, fila múltipla, miniatura WebP e recorte (*Crop*) integrado. |
 | **Formatação Markdown (GFM)** | `<MarkdownRenderer />` (`@/components/ui/markdown-renderer`) | Obrigatório para renderizar respostas de IA (`/inicio`), instruções/notas de tarefas (`/tarefas`), trechos RAG (`/conhecimento`) e documentação técnica. Suporta GFM (títulos, negrito/itálico, listas, tabelas, citações, links seguros e blocos de código com botão `Copiar`) sem `dangerouslySetInnerHTML`. |
 | **Janelas Modais & Modal de Tela Cheia (`100vw × 100vh`)** | `<Modal />` (`@/components/ui/modal`) | Renderizado via React Portal (`createPortal(..., document.body)`) com bloqueio de scroll de fundo, fechamento via tecla `Esc` e tamanhos `sm \| md \| lg \| xl \| full`. O modo `size="full"` abre em **Tela Cheia (`100vw × 100vh`)** ocupando toda a área do navegador (com botão opcional de Restaurar/Maximizar no cabeçalho, `subHeader` fixo para filtros/busca e `footer` fixo), ideal para lançamentos operacionais amplos (ex.: Lançar Contagem em `/app/suprimentos/inventario`) que exigem exibir nomes de materiais em uma única linha sem quebra. |
+| **Feed de Chat & Composer Docked (`/design/feed-chat`)** | `<ChatFeed />`, `<ChatFeedBubble />`, `<ChatComposer />` (`@/components/ui/chat-feed`, `chat-composer`, `chat-accessibility`) | Obrigatório para telas de conversação (`ai_chat`, entrevistas e suporte; proibição de `<Card>` encaixotando chat + `<textarea>` avulsa). Usa viewport travado (`isFixedViewportApp` no `DashboardLayout`), header fixo, feed `bg-muted/10` com bolha do usuário em pastel suave (`bg-primary/10 dark:bg-primary/20` + `<MarkdownRenderer variant="default" />`), bolha de resposta em `bg-card` **sem avatar repetido**, `<ChatDateDivider />`, carimbo clicável `DD/MM/AA - HH:MM`, auto-scroll inteligente com botão flutuante `"Ir para o final"`, `<ChatComposer />` auto-expansível com rascunho em memória por `entityKey` e acessibilidade compartilhada `--sf-chat-font-size` (`11px–20px`, padrão `13px`) via `<ChatFontAccessibilityControl />`. |
 
 ---
 
-## 4. Botões, Ações e Menu Kebab (`<ActionMenu />`)
+## 4. Botões (`<Button />`) e Menus de Ação (`<ActionMenu />` & `<ChevronActionMenu />`)
 
 1. **Hierarquia de Botões (`<Button />`) e Regra de Uma Única Palavra (Zero Redundância):**
    - **Prioridade para Uma Única Palavra em Botões e Ações:** Rótulos de `<Button />` e `<ActionMenuItem />` devem priorizar **apenas uma palavra concisa** (ex.: `Recortar`, `Girar`, `Original`, `Aplicar`, `Cancelar`, `Salvar`, `Excluir`, `Renomear`, `Baixar`, `Copiar`, `Substituir`, `Visualizar`, `Editar`, `Compartilhar`, `Duplicar`, `Mover`, `Restaurar`). **É estritamente proibido** adicionar traduções/atalhos redundantes entre parênteses (`Recortar (Crop)`, `Original (Esc)`), barras duplas (`Visualizar / Detalhes`, `Editar Texto / Código`) ou repetir o substantivo óbvio (`Substituir Arquivo`, `Aplicar Recorte`, `Renomear Pasta`).
    - **Regra Pétrea de Persistência (`Salvar` + Atalho Universal `Ctrl + S` / `⌘S`):** Sempre que houver botão de persistência de formulário (criação ou edição em páginas, cards, modais ou drawers), o rótulo visível **DEVE** ser exclusivamente **`Salvar`** (e **`Salvando...`** durante submissão). É **estritamente proibido** usar `"Salvar Alterações"`, `"Salvando Alterações..."` ou `"Salvar <Substantivo>"` (ex.: `"Salvar Material"`, `"Salvar Unidade"`, `"Salvar Grupo"`). O componente `<Button />` injeta automaticamente o tooltip `title="Salvar (Ctrl + S)"` e o atributo `data-sf-save-button="true"`, e o interceptador global (`useGlobalSaveShortcut` / `triggerGlobalSaveShortcut`) captura `Ctrl + S` (`Cmd + S`) em todo o sistema acionando prioritariamente: **1º)** o formulário/seção do elemento focado, **2º)** o Modal/Drawer aberto no topo da pilha ou **3º)** a View ativa.
    - **Ação Primária (`variant="default"`):** Máximo de 1 botão primário principal por topo de seção/modal, sempre acompanhado de ícone semântico à esquerda.
    - **Ações Secundárias e Filtros (`variant="outline"` ou `variant="secondary"`):** Para exportação, limpeza, paginação e ações auxiliares.
-2. **Menu Kebab Canônico (`<ActionMenu />` e `<ActionMenuItem />`):**
-   - Botão quadrado `28x28px` (`h-7 w-7`), borda suave `border-border`, sem seta caret (`▼`), acionando menu flutuante.
-   - **REGRA PÉTREA 1 (Ícone + Rótulo Obrigatórios):** Todo `<ActionMenuItem />` **DEVE** conter obrigatoriamente um ícone temático à esquerda **E** um rótulo textual descritivo visível à direita (ex.: `"Editar Registro"`, `"Ver Histórico"`, `"Excluir"`). É estritamente proibido criar itens de menu contendo apenas ícone sem texto.
-   - **REGRA PÉTREA 2 (Renderização em Portal `position: fixed` + Auto-Flip Sem Gerar Scroll na Grid):** O dropdown do `<ActionMenu />` **DEVE** ser renderizado via React Portal (`createPortal(..., document.body)`) com posicionamento `fixed` calculado a partir do botão (`getBoundingClientRect()`) e **inversão automática para cima** quando próximo ao limite inferior da janela. É estritamente proibido posicionar o menu Kebab com `position: absolute` preso dentro da célula da tabela (`<td>`) ou gerar barra de rolagem interna no `<DataTableCard />` ao abrir o menu da última linha da grid.
+2. **Menus de Ação Canônicos (`<ActionMenu />`, `<ChevronActionMenu />` e `<ActionMenuItem />` — `/design/menus-acao`):**
+   - **Menu Kebab (`<ActionMenu />`):** Gatilho `⋮` quadrado `28x28px` (`h-7 w-7`), borda suave `border-border`, sempre visível, obrigatório para tabelas (`<DataTableCard />`), filtros e cabeçalhos.
+   - **Menu de Seta (`<ChevronActionMenu />`):** Gatilho `⌄` compacto de canto (`placement="corner"` ou `inline`), com suporte a `revealOnHover` (fallback legível em touch) e `surface="media"` (pill translúcida de alto contraste sobre fotos e miniaturas de PDF), obrigatório para bolhas de chat e cartões contextuais de mídia/documento.
+   - **REGRA PÉTREA 1 (Ícone + Rótulo Obrigatórios):** Todo `<ActionMenuItem />` **DEVE** conter obrigatoriamente um ícone temático à esquerda **E** um rótulo textual descritivo visível à direita (ex.: `"Visualizar"`, `"Editar"`, `"Responder"`, `"Baixar"`, `"Excluir"`). É estritamente proibido criar itens de menu contendo apenas ícone sem texto.
+   - **REGRA PÉTREA 2 (Renderização em Portal `position: fixed` + Auto-Flip Sem Gerar Scroll na Grid):** Tanto `<ActionMenu />` quanto `<ChevronActionMenu />` **DEVEM** renderizar seus painéis via React Portal (`createPortal(..., document.body)`) usando o motor compartilhado (`useActionMenuPortal`) com posicionamento `fixed` calculado a partir do gatilho (`getBoundingClientRect()`) e **inversão automática para cima** quando próximo ao limite inferior da janela, nunca gerando barra de rolagem interna na grid ou cortando menus em bolhas.
 
 ---
 
@@ -149,8 +166,9 @@
 3. **Rodapé de Paginação Externo ao Card da Tabela:**
    - A moldura com borda (`border-border`) fecha exatamente na última linha da tabela; o contador de registros e os botões de paginação fluem do lado de fora, logo abaixo do card.
 4. **Seletor e Reordenador de Colunas Visíveis (`<ColumnSelector />`) — Obrigatório em Toda Grid:**
-   - **REGRA PÉTREA:** Toda grade/tabela de listagem em `apps/web/src/features/` **DEVE** ser encapsulada em `<DataTableCard />` e expor obrigatoriamente o `<ColumnSelector />` (via `<ListingFilters />` ou diretamente na barra de ações/filtros acima da tabela).
-   - Na extremidade direita da barra de filtros (`<ListingFilters />` ou barra de ferramentas da seção), exibe um botão quadrado `28x28px` (`h-7 w-7`, ícone `IconColumns` `15px`, alinhado ao `<ActionMenu />`) contendo apenas o ícone `IconColumns`.
+   - **REGRA PÉTREA:** Toda grade/tabela de listagem em `apps/web/src/features/` **DEVE** ser encapsulada em `<DataTableCard />` e expor obrigatoriamente o `<ColumnSelector />` (via `<ListingFilters />`, `<PeriodListingFilters />` ou diretamente na barra de ações/filtros acima da tabela).
+   - Na extremidade direita da barra de filtros (`<ListingFilters />`, `<PeriodListingFilters />` ou barra de ferramentas da seção), exibe um botão quadrado `28x28px` (`h-7 w-7`, ícone `IconColumns` `15px`, alinhado ao `<ActionMenu />`) contendo apenas o ícone `IconColumns`.
+   - **`<PeriodListingFilters />` (`@/components/ui/period-listing-filters`):** Bloco canônico de filtros para listagens baseadas em data/período (adotado em `/fin/fluxo` e `/ia/tarefas/todas`), combinando seletor de período (`Este mês`, `Mês passado`, `Próximo mês`, `Este ano`, `Todo o período` e grade mensal), busca, filtro primário opcional, popover `Mais filtros`, chips removíveis com `Limpar filtros`, faixa conectada de totalizadores e `<ColumnSelector />`.
    - Ao clicar, abre um popover permitindo marcar/desmarcar quais colunas serão exibidas, reordenar a sequência das colunas (via *drag-and-drop* ou setas `↑`/`↓`) mantendo as colunas fixas (`Ações` / `Seleção`) travadas, e restaurar o padrão com persistência automática no **banco de dados por usuário (`users.table_columns_config` via `GET /api/v1/auth/me` e `PUT /api/v1/auth/me/table-columns`)** + cache local.
 5. **Estado Vazio (`<EmptyState />`):**
    - Quando não houver registros para o filtro atual, renderize `<EmptyState />` com ícone ilustrativo, título explicativo e botão de ação rápida (ex.: `Limpar Filtros` ou `+ Criar Primeiro Registro`).
@@ -163,7 +181,7 @@ Antes de concluir qualquer nova fatia vertical ou tela em `apps/web/src/features
 - [ ] Todos os botões, cards e inputs respeitam `--sf-radius` e `--sf-color-primary` sem cores hardcoded?
 - [ ] Campos de busca possuem botão rápido de limpeza (`<ClearableInput />`) e campos numéricos (`QTD`, saldos, contadores) operam exclusivamente por digitação direta, sem setas (`▲`/`▼` spinners) de aumentar/diminuir valor?
 - [ ] Campos de data utilizam `<MaskedInput mask="date" />` (`DD/MM/AAAA`) em vez de `<input type="date">`?
-- [ ] Listagens e grids utilizam obrigatoriamente `<DataTableCard />` + `<ColumnSelector />` (ou `<ListingFilters />`) para exibir e ordenar colunas, com paginação externa?
+- [ ] Listagens e grids utilizam obrigatoriamente `<DataTableCard />` + `<ColumnSelector />` (via `<ListingFilters />` ou `<PeriodListingFilters />`) para exibir e ordenar colunas, com paginação externa?
 - [ ] A coluna de ações é a primeira à esquerda (`w-12`) com `<ActionMenu />` onde cada item possui **ícone + texto** e o menu abre em Portal (`position: fixed` com auto-flip para cima) sobreposto à grid sem gerar scroll?
 - [ ] Caixas de texto, especificações (`DESIGN.md`) e blocos `<pre>` quebram linha normalmente (`whitespace-pre-wrap break-words`) e não usam scroll vertical/horizontal interno?
 - [ ] Sidebars, Sub-Sidebars, Topbar, Menus, Selects, PageHeaders e CardHeaders estão **100% livres de Badges**, e qualquer `<StatusBadge />` foi usado apenas sob pedido explícito do usuário?

@@ -19,6 +19,7 @@ SocialInteractionTypeLiteral = Literal["comment", "review"]
 SocialSentimentLiteral = Literal["positive", "neutral", "negative"]
 SocialStatusLiteral = Literal["pending", "replied", "archived"]
 ForwardTargetKindLiteral = Literal["thread", "contact", "person", "group"]
+FavoriteFolderTargetTypeLiteral = Literal["group", "contact"]
 
 
 # =========================================================================
@@ -145,6 +146,7 @@ class ConversaContactUpdate(BaseModel):
     avatar_url: str | None = Field(default=None, max_length=500)
     person_id: uuid.UUID | None = None
     create_person: ConversaQuickPersonCreate | None = None
+    favorite_folder_id: uuid.UUID | None = None
 
 
 class ConversaContactFichaPatch(BaseModel):
@@ -173,6 +175,8 @@ class ConversaContactResponse(BaseModel):
     person_name: str | None = None
     person_code: int | None = None
     person_doc_num: str | None = None
+    favorite_folder_id: uuid.UUID | None = None
+    favorite_folder_name: str | None = None
     created_at: datetime
     updated_at: datetime
 
@@ -209,12 +213,16 @@ class ConversaThreadResponse(BaseModel):
     contact_phone: str | None = None
     contact_ficha: dict[str, Any] = Field(default_factory=dict)
     contact_notes: str | None = None
+    contact_favorite_folder_id: uuid.UUID | None = None
+    contact_favorite_folder_name: str | None = None
     channel: str
     status: str
     ai_paused: bool
     unread_count: int
     last_message_preview: str | None = None
     last_message_at: datetime | None = None
+    last_message_direction: str | None = None
+    last_message_status: str | None = None
     last_inbound_at: datetime | None = None
     started_at: datetime
     closed_at: datetime | None = None
@@ -274,6 +282,9 @@ class ConversaThreadMessageResponse(BaseModel):
     media_url: str | None = None
     media_mime_type: str | None = None
     media_filename: str | None = None
+    media_thumbnail_url: str | None = None
+    media_page_count: int | None = None
+    media_file_size_bytes: int | None = None
     caption: str | None = None
     album_id: str | None = None
     stored_file_id: uuid.UUID | None = None
@@ -285,6 +296,9 @@ class ConversaThreadMessageResponse(BaseModel):
     quoted_text: str | None = None
     external_id: str | None = None
     status: str
+    delivered_at: datetime | None = None
+    read_at: datetime | None = None
+    played_at: datetime | None = None
     transcription_text: str | None = None
     transcription_status: str = "none"
     transcription_provider: str | None = None
@@ -326,6 +340,7 @@ class ConversaGroupUpdate(BaseModel):
     participant_count: int | None = Field(default=None, ge=1)
     is_monitored: bool | None = None
     mark_as_read: bool | None = None
+    favorite_folder_id: uuid.UUID | None = None
 
 
 class ConversaGroupResponse(BaseModel):
@@ -342,6 +357,10 @@ class ConversaGroupResponse(BaseModel):
     unread_count: int
     last_message_preview: str | None = None
     last_message_at: datetime | None = None
+    last_message_direction: str | None = None
+    last_message_status: str | None = None
+    favorite_folder_id: uuid.UUID | None = None
+    favorite_folder_name: str | None = None
     created_at: datetime
     updated_at: datetime
 
@@ -446,6 +465,9 @@ class ConversaGroupMessageResponse(BaseModel):
     media_url: str | None = None
     media_mime_type: str | None = None
     media_filename: str | None = None
+    media_thumbnail_url: str | None = None
+    media_page_count: int | None = None
+    media_file_size_bytes: int | None = None
     caption: str | None = None
     album_id: str | None = None
     stored_file_id: uuid.UUID | None = None
@@ -457,6 +479,11 @@ class ConversaGroupMessageResponse(BaseModel):
     quoted_sender_name: str | None = None
     quoted_text: str | None = None
     external_id: str | None = None
+    status: str = "sent"
+    delivered_at: datetime | None = None
+    read_at: datetime | None = None
+    played_at: datetime | None = None
+    receipts_json: dict[str, Any] = Field(default_factory=dict)
     transcription_text: str | None = None
     transcription_status: str = "none"
     transcription_provider: str | None = None
@@ -471,6 +498,77 @@ class ConversaGroupOpenDirectChatRequest(BaseModel):
     sender_jid: str | None = Field(default=None, max_length=140)
     sender_phone: str | None = Field(default=None, max_length=40)
     sender_name: str | None = Field(default=None, max_length=160)
+
+
+# =========================================================================
+# 5B. Pastas de Favoritos (`conversa_favorites`)
+# =========================================================================
+
+
+class ConversaFavoriteFolderCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    target_type: FavoriteFolderTargetTypeLiteral
+
+
+class ConversaFavoriteFolderUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=120)
+    sort_order: int | None = None
+
+
+class ConversaFavoriteFolderResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    workspace_id: uuid.UUID
+    name: str
+    target_type: str
+    sort_order: int = 0
+    items_count: int = 0
+    unread_count: int = 0
+    created_at: datetime
+    updated_at: datetime
+
+
+class ConversaSidebarSummaryResponse(BaseModel):
+    inbox_unread_count: int = 0
+    groups_unread_count: int = 0
+    folders: list[ConversaFavoriteFolderResponse] = Field(default_factory=list)
+
+
+class ConversaFavoriteFolderAssignItemRequest(BaseModel):
+    item_id: uuid.UUID
+
+
+class ConversaFavoriteContactItemResponse(BaseModel):
+    contact_id: uuid.UUID
+    contact_name: str
+    contact_person_id: uuid.UUID | None = None
+    contact_person_name: str | None = None
+    contact_person_code: int | None = None
+    contact_wa_identity: str
+    contact_phone: str | None = None
+    contact_ficha: dict[str, Any] = Field(default_factory=dict)
+    contact_notes: str | None = None
+    contact_favorite_folder_id: uuid.UUID | None = None
+    contact_favorite_folder_name: str | None = None
+    channel: str
+    thread_id: uuid.UUID | None = None
+    thread_code: str = ""
+    status: str = "none"
+    ai_paused: bool = False
+    unread_count: int = 0
+    last_message_preview: str | None = None
+    last_message_at: datetime | None = None
+    last_message_direction: str | None = None
+    last_message_status: str | None = None
+    last_inbound_at: datetime | None = None
+    started_at: datetime | None = None
+    closed_at: datetime | None = None
+    messages_count: int = 0
+    window_open: bool = True
+    is_test: bool = False
+    created_at: datetime
+    updated_at: datetime
 
 
 # =========================================================================

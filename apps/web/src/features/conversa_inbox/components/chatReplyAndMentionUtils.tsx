@@ -1,12 +1,15 @@
-import React, { useEffect, useRef, useState } from "react";
+import React from "react";
 import {
   IconArrowBackUp,
   IconArrowForwardUp,
-  IconChevronDown,
   IconDownload,
+  IconFolders,
+  IconInfoCircle,
   IconUserPlus,
   IconX,
 } from "@tabler/icons-react";
+import { ActionMenuItem, ActionMenuSeparator } from "@/components/ui/action-menu";
+import { ChevronActionMenu } from "@/components/ui/chevron-action-menu";
 import { ContactAvatar } from "@/components/ui/contact-avatar";
 import { resolveChatMediaCaption } from "@/components/ui/chat-media-mosaic";
 import { type DetectedMessageContact } from "@/features/conversa_inbox/components/chatContactCards";
@@ -687,158 +690,121 @@ export const ChatBubbleQuotedCard: React.FC<ChatBubbleQuotedCardProps> = ({
 };
 
 export interface ChatBubbleHoverMenuProps {
-  onReply: () => void;
+  onReply?: () => void;
   onForward?: () => void;
   onDownload?: () => void;
+  onOpenStorageStudio?: () => void;
+  onShowMessageInfo?: () => void;
   unregisteredContacts?: DetectedMessageContact[];
   onInsertContact?: (contact: DetectedMessageContact) => void;
   isOutbound: boolean;
+  surface?: "default" | "media";
 }
 
 export const ChatBubbleHoverMenu: React.FC<ChatBubbleHoverMenuProps> = ({
   onReply,
   onForward,
   onDownload,
+  onOpenStorageStudio,
+  onShowMessageInfo,
   unregisteredContacts,
   onInsertContact,
   isOutbound,
+  surface = "default",
 }) => {
-  const [open, setOpen] = useState(false);
-  const rootRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    const handleOutside = (ev: MouseEvent) => {
-      if (rootRef.current && !rootRef.current.contains(ev.target as Node)) {
-        setOpen(false);
-      }
-    };
-    const handleKey = (ev: KeyboardEvent) => {
-      if (ev.key === "Escape") {
-        setOpen(false);
-      }
-    };
-    document.addEventListener("mousedown", handleOutside);
-    window.addEventListener("keydown", handleKey);
-    return () => {
-      document.removeEventListener("mousedown", handleOutside);
-      window.removeEventListener("keydown", handleKey);
-    };
-  }, [open]);
+  const hasInsertContacts = Boolean(
+    unregisteredContacts && unregisteredContacts.length > 0 && onInsertContact
+  );
+  if (
+    !onReply &&
+    !onForward &&
+    !onDownload &&
+    !onOpenStorageStudio &&
+    !onShowMessageInfo &&
+    !hasInsertContacts
+  ) {
+    return null;
+  }
 
   return (
-    <div
-      ref={rootRef}
-      data-open={open ? "true" : "false"}
-      className={cn(
-        "absolute top-1.5 right-1.5 z-20 transition-opacity",
-        open
-          ? "opacity-100"
-          : "opacity-0 group-hover/bubble:opacity-100 focus-within:opacity-100"
-      )}
+    <ChevronActionMenu
+      align="right"
+      side="bottom"
+      hoverGroup="bubble"
+      placement="corner"
+      title="Opções da mensagem"
+      surface={surface}
+      tone={isOutbound ? "outbound" : "default"}
+      triggerTestId="chat-bubble-menu-btn"
     >
-      <button
-        type="button"
-        onClick={(e) => {
-          e.stopPropagation();
-          setOpen((prev) => !prev);
-        }}
-        data-testid="chat-bubble-menu-btn"
-        aria-label="Opções da mensagem"
-        aria-haspopup="menu"
-        aria-expanded={open}
-        title="Opções da mensagem"
-        className={cn(
-          "h-5 w-5 rounded-md flex items-center justify-center shadow-2xs transition-colors",
-          isOutbound
-            ? "bg-card/90 border border-primary/25 text-muted-foreground hover:text-foreground hover:bg-card"
-            : "bg-card/90 border border-border/70 text-muted-foreground hover:text-foreground hover:bg-muted"
-        )}
-      >
-        <IconChevronDown size={13} stroke={2.2} />
-      </button>
-
-      {open && (
-        <div
-          role="menu"
-          className="absolute right-0 mt-1 min-w-[9.5rem] max-w-[15rem] w-max rounded-md border border-border bg-card text-foreground shadow-lg py-1 z-30"
-        >
-          <button
-            type="button"
-            role="menuitem"
-            onClick={(e) => {
-              e.stopPropagation();
-              setOpen(false);
-              onReply();
-            }}
-            data-testid="chat-bubble-reply-action"
-            className="w-full px-3 py-1.5 text-left text-xs flex items-center gap-2 hover:bg-muted transition-colors"
-          >
-            <IconArrowBackUp size={14} className="text-primary shrink-0" />
-            <span>Responder</span>
-          </button>
-          {onForward && (
-            <button
-              type="button"
-              role="menuitem"
-              onClick={(e) => {
-                e.stopPropagation();
-                setOpen(false);
-                onForward();
-              }}
-              data-testid="chat-bubble-forward-action"
-              className="w-full px-3 py-1.5 text-left text-xs flex items-center gap-2 hover:bg-muted transition-colors"
-            >
-              <IconArrowForwardUp size={14} className="text-primary shrink-0" />
-              <span>Encaminhar</span>
-            </button>
-          )}
-          {onDownload && (
-            <button
-              type="button"
-              role="menuitem"
-              onClick={(e) => {
-                e.stopPropagation();
-                setOpen(false);
-                onDownload();
-              }}
-              data-testid="chat-bubble-download-action"
-              className="w-full px-3 py-1.5 text-left text-xs flex items-center gap-2 hover:bg-muted transition-colors"
-            >
-              <IconDownload size={14} className="text-primary shrink-0" />
-              <span>Baixar</span>
-            </button>
-          )}
-          {unregisteredContacts &&
-            unregisteredContacts.length > 0 &&
-            onInsertContact &&
-            unregisteredContacts.map((contact, idx) => (
-              <button
-                key={contact.phoneKey}
-                type="button"
-                role="menuitem"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setOpen(false);
-                  onInsertContact(contact);
-                }}
-                data-testid={
-                  idx === 0
-                    ? "chat-bubble-insert-contact-action"
-                    : `chat-bubble-insert-contact-action-${contact.phoneKey}`
-                }
-                className="w-full px-3 py-1.5 text-left text-xs flex items-center gap-2 hover:bg-muted transition-colors"
-              >
-                <IconUserPlus size={14} className="text-primary shrink-0" />
-                <span className="truncate">
-                  {unregisteredContacts.length === 1
-                    ? "Inserir contato"
-                    : `Inserir: ${contact.extractedName || contact.formattedPhone}`}
-                </span>
-              </button>
-            ))}
-        </div>
+      {onReply && (
+        <ActionMenuItem
+          icon={<IconArrowBackUp size={14} className="text-primary" />}
+          label="Responder"
+          onClick={onReply}
+          data-testid="chat-bubble-reply-action"
+        />
       )}
-    </div>
+      {onForward && (
+        <ActionMenuItem
+          icon={<IconArrowForwardUp size={14} className="text-primary" />}
+          label="Encaminhar"
+          onClick={onForward}
+          data-testid="chat-bubble-forward-action"
+        />
+      )}
+      {onDownload && (
+        <ActionMenuItem
+          icon={<IconDownload size={14} className="text-primary" />}
+          label="Baixar"
+          onClick={onDownload}
+          data-testid="chat-bubble-download-action"
+        />
+      )}
+      {onOpenStorageStudio && (
+        <ActionMenuItem
+          icon={<IconFolders size={14} className="text-primary" />}
+          label="Arquivos"
+          onClick={onOpenStorageStudio}
+          data-testid="chat-bubble-storage-action"
+        />
+      )}
+      {onShowMessageInfo && (
+        <ActionMenuItem
+          icon={<IconInfoCircle size={14} className="text-primary" />}
+          label="Dados"
+          onClick={onShowMessageInfo}
+          data-testid="chat-bubble-info-action"
+        />
+      )}
+      {hasInsertContacts && (
+        <>
+          {(onReply ||
+            onForward ||
+            onDownload ||
+            onOpenStorageStudio ||
+            onShowMessageInfo) && (
+            <ActionMenuSeparator />
+          )}
+          {unregisteredContacts!.map((contact, idx) => (
+            <ActionMenuItem
+              key={contact.phoneKey}
+              icon={<IconUserPlus size={14} className="text-primary" />}
+              label={
+                unregisteredContacts!.length === 1
+                  ? "Inserir contato"
+                  : `Inserir: ${contact.extractedName || contact.formattedPhone}`
+              }
+              onClick={() => onInsertContact!(contact)}
+              data-testid={
+                idx === 0
+                  ? "chat-bubble-insert-contact-action"
+                  : `chat-bubble-insert-contact-action-${contact.phoneKey}`
+              }
+            />
+          ))}
+        </>
+      )}
+    </ChevronActionMenu>
   );
 };

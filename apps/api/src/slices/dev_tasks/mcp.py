@@ -155,7 +155,7 @@ TOOLS_DEFINITIONS = [
     },
     {
         "name": "create_dev_task",
-        "description": "Cria nova tarefa-raiz (inicia em 'draft' por padrão em 1. Nova · Rascunho para confirmação humana, ou 'new' já confirmada; subtarefas com parent_task_id nascem em 'planned').",
+        "description": "Cria nova tarefa-raiz (inicia em 'draft' por padrão em 1. Aberta · Rascunho para confirmação humana, ou 'new' já confirmada em 1. Aberta; subtarefas com parent_task_id nascem em 'planned').",
         "required_scope": "write",
         "inputSchema": {
             "type": "object",
@@ -187,7 +187,7 @@ TOOLS_DEFINITIONS = [
     },
     {
         "name": "confirm_dev_task",
-        "description": "Confirma proposta de '1. Nova · Rascunho' (draft) para '1. Nova' (new) antes da entrevista.",
+        "description": "Confirma proposta de '1. Aberta · Rascunho' (draft) para '1. Aberta' (new) antes da entrevista.",
         "required_scope": "write",
         "inputSchema": {
             "type": "object",
@@ -201,7 +201,7 @@ TOOLS_DEFINITIONS = [
     },
     {
         "name": "start_interview_dev_task",
-        "description": "Move tarefa confirmada de '1. Nova' (new) para '2. Entrevista' (interview). Rejeita 'draft' — confirme primeiro.",
+        "description": "Move tarefa confirmada de '1. Aberta' (new) para '2. Entrevista' (interview). Rejeita 'draft' — confirme primeiro.",
         "required_scope": "write",
         "inputSchema": {
             "type": "object",
@@ -641,7 +641,7 @@ async def execute_slice_tool(
         except Exception as exc:
             await session.rollback()
             return {
-                "content": [{"type": "text", "text": f"Erro ao confirmar tarefa em 1. Nova: {exc}"}],
+                "content": [{"type": "text", "text": f"Erro ao confirmar tarefa em 1. Aberta: {exc}"}],
                 "isError": True,
             }
 

@@ -58,7 +58,7 @@ describe("DevTasksSidebarCounters — Contadores em Aba Agêntico, Menu Tarefas 
     cleanup();
   });
 
-  it("exibe contadores na Sidebar expandida (bg-primary), Sub-Sidebar (agrupa Nova new+draft fora de attention_total) e Aba Agêntico (bg-muted), oculta ao recolher e reage a eventos", async () => {
+  it("exibe contadores na Sidebar expandida (bg-primary), Sub-Sidebar (agrupa Abertas new+draft fora de attention_total) e Aba Agêntico (bg-muted), oculta ao recolher e reage a eventos", async () => {
     let countsPayload = {
       new: 3,
       draft: 2,
@@ -108,15 +108,15 @@ describe("DevTasksSidebarCounters — Contadores em Aba Agêntico, Menu Tarefas 
       "6 tarefas em atenção: 3 em Plano, 1 em Execução, 2 em Homologação"
     );
 
-    // 2. Sub-Sidebar (/ia/tarefas/*): destrincha Nova (new + draft) + os estágios com cores semânticas suaves (/15)
+    // 2. Sub-Sidebar (/ia/tarefas/*): destrincha Abertas (new + draft) + os estágios com cores semânticas suaves (/15)
     const subSidebar = screen.getByRole("complementary", {
-      name: "Sub-navegação de Tarefas",
+      name: "Sub-navegação de Tarefas de IA",
     });
 
-    const novaEl = within(subSidebar).getByTestId("subnav-dev-tasks-count-nova");
-    expect(novaEl.textContent).toBe("5");
-    expect(novaEl.className).toContain("bg-indigo-500/15");
-    expect(novaEl.getAttribute("title")).toBe("5 em Nova (2 pendentes de revisão)");
+    const abertasEl = within(subSidebar).getByTestId("subnav-dev-tasks-count-abertas");
+    expect(abertasEl.textContent).toBe("5");
+    expect(abertasEl.className).toContain("bg-indigo-500/15");
+    expect(abertasEl.getAttribute("title")).toBe("5 em Abertas (2 pendentes de revisão)");
 
     const entrevistaEl = within(subSidebar).getByTestId("subnav-dev-tasks-count-entrevista");
     expect(entrevistaEl.textContent).toBe("2");
@@ -150,7 +150,7 @@ describe("DevTasksSidebarCounters — Contadores em Aba Agêntico, Menu Tarefas 
     expect(tabCounter.className).toContain("bg-muted");
     expect(tabCounter.className).toContain("text-muted-foreground");
 
-    // 4. Zerar Nova (new+draft), Entrevista e Bloqueadas oculta apenas esses estágios mantendo os demais
+    // 4. Zerar Abertas (new+draft), Entrevista e Bloqueadas oculta apenas esses estágios mantendo os demais
     countsPayload = {
       ...countsPayload,
       new: 0,
@@ -168,7 +168,7 @@ describe("DevTasksSidebarCounters — Contadores em Aba Agêntico, Menu Tarefas 
     });
 
     await waitFor(() => {
-      expect(within(subSidebar).queryByTestId("subnav-dev-tasks-count-nova")).toBeNull();
+      expect(within(subSidebar).queryByTestId("subnav-dev-tasks-count-abertas")).toBeNull();
       expect(within(subSidebar).queryByTestId("subnav-dev-tasks-count-entrevista")).toBeNull();
       expect(within(subSidebar).queryByTestId("subnav-dev-tasks-count-bloqueadas")).toBeNull();
     });
@@ -187,9 +187,9 @@ describe("DevTasksSidebarCounters — Contadores em Aba Agêntico, Menu Tarefas 
     });
 
     const primaryAside = screen.getByRole("complementary", { name: "Navegação principal" });
-    const collapsedTarefasLink = within(primaryAside).getByRole("link", { name: "Tarefas" });
+    const collapsedTarefasLink = within(primaryAside).getByRole("link", { name: "Tarefas de IA" });
     expect(collapsedTarefasLink.getAttribute("title")).toBe(
-      "Tarefas — 6 tarefas em atenção: 3 em Plano, 1 em Execução, 2 em Homologação"
+      "Tarefas de IA — 6 tarefas em atenção: 3 em Plano, 1 em Execução, 2 em Homologação"
     );
     expect(screen.getByTestId("session-tab-agentico-attention").textContent).toBe("6");
 
@@ -223,7 +223,7 @@ describe("DevTasksSidebarCounters — Contadores em Aba Agêntico, Menu Tarefas 
     await waitFor(() => {
       expect(screen.queryByTestId("sidebar-dev-tasks-attention")).toBeNull();
       expect(screen.queryByTestId("session-tab-agentico-attention")).toBeNull();
-      expect(within(subSidebar).queryByTestId("subnav-dev-tasks-count-nova")).toBeNull();
+      expect(within(subSidebar).queryByTestId("subnav-dev-tasks-count-abertas")).toBeNull();
       expect(within(subSidebar).queryByTestId("subnav-dev-tasks-count-plano")).toBeNull();
       expect(within(subSidebar).queryByTestId("subnav-dev-tasks-count-execucao")).toBeNull();
       expect(within(subSidebar).queryByTestId("subnav-dev-tasks-count-homologacao")).toBeNull();

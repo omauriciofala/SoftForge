@@ -1,6 +1,16 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { ChatComposer } from "@/components/ui/chat-composer";
+import {
+  ChatDateDivider,
+  ChatFeed,
+  ChatFeedBubble,
+  ChatFontAccessibilityControl,
+  type ChatFeedHandle,
+  buildFirstMessageIdByDayMap,
+  getMessageLocalDayKey,
+} from "@/components/ui/chat-feed";
 import { Input } from "@/components/ui/input";
 import { ClearableInput } from "@/components/ui/clearable-input";
 import { MaskedInput } from "@/components/ui/masked-input";
@@ -8,7 +18,9 @@ import { SearchableSelect, type SearchableOption } from "@/components/ui/searcha
 import { Switch } from "@/components/ui/switch";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { ActionMenu, ActionMenuItem, ActionMenuSeparator } from "@/components/ui/action-menu";
+import { ChevronActionMenu } from "@/components/ui/chevron-action-menu";
 import { ListingFilters, ListingHeader, PageHeader } from "@/components/ui/page-header";
+import { PeriodListingFilters } from "@/components/ui/period-listing-filters";
 import { DataTableCard, EmptyState } from "@/components/ui/data-table-card";
 import { MarkdownRenderer } from "@/components/ui/markdown-renderer";
 import { Modal } from "@/components/ui/modal";
@@ -29,6 +41,8 @@ import { FEATURE_META } from "./meta";
 import { WireframeBlueprintSection } from "./WireframeBlueprintSection";
 import {
   IconAlertTriangle,
+  IconArrowBackUp,
+  IconArrowForwardUp,
   IconBell,
   IconBrain,
   IconBrandWhatsapp,
@@ -303,11 +317,62 @@ export const DesignSystemView: React.FC = () => {
   // Estados interativos do Playground de Listagem & Tabela Canônica
   const [tableTab, setTableTab] = useState("all");
   const [tableSearch, setTableSearch] = useState("");
+  const [periodDemo, setPeriodDemo] = useState("2026-10");
+  const [periodSearchDemo, setPeriodSearchDemo] = useState("");
+  const [periodCityDemo, setPeriodCityDemo] = useState("all");
+  const [periodStatusDemo, setPeriodStatusDemo] = useState("all");
   const [activeRowId, setActiveRowId] = useState<string | null>(null);
   const [showEmptyDemo, setShowEmptyDemo] = useState(false);
   const [demoModalOpen, setDemoModalOpen] = useState(false);
   const [demoFullscreenModalOpen, setDemoFullscreenModalOpen] = useState(false);
   const [lastActionFeedback, setLastActionFeedback] = useState<string | null>(null);
+
+  const demoChatFeedRef = useRef<ChatFeedHandle>(null);
+  const [demoChatMessages, setDemoChatMessages] = useState<
+    Array<{
+      id: string;
+      role: "user" | "assistant";
+      content: string;
+      created_at: string;
+      meta?: string;
+    }>
+  >(() => {
+    const now = Date.now();
+    return [
+      {
+        id: "demo-chat-1",
+        role: "user",
+        content: "Quais padrões garantem contraste e fluidez no feed de chat?",
+        created_at: new Date(now - 86_400_000).toISOString(),
+      },
+      {
+        id: "demo-chat-2",
+        role: "assistant",
+        content:
+          "Bolhas do usuário em **pastel suave** (`bg-primary/10`), assistente em `bg-card`, divisor diário e carimbo clicável.",
+        created_at: new Date(now - 86_340_000).toISOString(),
+        meta: "OpenRouter · gpt-4o-mini · 120ms",
+      },
+      {
+        id: "demo-chat-3",
+        role: "user",
+        content: "E como funciona a rolagem durante o streaming?",
+        created_at: new Date(now - 300_000).toISOString(),
+      },
+      {
+        id: "demo-chat-4",
+        role: "assistant",
+        content:
+          "O `<ChatFeed />` acompanha o fundo automaticamente e exibe o botão flutuante **Ir para o final** ao rolar para cima.",
+        created_at: new Date(now - 240_000).toISOString(),
+        meta: "OpenRouter · gpt-4o-mini · 95ms",
+      },
+    ];
+  });
+  const demoChatFirstByDay = useMemo(
+    () => buildFirstMessageIdByDayMap(demoChatMessages),
+    [demoChatMessages]
+  );
 
   const filteredIcons = useMemo(() => {
     const q = iconQuery.trim().toLowerCase();
@@ -334,6 +399,55 @@ export const DesignSystemView: React.FC = () => {
       return true;
     });
   }, [tableTab, tableSearch, showEmptyDemo]);
+
+  const periodShowcaseRows = useMemo(() => {
+    const q = periodSearchDemo.trim().toLowerCase();
+    return SAMPLE_ROWS.filter((r) => {
+      if (periodDemo !== "all" && /^\d{4}-\d{2}$/.test(periodDemo)) {
+        const [, mm, yyyy] = r.date.split("/");
+        if (`${yyyy}-${mm}` !== periodDemo) return false;
+      } else if (/^\d{4}$/.test(periodDemo)) {
+        const [, , yyyy] = r.date.split("/");
+        if (yyyy !== periodDemo) return false;
+      }
+      if (periodCityDemo !== "all" && r.city !== periodCityDemo) return false;
+      if (periodStatusDemo !== "all" && r.status !== periodStatusDemo) return false;
+      if (q) {
+        return (
+          r.title.toLowerCase().includes(q) ||
+          r.protocol.toLowerCase().includes(q) ||
+          r.city.toLowerCase().includes(q)
+        );
+      }
+      return true;
+    });
+  }, [periodDemo, periodCityDemo, periodStatusDemo, periodSearchDemo]);
+
+  const periodDemoChips = useMemo(() => {
+    const chips: Array<{ key: string; label: string; onClear: () => void }> = [];
+    if (periodCityDemo !== "all") {
+      chips.push({
+        key: "city",
+        label: `Cidade: ${periodCityDemo}`,
+        onClear: () => setPeriodCityDemo("all"),
+      });
+    }
+    if (periodStatusDemo !== "all") {
+      chips.push({
+        key: "status",
+        label: `Status: ${periodStatusDemo}`,
+        onClear: () => setPeriodStatusDemo("all"),
+      });
+    }
+    if (periodSearchDemo.trim()) {
+      chips.push({
+        key: "search",
+        label: `Pesquisa: "${periodSearchDemo.trim()}"`,
+        onClear: () => setPeriodSearchDemo(""),
+      });
+    }
+    return chips;
+  }, [periodCityDemo, periodStatusDemo, periodSearchDemo]);
 
   const currentPrimaryColor =
     activeTheme?.custom_primary_color ||
@@ -979,8 +1093,7 @@ export const DesignSystemView: React.FC = () => {
             </div>
           )}
 
-          {/* 7. SEÇÃO: BOTÕES & MENU KEBAB */}
-          {/* Regra Pétrea (DESIGN.md §4): Todo <ActionMenuItem /> exige ícone à esquerda + rótulo à direita; dropdown em Portal fixed com auto-flip. */}
+          {/* 7. SEÇÃO: BOTÕES */}
           {activeSection.id === "botoes-acoes" && (
             <div className="space-y-5">
               <Card className="border-border">
@@ -1012,9 +1125,19 @@ export const DesignSystemView: React.FC = () => {
                       <span>Excluir</span>
                     </Button>
                   </div>
+
+                  <CodeSnippetBlock
+                    title="<Button />"
+                    code={CODE_SNIPPETS.buttonsOnly}
+                  />
                 </CardContent>
               </Card>
+            </div>
+          )}
 
+          {/* 8. SEÇÃO: MENUS DE AÇÃO */}
+          {activeSection.id === "menus-acao" && (
+            <div className="space-y-5">
               <Card className="border-border">
                 <CardHeader>
                   <CardTitle className="text-sm font-bold">
@@ -1054,10 +1177,109 @@ export const DesignSystemView: React.FC = () => {
                       </span>
                     )}
                   </div>
+                </CardContent>
+              </Card>
+
+              <Card className="border-border">
+                <CardHeader>
+                  <CardTitle className="text-sm font-bold">
+                    Menu de Seta (&lt;ChevronActionMenu /&gt;)
+                  </CardTitle>
+                </CardHeader>
+                <CardContent className="space-y-4">
+                  <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+                    <div className="group relative rounded-lg border border-border bg-card p-3.5 pr-9">
+                      <ChevronActionMenu
+                        title="Opções do cartão"
+                        triggerTestId="demo-chevron-default"
+                        onOpenChange={() => {}}
+                      >
+                        <ActionMenuItem
+                          icon={<IconArrowBackUp size={14} />}
+                          label="Responder"
+                          onClick={() => setLastActionFeedback("Responder")}
+                        />
+                        <ActionMenuItem
+                          icon={<IconArrowForwardUp size={14} />}
+                          label="Encaminhar"
+                          onClick={() => setLastActionFeedback("Encaminhar")}
+                        />
+                        <ActionMenuItem
+                          icon={<IconDownload size={14} />}
+                          label="Baixar"
+                          onClick={() => setLastActionFeedback("Baixar")}
+                        />
+                      </ChevronActionMenu>
+                      <div className="text-xs font-semibold text-foreground">Cartão padrão</div>
+                      <div className="mt-1 text-[11px] text-muted-foreground">
+                        Hover (revealOnHover)
+                      </div>
+                    </div>
+
+                    <div className="group relative h-24 overflow-hidden rounded-lg border border-border bg-white p-3.5 pr-9">
+                      <ChevronActionMenu
+                        title="Opções da mídia"
+                        surface="media"
+                        triggerTestId="demo-chevron-media"
+                      >
+                        <ActionMenuItem
+                          icon={<IconArrowForwardUp size={14} />}
+                          label="Encaminhar"
+                          onClick={() => setLastActionFeedback("Encaminhar")}
+                        />
+                        <ActionMenuItem
+                          icon={<IconDownload size={14} />}
+                          label="Baixar"
+                          onClick={() => setLastActionFeedback("Baixar")}
+                        />
+                        <ActionMenuItem
+                          icon={<IconFolders size={14} />}
+                          label="Arquivos"
+                          onClick={() => setLastActionFeedback("Arquivos")}
+                        />
+                      </ChevronActionMenu>
+                      <div className="text-xs font-semibold text-slate-900">Mídia / PDF</div>
+                      <div className="mt-1 text-[11px] text-slate-600">
+                        Contraste alto (surface="media")
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-3 rounded-lg border border-border bg-muted/20 p-3.5">
+                      <div>
+                        <div className="text-xs font-semibold text-foreground">Fixo inline</div>
+                        <div className="mt-1 text-[11px] text-muted-foreground">
+                          Sempre visível
+                        </div>
+                      </div>
+                      <ChevronActionMenu
+                        title="Opções fixas"
+                        revealOnHover={false}
+                        placement="inline"
+                        triggerTestId="demo-chevron-inline"
+                      >
+                        <ActionMenuItem
+                          icon={<IconEye size={14} />}
+                          label="Visualizar"
+                          onClick={() => setLastActionFeedback("Visualizar")}
+                        />
+                        <ActionMenuItem
+                          icon={<IconDownload size={14} />}
+                          label="Baixar"
+                          onClick={() => setLastActionFeedback("Baixar")}
+                        />
+                      </ChevronActionMenu>
+                    </div>
+                  </div>
+
+                  {lastActionFeedback && (
+                    <div className="text-xs font-medium text-primary">
+                      {lastActionFeedback}
+                    </div>
+                  )}
 
                   <CodeSnippetBlock
-                    title="<Button /> e <ActionMenu />"
-                    code={CODE_SNIPPETS.buttonsAndKebab}
+                    title="<ActionMenu /> e <ChevronActionMenu />"
+                    code={CODE_SNIPPETS.actionMenus}
                   />
                 </CardContent>
               </Card>
@@ -1281,6 +1503,98 @@ export const DesignSystemView: React.FC = () => {
                   </table>
                 )}
               </DataTableCard>
+
+              <div className="pt-2 space-y-3 border-t border-border">
+                <div className="space-y-1">
+                  <h3 className="text-sm font-bold text-foreground">
+                    Bloco Canônico de Filtros por Período (&lt;PeriodListingFilters /&gt;)
+                  </h3>
+                  <p className="text-xs text-muted-foreground">
+                    Componente reutilizável para listagens orientadas a data com atalhos de período, chips removíveis, filtros avançados e faixa conectada de totalizadores.
+                  </p>
+                </div>
+
+                <PeriodListingFilters
+                  period={periodDemo}
+                  onPeriodChange={setPeriodDemo}
+                  searchValue={periodSearchDemo}
+                  onSearchChange={setPeriodSearchDemo}
+                  searchPlaceholder="Pesquisar protocolo ou descrição..."
+                  primaryFilterSlot={
+                    <div className="flex flex-col gap-1 min-w-[180px]">
+                      <label className="text-xs font-normal text-muted-foreground">
+                        Cidade
+                      </label>
+                      <select
+                        value={periodCityDemo}
+                        onChange={(e) => setPeriodCityDemo(e.target.value)}
+                        className="h-9 px-3 text-xs font-medium rounded-lg border border-input bg-background text-foreground focus:outline-none focus:border-primary"
+                      >
+                        <option value="all">Todas as cidades</option>
+                        <option value="Belo Horizonte">Belo Horizonte</option>
+                        <option value="São Paulo">São Paulo</option>
+                        <option value="Curitiba">Curitiba</option>
+                      </select>
+                    </div>
+                  }
+                  hasMoreFiltersActive={periodStatusDemo !== "all"}
+                  onClearAllFilters={() => {
+                    setPeriodCityDemo("all");
+                    setPeriodStatusDemo("all");
+                    setPeriodSearchDemo("");
+                  }}
+                  chips={periodDemoChips}
+                  moreFiltersContent={
+                    <div className="space-y-1">
+                      <label className="text-xs font-normal text-muted-foreground">
+                        Status Operacional
+                      </label>
+                      <select
+                        value={periodStatusDemo}
+                        onChange={(e) => setPeriodStatusDemo(e.target.value)}
+                        className="w-full h-8 px-2.5 text-xs font-medium rounded-lg border border-input bg-background text-foreground focus:outline-none focus:border-primary"
+                      >
+                        <option value="all">Todos</option>
+                        <option value="active">Ativo</option>
+                        <option value="pending">Pendente</option>
+                        <option value="critical">Crítico</option>
+                      </select>
+                    </div>
+                  }
+                  totals={[
+                    {
+                      key: "active",
+                      label: "Ativos",
+                      value: periodShowcaseRows.filter((r) => r.status === "active").length,
+                      valueClassName: "text-emerald-600 dark:text-emerald-400",
+                    },
+                    {
+                      key: "pending",
+                      label: "Pendentes",
+                      value: periodShowcaseRows.filter((r) => r.status === "pending").length,
+                      valueClassName: "text-amber-600 dark:text-amber-400",
+                    },
+                    {
+                      key: "critical",
+                      label: "Críticos",
+                      value: periodShowcaseRows.filter((r) => r.status === "critical").length,
+                      valueClassName: "text-rose-600 dark:text-rose-400",
+                    },
+                    {
+                      key: "period-total",
+                      label: "Total no período",
+                      value: periodShowcaseRows.length,
+                      highlight: true,
+                      tooltip: "Total de registros filtrados no período selecionado.",
+                    },
+                  ]}
+                />
+
+                <CodeSnippetBlock
+                  title="Exemplo de Uso — <PeriodListingFilters /> (Listagens com Período & Totalizadores)"
+                  code={CODE_SNIPPETS.periodListingTemplate}
+                />
+              </div>
             </div>
           )}
 
@@ -1405,6 +1719,108 @@ export const DesignSystemView: React.FC = () => {
                   </tbody>
                 </table>
               </Modal>
+            </div>
+          )}
+
+          {/* 10.5. SEÇÃO: FEED DE CHAT & MENSAGENS */}
+          {activeSection.id === "feed-chat" && (
+            <div className="space-y-5">
+              <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 items-start">
+                <div className="lg:col-span-2 flex flex-col h-[440px] rounded-lg border border-border overflow-hidden bg-background shadow-2xs">
+                  <div className="h-12 border-b border-border bg-card px-4 flex items-center justify-between gap-2 shrink-0">
+                    <span className="text-xs font-semibold text-foreground">
+                      Demonstração (&lt;ChatFeed /&gt; + &lt;ChatComposer /&gt;)
+                    </span>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => {
+                        const nowIso = new Date().toISOString();
+                        setDemoChatMessages((prev) => [
+                          ...prev,
+                          {
+                            id: `demo-chat-sim-${prev.length + 1}`,
+                            role: "assistant",
+                            content: "Nova resposta adicionada respeitando a escala `--sf-chat-font-size`.",
+                            created_at: nowIso,
+                            meta: "OpenRouter · gpt-4o-mini · 80ms",
+                          },
+                        ]);
+                      }}
+                      className="h-7 text-xs"
+                    >
+                      Simular Resposta
+                    </Button>
+                  </div>
+
+                  <ChatFeed
+                    ref={demoChatFeedRef}
+                    scrollKey="design-system-demo"
+                    followTrigger={demoChatMessages.length}
+                  >
+                    {demoChatMessages.map((msg, idx) => {
+                      const isUser = msg.role === "user";
+                      const dayKey = getMessageLocalDayKey(msg.created_at);
+                      const prevDayKey =
+                        idx > 0
+                          ? getMessageLocalDayKey(demoChatMessages[idx - 1].created_at)
+                          : "";
+                      const showDateDivider = Boolean(dayKey && dayKey !== prevDayKey);
+
+                      return (
+                        <React.Fragment key={msg.id}>
+                          {showDateDivider && <ChatDateDivider isoDate={msg.created_at} />}
+                          <ChatFeedBubble
+                            messageId={msg.id}
+                            surface={isUser ? "outbound" : "inbound"}
+                            timestamp={msg.created_at}
+                            firstDayMessageId={
+                              dayKey ? demoChatFirstByDay.get(dayKey) : undefined
+                            }
+                            onJumpToFirstOfDay={(id) =>
+                              demoChatFeedRef.current?.jumpToMessage(id)
+                            }
+                            footerLeft={
+                              msg.meta ? (
+                                <span className="font-mono">{msg.meta}</span>
+                              ) : undefined
+                            }
+                          >
+                            <MarkdownRenderer content={msg.content} variant="default" />
+                          </ChatFeedBubble>
+                        </React.Fragment>
+                      );
+                    })}
+                  </ChatFeed>
+
+                  <ChatComposer
+                    entityKey="design-system-demo"
+                    placeholder="Escreva uma mensagem de teste... (Enter envia, Shift+Enter quebra linha)"
+                    onSend={(text) => {
+                      const nowIso = new Date().toISOString();
+                      setDemoChatMessages((prev) => [
+                        ...prev,
+                        {
+                          id: `demo-chat-user-${prev.length + 1}`,
+                          role: "user",
+                          content: text,
+                          created_at: nowIso,
+                        },
+                      ]);
+                    }}
+                  />
+                </div>
+
+                <div className="rounded-lg border border-border bg-card p-3.5">
+                  <ChatFontAccessibilityControl description="Ajuste compartilhado entre Chat IA, Inbox e Grupos." />
+                </div>
+              </div>
+
+              <CodeSnippetBlock
+                title="Exemplo de Uso — <ChatFeed /> + <ChatComposer />"
+                code={CODE_SNIPPETS.chatFeedTemplate}
+              />
             </div>
           )}
 

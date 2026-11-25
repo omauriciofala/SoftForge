@@ -62,6 +62,10 @@ export interface CachedPublicBranding {
   primary_color?: string;
   border_radius?: string;
   font_scale?: string;
+  font_family?: string;
+  font_family_menu?: string;
+  font_family_heading?: string;
+  font_family_mono?: string;
   login_headline?: string;
   login_subtitle?: string;
   login_bg_url?: string | null;
@@ -163,6 +167,26 @@ export function applyPrimaryColorToDom(
   }
 }
 
+export function applyFontTokensToDom(fonts?: {
+  font_family?: string | null;
+  font_family_menu?: string | null;
+  font_family_heading?: string | null;
+  font_family_mono?: string | null;
+}): void {
+  if (typeof document === "undefined" || !fonts) return;
+  const root = document.documentElement;
+  const pairs: Array<[string, string | null | undefined]> = [
+    ["--sf-font-family", fonts.font_family],
+    ["--sf-font-family-menu", fonts.font_family_menu],
+    ["--sf-font-family-heading", fonts.font_family_heading],
+    ["--sf-font-family-mono", fonts.font_family_mono],
+  ];
+  pairs.forEach(([cssVar, value]) => {
+    const trimmed = value?.trim();
+    if (trimmed) root.style.setProperty(cssVar, trimmed);
+  });
+}
+
 export function readCachedPublicBranding(): CachedPublicBranding | null {
   if (typeof window === "undefined") return null;
   try {
@@ -196,6 +220,7 @@ export function writeCachedPublicBranding(
       merged.border_radius,
       merged.font_scale
     );
+    applyFontTokensToDom(merged);
     return merged;
   } catch {
     return null;
@@ -211,6 +236,7 @@ if (typeof window !== "undefined" && typeof document !== "undefined") {
       initialCached.border_radius,
       initialCached.font_scale
     );
+    applyFontTokensToDom(initialCached);
   }
 }
 
@@ -263,6 +289,18 @@ function applyCssTokensToDom(
     primary_color: primaryColor,
     border_radius: sfRadius || undefined,
     font_scale: resolvedFactor,
+    font_family:
+      themeData.css_variables?.["--sf-font-family"] ||
+      themeData.tokens_override?.typography?.font_family,
+    font_family_menu:
+      themeData.css_variables?.["--sf-font-family-menu"] ||
+      themeData.tokens_override?.typography?.font_family_menu,
+    font_family_heading:
+      themeData.css_variables?.["--sf-font-family-heading"] ||
+      themeData.tokens_override?.typography?.font_family_heading,
+    font_family_mono:
+      themeData.css_variables?.["--sf-font-family-mono"] ||
+      themeData.tokens_override?.typography?.font_family_mono,
     ...(themeData.custom_logo_url ? { logo_url: themeData.custom_logo_url } : {}),
   });
 

@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   IconClock,
-  IconDownload,
   IconExternalLink,
   IconFolders,
   IconHistory,
@@ -13,13 +12,16 @@ import {
 } from "@tabler/icons-react";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
 import { Button } from "@/components/ui/button";
+import { ChatDocumentCard, isPdfDocument } from "@/components/ui/chat-document-card";
+import { resolveAggregateAlbumStatus } from "@/components/ui/chat-message-status-ticks";
 import {
   buildConversationGallery,
   ChatGalleryModal,
   ChatMediaLightbox,
-  renderChatDocumentIcon,
   resolveChatDocumentMeta,
+  type GalleryDocItem,
 } from "@/components/ui/chat-gallery-modal";
+import { ChatPdfViewerModal } from "@/components/ui/chat-pdf-viewer-modal";
 import {
   ChatImageMosaic,
   groupTimelineMessages,
@@ -32,23 +34,22 @@ import { EmptyState } from "@/components/ui/data-table-card";
 import { PageHeader } from "@/components/ui/page-header";
 import { useBreadcrumbTrail } from "@/core/router/breadcrumb";
 import {
+  ChatBubbleTimestamp,
   ChatDateDivider,
-  formatChatBubbleTimestamp,
   getMessageLocalDayKey,
 } from "@/features/conversa_inbox/components/ChatDateDivider";
 import { ChatAudioPlayer } from "@/features/conversa_inbox/components/ChatAudioPlayer";
 import {
+  buildFriendlyMediaFilename,
   ChatLastMessagePreview,
+  downloadChatMediaFile,
   matchesLastMessageSearch,
 } from "@/features/conversa_inbox/components/chatMediaPresentation";
+import { ChatBubbleHoverMenu } from "@/features/conversa_inbox/components/chatReplyAndMentionUtils";
 import { ChatFormattedBody } from "@/features/conversa_inbox/components/ChatFormattedBody";
 import { useExclusiveMediaPlayback } from "@/features/conversa_inbox/components/exclusiveMediaPlayback";
 import {
   getChatBubbleSurfaceClass,
-  getChatDocumentCardClass,
-  getChatDocumentDownloadBtnClass,
-  getChatDocumentIconBoxClass,
-  getChatDocumentSecondaryBtnClass,
   getChatStorageChipClass,
 } from "@/features/conversa_inbox/components/chatBubbleStyles";
 import { AttachmentModal } from "@/features/storage/AttachmentModal";
@@ -101,11 +102,17 @@ interface ThreadHistoryMessageItem {
   media_url?: string | null;
   media_mime_type?: string | null;
   media_filename?: string | null;
+  media_thumbnail_url?: string | null;
+  media_page_count?: number | null;
+  media_file_size_bytes?: number | null;
   stored_file_id?: string | null;
   stored_file_code?: string | null;
   media_deleted?: boolean;
   template_name?: string | null;
   status: string;
+  delivered_at?: string | null;
+  read_at?: string | null;
+  played_at?: string | null;
   created_at: string;
 }
 
@@ -174,6 +181,7 @@ export const ContactHistoryPage: React.FC<ContactHistoryPageProps> = ({
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
   const [studioFile, setStudioFile] = useState<StoredFileItem | null>(null);
   const [studioOpen, setStudioOpen] = useState(false);
+  const [pdfViewerTarget, setPdfViewerTarget] = useState<ThreadHistoryMessageItem | null>(null);
 
   const fetchHistoryOverview = useCallback(async () => {
     setLoadingHeader(true);
@@ -630,10 +638,23 @@ export const ContactHistoryPage: React.FC<ContactHistoryPageProps> = ({
                             >
                               <div
                                 className={cn(
-                                  "max-w-[84%] lg:max-w-[72%] rounded-2xl px-4 py-2.5 text-xs space-y-1.5 shadow-2xs",
+                                  "group/bubble relative max-w-[84%] lg:max-w-[72%] rounded-2xl px-4 py-2.5 text-xs space-y-1.5 shadow-2xs",
                                   getChatBubbleSurfaceClass(isOutbound)
                                 )}
                               >
+                                <ChatBubbleHoverMenu
+                                  onOpenStorageStudio={
+                                    studioChildren.length > 0
+                                      ? () =>
+                                          void handleOpenStoredFileStudio(
+                                            studioChildren[0].stored_file_code ||
+                                              studioChildren[0].stored_file_id!
+                                          )
+                                      : undefined
+                                  }
+                                  isOutbound={isOutbound}
+                                  surface={!primary.media_deleted ? "media" : "default"}
+                                />
                                 <ChatImageMosaic
                                   items={entry.messages.map((child, childIdx) => ({
                                     id: child.id,
@@ -688,9 +709,20 @@ export const ContactHistoryPage: React.FC<ContactHistoryPageProps> = ({
                                     isOutbound={isOutbound}
                                   />
                                 )}
-                                <div className="text-[10px] opacity-75 text-right font-mono">
-                                  {formatChatBubbleTimestamp(entry.lastMessage.created_at)}
-                                </div>
+                                <ChatBubbleTimestamp
+                                  isoDate={entry.lastMessage.created_at}
+                                  direction={primary.direction}
+                                  status={
+                                    isOutbound
+                                      ? resolveAggregateAlbumStatus(
+                                          entry.messages.map((c) => c.status)
+                                        )
+                                      : entry.lastMessage.status
+                                  }
+                                  deliveredAt={entry.lastMessage.delivered_at}
+                                  readAt={entry.lastMessage.read_at}
+                                  playedAt={entry.lastMessage.played_at}
+                                />
                               </div>
                             </div>
                           </React.Fragment>
@@ -717,6 +749,13 @@ export const ContactHistoryPage: React.FC<ContactHistoryPageProps> = ({
                       const shouldRenderBody = isDoc
                         ? Boolean(docMeta?.caption)
                         : Boolean(singleMediaCaption);
+                      const hasTopVisualMedia =
+                        !m.media_deleted &&
+                        ((m.message_type === "image" && Boolean(m.media_url)) ||
+                          (isDoc &&
+                            Boolean(docMeta) &&
+                            isPdfDocument(docMeta?.ext, m.media_mime_type) &&
+                            Boolean(m.media_thumbnail_url)));
 
                       return (
                         <React.Fragment key={m.id}>
@@ -729,10 +768,41 @@ export const ContactHistoryPage: React.FC<ContactHistoryPageProps> = ({
                           >
                           <div
                             className={cn(
-                              "max-w-[84%] lg:max-w-[72%] rounded-2xl px-4 py-2.5 text-xs space-y-1.5 shadow-2xs",
+                              "group/bubble relative max-w-[84%] lg:max-w-[72%] rounded-2xl px-4 py-2.5 text-xs space-y-1.5 shadow-2xs",
                               getChatBubbleSurfaceClass(isOutbound)
                             )}
                           >
+                            <ChatBubbleHoverMenu
+                              onDownload={
+                                m.media_url &&
+                                !m.media_deleted &&
+                                ["audio", "image", "video", "document"].includes(m.message_type)
+                                  ? () => {
+                                      void downloadChatMediaFile(
+                                        m.media_url!,
+                                        buildFriendlyMediaFilename({
+                                          mediaType: m.message_type,
+                                          contactName: contact?.name,
+                                          createdAt: m.created_at,
+                                          mediaFilename: m.media_filename,
+                                          mediaMimeType: m.media_mime_type,
+                                          mediaUrl: m.media_url,
+                                        })
+                                      );
+                                    }
+                                  : undefined
+                              }
+                              onOpenStorageStudio={
+                                m.stored_file_id && !m.media_deleted
+                                  ? () =>
+                                      void handleOpenStoredFileStudio(
+                                        m.stored_file_code || m.stored_file_id!
+                                      )
+                                  : undefined
+                              }
+                              isOutbound={isOutbound}
+                              surface={hasTopVisualMedia ? "media" : "default"}
+                            />
                             {m.message_type === "template" && (
                               <div className="flex items-center gap-1 text-[10px] opacity-85 font-semibold">
                                 <IconTemplate className="h-3 w-3" />
@@ -752,6 +822,7 @@ export const ContactHistoryPage: React.FC<ContactHistoryPageProps> = ({
                                     messageId={m.id}
                                     src={withAuthMediaUrl(m.media_url)}
                                     direction={m.direction}
+                                    isPlayedByRecipient={isOutbound && m.status === "played"}
                                   />
                                 )}
                                 {m.media_url && m.message_type === "image" && (
@@ -789,63 +860,42 @@ export const ContactHistoryPage: React.FC<ContactHistoryPageProps> = ({
                             )}
 
                             {isDoc && docMeta && !m.media_deleted && (
-                              <div
-                                className={cn(
-                                  "flex items-center justify-between gap-3 rounded-xl p-2.5 my-1 border",
-                                  getChatDocumentCardClass(isOutbound)
-                                )}
-                              >
-                                <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                                  <div
-                                    className={cn(
-                                      "h-9 w-9 rounded-lg flex items-center justify-center shrink-0 border",
-                                      getChatDocumentIconBoxClass(isOutbound)
-                                    )}
-                                  >
-                                    {renderChatDocumentIcon(docMeta.ext)}
-                                  </div>
-                                  <div className="min-w-0 flex-1">
-                                    <div
-                                      className="text-xs font-semibold truncate"
-                                      title={docMeta.displayTitle}
-                                    >
-                                      {docMeta.displayTitle}
-                                    </div>
-                                    <div className="text-[10px] opacity-80 font-mono uppercase">
-                                      Documento · {docMeta.ext}
-                                      {m.stored_file_code ? ` · ${m.stored_file_code}` : ""}
-                                    </div>
-                                  </div>
-                                </div>
-
-                                {m.media_url && (
-                                  <div className="flex items-center gap-1.5 shrink-0">
-                                    <a
-                                      href={withAuthMediaUrl(m.media_url)}
-                                      target="_blank"
-                                      rel="noreferrer"
-                                      className={cn(
-                                        "inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition-colors border",
-                                        getChatDocumentSecondaryBtnClass(isOutbound)
-                                      )}
-                                    >
-                                      <IconExternalLink size={13} />
-                                      <span>Abrir</span>
-                                    </a>
-                                    <a
-                                      href={withAuthMediaUrl(m.media_url)}
-                                      download={docMeta.displayTitle}
-                                      className={cn(
-                                        "inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition-colors border",
-                                        getChatDocumentDownloadBtnClass(isOutbound)
-                                      )}
-                                    >
-                                      <IconDownload size={13} />
-                                      <span>Baixar</span>
-                                    </a>
-                                  </div>
-                                )}
-                              </div>
+                              <ChatDocumentCard
+                                title={docMeta.displayTitle}
+                                ext={docMeta.ext}
+                                mimeType={m.media_mime_type}
+                                mediaUrl={m.media_url}
+                                thumbnailUrl={m.media_thumbnail_url}
+                                pageCount={m.media_page_count}
+                                fileSizeBytes={m.media_file_size_bytes}
+                                storedFileCode={m.stored_file_code}
+                                isOutbound={isOutbound}
+                                onClick={() => {
+                                  if (isPdfDocument(docMeta.ext, m.media_mime_type) && m.media_url) {
+                                    setPdfViewerTarget(m);
+                                    return;
+                                  }
+                                  if (m.stored_file_id) {
+                                    void handleOpenStoredFileStudio(
+                                      m.stored_file_code || m.stored_file_id
+                                    );
+                                    return;
+                                  }
+                                  if (m.media_url) {
+                                    void downloadChatMediaFile(
+                                      m.media_url,
+                                      buildFriendlyMediaFilename({
+                                        mediaType: m.message_type,
+                                        contactName: contact?.name,
+                                        createdAt: m.created_at,
+                                        mediaFilename: m.media_filename,
+                                        mediaMimeType: m.media_mime_type,
+                                        mediaUrl: m.media_url,
+                                      })
+                                    );
+                                  }
+                                }}
+                              />
                             )}
 
                             {m.stored_file_id && !m.media_deleted && (
@@ -875,9 +925,15 @@ export const ContactHistoryPage: React.FC<ContactHistoryPageProps> = ({
                               />
                             )}
 
-                            <div className="text-[10px] opacity-75 text-right font-mono">
-                              {formatChatBubbleTimestamp(m.created_at)}
-                            </div>
+                            <ChatBubbleTimestamp
+                              isoDate={m.created_at}
+                              direction={m.direction}
+                              status={m.status}
+                              deliveredAt={m.delivered_at}
+                              readAt={m.read_at}
+                              playedAt={m.played_at}
+                              isAudio={m.message_type === "audio"}
+                            />
                           </div>
                           </div>
                         </React.Fragment>
@@ -903,8 +959,63 @@ export const ContactHistoryPage: React.FC<ContactHistoryPageProps> = ({
           setIsGalleryOpen(false);
           setLightboxIndex(idx);
         }}
+        onOpenDocument={(doc: GalleryDocItem) => {
+          const matched = messages.find((item) => item.id === doc.messageId);
+          if (isPdfDocument(doc.ext, doc.mimeType) && doc.url) {
+            setIsGalleryOpen(false);
+            if (matched) {
+              setPdfViewerTarget(matched);
+            }
+            return;
+          }
+          if (doc.storedFileId) {
+            setIsGalleryOpen(false);
+            void handleOpenStoredFileStudio(doc.storedFileCode || doc.storedFileId);
+            return;
+          }
+          if (doc.url) {
+            void downloadChatMediaFile(doc.url, doc.fileName);
+          }
+        }}
         onJumpToMessage={() => setIsGalleryOpen(false)}
       />
+
+      {pdfViewerTarget && (() => {
+        const viewerMeta = resolveChatDocumentMeta(
+          pdfViewerTarget.body,
+          pdfViewerTarget.media_url,
+          pdfViewerTarget.media_mime_type,
+          pdfViewerTarget.media_filename,
+          pdfViewerTarget.caption
+        );
+        return (
+          <ChatPdfViewerModal
+            open
+            onClose={() => setPdfViewerTarget(null)}
+            url={pdfViewerTarget.media_url || null}
+            fileName={viewerMeta.displayTitle}
+            pageCount={pdfViewerTarget.media_page_count}
+            fileSizeBytes={pdfViewerTarget.media_file_size_bytes}
+            onDownload={
+              pdfViewerTarget.media_url
+                ? () => {
+                    void downloadChatMediaFile(
+                      pdfViewerTarget.media_url!,
+                      buildFriendlyMediaFilename({
+                        mediaType: pdfViewerTarget.message_type,
+                        contactName: contact?.name,
+                        createdAt: pdfViewerTarget.created_at,
+                        mediaFilename: pdfViewerTarget.media_filename,
+                        mediaMimeType: pdfViewerTarget.media_mime_type,
+                        mediaUrl: pdfViewerTarget.media_url,
+                      })
+                    );
+                  }
+                : undefined
+            }
+          />
+        );
+      })()}
 
       {lightboxIndex !== null && gallery.mediaItems.length > 0 && (
         <ChatMediaLightbox

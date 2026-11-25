@@ -1,14 +1,11 @@
 ---
-name: react-vite-best-practices
+name: sf-react-vite
 description: "Diretrizes essenciais de performance, renderização e arquitetura para aplicações React 18 SPA com Vite, TypeScript, TanStack Query e Tailwind CSS."
-risk: safe
-source: adapted-from-vercel-react-best-practices
-date_added: "2026-10-11"
 ---
 
-# React + Vite Best Practices (SoftForge)
+# Boas Práticas de React 18 e Vite (`sf-react-vite`)
 
-Guia de boas práticas e otimização de performance para o frontend do SoftForge, adaptado da especificação da Vercel para o nosso ecossistema real: **Vite 5 + React 18 SPA + TypeScript + TanStack Query v5 + Tailwind CSS**.
+Guia de boas práticas e otimização de performance para o frontend do SoftForge, adaptado para o nosso ecossistema real: **Vite 5 + React 18 SPA + TypeScript + TanStack Query v5 + Tailwind CSS**.
 
 ---
 
@@ -18,7 +15,7 @@ Consulte e aplique estas diretrizes sempre que:
 - Criar ou refatorar componentes, páginas ou hooks em `apps/web/src/`.
 - Integrar dados de APIs via módulos tipados por fatia (`*Api.ts` sobre `@/lib/api-client`) e TanStack Query.
 - Otimizar re-renders, tempo de carregamento e tamanho de bundle da aplicação.
-- Fazer code review ou auditar performance e ergonomia no frontend.
+- Fazer revisão ou auditar performance e ergonomia no frontend.
 
 ---
 
@@ -30,7 +27,7 @@ Consulte e aplique estas diretrizes sempre que:
 | **P2** | **Otimização de Re-render** | Callbacks funcionais, estado derivado, lazy init | `rerender-` |
 | **P3** | **Renderização Segura & UX** | Ternários em vez de `&&`, wrappers de animação | `render-` |
 | **P4** | **Bundle Size & Code Splitting (Vite)** | `React.lazy`, imports diretos, evitar barrels | `bundle-` |
-| **P5** | **JavaScript & Estruturas de Dados** | `Map`/`Set` $O(1)$, early exits, imutabilidade | `js-` |
+| **P5** | **JavaScript & Estruturas de Dados** | `Map`/`Set` O(1), saídas precoces, imutabilidade | `js-` |
 
 ---
 
@@ -141,12 +138,12 @@ Ao animar ícones com Tailwind CSS (`animate-spin`, transições de opacidade/es
 ```tsx
 import { lazy, Suspense } from 'react';
 
-const DevTasksAnalyticsModal = lazy(() => import('./DevTasksAnalyticsModal'));
+const AnalyticsModal = lazy(() => import('./AnalyticsModal'));
 
 export function TaskView() {
   return (
     <Suspense fallback={<LoadingSpinner />}>
-      {isOpen ? <DevTasksAnalyticsModal /> : null}
+      {isOpen ? <AnalyticsModal /> : null}
     </Suspense>
   );
 }
@@ -160,7 +157,7 @@ export function TaskView() {
 
 ### P5: JavaScript & Estruturas de Dados (`js-`)
 
-#### `js-index-maps` — Use `Map` / `Set` para buscas frequentes $O(1)$
+#### `js-index-maps` — Use `Map` / `Set` para buscas frequentes O(1)
 Se um componente recebe centenas de itens (ex: logs de auditoria, permissões de workspace ou tarefas) e precisa checar correspondências repetidamente:
 ```tsx
 // Incorreto: O(N * M) com includes em loop
@@ -171,7 +168,7 @@ const allowedSet = useMemo(() => new Set(allowedIds), [allowedIds]);
 const hasPermission = (id: string) => allowedSet.has(id);
 ```
 
-#### `js-early-exit` — Saídas precoces (Guard Clauses)
+#### `js-early-exit` — Saídas precoces (*Guard Clauses*)
 Evite aninhamento profundo de blocos `if/else`. Trate estados de carregamento, erros ou ausência de dados primeiro:
 ```tsx
 export function WorkspaceCard({ workspace }: WorkspaceCardProps) {
@@ -189,14 +186,11 @@ export function WorkspaceCard({ workspace }: WorkspaceCardProps) {
 
 ---
 
-## 4. Checklist Rápido de Code Review Frontend
+## 4. Checklist Rápido de Revisão Frontend
 
 Antes de enviar ou aprovar alterações no frontend:
 - [ ] Não há `condition && <Component />` suscetível ao bug do número `0`?
 - [ ] O estado derivado não está sendo duplicado com `useState` + `useEffect`?
 - [ ] As atualizações de estado em callbacks utilizam a assinatura funcional `setState(prev => ...)` quando apropriado?
 - [ ] O código utiliza `@/lib/api-client` (`*Api.ts` da fatia) sem chamadas brutas de `fetch`?
-- [ ] O comando de guardrail do projeto passou com sucesso?
-  ```bash
-  python3 tools/scripts/verify.py
-  ```
+- [ ] O comando de guardrail do projeto passou com sucesso (`python3 tools/scripts/verify.py`)?

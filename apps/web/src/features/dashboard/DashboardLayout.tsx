@@ -107,12 +107,14 @@ export interface DashboardLayoutProps {
 const DynamicSidebarBridge: React.FC<{
   plugin: RegisteredAppSidebarPlugin;
   workspaceId?: string;
+  workspaceRole?: "owner" | "admin" | "member" | "viewer";
   pathname: string;
   navigate: (to: string, opts?: { replace?: boolean }) => void;
   onChange: (next: DynamicAppSidebarContribution | null) => void;
-}> = ({ plugin, workspaceId, pathname, navigate, onChange }) => {
+}> = ({ plugin, workspaceId, workspaceRole, pathname, navigate, onChange }) => {
   const contribution = plugin.useAppSidebarContribution({
     workspaceId,
+    workspaceRole,
     pathname,
     navigate,
   });
@@ -120,7 +122,7 @@ const DynamicSidebarBridge: React.FC<{
     onChange(contribution);
   }, [contribution, onChange]);
   useEffect(() => () => onChange(null), [onChange]);
-  return null;
+  return <>{contribution?.modals ?? null}</>;
 };
 
 const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) => {
@@ -594,8 +596,10 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
     : "U";
 
   const isFixedViewportApp =
+    activeFeature?.id === "ai_chat" ||
     activeFeature?.id === "conversa_inbox" ||
     activeFeature?.id === "conversa_groups" ||
+    activeFeature?.id === "conversa_favorites" ||
     activeFeature?.id === "terminal" ||
     Boolean(activeFeature?.id?.startsWith("terminal_")) ||
     (activeFeature?.appId === "email" && activeFeature?.id !== "webmail_config");
@@ -739,6 +743,7 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
           key={`${activeSidebarPlugin.appId}:${activeWorkspace?.id || ""}`}
           plugin={activeSidebarPlugin}
           workspaceId={activeWorkspace?.id}
+          workspaceRole={activeWorkspace?.role}
           pathname={pathname}
           navigate={navigate}
           onChange={handleSidebarContributionChange}

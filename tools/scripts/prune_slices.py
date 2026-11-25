@@ -197,8 +197,7 @@ MIGRATION_SLICE_MAP: dict[str, str] = {
 
 # Skills exclusivas da instância-mãe softforge.redepronta.com (removidas ao gerar fork derivado)
 HOST_ONLY_SKILLS: tuple[str, ...] = (
-    "observa-softforge.redepronta.com",
-    "softforge-observador",
+    "sf-observa",
 )
 
 _ALEMBIC_META_NAMES: frozenset[str] = frozenset(
@@ -505,7 +504,7 @@ def prune_slices(
                 print(f"[-] Removendo script CLI    : {dev_tasks_script.relative_to(root_dir)}")
                 if not dry_run:
                     dev_tasks_script.unlink()
-            dev_tasks_skill = skills_dir / "dev-tasks"
+            dev_tasks_skill = skills_dir / "sf-dev-tasks"
             if dev_tasks_skill.exists():
                 print(f"[-] Removendo skill local   : {dev_tasks_skill.relative_to(root_dir)}")
                 if not dry_run:

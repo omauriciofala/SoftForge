@@ -48,6 +48,8 @@ class DevTaskStatus(enum.StrEnum):
 
 
 _STATUS_ALIASES: dict[str, str] = {
+    "aberta": DevTaskStatus.NEW.value,
+    "abertas": DevTaskStatus.NEW.value,
     "nova": DevTaskStatus.NEW.value,
     "new": DevTaskStatus.NEW.value,
     "rascunho": DevTaskStatus.DRAFT.value,
@@ -59,7 +61,7 @@ _STATUS_ALIASES: dict[str, str] = {
 
 
 def normalize_dev_task_status(raw: str | None) -> str | None:
-    """Normaliza aliases retroativos ('nova' -> 'new', 'rascunho' -> 'draft', 'todo' -> 'planned', 'homologation' -> 'review')."""
+    """Normaliza aliases retroativos ('aberta'/'abertas'/'nova' -> 'new', 'rascunho' -> 'draft', 'todo' -> 'planned', 'homologation' -> 'review')."""
     if raw is None:
         return None
     cleaned = raw.strip().lower()
@@ -111,6 +113,11 @@ class DevTask(Base):
     project_id: Mapped[uuid.UUID | None] = mapped_column(
         Uuid(as_uuid=True),
         ForeignKey("projects.id", ondelete="SET NULL"),
+        index=True,
+        nullable=True,
+    )
+    assistant_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
         index=True,
         nullable=True,
     )
@@ -187,6 +194,11 @@ class DevTask(Base):
     @property
     def project_dev_path(self) -> str | None:
         val = getattr(self, "_project_dev_path", None)
+        return str(val) if val else None
+
+    @property
+    def assistant_name(self) -> str | None:
+        val = getattr(self, "_assistant_name", None)
         return str(val) if val else None
 
     @property

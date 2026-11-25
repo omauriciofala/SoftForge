@@ -63,7 +63,10 @@ Every theme located in the root `themes/{theme-name}/` folder includes a declara
       "accent": "#f1f5f9"
     },
     "typography": {
-      "font_family": "Inter, system-ui, -apple-system, sans-serif",
+      "font_family": "\"Inter\", system-ui, -apple-system, sans-serif",
+      "font_family_menu": "\"Inter\", system-ui, -apple-system, sans-serif",
+      "font_family_heading": "\"Inter\", system-ui, -apple-system, sans-serif",
+      "font_family_mono": "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
       "font_size_base": "16px",
       "line_height": "1.5"
     },
@@ -97,6 +100,11 @@ Tokens are injected into the HTML `:root` element for immediate use across diffe
 | Border | `--sf-color-border` | `border-border` | `var(--sf-color-border)` |
 | Border Radius | `--sf-radius` | `rounded-lg` | `var(--sf-radius)` |
 | Main Font | `--sf-font-family` | `font-sans` | `var(--sf-font-family)` |
+| Menu Font | `--sf-font-family-menu` | `font-menu` | `var(--sf-font-family-menu)` |
+| Heading Font | `--sf-font-family-heading` | `font-heading` | `var(--sf-font-family-heading)` |
+| Code Font | `--sf-font-family-mono` | `font-mono` | `var(--sf-font-family-mono)` |
+
+> **Per-region font families:** operators choose in `/temas/tipografia` the font for 4 independent regions (Body, Menus, Headings and Code) from the Inter, System UI, Victor Mono and Monospace catalog. Fonts are self-hosted via `@fontsource`; the backend validates stacks in `FONT_FAMILY_CATALOG` before persisting.
 
 ---
 

@@ -23,6 +23,8 @@ export interface ConversaContactItem {
   person_name?: string | null;
   person_code?: number | null;
   person_doc_num?: string | null;
+  favorite_folder_id?: string | null;
+  favorite_folder_name?: string | null;
   created_at?: string;
 }
 

@@ -23,6 +23,11 @@ from src.slices.conversa.schemas import (
     ConversaContactFichaPatch,
     ConversaContactResponse,
     ConversaContactUpdate,
+    ConversaFavoriteContactItemResponse,
+    ConversaFavoriteFolderAssignItemRequest,
+    ConversaFavoriteFolderCreate,
+    ConversaFavoriteFolderResponse,
+    ConversaFavoriteFolderUpdate,
     ConversaForwardMessagesRequest,
     ConversaForwardMessagesResponse,
     ConversaGroupAddParticipantsRequest,
@@ -45,6 +50,7 @@ from src.slices.conversa.schemas import (
     ConversaMessageDetailsUpdate,
     ConversaMetaDiscoverRequest,
     ConversaResultsSummaryResponse,
+    ConversaSidebarSummaryResponse,
     ConversaSocialInteractionCreate,
     ConversaSocialInteractionResponse,
     ConversaSocialPostCreate,
@@ -65,6 +71,7 @@ from src.slices.conversa.schemas import (
 )
 from src.slices.conversa.service import (
     add_group_participants,
+    assign_item_to_favorite_folder,
     auto_resolve_inactive_conversations,
     check_whatsapp_numbers,
     clear_inactivity_sweep_cache,
@@ -72,6 +79,7 @@ from src.slices.conversa.service import (
     create_capi_event,
     create_channel,
     create_contact,
+    create_favorite_folder,
     create_group,
     create_group_message,
     create_lead,
@@ -83,11 +91,13 @@ from src.slices.conversa.service import (
     delete_booking,
     delete_channel,
     delete_contact,
+    delete_favorite_folder,
     delete_lead,
     delete_template,
     discover_meta_channels,
     forward_conversa_messages,
     get_contact_by_id,
+    get_conversa_sidebar_summary,
     get_or_create_agent_config,
     get_results_summary,
     get_thread_by_ref,
@@ -97,6 +107,8 @@ from src.slices.conversa.service import (
     list_channels,
     list_contact_threads,
     list_contacts,
+    list_favorite_folder_contacts,
+    list_favorite_folders,
     list_group_messages,
     list_group_participants,
     list_groups,
@@ -110,6 +122,7 @@ from src.slices.conversa.service import (
     move_lead_stage,
     open_direct_chat_from_group,
     patch_contact_ficha,
+    remove_item_from_favorite_folder,
     reply_to_social_interaction,
     run_lab_simulation,
     send_thread_message,
@@ -120,6 +133,7 @@ from src.slices.conversa.service import (
     update_booking,
     update_channel,
     update_contact,
+    update_favorite_folder,
     update_group,
     update_group_message_details,
     update_lead,
@@ -646,9 +660,19 @@ async def get_groups_endpoint(
     instance_name: str | None = Query(default=None),
     monitored_only: bool = Query(default=False),
     q: str | None = Query(default=None),
+    favorite_folder_id: uuid.UUID | None = Query(default=None),
+    include_favorites: bool = Query(default=False),
 ) -> list[ConversaGroupResponse]:
     _ = membership
-    items = await list_groups(session, workspace_id, instance_name, monitored_only, q=q)
+    items = await list_groups(
+        session,
+        workspace_id,
+        instance_name,
+        monitored_only,
+        q=q,
+        favorite_folder_id=favorite_folder_id,
+        include_favorites=include_favorites,
+    )
     return [ConversaGroupResponse.model_validate(g) for g in items]
 
 
@@ -1264,5 +1288,134 @@ async def auto_resolve_inactive_endpoint(
         commit=True,
     )
     return ConversaAutoResolveResponse(**summary)
+
+
+# =========================================================================
+# 5B. Pastas de Favoritos (`/workspaces/{workspace_id}/conversa/favorites`)
+# =========================================================================
+
+
+@router.get(
+    "/workspaces/{workspace_id}/conversa/favorites/sidebar-summary",
+    response_model=ConversaSidebarSummaryResponse,
+    summary="Obter resumo de contadores não lidos da sidebar do Conversa e pastas de Favoritos",
+)
+async def get_conversa_sidebar_summary_endpoint(
+    workspace_id: uuid.UUID,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.VIEWER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> ConversaSidebarSummaryResponse:
+    _ = membership
+    return await get_conversa_sidebar_summary(session, workspace_id)
+
+
+@router.get(
+    "/workspaces/{workspace_id}/conversa/favorites/folders",
+    response_model=list[ConversaFavoriteFolderResponse],
+    summary="Listar pastas de Favoritos compartilhadas do workspace",
+)
+async def list_favorite_folders_endpoint(
+    workspace_id: uuid.UUID,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.VIEWER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> list[ConversaFavoriteFolderResponse]:
+    _ = membership
+    return await list_favorite_folders(session, workspace_id)
+
+
+@router.post(
+    "/workspaces/{workspace_id}/conversa/favorites/folders",
+    response_model=ConversaFavoriteFolderResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Criar pasta de Favoritos tipada (Grupos ou Contatos)",
+)
+async def create_favorite_folder_endpoint(
+    workspace_id: uuid.UUID,
+    req: ConversaFavoriteFolderCreate,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> ConversaFavoriteFolderResponse:
+    _ = membership
+    return await create_favorite_folder(session, workspace_id, req)
+
+
+@router.patch(
+    "/workspaces/{workspace_id}/conversa/favorites/folders/{folder_id}",
+    response_model=ConversaFavoriteFolderResponse,
+    summary="Renomear ou reordenar pasta de Favoritos",
+)
+async def update_favorite_folder_endpoint(
+    workspace_id: uuid.UUID,
+    folder_id: uuid.UUID,
+    req: ConversaFavoriteFolderUpdate,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> ConversaFavoriteFolderResponse:
+    _ = membership
+    return await update_favorite_folder(session, workspace_id, folder_id, req)
+
+
+@router.delete(
+    "/workspaces/{workspace_id}/conversa/favorites/folders/{folder_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Excluir pasta de Favoritos desvinculando itens sem apagar conversas",
+)
+async def delete_favorite_folder_endpoint(
+    workspace_id: uuid.UUID,
+    folder_id: uuid.UUID,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> None:
+    _ = membership
+    await delete_favorite_folder(session, workspace_id, folder_id)
+
+
+@router.get(
+    "/workspaces/{workspace_id}/conversa/favorites/folders/{folder_id}/contacts",
+    response_model=list[ConversaFavoriteContactItemResponse],
+    summary="Listar contatos favoritados na pasta com última sessão (aberta, encerrada ou sem sessão)",
+)
+async def list_favorite_folder_contacts_endpoint(
+    workspace_id: uuid.UUID,
+    folder_id: uuid.UUID,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.VIEWER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+    q: str | None = Query(default=None),
+) -> list[ConversaFavoriteContactItemResponse]:
+    _ = membership
+    return await list_favorite_folder_contacts(session, workspace_id, folder_id, q=q)
+
+
+@router.post(
+    "/workspaces/{workspace_id}/conversa/favorites/folders/{folder_id}/items",
+    response_model=ConversaFavoriteFolderResponse,
+    summary="Vincular grupo ou contato compatível à pasta de Favoritos",
+)
+async def assign_item_to_favorite_folder_endpoint(
+    workspace_id: uuid.UUID,
+    folder_id: uuid.UUID,
+    req: ConversaFavoriteFolderAssignItemRequest,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> ConversaFavoriteFolderResponse:
+    _ = membership
+    return await assign_item_to_favorite_folder(session, workspace_id, folder_id, req.item_id)
+
+
+@router.delete(
+    "/workspaces/{workspace_id}/conversa/favorites/folders/{folder_id}/items/{item_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Remover vínculo de grupo ou contato da pasta de Favoritos",
+)
+async def remove_item_from_favorite_folder_endpoint(
+    workspace_id: uuid.UUID,
+    folder_id: uuid.UUID,
+    item_id: uuid.UUID,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> None:
+    _ = membership
+    await remove_item_from_favorite_folder(session, workspace_id, folder_id, item_id)
+
 
 

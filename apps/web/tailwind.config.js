@@ -42,6 +42,12 @@ export default {
           foreground: "hsl(var(--card-foreground))",
         },
       },
+      fontFamily: {
+        sans: ["var(--sf-font-family)"],
+        menu: ["var(--sf-font-family-menu)"],
+        heading: ["var(--sf-font-family-heading)"],
+        mono: ["var(--sf-font-family-mono)"],
+      },
       borderRadius: {
         none: "0px",
         sm: "calc(var(--radius) * 0.6)",

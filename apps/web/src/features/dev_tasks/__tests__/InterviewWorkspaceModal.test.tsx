@@ -260,6 +260,9 @@ describe("InterviewWorkspaceModal — Terminal TUI, Chat Vinculado, Compilação
     fireEvent.click(screen.getByRole("button", { name: "Enviar" }));
 
     expect(await screen.findByText("Definir objetivo e arquivos-alvo.")).toBeInTheDocument();
+    expect(screen.getByTestId("chat-feed-scroll-container")).toBeInTheDocument();
+    const userMsgEl = document.querySelector('[data-chat-message-id="msg-u1"]');
+    expect(userMsgEl?.firstElementChild?.className).toContain("bg-primary/10");
     expect(fetchSpy).toHaveBeenCalledWith(
       expect.stringContaining("/ai-chat/conversations/conv-1/messages/stream"),
       expect.objectContaining({ method: "POST" })
@@ -460,5 +463,129 @@ describe("InterviewWorkspaceModal — Terminal TUI, Chat Vinculado, Compilação
     expect(await screen.findByTestId("interview-tui-error")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Usar Chat" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Ir para Compilação" })).toBeInTheDocument();
+  });
+
+  it("aba Chat exibe assistente vinculado de Tarefas de IA, envia assistant_id na conversa e mostra aviso quando vazio", async () => {
+    const encoder = new TextEncoder();
+    const ssePayload = `event: done\ndata: ${JSON.stringify({
+      conversation: { id: "conv-asst-1", workspace_id: "ws-1", user_id: "u-1", title: "Entrevista" },
+      user_message: {
+        id: "m-u1",
+        conversation_id: "conv-asst-1",
+        workspace_id: "ws-1",
+        role: "user",
+        content: "Pergunta inicial",
+        created_at: "2026-11-25T10:00:00Z",
+      },
+      assistant_message: {
+        id: "m-a1",
+        conversation_id: "conv-asst-1",
+        workspace_id: "ws-1",
+        role: "assistant",
+        content: "Resposta com Arquiteto Tasks.",
+        model: "anthropic/claude-3.5-sonnet",
+        created_at: "2026-11-25T10:00:01Z",
+      },
+      active_source: "catalog",
+      knowledge_sources: [],
+    })}\n\n`;
+
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      body: new ReadableStream({
+        start(controller) {
+          controller.enqueue(encoder.encode(ssePayload));
+          controller.close();
+        },
+      }),
+    } as Response);
+
+    vi.spyOn(AXIOS_INSTANCE, "get").mockImplementation(async (url: string) => {
+      if (url.includes("/ai-chat/conversations")) return { data: [] } as never;
+      if (url.includes("/ai-assistants")) {
+        return {
+          data: [
+            {
+              id: "asst-dt-1",
+              name: "Arquiteto Tasks",
+              model_override: "anthropic/claude-3.5-sonnet",
+              is_default: true,
+            },
+          ],
+        } as never;
+      }
+      return { data: {} } as never;
+    });
+
+    const postSpy = vi.spyOn(AXIOS_INSTANCE, "post").mockResolvedValue({
+      data: {
+        id: "conv-asst-1",
+        workspace_id: "ws-1",
+        user_id: "u-1",
+        title: "Entrevista",
+        dev_task_id: baseTask.id,
+        assistant_id: "asst-dt-1",
+        created_at: "2026-11-25T10:00:00Z",
+        updated_at: "2026-11-25T10:00:00Z",
+        messages: [],
+      },
+    } as never);
+
+    render(
+      <InterviewWorkspaceModal
+        open={true}
+        workspaceId="ws-1"
+        task={{ ...baseTask, assistant_id: "asst-dt-1", assistant_name: "Arquiteto Tasks" }}
+        initialTab="chat"
+        onClose={vi.fn()}
+        onTaskUpdated={vi.fn()}
+      />
+    );
+
+    const banner = await screen.findByTestId("interview-active-assistant-banner");
+    expect(banner.textContent).toContain("Arquiteto Tasks");
+    expect(banner.textContent).toContain("anthropic/claude-3.5-sonnet");
+
+    const chatBox = await screen.findByLabelText("Responder ou questionar o assistente");
+    fireEvent.change(chatBox, { target: { value: "Pergunta inicial" } });
+    fireEvent.click(screen.getByRole("button", { name: "Enviar" }));
+
+    await waitFor(() => {
+      expect(postSpy).toHaveBeenCalledWith(
+        "/api/v1/workspaces/ws-1/ai-chat/conversations",
+        expect.objectContaining({
+          dev_task_id: baseTask.id,
+          assistant_id: "asst-dt-1",
+        })
+      );
+      expect(fetchSpy).toHaveBeenCalledWith(
+        expect.stringContaining("/messages/stream"),
+        expect.objectContaining({
+          body: expect.stringContaining('"assistant_id":"asst-dt-1"'),
+        })
+      );
+    });
+
+    cleanup();
+    vi.restoreAllMocks();
+    vi.spyOn(AXIOS_INSTANCE, "get").mockResolvedValue({ data: [] } as never);
+
+    render(
+      <InterviewWorkspaceModal
+        open={true}
+        workspaceId="ws-1"
+        task={{ ...baseTask, assistant_id: null, assistant_name: null }}
+        initialTab="chat"
+        onClose={vi.fn()}
+        onTaskUpdated={vi.fn()}
+      />
+    );
+
+    const notice = await screen.findByTestId("interview-no-assistant-notice");
+    expect(notice.textContent).toContain("Tarefas de IA");
+    expect(screen.getByRole("link", { name: "Configurar em /ia/assistentes" })).toHaveAttribute(
+      "href",
+      "/ia/assistentes"
+    );
   });
 });

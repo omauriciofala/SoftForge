@@ -76,6 +76,9 @@
           "type": "object",
           "properties": {
             "font_family": { "type": "string" },
+            "font_family_menu": { "type": "string" },
+            "font_family_heading": { "type": "string" },
+            "font_family_mono": { "type": "string" },
             "font_size_base": { "type": "string" },
             "line_height": { "type": "string" }
           },

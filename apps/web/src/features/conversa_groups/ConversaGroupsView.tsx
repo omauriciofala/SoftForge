@@ -1,18 +1,16 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
-  IconArrowForwardUp,
   IconBrandWhatsapp,
   IconCheck,
   IconChevronLeft,
   IconChevronUp,
-  IconDownload,
   IconEdit,
-  IconExternalLink,
   IconFilter,
   IconFolders,
   IconLayoutSidebarRightCollapse,
   IconLayoutSidebarRightExpand,
   IconPhoto,
+  IconPlus,
   IconRefresh,
   IconSearch,
   IconSettings,
@@ -27,14 +25,23 @@ import {
 import { AXIOS_INSTANCE } from "@/lib/api-client";
 import { FichaAvatarHero } from "@/components/ui/avatar-lightbox-modal";
 import { Button } from "@/components/ui/button";
+import { ChatDocumentCard, isPdfDocument } from "@/components/ui/chat-document-card";
+import { ChatMessageInfoModal } from "@/components/ui/chat-message-info-modal";
+import {
+  ChatMessageStatusTicks,
+  computeGroupReceiptSummary,
+  type GroupReceiptParticipantEntry,
+  resolveAggregateAlbumStatus,
+} from "@/components/ui/chat-message-status-ticks";
 import {
   buildConversationGallery,
   ChatGalleryModal,
   ChatMediaLightbox,
-  renderChatDocumentIcon,
   resolveChatDocumentMeta,
+  type GalleryDocItem,
   type GalleryMediaItem,
 } from "@/components/ui/chat-gallery-modal";
+import { ChatPdfViewerModal } from "@/components/ui/chat-pdf-viewer-modal";
 import {
   ChatImageMosaic,
   groupTimelineMessages,
@@ -103,14 +110,18 @@ import {
 import { useExclusiveMediaPlayback } from "@/features/conversa_inbox/components/exclusiveMediaPlayback";
 import {
   getChatBubbleSurfaceClass,
-  getChatDocumentCardClass,
-  getChatDocumentDownloadBtnClass,
-  getChatDocumentIconBoxClass,
-  getChatDocumentSecondaryBtnClass,
   getChatStorageChipClass,
 } from "@/features/conversa_inbox/components/chatBubbleStyles";
 import { AttachmentModal } from "@/features/storage/AttachmentModal";
 import { type StoredFileItem, withAuthMediaUrl } from "@/features/storage/types";
+import {
+  CONVERSA_FAVORITES_CHANGED_EVENT,
+  type ConversaFavoriteFolder,
+  conversaFavoritesApi,
+  conversaFavoritesKeys,
+  notifyConversaFavoritesChanged,
+  useOptionalQueryClient,
+} from "@/features/conversa_favorites/conversaFavoritesApi";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
 import { cn } from "@/lib/utils";
 
@@ -131,6 +142,10 @@ interface ConversaGroupItem {
   unread_count: number;
   last_message_at?: string | null;
   last_message_preview?: string | null;
+  last_message_direction?: "inbound" | "outbound" | string | null;
+  last_message_status?: string | null;
+  favorite_folder_id?: string | null;
+  favorite_folder_name?: string | null;
 }
 
 interface ConversaGroupMessageItem {
@@ -147,6 +162,9 @@ interface ConversaGroupMessageItem {
   media_url?: string | null;
   media_mime_type?: string | null;
   media_filename?: string | null;
+  media_thumbnail_url?: string | null;
+  media_page_count?: number | null;
+  media_file_size_bytes?: number | null;
   stored_file_id?: string | null;
   stored_file_code?: string | null;
   media_deleted?: boolean;
@@ -155,6 +173,11 @@ interface ConversaGroupMessageItem {
   quoted_sender_name?: string | null;
   quoted_text?: string | null;
   external_id?: string | null;
+  status?: string;
+  delivered_at?: string | null;
+  read_at?: string | null;
+  played_at?: string | null;
+  receipts_json?: Record<string, GroupReceiptParticipantEntry> | null;
   metadata_json?: Record<string, unknown> | null;
   transcription_text?: string | null;
   transcription_status?: string | null;
@@ -190,7 +213,7 @@ function buildGroupsSignature(items: ConversaGroupItem[]): string {
   return items
     .map(
       (g) =>
-        `${g.id}:${g.unread_count}:${g.last_message_at || ""}:${g.last_message_preview || ""}:${g.subject}:${g.participant_count}:${g.is_monitored ? 1 : 0}`
+        `${g.id}:${g.unread_count}:${g.last_message_at || ""}:${g.last_message_preview || ""}:${g.last_message_direction || ""}:${g.last_message_status || ""}:${g.subject}:${g.participant_count}:${g.is_monitored ? 1 : 0}:${g.favorite_folder_id || ""}`
     )
     .join("|");
 }
@@ -202,14 +225,28 @@ function buildGroupMessagesSignature(items: ConversaGroupMessageItem[]): string 
   const transcribedCount = items.filter(
     (m) => Boolean(m.transcription_status && m.transcription_status !== "none")
   ).length;
+  const receiptsTotal = items.reduce(
+    (acc, m) => acc + Object.keys(m.receipts_json || {}).length,
+    0
+  );
+  const statusDigest = items.reduce(
+    (acc, m) => {
+      if (m.status === "delivered") acc.d += 1;
+      else if (m.status === "read") acc.r += 1;
+      else if (m.status === "played") acc.p += 1;
+      else if (m.status === "failed") acc.f += 1;
+      return acc;
+    },
+    { d: 0, r: 0, p: 0, f: 0 }
+  );
   const tail = items
     .slice(-20)
     .map(
       (m) =>
-        `${m.id}:${m.media_deleted ? 1 : 0}:${m.stored_file_code || ""}:${m.media_url || ""}:${m.quoted_message_id || ""}:${m.body.slice(0, 64)}:${Object.keys(m.metadata_json || {}).length}:${m.transcription_status || ""}:${(m.transcription_text || "").slice(0, 32)}`
+        `${m.id}:${m.status || "sent"}:${m.delivered_at || ""}:${m.read_at || ""}:${m.played_at || ""}:${Object.keys(m.receipts_json || {}).length}:${m.media_deleted ? 1 : 0}:${m.stored_file_code || ""}:${m.media_url || ""}:${m.media_thumbnail_url || ""}:${m.media_page_count ?? ""}:${m.quoted_message_id || ""}:${m.body.slice(0, 64)}:${Object.keys(m.metadata_json || {}).length}:${m.transcription_status || ""}:${(m.transcription_text || "").slice(0, 32)}`
     )
     .join(",");
-  return `${items.length}|${transcribedCount}|${first.id}|${last.id}|${tail}`;
+  return `${items.length}|${transcribedCount}|${receiptsTotal}|${statusDigest.d}:${statusDigest.r}:${statusDigest.p}:${statusDigest.f}|${first.id}|${last.id}|${tail}`;
 }
 
 interface GroupListItemsProps {
@@ -218,10 +255,22 @@ interface GroupListItemsProps {
   groups: ConversaGroupItem[];
   selectedGroupId: string | null;
   onSelectGroup: (groupId: string) => void;
+  favoriteMode?: boolean;
+  canAddFavoriteItem?: boolean;
+  onOpenAddFavoriteItem?: () => void;
 }
 
 const GroupListItems: React.FC<GroupListItemsProps> = React.memo(
-  ({ workspaceId, loadingGroups, groups, selectedGroupId, onSelectGroup }) => {
+  ({
+    workspaceId,
+    loadingGroups,
+    groups,
+    selectedGroupId,
+    onSelectGroup,
+    favoriteMode = false,
+    canAddFavoriteItem = false,
+    onOpenAddFavoriteItem,
+  }) => {
     if (loadingGroups && groups.length === 0) {
       return (
         <div className="p-6 text-center text-xs text-muted-foreground">
@@ -232,11 +281,32 @@ const GroupListItems: React.FC<GroupListItemsProps> = React.memo(
     if (groups.length === 0) {
       return (
         <div className="p-6">
-          <EmptyState
-            icon={<IconUsersGroup className="h-5 w-5" />}
-            title="Nenhum grupo encontrado"
-            description="Ajuste o filtro acima ou sincronize sua instância de WhatsApp."
-          />
+          {favoriteMode ? (
+            <EmptyState
+              icon={<IconUsersGroup className="h-5 w-5" />}
+              title="Nenhum grupo nesta pasta"
+              description="Adicione grupos do WhatsApp para acompanhar mensagens rapidamente."
+              action={
+                canAddFavoriteItem && onOpenAddFavoriteItem ? (
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={onOpenAddFavoriteItem}
+                    data-testid="conversa-favorites-empty-add-group-btn"
+                  >
+                    <IconPlus size={14} className="mr-1" />
+                    Adicionar
+                  </Button>
+                ) : undefined
+              }
+            />
+          ) : (
+            <EmptyState
+              icon={<IconUsersGroup className="h-5 w-5" />}
+              title="Nenhum grupo encontrado"
+              description="Ajuste o filtro acima ou sincronize sua instância de WhatsApp."
+            />
+          )}
         </div>
       );
     }
@@ -291,16 +361,24 @@ const GroupListItems: React.FC<GroupListItemsProps> = React.memo(
 
                 <p
                   className={cn(
-                    "text-xs truncate mt-0.5",
+                    "text-xs truncate mt-0.5 flex items-center gap-1 min-w-0",
                     g.unread_count > 0
                       ? "text-foreground font-medium"
                       : "text-muted-foreground"
                   )}
                 >
-                  <ChatLastMessagePreview
-                    preview={g.last_message_preview}
-                    fallback={g.group_jid}
-                  />
+                  {g.last_message_direction === "outbound" && g.last_message_status && (
+                    <ChatMessageStatusTicks
+                      status={g.last_message_status}
+                      size="xs"
+                    />
+                  )}
+                  <span className="truncate min-w-0">
+                    <ChatLastMessagePreview
+                      preview={g.last_message_preview}
+                      fallback={g.group_jid}
+                    />
+                  </span>
                 </p>
 
                 <div className="flex items-center justify-between gap-2 mt-1 text-[10px]">
@@ -341,6 +419,7 @@ interface GroupMessageTimelineProps {
   allMessages: ConversaGroupMessageItem[];
   visibleMessages: ConversaGroupMessageItem[];
   participants: GroupMentionParticipant[];
+  groupParticipantCount: number;
   highlightedMsgId: string | null;
   mediaIndexByMessageId: Map<string, number>;
   groupSubject?: string | null;
@@ -348,6 +427,8 @@ interface GroupMessageTimelineProps {
   onLoadOlderMessages: () => void;
   onOpenLightbox: (index: number) => void;
   onOpenStoredFileStudio: (fileCodeOrId: string) => void;
+  onOpenPdfViewer: (msg: ConversaGroupMessageItem) => void;
+  onShowMessageInfo: (msg: ConversaGroupMessageItem) => void;
   onReplyMessage: (msg: ConversaGroupMessageItem) => void;
   onForwardMessage: (msgs: ConversaGroupMessageItem[]) => void;
   onJumpToMessage: (messageId: string) => void;
@@ -368,6 +449,7 @@ const GroupMessageTimeline: React.FC<GroupMessageTimelineProps> = React.memo(
     allMessages,
     visibleMessages,
     participants,
+    groupParticipantCount,
     highlightedMsgId,
     mediaIndexByMessageId,
     groupSubject,
@@ -375,6 +457,8 @@ const GroupMessageTimeline: React.FC<GroupMessageTimelineProps> = React.memo(
     onLoadOlderMessages,
     onOpenLightbox,
     onOpenStoredFileStudio,
+    onOpenPdfViewer,
+    onShowMessageInfo,
     onReplyMessage,
     onForwardMessage,
     onJumpToMessage,
@@ -526,9 +610,22 @@ const GroupMessageTimeline: React.FC<GroupMessageTimelineProps> = React.memo(
                           ? () => onForwardMessage(entry.messages.filter((c) => !c.media_deleted))
                           : undefined
                       }
+                      onOpenStorageStudio={
+                        studioChildren.length > 0
+                          ? () =>
+                              onOpenStoredFileStudio(
+                                studioChildren[0].stored_file_code ||
+                                  studioChildren[0].stored_file_id!
+                              )
+                          : undefined
+                      }
+                      onShowMessageInfo={
+                        isOutbound ? () => onShowMessageInfo(entry.lastMessage) : undefined
+                      }
                       unregisteredContacts={albumUnregisteredContacts}
                       onInsertContact={contactCards?.onInsertContact}
                       isOutbound={isOutbound}
+                      surface={!primary.media_deleted ? "media" : "default"}
                     />
                     <div className="font-semibold text-[11px] opacity-85 pr-5">
                       {albumDirectTarget ? (
@@ -625,6 +722,28 @@ const GroupMessageTimeline: React.FC<GroupMessageTimelineProps> = React.memo(
                         getMessageLocalDayKey(entry.lastMessage.created_at)
                       )}
                       onJumpToFirstOfDay={onJumpToMessage}
+                      direction={primary.direction}
+                      status={
+                        isOutbound
+                          ? resolveAggregateAlbumStatus(
+                              entry.messages.map((c) => c.status || "sent")
+                            )
+                          : entry.lastMessage.status
+                      }
+                      deliveredAt={entry.lastMessage.delivered_at}
+                      readAt={entry.lastMessage.read_at}
+                      playedAt={entry.lastMessage.played_at}
+                      groupReceiptSummary={
+                        isOutbound
+                          ? computeGroupReceiptSummary(
+                              entry.lastMessage.receipts_json,
+                              groupParticipantCount
+                            )
+                          : undefined
+                      }
+                      onClickStatus={
+                        isOutbound ? () => onShowMessageInfo(entry.lastMessage) : undefined
+                      }
                     />
                   </div>
                 </div>
@@ -661,6 +780,14 @@ const GroupMessageTimeline: React.FC<GroupMessageTimelineProps> = React.memo(
                   (c) => !resolveContactInDirectory(c, contactCards.directory).existsInBase
                 )
               : [];
+
+          const hasTopVisualMedia =
+            !m.media_deleted &&
+            ((m.message_type === "image" && Boolean(m.media_url)) ||
+              (isDoc &&
+                Boolean(docMeta) &&
+                isPdfDocument(docMeta?.ext, m.media_mime_type) &&
+                Boolean(m.media_thumbnail_url)));
 
           return (
             <React.Fragment key={m.id}>
@@ -704,9 +831,23 @@ const GroupMessageTimeline: React.FC<GroupMessageTimelineProps> = React.memo(
                         }
                       : undefined
                   }
+                  onOpenStorageStudio={
+                    m.stored_file_id && !m.media_deleted
+                      ? () =>
+                          onOpenStoredFileStudio(
+                            m.stored_file_code || m.stored_file_id!
+                          )
+                      : undefined
+                  }
+                  onShowMessageInfo={
+                    isOutbound && m.status !== "pending"
+                      ? () => onShowMessageInfo(m)
+                      : undefined
+                  }
                   unregisteredContacts={msgUnregisteredContacts}
                   onInsertContact={contactCards?.onInsertContact}
                   isOutbound={isOutbound}
+                  surface={hasTopVisualMedia ? "media" : "default"}
                 />
                 {(() => {
                   const directTarget = resolveClickableGroupSenderTarget(
@@ -760,6 +901,7 @@ const GroupMessageTimeline: React.FC<GroupMessageTimelineProps> = React.memo(
                         messageId={m.id}
                         src={withAuthMediaUrl(m.media_url)}
                         direction={m.direction}
+                        isPlayedByRecipient={isOutbound && m.status === "played"}
                         registerHandle={registerAudioHandle}
                         onEndedSequence={(activeRate) => {
                           const nextId = nextAutoPlayAudioById.get(m.id);
@@ -812,82 +954,42 @@ const GroupMessageTimeline: React.FC<GroupMessageTimelineProps> = React.memo(
                   </>
                 )}
                 {isDoc && docMeta && !m.media_deleted && (
-                  <div
-                    className={cn(
-                      "flex items-center justify-between gap-3 rounded-xl p-2.5 my-1 border",
-                      getChatDocumentCardClass(isOutbound)
-                    )}
-                  >
-                    <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                      <div
-                        className={cn(
-                          "h-9 w-9 rounded-lg flex items-center justify-center shrink-0 border",
-                          getChatDocumentIconBoxClass(isOutbound)
-                        )}
-                      >
-                        {renderChatDocumentIcon(docMeta.ext)}
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        <div
-                          className="text-xs font-semibold truncate"
-                          title={docMeta.displayTitle}
-                        >
-                          {docMeta.displayTitle}
-                        </div>
-                        <div className="text-[10px] opacity-80 font-mono uppercase">
-                          Documento · {docMeta.ext}
-                          {m.stored_file_code ? ` · ${m.stored_file_code}` : ""}
-                        </div>
-                      </div>
-                    </div>
-
-                    {m.media_url ? (
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        <a
-                          href={withAuthMediaUrl(m.media_url)}
-                          target="_blank"
-                          rel="noreferrer"
-                          title="Visualizar documento em nova aba"
-                          className={cn(
-                            "inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition-colors border",
-                            getChatDocumentSecondaryBtnClass(isOutbound)
-                          )}
-                        >
-                          <IconExternalLink size={13} />
-                          <span>Abrir</span>
-                        </a>
-                        <a
-                          href={withAuthMediaUrl(m.media_url)}
-                          download={docMeta.displayTitle}
-                          title="Baixar arquivo"
-                          className={cn(
-                            "inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition-colors border",
-                            getChatDocumentDownloadBtnClass(isOutbound)
-                          )}
-                        >
-                          <IconDownload size={13} />
-                          <span>Baixar</span>
-                        </a>
-                        <button
-                          type="button"
-                          onClick={() => onForwardMessage([m])}
-                          data-testid={`group-doc-forward-btn-${m.id}`}
-                          title="Encaminhar documento"
-                          className={cn(
-                            "inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition-colors border",
-                            getChatDocumentSecondaryBtnClass(isOutbound)
-                          )}
-                        >
-                          <IconArrowForwardUp size={13} />
-                          <span>Encaminhar</span>
-                        </button>
-                      </div>
-                    ) : (
-                      <span className="text-[10px] opacity-70 italic shrink-0">
-                        Sem arquivo
-                      </span>
-                    )}
-                  </div>
+                  <ChatDocumentCard
+                    title={docMeta.displayTitle}
+                    ext={docMeta.ext}
+                    mimeType={m.media_mime_type}
+                    mediaUrl={m.media_url}
+                    thumbnailUrl={m.media_thumbnail_url}
+                    pageCount={m.media_page_count}
+                    fileSizeBytes={m.media_file_size_bytes}
+                    storedFileCode={m.stored_file_code}
+                    isOutbound={isOutbound}
+                    onClick={() => {
+                      if (isPdfDocument(docMeta.ext, m.media_mime_type) && m.media_url) {
+                        onOpenPdfViewer(m);
+                        return;
+                      }
+                      if (m.stored_file_id) {
+                        onOpenStoredFileStudio(m.stored_file_code || m.stored_file_id);
+                        return;
+                      }
+                      if (m.media_url) {
+                        void downloadChatMediaFile(
+                          m.media_url,
+                          buildFriendlyMediaFilename({
+                            mediaType: m.message_type,
+                            contactName:
+                              resolveGroupMessageSenderDisplayName(m, participantLookup) ||
+                              groupSubject,
+                            createdAt: m.created_at,
+                            mediaFilename: m.media_filename,
+                            mediaMimeType: m.media_mime_type,
+                            mediaUrl: m.media_url,
+                          })
+                        );
+                      }
+                    }}
+                  />
                 )}
                 {m.stored_file_id && !m.media_deleted && (
                   <div className="flex justify-end pt-0.5">
@@ -919,6 +1021,22 @@ const GroupMessageTimeline: React.FC<GroupMessageTimelineProps> = React.memo(
                   isoDate={m.created_at}
                   firstDayMessageId={firstMsgIdByDay.get(getMessageLocalDayKey(m.created_at))}
                   onJumpToFirstOfDay={onJumpToMessage}
+                  direction={m.direction}
+                  status={m.status || "sent"}
+                  deliveredAt={m.delivered_at}
+                  readAt={m.read_at}
+                  playedAt={m.played_at}
+                  isAudio={m.message_type === "audio"}
+                  groupReceiptSummary={
+                    isOutbound && m.status !== "pending"
+                      ? computeGroupReceiptSummary(m.receipts_json, groupParticipantCount)
+                      : undefined
+                  }
+                  onClickStatus={
+                    isOutbound && m.status !== "pending"
+                      ? () => onShowMessageInfo(m)
+                      : undefined
+                  }
                 />
               </div>
               </div>
@@ -931,11 +1049,25 @@ const GroupMessageTimeline: React.FC<GroupMessageTimelineProps> = React.memo(
 );
 GroupMessageTimeline.displayName = "GroupMessageTimeline";
 
-export const ConversaGroupsView: React.FC = () => {
+export interface ConversaGroupsViewProps {
+  favoriteFolder?: ConversaFavoriteFolder;
+}
+
+export const ConversaGroupsView: React.FC<ConversaGroupsViewProps> = ({
+  favoriteFolder,
+}) => {
   const { activeWorkspace } = useWorkspaces();
   const auth = useOptionalAuth();
   const operatorName = auth?.user?.full_name?.trim() || undefined;
   const { search, navigate } = useRouter();
+  const navigateRef = useRef(navigate);
+  navigateRef.current = navigate;
+  const queryClient = useOptionalQueryClient();
+  const isFavoriteMode = Boolean(favoriteFolder);
+  const favoriteFolderId = favoriteFolder?.id ?? null;
+  const canEditFavorites = Boolean(
+    activeWorkspace && activeWorkspace.role !== "viewer"
+  );
   useExclusiveMediaPlayback();
 
   const [groups, setGroups] = useState<ConversaGroupItem[]>([]);
@@ -998,10 +1130,13 @@ export const ConversaGroupsView: React.FC = () => {
   );
 
   const [messages, setMessages] = useState<ConversaGroupMessageItem[]>([]);
+  const [pendingMessages, setPendingMessages] = useState<ConversaGroupMessageItem[]>([]);
+  const [messageInfoTarget, setMessageInfoTarget] = useState<ConversaGroupMessageItem | null>(null);
   const [participants, setParticipants] = useState<GroupMentionParticipant[]>([]);
   const [loadingParticipants, setLoadingParticipants] = useState(false);
   const [replyTarget, setReplyTarget] = useState<QuotedReplyDraft | null>(null);
   const [forwardPayload, setForwardPayload] = useState<ForwardablePayload | null>(null);
+  const [pdfViewerTarget, setPdfViewerTarget] = useState<ConversaGroupMessageItem | null>(null);
   const [insertContactDraft, setInsertContactDraft] =
     useState<DetectedMessageContact | null>(null);
   const [isRenameGroupOpen, setIsRenameGroupOpen] = useState(false);
@@ -1040,6 +1175,17 @@ export const ConversaGroupsView: React.FC = () => {
   >([]);
   const [isSliceDrawerOpen, setIsSliceDrawerOpen] = useState(false);
   const chatFontSize = useChatFontSize();
+
+  // Pastas de Favoritos + vínculo 1:N na Ficha + modal "+ Adicionar"
+  const [favoriteGroupFolders, setFavoriteGroupFolders] = useState<ConversaFavoriteFolder[]>([]);
+  const [savingFavoriteFolder, setSavingFavoriteFolder] = useState(false);
+  const [favoriteFolderError, setFavoriteFolderError] = useState<string | null>(null);
+  const [isAddToFolderOpen, setIsAddToFolderOpen] = useState(false);
+  const [pickerGroups, setPickerGroups] = useState<ConversaGroupItem[]>([]);
+  const [loadingPickerGroups, setLoadingPickerGroups] = useState(false);
+  const [pickerSearch, setPickerSearch] = useState("");
+  const [assigningPickerGroupId, setAssigningPickerGroupId] = useState<string | null>(null);
+  const [pickerError, setPickerError] = useState<string | null>(null);
 
   // Right Ficha do Grupo Panel (Retrátil — inicia fechado como no WhatsApp Web)
   const [isFichaOpen, setIsFichaOpen] = useState<boolean>(false);
@@ -1085,14 +1231,42 @@ export const ConversaGroupsView: React.FC = () => {
   const lastRenderedGroupIdRef = useRef<string | null>(null);
   const lastTailMessageIdRef = useRef<string | null>(null);
 
+  const fetchFavoriteGroupFolders = useCallback(async () => {
+    if (!activeWorkspace) {
+      setFavoriteGroupFolders([]);
+      return;
+    }
+    try {
+      const folders = await conversaFavoritesApi.listFolders(activeWorkspace.id);
+      setFavoriteGroupFolders(folders.filter((f) => f.target_type === "group"));
+    } catch {
+      setFavoriteGroupFolders([]);
+    }
+  }, [activeWorkspace]);
+
+  useEffect(() => {
+    void fetchFavoriteGroupFolders();
+    if (!activeWorkspace || typeof window === "undefined") return;
+    const handleChanged = (event: Event) => {
+      const detail = (event as CustomEvent<{ workspaceId?: string }>).detail;
+      if (detail?.workspaceId && detail.workspaceId !== activeWorkspace.id) return;
+      void fetchFavoriteGroupFolders();
+    };
+    window.addEventListener(CONVERSA_FAVORITES_CHANGED_EVENT, handleChanged);
+    return () => {
+      window.removeEventListener(CONVERSA_FAVORITES_CHANGED_EVENT, handleChanged);
+    };
+  }, [activeWorkspace, fetchFavoriteGroupFolders]);
+
   const fetchGroups = useCallback(
     async (opts?: { silent?: boolean; force?: boolean }) => {
       if (!activeWorkspace) return;
       if (!opts?.silent) setLoadingGroups(true);
       try {
-        const res = await AXIOS_INSTANCE.get<ConversaGroupItem[]>(
-          `/api/v1/workspaces/${activeWorkspace.id}/conversa/groups`
-        );
+        const endpoint = favoriteFolderId
+          ? `/api/v1/workspaces/${activeWorkspace.id}/conversa/groups?favorite_folder_id=${encodeURIComponent(favoriteFolderId)}`
+          : `/api/v1/workspaces/${activeWorkspace.id}/conversa/groups`;
+        const res = await AXIOS_INSTANCE.get<ConversaGroupItem[]>(endpoint);
         const nextSig = buildGroupsSignature(res.data);
         if (opts?.force || nextSig !== groupsSigRef.current) {
           groupsSigRef.current = nextSig;
@@ -1105,16 +1279,37 @@ export const ConversaGroupsView: React.FC = () => {
             (g) => g.id === pendingParam || g.group_jid === pendingParam
           );
           if (matchedFromQuery) {
-            if (!matchedFromQuery.is_monitored) {
+            if (!matchedFromQuery.is_monitored && !favoriteFolderId) {
               setIncludeArchived(true);
             }
             setStatusFilter("open");
             setSelectedGroupId(matchedFromQuery.id);
             return;
           }
+          if (!favoriteFolderId) {
+            try {
+              const allRes = await AXIOS_INSTANCE.get<ConversaGroupItem[]>(
+                `/api/v1/workspaces/${activeWorkspace.id}/conversa/groups?include_favorites=true`
+              );
+              const favMatch = Array.isArray(allRes.data)
+                ? allRes.data.find(
+                    (g) => g.id === pendingParam || g.group_jid === pendingParam
+                  )
+                : undefined;
+              if (favMatch?.favorite_folder_id) {
+                navigateRef.current(
+                  `/crm/favoritos/${favMatch.favorite_folder_id}?group=${favMatch.id}`,
+                  { replace: true }
+                );
+                return;
+              }
+            } catch {
+              // fallback silencioso
+            }
+          }
         }
         setSelectedGroupId((curr) => {
-          const allowArchived = includeArchivedRef.current;
+          const allowArchived = Boolean(favoriteFolderId) || includeArchivedRef.current;
           if (
             curr &&
             res.data.some((g) => g.id === curr && (allowArchived || g.is_monitored))
@@ -1133,7 +1328,7 @@ export const ConversaGroupsView: React.FC = () => {
         if (!opts?.silent) setLoadingGroups(false);
       }
     },
-    [activeWorkspace]
+    [activeWorkspace, favoriteFolderId]
   );
 
   useEffect(() => {
@@ -1170,14 +1365,14 @@ export const ConversaGroupsView: React.FC = () => {
   }, [activeWorkspace]);
 
   useEffect(() => {
-    if (!includeArchived && selectedGroupId) {
+    if (!isFavoriteMode && !includeArchived && selectedGroupId) {
       const current = groupsRef.current.find((g) => g.id === selectedGroupId);
       if (current && !current.is_monitored) {
         const firstOpen = groupsRef.current.find((g) => g.is_monitored);
         setSelectedGroupId(firstOpen ? firstOpen.id : null);
       }
     }
-  }, [includeArchived, selectedGroupId]);
+  }, [isFavoriteMode, includeArchived, selectedGroupId]);
 
   const fetchGroupMessages = useCallback(
     async (groupId: string, opts?: { silent?: boolean; force?: boolean }) => {
@@ -1271,6 +1466,11 @@ export const ConversaGroupsView: React.FC = () => {
     [messages, hiddenMessagesCount, visibleMessageCount]
   );
 
+  const displayedMessages = useMemo(() => {
+    const activePending = pendingMessages.filter((pm) => pm.group_id === selectedGroupId);
+    return activePending.length > 0 ? [...visibleMessages, ...activePending] : visibleMessages;
+  }, [visibleMessages, pendingMessages, selectedGroupId]);
+
   const handleLoadOlderMessages = useCallback(() => {
     const container = messagesContainerRef.current;
     if (container) {
@@ -1338,15 +1538,16 @@ export const ConversaGroupsView: React.FC = () => {
       instanceFilter === "all"
         ? groups
         : groups.filter((g) => g.instance_name === instanceFilter);
-    const activeBase = includeArchived
-      ? byInstance
-      : byInstance.filter((g) => g.is_monitored);
+    const activeBase =
+      isFavoriteMode || includeArchived
+        ? byInstance
+        : byInstance.filter((g) => g.is_monitored);
     return {
       open: activeBase.length,
       unread: activeBase.filter((g) => g.unread_count > 0).length,
       archived: byInstance.filter((g) => !g.is_monitored).length,
     };
-  }, [groups, includeArchived, instanceFilter]);
+  }, [groups, isFavoriteMode, includeArchived, instanceFilter]);
 
   const globalMonitoredUnread = useMemo(
     () => groups.filter((g) => g.is_monitored && g.unread_count > 0).length,
@@ -1354,7 +1555,7 @@ export const ConversaGroupsView: React.FC = () => {
   );
 
   useEffect(() => {
-    if (!activeWorkspace || loadingGroups) return;
+    if (!activeWorkspace || loadingGroups || isFavoriteMode) return;
     if (typeof window !== "undefined") {
       window.dispatchEvent(
         new CustomEvent("softforge:conversa-unread-changed", {
@@ -1365,7 +1566,7 @@ export const ConversaGroupsView: React.FC = () => {
         })
       );
     }
-  }, [activeWorkspace, loadingGroups, globalMonitoredUnread]);
+  }, [activeWorkspace, loadingGroups, isFavoriteMode, globalMonitoredUnread]);
 
   const handleConfigureProviders = useCallback(() => {
     navigate("/ia/provedores");
@@ -1419,6 +1620,9 @@ export const ConversaGroupsView: React.FC = () => {
       try {
         const params = new URLSearchParams();
         params.set("q", cleanQ);
+        if (favoriteFolderId) {
+          params.set("favorite_folder_id", favoriteFolderId);
+        }
         const res = await AXIOS_INSTANCE.get<ConversaGroupItem[]>(
           `/api/v1/workspaces/${activeWorkspace.id}/conversa/groups?${params.toString()}`
         );
@@ -1439,7 +1643,7 @@ export const ConversaGroupsView: React.FC = () => {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [activeWorkspace, searchQuery]);
+  }, [activeWorkspace, searchQuery, favoriteFolderId]);
 
   const filteredGroups = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -1448,7 +1652,7 @@ export const ConversaGroupsView: React.FC = () => {
       Boolean(selectedGroupId) &&
       messages.some((m) => (m.transcription_text || "").toLowerCase().includes(q));
     return groups.filter((g) => {
-      if (!includeArchived && !g.is_monitored) return false;
+      if (!isFavoriteMode && !includeArchived && !g.is_monitored) return false;
       if (statusFilter === "unread" && g.unread_count <= 0) return false;
       if (instanceFilter !== "all" && g.instance_name !== instanceFilter) {
         return false;
@@ -1465,6 +1669,7 @@ export const ConversaGroupsView: React.FC = () => {
     });
   }, [
     groups,
+    isFavoriteMode,
     searchQuery,
     statusFilter,
     includeArchived,
@@ -1528,6 +1733,10 @@ export const ConversaGroupsView: React.FC = () => {
             groupsSigRef.current = buildGroupsSignature(next);
             return next;
           });
+          notifyConversaFavoritesChanged(workspaceId);
+          void queryClient?.invalidateQueries({
+            queryKey: conversaFavoritesKeys.workspace(workspaceId),
+          });
         })
         .catch(() => {
           // non-blocking read sync
@@ -1541,6 +1750,7 @@ export const ConversaGroupsView: React.FC = () => {
     activeGroup,
     groupReadConfig.mode,
     groupReadConfig.viewDelaySeconds,
+    queryClient,
   ]);
 
   const gallery = useMemo(
@@ -1925,6 +2135,10 @@ export const ConversaGroupsView: React.FC = () => {
           setMessages([]);
         }
       }
+      notifyConversaFavoritesChanged(activeWorkspace.id);
+      void queryClient?.invalidateQueries({
+        queryKey: conversaFavoritesKeys.workspace(activeWorkspace.id),
+      });
       await fetchGroups({ silent: true, force: true });
     } catch (err) {
       console.error("Erro ao encerrar conversa do grupo:", err);
@@ -1943,19 +2157,162 @@ export const ConversaGroupsView: React.FC = () => {
       );
       setGroups(updatedAll);
       groupsSigRef.current = buildGroupsSignature(updatedAll);
+      notifyConversaFavoritesChanged(activeWorkspace.id);
+      void queryClient?.invalidateQueries({
+        queryKey: conversaFavoritesKeys.workspace(activeWorkspace.id),
+      });
       await fetchGroups({ silent: true, force: true });
     } catch (err) {
       console.error("Erro ao reabrir grupo:", err);
     }
   };
 
+  const groupFavoriteOptions = useMemo(() => {
+    const opts = [
+      { value: "__none__", label: "Nenhum (exibir em Grupos)" },
+      ...favoriteGroupFolders.map((f) => ({
+        value: f.id,
+        label: f.name,
+      })),
+    ];
+    if (
+      activeGroup?.favorite_folder_id &&
+      !favoriteGroupFolders.some((f) => f.id === activeGroup.favorite_folder_id)
+    ) {
+      opts.push({
+        value: activeGroup.favorite_folder_id,
+        label: activeGroup.favorite_folder_name || "Pasta de Favoritos",
+      });
+    }
+    return opts;
+  }, [
+    favoriteGroupFolders,
+    activeGroup?.favorite_folder_id,
+    activeGroup?.favorite_folder_name,
+  ]);
+
+  const handleChangeGroupFavoriteFolder = async (
+    group: ConversaGroupItem,
+    nextVal: string
+  ) => {
+    if (!activeWorkspace || !canEditFavorites || savingFavoriteFolder) return;
+    const nextFolderId = !nextVal || nextVal === "__none__" ? null : nextVal;
+    if ((group.favorite_folder_id || null) === nextFolderId) return;
+    setSavingFavoriteFolder(true);
+    setFavoriteFolderError(null);
+    try {
+      const res = await AXIOS_INSTANCE.patch<ConversaGroupItem>(
+        `/api/v1/workspaces/${activeWorkspace.id}/conversa/groups/${group.id}`,
+        { favorite_folder_id: nextFolderId }
+      );
+      const updated = res.data;
+      const shouldRemoveFromList =
+        (!isFavoriteMode && nextFolderId !== null) ||
+        (isFavoriteMode && nextFolderId !== favoriteFolderId);
+      if (shouldRemoveFromList) {
+        const nextGroups = groupsRef.current.filter((g) => g.id !== group.id);
+        setGroups(nextGroups);
+        groupsSigRef.current = buildGroupsSignature(nextGroups);
+        if (selectedGroupIdRef.current === group.id) {
+          const remaining = filteredGroups.filter((g) => g.id !== group.id);
+          const nextSelected = remaining[0]?.id || nextGroups[0]?.id || null;
+          setSelectedGroupId(nextSelected);
+          if (!nextSelected) {
+            setMessages([]);
+          }
+        }
+      } else {
+        const nextGroups = groupsRef.current.map((g) =>
+          g.id === group.id ? { ...g, ...updated } : g
+        );
+        setGroups(nextGroups);
+        groupsSigRef.current = buildGroupsSignature(nextGroups);
+      }
+      notifyConversaFavoritesChanged(activeWorkspace.id);
+      void queryClient?.invalidateQueries({
+        queryKey: conversaFavoritesKeys.workspace(activeWorkspace.id),
+      });
+      await fetchGroups({ silent: true, force: true });
+    } catch (err) {
+      setFavoriteFolderError(
+        extractApiError(err, "Não foi possível atualizar a pasta de favoritos.")
+      );
+    } finally {
+      setSavingFavoriteFolder(false);
+    }
+  };
+
+  const handleOpenAddGroupToFolder = useCallback(async () => {
+    if (!activeWorkspace || !favoriteFolderId || !canEditFavorites) return;
+    setPickerSearch("");
+    setPickerError(null);
+    setIsAddToFolderOpen(true);
+    setLoadingPickerGroups(true);
+    try {
+      const res = await AXIOS_INSTANCE.get<ConversaGroupItem[]>(
+        `/api/v1/workspaces/${activeWorkspace.id}/conversa/groups?include_favorites=true`
+      );
+      setPickerGroups(Array.isArray(res.data) ? res.data : []);
+    } catch (err) {
+      setPickerGroups([]);
+      setPickerError(
+        extractApiError(err, "Não foi possível carregar os grupos disponíveis.")
+      );
+    } finally {
+      setLoadingPickerGroups(false);
+    }
+  }, [activeWorkspace, favoriteFolderId, canEditFavorites]);
+
+  const handleAssignPickerGroup = async (groupId: string) => {
+    if (!activeWorkspace || !favoriteFolderId || assigningPickerGroupId) return;
+    setAssigningPickerGroupId(groupId);
+    setPickerError(null);
+    try {
+      await conversaFavoritesApi.assignItem(
+        activeWorkspace.id,
+        favoriteFolderId,
+        groupId
+      );
+      notifyConversaFavoritesChanged(activeWorkspace.id);
+      void queryClient?.invalidateQueries({
+        queryKey: conversaFavoritesKeys.workspace(activeWorkspace.id),
+      });
+      await fetchGroups({ force: true });
+      setSelectedGroupId(groupId);
+      setIsAddToFolderOpen(false);
+    } catch (err) {
+      setPickerError(
+        extractApiError(err, "Não foi possível adicionar o grupo à pasta.")
+      );
+    } finally {
+      setAssigningPickerGroupId(null);
+    }
+  };
+
+  const filteredPickerGroups = useMemo(() => {
+    const q = pickerSearch.trim().toLowerCase();
+    if (!q) return pickerGroups;
+    return pickerGroups.filter(
+      (g) =>
+        g.subject.toLowerCase().includes(q) ||
+        g.group_jid.toLowerCase().includes(q) ||
+        g.instance_name.toLowerCase().includes(q)
+    );
+  }, [pickerGroups, pickerSearch]);
+
   const handleAfterGroupMessageSent = useCallback(async () => {
     const gid = selectedGroupIdRef.current;
     if (gid) {
       await fetchGroupMessages(gid, { silent: true, force: true });
     }
+    if (activeWorkspace) {
+      notifyConversaFavoritesChanged(activeWorkspace.id);
+      void queryClient?.invalidateQueries({
+        queryKey: conversaFavoritesKeys.workspace(activeWorkspace.id),
+      });
+    }
     await fetchGroups({ silent: true, force: true });
-  }, [fetchGroupMessages, fetchGroups]);
+  }, [activeWorkspace, fetchGroupMessages, fetchGroups, queryClient]);
 
   const handleSaveGroupMediaDetails = useCallback(
     async (
@@ -2001,7 +2358,7 @@ export const ConversaGroupsView: React.FC = () => {
           <div className="flex items-center justify-between gap-1.5">
             <div className="flex items-center gap-1.5 min-w-0">
               <span className="text-xs font-bold tracking-tight text-foreground truncate">
-                Grupos de WhatsApp
+                {favoriteFolder ? favoriteFolder.name : "Grupos de WhatsApp"}
               </span>
               <span className="text-[11px] font-mono text-muted-foreground">
                 ({filteredGroups.length})
@@ -2009,23 +2366,42 @@ export const ConversaGroupsView: React.FC = () => {
             </div>
 
             <div className="flex items-center gap-1 shrink-0">
-              <Button
-                type="button"
-                variant={isCreateGroupOpen ? "default" : "outline"}
-                size="sm"
-                data-testid="conversa-groups-new-btn"
-                onClick={handleOpenCreateGroup}
-                title="Criar novo grupo no WhatsApp"
-                className="h-7 px-2.5 text-[11px]"
-              >
-                <span>Novo</span>
-              </Button>
+              {!isFavoriteMode ? (
+                <Button
+                  type="button"
+                  variant={isCreateGroupOpen ? "default" : "outline"}
+                  size="sm"
+                  data-testid="conversa-groups-new-btn"
+                  onClick={handleOpenCreateGroup}
+                  title="Criar novo grupo no WhatsApp"
+                  className="h-7 px-2.5 text-[11px]"
+                >
+                  <span>Novo</span>
+                </Button>
+              ) : canEditFavorites ? (
+                <Button
+                  type="button"
+                  variant={isAddToFolderOpen ? "default" : "outline"}
+                  size="sm"
+                  data-testid="conversa-favorites-add-group-btn"
+                  onClick={() => void handleOpenAddGroupToFolder()}
+                  title="Adicionar grupo à pasta de favoritos"
+                  className="h-7 px-2 text-[11px] gap-1"
+                >
+                  <IconPlus size={13} />
+                  <span>Adicionar</span>
+                </Button>
+              ) : null}
               <Button
                 type="button"
                 variant={showAdvancedFilters ? "default" : "outline"}
                 size="sm"
                 onClick={() => setShowAdvancedFilters((prev) => !prev)}
-                title="Filtrar por instância ou grupos arquivados"
+                title={
+                  isFavoriteMode
+                    ? "Filtrar por instância"
+                    : "Filtrar por instância ou grupos arquivados"
+                }
                 aria-label="Filtros avançados"
                 className="h-7 w-7 p-0"
               >
@@ -2058,7 +2434,12 @@ export const ConversaGroupsView: React.FC = () => {
           <div className="grid grid-cols-2 gap-1 rounded-lg bg-muted/60 p-0.5 text-[11px]">
             {(
               [
-                { id: "open", label: `Ativos (${counts.open})` },
+                {
+                  id: "open",
+                  label: isFavoriteMode
+                    ? `Favoritos (${counts.open})`
+                    : `Ativos (${counts.open})`,
+                },
                 { id: "unread", label: `Não lidos (${counts.unread})` },
               ] as Array<{ id: GroupStatusTabFilter; label: string }>
             ).map((tab) => (
@@ -2089,14 +2470,16 @@ export const ConversaGroupsView: React.FC = () => {
                   placeholder="Filtrar instância"
                 />
               )}
-              <div className="flex items-center justify-between text-xs text-muted-foreground px-0.5">
-                <span>Incluir grupos arquivados ({counts.archived})</span>
-                <Switch
-                  checked={includeArchived}
-                  onCheckedChange={setIncludeArchived}
-                  aria-label="Incluir grupos arquivados"
-                />
-              </div>
+              {!isFavoriteMode && (
+                <div className="flex items-center justify-between text-xs text-muted-foreground px-0.5">
+                  <span>Incluir grupos arquivados ({counts.archived})</span>
+                  <Switch
+                    checked={includeArchived}
+                    onCheckedChange={setIncludeArchived}
+                    aria-label="Incluir grupos arquivados"
+                  />
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -2109,6 +2492,9 @@ export const ConversaGroupsView: React.FC = () => {
             groups={filteredGroups}
             selectedGroupId={selectedGroupId}
             onSelectGroup={setSelectedGroupId}
+            favoriteMode={isFavoriteMode}
+            canAddFavoriteItem={canEditFavorites}
+            onOpenAddFavoriteItem={() => void handleOpenAddGroupToFolder()}
           />
         </div>
       </aside>
@@ -2224,24 +2610,26 @@ export const ConversaGroupsView: React.FC = () => {
               </div>
 
               <div className="flex items-center gap-2 shrink-0">
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() =>
-                    activeGroup.is_monitored
-                      ? void handleCloseGroup(activeGroup)
-                      : void handleReopenGroup(activeGroup)
-                  }
-                  title={
-                    activeGroup.is_monitored
-                      ? "Encerrar conversa do grupo, marcar mensagens como lidas e arquivar até nova interação"
-                      : "Reabrir conversa do grupo para a lista Ativos"
-                  }
-                  className="h-8 text-xs"
-                >
-                  <IconCheck className="mr-1 h-3.5 w-3.5" />
-                  {activeGroup.is_monitored ? "Encerrar" : "Reabrir"}
-                </Button>
+                {!isFavoriteMode && !activeGroup.favorite_folder_id && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() =>
+                      activeGroup.is_monitored
+                        ? void handleCloseGroup(activeGroup)
+                        : void handleReopenGroup(activeGroup)
+                    }
+                    title={
+                      activeGroup.is_monitored
+                        ? "Encerrar conversa do grupo, marcar mensagens como lidas e arquivar até nova interação"
+                        : "Reabrir conversa do grupo para a lista Ativos"
+                    }
+                    className="h-8 text-xs"
+                  >
+                    <IconCheck className="mr-1 h-3.5 w-3.5" />
+                    {activeGroup.is_monitored ? "Encerrar" : "Reabrir"}
+                  </Button>
+                )}
 
                 <Button
                   type="button"
@@ -2308,8 +2696,9 @@ export const ConversaGroupsView: React.FC = () => {
                   totalCount={messages.length}
                   hiddenCount={hiddenMessagesCount}
                   allMessages={messages}
-                  visibleMessages={visibleMessages}
+                  visibleMessages={displayedMessages}
                   participants={participants}
+                  groupParticipantCount={activeGroup?.participant_count ?? 1}
                   highlightedMsgId={highlightedMsgId}
                   mediaIndexByMessageId={mediaIndexByMessageId}
                   groupSubject={activeGroup?.subject}
@@ -2317,6 +2706,8 @@ export const ConversaGroupsView: React.FC = () => {
                   onLoadOlderMessages={handleLoadOlderMessages}
                   onOpenLightbox={setLightboxIndex}
                   onOpenStoredFileStudio={handleOpenStoredFileStudio}
+                  onOpenPdfViewer={setPdfViewerTarget}
+                  onShowMessageInfo={setMessageInfoTarget}
                   onReplyMessage={handleSelectReplyMessage}
                   onForwardMessage={handleOpenForwardMessages}
                   onJumpToMessage={handleJumpToMessage}
@@ -2357,6 +2748,27 @@ export const ConversaGroupsView: React.FC = () => {
                 mentionParticipants={participants}
                 replyTarget={replyTarget}
                 onCancelReply={() => setReplyTarget(null)}
+                onOptimisticSendStart={({ tempId, body, createdAt }) => {
+                  const gid = selectedGroupIdRef.current;
+                  if (!gid) return;
+                  setPendingMessages((prev) => [
+                    ...prev,
+                    {
+                      id: tempId,
+                      group_id: gid,
+                      sender_jid: "operator@softforge",
+                      sender_name: operatorName || "Operador",
+                      direction: "outbound",
+                      message_type: "text",
+                      body,
+                      status: "pending",
+                      created_at: createdAt,
+                    },
+                  ]);
+                }}
+                onOptimisticSendEnd={(tempId) => {
+                  setPendingMessages((prev) => prev.filter((pm) => pm.id !== tempId));
+                }}
                 onMessageSent={handleAfterGroupMessageSent}
               />
             </div>
@@ -2372,6 +2784,24 @@ export const ConversaGroupsView: React.FC = () => {
               onSelectMedia={(index: number) => {
                 setIsGalleryOpen(false);
                 setLightboxIndex(index);
+              }}
+              onOpenDocument={(doc: GalleryDocItem) => {
+                const matched = messages.find((item) => item.id === doc.messageId);
+                if (isPdfDocument(doc.ext, doc.mimeType) && doc.url) {
+                  setIsGalleryOpen(false);
+                  if (matched) {
+                    setPdfViewerTarget(matched);
+                  }
+                  return;
+                }
+                if (doc.storedFileId) {
+                  setIsGalleryOpen(false);
+                  void handleOpenStoredFileStudio(doc.storedFileCode || doc.storedFileId);
+                  return;
+                }
+                if (doc.url) {
+                  void downloadChatMediaFile(doc.url, doc.fileName);
+                }
               }}
               onJumpToMessage={handleJumpToMessage}
               onForwardMessage={handleOpenForwardByMessageId}
@@ -2524,24 +2954,50 @@ export const ConversaGroupsView: React.FC = () => {
                   {gallery.totalCount} item(ns)
                 </button>
               </div>
-              <div className="pt-2 border-t border-border/60 flex items-center justify-between gap-2">
-                <div>
-                  <div className="font-semibold text-foreground">
-                    Conversa ativa na sub-sidebar
+              {!isFavoriteMode && !activeGroup.favorite_folder_id && (
+                <div className="pt-2 border-t border-border/60 flex items-center justify-between gap-2">
+                  <div>
+                    <div className="font-semibold text-foreground">
+                      Conversa ativa na sub-sidebar
+                    </div>
+                    <div className="text-[11px] text-muted-foreground">
+                      Exibir na aba Ativos (desligar encerra e arquiva o grupo)
+                    </div>
                   </div>
-                  <div className="text-[11px] text-muted-foreground">
-                    Exibir na aba Ativos (desligar encerra e arquiva o grupo)
-                  </div>
+                  <Switch
+                    checked={activeGroup.is_monitored}
+                    onCheckedChange={() =>
+                      activeGroup.is_monitored
+                        ? void handleCloseGroup(activeGroup)
+                        : void handleReopenGroup(activeGroup)
+                    }
+                    aria-label="Monitorar grupo na sub-sidebar ativa"
+                  />
                 </div>
-                <Switch
-                  checked={activeGroup.is_monitored}
-                  onCheckedChange={() =>
-                    activeGroup.is_monitored
-                      ? void handleCloseGroup(activeGroup)
-                      : void handleReopenGroup(activeGroup)
+              )}
+
+              <div
+                data-testid="group-ficha-favorite-section"
+                className="pt-2.5 border-t border-border/60 space-y-1.5"
+              >
+                <div className="font-semibold text-foreground">
+                  Pasta de Favoritos
+                </div>
+                <SearchableSelect
+                  options={groupFavoriteOptions}
+                  value={activeGroup.favorite_folder_id || "__none__"}
+                  onChange={(val) =>
+                    void handleChangeGroupFavoriteFolder(activeGroup, val)
                   }
-                  aria-label="Monitorar grupo na sub-sidebar ativa"
+                  clearable={false}
+                  disabled={!canEditFavorites || savingFavoriteFolder}
+                  placeholder="Nenhum (exibir em Grupos)"
                 />
+                {favoriteFolderError && (
+                  <p role="alert" className="text-[11px] text-destructive">
+                    {favoriteFolderError}
+                  </p>
+                )}
               </div>
 
               <div
@@ -2908,6 +3364,77 @@ export const ConversaGroupsView: React.FC = () => {
         }}
       />
 
+      {pdfViewerTarget && (() => {
+        const viewerMeta = resolveChatDocumentMeta(
+          pdfViewerTarget.body,
+          pdfViewerTarget.media_url,
+          pdfViewerTarget.media_mime_type,
+          pdfViewerTarget.media_filename,
+          pdfViewerTarget.caption
+        );
+        return (
+          <ChatPdfViewerModal
+            open
+            onClose={() => setPdfViewerTarget(null)}
+            url={pdfViewerTarget.media_url || null}
+            fileName={viewerMeta.displayTitle}
+            pageCount={pdfViewerTarget.media_page_count}
+            fileSizeBytes={pdfViewerTarget.media_file_size_bytes}
+            onDownload={
+              pdfViewerTarget.media_url
+                ? () => {
+                    void downloadChatMediaFile(
+                      pdfViewerTarget.media_url!,
+                      buildFriendlyMediaFilename({
+                        mediaType: pdfViewerTarget.message_type,
+                        contactName:
+                          resolveGroupMessageSenderDisplayName(
+                            pdfViewerTarget,
+                            participantLookup
+                          ) || activeGroup?.subject,
+                        createdAt: pdfViewerTarget.created_at,
+                        mediaFilename: pdfViewerTarget.media_filename,
+                        mediaMimeType: pdfViewerTarget.media_mime_type,
+                        mediaUrl: pdfViewerTarget.media_url,
+                      })
+                    );
+                  }
+                : undefined
+            }
+            onForward={
+              !pdfViewerTarget.media_deleted
+                ? () => handleOpenForwardMessages([pdfViewerTarget])
+                : undefined
+            }
+          />
+        );
+      })()}
+
+      <ChatMessageInfoModal
+        open={Boolean(messageInfoTarget)}
+        onClose={() => setMessageInfoTarget(null)}
+        mode="group"
+        previewText={
+          messageInfoTarget ? buildMessageReplyPreviewText(messageInfoTarget) : ""
+        }
+        sentAt={messageInfoTarget?.created_at}
+        status={messageInfoTarget?.status}
+        deliveredAt={messageInfoTarget?.delivered_at}
+        readAt={messageInfoTarget?.read_at}
+        playedAt={messageInfoTarget?.played_at}
+        isAudio={messageInfoTarget?.message_type === "audio"}
+        groupParticipantCount={activeGroup?.participant_count ?? 1}
+        groupReceipts={messageInfoTarget?.receipts_json}
+        resolveParticipantLabel={(key, entry) => {
+          const tok = key.split("@")[0]?.split(":")[0]?.trim().toLowerCase() || "";
+          const phoneDigits = (entry.phone || "").replace(/\D+/g, "");
+          const matched =
+            (tok ? participantLookup.get(tok) : undefined) ||
+            (phoneDigits ? participantLookup.get(phoneDigits) : undefined);
+          return matched?.display_name || entry.name || entry.phone || null;
+        }}
+      />
+
       <SliceSettingsDrawer
         open={isSliceDrawerOpen}
         onClose={() => setIsSliceDrawerOpen(false)}
@@ -2915,6 +3442,108 @@ export const ConversaGroupsView: React.FC = () => {
         sliceLabel="Grupos de WhatsApp"
         sliceSlug="crm/grupos"
       />
+
+      {isFavoriteMode && (
+        <Modal
+          open={isAddToFolderOpen}
+          onClose={() => {
+            if (!assigningPickerGroupId) setIsAddToFolderOpen(false);
+          }}
+          title="Adicionar Grupo à Pasta"
+          subtitle={
+            favoriteFolder
+              ? `Vincular grupo em ${favoriteFolder.name}.`
+              : undefined
+          }
+          size="md"
+          subHeader={
+            <ClearableInput
+              placeholder="Buscar grupo por assunto, JID ou instância..."
+              value={pickerSearch}
+              onChange={(e) => setPickerSearch(e.target.value)}
+              onClear={() => setPickerSearch("")}
+              leftIcon={<IconSearch size={14} />}
+              className="h-8 text-xs"
+            />
+          }
+          footer={
+            <div className="flex w-full items-center justify-end">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setIsAddToFolderOpen(false)}
+                disabled={Boolean(assigningPickerGroupId)}
+              >
+                Fechar
+              </Button>
+            </div>
+          }
+        >
+          <div className="space-y-2">
+            {pickerError && (
+              <div
+                role="alert"
+                className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+              >
+                {pickerError}
+              </div>
+            )}
+            {loadingPickerGroups ? (
+              <div className="py-8 text-center text-xs text-muted-foreground">
+                Carregando grupos do workspace...
+              </div>
+            ) : filteredPickerGroups.length === 0 ? (
+              <div className="py-8 text-center text-xs text-muted-foreground">
+                Nenhum grupo encontrado.
+              </div>
+            ) : (
+              <div className="divide-y divide-border/60 rounded-lg border border-border/60">
+                {filteredPickerGroups.map((g) => {
+                  const isInCurrentFolder =
+                    g.favorite_folder_id === favoriteFolderId;
+                  return (
+                    <div
+                      key={g.id}
+                      className="flex items-center justify-between gap-3 px-3 py-2.5"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-xs font-semibold text-foreground truncate">
+                          {g.subject}
+                        </div>
+                        <div className="text-[11px] text-muted-foreground truncate">
+                          <span className="font-mono">{g.group_jid}</span> ·{" "}
+                          {g.instance_name}
+                          {g.favorite_folder_name && !isInCurrentFolder
+                            ? ` · Em: ${g.favorite_folder_name}`
+                            : ""}
+                        </div>
+                      </div>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant={isInCurrentFolder ? "outline" : "default"}
+                        disabled={
+                          isInCurrentFolder || Boolean(assigningPickerGroupId)
+                        }
+                        data-testid={`favorite-picker-add-group-${g.id}`}
+                        onClick={() => void handleAssignPickerGroup(g.id)}
+                        className="h-7 px-2.5 text-xs shrink-0"
+                      >
+                        {isInCurrentFolder
+                          ? "Nesta pasta"
+                          : assigningPickerGroupId === g.id
+                            ? "Adicionando..."
+                            : "Adicionar"}
+                      </Button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </Modal>
+      )}
     </div>
   );
 };

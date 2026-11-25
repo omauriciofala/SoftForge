@@ -58,7 +58,7 @@ const STATUS_STYLE: Record<string, { label: string; dotClass: string; textClass:
 };
 
 const STAGE_CHIPS: Array<{ key: string; label: string }> = [
-  { key: "new", label: "1. Nova" },
+  { key: "new", label: "1. Aberta" },
   { key: "interview", label: "2. Entrevista" },
   { key: "planned", label: "3. Plano" },
   { key: "in_progress", label: "4. Em Execução" },

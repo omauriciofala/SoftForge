@@ -477,10 +477,10 @@ async def _handle_unfinished_task_on_close(
                     status_label = "em 2. Entrevista"
                 elif task.status == DevTaskStatus.NEW.value:
                     task.status = DevTaskStatus.NEW.value
-                    status_label = "em 1. Nova"
+                    status_label = "em 1. Aberta"
                 elif task.status == DevTaskStatus.DRAFT.value:
                     task.status = DevTaskStatus.DRAFT.value
-                    status_label = "em 1. Nova · Rascunho"
+                    status_label = "em 1. Aberta · Rascunho"
                 else:
                     task.status = DevTaskStatus.PLANNED.value
                     status_label = "em 3. Plano"
@@ -1087,7 +1087,9 @@ class LocalPtyManager:
         if not sess.closed and changed:
             try:
                 _set_winsize(sess.master_fd, rows, cols)
-                os.killpg(os.getpgid(sess.pid), signal.SIGWINCH)
+                pgid = os.getpgid(sess.pid)
+                if pgid > 1 and pgid != os.getpgrp():
+                    os.killpg(pgid, signal.SIGWINCH)
             except OSError:
                 pass
 
@@ -1106,8 +1108,11 @@ class LocalPtyManager:
             pass
         try:
             pgid = os.getpgid(sess.pid)
-            os.killpg(pgid, signal.SIGHUP)
-            os.killpg(pgid, signal.SIGTERM)
+            if pgid > 1 and pgid != os.getpgrp():
+                os.killpg(pgid, signal.SIGHUP)
+                os.killpg(pgid, signal.SIGTERM)
+            elif sess.pid > 0:
+                os.kill(sess.pid, signal.SIGTERM)
         except OSError:
             pass
         try:

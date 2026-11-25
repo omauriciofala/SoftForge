@@ -1,11 +1,11 @@
 ---
-name: observa-softforge.redepronta.com
-description: "Rotina de observação e monitoramento de logs do SoftForge disparada sob demanda pelo comando /observa-softforge.redepronta.com. Varre PRODUÇÃO (uso real) antes de DESENVOLVIMENTO (features/guardrails), usando um critério objetivo de logs, e devolve um relatório curto com prioridades. Processo manual: só executa quando o usuário chama o comando (sem daemon/cron contínuo)."
+name: sf-observa
+description: "Rotina de observação e monitoramento de logs do SoftForge disparada sob demanda pelo comando /sf-observa. Varre PRODUÇÃO (uso real) antes de DESENVOLVIMENTO (features/guardrails), usando um critério objetivo de logs, e devolve um relatório curto com prioridades. Processo manual: só executa quando o usuário chama o comando (sem daemon/cron contínuo)."
 ---
 
-# Observador do SoftForge — `/observa-softforge.redepronta.com`
+# Observador do SoftForge — `/sf-observa`
 
-Skill que materializa o comando **`/observa-softforge.redepronta.com`**: rotina manual (sob demanda) de **monitoramento de logs** do projeto `softforge.redepronta.com`, no papel de observador de melhorias. Nunca executa sozinha; só quando o usuário digitar o comando ou pedir na sessão.
+Skill que materializa o comando **`/sf-observa`**: rotina manual (sob demanda) de **monitoramento de logs** do projeto `softforge.redepronta.com`, no papel de observador de melhorias. Nunca executa sozinha; só quando o usuário digitar o comando ou pedir na sessão.
 
 **Princípio central:** a verificação de logs contempla **produção primeiro** (uso do sistema em produção: containers `softforge-prod-*`, incidentes de negócio persistidos, erros 5xx/`unhealthy`), **depois desenvolvimento** (features novas, guardrails). Não é só "olhar o dev".
 
@@ -15,11 +15,11 @@ Skill que materializa o comando **`/observa-softforge.redepronta.com`**: rotina 
 
 ---
 
-## Critério de monitoramento de logs (o que observar)
+## Critério de Monitoramento de Logs (O que Observar)
 
 Ordem de varredura — **produção primeiro, dev em seguida**:
 
-### 1. Produção (uso real)
+### 1. Produção (Uso Real)
 - **Containers** `softforge-prod-*` (api/web/worker/whatsapp-gateway): status `healthy`/`unhealthy`; retirar `docker logs --tail`.
   - Sinal-chave: `unhealthy` — investigar se é **falso-positivo de healthcheck** (worker processa normal mas healthcheck não responde) ou real.
 - **Incidentes de negócio persistidos** (via fila `record_system_incident_task` — ex.: `SLOW_REQUEST`, `INC-…`): listar os mais recentes; `SLOW_REQUEST` novo é sinal de degradação.
@@ -30,13 +30,13 @@ Ordem de varredura — **produção primeiro, dev em seguida**:
 - Containers `softforge-dev-*`: `unhealthy`, erros novos.
 - **Guardrails:** `./tools/sf-cli/target/release/sf audit-design` e `python3 tools/scripts/verify.py` — se falharem, regressão estrutural.
 
-### 3. Infra adjacente (checagem leve)
+### 3. Infra Adjacente (Checagem Leve)
 - `softforge-prod-postgres` / `softforge-prod-redis`: `healthy`.
 - Traefik/nginx (se aplicável): presença de 5xx sustentados.
 
 ---
 
-## Sinais que acendem alerta (limiar → ação)
+## Sinais que Acendem Alerta (Limiar → Ação)
 
 | Sinal | Limiar | Ação (no relatório) |
 |---|---|---|
@@ -48,7 +48,7 @@ Ordem de varredura — **produção primeiro, dev em seguida**:
 
 ---
 
-## Comportamento padrão ao detectar sinal
+## Comportamento Padrão ao Detectar Sinal
 
 **Só reportar, não agir.** O relatório entrega o achado + **prioridade sugerida**; é o usuário quem decide o próximo passo (criar tarefa, corrigir, ignorar). Respeita o fluxo Dev-First: nenhuma correção é feita por iniciativa do observador.
 
@@ -59,7 +59,7 @@ Formato mínimo do relatório (curto, PT-BR):
 
 ---
 
-## Como executar (fluxo)
+## Como Executar (Fluxo)
 
 1. Execute o utilitário oficial:
    ```bash

@@ -4099,6 +4099,326 @@ async def test_conversa_group_open_direct_chat_flow_and_rbac(
     assert res_other_ws.status_code == 404
 
 
+@pytest.mark.asyncio
+async def test_conversa_pdf_document_enrichment_in_thread_and_group(client: AsyncClient) -> None:
+    """Valida retorno de media_thumbnail_url, media_page_count e media_file_size_bytes em PDFs 1:1 e grupo."""
+    import io
+
+    from PIL import Image
+
+    imgs = [Image.new("RGB", (280, 380), (255, 255, 255)) for _ in range(2)]
+    buf = io.BytesIO()
+    imgs[0].save(buf, format="PDF", save_all=True, append_images=imgs[1:])
+    pdf_bytes = buf.getvalue()
+    pdf_b64 = f"data:application/pdf;base64,{base64.b64encode(pdf_bytes).decode('ascii')}"
+
+    workspace_id, headers = await _setup_workspace(client, "pdfdoc")
+
+    # 1. Conversa 1:1
+    c_resp = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/conversa/contacts",
+        json={
+            "name": "Cliente PDF",
+            "wa_identity": "5511944443333@s.whatsapp.net",
+            "phone": "5511944443333",
+            "channel": "whatsapp",
+        },
+        headers=headers,
+    )
+    assert c_resp.status_code == 201
+    contact_id = c_resp.json()["id"]
+
+    t_resp = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/conversa/threads",
+        json={"contact_id": contact_id, "channel": "whatsapp"},
+        headers=headers,
+    )
+    assert t_resp.status_code == 201
+    thread_id = t_resp.json()["id"]
+
+    post_t_msg = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/conversa/threads/{thread_id}/messages",
+        json={
+            "message_type": "document",
+            "body": "",
+            "media_data": pdf_b64,
+            "media_filename": "proposta_servicos.pdf",
+            "media_mime_type": "application/pdf",
+        },
+        headers=headers,
+    )
+    assert post_t_msg.status_code == 201
+    t_msg = post_t_msg.json()
+    assert t_msg["media_page_count"] == 2
+    assert t_msg["media_file_size_bytes"] == len(pdf_bytes)
+    assert t_msg["media_thumbnail_url"]
+    assert "/api/v1/storage/files/" in t_msg["media_thumbnail_url"]
+    assert "/thumbnail" in t_msg["media_thumbnail_url"]
+
+    list_t_msgs = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/conversa/threads/{thread_id}/messages",
+        headers=headers,
+    )
+    assert list_t_msgs.status_code == 200
+    listed_t = list_t_msgs.json()[0]
+    assert listed_t["media_page_count"] == 2
+    assert listed_t["media_file_size_bytes"] == len(pdf_bytes)
+    assert listed_t["media_thumbnail_url"] == t_msg["media_thumbnail_url"]
+
+    thumb_get = await client.get(listed_t["media_thumbnail_url"], headers=headers)
+    assert thumb_get.status_code == 200
+    assert "image/webp" in thumb_get.headers["content-type"]
+
+    # 2. Grupo WhatsApp
+    g_resp = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/conversa/groups",
+        json={
+            "group_jid": "12036309998887@g.us",
+            "instance_name": "instancia-pdf",
+            "subject": "Grupo Documentos PDF",
+            "participant_count": 10,
+            "is_monitored": True,
+        },
+        headers=headers,
+    )
+    assert g_resp.status_code == 201
+    group_id = g_resp.json()["id"]
+
+    post_g_msg = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/conversa/groups/{group_id}/messages",
+        json={
+            "direction": "outbound",
+            "message_type": "document",
+            "body": "",
+            "media_data": pdf_b64,
+            "media_filename": "manual_grupo.pdf",
+            "media_mime_type": "application/pdf",
+        },
+        headers=headers,
+    )
+    assert post_g_msg.status_code == 201
+    g_msg = post_g_msg.json()
+    assert g_msg["media_page_count"] == 2
+    assert g_msg["media_file_size_bytes"] == len(pdf_bytes)
+    assert g_msg["media_thumbnail_url"]
+
+    list_g_msgs = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/conversa/groups/{group_id}/messages",
+        headers=headers,
+    )
+    assert list_g_msgs.status_code == 200
+    listed_g = list_g_msgs.json()[0]
+    assert listed_g["media_page_count"] == 2
+    assert listed_g["media_file_size_bytes"] == len(pdf_bytes)
+    assert listed_g["media_thumbnail_url"] == g_msg["media_thumbnail_url"]
+
+
+@pytest.mark.asyncio
+async def test_conversa_gateway_failure_records_failed_and_batch_last_message_meta(
+    client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """
+    Valida DKU-U2E (Conversa + Alembic + Gateway failed + lista lateral):
+    1. Colunas delivered_at/read_at/played_at e status/receipts_json existem no schema do banco.
+    2. Erro HTTP 500 em instância conectada grava `status="failed"` (em 1:1 e Grupo), nunca `"sent"`.
+    3. `GET /conversa/threads` e `GET /conversa/groups` retornam `last_message_direction` e `last_message_status`.
+    4. `list_group_messages` enriquece nomes amigáveis em `receipts_json`.
+    """
+    import httpx
+    from sqlalchemy import inspect as sa_inspect
+
+    import src.core.database as core_db
+
+    # 1. Aderência ORM x banco (colunas criadas pela migração 0064)
+    async with core_db.engine.connect() as conn:
+        def _inspect_cols(sync_conn: Any) -> tuple[set[str], set[str]]:
+            insp = sa_inspect(sync_conn)
+            t_cols = {c["name"] for c in insp.get_columns("conversa_thread_messages")}
+            g_cols = {c["name"] for c in insp.get_columns("conversa_whatsapp_group_messages")}
+            return t_cols, g_cols
+
+        thread_cols, group_cols = await conn.run_sync(_inspect_cols)
+    assert {"delivered_at", "read_at", "played_at"}.issubset(thread_cols)
+    assert {"status", "delivered_at", "read_at", "played_at", "receipts_json"}.issubset(group_cols)
+
+    fail_gateway = True
+    seq = 0
+    real_async_client = httpx.AsyncClient
+
+    def _gw_handler(request: httpx.Request) -> httpx.Response:
+        nonlocal seq
+        url_str = str(request.url)
+        if request.method == "POST" and "/messages" in url_str:
+            if fail_gateway:
+                return httpx.Response(500, json={"error": "gateway offline"})
+            seq += 1
+            return httpx.Response(200, json={"ok": True, "message_id": f"WA_CONV_META_{seq}"})
+        return httpx.Response(200, json={"ok": True, "app_state_synced": True})
+
+    transport = httpx.MockTransport(_gw_handler)
+
+    class _PatchedClient(real_async_client):
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            kwargs["transport"] = transport
+            super().__init__(*args, **kwargs)
+
+    monkeypatch.setattr("src.slices.whatsapp.service.httpx.AsyncClient", _PatchedClient)
+    monkeypatch.setattr("src.slices.conversa.service.httpx.AsyncClient", _PatchedClient)
+
+    workspace_id, headers = await _setup_workspace(client, "meta-fail")
+
+    inst = (
+        await client.post(
+            f"/api/v1/workspaces/{workspace_id}/whatsapp/instances",
+            json={"name": "inst-meta"},
+            headers=headers,
+        )
+    ).json()
+    inst_id = inst["id"]
+    await client.post(
+        "/api/v1/whatsapp/webhook",
+        json={
+            "event": "whatsapp.instance.connected",
+            "payload": {"instance_id": inst_id, "phone": "5511900008888", "jid": "5511900008888@s.whatsapp.net"},
+        },
+    )
+
+    # Criar contato conhecido para testar enriquecimento de nome em receipts_json
+    await client.post(
+        f"/api/v1/workspaces/{workspace_id}/conversa/inbound",
+        json={
+            "channel": "whatsapp",
+            "wa_identity": "5511955554444@s.whatsapp.net",
+            "phone": "5511955554444",
+            "profile_name": "Fernanda Cliente",
+            "message_type": "text",
+            "body": "Boa tarde!",
+        },
+        headers=headers,
+    )
+    threads_before = (
+        await client.get(f"/api/v1/workspaces/{workspace_id}/conversa/threads", headers=headers)
+    ).json()
+    thread_id = threads_before[0]["id"]
+    assert threads_before[0]["last_message_direction"] == "inbound"
+    assert threads_before[0]["last_message_status"] == "delivered"
+
+    # 2. Erro HTTP 500 no gateway grava status="failed" no 1:1 e reflete na lista lateral
+    failed_1to1 = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/conversa/threads/{thread_id}/messages",
+        json={"message_type": "text", "body": "Tentativa com erro 500"},
+        headers=headers,
+    )
+    assert failed_1to1.status_code == 201
+    assert failed_1to1.json()["status"] == "failed"
+
+    threads_failed = (
+        await client.get(f"/api/v1/workspaces/{workspace_id}/conversa/threads", headers=headers)
+    ).json()
+    assert threads_failed[0]["last_message_direction"] == "outbound"
+    assert threads_failed[0]["last_message_status"] == "failed"
+
+    # Grupo com HTTP 500 também grava status="failed" e aparece em list_groups
+    grp = (
+        await client.post(
+            f"/api/v1/workspaces/{workspace_id}/conversa/groups",
+            json={
+                "group_jid": "120363888111222@g.us",
+                "instance_name": "inst-meta",
+                "subject": "Grupo Falha Meta",
+                "participant_count": 2,
+                "is_monitored": True,
+            },
+            headers=headers,
+        )
+    ).json()
+    group_id = grp["id"]
+    failed_grp = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/conversa/groups/{group_id}/messages",
+        json={"direction": "outbound", "message_type": "text", "body": "Erro no grupo"},
+        headers=headers,
+    )
+    assert failed_grp.status_code == 201
+    assert failed_grp.json()["status"] == "failed"
+
+    groups_failed = (
+        await client.get(f"/api/v1/workspaces/{workspace_id}/conversa/groups", headers=headers)
+    ).json()
+    assert groups_failed[0]["last_message_direction"] == "outbound"
+    assert groups_failed[0]["last_message_status"] == "failed"
+
+    # 3. Sucesso no gateway + receipt read atualiza lista lateral e enriquece nome em receipts_json
+    fail_gateway = False
+    ok_1to1 = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/conversa/threads/{thread_id}/messages",
+        json={"message_type": "text", "body": "Mensagem enviada ok"},
+        headers=headers,
+    )
+    assert ok_1to1.status_code == 201
+    assert ok_1to1.json()["status"] == "sent"
+
+    ok_grp = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/conversa/groups/{group_id}/messages",
+        json={"direction": "outbound", "message_type": "text", "body": "Mensagem grupo ok"},
+        headers=headers,
+    )
+    assert ok_grp.status_code == 201
+    assert ok_grp.json()["status"] == "sent"
+
+    # Webhook de leitura 1:1
+    await client.post(
+        "/api/v1/whatsapp/webhook",
+        json={
+            "event": "whatsapp.message.receipt",
+            "payload": {
+                "instance_id": inst_id,
+                "chat_jid": "5511955554444@s.whatsapp.net",
+                "message_ids": ["WA_CONV_META_1"],
+                "status": "read",
+                "receipt_type": "read",
+                "timestamp": "2026-11-24T15:00:00Z",
+            },
+        },
+    )
+    # Webhook de leitura grupo sem `sender_name` -> list_group_messages enriquece via Contato (`Fernanda Cliente`)
+    await client.post(
+        "/api/v1/whatsapp/webhook",
+        json={
+            "event": "whatsapp.message.receipt",
+            "payload": {
+                "instance_id": inst_id,
+                "chat_jid": "120363888111222@g.us",
+                "sender_jid": "5511955554444@s.whatsapp.net",
+                "is_group": True,
+                "message_ids": ["WA_CONV_META_2"],
+                "status": "read",
+                "receipt_type": "read",
+                "timestamp": "2026-11-24T15:01:00Z",
+            },
+        },
+    )
+
+    threads_read = (
+        await client.get(f"/api/v1/workspaces/{workspace_id}/conversa/threads", headers=headers)
+    ).json()
+    assert threads_read[0]["last_message_direction"] == "outbound"
+    assert threads_read[0]["last_message_status"] == "read"
+
+    groups_read = (
+        await client.get(f"/api/v1/workspaces/{workspace_id}/conversa/groups", headers=headers)
+    ).json()
+    assert groups_read[0]["last_message_direction"] == "outbound"
+    assert groups_read[0]["last_message_status"] == "read"
+
+    g_msgs = (
+        await client.get(f"/api/v1/workspaces/{workspace_id}/conversa/groups/{group_id}/messages", headers=headers)
+    ).json()
+    last_g = g_msgs[-1]
+    assert last_g["receipts_json"]["5511955554444@s.whatsapp.net"]["name"] == "Fernanda Cliente"
+
+
+
 
 
 

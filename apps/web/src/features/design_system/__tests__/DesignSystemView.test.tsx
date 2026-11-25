@@ -165,12 +165,12 @@ describe("DesignSystemView — Vitrine limpa e sem poluição textual", () => {
     expect(screen.queryByRole("button", { name: "Opções da página" })).toBeNull();
   });
 
-  it("renderiza /design/botoes-acoes sem 'Regra Pétrea', sem frases tutoriais e com rótulos enxutos de 1 palavra PT-BR", () => {
+  it("renderiza /design/botoes-acoes focado em <Button /> sem Menu Kebab e com rótulos enxutos PT-BR", () => {
     mockSegments = ["design", "botoes-acoes"];
     render(<DesignSystemView />);
 
     expect(screen.getByText("Botões (<Button />)")).toBeInTheDocument();
-    expect(screen.getByText("Menu Kebab (<ActionMenu />)")).toBeInTheDocument();
+    expect(screen.queryByText("Menu Kebab (<ActionMenu />)")).toBeNull();
     expect(screen.getByRole("button", { name: "Primária" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Secundária" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Auxiliar" })).toBeInTheDocument();
@@ -178,10 +178,20 @@ describe("DesignSystemView — Vitrine limpa e sem poluição textual", () => {
     expect(screen.getByRole("button", { name: "Excluir" })).toBeInTheDocument();
 
     expect(screen.queryByText(/Regra Pétrea/i)).toBeNull();
-    expect(screen.queryByText(/Clique no botão Kebab/i)).toBeNull();
-    expect(screen.queryByText(/Observe que cada item/i)).toBeNull();
     expect(screen.queryByText(/\(Default\)/i)).toBeNull();
     expect(screen.queryByText(/\(Outline\)/i)).toBeNull();
+  });
+
+  it("renderiza /design/menus-acao com <ActionMenu /> Kebab e <ChevronActionMenu /> sem 'Regra Pétrea' nem frases tutoriais", () => {
+    mockSegments = ["design", "menus-acao"];
+    render(<DesignSystemView />);
+
+    expect(screen.getByText("Menu Kebab (<ActionMenu />)")).toBeInTheDocument();
+    expect(screen.getByText("Menu de Seta (<ChevronActionMenu />)")).toBeInTheDocument();
+
+    expect(screen.queryByText(/Regra Pétrea/i)).toBeNull();
+    expect(screen.queryByText(/Clique no botão Kebab/i)).toBeNull();
+    expect(screen.queryByText(/Observe que cada item/i)).toBeNull();
 
     const kebabTrigger = screen.getByRole("button", { name: "Ações" });
     expect(kebabTrigger.className).toContain("h-7");
@@ -191,9 +201,20 @@ describe("DesignSystemView — Vitrine limpa e sem poluição textual", () => {
     expect(screen.getByRole("button", { name: "Visualizar" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Editar" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Anexos" })).toBeInTheDocument();
-    expect(screen.getAllByRole("button", { name: "Excluir" })).toHaveLength(2);
+    expect(screen.getByRole("button", { name: "Excluir" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Visualizar" }));
-    expect(screen.getByText("Visualizar")).toBeInTheDocument();
+    expect(screen.getAllByText("Visualizar").length).toBeGreaterThanOrEqual(1);
+
+    const mediaChevron = screen.getByTestId("demo-chevron-media");
+    expect(mediaChevron).toHaveAttribute("data-surface", "media");
+    expect(screen.getByTestId("demo-chevron-default")).toBeInTheDocument();
+    expect(screen.getByTestId("demo-chevron-inline")).toBeInTheDocument();
+
+    fireEvent.click(mediaChevron);
+    expect(screen.getByRole("button", { name: "Encaminhar" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Arquivos" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Arquivos" }));
+    expect(screen.getAllByText("Arquivos").length).toBeGreaterThanOrEqual(1);
   });
 
   it("remove avisos 'Regra Pétrea', etiquetas soltas e caixas DO/DON'T em /design/cores-tokens e /design/formularios-inputs", () => {
@@ -213,5 +234,33 @@ describe("DesignSystemView — Vitrine limpa e sem poluição textual", () => {
     expect(screen.queryByText(/Botão \(×\) automático/i)).toBeNull();
     expect(screen.queryByText(/border-destructive/i)).toBeNull();
     expect(screen.queryByText(/Padrão Canônico Obrigatório/i)).toBeNull();
+  });
+
+  it("preserva ListingFilters + DataTableCard e exibe demo interativa de PeriodListingFilters em /design/tabelas-grids", () => {
+    mockSegments = ["design", "tabelas-grids"];
+    render(<DesignSystemView />);
+
+    expect(screen.getByPlaceholderText("Filtrar...")).toBeInTheDocument();
+    expect(screen.getByTestId("period-listing-filters")).toBeInTheDocument();
+    expect(screen.getByTestId("period-selector-trigger")).toHaveTextContent("Outubro de 2026");
+    expect(screen.getByText("Total no período")).toBeInTheDocument();
+    expect(screen.getByText(/Exemplo de Uso — <PeriodListingFilters \/>/i)).toBeInTheDocument();
+  });
+
+  it("renderiza seção /design/feed-chat com <ChatFeed />, <ChatComposer />, divisor diário e acessibilidade", () => {
+    mockSegments = ["design", "feed-chat"];
+    render(<DesignSystemView />);
+
+    expect(screen.getByTestId("chat-feed-scroll-container")).toBeInTheDocument();
+    expect(screen.getAllByTestId("chat-date-divider").length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByTestId("drawer-accessibility-section")).toBeInTheDocument();
+    expect(
+      screen.getByText(/Exemplo de Uso — <ChatFeed \/> \+ <ChatComposer \/>/i)
+    ).toBeInTheDocument();
+
+    const input = screen.getByPlaceholderText(/Escreva uma mensagem de teste/i);
+    fireEvent.change(input, { target: { value: "Mensagem nova na vitrine" } });
+    fireEvent.click(screen.getByRole("button", { name: "Enviar" }));
+    expect(screen.getByText("Mensagem nova na vitrine")).toBeInTheDocument();
   });
 });

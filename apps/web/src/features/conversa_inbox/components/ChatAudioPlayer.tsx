@@ -7,6 +7,7 @@ import {
   IconCopy,
   IconFileText,
   IconLoader2,
+  IconMicrophone,
   IconPlayerPauseFilled,
   IconPlayerPlayFilled,
   IconRefresh,
@@ -24,6 +25,7 @@ export interface ChatAudioPlayerProps {
   messageId: string;
   src: string;
   direction?: "inbound" | "outbound";
+  isPlayedByRecipient?: boolean;
   compact?: boolean;
   className?: string;
   registerHandle?: (messageId: string, handle: ChatAudioPlaybackHandle | null) => void;
@@ -123,6 +125,7 @@ export const ChatAudioPlayer: React.FC<ChatAudioPlayerProps> = ({
   messageId,
   src,
   direction = "inbound",
+  isPlayedByRecipient = false,
   compact = false,
   className,
   registerHandle,
@@ -511,6 +514,25 @@ export const ChatAudioPlayer: React.FC<ChatAudioPlayerProps> = ({
             )}
             <span>{hasError ? "Erro ao carregar" : timeLabel}</span>
           </span>
+          {direction === "outbound" && (
+            <span
+              data-testid="chat-audio-played-mic"
+              data-played={isPlayedByRecipient ? "true" : "false"}
+              title={
+                isPlayedByRecipient
+                  ? "Áudio ouvido pelo destinatário"
+                  : "Áudio enviado"
+              }
+              className={cn(
+                "inline-flex items-center shrink-0 transition-colors",
+                isPlayedByRecipient
+                  ? "text-sky-500 dark:text-sky-400"
+                  : "text-muted-foreground/70"
+              )}
+            >
+              <IconMicrophone size={12} stroke={2} />
+            </span>
+          )}
         </div>
       </div>
 

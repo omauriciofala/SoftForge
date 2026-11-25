@@ -28,6 +28,12 @@ import { DataTableCard, EmptyState } from "@/components/ui/data-table-card";
 import { MarkdownRenderer } from "@/components/ui/markdown-renderer";
 import { Modal } from "@/components/ui/modal";
 import { ListingFilters, ListingHeader } from "@/components/ui/page-header";
+import {
+  PeriodListingFilters,
+  formatDateBrShort,
+  matchesIsoDatePeriod,
+  type PeriodFilterChip,
+} from "@/components/ui/period-listing-filters";
 import { SearchableSelect, type SearchableOption } from "@/components/ui/searchable-select";
 import { parseAppRouteSegments } from "@/features/registry";
 import { EntityAttachments } from "@/features/storage/EntityAttachments";
@@ -41,6 +47,8 @@ import {
   type InterviewTabKey,
   InterviewWorkspaceModal,
 } from "./InterviewWorkspaceModal";
+import { AnswerQuestionModal } from "./AnswerQuestionModal";
+import type { AnswerQuestionResponse } from "./interviewApi";
 import { TaskPromptModal } from "./TaskPromptModal";
 import type { DevTaskSelfEvaluation } from "./interviewUtils";
 import { estimatePromptTokens } from "./promptEditorUtils";
@@ -61,6 +69,8 @@ type StatusFilterKey =
 const SUB_ROUTE_TO_STATUS: Record<string, StatusFilterKey> = {
   todas: "all",
   all: "all",
+  abertas: "new",
+  aberta: "new",
   nova: "new",
   new: "new",
   rascunho: "draft",
@@ -124,6 +134,8 @@ export interface DevTask {
   project_name?: string | null;
   project_slug?: string | null;
   project_dev_path?: string | null;
+  assistant_id?: string | null;
+  assistant_name?: string | null;
   title: string;
   instruction: string | null;
   description: string | null;
@@ -182,12 +194,12 @@ const PRIORITY_META: Record<string, { label: string; className: string }> = {
 
 const STATUS_META: Record<string, { label: string; dotClass: string; textClass: string }> = {
   new: {
-    label: "1. Nova",
+    label: "1. Aberta",
     dotClass: "bg-indigo-500",
     textClass: "font-medium text-indigo-600 dark:text-indigo-400",
   },
   draft: {
-    label: "1. Nova · Rascunho",
+    label: "1. Aberta · Rascunho",
     dotClass: "bg-slate-400",
     textClass: "text-muted-foreground",
   },
@@ -239,7 +251,7 @@ const STATUS_META: Record<string, { label: string; dotClass: string; textClass: 
 };
 
 const PIPELINE_STAGES: { key: string; label: string }[] = [
-  { key: "new", label: "1. Nova" },
+  { key: "new", label: "1. Aberta" },
   { key: "interview", label: "2. Entrevista" },
   { key: "planned", label: "3. Plano" },
   { key: "in_progress", label: "4. Em Execução" },
@@ -259,7 +271,7 @@ function getTaskInstruction(task: DevTask): string {
 }
 
 function normalizeStatusKey(status: string): string {
-  if (status === "nova") return "new";
+  if (status === "abertas" || status === "aberta" || status === "nova") return "new";
   if (status === "rascunho") return "draft";
   if (status === "todo") return "planned";
   if (status === "homologation") return "review";
@@ -284,6 +296,8 @@ export const DevTasksView: React.FC = () => {
   );
   const [sliceFilter, setSliceFilter] = useState<string>("");
   const [typeFilter, setTypeFilter] = useState<string>("");
+  const [priorityFilter, setPriorityFilter] = useState<string>("");
+  const [periodFilter, setPeriodFilter] = useState<string>("all");
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [page, setPage] = useState<number>(1);
   const pageSize = 15;
@@ -317,6 +331,8 @@ export const DevTasksView: React.FC = () => {
   const [showReopenForm, setShowReopenForm] = useState(false);
   const [reopenReason, setReopenReason] = useState("");
   const [isReopening, setIsReopening] = useState(false);
+  const [answeringQuestion, setAnsweringQuestion] = useState<string | null>(null);
+  const [answerFeedback, setAnswerFeedback] = useState<string | null>(null);
   const [executionBanner, setExecutionBanner] = useState<{
     taskCode: string;
     agentRoute: string;
@@ -387,6 +403,8 @@ export const DevTasksView: React.FC = () => {
       setReturnReason("");
       setShowReopenForm(false);
       setReopenReason("");
+      setAnsweringQuestion(null);
+      setAnswerFeedback(null);
       setActionError(null);
       return;
     }
@@ -482,7 +500,7 @@ export const DevTasksView: React.FC = () => {
     []
   );
 
-  const filteredTasks = useMemo(() => {
+  const periodAndAttributeFilteredTasks = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     const selectedProj = projectFilter
       ? projectsList.find(
@@ -492,15 +510,7 @@ export const DevTasksView: React.FC = () => {
         )
       : undefined;
     return tasks.filter((t) => {
-      const normalized = normalizeStatusKey(t.status);
-      if (statusTab === "new" && normalized !== "new" && normalized !== "draft") return false;
-      if (statusTab === "draft" && normalized !== "draft") return false;
-      if (statusTab === "interview" && normalized !== "interview") return false;
-      if (statusTab === "planned" && normalized !== "planned") return false;
-      if (statusTab === "in_progress" && normalized !== "in_progress") return false;
-      if (statusTab === "review" && normalized !== "review") return false;
-      if (statusTab === "completed" && normalized !== "completed") return false;
-      if (statusTab === "blocked" && normalized !== "blocked" && normalized !== "failed") {
+      if (statusTab === "all" && periodFilter !== "all" && !matchesIsoDatePeriod(t.created_at, periodFilter)) {
         return false;
       }
       if (projectFilter) {
@@ -516,6 +526,7 @@ export const DevTasksView: React.FC = () => {
       }
       if (sliceFilter && (t.slice_name || "core") !== sliceFilter) return false;
       if (typeFilter && t.task_type !== typeFilter) return false;
+      if (priorityFilter && t.priority !== priorityFilter) return false;
 
       if (q) {
         const numStr = formatTaskNumber(t).toLowerCase();
@@ -540,7 +551,75 @@ export const DevTasksView: React.FC = () => {
       }
       return true;
     });
-  }, [tasks, projectsList, statusTab, projectFilter, sliceFilter, typeFilter, searchQuery]);
+  }, [tasks, projectsList, statusTab, periodFilter, projectFilter, sliceFilter, typeFilter, priorityFilter, searchQuery]);
+
+  const filteredTasks = useMemo(() => {
+    return periodAndAttributeFilteredTasks.filter((t) => {
+      const normalized = normalizeStatusKey(t.status);
+      if (statusTab === "new" && normalized !== "new" && normalized !== "draft") return false;
+      if (statusTab === "draft" && normalized !== "draft") return false;
+      if (statusTab === "interview" && normalized !== "interview") return false;
+      if (statusTab === "planned" && normalized !== "planned") return false;
+      if (statusTab === "in_progress" && normalized !== "in_progress") return false;
+      if (statusTab === "review" && normalized !== "review") return false;
+      if (statusTab === "completed" && normalized !== "completed") return false;
+      if (statusTab === "blocked" && normalized !== "blocked" && normalized !== "failed") {
+        return false;
+      }
+      return true;
+    });
+  }, [periodAndAttributeFilteredTasks, statusTab]);
+
+  const periodTaskTotals = useMemo(() => {
+    let backlog = 0;
+    let inProgress = 0;
+    let review = 0;
+    let completed = 0;
+    for (const t of periodAndAttributeFilteredTasks) {
+      const st = normalizeStatusKey(t.status);
+      if (st === "draft" || st === "new" || st === "interview" || st === "planned") {
+        backlog += 1;
+      } else if (st === "in_progress") {
+        inProgress += 1;
+      } else if (st === "review") {
+        review += 1;
+      } else if (st === "completed") {
+        completed += 1;
+      }
+    }
+    return [
+      {
+        key: "backlog",
+        label: "Backlog",
+        value: backlog,
+      },
+      {
+        key: "in_progress",
+        label: "Em Execução",
+        value: inProgress,
+        valueClassName: "text-blue-600 dark:text-blue-400",
+      },
+      {
+        key: "review",
+        label: "Homologação",
+        value: review,
+        valueClassName: "text-amber-600 dark:text-amber-400",
+      },
+      {
+        key: "completed",
+        label: "Concluídas",
+        value: completed,
+        valueClassName: "text-emerald-600 dark:text-emerald-400",
+      },
+      {
+        key: "period_total",
+        label: "Total no período",
+        value: periodAndAttributeFilteredTasks.length,
+        highlight: true,
+        tooltip: "Quantidade total de tarefas no período e filtros selecionados.",
+      },
+    ];
+  }, [periodAndAttributeFilteredTasks]);
 
   const paginatedTasks = useMemo(() => {
     const start = (page - 1) * pageSize;
@@ -554,7 +633,7 @@ export const DevTasksView: React.FC = () => {
 
   useEffect(() => {
     setPage(1);
-  }, [statusTab, projectFilter, sliceFilter, typeFilter, searchQuery]);
+  }, [statusTab, periodFilter, projectFilter, sliceFilter, typeFilter, priorityFilter, searchQuery]);
 
   const selectedTask = useMemo(() => {
     const fromList = tasks.find((t) => t.id === selectedTaskId) || null;
@@ -569,7 +648,8 @@ export const DevTasksView: React.FC = () => {
       !selectedTaskId ||
       isPromptModalOpen ||
       Boolean(deletingDraftTask) ||
-      Boolean(interviewModalTask)
+      Boolean(interviewModalTask) ||
+      Boolean(answeringQuestion)
     ) {
       return;
     }
@@ -580,7 +660,7 @@ export const DevTasksView: React.FC = () => {
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [selectedTaskId, isPromptModalOpen, deletingDraftTask, interviewModalTask]);
+  }, [selectedTaskId, isPromptModalOpen, deletingDraftTask, interviewModalTask, answeringQuestion]);
 
   const handleCopyCliRef = (task: DevTask) => {
     const taskRef = formatTaskNumber(task) || task.id;
@@ -638,6 +718,35 @@ export const DevTasksView: React.FC = () => {
       if (!prev || prev.id !== updatedTask.id) return prev;
       return normalizeStatusKey(updatedTask.status) === "interview" ? updatedTask : null;
     });
+    void fetchTasks();
+  };
+
+  const isWorkspaceAdmin =
+    activeWorkspace?.role === "owner" || activeWorkspace?.role === "admin";
+  const answerableStages = useMemo(
+    () => new Set(["interview", "planned", "blocked", "review"]),
+    []
+  );
+
+  const handleQuestionAnswered = (result: AnswerQuestionResponse) => {
+    setSelectedTaskDetail(result.task);
+    setTasks((prev) =>
+      prev.map((item) => (item.id === result.task.id ? result.task : item))
+    );
+    setAnsweringQuestion(null);
+    setAnswerFeedback("Resposta registrada na Compilação e prontidão recalculada.");
+    window.setTimeout(() => {
+      setAnswerFeedback((prev) =>
+        prev === "Resposta registrada na Compilação e prontidão recalculada." ? null : prev
+      );
+    }, 4000);
+    if (activeWorkspace) {
+      window.dispatchEvent(
+        new CustomEvent("softforge:dev-tasks-changed", {
+          detail: { workspaceId: activeWorkspace.id },
+        })
+      );
+    }
     void fetchTasks();
   };
 
@@ -726,7 +835,7 @@ export const DevTasksView: React.FC = () => {
         (err as { response?: { data?: { message?: string; detail?: string } } })?.response?.data
           ?.message ||
         (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail ||
-        "Não foi possível confirmar a tarefa em 1. Nova.";
+        "Não foi possível confirmar a tarefa em 1. Aberta.";
       setActionError(detail);
       setErrorMsg(detail);
     } finally {
@@ -843,13 +952,20 @@ export const DevTasksView: React.FC = () => {
   };
 
   const hasActiveFilters = Boolean(
-    searchQuery.trim() || projectFilter || sliceFilter || typeFilter
+    searchQuery.trim() ||
+      projectFilter ||
+      sliceFilter ||
+      typeFilter ||
+      priorityFilter ||
+      (statusTab === "all" && periodFilter !== "all")
   );
 
   const clearInlineFilters = () => {
     setProjectFilter("");
     setSliceFilter("");
     setTypeFilter("");
+    setPriorityFilter("");
+    setPeriodFilter("all");
     setSearchQuery("");
     if (new URLSearchParams(search).has("project")) {
       navigate(pathname, { replace: true });
@@ -860,6 +976,8 @@ export const DevTasksView: React.FC = () => {
     setProjectFilter("");
     setSliceFilter("");
     setTypeFilter("");
+    setPriorityFilter("");
+    setPeriodFilter("all");
     setSearchQuery("");
     if (statusTab !== "all") {
       navigate("/ia/tarefas/todas");
@@ -868,10 +986,53 @@ export const DevTasksView: React.FC = () => {
     }
   };
 
+  const activePeriodFilterChips = useMemo<PeriodFilterChip[]>(() => {
+    const chips: PeriodFilterChip[] = [];
+    if (projectFilter) {
+      const projObj = projectsList.find(
+        (p) => p.id === projectFilter || p.slug.toLowerCase() === projectFilter.toLowerCase()
+      );
+      chips.push({
+        key: "project",
+        label: `Projeto: ${projObj?.name || projectFilter}`,
+        onClear: () => handleProjectFilterChange(""),
+      });
+    }
+    if (sliceFilter) {
+      chips.push({
+        key: "slice",
+        label: `Slice: ${sliceFilter}`,
+        onClear: () => setSliceFilter(""),
+      });
+    }
+    if (typeFilter) {
+      chips.push({
+        key: "type",
+        label: `Tipo: ${TASK_TYPE_LABELS[typeFilter] || typeFilter}`,
+        onClear: () => setTypeFilter(""),
+      });
+    }
+    if (priorityFilter) {
+      chips.push({
+        key: "priority",
+        label: `Prioridade: ${PRIORITY_META[priorityFilter]?.label || priorityFilter}`,
+        onClear: () => setPriorityFilter(""),
+      });
+    }
+    if (searchQuery.trim()) {
+      chips.push({
+        key: "search",
+        label: `Pesquisa: "${searchQuery.trim()}"`,
+        onClear: () => setSearchQuery(""),
+      });
+    }
+    return chips;
+  }, [projectFilter, projectsList, sliceFilter, typeFilter, priorityFilter, searchQuery]);
+
   return (
     <div className="space-y-4">
       <ListingHeader
-        title="Tarefas"
+        title="Tarefas de IA"
         subtitle="Pipeline de tarefas agênticas."
         primaryActionLabel="Nova Tarefa"
         onPrimaryAction={openCreateDraftModal}
@@ -930,56 +1091,160 @@ export const DevTasksView: React.FC = () => {
         </div>
       )}
 
-      <ListingFilters
-        searchValue={searchQuery}
-        onSearchChange={setSearchQuery}
-        searchPlaceholder="Buscar código, título ou slice..."
-        rightSlot={
-          <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap">
-            {projectOptions.length > 0 && (
-              <div className="w-44">
+      {statusTab === "all" ? (
+        <PeriodListingFilters
+          period={periodFilter}
+          onPeriodChange={setPeriodFilter}
+          searchValue={searchQuery}
+          onSearchChange={setSearchQuery}
+          searchPlaceholder="Buscar código, título ou slice..."
+          primaryFilterSlot={
+            projectOptions.length > 0 ? (
+              <div className="flex flex-col gap-1 min-w-[200px]">
+                <label className="text-xs font-normal text-muted-foreground">
+                  Projeto
+                </label>
                 <SearchableSelect
                   options={projectOptions}
                   value={projectFilter}
                   onChange={handleProjectFilterChange}
-                  placeholder="Projeto"
+                  placeholder="Todos os projetos"
                   searchPlaceholder="Buscar projeto..."
                 />
               </div>
-            )}
-            <div className="w-44">
-              <SearchableSelect
-                options={sliceOptions}
-                value={sliceFilter}
-                onChange={setSliceFilter}
-                placeholder="Slice"
-                searchPlaceholder="Buscar slice..."
-              />
+            ) : (
+              <div className="flex flex-col gap-1 min-w-[180px]">
+                <label className="text-xs font-normal text-muted-foreground">
+                  Slice
+                </label>
+                <SearchableSelect
+                  options={sliceOptions}
+                  value={sliceFilter}
+                  onChange={setSliceFilter}
+                  placeholder="Todas as slices"
+                  searchPlaceholder="Buscar slice..."
+                />
+              </div>
+            )
+          }
+          hasMoreFiltersActive={Boolean(
+            (projectOptions.length > 0 && sliceFilter) || typeFilter || priorityFilter
+          )}
+          onClearAllFilters={clearInlineFilters}
+          chips={activePeriodFilterChips}
+          moreFiltersContent={
+            <>
+              {projectOptions.length > 0 && (
+                <div className="space-y-1">
+                  <label className="text-xs font-normal text-muted-foreground">
+                    Slice
+                  </label>
+                  <select
+                    value={sliceFilter}
+                    onChange={(e) => setSliceFilter(e.target.value)}
+                    className="w-full h-8 px-2.5 text-xs font-medium rounded-lg border border-input bg-background text-foreground focus:outline-none focus:border-primary"
+                  >
+                    <option value="">Todas as slices</option>
+                    {sliceOptions.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label.replace(/^Slice:\s*/, "")}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              <div className="space-y-1">
+                <label className="text-xs font-normal text-muted-foreground">
+                  Tipo
+                </label>
+                <select
+                  value={typeFilter}
+                  onChange={(e) => setTypeFilter(e.target.value)}
+                  className="w-full h-8 px-2.5 text-xs font-medium rounded-lg border border-input bg-background text-foreground focus:outline-none focus:border-primary"
+                >
+                  <option value="">Todos os tipos</option>
+                  {Object.entries(TASK_TYPE_LABELS).map(([val, label]) => (
+                    <option key={val} value={val}>
+                      {label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-xs font-normal text-muted-foreground">
+                  Prioridade
+                </label>
+                <select
+                  value={priorityFilter}
+                  onChange={(e) => setPriorityFilter(e.target.value)}
+                  className="w-full h-8 px-2.5 text-xs font-medium rounded-lg border border-input bg-background text-foreground focus:outline-none focus:border-primary"
+                >
+                  <option value="">Todas as prioridades</option>
+                  {Object.entries(PRIORITY_META).map(([val, meta]) => (
+                    <option key={val} value={val}>
+                      {meta.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </>
+          }
+          totals={periodTaskTotals}
+        />
+      ) : (
+        <ListingFilters
+          searchValue={searchQuery}
+          onSearchChange={setSearchQuery}
+          searchPlaceholder="Buscar código, título ou slice..."
+          rightSlot={
+            <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap">
+              {projectOptions.length > 0 && (
+                <div className="w-44">
+                  <SearchableSelect
+                    options={projectOptions}
+                    value={projectFilter}
+                    onChange={handleProjectFilterChange}
+                    placeholder="Projeto"
+                    searchPlaceholder="Buscar projeto..."
+                  />
+                </div>
+              )}
+              <div className="w-44">
+                <SearchableSelect
+                  options={sliceOptions}
+                  value={sliceFilter}
+                  onChange={setSliceFilter}
+                  placeholder="Slice"
+                  searchPlaceholder="Buscar slice..."
+                />
+              </div>
+              <div className="w-40">
+                <SearchableSelect
+                  options={typeOptions}
+                  value={typeFilter}
+                  onChange={setTypeFilter}
+                  placeholder="Tipo"
+                  searchPlaceholder="Buscar tipo..."
+                />
+              </div>
+              {hasActiveFilters && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={clearInlineFilters}
+                  className="h-8 px-2 text-xs text-muted-foreground hover:text-foreground gap-1 shrink-0"
+                >
+                  <IconX size={13} />
+                  <span>Limpar</span>
+                </Button>
+              )}
             </div>
-            <div className="w-40">
-              <SearchableSelect
-                options={typeOptions}
-                value={typeFilter}
-                onChange={setTypeFilter}
-                placeholder="Tipo"
-                searchPlaceholder="Buscar tipo..."
-              />
-            </div>
-            {hasActiveFilters && (
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={clearInlineFilters}
-                className="h-8 px-2 text-xs text-muted-foreground hover:text-foreground gap-1 shrink-0"
-              >
-                <IconX size={13} />
-                <span>Limpar</span>
-              </Button>
-            )}
-          </div>
-        }
-      />
+          }
+        />
+      )}
 
       {(statusTab === "new" || statusTab === "draft") && draftCount > 0 && (
         <div
@@ -1000,10 +1265,10 @@ export const DevTasksView: React.FC = () => {
           ) : (
             <button
               type="button"
-              onClick={() => navigate("/ia/tarefas/nova")}
+              onClick={() => navigate("/ia/tarefas/abertas")}
               className="text-xs font-medium text-primary hover:underline"
             >
-              Ver todas em 1. Nova
+              Ver todas em 1. Aberta
             </button>
           )}
         </div>
@@ -1026,6 +1291,7 @@ export const DevTasksView: React.FC = () => {
               <th className="w-24 px-3 py-2.5">Tipo</th>
               <th className="w-24 px-3 py-2.5">Prioridade</th>
               <th className="px-3 py-2.5">Título</th>
+              <th className="w-28 px-3 py-2.5 whitespace-nowrap">Data</th>
               <th className="w-40 px-3 py-2.5">Estágio</th>
             </tr>
           </thead>
@@ -1202,6 +1468,10 @@ export const DevTasksView: React.FC = () => {
                     )}
                   </td>
 
+                  <td className="px-3 py-2.5 align-top font-mono text-[11px] text-muted-foreground whitespace-nowrap">
+                    {formatDateBrShort(task.created_at)}
+                  </td>
+
                   <td className="px-3 py-2.5 align-top whitespace-nowrap">
                     <div className="flex items-center gap-1.5">
                       <span className={`h-2 w-2 rounded-full shrink-0 ${statusInfo.dotClass}`} />
@@ -1222,7 +1492,12 @@ export const DevTasksView: React.FC = () => {
 
         {filteredTasks.length === 0 && !loading && (() => {
           const hasFilters = Boolean(
-            projectFilter || sliceFilter || typeFilter || searchQuery
+            projectFilter ||
+              sliceFilter ||
+              typeFilter ||
+              priorityFilter ||
+              searchQuery ||
+              (statusTab === "all" && periodFilter !== "all")
           );
           const canCreateDraftHere =
             !hasFilters &&
@@ -1322,7 +1597,7 @@ export const DevTasksView: React.FC = () => {
                           variant="default"
                           disabled={isTransitioningTask}
                           onClick={() => void handleConfirmNewTask(selectedTask)}
-                          title="Confirmar rascunho em 1. Nova"
+                          title="Confirmar rascunho em 1. Aberta"
                           className="h-7 px-2.5 text-[11px] gap-1"
                         >
                           <IconCheck size={13} />
@@ -1800,6 +2075,53 @@ export const DevTasksView: React.FC = () => {
                         ))}
                       </div>
                     )}
+                  {answerFeedback && (
+                    <div
+                      role="status"
+                      data-testid="drawer-answer-feedback"
+                      className="rounded border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300"
+                    >
+                      {answerFeedback}
+                    </div>
+                  )}
+                  {selectedTask.self_evaluation.open_questions &&
+                    selectedTask.self_evaluation.open_questions.length > 0 && (
+                      <div
+                        data-testid="drawer-open-questions"
+                        className="rounded border border-amber-500/30 bg-amber-500/10 p-2.5 space-y-2"
+                      >
+                        <div className="text-[11px] font-semibold text-amber-800 dark:text-amber-200">
+                          Perguntas em aberto ({selectedTask.self_evaluation.open_questions.length})
+                        </div>
+                        <ul className="space-y-1.5">
+                          {selectedTask.self_evaluation.open_questions.map((q, idx) => {
+                            const canAnswer =
+                              isWorkspaceAdmin &&
+                              answerableStages.has(normalizeStatusKey(selectedTask.status));
+                            return (
+                              <li
+                                key={`${idx}-${q.slice(0, 24)}`}
+                                className="flex items-start justify-between gap-2 text-[11px] text-foreground"
+                              >
+                                <span className="leading-snug break-words">{q}</span>
+                                {canAnswer && (
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="outline"
+                                    data-testid={`drawer-answer-question-btn-${idx}`}
+                                    onClick={() => setAnsweringQuestion(q)}
+                                    className="h-6 px-2 text-[11px] shrink-0"
+                                  >
+                                    Responder
+                                  </Button>
+                                )}
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      </div>
+                    )}
                 </div>
               )}
 
@@ -2020,6 +2342,14 @@ export const DevTasksView: React.FC = () => {
             initialTab={interviewInitialTab}
             onClose={() => setInterviewModalTask(null)}
             onTaskUpdated={handleInterviewTaskUpdated}
+          />
+          <AnswerQuestionModal
+            open={Boolean(answeringQuestion && selectedTask)}
+            workspaceId={activeWorkspace.id}
+            task={selectedTask}
+            question={answeringQuestion}
+            onClose={() => setAnsweringQuestion(null)}
+            onAnswered={handleQuestionAnswered}
           />
           <Modal
             open={Boolean(deletingDraftTask)}

@@ -66,13 +66,13 @@ describe("Editor de Prompt (dev_tasks) — Curadoria e Economia de Tokens", () =
   });
 });
 
-describe("<TaskPromptModal /> — Abertura limpa em 1. Nova", () => {
+describe("<TaskPromptModal /> — Abertura limpa em 1. Aberta", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
     window.localStorage.clear();
   });
 
-  it("abre sempre limpo sem Favoritos, Histórico ou Slash Commands e salva em 1. Nova (new) com título derivado", async () => {
+  it("abre sempre limpo sem Favoritos, Histórico ou Slash Commands e salva em 1. Aberta (new) com título derivado", async () => {
     window.localStorage.setItem("softforge_prompt_editor_draft_ws-1_todas", "Rascunho antigo");
 
     const postSpy = vi.spyOn(AXIOS_INSTANCE, "post").mockResolvedValueOnce({
@@ -103,7 +103,7 @@ describe("<TaskPromptModal /> — Abertura limpa em 1. Nova", () => {
 
     expect(titleInput.value).toBe("");
     expect(promptTextarea.value).toBe("");
-    expect(screen.getByTestId("task-prompt-stage-pill").textContent).toBe("1. Nova");
+    expect(screen.getByTestId("task-prompt-stage-pill").textContent).toBe("1. Aberta");
     expect(screen.getByTestId("task-prompt-tokens").textContent).toBe("~0 tokens");
 
     // Garante ausência de Favoritos, Histórico e Slash Commands
@@ -195,7 +195,7 @@ describe("<TaskPromptModal /> — Abertura limpa em 1. Nova", () => {
       />
     );
 
-    expect(screen.getByTestId("task-prompt-stage-pill").textContent).toBe("1. Nova · Rascunho");
+    expect(screen.getByTestId("task-prompt-stage-pill").textContent).toBe("1. Aberta · Rascunho");
     const titleInput = screen.getByLabelText("Título (opcional)") as HTMLInputElement;
     const promptTextarea = screen.getByLabelText("Prompt da Tarefa") as HTMLTextAreaElement;
     expect(titleInput.value).toBe("Título original");
@@ -235,7 +235,7 @@ describe("<TaskPromptModal /> — Abertura limpa em 1. Nova", () => {
         onClose={onClose}
       />
     );
-    expect(screen.getByTestId("task-prompt-stage-pill").textContent).toBe("1. Nova");
+    expect(screen.getByTestId("task-prompt-stage-pill").textContent).toBe("1. Aberta");
   });
 
   it("exibe erro inline caso a API retorne HTTP 403 no ambiente DEV", async () => {
@@ -266,5 +266,109 @@ describe("<TaskPromptModal /> — Abertura limpa em 1. Nova", () => {
 
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toContain("Controlador Único ativo em produção.");
+  });
+
+  it("captura automaticamente o assistente padrão de Tarefas de IA, permite trocar no seletor e envia assistant_id", async () => {
+    vi.spyOn(AXIOS_INSTANCE, "get").mockResolvedValueOnce({
+      data: [
+        {
+          id: "asst-sec-1",
+          name: "Revisor Secundário",
+          model_override: "openai/gpt-4o-mini",
+          is_default: false,
+        },
+        {
+          id: "asst-def-2",
+          name: "Arquiteto DevTasks",
+          model_override: "anthropic/claude-3.5-sonnet",
+          is_default: true,
+        },
+      ],
+    } as never);
+
+    const postSpy = vi.spyOn(AXIOS_INSTANCE, "post").mockResolvedValueOnce({
+      data: {
+        id: "task-asst-1",
+        code: "TSK-100",
+        title: "Tarefa com assistente",
+        status: "new",
+        assistant_id: "asst-sec-1",
+        assistant_name: "Revisor Secundário",
+      },
+    } as never);
+
+    render(
+      <TaskPromptModal
+        open={true}
+        workspaceId="ws-1"
+        onClose={vi.fn()}
+      />
+    );
+
+    const asstField = await screen.findByTestId("task-prompt-assistant-field");
+    expect(asstField.textContent).toContain("Arquiteto DevTasks");
+
+    // Troca para o segundo assistente no dropdown
+    const combo = asstField.querySelector("[role='combobox']") as HTMLElement;
+    fireEvent.click(combo);
+    fireEvent.click(await screen.findByText("Revisor Secundário"));
+
+    fireEvent.change(screen.getByLabelText("Prompt da Tarefa"), {
+      target: { value: "Objetivo: Validar envio do assistant_id selecionado" },
+    });
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Salvar" }));
+    });
+
+    await waitFor(() => {
+      expect(postSpy).toHaveBeenCalledWith(
+        "/api/v1/workspaces/ws-1/dev-tasks",
+        expect.objectContaining({
+          assistant_id: "asst-sec-1",
+          initial_status: "new",
+        })
+      );
+    });
+  });
+
+  it("exibe aviso não-bloqueante com link para /ia/assistentes quando nenhum assistente está marcado para Tarefas de IA", async () => {
+    vi.spyOn(AXIOS_INSTANCE, "get").mockResolvedValueOnce({ data: [] } as never);
+    const postSpy = vi.spyOn(AXIOS_INSTANCE, "post").mockResolvedValueOnce({
+      data: {
+        id: "task-no-asst",
+        code: "TSK-101",
+        title: "Tarefa sem assistente",
+        status: "new",
+      },
+    } as never);
+
+    render(
+      <TaskPromptModal
+        open={true}
+        workspaceId="ws-1"
+        onClose={vi.fn()}
+      />
+    );
+
+    const notice = await screen.findByTestId("task-prompt-no-assistant-notice");
+    expect(notice.textContent).toContain("Tarefas de IA");
+    const link = screen.getByRole("link", { name: "Configurar em /ia/assistentes" });
+    expect(link).toHaveAttribute("href", "/ia/assistentes");
+
+    fireEvent.change(screen.getByLabelText("Prompt da Tarefa"), {
+      target: { value: "Objetivo: Permitir salvar mesmo sem assistente vinculado" },
+    });
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Salvar" }));
+    });
+
+    await waitFor(() => {
+      expect(postSpy).toHaveBeenCalledWith(
+        "/api/v1/workspaces/ws-1/dev-tasks",
+        expect.not.objectContaining({ assistant_id: expect.anything() })
+      );
+    });
   });
 });

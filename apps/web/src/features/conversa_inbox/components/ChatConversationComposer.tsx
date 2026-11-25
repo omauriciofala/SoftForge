@@ -48,6 +48,8 @@ export interface ChatConversationComposerProps {
   entityKey: string;
   /** Endpoint POST de destino (ex.: .../conversa/threads/{id}/messages ou .../conversa/groups/{id}/messages) */
   postMessagesUrl: string;
+  /** Resolver opcional assíncrono para abrir/reabrir conversa antes do POST de envio */
+  resolvePostMessagesUrl?: () => Promise<string | null>;
   /** Nome opcional do remetente autenticado (enviado quando preenchido, ex.: /crm/grupos) */
   senderName?: string;
   placeholder?: string;
@@ -60,6 +62,9 @@ export interface ChatConversationComposerProps {
   blockedSlot?: React.ReactNode;
   externalError?: string | null;
   onClearExternalError?: () => void;
+  /** Callback executado antes/depois do POST para exibir estado otimista `pending` (relógio) */
+  onOptimisticSendStart?: (draft: { tempId: string; body: string; createdAt: string }) => void;
+  onOptimisticSendEnd?: (tempId: string) => void;
   /** Callback executado após envio bem-sucedido (ou envio parcial em lotes de anexos) */
   onMessageSent?: () => Promise<void> | void;
 }
@@ -100,6 +105,7 @@ export const ChatConversationComposer = forwardRef<
       workspaceId,
       entityKey,
       postMessagesUrl,
+      resolvePostMessagesUrl,
       senderName,
       placeholder = "Digite sua mensagem (Enter envia · Shift+Enter quebra linha)...",
       mentionParticipants,
@@ -108,6 +114,8 @@ export const ChatConversationComposer = forwardRef<
       blockedSlot,
       externalError,
       onClearExternalError,
+      onOptimisticSendStart,
+      onOptimisticSendEnd,
       onMessageSent,
     },
     ref
@@ -131,6 +139,8 @@ export const ChatConversationComposer = forwardRef<
     entityKeyRef.current = entityKey;
     const postMessagesUrlRef = useRef<string>(postMessagesUrl);
     postMessagesUrlRef.current = postMessagesUrl;
+    const resolvePostMessagesUrlRef = useRef(resolvePostMessagesUrl);
+    resolvePostMessagesUrlRef.current = resolvePostMessagesUrl;
     const senderNameRef = useRef<string | undefined>(senderName);
     senderNameRef.current = senderName;
     const mentionParticipantsRef = useRef<GroupMentionParticipant[] | undefined>(mentionParticipants);
@@ -392,9 +402,10 @@ export const ChatConversationComposer = forwardRef<
     const handleFinishAndSendVoice = useCallback(async () => {
       const recorder = mediaRecorderRef.current;
       const targetKey = entityKeyRef.current;
-      const targetUrl = postMessagesUrlRef.current;
+      const staticTargetUrl = postMessagesUrlRef.current;
+      const activeResolver = resolvePostMessagesUrlRef.current;
       const activeSender = senderNameRef.current?.trim();
-      if (!recorder || !targetKey || !targetUrl) {
+      if (!recorder || !targetKey || (!staticTargetUrl && !activeResolver)) {
         stopRecordingCleanup();
         return;
       }
@@ -415,6 +426,13 @@ export const ChatConversationComposer = forwardRef<
             return;
           }
           try {
+            const targetUrl = activeResolver
+              ? await activeResolver()
+              : staticTargetUrl;
+            if (!targetUrl) {
+              setComposerError("Não foi possível identificar a conversa de destino.");
+              return;
+            }
             const payload: Record<string, unknown> = {
               body: "[audio]",
               message_type: "audio",
@@ -448,12 +466,26 @@ export const ChatConversationComposer = forwardRef<
         text: string,
         selectedMentions?: SelectedGroupMention[]
       ): Promise<boolean> => {
-        const targetUrl = postMessagesUrlRef.current;
+        const staticTargetUrl = postMessagesUrlRef.current;
+        const activeResolver = resolvePostMessagesUrlRef.current;
         const activeSender = senderNameRef.current?.trim();
-        if (!targetUrl || !text.trim()) return false;
+        if ((!staticTargetUrl && !activeResolver) || !text.trim()) return false;
+        const tempId = `optimistic-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+        onOptimisticSendStart?.({
+          tempId,
+          body: text.trim(),
+          createdAt: new Date().toISOString(),
+        });
         setSending(true);
         setComposerError(null);
         try {
+          const targetUrl = activeResolver
+            ? await activeResolver()
+            : staticTargetUrl;
+          if (!targetUrl) {
+            setComposerError("Não foi possível iniciar ou localizar a conversa.");
+            return false;
+          }
           const payload: Record<string, unknown> = {
             body: text.trim(),
             message_type: "text",
@@ -477,6 +509,7 @@ export const ChatConversationComposer = forwardRef<
           );
           return false;
         } finally {
+          onOptimisticSendEnd?.(tempId);
           setSending(false);
         }
       },
@@ -485,16 +518,24 @@ export const ChatConversationComposer = forwardRef<
 
     const handleSendQueuedAttachments = useCallback(async () => {
       const targetKey = entityKeyRef.current;
-      const targetUrl = postMessagesUrlRef.current;
+      const staticTargetUrl = postMessagesUrlRef.current;
+      const activeResolver = resolvePostMessagesUrlRef.current;
       const activeSender = senderNameRef.current?.trim();
       const queue = queuedAttachmentsRef.current;
-      if (!targetKey || !targetUrl || queue.length === 0) return;
+      if (!targetKey || (!staticTargetUrl && !activeResolver) || queue.length === 0) return;
 
       setSending(true);
       setComposerError(null);
       const totalInitial = queue.length;
       const remaining = [...queue];
       try {
+        const targetUrl = activeResolver
+          ? await activeResolver()
+          : staticTargetUrl;
+        if (!targetUrl) {
+          setComposerError("Não foi possível iniciar ou localizar a conversa.");
+          return;
+        }
         const imageQueue = remaining.filter((item) => item.mediaType === "image");
         let batchAlbumId: string | undefined;
         let sharedImageCaption = "";

@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
-  IconArrowForwardUp,
   IconBrandFacebook,
   IconBrandInstagram,
   IconBrandWhatsapp,
@@ -9,7 +8,6 @@ import {
   IconChevronUp,
   IconClock,
   IconCopy,
-  IconDownload,
   IconExternalLink,
   IconFilter,
   IconFolders,
@@ -20,6 +18,7 @@ import {
   IconLink,
   IconMessagePlus,
   IconPhoto,
+  IconPlus,
   IconRefresh,
   IconRobot,
   IconSearch,
@@ -33,14 +32,21 @@ import {
 import { AXIOS_INSTANCE } from "@/lib/api-client";
 import { FichaAvatarHero } from "@/components/ui/avatar-lightbox-modal";
 import { Button } from "@/components/ui/button";
+import { ChatDocumentCard, isPdfDocument } from "@/components/ui/chat-document-card";
+import { ChatMessageInfoModal } from "@/components/ui/chat-message-info-modal";
+import {
+  ChatMessageStatusTicks,
+  resolveAggregateAlbumStatus,
+} from "@/components/ui/chat-message-status-ticks";
 import {
   buildConversationGallery,
   ChatGalleryModal,
   ChatMediaLightbox,
-  renderChatDocumentIcon,
   resolveChatDocumentMeta,
+  type GalleryDocItem,
   type GalleryMediaItem,
 } from "@/components/ui/chat-gallery-modal";
+import { ChatPdfViewerModal } from "@/components/ui/chat-pdf-viewer-modal";
 import {
   ChatImageMosaic,
   groupTimelineMessages,
@@ -49,6 +55,7 @@ import {
 import { ClearableInput } from "@/components/ui/clearable-input";
 import { ContactAvatar } from "@/components/ui/contact-avatar";
 import { EmptyState } from "@/components/ui/data-table-card";
+import { Modal } from "@/components/ui/modal";
 import { SearchableSelect, type SearchableOption } from "@/components/ui/searchable-select";
 import { SliceSettingsDrawer } from "@/components/ui/slice-settings-drawer";
 import { Switch } from "@/components/ui/switch";
@@ -104,10 +111,6 @@ import {
 } from "@/features/conversa_inbox/chatAccessibility";
 import {
   getChatBubbleSurfaceClass,
-  getChatDocumentCardClass,
-  getChatDocumentDownloadBtnClass,
-  getChatDocumentIconBoxClass,
-  getChatDocumentSecondaryBtnClass,
   getChatStorageChipClass,
 } from "@/features/conversa_inbox/components/chatBubbleStyles";
 import {
@@ -117,6 +120,15 @@ import {
 import { PersonFormModal } from "@/features/pessoas_todas/components/PersonFormModal";
 import { AttachmentModal } from "@/features/storage/AttachmentModal";
 import { type StoredFileItem, withAuthMediaUrl } from "@/features/storage/types";
+import {
+  CONVERSA_FAVORITES_CHANGED_EVENT,
+  type ConversaFavoriteContactItem,
+  type ConversaFavoriteFolder,
+  conversaFavoritesApi,
+  conversaFavoritesKeys,
+  notifyConversaFavoritesChanged,
+  useOptionalQueryClient,
+} from "@/features/conversa_favorites/conversaFavoritesApi";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
 import { cn } from "@/lib/utils";
 
@@ -144,9 +156,14 @@ interface ConversaThreadItem {
   last_inbound_at?: string | null;
   last_message_at?: string | null;
   last_message_preview?: string | null;
+  last_message_direction?: "inbound" | "outbound" | string | null;
+  last_message_status?: string | null;
   started_at?: string | null;
   closed_at?: string | null;
   messages_count?: number;
+  contact_favorite_folder_id?: string | null;
+  contact_favorite_folder_name?: string | null;
+  has_thread?: boolean;
 }
 
 interface ConversaThreadMessageItem {
@@ -162,6 +179,9 @@ interface ConversaThreadMessageItem {
   media_url?: string | null;
   media_mime_type?: string | null;
   media_filename?: string | null;
+  media_thumbnail_url?: string | null;
+  media_page_count?: number | null;
+  media_file_size_bytes?: number | null;
   stored_file_id?: string | null;
   stored_file_code?: string | null;
   media_deleted?: boolean;
@@ -172,6 +192,9 @@ interface ConversaThreadMessageItem {
   metadata_json?: Record<string, unknown> | null;
   template_name?: string | null;
   status: string;
+  delivered_at?: string | null;
+  read_at?: string | null;
+  played_at?: string | null;
   transcription_text?: string | null;
   transcription_status?: string | null;
   transcription_provider?: string | null;
@@ -259,12 +282,50 @@ function formatThreadCodeLabel(thread: { id: string; code?: string }): string {
   return `CNV-${thread.id.replace(/-/g, "").slice(0, 4).toUpperCase()}`;
 }
 
+function isSyntheticThreadId(threadId?: string | null): boolean {
+  return Boolean(threadId && threadId.startsWith("contact:"));
+}
+
+function mapFavoriteContactToThreadItem(
+  workspaceId: string,
+  item: ConversaFavoriteContactItem
+): ConversaThreadItem {
+  return {
+    id: item.thread_id || `contact:${item.contact_id}`,
+    code: item.thread_code || undefined,
+    workspace_id: workspaceId,
+    contact_id: item.contact_id,
+    contact_name: item.contact_name,
+    contact_wa_identity: item.contact_wa_identity,
+    contact_phone: item.contact_phone ?? null,
+    contact_person_id: item.contact_person_id ?? null,
+    contact_person_name: item.contact_person_name ?? null,
+    channel: item.channel,
+    status: item.status,
+    unread_count: item.unread_count,
+    is_test: false,
+    ai_paused: item.ai_paused,
+    window_open: item.window_open,
+    last_inbound_at: item.last_inbound_at ?? null,
+    last_message_at: item.last_message_at ?? null,
+    last_message_preview: item.last_message_preview ?? null,
+    last_message_direction: item.last_message_direction ?? null,
+    last_message_status: item.last_message_status ?? null,
+    started_at: item.started_at ?? null,
+    closed_at: item.closed_at ?? null,
+    messages_count: item.messages_count ?? 0,
+    contact_favorite_folder_id: item.contact_favorite_folder_id ?? null,
+    contact_favorite_folder_name: item.contact_favorite_folder_name ?? null,
+    has_thread: Boolean(item.thread_id),
+  };
+}
+
 function buildThreadsSignature(items: ConversaThreadItem[]): string {
   if (items.length === 0) return "0";
   return items
     .map(
       (t) =>
-        `${t.id}:${t.unread_count}:${t.last_message_at || ""}:${t.last_message_preview || ""}:${t.contact_name}:${t.contact_person_name || ""}:${t.ai_paused ? 1 : 0}:${t.window_open ? 1 : 0}:${t.status}`
+        `${t.id}:${t.unread_count}:${t.last_message_at || ""}:${t.last_message_preview || ""}:${t.last_message_direction || ""}:${t.last_message_status || ""}:${t.contact_name}:${t.contact_person_name || ""}:${t.ai_paused ? 1 : 0}:${t.window_open ? 1 : 0}:${t.status}:${t.closed_at || ""}:${t.has_thread === false ? 0 : 1}:${t.contact_favorite_folder_id || ""}`
     )
     .join("|");
 }
@@ -276,14 +337,18 @@ function buildMessagesSignature(items: ConversaThreadMessageItem[]): string {
   const transcribedCount = items.filter(
     (m) => Boolean(m.transcription_status && m.transcription_status !== "none")
   ).length;
+  const deliveredCount = items.filter((m) => m.status === "delivered").length;
+  const readCount = items.filter((m) => m.status === "read").length;
+  const playedCount = items.filter((m) => m.status === "played").length;
+  const failedCount = items.filter((m) => m.status === "failed").length;
   const tail = items
     .slice(-20)
     .map(
       (m) =>
-        `${m.id}:${m.status}:${m.media_deleted ? 1 : 0}:${m.stored_file_code || ""}:${m.media_url || ""}:${m.quoted_message_id || ""}:${m.body.slice(0, 64)}:${Object.keys(m.metadata_json || {}).length}:${m.transcription_status || ""}:${(m.transcription_text || "").slice(0, 32)}`
+        `${m.id}:${m.status}:${m.delivered_at || ""}:${m.read_at || ""}:${m.played_at || ""}:${m.media_deleted ? 1 : 0}:${m.stored_file_code || ""}:${m.media_url || ""}:${m.media_thumbnail_url || ""}:${m.media_page_count ?? ""}:${m.quoted_message_id || ""}:${m.body.slice(0, 64)}:${Object.keys(m.metadata_json || {}).length}:${m.transcription_status || ""}:${(m.transcription_text || "").slice(0, 32)}`
     )
     .join(",");
-  return `${items.length}|${transcribedCount}|${first.id}|${last.id}|${tail}`;
+  return `${items.length}|${transcribedCount}|${deliveredCount}:${readCount}:${playedCount}:${failedCount}|${first.id}|${last.id}|${tail}`;
 }
 
 interface InboxThreadListItemsProps {
@@ -293,6 +358,9 @@ interface InboxThreadListItemsProps {
   selectedThreadId: string | null;
   globalAiEnabled: boolean;
   onSelectThread: (threadId: string) => void;
+  favoriteMode?: boolean;
+  canAddFavoriteItem?: boolean;
+  onOpenAddFavoriteItem?: () => void;
 }
 
 const InboxThreadListItems: React.FC<InboxThreadListItemsProps> = React.memo(
@@ -303,6 +371,9 @@ const InboxThreadListItems: React.FC<InboxThreadListItemsProps> = React.memo(
     selectedThreadId,
     globalAiEnabled,
     onSelectThread,
+    favoriteMode = false,
+    canAddFavoriteItem = false,
+    onOpenAddFavoriteItem,
   }) => {
     if (loadingThreads && threads.length === 0) {
       return (
@@ -314,11 +385,32 @@ const InboxThreadListItems: React.FC<InboxThreadListItemsProps> = React.memo(
     if (threads.length === 0) {
       return (
         <div className="p-6">
-          <EmptyState
-            icon={<IconInbox className="h-5 w-5" />}
-            title="Nenhuma conversa encontrada"
-            description="Ajuste o filtro acima ou sincronize sua instância de WhatsApp."
-          />
+          {favoriteMode ? (
+            <EmptyState
+              icon={<IconInbox className="h-5 w-5" />}
+              title="Nenhum contato nesta pasta"
+              description="Adicione contatos para acompanhar e retomar conversas com acesso rápido."
+              action={
+                canAddFavoriteItem && onOpenAddFavoriteItem ? (
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={onOpenAddFavoriteItem}
+                    data-testid="conversa-favorites-empty-add-contact-btn"
+                  >
+                    <IconPlus size={14} className="mr-1" />
+                    Adicionar
+                  </Button>
+                ) : undefined
+              }
+            />
+          ) : (
+            <EmptyState
+              icon={<IconInbox className="h-5 w-5" />}
+              title="Nenhuma conversa encontrada"
+              description="Ajuste o filtro acima ou sincronize sua instância de WhatsApp."
+            />
+          )}
         </div>
       );
     }
@@ -327,6 +419,8 @@ const InboxThreadListItems: React.FC<InboxThreadListItemsProps> = React.memo(
       <>
         {threads.map((t) => {
           const isSelected = t.id === selectedThreadId;
+          const isClosedThread =
+            t.status === "resolved" || Boolean(t.closed_at);
           return (
             <button
               key={t.id}
@@ -375,23 +469,43 @@ const InboxThreadListItems: React.FC<InboxThreadListItemsProps> = React.memo(
 
                 <p
                   className={cn(
-                    "text-xs truncate mt-0.5",
+                    "text-xs truncate mt-0.5 flex items-center gap-1 min-w-0",
                     t.unread_count > 0
                       ? "text-foreground font-medium"
                       : "text-muted-foreground"
                   )}
                 >
-                  <ChatLastMessagePreview
-                    preview={t.last_message_preview}
-                    fallback="Sem mensagens ainda"
-                  />
+                  {t.last_message_direction === "outbound" && t.last_message_status && (
+                    <ChatMessageStatusTicks
+                      status={t.last_message_status}
+                      size="xs"
+                    />
+                  )}
+                  <span className="truncate min-w-0">
+                    <ChatLastMessagePreview
+                      preview={t.last_message_preview}
+                      fallback="Sem mensagens ainda"
+                    />
+                  </span>
                 </p>
 
                 <div className="flex items-center justify-between gap-2 mt-1 text-[10px]">
                   <div className="flex items-center gap-1.5 text-muted-foreground truncate">
-                    <span className="font-mono">{formatThreadCodeLabel(t)}</span>
+                    <span className="font-mono">
+                      {t.has_thread === false
+                        ? "Sem conversa"
+                        : formatThreadCodeLabel(t)}
+                    </span>
                     <span>·</span>
                     <span>{formatChannelLabel(t.channel)}</span>
+                    {isClosedThread && (
+                      <>
+                        <span>·</span>
+                        <span className="font-medium text-amber-700 dark:text-amber-300">
+                          Encerrado
+                        </span>
+                      </>
+                    )}
                     {hasOfficial24hWindow(t.channel) && (
                       <>
                         <span>·</span>
@@ -446,6 +560,8 @@ interface InboxMessageTimelineProps {
   onLoadOlderMessages: () => void;
   onOpenLightbox: (index: number) => void;
   onOpenStoredFileStudio: (fileCodeOrId: string) => void;
+  onOpenPdfViewer: (msg: ConversaThreadMessageItem) => void;
+  onShowMessageInfo: (msg: ConversaThreadMessageItem) => void;
   onReplyMessage: (msg: ConversaThreadMessageItem) => void;
   onForwardMessage: (msgs: ConversaThreadMessageItem[]) => void;
   onJumpToMessage: (messageId: string) => void;
@@ -469,6 +585,8 @@ const InboxMessageTimeline: React.FC<InboxMessageTimelineProps> = React.memo(
     onLoadOlderMessages,
     onOpenLightbox,
     onOpenStoredFileStudio,
+    onOpenPdfViewer,
+    onShowMessageInfo,
     onReplyMessage,
     onForwardMessage,
     onJumpToMessage,
@@ -605,9 +723,22 @@ const InboxMessageTimeline: React.FC<InboxMessageTimelineProps> = React.memo(
                           ? () => onForwardMessage(entry.messages.filter((c) => !c.media_deleted))
                           : undefined
                       }
+                      onOpenStorageStudio={
+                        studioChildren.length > 0
+                          ? () =>
+                              onOpenStoredFileStudio(
+                                studioChildren[0].stored_file_code ||
+                                  studioChildren[0].stored_file_id!
+                              )
+                          : undefined
+                      }
+                      onShowMessageInfo={
+                        isOutbound ? () => onShowMessageInfo(entry.lastMessage) : undefined
+                      }
                       unregisteredContacts={albumUnregisteredContacts}
                       onInsertContact={contactCards?.onInsertContact}
                       isOutbound={isOutbound}
+                      surface={!primary.media_deleted ? "media" : "default"}
                     />
                     {(primary.quoted_message_id || primary.quoted_text) && (
                       <ChatBubbleQuotedCard
@@ -684,6 +815,18 @@ const InboxMessageTimeline: React.FC<InboxMessageTimelineProps> = React.memo(
                         getMessageLocalDayKey(entry.lastMessage.created_at)
                       )}
                       onJumpToFirstOfDay={onJumpToMessage}
+                      direction={primary.direction}
+                      status={
+                        isOutbound
+                          ? resolveAggregateAlbumStatus(entry.messages.map((c) => c.status))
+                          : entry.lastMessage.status
+                      }
+                      deliveredAt={entry.lastMessage.delivered_at}
+                      readAt={entry.lastMessage.read_at}
+                      playedAt={entry.lastMessage.played_at}
+                      onClickStatus={
+                        isOutbound ? () => onShowMessageInfo(entry.lastMessage) : undefined
+                      }
                     />
                   </div>
                 </div>
@@ -720,6 +863,14 @@ const InboxMessageTimeline: React.FC<InboxMessageTimelineProps> = React.memo(
                   (c) => !resolveContactInDirectory(c, contactCards.directory).existsInBase
                 )
               : [];
+
+          const hasTopVisualMedia =
+            !m.media_deleted &&
+            ((m.message_type === "image" && Boolean(m.media_url)) ||
+              (isDoc &&
+                Boolean(docMeta) &&
+                isPdfDocument(docMeta?.ext, m.media_mime_type) &&
+                Boolean(m.media_thumbnail_url)));
 
           return (
             <React.Fragment key={m.id}>
@@ -761,9 +912,23 @@ const InboxMessageTimeline: React.FC<InboxMessageTimelineProps> = React.memo(
                         }
                       : undefined
                   }
+                  onOpenStorageStudio={
+                    m.stored_file_id && !m.media_deleted
+                      ? () =>
+                          onOpenStoredFileStudio(
+                            m.stored_file_code || m.stored_file_id!
+                          )
+                      : undefined
+                  }
+                  onShowMessageInfo={
+                    isOutbound && m.status !== "pending"
+                      ? () => onShowMessageInfo(m)
+                      : undefined
+                  }
                   unregisteredContacts={msgUnregisteredContacts}
                   onInsertContact={contactCards?.onInsertContact}
                   isOutbound={isOutbound}
+                  surface={hasTopVisualMedia ? "media" : "default"}
                 />
                 {(m.quoted_message_id || m.quoted_text) && (
                   <ChatBubbleQuotedCard
@@ -795,6 +960,7 @@ const InboxMessageTimeline: React.FC<InboxMessageTimelineProps> = React.memo(
                         messageId={m.id}
                         src={withAuthMediaUrl(m.media_url)}
                         direction={m.direction}
+                        isPlayedByRecipient={isOutbound && m.status === "played"}
                         registerHandle={registerAudioHandle}
                         onEndedSequence={(activeRate) => {
                           const nextId = nextAutoPlayAudioById.get(m.id);
@@ -847,82 +1013,40 @@ const InboxMessageTimeline: React.FC<InboxMessageTimelineProps> = React.memo(
                   </>
                 )}
                 {isDoc && docMeta && !m.media_deleted && (
-                  <div
-                    className={cn(
-                      "flex items-center justify-between gap-3 rounded-xl p-2.5 my-1 border",
-                      getChatDocumentCardClass(isOutbound)
-                    )}
-                  >
-                    <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                      <div
-                        className={cn(
-                          "h-9 w-9 rounded-lg flex items-center justify-center shrink-0 border",
-                          getChatDocumentIconBoxClass(isOutbound)
-                        )}
-                      >
-                        {renderChatDocumentIcon(docMeta.ext)}
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        <div
-                          className="text-xs font-semibold truncate"
-                          title={docMeta.displayTitle}
-                        >
-                          {docMeta.displayTitle}
-                        </div>
-                        <div className="text-[10px] opacity-80 font-mono uppercase">
-                          Documento · {docMeta.ext}
-                          {m.stored_file_code ? ` · ${m.stored_file_code}` : ""}
-                        </div>
-                      </div>
-                    </div>
-
-                    {m.media_url ? (
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        <a
-                          href={withAuthMediaUrl(m.media_url)}
-                          target="_blank"
-                          rel="noreferrer"
-                          title="Visualizar documento em nova aba"
-                          className={cn(
-                            "inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition-colors border",
-                            getChatDocumentSecondaryBtnClass(isOutbound)
-                          )}
-                        >
-                          <IconExternalLink size={13} />
-                          <span>Abrir</span>
-                        </a>
-                        <a
-                          href={withAuthMediaUrl(m.media_url)}
-                          download={docMeta.displayTitle}
-                          title="Baixar arquivo"
-                          className={cn(
-                            "inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition-colors border",
-                            getChatDocumentDownloadBtnClass(isOutbound)
-                          )}
-                        >
-                          <IconDownload size={13} />
-                          <span>Baixar</span>
-                        </a>
-                        <button
-                          type="button"
-                          onClick={() => onForwardMessage([m])}
-                          data-testid={`doc-forward-btn-${m.id}`}
-                          title="Encaminhar documento"
-                          className={cn(
-                            "inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition-colors border",
-                            getChatDocumentSecondaryBtnClass(isOutbound)
-                          )}
-                        >
-                          <IconArrowForwardUp size={13} />
-                          <span>Encaminhar</span>
-                        </button>
-                      </div>
-                    ) : (
-                      <span className="text-[10px] opacity-70 italic shrink-0">
-                        Sem arquivo
-                      </span>
-                    )}
-                  </div>
+                  <ChatDocumentCard
+                    title={docMeta.displayTitle}
+                    ext={docMeta.ext}
+                    mimeType={m.media_mime_type}
+                    mediaUrl={m.media_url}
+                    thumbnailUrl={m.media_thumbnail_url}
+                    pageCount={m.media_page_count}
+                    fileSizeBytes={m.media_file_size_bytes}
+                    storedFileCode={m.stored_file_code}
+                    isOutbound={isOutbound}
+                    onClick={() => {
+                      if (isPdfDocument(docMeta.ext, m.media_mime_type) && m.media_url) {
+                        onOpenPdfViewer(m);
+                        return;
+                      }
+                      if (m.stored_file_id) {
+                        onOpenStoredFileStudio(m.stored_file_code || m.stored_file_id);
+                        return;
+                      }
+                      if (m.media_url) {
+                        void downloadChatMediaFile(
+                          m.media_url,
+                          buildFriendlyMediaFilename({
+                            mediaType: m.message_type,
+                            contactName,
+                            createdAt: m.created_at,
+                            mediaFilename: m.media_filename,
+                            mediaMimeType: m.media_mime_type,
+                            mediaUrl: m.media_url,
+                          })
+                        );
+                      }
+                    }}
+                  />
                 )}
                 {m.stored_file_id && !m.media_deleted && (
                   <div className="flex justify-end pt-0.5">
@@ -953,6 +1077,17 @@ const InboxMessageTimeline: React.FC<InboxMessageTimelineProps> = React.memo(
                   isoDate={m.created_at}
                   firstDayMessageId={firstMsgIdByDay.get(getMessageLocalDayKey(m.created_at))}
                   onJumpToFirstOfDay={onJumpToMessage}
+                  direction={m.direction}
+                  status={m.status}
+                  deliveredAt={m.delivered_at}
+                  readAt={m.read_at}
+                  playedAt={m.played_at}
+                  isAudio={m.message_type === "audio"}
+                  onClickStatus={
+                    isOutbound && m.status !== "pending"
+                      ? () => onShowMessageInfo(m)
+                      : undefined
+                  }
                 />
               </div>
               </div>
@@ -965,9 +1100,21 @@ const InboxMessageTimeline: React.FC<InboxMessageTimelineProps> = React.memo(
 );
 InboxMessageTimeline.displayName = "InboxMessageTimeline";
 
-export const ConversaInboxView: React.FC = () => {
+export interface ConversaInboxViewProps {
+  favoriteFolder?: ConversaFavoriteFolder;
+}
+
+export const ConversaInboxView: React.FC<ConversaInboxViewProps> = ({
+  favoriteFolder,
+}) => {
   const { activeWorkspace } = useWorkspaces();
   const { search, navigate } = useRouter();
+  const queryClient = useOptionalQueryClient();
+  const isFavoriteMode = Boolean(favoriteFolder);
+  const favoriteFolderId = favoriteFolder?.id ?? null;
+  const canEditFavorites = Boolean(
+    activeWorkspace && activeWorkspace.role !== "viewer"
+  );
   useExclusiveMediaPlayback();
 
   const [threads, setThreads] = useState<ConversaThreadItem[]>([]);
@@ -979,11 +1126,13 @@ export const ConversaInboxView: React.FC = () => {
   });
   const [studioFile, setStudioFile] = useState<StoredFileItem | null>(null);
   const [studioOpen, setStudioOpen] = useState(false);
+  const [pdfViewerTarget, setPdfViewerTarget] = useState<ConversaThreadMessageItem | null>(null);
 
   const threadsSigRef = useRef<string>("");
   const messagesSigRef = useRef<string>("");
   const selectedThreadIdRef = useRef<string | null>(selectedThreadId);
   selectedThreadIdRef.current = selectedThreadId;
+  const selectedContactIdRef = useRef<string | null>(null);
 
   useEffect(() => {
     const tParam = new URLSearchParams(search || "").get("thread");
@@ -1010,6 +1159,8 @@ export const ConversaInboxView: React.FC = () => {
   );
 
   const [messages, setMessages] = useState<ConversaThreadMessageItem[]>([]);
+  const [pendingMessages, setPendingMessages] = useState<ConversaThreadMessageItem[]>([]);
+  const [messageInfoTarget, setMessageInfoTarget] = useState<ConversaThreadMessageItem | null>(null);
   const [visibleMessageCount, setVisibleMessageCount] = useState<number>(MESSAGE_WINDOW_STEP);
   const [loadingThreads, setLoadingThreads] = useState(false);
   const [loadingMessages, setLoadingMessages] = useState(false);
@@ -1022,6 +1173,18 @@ export const ConversaInboxView: React.FC = () => {
   const [showAdvancedFilters, setShowAdvancedFilters] = useState(false);
   const [isSliceDrawerOpen, setIsSliceDrawerOpen] = useState(false);
   const chatFontSize = useChatFontSize();
+
+  // Pastas de Favoritos + vínculo 1:N na Ficha + modal "+ Adicionar"
+  const [favoriteContactFolders, setFavoriteContactFolders] = useState<ConversaFavoriteFolder[]>([]);
+  const [savingFavoriteFolder, setSavingFavoriteFolder] = useState(false);
+  const [favoriteFolderError, setFavoriteFolderError] = useState<string | null>(null);
+  const [isAddToFolderOpen, setIsAddToFolderOpen] = useState(false);
+  const [pickerContacts, setPickerContacts] = useState<ConversaContactItem[]>([]);
+  const [loadingPickerContacts, setLoadingPickerContacts] = useState(false);
+  const [pickerSearch, setPickerSearch] = useState("");
+  const [assigningPickerContactId, setAssigningPickerContactId] = useState<string | null>(null);
+  const [pickerError, setPickerError] = useState<string | null>(null);
+
   const [globalAiEnabled, setGlobalAiEnabled] = useState(true);
   const [togglingAi, setTogglingAi] = useState(false);
 
@@ -1161,11 +1324,67 @@ export const ConversaInboxView: React.FC = () => {
     };
   }, [activeWorkspace]);
 
+  const fetchFavoriteContactFolders = useCallback(async () => {
+    if (!activeWorkspace) {
+      setFavoriteContactFolders([]);
+      return;
+    }
+    try {
+      const folders = await conversaFavoritesApi.listFolders(activeWorkspace.id);
+      setFavoriteContactFolders(folders.filter((f) => f.target_type === "contact"));
+    } catch {
+      setFavoriteContactFolders([]);
+    }
+  }, [activeWorkspace]);
+
+  useEffect(() => {
+    void fetchFavoriteContactFolders();
+    if (!activeWorkspace || typeof window === "undefined") return;
+    const handleChanged = (event: Event) => {
+      const detail = (event as CustomEvent<{ workspaceId?: string }>).detail;
+      if (detail?.workspaceId && detail.workspaceId !== activeWorkspace.id) return;
+      void fetchFavoriteContactFolders();
+    };
+    window.addEventListener(CONVERSA_FAVORITES_CHANGED_EVENT, handleChanged);
+    return () => {
+      window.removeEventListener(CONVERSA_FAVORITES_CHANGED_EVENT, handleChanged);
+    };
+  }, [activeWorkspace, fetchFavoriteContactFolders]);
+
   const fetchThreads = useCallback(
     async (opts?: { silent?: boolean; force?: boolean }) => {
       if (!activeWorkspace) return;
       if (!opts?.silent) setLoadingThreads(true);
       try {
+        if (favoriteFolderId) {
+          const favItems = await conversaFavoritesApi.listFolderContacts(
+            activeWorkspace.id,
+            favoriteFolderId
+          );
+          const mapped = favItems.map((item) =>
+            mapFavoriteContactToThreadItem(activeWorkspace.id, item)
+          );
+          const nextSig = buildThreadsSignature(mapped);
+          if (opts?.force || nextSig !== threadsSigRef.current) {
+            threadsSigRef.current = nextSig;
+            setThreads(mapped);
+          }
+          setSelectedThreadId((curr) => {
+            if (curr && mapped.some((t) => t.id === curr)) {
+              return curr;
+            }
+            const prevContactId = selectedContactIdRef.current;
+            if (prevContactId) {
+              const matchedByContact = mapped.find(
+                (t) => t.contact_id === prevContactId
+              );
+              if (matchedByContact) return matchedByContact.id;
+            }
+            return mapped[0]?.id || null;
+          });
+          return;
+        }
+
         const params = new URLSearchParams();
         params.set("status", "open");
         if (channelFilter !== "all") params.set("channel", channelFilter);
@@ -1195,7 +1414,7 @@ export const ConversaInboxView: React.FC = () => {
         if (!opts?.silent) setLoadingThreads(false);
       }
     },
-    [activeWorkspace, channelFilter, includeTests]
+    [activeWorkspace, favoriteFolderId, channelFilter, includeTests]
   );
 
   useEffect(() => {
@@ -1226,7 +1445,12 @@ export const ConversaInboxView: React.FC = () => {
 
   const fetchThreadMessages = useCallback(
     async (threadId: string, opts?: { silent?: boolean; force?: boolean }) => {
-      if (!activeWorkspace) return;
+      if (!activeWorkspace || isSyntheticThreadId(threadId)) {
+        messagesSigRef.current = "";
+        setMessages([]);
+        setLoadingMessages(false);
+        return;
+      }
       if (!opts?.silent) setLoadingMessages(true);
       try {
         const res = await AXIOS_INSTANCE.get<ConversaThreadMessageItem[]>(
@@ -1271,13 +1495,32 @@ export const ConversaInboxView: React.FC = () => {
     [threads, selectedThreadId]
   );
   activeContactIdRef.current = activeThread?.contact_id ?? null;
+  if (activeThread?.contact_id) {
+    selectedContactIdRef.current = activeThread.contact_id;
+  }
   activeThreadContactNameRef.current = activeThread?.contact_name || "Contato";
+
+  const isOpenRealThread = Boolean(
+    activeThread &&
+      activeThread.has_thread !== false &&
+      activeThread.status === "open" &&
+      !activeThread.closed_at &&
+      !isSyntheticThreadId(activeThread.id)
+  );
+  const isThreadClosedOrMissing = Boolean(activeThread && !isOpenRealThread);
+
+  const handleSelectThread = useCallback((threadId: string) => {
+    const matched = threadsRef.current.find((t) => t.id === threadId);
+    selectedContactIdRef.current = matched?.contact_id ?? null;
+    setSelectedThreadId(threadId);
+  }, []);
 
   // Marca conversa como lida no Inbox (e limpa balão verde no celular) após o tempo configurado de visualização
   useEffect(() => {
     if (
       !activeWorkspace ||
       !activeThread ||
+      !isOpenRealThread ||
       activeThread.unread_count <= 0 ||
       inboxReadConfig.mode === "on_reply_or_close"
     ) {
@@ -1299,6 +1542,10 @@ export const ConversaInboxView: React.FC = () => {
             threadsSigRef.current = buildThreadsSignature(next);
             return next;
           });
+          notifyConversaFavoritesChanged(workspaceId);
+          void queryClient?.invalidateQueries({
+            queryKey: conversaFavoritesKeys.workspace(workspaceId),
+          });
         })
         .catch(() => {
           // non-blocking read sync
@@ -1310,8 +1557,10 @@ export const ConversaInboxView: React.FC = () => {
   }, [
     activeWorkspace,
     activeThread,
+    isOpenRealThread,
     inboxReadConfig.mode,
     inboxReadConfig.viewDelaySeconds,
+    queryClient,
   ]);
 
   useEffect(() => {
@@ -1338,6 +1587,11 @@ export const ConversaInboxView: React.FC = () => {
         : messages,
     [messages, hiddenMessagesCount, visibleMessageCount]
   );
+
+  const displayedMessages = useMemo(() => {
+    const activePending = pendingMessages.filter((pm) => pm.thread_id === selectedThreadId);
+    return activePending.length > 0 ? [...visibleMessages, ...activePending] : visibleMessages;
+  }, [visibleMessages, pendingMessages, selectedThreadId]);
 
   const handleLoadOlderMessages = useCallback(() => {
     const container = messagesContainerRef.current;
@@ -1438,6 +1692,18 @@ export const ConversaInboxView: React.FC = () => {
     let cancelled = false;
     const timer = window.setTimeout(async () => {
       try {
+        if (favoriteFolderId) {
+          const favMatches = await conversaFavoritesApi.listFolderContacts(
+            activeWorkspace.id,
+            favoriteFolderId,
+            cleanQ
+          );
+          if (cancelled) return;
+          setRemoteSearchMatchIds(
+            new Set(favMatches.map((item) => item.thread_id || `contact:${item.contact_id}`))
+          );
+          return;
+        }
         const params = new URLSearchParams();
         params.set("status", "open");
         params.set("q", cleanQ);
@@ -1463,7 +1729,7 @@ export const ConversaInboxView: React.FC = () => {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [activeWorkspace, searchQuery, channelFilter, includeTests]);
+  }, [activeWorkspace, favoriteFolderId, searchQuery, channelFilter, includeTests]);
 
   const filteredThreads = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -1472,10 +1738,13 @@ export const ConversaInboxView: React.FC = () => {
       Boolean(selectedThreadId) &&
       messages.some((m) => (m.transcription_text || "").toLowerCase().includes(q));
     return threads.filter((t) => {
-      if (t.status !== "open" || Boolean(t.closed_at)) return false;
+      if (!isFavoriteMode && (t.status !== "open" || Boolean(t.closed_at))) {
+        return false;
+      }
       if (statusFilter === "unread" && t.unread_count <= 0) return false;
       if (!q) return true;
-      const codeLower = formatThreadCodeLabel(t).toLowerCase();
+      const codeLower =
+        t.has_thread === false ? "" : formatThreadCodeLabel(t).toLowerCase();
       return (
         codeLower.includes(q) ||
         t.contact_name.toLowerCase().includes(q) ||
@@ -1486,21 +1755,37 @@ export const ConversaInboxView: React.FC = () => {
         (remoteSearchMatchIds !== null && remoteSearchMatchIds.has(t.id))
       );
     });
-  }, [threads, searchQuery, statusFilter, selectedThreadId, messages, remoteSearchMatchIds]);
+  }, [
+    threads,
+    isFavoriteMode,
+    searchQuery,
+    statusFilter,
+    selectedThreadId,
+    messages,
+    remoteSearchMatchIds,
+  ]);
 
   const counts = useMemo(() => {
     let open = 0;
     let unread = 0;
     for (const t of threads) {
-      if (t.status !== "open" || Boolean(t.closed_at)) continue;
+      if (!isFavoriteMode && (t.status !== "open" || Boolean(t.closed_at))) {
+        continue;
+      }
       open += 1;
       if (t.unread_count > 0) unread += 1;
     }
     return { open, unread };
-  }, [threads]);
+  }, [threads, isFavoriteMode]);
 
   useEffect(() => {
-    if (!activeWorkspace || loadingThreads || channelFilter !== "all" || includeTests) {
+    if (
+      isFavoriteMode ||
+      !activeWorkspace ||
+      loadingThreads ||
+      channelFilter !== "all" ||
+      includeTests
+    ) {
       return;
     }
     if (typeof window !== "undefined") {
@@ -1513,7 +1798,14 @@ export const ConversaInboxView: React.FC = () => {
         })
       );
     }
-  }, [activeWorkspace, loadingThreads, channelFilter, includeTests, counts.unread]);
+  }, [
+    isFavoriteMode,
+    activeWorkspace,
+    loadingThreads,
+    channelFilter,
+    includeTests,
+    counts.unread,
+  ]);
 
   const linkedPersonId =
     (activeContact && activeContact.id === activeThread?.contact_id
@@ -1678,13 +1970,71 @@ export const ConversaInboxView: React.FC = () => {
     [templates]
   );
 
+  const ensureActiveOpenThreadId = useCallback(async (): Promise<string | null> => {
+    if (!activeWorkspace || !activeThread) return null;
+    if (
+      activeThread.has_thread !== false &&
+      activeThread.status === "open" &&
+      !activeThread.closed_at &&
+      !isSyntheticThreadId(activeThread.id)
+    ) {
+      return activeThread.id;
+    }
+    const prevThreadId = activeThread.id;
+    const targetContactId = activeThread.contact_id;
+    const res = await AXIOS_INSTANCE.post<ConversaThreadItem>(
+      `/api/v1/workspaces/${activeWorkspace.id}/conversa/threads`,
+      {
+        contact_id: targetContactId,
+        channel: activeThread.channel || "whatsapp",
+      }
+    );
+    const reopened = res.data;
+    selectedThreadIdRef.current = reopened.id;
+    selectedContactIdRef.current = targetContactId;
+    setPendingMessages((prev) =>
+      prev.map((pm) =>
+        pm.thread_id === prevThreadId ? { ...pm, thread_id: reopened.id } : pm
+      )
+    );
+    setThreads((prev) => {
+      const next = prev.map((t) =>
+        t.contact_id === targetContactId
+          ? {
+              ...reopened,
+              has_thread: true,
+              contact_favorite_folder_id:
+                t.contact_favorite_folder_id ??
+                reopened.contact_favorite_folder_id ??
+                favoriteFolderId,
+              contact_favorite_folder_name:
+                t.contact_favorite_folder_name ??
+                reopened.contact_favorite_folder_name ??
+                favoriteFolder?.name ??
+                null,
+            }
+          : t
+      );
+      threadsSigRef.current = buildThreadsSignature(next);
+      return next;
+    });
+    setSelectedThreadId(reopened.id);
+    return reopened.id;
+  }, [activeWorkspace, activeThread, favoriteFolderId, favoriteFolder?.name]);
+
   const handleAfterThreadMessageSent = useCallback(async () => {
     const tid = selectedThreadIdRef.current;
-    if (tid) {
+    if (tid && !isSyntheticThreadId(tid)) {
       await fetchThreadMessages(tid, { silent: true, force: true });
     }
+    if (activeWorkspace) {
+      notifyConversaFavoritesChanged(activeWorkspace.id);
+      void queryClient?.invalidateQueries({
+        queryKey: conversaFavoritesKeys.workspace(activeWorkspace.id),
+      });
+    }
     await fetchThreads({ silent: true, force: true });
-  }, [fetchThreadMessages, fetchThreads]);
+  }, [activeWorkspace, fetchThreadMessages, fetchThreads, queryClient]);
 
   const handleSendTemplateMessage = async () => {
     if (!activeWorkspace || !activeThread || !selectedTemplateId) return;
@@ -1693,8 +2043,10 @@ export const ConversaInboxView: React.FC = () => {
     setSendingMsg(true);
     setTemplateError(null);
     try {
+      const targetThreadId = await ensureActiveOpenThreadId();
+      if (!targetThreadId) return;
       await AXIOS_INSTANCE.post(
-        `/api/v1/workspaces/${activeWorkspace.id}/conversa/threads/${activeThread.id}/messages`,
+        `/api/v1/workspaces/${activeWorkspace.id}/conversa/threads/${targetThreadId}/messages`,
         {
           body: tpl.body_text,
           message_type: "template",
@@ -1702,7 +2054,11 @@ export const ConversaInboxView: React.FC = () => {
         }
       );
       setSelectedTemplateId("");
-      await fetchThreadMessages(activeThread.id, { silent: true, force: true });
+      await fetchThreadMessages(targetThreadId, { silent: true, force: true });
+      notifyConversaFavoritesChanged(activeWorkspace.id);
+      void queryClient?.invalidateQueries({
+        queryKey: conversaFavoritesKeys.workspace(activeWorkspace.id),
+      });
       await fetchThreads({ silent: true, force: true });
     } catch (err: any) {
       setTemplateError(
@@ -1822,11 +2178,204 @@ export const ConversaInboxView: React.FC = () => {
       if (remaining.length === 0) {
         setMessages([]);
       }
+      notifyConversaFavoritesChanged(activeWorkspace.id);
+      void queryClient?.invalidateQueries({
+        queryKey: conversaFavoritesKeys.workspace(activeWorkspace.id),
+      });
       await fetchThreads({ silent: true, force: true });
     } catch (err) {
       console.error("Erro ao encerrar conversa:", err);
     }
   };
+
+  const contactFavoriteOptions = useMemo<SearchableOption[]>(() => {
+    const opts: SearchableOption[] = [
+      { value: "__none__", label: "Nenhum" },
+      ...favoriteContactFolders.map((f) => ({
+        value: f.id,
+        label: f.name,
+      })),
+    ];
+    const currFolderId =
+      activeContact?.favorite_folder_id ||
+      activeThread?.contact_favorite_folder_id;
+    const currFolderName =
+      activeContact?.favorite_folder_name ||
+      activeThread?.contact_favorite_folder_name;
+    if (
+      currFolderId &&
+      !favoriteContactFolders.some((f) => f.id === currFolderId)
+    ) {
+      opts.push({
+        value: currFolderId,
+        label: currFolderName || "Pasta de Favoritos",
+      });
+    }
+    return opts;
+  }, [
+    favoriteContactFolders,
+    activeContact?.favorite_folder_id,
+    activeContact?.favorite_folder_name,
+    activeThread?.contact_favorite_folder_id,
+    activeThread?.contact_favorite_folder_name,
+  ]);
+
+  const handleChangeContactFavoriteFolder = async (
+    contact: ConversaContactItem,
+    nextVal: string
+  ) => {
+    if (!activeWorkspace || !canEditFavorites || savingFavoriteFolder) return;
+    const nextFolderId = !nextVal || nextVal === "__none__" ? null : nextVal;
+    if ((contact.favorite_folder_id || null) === nextFolderId) return;
+    setSavingFavoriteFolder(true);
+    setFavoriteFolderError(null);
+    try {
+      const res = await AXIOS_INSTANCE.patch<ConversaContactItem>(
+        `/api/v1/workspaces/${activeWorkspace.id}/conversa/contacts/${contact.id}`,
+        { favorite_folder_id: nextFolderId }
+      );
+      const updated = res.data;
+      setActiveContact(updated);
+
+      if (isFavoriteMode && nextFolderId !== favoriteFolderId) {
+        const nextThreads = threadsRef.current.filter(
+          (t) => t.contact_id !== contact.id
+        );
+        setThreads(nextThreads);
+        threadsSigRef.current = buildThreadsSignature(nextThreads);
+        if (activeThread?.contact_id === contact.id) {
+          const remaining = filteredThreads.filter(
+            (t) => t.contact_id !== contact.id
+          );
+          const nextSelected = remaining[0] || nextThreads[0] || null;
+          selectedContactIdRef.current = nextSelected?.contact_id ?? null;
+          setSelectedThreadId(nextSelected?.id || null);
+          if (!nextSelected) {
+            setMessages([]);
+          }
+        }
+      } else {
+        setThreads((prev) => {
+          const next = prev.map((t) =>
+            t.contact_id === contact.id
+              ? {
+                  ...t,
+                  contact_favorite_folder_id: updated.favorite_folder_id ?? null,
+                  contact_favorite_folder_name:
+                    updated.favorite_folder_name ?? null,
+                }
+              : t
+          );
+          threadsSigRef.current = buildThreadsSignature(next);
+          return next;
+        });
+      }
+
+      notifyConversaFavoritesChanged(activeWorkspace.id);
+      void queryClient?.invalidateQueries({
+        queryKey: conversaFavoritesKeys.workspace(activeWorkspace.id),
+      });
+      await fetchThreads({ silent: true, force: true });
+    } catch (err: unknown) {
+      const resp = (
+        err as {
+          response?: {
+            data?: { message?: unknown; error?: { message?: unknown }; detail?: unknown };
+          };
+        }
+      )?.response;
+      const msg =
+        resp?.data?.error?.message ?? resp?.data?.message ?? resp?.data?.detail;
+      setFavoriteFolderError(
+        typeof msg === "string" && msg.trim()
+          ? msg.trim()
+          : "Não foi possível atualizar a pasta de favoritos."
+      );
+    } finally {
+      setSavingFavoriteFolder(false);
+    }
+  };
+
+  const handleOpenAddContactToFolder = useCallback(() => {
+    if (!activeWorkspace || !favoriteFolderId || !canEditFavorites) return;
+    setPickerSearch("");
+    setPickerError(null);
+    setIsAddToFolderOpen(true);
+  }, [activeWorkspace, favoriteFolderId, canEditFavorites]);
+
+  useEffect(() => {
+    if (!isFavoriteMode || !isAddToFolderOpen || !activeWorkspace) return;
+    let cancelled = false;
+    const cleanQ = pickerSearch.trim();
+    const loadContacts = async () => {
+      setLoadingPickerContacts(true);
+      setPickerError(null);
+      try {
+        const qs =
+          cleanQ.length >= 2 ? `?q=${encodeURIComponent(cleanQ)}` : "";
+        const res = await AXIOS_INSTANCE.get<ConversaContactItem[]>(
+          `/api/v1/workspaces/${activeWorkspace.id}/conversa/contacts${qs}`
+        );
+        if (!cancelled) {
+          setPickerContacts(Array.isArray(res.data) ? res.data : []);
+        }
+      } catch {
+        if (!cancelled) {
+          setPickerContacts([]);
+          setPickerError("Não foi possível carregar os contatos do workspace.");
+        }
+      } finally {
+        if (!cancelled) {
+          setLoadingPickerContacts(false);
+        }
+      }
+    };
+
+    const delayMs = cleanQ.length >= 2 ? 220 : 0;
+    const timer = window.setTimeout(() => {
+      void loadContacts();
+    }, delayMs);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [isFavoriteMode, isAddToFolderOpen, activeWorkspace, pickerSearch]);
+
+  const handleAssignPickerContact = async (contactId: string) => {
+    if (!activeWorkspace || !favoriteFolderId || assigningPickerContactId) return;
+    setAssigningPickerContactId(contactId);
+    setPickerError(null);
+    try {
+      await conversaFavoritesApi.assignItem(
+        activeWorkspace.id,
+        favoriteFolderId,
+        contactId
+      );
+      selectedContactIdRef.current = contactId;
+      notifyConversaFavoritesChanged(activeWorkspace.id);
+      void queryClient?.invalidateQueries({
+        queryKey: conversaFavoritesKeys.workspace(activeWorkspace.id),
+      });
+      await fetchThreads({ force: true });
+      setIsAddToFolderOpen(false);
+    } catch {
+      setPickerError("Não foi possível adicionar o contato à pasta.");
+    } finally {
+      setAssigningPickerContactId(null);
+    }
+  };
+
+  const filteredPickerContacts = useMemo(() => {
+    const q = pickerSearch.trim().toLowerCase();
+    if (!q) return pickerContacts;
+    return pickerContacts.filter(
+      (c) =>
+        c.name.toLowerCase().includes(q) ||
+        (c.phone && c.phone.toLowerCase().includes(q)) ||
+        c.wa_identity.toLowerCase().includes(q) ||
+        (c.person_name && c.person_name.toLowerCase().includes(q))
+    );
+  }, [pickerContacts, pickerSearch]);
 
   const copyThreadRef = useCallback((value: string, kind: "code" | "link") => {
     if (typeof navigator !== "undefined" && navigator.clipboard) {
@@ -1863,7 +2412,7 @@ export const ConversaInboxView: React.FC = () => {
           <div className="flex items-center justify-between gap-1.5">
             <div className="flex items-center gap-1.5 min-w-0">
               <span className="text-xs font-bold tracking-tight text-foreground truncate">
-                Conversas
+                {favoriteFolder ? favoriteFolder.name : "Conversas"}
               </span>
               <span className="text-[11px] font-mono text-muted-foreground">
                 ({filteredThreads.length})
@@ -1871,30 +2420,49 @@ export const ConversaInboxView: React.FC = () => {
             </div>
 
             <div className="flex items-center gap-1 shrink-0">
-              {isDevEnvironment && (
-                <Button
-                  type="button"
-                  variant={showInboundForm ? "default" : "outline"}
-                  size="sm"
-                  onClick={() => setShowInboundForm((prev) => !prev)}
-                  title="Simular ou registrar mensagem recebida (Inbound)"
-                  className="h-7 px-2 text-[11px] gap-1"
-                >
-                  <IconMessagePlus size={13} />
-                  <span>Inbound</span>
-                </Button>
+              {isFavoriteMode ? (
+                canEditFavorites && (
+                  <Button
+                    type="button"
+                    variant={isAddToFolderOpen ? "default" : "outline"}
+                    size="sm"
+                    data-testid="conversa-favorites-add-contact-btn"
+                    onClick={handleOpenAddContactToFolder}
+                    title="Adicionar contato à pasta de favoritos"
+                    className="h-7 px-2 text-[11px] gap-1"
+                  >
+                    <IconPlus size={13} />
+                    <span>Adicionar</span>
+                  </Button>
+                )
+              ) : (
+                <>
+                  {isDevEnvironment && (
+                    <Button
+                      type="button"
+                      variant={showInboundForm ? "default" : "outline"}
+                      size="sm"
+                      onClick={() => setShowInboundForm((prev) => !prev)}
+                      title="Simular ou registrar mensagem recebida (Inbound)"
+                      className="h-7 px-2 text-[11px] gap-1"
+                    >
+                      <IconMessagePlus size={13} />
+                      <span>Inbound</span>
+                    </Button>
+                  )}
+                  <Button
+                    type="button"
+                    variant={showAdvancedFilters ? "default" : "outline"}
+                    size="sm"
+                    onClick={() => setShowAdvancedFilters((prev) => !prev)}
+                    title="Filtrar por canal ou conversas de teste"
+                    aria-label="Filtros avançados"
+                    className="h-7 w-7 p-0"
+                  >
+                    <IconFilter size={13} />
+                  </Button>
+                </>
               )}
-              <Button
-                type="button"
-                variant={showAdvancedFilters ? "default" : "outline"}
-                size="sm"
-                onClick={() => setShowAdvancedFilters((prev) => !prev)}
-                title="Filtrar por canal ou conversas de teste"
-                aria-label="Filtros avançados"
-                className="h-7 w-7 p-0"
-              >
-                <IconFilter size={13} />
-              </Button>
               <Button
                 type="button"
                 variant="outline"
@@ -1922,7 +2490,12 @@ export const ConversaInboxView: React.FC = () => {
           <div className="grid grid-cols-2 gap-1 rounded-lg bg-muted/60 p-0.5 text-[11px]">
             {(
               [
-                { id: "open", label: `Ativas (${counts.open})` },
+                {
+                  id: "open",
+                  label: isFavoriteMode
+                    ? `Favoritos (${counts.open})`
+                    : `Ativas (${counts.open})`,
+                },
                 { id: "unread", label: `Não lidas (${counts.unread})` },
               ] as Array<{ id: StatusTabFilter; label: string }>
             ).map((tab) => (
@@ -1943,7 +2516,7 @@ export const ConversaInboxView: React.FC = () => {
           </div>
 
           {/* Filtros Avançados Retráteis (Canal + Testes) */}
-          {showAdvancedFilters && (
+          {!isFavoriteMode && showAdvancedFilters && (
             <div className="pt-1.5 border-t border-border/60 space-y-2">
               <SearchableSelect
                 options={CHANNEL_FILTER_OPTIONS}
@@ -1963,7 +2536,7 @@ export const ConversaInboxView: React.FC = () => {
           )}
 
           {/* Formulário Inline Compacto para Simular/Registrar Inbound (somente dev) */}
-          {isDevEnvironment && showInboundForm && (
+          {!isFavoriteMode && isDevEnvironment && showInboundForm && (
             <form
               onSubmit={handleSimulateInbound}
               className="pt-2 border-t border-primary/30 space-y-2 bg-primary/5 -mx-2.5 px-2.5 pb-2"
@@ -2024,7 +2597,10 @@ export const ConversaInboxView: React.FC = () => {
             threads={filteredThreads}
             selectedThreadId={selectedThreadId}
             globalAiEnabled={globalAiEnabled}
-            onSelectThread={setSelectedThreadId}
+            onSelectThread={handleSelectThread}
+            favoriteMode={isFavoriteMode}
+            canAddFavoriteItem={canEditFavorites}
+            onOpenAddFavoriteItem={handleOpenAddContactToFolder}
           />
         </div>
       </aside>
@@ -2158,12 +2734,27 @@ export const ConversaInboxView: React.FC = () => {
                         className="font-mono font-medium text-foreground/90"
                         data-testid="inbox-header-thread-code"
                       >
-                        {formatThreadCodeLabel(activeThread)}
+                        {activeThread.has_thread === false
+                          ? "Sem conversa ativa"
+                          : formatThreadCodeLabel(activeThread)}
                       </span>
                       {" · "}
                       <span className="font-mono">
                         {activeThread.contact_phone || activeThread.contact_wa_identity}
                       </span>
+                      {(activeThread.status === "resolved" ||
+                        Boolean(activeThread.closed_at)) && (
+                        <>
+                          {" "}
+                          ·{" "}
+                          <span
+                            data-testid="favorite-contact-closed-status"
+                            className="font-semibold text-amber-700 dark:text-amber-300"
+                          >
+                            Encerrado
+                          </span>
+                        </>
+                      )}
                       {activeThread.started_at && (
                         <>
                           {" "}
@@ -2232,7 +2823,12 @@ export const ConversaInboxView: React.FC = () => {
                       <Switch
                         size="sm"
                         checked={globalAiEnabled && !activeThread.ai_paused}
-                        disabled={!globalAiEnabled || togglingAi || isViewerRole}
+                        disabled={
+                          !globalAiEnabled ||
+                          togglingAi ||
+                          isViewerRole ||
+                          !isOpenRealThread
+                        }
                         onCheckedChange={handleToggleThreadAi}
                         aria-label={
                           isViewerRole
@@ -2246,16 +2842,18 @@ export const ConversaInboxView: React.FC = () => {
                   );
                 })()}
 
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={handleCloseThread}
-                  title="Encerrar atendimento e retirar da sub-sidebar ativa (consultável no Histórico do contato)"
-                  className="h-8 text-xs"
-                >
-                  <IconCheck className="mr-1 h-3.5 w-3.5" />
-                  Encerrar
-                </Button>
+                {!isFavoriteMode && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={handleCloseThread}
+                    title="Encerrar atendimento e retirar da sub-sidebar ativa (consultável no Histórico do contato)"
+                    className="h-8 text-xs"
+                  >
+                    <IconCheck className="mr-1 h-3.5 w-3.5" />
+                    Encerrar
+                  </Button>
+                )}
 
                 <Button
                   type="button"
@@ -2323,7 +2921,7 @@ export const ConversaInboxView: React.FC = () => {
                   totalCount={messages.length}
                   hiddenCount={hiddenMessagesCount}
                   allMessages={messages}
-                  visibleMessages={visibleMessages}
+                  visibleMessages={displayedMessages}
                   highlightedMsgId={highlightedMsgId}
                   mediaIndexByMessageId={mediaIndexByMessageId}
                   contactName={activeThread?.contact_name}
@@ -2331,6 +2929,8 @@ export const ConversaInboxView: React.FC = () => {
                   onLoadOlderMessages={handleLoadOlderMessages}
                   onOpenLightbox={setLightboxIndex}
                   onOpenStoredFileStudio={handleOpenStoredFileStudio}
+                  onOpenPdfViewer={setPdfViewerTarget}
+                  onShowMessageInfo={setMessageInfoTarget}
                   onReplyMessage={handleSelectReplyMessage}
                   onForwardMessage={handleOpenForwardMessages}
                   onJumpToMessage={handleJumpToMessage}
@@ -2345,10 +2945,49 @@ export const ConversaInboxView: React.FC = () => {
               <ChatConversationComposer
                 ref={composerRef}
                 workspaceId={activeWorkspace.id}
-                entityKey={activeThread.id}
-                postMessagesUrl={`/api/v1/workspaces/${activeWorkspace.id}/conversa/threads/${activeThread.id}/messages`}
+                entityKey={
+                  isFavoriteMode
+                    ? `contact:${activeThread.contact_id}`
+                    : activeThread.id
+                }
+                postMessagesUrl={
+                  isThreadClosedOrMissing
+                    ? ""
+                    : `/api/v1/workspaces/${activeWorkspace.id}/conversa/threads/${activeThread.id}/messages`
+                }
+                resolvePostMessagesUrl={
+                  isThreadClosedOrMissing
+                    ? async () => {
+                        const targetId = await ensureActiveOpenThreadId();
+                        return targetId
+                          ? `/api/v1/workspaces/${activeWorkspace.id}/conversa/threads/${targetId}/messages`
+                          : null;
+                      }
+                    : undefined
+                }
                 replyTarget={replyTarget}
                 onCancelReply={() => setReplyTarget(null)}
+                onOptimisticSendStart={({ tempId, body, createdAt }) => {
+                  const tid = selectedThreadIdRef.current;
+                  if (!tid) return;
+                  setPendingMessages((prev) => [
+                    ...prev,
+                    {
+                      id: tempId,
+                      thread_id: tid,
+                      direction: "outbound",
+                      sender_type: "operator",
+                      sender_name: "Você",
+                      message_type: "text",
+                      body,
+                      status: "pending",
+                      created_at: createdAt,
+                    },
+                  ]);
+                }}
+                onOptimisticSendEnd={(tempId) => {
+                  setPendingMessages((prev) => prev.filter((pm) => pm.id !== tempId));
+                }}
                 onMessageSent={handleAfterThreadMessageSent}
                 externalError={templateError}
                 onClearExternalError={() => setTemplateError(null)}
@@ -2396,6 +3035,24 @@ export const ConversaInboxView: React.FC = () => {
               onSelectMedia={(index: number) => {
                 setIsGalleryOpen(false);
                 setLightboxIndex(index);
+              }}
+              onOpenDocument={(doc: GalleryDocItem) => {
+                const matched = messages.find((item) => item.id === doc.messageId);
+                if (isPdfDocument(doc.ext, doc.mimeType) && doc.url) {
+                  setIsGalleryOpen(false);
+                  if (matched) {
+                    setPdfViewerTarget(matched);
+                  }
+                  return;
+                }
+                if (doc.storedFileId) {
+                  setIsGalleryOpen(false);
+                  void handleOpenStoredFileStudio(doc.storedFileCode || doc.storedFileId);
+                  return;
+                }
+                if (doc.url) {
+                  void downloadChatMediaFile(doc.url, doc.fileName);
+                }
               }}
               onJumpToMessage={handleJumpToMessage}
               onForwardMessage={handleOpenForwardByMessageId}
@@ -2578,72 +3235,102 @@ export const ConversaInboxView: React.FC = () => {
                 </div>
 
                 {/* Bloco de Referência & Página Isolada da Conversa (Acompanhamento / Auditoria) */}
-                <div className="rounded-xl border border-border bg-card p-3 space-y-2.5 text-xs shadow-2xs">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-                      Conversa Atual
-                    </span>
-                    <div className="flex items-center gap-1.5">
-                      <span
-                        className="font-mono font-bold text-foreground"
-                        data-testid="inbox-ficha-thread-code"
-                      >
-                        {formatThreadCodeLabel(activeThread)}
+                {activeThread.has_thread !== false && (
+                  <div className="rounded-xl border border-border bg-card p-3 space-y-2.5 text-xs shadow-2xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                        Conversa Atual
                       </span>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          copyThreadRef(formatThreadCodeLabel(activeThread), "code")
-                        }
-                        title="Copiar ID da conversa"
-                        aria-label="Copiar ID da conversa"
-                        className="p-1 rounded border border-border bg-muted/40 text-muted-foreground hover:text-foreground transition-colors"
+                      <div className="flex items-center gap-1.5">
+                        <span
+                          className="font-mono font-bold text-foreground"
+                          data-testid="inbox-ficha-thread-code"
+                        >
+                          {formatThreadCodeLabel(activeThread)}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            copyThreadRef(formatThreadCodeLabel(activeThread), "code")
+                          }
+                          title="Copiar ID da conversa"
+                          aria-label="Copiar ID da conversa"
+                          className="p-1 rounded border border-border bg-muted/40 text-muted-foreground hover:text-foreground transition-colors"
+                        >
+                          {copiedRefType === "code" ? (
+                            <IconCheck size={12} className="text-emerald-600" />
+                          ) : (
+                            <IconCopy size={12} />
+                          )}
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-1.5">
+                      <a
+                        href={`/crm/conversas/${encodeURIComponent(formatThreadCodeLabel(activeThread))}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        data-testid="inbox-ficha-isolated-link"
+                        className="flex-1 inline-flex items-center justify-center gap-1.5 h-8 px-2.5 rounded-md border border-primary/30 bg-primary/10 text-primary hover:bg-primary/15 font-medium text-xs transition-colors"
+                        title="Abrir esta conversa em página isolada para acompanhamento e auditoria"
                       >
-                        {copiedRefType === "code" ? (
-                          <IconCheck size={12} className="text-emerald-600" />
+                        <IconExternalLink size={14} />
+                        <span>Abrir Página Isolada</span>
+                      </a>
+
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => {
+                          const origin =
+                            typeof window !== "undefined" ? window.location.origin : "";
+                          copyThreadRef(
+                            `${origin}/crm/conversas/${formatThreadCodeLabel(activeThread)}`,
+                            "link"
+                          );
+                        }}
+                        title="Copiar link direto da conversa"
+                        aria-label="Copiar link da conversa"
+                        className="h-8 w-8 p-0 shrink-0"
+                      >
+                        {copiedRefType === "link" ? (
+                          <IconCheck size={14} className="text-emerald-600" />
                         ) : (
-                          <IconCopy size={12} />
+                          <IconLink size={14} />
                         )}
-                      </button>
+                      </Button>
                     </div>
                   </div>
+                )}
 
-                  <div className="flex items-center gap-1.5">
-                    <a
-                      href={`/crm/conversas/${encodeURIComponent(formatThreadCodeLabel(activeThread))}`}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      data-testid="inbox-ficha-isolated-link"
-                      className="flex-1 inline-flex items-center justify-center gap-1.5 h-8 px-2.5 rounded-md border border-primary/30 bg-primary/10 text-primary hover:bg-primary/15 font-medium text-xs transition-colors"
-                      title="Abrir esta conversa em página isolada para acompanhamento e auditoria"
-                    >
-                      <IconExternalLink size={14} />
-                      <span>Abrir Página Isolada</span>
-                    </a>
-
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      onClick={() => {
-                        const origin =
-                          typeof window !== "undefined" ? window.location.origin : "";
-                        copyThreadRef(
-                          `${origin}/crm/conversas/${formatThreadCodeLabel(activeThread)}`,
-                          "link"
-                        );
-                      }}
-                      title="Copiar link direto da conversa"
-                      aria-label="Copiar link da conversa"
-                      className="h-8 w-8 p-0 shrink-0"
-                    >
-                      {copiedRefType === "link" ? (
-                        <IconCheck size={14} className="text-emerald-600" />
-                      ) : (
-                        <IconLink size={14} />
-                      )}
-                    </Button>
+                <div
+                  data-testid="contact-ficha-favorite-section"
+                  className="pt-2.5 border-t border-border/60 space-y-1.5 text-xs"
+                >
+                  <div className="font-semibold text-foreground">
+                    Pasta de Favoritos
                   </div>
+                  <SearchableSelect
+                    options={contactFavoriteOptions}
+                    value={
+                      activeContact.favorite_folder_id ||
+                      activeThread.contact_favorite_folder_id ||
+                      "__none__"
+                    }
+                    onChange={(val) =>
+                      void handleChangeContactFavoriteFolder(activeContact, val)
+                    }
+                    clearable={false}
+                    disabled={!canEditFavorites || savingFavoriteFolder}
+                    placeholder="Nenhum"
+                  />
+                  {favoriteFolderError && (
+                    <p role="alert" className="text-[11px] text-destructive">
+                      {favoriteFolderError}
+                    </p>
+                  )}
                 </div>
 
                 {/* Lista de Atributos Qualificados (Somente Leitura quando existentes) */}
@@ -2819,6 +3506,63 @@ export const ConversaInboxView: React.FC = () => {
         }}
       />
 
+      {pdfViewerTarget && (() => {
+        const viewerMeta = resolveChatDocumentMeta(
+          pdfViewerTarget.body,
+          pdfViewerTarget.media_url,
+          pdfViewerTarget.media_mime_type,
+          pdfViewerTarget.media_filename,
+          pdfViewerTarget.caption
+        );
+        return (
+          <ChatPdfViewerModal
+            open
+            onClose={() => setPdfViewerTarget(null)}
+            url={pdfViewerTarget.media_url || null}
+            fileName={viewerMeta.displayTitle}
+            pageCount={pdfViewerTarget.media_page_count}
+            fileSizeBytes={pdfViewerTarget.media_file_size_bytes}
+            onDownload={
+              pdfViewerTarget.media_url
+                ? () => {
+                    void downloadChatMediaFile(
+                      pdfViewerTarget.media_url!,
+                      buildFriendlyMediaFilename({
+                        mediaType: pdfViewerTarget.message_type,
+                        contactName: activeThread?.contact_name,
+                        createdAt: pdfViewerTarget.created_at,
+                        mediaFilename: pdfViewerTarget.media_filename,
+                        mediaMimeType: pdfViewerTarget.media_mime_type,
+                        mediaUrl: pdfViewerTarget.media_url,
+                      })
+                    );
+                  }
+                : undefined
+            }
+            onForward={
+              !pdfViewerTarget.media_deleted
+                ? () => handleOpenForwardMessages([pdfViewerTarget])
+                : undefined
+            }
+          />
+        );
+      })()}
+
+      <ChatMessageInfoModal
+        open={Boolean(messageInfoTarget)}
+        onClose={() => setMessageInfoTarget(null)}
+        mode="direct"
+        previewText={
+          messageInfoTarget ? buildMessageReplyPreviewText(messageInfoTarget) : ""
+        }
+        sentAt={messageInfoTarget?.created_at}
+        status={messageInfoTarget?.status}
+        deliveredAt={messageInfoTarget?.delivered_at}
+        readAt={messageInfoTarget?.read_at}
+        playedAt={messageInfoTarget?.played_at}
+        isAudio={messageInfoTarget?.message_type === "audio"}
+      />
+
       <SliceSettingsDrawer
         open={isSliceDrawerOpen}
         onClose={() => setIsSliceDrawerOpen(false)}
@@ -2826,6 +3570,110 @@ export const ConversaInboxView: React.FC = () => {
         sliceLabel="Caixa de Entrada"
         sliceSlug="crm/inbox"
       />
+
+      {isFavoriteMode && (
+        <Modal
+          open={isAddToFolderOpen}
+          onClose={() => {
+            if (!assigningPickerContactId) setIsAddToFolderOpen(false);
+          }}
+          title="Adicionar Contato à Pasta"
+          subtitle={
+            favoriteFolder
+              ? `Vincular contato em ${favoriteFolder.name}.`
+              : undefined
+          }
+          size="md"
+          subHeader={
+            <ClearableInput
+              placeholder="Buscar contato por nome, telefone ou Pessoa..."
+              value={pickerSearch}
+              onChange={(e) => setPickerSearch(e.target.value)}
+              onClear={() => setPickerSearch("")}
+              leftIcon={<IconSearch size={14} />}
+              className="h-8 text-xs"
+            />
+          }
+          footer={
+            <div className="flex w-full items-center justify-end">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setIsAddToFolderOpen(false)}
+                disabled={Boolean(assigningPickerContactId)}
+              >
+                Fechar
+              </Button>
+            </div>
+          }
+        >
+          <div className="space-y-2">
+            {pickerError && (
+              <div
+                role="alert"
+                className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+              >
+                {pickerError}
+              </div>
+            )}
+            {loadingPickerContacts ? (
+              <div className="py-8 text-center text-xs text-muted-foreground">
+                Carregando contatos do workspace...
+              </div>
+            ) : filteredPickerContacts.length === 0 ? (
+              <div className="py-8 text-center text-xs text-muted-foreground">
+                Nenhum contato encontrado.
+              </div>
+            ) : (
+              <div className="divide-y divide-border/60 rounded-lg border border-border/60">
+                {filteredPickerContacts.map((c) => {
+                  const isInCurrentFolder =
+                    c.favorite_folder_id === favoriteFolderId;
+                  return (
+                    <div
+                      key={c.id}
+                      className="flex items-center justify-between gap-3 px-3 py-2.5"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-xs font-semibold text-foreground truncate">
+                          {c.name}
+                        </div>
+                        <div className="text-[11px] text-muted-foreground truncate">
+                          <span className="font-mono">
+                            {c.phone || c.wa_identity}
+                          </span>{" "}
+                          · {formatChannelLabel(c.channel)}
+                          {c.favorite_folder_name && !isInCurrentFolder
+                            ? ` · Em: ${c.favorite_folder_name}`
+                            : ""}
+                        </div>
+                      </div>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant={isInCurrentFolder ? "outline" : "default"}
+                        disabled={
+                          isInCurrentFolder || Boolean(assigningPickerContactId)
+                        }
+                        data-testid={`favorite-picker-add-contact-${c.id}`}
+                        onClick={() => void handleAssignPickerContact(c.id)}
+                        className="h-7 px-2.5 text-xs shrink-0"
+                      >
+                        {isInCurrentFolder
+                          ? "Nesta pasta"
+                          : assigningPickerContactId === c.id
+                            ? "Adicionando..."
+                            : "Adicionar"}
+                      </Button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </Modal>
+      )}
     </div>
   );
 };

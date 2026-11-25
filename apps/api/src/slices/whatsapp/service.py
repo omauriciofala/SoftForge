@@ -4,6 +4,7 @@ import hmac
 import mimetypes
 import re
 import secrets
+import time
 import urllib.parse
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -49,6 +50,260 @@ from src.slices.whatsapp.webhook_fanout import (
 )
 
 _BACKGROUND_AUTO_READ_TASKS: set[asyncio.Task[Any]] = set()
+
+MESSAGE_STATUS_RANK: dict[str, int] = {
+    "failed": -1,
+    "pending": 0,
+    "sent": 1,
+    "delivered": 2,
+    "read": 3,
+    "played": 4,
+}
+
+_PENDING_RECEIPT_TTL_SECONDS = 60.0
+_PENDING_RECEIPT_MAX_KEYS = 2000
+_PENDING_RECEIPTS_CACHE: dict[tuple[str, str], list[dict[str, Any]]] = {}
+
+
+def _promote_message_status(current: str | None, incoming: str | None) -> str:
+    """Promove o status de entrega/leitura de forma estritamente monotônica (sem regressão)."""
+    cur = (current or "").strip().lower()
+    inc = (incoming or "").strip().lower()
+    if cur == "revoked":
+        return "revoked"
+    if inc == "revoked":
+        return "revoked"
+    if not inc:
+        return cur or "sent"
+    if not cur:
+        return inc if inc in MESSAGE_STATUS_RANK else "sent"
+    if cur == "failed" and inc == "pending":
+        return "failed"
+    if cur in MESSAGE_STATUS_RANK and inc in MESSAGE_STATUS_RANK:
+        return inc if MESSAGE_STATUS_RANK[inc] > MESSAGE_STATUS_RANK[cur] else cur
+    return cur
+
+
+def _normalize_receipt_participant_key(
+    sender_jid: str | None,
+    sender_phone: str | None = None,
+) -> tuple[str, str | None]:
+    """Normaliza o identificador do participante em recibos de grupo removendo sufixo de device (:NN)."""
+    raw_jid = (sender_jid or "").strip().lower()
+    digits_from_phone = re.sub(r"\D+", "", str(sender_phone or ""))
+    key = ""
+    if "@" in raw_jid:
+        user_part, domain_part = raw_jid.split("@", 1)
+        user_clean = user_part.split(":", 1)[0].strip()
+        if user_clean and domain_part.strip():
+            key = f"{user_clean}@{domain_part.strip()}"
+    elif raw_jid:
+        digits_jid = re.sub(r"\D+", "", raw_jid)
+        if digits_jid:
+            key = f"{digits_jid}@s.whatsapp.net"
+    if not key and digits_from_phone:
+        key = f"{digits_from_phone}@s.whatsapp.net"
+    if not key:
+        return "", None
+
+    phone: str | None = None
+    if not key.endswith("@lid"):
+        user_tok = key.split("@", 1)[0]
+        if user_tok.isdigit():
+            phone = user_tok
+    if not phone and digits_from_phone:
+        phone = digits_from_phone
+    return key, phone
+
+
+def _prune_pending_receipts_cache(now_mono: float) -> None:
+    expired_keys: list[tuple[str, str]] = []
+    for k, items in list(_PENDING_RECEIPTS_CACHE.items()):
+        fresh = [
+            it
+            for it in items
+            if (now_mono - float(it.get("_cached_at", 0.0))) <= _PENDING_RECEIPT_TTL_SECONDS
+        ]
+        if fresh:
+            _PENDING_RECEIPTS_CACHE[k] = fresh
+        else:
+            expired_keys.append(k)
+    for k in expired_keys:
+        _PENDING_RECEIPTS_CACHE.pop(k, None)
+    if len(_PENDING_RECEIPTS_CACHE) > _PENDING_RECEIPT_MAX_KEYS:
+        excess = len(_PENDING_RECEIPTS_CACHE) - _PENDING_RECEIPT_MAX_KEYS
+        for k in list(_PENDING_RECEIPTS_CACHE.keys())[:excess]:
+            _PENDING_RECEIPTS_CACHE.pop(k, None)
+
+
+def record_pending_receipt(
+    workspace_id: uuid.UUID,
+    external_id: str,
+    *,
+    status: str,
+    receipt_type: str,
+    timestamp: datetime,
+    is_group: bool,
+    sender_jid: str | None = None,
+    sender_phone: str | None = None,
+    sender_name: str | None = None,
+) -> None:
+    """Armazena temporariamente recibo antecipado (race condition antes do commit do envio)."""
+    ext = (external_id or "").strip()
+    if not ext:
+        return
+    now_mono = time.monotonic()
+    _prune_pending_receipts_cache(now_mono)
+    key = (str(workspace_id), ext)
+    bucket = _PENDING_RECEIPTS_CACHE.setdefault(key, [])
+    bucket.append(
+        {
+            "status": status,
+            "receipt_type": receipt_type,
+            "timestamp": timestamp,
+            "is_group": is_group,
+            "sender_jid": sender_jid,
+            "sender_phone": sender_phone,
+            "sender_name": sender_name,
+            "_cached_at": now_mono,
+        }
+    )
+
+
+def pop_pending_receipts(workspace_id: uuid.UUID, external_id: str | None) -> list[dict[str, Any]]:
+    """Consome e retorna recibos em cache TTL para reconciliar com mensagem recém-persistida."""
+    ext = (external_id or "").strip()
+    if not ext:
+        return []
+    now_mono = time.monotonic()
+    entries = _PENDING_RECEIPTS_CACHE.pop((str(workspace_id), ext), [])
+    return [
+        it
+        for it in entries
+        if (now_mono - float(it.get("_cached_at", 0.0))) <= _PENDING_RECEIPT_TTL_SECONDS
+    ]
+
+
+def apply_direct_message_receipt(
+    msg: Any,
+    *,
+    next_status: str,
+    receipt_type: str,
+    receipt_ts: datetime,
+) -> bool:
+    """Aplica recibo 1:1 com progressão monotônica, trava de `read-self`/`sender` e horários."""
+    r_type = (receipt_type or "").strip().lower()
+    is_self = r_type in ("read-self", "played-self")
+    if is_self and getattr(msg, "direction", "") == "outbound":
+        return False
+
+    effective_incoming = "sent" if r_type == "sender" else (next_status or "").strip().lower()
+    if not effective_incoming:
+        return False
+
+    changed = False
+    prev_status = getattr(msg, "status", None)
+    promoted = _promote_message_status(prev_status, effective_incoming)
+    if promoted != prev_status:
+        msg.status = promoted
+        changed = True
+
+    if promoted != "revoked":
+        if effective_incoming in ("delivered", "read", "played") and getattr(msg, "delivered_at", None) is None:
+            msg.delivered_at = receipt_ts
+            changed = True
+        if effective_incoming in ("read", "played") and getattr(msg, "read_at", None) is None:
+            msg.read_at = receipt_ts
+            changed = True
+        if effective_incoming == "played" and getattr(msg, "played_at", None) is None:
+            msg.played_at = receipt_ts
+            changed = True
+
+    return changed
+
+
+def apply_group_message_receipt(
+    gm: Any,
+    *,
+    group_participant_count: int,
+    next_status: str,
+    receipt_type: str,
+    receipt_ts: datetime,
+    sender_jid: str | None,
+    sender_phone: str | None = None,
+    sender_name: str | None = None,
+) -> bool:
+    """Rastreia recibos por participante em grupo (`receipts_json`) e promove status apenas ao atingir todos."""
+    r_type = (receipt_type or "").strip().lower()
+    is_self = r_type in ("read-self", "played-self")
+    if is_self or getattr(gm, "direction", "") != "outbound":
+        return False
+
+    effective_incoming = "sent" if r_type == "sender" else (next_status or "").strip().lower()
+    if effective_incoming not in ("delivered", "read", "played"):
+        prev_st = getattr(gm, "status", "sent")
+        prom = _promote_message_status(prev_st, effective_incoming)
+        if prom != prev_st:
+            gm.status = prom
+            return True
+        return False
+
+    p_key, p_phone = _normalize_receipt_participant_key(sender_jid, sender_phone)
+    if not p_key:
+        return False
+
+    raw_existing = getattr(gm, "receipts_json", None) or {}
+    updated_receipts: dict[str, dict[str, Any]] = {
+        str(k): dict(v)
+        for k, v in raw_existing.items()
+        if isinstance(v, dict)
+    }
+    entry = dict(updated_receipts.get(p_key) or {})
+    if not entry.get("jid"):
+        entry["jid"] = p_key
+    if p_phone and not entry.get("phone"):
+        entry["phone"] = p_phone
+    clean_sname = (sender_name or "").strip() or None
+    if clean_sname and not entry.get("name"):
+        entry["name"] = clean_sname
+
+    aware_ts = receipt_ts if receipt_ts.tzinfo is not None else receipt_ts.replace(tzinfo=UTC)
+    iso_ts = aware_ts.isoformat()
+    if not entry.get("delivered_at"):
+        entry["delivered_at"] = iso_ts
+    if effective_incoming in ("read", "played") and not entry.get("read_at"):
+        entry["read_at"] = iso_ts
+    if effective_incoming == "played" and not entry.get("played_at"):
+        entry["played_at"] = iso_ts
+    updated_receipts[p_key] = entry
+
+    expected_recipients = max((group_participant_count or 1) - 1, 1)
+    delivered_count = sum(1 for item in updated_receipts.values() if item.get("delivered_at"))
+    read_count = sum(1 for item in updated_receipts.values() if item.get("read_at"))
+    played_count = sum(1 for item in updated_receipts.values() if item.get("played_at"))
+
+    target_status = "sent"
+    if played_count >= expected_recipients and getattr(gm, "message_type", "") == "audio":
+        target_status = "played"
+    elif read_count >= expected_recipients:
+        target_status = "read"
+    elif delivered_count >= expected_recipients:
+        target_status = "delivered"
+
+    prev_gm_status = getattr(gm, "status", "sent")
+    promoted_gm_status = _promote_message_status(prev_gm_status, target_status)
+    gm.status = promoted_gm_status
+
+    if promoted_gm_status in ("delivered", "read", "played") and getattr(gm, "delivered_at", None) is None:
+        gm.delivered_at = aware_ts
+    if promoted_gm_status in ("read", "played") and getattr(gm, "read_at", None) is None:
+        gm.read_at = aware_ts
+    if promoted_gm_status == "played" and getattr(gm, "played_at", None) is None:
+        gm.played_at = aware_ts
+
+    # Reatribui novo dict para disparar dirty-flag JSON do SQLAlchemy
+    gm.receipts_json = dict(updated_receipts)
+    return True
 
 
 def get_instance_settings(instance: WhatsAppInstance | None) -> WhatsAppInstanceSettings:
@@ -1055,6 +1310,9 @@ async def send_message(
         direction="outbound",
         to_phone=clean_phone,
         from_phone=(instance.phone_number or "system")[:80],
+        sender_jid=instance.jid or (f"{instance.phone_number}@s.whatsapp.net" if instance.phone_number else None),
+        sender_name=req.sender_name or instance.name,
+        context_ref=req.context_ref,
         content=req.content,
         media_type="text",
         quoted_message_id=req.quoted_message_id,
@@ -1304,6 +1562,9 @@ async def send_media_message(
         direction="outbound",
         to_phone=clean_phone,
         from_phone=(instance.phone_number or "system")[:80],
+        sender_jid=instance.jid or (f"{instance.phone_number}@s.whatsapp.net" if instance.phone_number else None),
+        sender_name=req.sender_name or instance.name,
+        context_ref=req.context_ref,
         content=req.caption or eff_filename or "",
         media_type=req.media_type,
         media_url=media_url,
@@ -2150,6 +2411,7 @@ async def _bridge_direct_message_to_conversa(
                 thread.last_inbound_at = ts
         session.add(thread)
 
+    direct_ext_id = external_id or f"wa_{uuid.uuid4().hex[:12]}"
     t_msg = ConversaThreadMessage(
         workspace_id=workspace_id,
         thread_id=thread.id,
@@ -2163,11 +2425,19 @@ async def _bridge_direct_message_to_conversa(
         quoted_message_id=clean_qid,
         quoted_sender_name=resolved_q_sender[:160] if resolved_q_sender else None,
         quoted_text=clean_qtxt,
-        external_id=external_id or f"wa_{uuid.uuid4().hex[:12]}",
-        status="delivered",
+        external_id=direct_ext_id,
+        status="sent" if (is_from_me and not is_historical) else "delivered",
         created_at=ts,
         updated_at=ts,
     )
+    if is_from_me and external_id:
+        for cached_rec in pop_pending_receipts(workspace_id, external_id):
+            apply_direct_message_receipt(
+                t_msg,
+                next_status=str(cached_rec.get("status") or "delivered"),
+                receipt_type=str(cached_rec.get("receipt_type") or ""),
+                receipt_ts=cached_rec.get("timestamp") or ts,
+            )
     session.add(t_msg)
     return True
 
@@ -2386,6 +2656,7 @@ async def _bridge_group_to_conversa(
             if m_type in ("text", "image", "audio", "video", "document")
             else "text"
         )
+        g_ext = str(ext_id) if ext_id else f"grp_{uuid.uuid4().hex[:12]}"
         g_msg = ConversaWhatsAppGroupMessage(
             workspace_id=workspace_id,
             group_id=group.id,
@@ -2400,10 +2671,23 @@ async def _bridge_group_to_conversa(
             quoted_participant=q_part,
             quoted_sender_name=q_sender,
             quoted_text=q_txt,
-            external_id=str(ext_id) if ext_id else f"grp_{uuid.uuid4().hex[:12]}",
+            external_id=g_ext,
+            status="sent" if is_from_me else "delivered",
             created_at=ts,
             updated_at=ts,
         )
+        if is_from_me and ext_id:
+            for cached_rec in pop_pending_receipts(workspace_id, str(ext_id)):
+                apply_group_message_receipt(
+                    g_msg,
+                    group_participant_count=group.participant_count or 1,
+                    next_status=str(cached_rec.get("status") or "delivered"),
+                    receipt_type=str(cached_rec.get("receipt_type") or ""),
+                    receipt_ts=cached_rec.get("timestamp") or ts,
+                    sender_jid=cached_rec.get("sender_jid"),
+                    sender_phone=cached_rec.get("sender_phone"),
+                    sender_name=cached_rec.get("sender_name"),
+                )
         session.add(g_msg)
         prev_grp_at = group.last_message_at
         if prev_grp_at and prev_grp_at.tzinfo is None:
@@ -2903,6 +3187,8 @@ async def handle_webhook_event(
             direction=direction,
             to_phone=clean_phone if is_from_me else (instance.phone_number or "system")[:80],
             from_phone=(instance.phone_number or "system")[:80] if is_from_me else clean_phone,
+            sender_jid=str(data.get("sender_jid") or (instance.jid if is_from_me else f"{clean_phone}@s.whatsapp.net"))[:120],
+            sender_name=str(data.get("sender_name") or contact_name or clean_phone)[:160],
             content=content,
             media_type=media_type,
             media_url=media_url,
@@ -2914,7 +3200,7 @@ async def handle_webhook_event(
             quoted_message_id=quoted_id,
             quoted_text=quoted_txt,
             mentioned_jids=mentioned,
-            status="delivered",
+            status="sent" if is_from_me else "delivered",
         )
         msg.conversation = conv
         session.add(msg)
@@ -3208,6 +3494,8 @@ async def handle_webhook_event(
                 direction="outbound" if is_from_me else "inbound",
                 to_phone=group_jid[:80],
                 from_phone=grp_sender_key,
+                sender_jid=str(data.get("sender_jid") or grp_sender_key)[:120],
+                sender_name=str(data.get("sender_name") or "Participante")[:160],
                 content=eff_grp_content,
                 caption=grp_caption,
                 media_type=grp_media_type,
@@ -3219,7 +3507,7 @@ async def handle_webhook_event(
                 quoted_message_id=str(data.get("quoted_message_id") or "").strip() or None,
                 quoted_text=str(data.get("quoted_text") or "").strip() or None,
                 mentioned_jids=[str(m).strip() for m in (data.get("mentioned_jids") or []) if str(m).strip()],
-                status="delivered",
+                status="sent" if is_from_me else "delivered",
             )
             session.add(g_msg)
             g_conv.updated_at = datetime.now(UTC)
@@ -3252,10 +3540,16 @@ async def handle_webhook_event(
         raw_ids = [str(mid).strip() for mid in (data.get("message_ids") or []) if str(mid).strip()]
         next_status = str(data.get("status") or "delivered").strip().lower()
         receipt_type = str(data.get("receipt_type") or "").strip().lower()
+        receipt_ts = _parse_iso_timestamp(data.get("timestamp")) or datetime.now(UTC)
         inst_cfg = get_instance_settings(instance)
-        is_read_self = receipt_type == "read-self"
+        is_read_self = receipt_type in ("read-self", "played-self")
+        effective_status = "sent" if receipt_type == "sender" else next_status
         chat_jid_raw = str(data.get("chat_jid") or "").strip()
         is_group_receipt = bool(data.get("is_group")) or chat_jid_raw.lower().endswith("@g.us")
+        sender_jid_raw = str(data.get("sender_jid") or "").strip() or None
+        sender_phone_raw = str(data.get("sender_phone") or "").strip() or None
+        sender_name_raw = str(data.get("sender_name") or "").strip() or None
+
         if raw_ids:
             m_stmt = select(WhatsAppMessage).where(
                 WhatsAppMessage.workspace_id == instance.workspace_id,
@@ -3263,8 +3557,11 @@ async def handle_webhook_event(
                 WhatsAppMessage.external_id.in_(raw_ids),
             )
             for m_row in (await session.execute(m_stmt)).scalars().all():
-                if m_row.status != "revoked":
-                    m_row.status = next_status
+                if is_read_self and m_row.direction == "outbound":
+                    continue
+                promoted = _promote_message_status(m_row.status, effective_status)
+                if promoted != m_row.status:
+                    m_row.status = promoted
                     session.add(m_row)
             try:
                 from src.slices.conversa.models import (
@@ -3276,33 +3573,123 @@ async def handle_webhook_event(
                 )
 
                 touched_inbound_threads: set[uuid.UUID] = set()
+                matched_direct_ids: set[str] = set()
                 ct_stmt = select(ConversaThreadMessage).where(
                     ConversaThreadMessage.workspace_id == instance.workspace_id,
                     ConversaThreadMessage.external_id.in_(raw_ids),
                 )
                 for ct_row in (await session.execute(ct_stmt)).scalars().all():
-                    ct_row.status = "read" if next_status in ("read", "played") else "delivered"
-                    session.add(ct_row)
-                    if ct_row.direction == "inbound" and next_status in ("read", "played"):
+                    if ct_row.external_id:
+                        matched_direct_ids.add(ct_row.external_id)
+                    if apply_direct_message_receipt(
+                        ct_row,
+                        next_status=next_status,
+                        receipt_type=receipt_type,
+                        receipt_ts=receipt_ts,
+                    ):
+                        session.add(ct_row)
+                    if ct_row.direction == "inbound" and effective_status in ("read", "played"):
                         touched_inbound_threads.add(ct_row.thread_id)
-                await session.flush()
 
-                if inst_cfg.sync_phone_read and (is_read_self or next_status in ("read", "played")):
-                    touched_group_ids: set[uuid.UUID] = set()
-                    if raw_ids:
-                        gm_gids = list(
-                            (
-                                await session.execute(
-                                    select(ConversaWhatsAppGroupMessage.group_id).where(
-                                        ConversaWhatsAppGroupMessage.workspace_id == instance.workspace_id,
-                                        ConversaWhatsAppGroupMessage.external_id.in_(raw_ids),
+                matched_group_ids: set[str] = set()
+                touched_group_ids: set[uuid.UUID] = set()
+                gm_rows = list(
+                    (
+                        await session.execute(
+                            select(ConversaWhatsAppGroupMessage).where(
+                                ConversaWhatsAppGroupMessage.workspace_id == instance.workspace_id,
+                                ConversaWhatsAppGroupMessage.external_id.in_(raw_ids),
+                            )
+                        )
+                    )
+                    .scalars()
+                    .all()
+                )
+                for gm_row in gm_rows:
+                    if gm_row.external_id:
+                        matched_group_ids.add(gm_row.external_id)
+                    touched_group_ids.add(gm_row.group_id)
+
+                outbound_gm_rows = (
+                    [gm for gm in gm_rows if gm.direction == "outbound"]
+                    if not is_read_self
+                    else []
+                )
+                if outbound_gm_rows:
+                    grp_objs = list(
+                        (
+                            await session.execute(
+                                select(ConversaWhatsAppGroup).where(
+                                    ConversaWhatsAppGroup.id.in_(
+                                        {gm.group_id for gm in outbound_gm_rows}
                                     )
                                 )
                             )
-                            .scalars()
-                            .all()
                         )
-                        touched_group_ids.update(gm_gids)
+                        .scalars()
+                        .all()
+                    )
+                    grp_by_id = {g.id: g for g in grp_objs}
+                    resolved_sender_name = sender_name_raw
+                    if not resolved_sender_name and (sender_jid_raw or sender_phone_raw):
+                        p_key, p_phone = _normalize_receipt_participant_key(
+                            sender_jid_raw, sender_phone_raw
+                        )
+                        c_conds = []
+                        if p_key:
+                            c_conds.append(ConversaContact.wa_identity == p_key)
+                            c_tok = p_key.split("@", 1)[0]
+                            if c_tok:
+                                c_conds.append(ConversaContact.wa_user_id == c_tok)
+                        if p_phone:
+                            c_conds.append(ConversaContact.phone == p_phone)
+                        if c_conds:
+                            matched_contact = (
+                                await session.execute(
+                                    select(ConversaContact)
+                                    .where(
+                                        ConversaContact.workspace_id == instance.workspace_id,
+                                        or_(*c_conds),
+                                    )
+                                    .limit(1)
+                                )
+                            ).scalars().first()
+                            if matched_contact and matched_contact.name:
+                                resolved_sender_name = matched_contact.name[:160]
+
+                    for gm_row in outbound_gm_rows:
+                        grp_obj = grp_by_id.get(gm_row.group_id)
+                        p_count = (grp_obj.participant_count if grp_obj else 1) or 1
+                        if apply_group_message_receipt(
+                            gm_row,
+                            group_participant_count=p_count,
+                            next_status=next_status,
+                            receipt_type=receipt_type,
+                            receipt_ts=receipt_ts,
+                            sender_jid=sender_jid_raw,
+                            sender_phone=sender_phone_raw,
+                            sender_name=resolved_sender_name,
+                        ):
+                            session.add(gm_row)
+
+                await session.flush()
+
+                if not is_read_self and effective_status in ("delivered", "read", "played"):
+                    for mid in raw_ids:
+                        if mid not in matched_direct_ids and mid not in matched_group_ids:
+                            record_pending_receipt(
+                                instance.workspace_id,
+                                mid,
+                                status=effective_status,
+                                receipt_type=receipt_type,
+                                timestamp=receipt_ts,
+                                is_group=is_group_receipt,
+                                sender_jid=sender_jid_raw,
+                                sender_phone=sender_phone_raw,
+                                sender_name=sender_name_raw,
+                            )
+
+                if inst_cfg.sync_phone_read and (is_read_self or effective_status in ("read", "played")):
                     if is_read_self and (is_group_receipt or chat_jid_raw.lower().endswith("@g.us")):
                         grp_target = chat_jid_raw or str(data.get("phone") or "").strip()
                         if grp_target and "@" not in grp_target:
@@ -3337,9 +3724,12 @@ async def handle_webhook_event(
                                     .where(
                                         ConversaThreadMessage.thread_id == tid,
                                         ConversaThreadMessage.direction == "inbound",
-                                        ConversaThreadMessage.status.notin_(("read", "failed")),
+                                        ConversaThreadMessage.status.notin_(("read", "played", "failed")),
                                     )
-                                    .values(status="read")
+                                    .values(
+                                        status="read",
+                                        read_at=func.coalesce(ConversaThreadMessage.read_at, receipt_ts),
+                                    )
                                     .execution_options(synchronize_session=False)
                                 )
                             rem_unread = int(
@@ -3404,7 +3794,10 @@ async def handle_webhook_event(
                                             ConversaThreadMessage.thread_id.in_(open_tids),
                                             ConversaThreadMessage.direction == "inbound",
                                         )
-                                        .values(status="read")
+                                        .values(
+                                            status="read",
+                                            read_at=func.coalesce(ConversaThreadMessage.read_at, receipt_ts),
+                                        )
                                         .execution_options(synchronize_session=False)
                                     )
             except ImportError:

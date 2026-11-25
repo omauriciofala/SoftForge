@@ -667,7 +667,8 @@ async def ingest_or_link_module_file(
         generate_unique_file_code,
         get_local_storage_root,
         get_stored_file,
-        process_image_and_thumbnail,
+        is_pdf_file,
+        process_file_thumbnail_and_metadata,
         sanitize_filename,
         save_bytes,
     )
@@ -709,14 +710,26 @@ async def ingest_or_link_module_file(
         # Garante que os bytes físicos existam no disco (auto-reparo se havia sido limpo)
         root = get_local_storage_root()
         phys_target = (root / stored_file.storage_path).resolve()
-        if phys_target.is_relative_to(root) and not phys_target.exists():
+        needs_repair = phys_target.is_relative_to(root) and not phys_target.exists()
+        needs_pdf_thumb = not stored_file.thumbnail_path and is_pdf_file(
+            stored_file.filename, stored_file.content_type, data
+        )
+        if needs_repair:
             save_bytes(stored_file.storage_path, data)
-            w, h, thumb_p = process_image_and_thumbnail(data, clean_ct, stored_file.storage_path)
+        if needs_repair or needs_pdf_thumb:
+            w, h, thumb_p, extra_pdf_meta = process_file_thumbnail_and_metadata(
+                data,
+                clean_ct,
+                stored_file.storage_path,
+                filename=stored_file.filename or clean_name,
+            )
             if thumb_p and not stored_file.thumbnail_path:
                 stored_file.thumbnail_path = thumb_p
             if w and h and not stored_file.width:
                 stored_file.width = w
                 stored_file.height = h
+            if extra_pdf_meta:
+                metadata_json = {**(metadata_json or {}), **extra_pdf_meta}
 
         if stored_file.is_trashed:
             stored_file.is_trashed = False
@@ -761,11 +774,14 @@ async def ingest_or_link_module_file(
         storage_path = f"{ws_segment}/{folder_segment}/{file_id.hex[:8]}_{clean_name}"
 
         save_bytes(storage_path, data)
-        width, height, thumb_path = process_image_and_thumbnail(
+        width, height, thumb_path, extra_meta = process_file_thumbnail_and_metadata(
             data=data,
             content_type=clean_ct,
             storage_path=storage_path,
+            filename=clean_name,
         )
+        initial_meta = dict(metadata_json or {})
+        initial_meta.update(extra_meta)
 
         stored_file = StoredFile(
             id=file_id,
@@ -785,7 +801,7 @@ async def ingest_or_link_module_file(
             category=(context_group or "entity").strip()[:100],
             description=caption.strip()[:500] if caption and caption.strip() else None,
             tags=list(tags or []),
-            metadata_json=dict(metadata_json or {}),
+            metadata_json=initial_meta,
             checksum_sha256=checksum,
             thumbnail_path=thumb_path,
             width=width,

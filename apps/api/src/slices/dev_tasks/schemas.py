@@ -57,6 +57,7 @@ class DevTaskCreate(BaseModel):
     description: str | None = Field(default=None, description="Alias para instrução detalhada do agente")
     slice_name: str = Field(default="core", min_length=1, max_length=100, description="Fatia vertical (slice) alvo da tarefa")
     project_id: uuid.UUID | None = Field(default=None, description="ID do projeto vinculado (opcional)")
+    assistant_id: uuid.UUID | None = Field(default=None, description="ID do assistente de IA vinculado para entrevista/execução (opcional)")
     parent_task_id: str | uuid.UUID | None = Field(
         default=None,
         description="UUID ou código XXX-XXX da Tarefa-Mãe (quando for subtarefa para subagente)",
@@ -73,8 +74,8 @@ class DevTaskCreate(BaseModel):
     initial_status: str | None = Field(
         default=None,
         description=(
-            "Estágio inicial para tarefa-raiz: 'draft' (padrão, proposta pendente de revisão) "
-            "ou 'new' (confirmada pelo humano). Subtarefas nascem em 'planned'."
+            "Estágio inicial para tarefa-raiz: 'draft' (padrão, proposta pendente de revisão em 1. Aberta · Rascunho) "
+            "ou 'new' (confirmada pelo humano em 1. Aberta). Subtarefas nascem em 'planned'."
         ),
     )
     git_branch: str | None = Field(default=None, max_length=100, description="Branch git de trabalho")
@@ -102,6 +103,7 @@ class DevTaskUpdate(BaseModel):
     description: str | None = None
     slice_name: str | None = Field(default=None, min_length=1, max_length=100)
     project_id: uuid.UUID | None = None
+    assistant_id: uuid.UUID | None = None
     task_type: DevTaskType | None = None
     priority: DevTaskPriority | None = None
     target_files: list[str] | None = None
@@ -159,6 +161,7 @@ class DevTaskPlan(BaseModel):
     instruction: str | None = Field(default=None, description="Instrução técnica consolidada")
     execution_prompt: str | None = Field(default=None, description="Prompt curado de execução para disparo do agente")
     project_id: uuid.UUID | None = Field(default=None, description="ID do projeto vinculado (opcional)")
+    assistant_id: uuid.UUID | None = Field(default=None, description="ID do assistente de IA vinculado (opcional)")
     domain_target: str | None = Field(default=None, max_length=120, description="Domínio alvo no servidor")
     author: str = Field(default="agent", min_length=1, max_length=100, description="Autor que fechou o plano")
 
@@ -233,6 +236,8 @@ class DevTaskResponse(BaseModel):
     project_name: str | None = None
     project_slug: str | None = None
     project_dev_path: str | None = None
+    assistant_id: uuid.UUID | None = None
+    assistant_name: str | None = None
     title: str
     instruction: str | None = None
     description: str | None = None
@@ -433,3 +438,44 @@ class DevTaskSelfEvaluateRequest(BaseModel):
         default=True,
         description="Se True, grava o resultado calculado em dev_tasks.self_evaluation",
     )
+
+
+class DevTaskAnswerQuestionRequest(BaseModel):
+    question: str = Field(
+        min_length=3,
+        max_length=500,
+        description="Texto (ou trecho) da pergunta em aberto localizada na Compilação",
+    )
+    answer: str = Field(
+        min_length=1,
+        max_length=260,
+        description="Resposta objetiva do operador (máx. 260 caracteres)",
+    )
+    author: str | None = Field(
+        default=None,
+        max_length=100,
+        description="Nome/e-mail opcional do autor da resposta",
+    )
+
+    @field_validator("question")
+    @classmethod
+    def validate_question(cls, value: str) -> str:
+        clean = value.strip()
+        if len(clean) < 3:
+            raise ValueError("Informe a pergunta em aberto (mínimo 3 caracteres).")
+        return clean
+
+    @field_validator("answer")
+    @classmethod
+    def validate_answer(cls, value: str) -> str:
+        clean = value.strip()
+        if not clean:
+            raise ValueError("Informe uma resposta não vazia.")
+        return clean
+
+
+class DevTaskAnswerQuestionResponse(BaseModel):
+    task: DevTaskResponse
+    compilation_markdown: str
+    self_evaluation: DevTaskSelfEvaluationResponse
+    answered_question: str

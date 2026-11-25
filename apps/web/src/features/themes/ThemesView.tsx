@@ -26,6 +26,14 @@ import {
 import { useAuth } from "@/features/auth/AuthContext";
 import { type TenantProfileData } from "@/features/tenant_branding/TenantBrandingView";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
+import { FontFamilySlots } from "./components/FontFamilySlots";
+import {
+  FONT_SLOTS,
+  buildTypographyOverride,
+  resolveFontSlotsFromTypography,
+  resolveFontStack,
+  type FontSlotId,
+} from "./fontCatalog";
 
 export { APPEARANCE_SUB_NAV, FEATURE_META } from "./meta";
 
@@ -111,6 +119,12 @@ export const ThemesView: React.FC = () => {
       activeTheme?.css_variables?.["--sf-font-scale"];
     return parseFontScaleToPct(s);
   });
+  const [fontSlots, setFontSlots] = useState<Record<FontSlotId, string>>(() =>
+    resolveFontSlotsFromTypography({
+      ...(activeTheme?.tokens?.typography ?? {}),
+      ...(activeTheme?.tokens_override?.typography ?? {}),
+    })
+  );
   const [logoUrl, setLogoUrl] = useState(activeTheme?.custom_logo_url || "");
   const [customCss, setCustomCss] = useState(activeTheme?.custom_css || "");
   const [isSaving, setIsSaving] = useState(false);
@@ -157,6 +171,12 @@ export const ThemesView: React.FC = () => {
       if (s !== undefined && s !== null) {
         setFontScalePct(parseFontScaleToPct(s));
       }
+      setFontSlots(
+        resolveFontSlotsFromTypography({
+          ...(activeTheme?.tokens?.typography ?? {}),
+          ...(activeTheme?.tokens_override?.typography ?? {}),
+        })
+      );
     }
   }, [activeTheme]);
 
@@ -204,6 +224,17 @@ export const ThemesView: React.FC = () => {
     }
   };
 
+  const handleFontSlotChange = (slot: FontSlotId, fontId: string) => {
+    setFontSlots((prev) => ({ ...prev, [slot]: fontId }));
+    const slotMeta = FONT_SLOTS.find((item) => item.id === slot);
+    if (slotMeta && typeof document !== "undefined") {
+      document.documentElement.style.setProperty(
+        slotMeta.cssVar,
+        resolveFontStack(fontId)
+      );
+    }
+  };
+
   const handleSaveTheme = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     setIsSaving(true);
@@ -221,6 +252,7 @@ export const ThemesView: React.FC = () => {
         },
         typography: {
           ...existingTypography,
+          ...buildTypographyOverride(fontSlots),
           font_scale: `${fontScalePct}%`,
           font_size_base: basePx,
         },
@@ -567,7 +599,7 @@ export const ThemesView: React.FC = () => {
       <div className="space-y-6">
         <PageHeader
           title="Tipografia"
-          subtitle="Escala global e tamanho base das fontes no workspace."
+          subtitle="Escala global, tamanho base e famílias de fonte por região."
           actions={
             <Button type="button" size="sm" onClick={() => handleSaveTheme()} disabled={isSaving}>
               <IconDeviceFloppy size={15} />
@@ -579,9 +611,11 @@ export const ThemesView: React.FC = () => {
         {savedSuccess && (
           <div className="flex items-center gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-4 py-2.5 text-xs font-medium text-emerald-700 dark:text-emerald-300">
             <IconCheck size={15} />
-            <span>Escala de tipografia atualizada.</span>
+            <span>Tipografia atualizada.</span>
           </div>
         )}
+
+        <FontFamilySlots value={fontSlots} onChange={handleFontSlotChange} />
 
         <Card className="border-border">
           <CardHeader className="pb-3">

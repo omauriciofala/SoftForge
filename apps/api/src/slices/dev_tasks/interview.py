@@ -22,13 +22,17 @@ from src.slices.dev_tasks.models import (
     DevTaskNote,
     DevTaskNoteType,
     DevTaskStatus,
+    normalize_dev_task_status,
 )
 from src.slices.dev_tasks.schemas import (
+    DevTaskAnswerQuestionRequest,
+    DevTaskAnswerQuestionResponse,
     DevTaskCompileInterviewRequest,
     DevTaskCompileInterviewResponse,
     DevTaskCurationMetrics,
     DevTaskDraftPlanRequest,
     DevTaskDraftPlanResponse,
+    DevTaskReopenInterview,
     DevTaskResponse,
     DevTaskSelfEvaluateRequest,
     DevTaskSelfEvaluationCheck,
@@ -66,6 +70,51 @@ _PLACEHOLDER_PATTERNS: frozenset[str] = frozenset(
         "tbd",
         "todo",
         "???",
+    }
+)
+
+_OPEN_QUESTION_CLOSURE_PREFIXES: tuple[str, ...] = (
+    "nenhuma pendencia",
+    "nenhuma pendente",
+    "nenhum pendente",
+    "nenhuma pergunta",
+    "nenhum ponto em aberto",
+    "nenhuma duvida",
+    "nenhuma questao",
+    "nenhuma ambiguidade",
+    "sem perguntas",
+    "sem pendencias",
+    "sem duvidas",
+    "sem pontos em aberto",
+    "atende",
+    "nada em aberto",
+    "nada pendente",
+    "tudo respondido",
+    "tudo esclarecido",
+    "tudo definido",
+    "tudo alinhado",
+    "tudo resolvido",
+    "entrevista encerrada",
+    "nao ha perguntas",
+    "nao ha pendencias",
+    "nao existem perguntas",
+    "zero pendencias",
+    "zero perguntas",
+    "no open questions",
+    "none",
+)
+
+_ANSWERED_QUESTION_RE = re.compile(
+    r"(?:\*\*\s*resposta\s*:\s*\*\*|\bresposta\s*:|\brespondid[oa]\s*:)",
+    flags=re.IGNORECASE,
+)
+
+_ANSWERABLE_STATUSES: frozenset[str] = frozenset(
+    {
+        DevTaskStatus.INTERVIEW.value,
+        DevTaskStatus.PLANNED.value,
+        DevTaskStatus.BLOCKED.value,
+        DevTaskStatus.REVIEW.value,
     }
 )
 
@@ -195,7 +244,30 @@ def _is_placeholder_text(raw: str | None) -> bool:
     return clean in _PLACEHOLDER_PATTERNS
 
 
-def _extract_meaningful_bullets(body: str | None) -> list[str]:
+def _is_placeholder_question(value: str | None) -> bool:
+    """Reconhece encerramentos e ausência de perguntas em aberto de forma tolerante por prefixo."""
+    stripped = _strip_bullet_prefix(value or "")
+    if _is_placeholder_text(stripped):
+        return True
+    clean = _strip_accents_lower(stripped)
+    if not clean:
+        return True
+    return any(clean.startswith(prefix) for prefix in _OPEN_QUESTION_CLOSURE_PREFIXES)
+
+
+def _is_answered_question(value: str | None) -> bool:
+    """Detecta marcadores explícitos de resposta inline (**Resposta:**, Resposta:, Respondido:)."""
+    raw = (value or "").strip()
+    if not raw:
+        return False
+    return bool(_ANSWERED_QUESTION_RE.search(raw))
+
+
+def _extract_meaningful_bullets(
+    body: str | None,
+    *,
+    open_questions_mode: bool = False,
+) -> list[str]:
     if not body:
         return []
     items: list[str] = []
@@ -203,6 +275,10 @@ def _extract_meaningful_bullets(body: str | None) -> list[str]:
     for raw_line in body.splitlines():
         item = _strip_bullet_prefix(raw_line)
         if not item or _is_placeholder_text(item):
+            continue
+        if open_questions_mode and (
+            _is_placeholder_question(item) or _is_answered_question(item)
+        ):
             continue
         key = item.lower()
         if key not in seen:
@@ -301,7 +377,10 @@ def evaluate_dev_task_readiness(
     clean_criteria = [str(c).strip() for c in (acceptance_criteria or []) if str(c).strip()]
 
     sections = parse_compilation_sections(summary_text)
-    open_questions = _extract_meaningful_bullets(sections.get("Perguntas em Aberto"))
+    open_questions = _extract_meaningful_bullets(
+        sections.get("Perguntas em Aberto"),
+        open_questions_mode=True,
+    )
 
     checks: list[DevTaskSelfEvaluationCheck] = []
     warnings: list[str] = []
@@ -623,12 +702,68 @@ async def _try_llm_complete(
     source_module: str,
     system_prompt: str,
     user_prompt: str,
+    assistant_id: uuid.UUID | None = None,
 ) -> tuple[str | None, str | None, str | None]:
-    """Tenta completar via Catálogo AI Gateway ou ai_chat legacy com fallback seguro para offline."""
+    """Tenta completar via Catálogo AI Gateway (usando Assistente vinculado/escopo) ou ai_chat legacy."""
+    connection_id_override: uuid.UUID | None = None
+    model_override: str | None = None
+    effective_system_prompt = system_prompt
+    effective_temperature = 0.2
+    effective_max_tokens: int | None = None
+
+    try:
+        from src.slices.ai_assistants.service import (
+            get_assistant_or_404,
+            get_prompt_template_or_404,
+            resolve_default_assistant_for_scope,
+        )
+
+        assistant = None
+        if assistant_id is not None:
+            try:
+                cand = await get_assistant_or_404(session, workspace_id, assistant_id)
+                if cand.is_active:
+                    assistant = cand
+            except Exception:
+                assistant = None
+        if assistant is None:
+            assistant = await resolve_default_assistant_for_scope(
+                session,
+                workspace_id,
+                "dev_tasks",
+            )
+
+        if assistant is not None:
+            connection_id_override = assistant.provider_connection_id
+            model_override = (assistant.model_override or "").strip() or None
+            effective_temperature = (
+                assistant.temperature if assistant.temperature is not None else 0.2
+            )
+            effective_max_tokens = assistant.max_tokens
+            asst_prompt = (assistant.system_prompt or "").strip()
+            if not asst_prompt and assistant.prompt_template_id is not None:
+                try:
+                    tpl = await get_prompt_template_or_404(
+                        session, workspace_id, assistant.prompt_template_id
+                    )
+                    asst_prompt = (tpl.content or "").strip()
+                except Exception:
+                    pass
+            if asst_prompt:
+                effective_system_prompt = f"{asst_prompt}\n\n---\n{system_prompt}"
+    except ImportError:
+        pass
+
     try:
         from src.slices.ai_providers.gateway import chat_complete, resolve_route
 
-        await resolve_route(session, workspace_id, "chat")
+        await resolve_route(
+            session,
+            workspace_id,
+            "chat",
+            connection_id_override=connection_id_override,
+            model_override=model_override,
+        )
         gw_res = await chat_complete(
             session,
             workspace_id=workspace_id,
@@ -636,8 +771,11 @@ async def _try_llm_complete(
             source_module=source_module,
             capability="chat",
             messages=[{"role": "user", "content": user_prompt}],
-            system_prompt=system_prompt,
-            temperature=0.2,
+            system_prompt=effective_system_prompt,
+            temperature=effective_temperature,
+            max_tokens=effective_max_tokens,
+            connection_id_override=connection_id_override,
+            model_override=model_override,
         )
         content = (gw_res.content or "").strip()
         if content and not content.startswith("**[Resposta Simulada"):
@@ -660,16 +798,16 @@ async def _try_llm_complete(
             if cfg is not None and not cfg.api_key.strip().startswith(("sk-demo", "test-")):
                 reply = await call_llm_provider(
                     provider=cfg.provider,
-                    model=cfg.model,
+                    model=model_override or cfg.model,
                     api_key=cfg.api_key,
                     messages=[{"role": "user", "content": user_prompt}],
                     base_url=cfg.base_url,
-                    system_prompt=system_prompt,
-                    temperature=0.2,
+                    system_prompt=effective_system_prompt,
+                    temperature=effective_temperature,
                 )
                 clean_reply = (reply or "").strip()
                 if clean_reply:
-                    return clean_reply, cfg.provider, cfg.model
+                    return clean_reply, cfg.provider, model_override or cfg.model
         except ImportError:
             pass
         except Exception as exc:
@@ -815,7 +953,10 @@ def _deterministic_compile_interview(
     seen_map: dict[str, set[str]] = {k: set() for k in INTERVIEW_SECTION_TITLES}
 
     for key in INTERVIEW_SECTION_TITLES:
-        for item in _extract_meaningful_bullets(existing.get(key)):
+        for item in _extract_meaningful_bullets(
+            existing.get(key),
+            open_questions_mode=(key == "Perguntas em Aberto"),
+        ):
             _append_bullet(buckets[key], seen_map[key], item)
 
     instr = (task.description or "").strip()
@@ -988,6 +1129,7 @@ async def compile_dev_task_interview(
             source_module="dev_tasks_interview_compiler",
             system_prompt=system_prompt,
             user_prompt=user_prompt,
+            assistant_id=task.assistant_id,
         )
         if llm_out:
             parsed = parse_compilation_sections(llm_out)
@@ -1063,7 +1205,10 @@ def _deterministic_draft_plan_from_compilation(
     out_scope = _extract_meaningful_bullets(sections.get("Fora de Escopo (Não inclui)"))
     decisions = _extract_meaningful_bullets(sections.get("Decisões"))
     premises = _extract_meaningful_bullets(sections.get("Premissas"))
-    open_q = _extract_meaningful_bullets(sections.get("Perguntas em Aberto"))
+    open_q = _extract_meaningful_bullets(
+        sections.get("Perguntas em Aberto"),
+        open_questions_mode=True,
+    )
     risks = _extract_meaningful_bullets(sections.get("Riscos"))
     parking = _extract_meaningful_bullets(sections.get("Parking Lot"))
 
@@ -1221,6 +1366,7 @@ async def draft_plan_from_compilation(
             source_module="dev_tasks_plan_generator",
             system_prompt=system_prompt,
             user_prompt=user_prompt,
+            assistant_id=task.assistant_id,
         )
         parsed = _extract_json_object(llm_raw) if llm_raw else None
         if parsed and isinstance(parsed.get("plan_markdown"), str) and parsed["plan_markdown"].strip():
@@ -1318,3 +1464,140 @@ async def self_evaluate_dev_task(
         await session.flush()
 
     return result
+
+
+async def answer_open_question(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    task_id: uuid.UUID | str | int,
+    req: DevTaskAnswerQuestionRequest,
+    *,
+    user_id: uuid.UUID | None = None,
+    default_author: str | None = None,
+) -> DevTaskAnswerQuestionResponse:
+    """Registra resposta de ADMIN a uma pergunta em aberto, move para Decisões e recompila."""
+    from src.slices.dev_tasks.service import reopen_interview_dev_task, resolve_dev_task_by_ref
+
+    task = await resolve_dev_task_by_ref(session, workspace_id, task_id)
+    current_status = normalize_dev_task_status(task.status) or task.status
+    if current_status not in _ANSWERABLE_STATUSES:
+        raise AppException(
+            message=(
+                f"Não é possível responder perguntas em aberto no estágio '{task.status}'. "
+                "Estágios permitidos: interview, planned, blocked, review."
+            ),
+            status_code=400,
+        )
+
+    sections = parse_compilation_sections(task.interview_summary)
+    raw_open_lines = [
+        line for line in (sections.get("Perguntas em Aberto") or "").splitlines() if line.strip()
+    ]
+    target_norm = _strip_accents_lower(_strip_bullet_prefix(req.question))
+
+    matched_idx: int | None = None
+    matched_question = ""
+    for idx, raw_line in enumerate(raw_open_lines):
+        cleaned_line = _strip_bullet_prefix(raw_line)
+        if _is_placeholder_question(cleaned_line) or _is_answered_question(cleaned_line):
+            continue
+        cand_norm = _strip_accents_lower(cleaned_line)
+        if (
+            cand_norm == target_norm
+            or (len(target_norm) >= 3 and target_norm in cand_norm)
+            or (len(cand_norm) >= 8 and cand_norm in target_norm)
+        ):
+            matched_idx = idx
+            matched_question = cleaned_line
+            break
+
+    if matched_idx is None:
+        raise AppException(
+            message="Pergunta em aberto não encontrada na Compilação desta tarefa.",
+            status_code=404,
+        )
+
+    author_label = (req.author or "").strip() or (default_author or "").strip() or "Operador"
+
+    if current_status == DevTaskStatus.PLANNED.value:
+        task = await reopen_interview_dev_task(
+            session=session,
+            workspace_id=workspace_id,
+            task_id=task.id,
+            req=DevTaskReopenInterview(
+                reason="Pergunta em aberto respondida",
+                author=author_label,
+            ),
+        )
+    elif current_status in (DevTaskStatus.BLOCKED.value, DevTaskStatus.REVIEW.value):
+        task.status = DevTaskStatus.INTERVIEW.value
+        task.terminal_session_id = None
+        task.updated_at = datetime.now(UTC)
+        reopen_note = DevTaskNote(
+            task_id=task.id,
+            author=author_label,
+            note_type=DevTaskNoteType.DECISION.value,
+            content=(
+                f"Entrevista reaberta a partir de '{current_status}' para '2. Entrevista' "
+                "após resposta a pergunta em aberto (plano preservado)."
+            ),
+        )
+        session.add(reopen_note)
+
+    remaining_lines = [line for idx, line in enumerate(raw_open_lines) if idx != matched_idx]
+    remaining_meaningful = _extract_meaningful_bullets(
+        "\n".join(remaining_lines),
+        open_questions_mode=True,
+    )
+    sections["Perguntas em Aberto"] = (
+        "\n".join(f"- {q}" for q in remaining_meaningful)
+        if remaining_meaningful
+        else "- Nenhuma pendência bloqueante registrada."
+    )
+
+    today_str = datetime.now(UTC).strftime("%Y-%m-%d")
+    suffix = f" ({author_label}, {today_str})"
+    clean_answer = re.sub(r"\s+", " ", req.answer).strip()
+    base_decision = f"Pergunta: {matched_question} — Resposta: {clean_answer}{suffix}"
+    if len(base_decision) > 260:
+        prefix_fixed = "Pergunta: "
+        mid_fixed = f"… — Resposta: {clean_answer}{suffix}"
+        max_q = max(12, 260 - len(prefix_fixed) - len(mid_fixed))
+        decision_line = f"{prefix_fixed}{matched_question[:max_q].rstrip()}{mid_fixed}"[:260].rstrip()
+    else:
+        decision_line = base_decision
+
+    existing_decisions = _extract_meaningful_bullets(sections.get("Decisões"))
+    if decision_line.lower() not in {d.lower() for d in existing_decisions}:
+        existing_decisions.append(decision_line)
+    sections["Decisões"] = "\n".join(f"- {d}" for d in existing_decisions)
+
+    task.interview_summary = render_compilation_sections(sections)
+    task.updated_at = datetime.now(UTC)
+    answer_note = DevTaskNote(
+        task_id=task.id,
+        author=author_label,
+        note_type=DevTaskNoteType.DECISION.value,
+        content=f"Pergunta em aberto respondida: {decision_line}",
+    )
+    session.add(answer_note)
+    await session.flush()
+
+    compile_res = await compile_dev_task_interview(
+        session=session,
+        workspace_id=workspace_id,
+        task_id=task.id,
+        req=DevTaskCompileInterviewRequest(
+            additional_notes=f"Decisões: {decision_line}",
+            use_ai=False,
+            save=True,
+        ),
+        user_id=user_id,
+    )
+
+    return DevTaskAnswerQuestionResponse(
+        task=compile_res.task,
+        compilation_markdown=compile_res.compiled_markdown,
+        self_evaluation=compile_res.self_evaluation,
+        answered_question=matched_question,
+    )

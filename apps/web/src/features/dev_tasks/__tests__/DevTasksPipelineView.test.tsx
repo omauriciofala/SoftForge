@@ -34,11 +34,11 @@ describe("DevTasksView — Pipeline de 6 Estágios, Subtarefas e Homologação",
     cleanup();
   });
 
-  it("declara os estágios na sub-sidebar com Nova e rótulos de uma palavra", () => {
+  it("declara os estágios na sub-sidebar com Abertas e rótulos de uma palavra", () => {
     const items = DEV_TASKS_SUB_NAV[0].items.map((i) => ({ id: i.id, title: i.title }));
     expect(items).toEqual([
       { id: "todas", title: "Todas" },
-      { id: "nova", title: "Nova" },
+      { id: "abertas", title: "Abertas" },
       { id: "entrevista", title: "Entrevista" },
       { id: "plano", title: "Plano" },
       { id: "execucao", title: "Execução" },
@@ -415,7 +415,7 @@ describe("DevTasksView — Pipeline de 6 Estágios, Subtarefas e Homologação",
     });
   });
 
-  it("cria tarefa em 1. Nova via Nova Tarefa, agrupa new+draft com badge Rascunho, confirma via confirm-new e inicia entrevista", async () => {
+  it("cria tarefa em 1. Aberta via Nova Tarefa, agrupa new+draft em /ia/tarefas/abertas (e alias /nova) com badge Rascunho, confirma via confirm-new e inicia entrevista", async () => {
     const clipboardSpy = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", {
       value: { writeText: clipboardSpy },
@@ -460,8 +460,8 @@ describe("DevTasksView — Pipeline de 6 Estágios, Subtarefas e Homologação",
       code: "NEW-456",
       formatted_number: "NEW-456",
       title: "Tarefa confirmada pronta para entrevista",
-      instruction: "Objetivo: Iniciar fluxo da 1. Nova",
-      description: "Objetivo: Iniciar fluxo da 1. Nova",
+      instruction: "Objetivo: Iniciar fluxo da 1. Aberta",
+      description: "Objetivo: Iniciar fluxo da 1. Aberta",
       status: "new",
     };
 
@@ -518,7 +518,7 @@ describe("DevTasksView — Pipeline de 6 Estágios, Subtarefas e Homologação",
 
     expect(await screen.findByText("ZXY-789")).toBeInTheDocument();
 
-    // 1. Botão primário 'Nova Tarefa' abre o modal Editor de Prompt limpo e salva direto em 1. Nova (initial_status: "new")
+    // 1. Botão primário 'Nova Tarefa' abre o modal Editor de Prompt limpo e salva direto em 1. Aberta (initial_status: "new")
     fireEvent.click(screen.getByRole("button", { name: "Nova Tarefa" }));
     const promptTextarea = await screen.findByLabelText("Prompt da Tarefa");
     expect((promptTextarea as HTMLTextAreaElement).value).toBe("");
@@ -541,9 +541,9 @@ describe("DevTasksView — Pipeline de 6 Estágios, Subtarefas e Homologação",
       expect.anything()
     );
 
-    // 2. Na aba /ia/tarefas/nova: agrupa new + draft, mostra badge Rascunho e "1 pendente de revisão"
+    // 2. Na aba canônica /ia/tarefas/abertas: agrupa new + draft, mostra badge Rascunho e "1 pendente de revisão"
     cleanup();
-    window.history.replaceState(null, "", "/ia/tarefas/nova");
+    window.history.replaceState(null, "", "/ia/tarefas/abertas");
     render(
       <RouterProvider>
         <DevTasksView />
@@ -557,13 +557,14 @@ describe("DevTasksView — Pipeline de 6 Estágios, Subtarefas e Homologação",
       "1 pendente de revisão"
     );
 
-    // Subfiltro /ia/tarefas/rascunho exibe apenas Rascunho e oculta NEW-456
+    // Subfiltro /ia/tarefas/rascunho exibe apenas Rascunho e oculta NEW-456, e link aponta para /ia/tarefas/abertas
     fireEvent.click(screen.getByRole("button", { name: "Ver Rascunhos" }));
     await waitFor(() => {
       expect(window.location.pathname).toBe("/ia/tarefas/rascunho");
       expect(screen.getByText("ZXY-789")).toBeInTheDocument();
       expect(screen.queryByText("NEW-456")).toBeNull();
     });
+    expect(screen.getByRole("button", { name: "Ver todas em 1. Aberta" })).toBeInTheDocument();
 
     // Abrir Drawer em Rascunho: testar Confirmar -> confirm-new
     fireEvent.click(screen.getByText("Adicionar exportação CSV"));
@@ -576,7 +577,7 @@ describe("DevTasksView — Pipeline de 6 Estágios, Subtarefas e Homologação",
       );
     });
 
-    // Voltar para /ia/tarefas/nova e restaurar draftTask no estado para testar Editar, Copiar Prompt e Excluir
+    // Alias retrocompatível /ia/tarefas/nova também carrega normalmente e restaurar draftTask no estado para testar Editar, Copiar Prompt e Excluir
     currentItems = [draftTask, newTask];
     cleanup();
     window.history.replaceState(null, "", "/ia/tarefas/nova");
@@ -811,4 +812,253 @@ describe("DevTasksView — Pipeline de 6 Estágios, Subtarefas e Homologação",
       expect(screen.queryByRole("button", { name: /^Limpar$/i })).toBeNull();
     });
   });
+
+  it("aplica PeriodListingFilters em /ia/tarefas/todas com totalizadores de período, Mais filtros e coluna Data DD/MM/AAAA", async () => {
+    const octTask = {
+      id: "task-oct-1",
+      task_number: 251,
+      code: "OCT-111",
+      formatted_number: "OCT-111",
+      slice_name: "core",
+      workspace_id: "ws-1",
+      project_id: null,
+      title: "Tarefa de Outubro",
+      instruction: "Escopo outubro",
+      description: "Escopo outubro",
+      domain_target: "softforge.redepronta.com",
+      task_type: "feature",
+      priority: "high",
+      status: "in_progress",
+      target_files: [],
+      acceptance_criteria: [],
+      verification_command: null,
+      verification_output: null,
+      git_branch: null,
+      assigned_agent: "antigravity",
+      created_by_id: null,
+      created_at: "2026-10-15T10:00:00Z",
+      updated_at: "2026-10-15T10:00:00Z",
+      subtasks_total: 0,
+      subtasks_completed: 0,
+      subtasks: [],
+      notes: [],
+    };
+    const novTask = {
+      ...octTask,
+      id: "task-nov-2",
+      task_number: 252,
+      code: "NOV-222",
+      formatted_number: "NOV-222",
+      title: "Tarefa de Novembro",
+      status: "completed",
+      priority: "low",
+      created_at: "2026-11-22T10:00:00Z",
+      updated_at: "2026-11-22T10:00:00Z",
+    };
+
+    vi.spyOn(AXIOS_INSTANCE, "get").mockImplementation(async (url: string) => {
+      if (url.includes("/dev-tasks")) {
+        return { data: { items: [octTask, novTask], total: 2 } } as never;
+      }
+      if (url.includes("/projects")) {
+        return { data: { items: [] } } as never;
+      }
+      return { data: [] } as never;
+    });
+
+    window.history.replaceState(null, "", "/ia/tarefas/todas");
+
+    render(
+      <RouterProvider>
+        <DevTasksView />
+      </RouterProvider>
+    );
+
+    expect(await screen.findByText("OCT-111")).toBeInTheDocument();
+    expect(screen.getByText("NOV-222")).toBeInTheDocument();
+    expect(screen.getByTestId("period-listing-filters")).toBeInTheDocument();
+    expect(screen.getByText("Backlog")).toBeInTheDocument();
+    expect(screen.getByText("Total no período")).toBeInTheDocument();
+    expect(screen.getByText("15/10/2026")).toBeInTheDocument();
+    expect(screen.getByText("22/11/2026")).toBeInTheDocument();
+
+    // Selecionar mês específico no popover
+    fireEvent.click(screen.getByTestId("period-selector-trigger"));
+    fireEvent.click(screen.getByRole("button", { name: "Out" }));
+
+    await waitFor(() => {
+      expect(screen.getByText("OCT-111")).toBeInTheDocument();
+      expect(screen.queryByText("NOV-222")).toBeNull();
+    });
+
+    // Restaurar todo o período e filtrar por prioridade em Mais filtros
+    fireEvent.click(screen.getByTestId("period-selector-trigger"));
+    fireEvent.click(screen.getByRole("button", { name: "Todo o período" }));
+    expect(await screen.findByText("NOV-222")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Mais filtros" }));
+    const selects = screen.getAllByRole("combobox");
+    fireEvent.change(selects[selects.length - 1], { target: { value: "low" } });
+
+    await waitFor(() => {
+      expect(screen.queryByText("OCT-111")).toBeNull();
+      expect(screen.getByText("NOV-222")).toBeInTheDocument();
+    });
+  });
+
+  it("permite ADMIN responder pergunta em aberto no Drawer para estágios permitidos e oculta em Concluídas", async () => {
+    const taskWithPending = {
+      id: "task-q-1",
+      task_number: 258,
+      code: "G8W-111",
+      formatted_number: "G8W-111",
+      slice_name: "dev_tasks",
+      workspace_id: "ws-1",
+      project_id: null,
+      title: "Responder pergunta pendente",
+      instruction: "Validar resposta via drawer",
+      description: "Validar resposta via drawer",
+      interview_summary: "## Perguntas em Aberto\n- Qual o limite de caracteres por resposta?",
+      plan_markdown: "## Plano Original\n- Etapa 1",
+      execution_prompt: "[G8W] Executar",
+      self_evaluation: {
+        score: 94,
+        readiness: "needs_attention" as const,
+        can_promote_to_plan: true,
+        estimated_tokens: 90,
+        checks: [
+          {
+            id: "open_questions",
+            label: "Perguntas em Aberto",
+            status: "warn" as const,
+            detail: "1 pergunta(s) em aberto aguardando resposta do operador.",
+          },
+        ],
+        open_questions: ["Qual o limite de caracteres por resposta?"],
+        warnings: [],
+        evaluated_at: "2026-11-24T12:00:00Z",
+      },
+      domain_target: "softforge.redepronta.com",
+      task_type: "bugfix",
+      priority: "medium",
+      status: "planned",
+      target_files: ["apps/api/src/slices/dev_tasks/interview.py"],
+      acceptance_criteria: ["Responder pelo drawer"],
+      verification_command: "pytest",
+      verification_output: null,
+      git_branch: "dev",
+      assigned_agent: "antigravity",
+      created_by_id: null,
+      created_at: "2026-11-24T12:00:00Z",
+      updated_at: "2026-11-24T12:00:00Z",
+      subtasks_total: 0,
+      subtasks_completed: 0,
+      subtasks: [],
+      notes: [],
+    };
+
+    const updatedAfterAnswer = {
+      ...taskWithPending,
+      status: "interview",
+      self_evaluation: {
+        score: 100,
+        readiness: "ready" as const,
+        can_promote_to_plan: true,
+        estimated_tokens: 95,
+        checks: [
+          {
+            id: "open_questions",
+            label: "Perguntas em Aberto",
+            status: "pass" as const,
+            detail: "Sem perguntas pendentes ou ambiguidades bloqueantes.",
+          },
+        ],
+        open_questions: [],
+        warnings: [],
+        evaluated_at: "2026-11-24T12:05:00Z",
+      },
+    };
+
+    const completedWithLegacyQuestion = {
+      ...taskWithPending,
+      id: "task-q-2",
+      code: "G8W-222",
+      formatted_number: "G8W-222",
+      title: "Tarefa Concluída",
+      status: "completed",
+    };
+
+    vi.spyOn(AXIOS_INSTANCE, "get").mockImplementation(async (url: string) => {
+      if (url.includes("/dev-tasks/task-q-1")) {
+        return { data: taskWithPending } as never;
+      }
+      if (url.includes("/dev-tasks/task-q-2")) {
+        return { data: completedWithLegacyQuestion } as never;
+      }
+      if (url.includes("/dev-tasks")) {
+        return {
+          data: { items: [taskWithPending, completedWithLegacyQuestion], total: 2 },
+        } as never;
+      }
+      if (url.includes("/projects")) {
+        return { data: { items: [] } } as never;
+      }
+      return { data: [] } as never;
+    });
+
+    const postSpy = vi.spyOn(AXIOS_INSTANCE, "post").mockResolvedValueOnce({
+      data: {
+        task: updatedAfterAnswer,
+        compilation_markdown: "## Decisões\n- Limite de 260 caracteres.",
+        self_evaluation: updatedAfterAnswer.self_evaluation,
+        answered_question: "Qual o limite de caracteres por resposta?",
+      },
+    } as never);
+
+    window.history.replaceState(null, "", "/ia/tarefas/todas");
+
+    render(
+      <RouterProvider>
+        <DashboardLayoutSafeWrapper />
+      </RouterProvider>
+    );
+
+    const rowCode = await screen.findByText("G8W-111");
+    fireEvent.click(rowCode);
+
+    const openQBox = await screen.findByTestId("drawer-open-questions");
+    expect(openQBox.textContent).toContain("Qual o limite de caracteres por resposta?");
+
+    fireEvent.click(screen.getByTestId("drawer-answer-question-btn-0"));
+
+    expect(await screen.findByTestId("answer-question-reopen-hint")).toBeInTheDocument();
+    expect(screen.getByTestId("answer-question-counter").textContent).toBe("0/260");
+
+    const answerInput = screen.getByLabelText("Resposta / Decisão") as HTMLTextAreaElement;
+    fireEvent.change(answerInput, { target: { value: "Limite fixo de 260 caracteres." } });
+    expect(screen.getByTestId("answer-question-counter").textContent).toBe("30/260");
+
+    fireEvent.click(screen.getByTestId("answer-question-submit-btn"));
+
+    await waitFor(() => {
+      expect(postSpy).toHaveBeenCalledWith(
+        "/api/v1/workspaces/ws-1/dev-tasks/task-q-1/interview/answer-question",
+        {
+          question: "Qual o limite de caracteres por resposta?",
+          answer: "Limite fixo de 260 caracteres.",
+        }
+      );
+      expect(screen.getByTestId("drawer-answer-feedback")).toBeInTheDocument();
+      expect(screen.queryByTestId("drawer-open-questions")).toBeNull();
+    });
+
+    // Em tarefa concluída, mesmo se houver open_questions legado, botão Responder NÃO aparece
+    fireEvent.click(screen.getByText("G8W-222"));
+    await screen.findByTestId("drawer-open-questions");
+    expect(screen.queryByTestId("drawer-answer-question-btn-0")).toBeNull();
+  });
 });
+
+function DashboardLayoutSafeWrapper() {
+  return <DevTasksView />;
+}

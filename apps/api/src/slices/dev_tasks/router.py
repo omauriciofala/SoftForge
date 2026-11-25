@@ -10,12 +10,15 @@ from src.slices.audit.service import log_audit_event
 from src.slices.auth.dependencies import get_current_user
 from src.slices.auth.models import User
 from src.slices.dev_tasks.interview import (
+    answer_open_question,
     compile_dev_task_interview,
     draft_plan_from_compilation,
     self_evaluate_dev_task,
 )
 from src.slices.dev_tasks.models import DevTaskStatus, normalize_dev_task_status
 from src.slices.dev_tasks.schemas import (
+    DevTaskAnswerQuestionRequest,
+    DevTaskAnswerQuestionResponse,
     DevTaskApprove,
     DevTaskClaim,
     DevTaskCompileInterviewRequest,
@@ -227,7 +230,7 @@ async def delete_item(
         not in (DevTaskStatus.DRAFT.value, DevTaskStatus.NEW.value)
     ):
         raise AppException(
-            message="Apenas administradores ou proprietários podem excluir tarefas após '1. Nova' (draft/new).",
+            message="Apenas administradores ou proprietários podem excluir tarefas após '1. Aberta' (draft/new).",
             status_code=status.HTTP_403_FORBIDDEN,
         )
     await delete_dev_task(session, workspace_id, task.id)
@@ -356,6 +359,37 @@ async def draft_plan_from_interview(
         req=req or DevTaskDraftPlanRequest(),
         user_id=current_user.id,
     )
+
+
+@router.post("/{task_id}/interview/answer-question", response_model=DevTaskAnswerQuestionResponse)
+async def answer_interview_question(
+    workspace_id: uuid.UUID,
+    task_id: str,
+    req: DevTaskAnswerQuestionRequest,
+    current_user: Annotated[User, Depends(get_current_user)],
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+    request: Request,
+) -> DevTaskAnswerQuestionResponse:
+    _ = membership
+    result = await answer_open_question(
+        session=session,
+        workspace_id=workspace_id,
+        task_id=task_id,
+        req=req,
+        user_id=current_user.id,
+        default_author=current_user.email or "Operador",
+    )
+    await log_audit_event(
+        action="dev_task.question_answered",
+        resource_type="dev_task",
+        resource_id=str(result.task.id),
+        workspace_id=workspace_id,
+        user_id=current_user.id,
+        user_email=current_user.email,
+        request=request,
+    )
+    return result
 
 
 @router.post("/{task_id}/self-evaluate", response_model=DevTaskSelfEvaluationResponse)

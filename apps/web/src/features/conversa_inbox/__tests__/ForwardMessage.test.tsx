@@ -174,10 +174,13 @@ describe("Encaminhar mídia, documento e mensagem em /crm/inbox", () => {
     render(<ConversaInboxView />);
 
     await waitFor(() => {
-      expect(screen.getByTestId(`doc-forward-btn-${docMsgId}`)).toBeInTheDocument();
+      expect(screen.getAllByTestId("chat-bubble-menu-btn").length).toBeGreaterThanOrEqual(1);
     });
 
-    await user.click(screen.getByTestId(`doc-forward-btn-${docMsgId}`));
+    expect(screen.queryByTestId(`doc-forward-btn-${docMsgId}`)).toBeNull();
+    const bubbleMenus = screen.getAllByTestId("chat-bubble-menu-btn");
+    await user.click(bubbleMenus[bubbleMenus.length - 1]);
+    await user.click(screen.getByTestId("chat-bubble-forward-action"));
 
     await waitFor(() => {
       expect(screen.getByLabelText("Legenda")).toHaveValue("Segue contrato assinado");

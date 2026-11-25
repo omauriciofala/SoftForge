@@ -145,8 +145,9 @@ async def list_assistants_endpoint(
     _member: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.VIEWER))],
     session: Annotated[AsyncSession, Depends(get_db)],
     active_only: bool = Query(default=False),
+    scope: str | None = Query(default=None),
 ) -> list[AiAssistantResponse]:
-    items = await list_assistants(session, workspace_id, active_only=active_only)
+    items = await list_assistants(session, workspace_id, active_only=active_only, scope=scope)
     return [AiAssistantResponse.model_validate(i) for i in items]
 
 

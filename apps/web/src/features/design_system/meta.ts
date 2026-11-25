@@ -65,9 +65,15 @@ export const DESIGN_SECTIONS: DesignSectionMeta[] = [
   },
   {
     id: "botoes-acoes",
-    title: "Botões & Menu Kebab",
+    title: "Botões",
     groupId: "componentes",
-    summary: "Variantes de botões e menu de ações Kebab em Portal.",
+    summary: "Hierarquia e variantes canônicas de botões (<Button />).",
+  },
+  {
+    id: "menus-acao",
+    title: "Menus de Ação",
+    groupId: "componentes",
+    summary: "Menu Kebab (<ActionMenu />) e Menu de Seta (<ChevronActionMenu />) em Portal.",
   },
   {
     id: "topos-filtros",
@@ -87,6 +93,12 @@ export const DESIGN_SECTIONS: DesignSectionMeta[] = [
     title: "Cards, Alertas & Modais",
     groupId: "componentes",
     summary: "Cabeçalhos de cards, alertas contextuais e janelas modais.",
+  },
+  {
+    id: "feed-chat",
+    title: "Feed de Chat & Mensagens",
+    groupId: "componentes",
+    summary: "Feed rolável com bolhas pastel, divisor diário e composer.",
   },
   {
     id: "inventario-telas",

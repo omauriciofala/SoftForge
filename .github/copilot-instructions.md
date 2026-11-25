@@ -1,6 +1,6 @@
 # GitHub Copilot Instructions for SoftForge
 
-> **Referência Canônica:** `.agents/skills/karpathy-guidelines/SKILL.md`  
+> **Referência Canônica:** `Skills Hub: /skill sf-ponytail`  
 > **Master Agent Guidelines:** `AGENTS.md`
 
 Ao gerar código ou sugerir alterações neste repositório, o GitHub Copilot deve seguir estritamente:

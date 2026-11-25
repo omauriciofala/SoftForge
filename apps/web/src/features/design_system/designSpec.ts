@@ -50,15 +50,17 @@ export const DESIGN_MD_RAW = `# SoftForge — Design System & UI/UX Specificatio
 - **Alternador Booleano (\`<Switch />\`):** Switch moderno acessível (\`role="switch"\`, \`aria-checked\`) com suporte a rótulo e descrição lateral.
 - **Anexos, Imagens e Paste (\`<EntityAttachments />\` / \`AttachmentModal\`):** Suporte nativo a colagem da área de transferência (\`Ctrl+V\`), *Drag & Drop*, fila múltipla, miniatura WebP e recorte (*Crop*) integrado.
 - **Janelas Modais & Modal de Tela Cheia (\`<Modal />\` — \`@/components/ui/modal\`):** Renderizado via React Portal (\`createPortal(..., document.body)\`) com bloqueio de scroll de fundo, fechamento via tecla \`Esc\` e tamanhos \`sm | md | lg | xl | full\`. O modo \`size="full"\` expande por toda a área do navegador (\`100vw × 100vh\`) com botão opcional de Restaurar/Maximizar no cabeçalho, \`subHeader\` fixo e \`footer\` fixo, ideal para conferências amplas (como Lançar Contagem em \`/app/suprimentos/inventario\`) mantendo nomes extensos de materiais em uma única linha sem quebra.
+- **Feed de Chat & Composer Docked (\`<ChatFeed />\` + \`<ChatComposer />\` — \`/design/feed-chat\`):** Obrigatório para fluxos de chat (proibido encaixotar feed em \`<Card>\` ou usar \`<textarea>\` avulsa). Usa viewport travado (\`isFixedViewportApp\`), feed \`bg-muted/10\` com bolha do usuário pastel (\`bg-primary/10\` + \`MarkdownRenderer variant="default"\`), bolha do assistente em \`bg-card\` sem avatar repetido, \`<ChatDateDivider />\`, carimbo clicável \`DD/MM/AA - HH:MM\`, auto-scroll inteligente com botão \`"Ir para o final"\`, \`<ChatComposer />\` auto-expansível com rascunho por \`entityKey\` e acessibilidade \`--sf-chat-font-size\` (\`11px–20px\`) via \`<ChatFontAccessibilityControl />\`.
 
 ---
 
-## 4. Botões, Ações e Menu Kebab (\`<ActionMenu />\`)
+## 4. Botões (\`<Button />\`) e Menus de Ação (\`<ActionMenu />\` & \`<ChevronActionMenu />\`)
 
 - **Ação Primária (\`variant="default"\`):** Máximo de 1 botão primário principal por topo de seção/modal, sempre acompanhado de ícone semântico à esquerda.
-- **Menu Kebab Canônico (\`<ActionMenu />\` e \`<ActionMenuItem />\`):** Botão quadrado \`28x28px\` (\`h-7 w-7\`), borda suave \`border-border\`, sem seta caret (\`▼\`).
+- **Menu Kebab Canônico (\`<ActionMenu />\` e \`<ActionMenuItem />\` — \`/design/menus-acao\`):** Botão quadrado \`28x28px\` (\`h-7 w-7\`), sempre visível, para tabelas (\`<DataTableCard />\`), filtros e cabeçalhos.
+- **Menu de Seta Canônico (\`<ChevronActionMenu />\` — \`/design/menus-acao\`):** Gatilho \`⌄\` compacto de canto (\`placement="corner"\` ou \`inline\`), com \`revealOnHover\` e \`surface="media"\` (pill de alto contraste sobre fotos/PDFs), para bolhas de chat e cartões contextuais.
 - **REGRA PÉTREA 1 (Ícone + Rótulo Obrigatórios):** Todo \`<ActionMenuItem />\` **DEVE** conter obrigatoriamente um ícone temático à esquerda **E** um rótulo textual descritivo visível à direita. É proibido criar itens de menu contendo apenas ícone sem texto.
-- **REGRA PÉTREA 2 (Renderização em Portal \`position: fixed\` + Auto-Flip Sem Gerar Scroll na Grid):** O dropdown do \`<ActionMenu />\` **DEVE** ser renderizado via React Portal (\`createPortal(..., document.body)\`) com posicionamento \`fixed\` calculado a partir do botão (\`getBoundingClientRect()\`) e **inversão automática para cima** quando próximo ao limite inferior da janela, flutuando por cima da moldura do \`<DataTableCard />\` sem jamais gerar scroll na última linha da grid.
+- **REGRA PÉTREA 2 (Renderização em Portal \`position: fixed\` + Auto-Flip Sem Gerar Scroll na Grid):** Tanto \`<ActionMenu />\` quanto \`<ChevronActionMenu />\` renderizam via React Portal (\`createPortal(..., document.body)\`) com posicionamento \`fixed\` calculado a partir do gatilho (\`getBoundingClientRect()\`) e **inversão automática para cima** quando próximo ao limite inferior da janela.
 
 ---
 
@@ -77,7 +79,7 @@ export const DESIGN_MD_RAW = `# SoftForge — Design System & UI/UX Specificatio
   - **Proibido encaixotar o PageHeader em Card (\`bg-card border rounded-lg\`) ou usar \`<h2>\` manuais avulsos:** Todas as \`*View.tsx\` em \`apps/web/src/features/\` devem utilizar obrigatoriamente \`<PageHeader />\` ou \`<ListingHeader />\` (exceto views de canvas imersivo \`customShellLayout: true\` como \`/inicio\`, onde o canvas de chat abre 100% limpo sem \`<PageHeader />\`).
   - **Anatomia Canônica Minimalista (Sem \`pretitle\` e Sem \`icon\` Duplicado):** Renderizado diretamente sobre o fundo da página com divisor sutil inferior (\`border-b border-border pb-4\`), contendo \`title\` em \`<h1>\` (\`text-xl sm:text-2xl font-bold tracking-tight truncate\`) **sem repetir o ícone da Sidebar**, **\`subtitle\` conciso sempre em 1 linha (\`truncate\`, máx. ~60 caracteres)** abaixo e slot de ações (\`actions\` / \`primaryActionLabel\`) à direita.
   - **Modo Tela Cheia & Menu Kebab de Página (\`<PageFullscreenMenu />\` — Opt-In Interno à Página):** Desabilitado por padrão (\`enableFullscreen = false\`; retorna \`null\` sem opt-in). Deve ser posicionado **dentro do \`<CardHeader />\` / bloco da própria página** (nunca fora em \`ZONA 4.1\`), exibindo Menu Kebab \`28x28\` com **\`Tela Cheia\`** / **\`Restaurar\`** (\`IconArrowsMaximize\` / \`IconArrowsMinimize\`), **\`Copiar link\`**, **\`Abrir em nova aba\`** e slot opcional \`menuItems\`. Como a \`ZONA 4\` já opera em \`w-full max-w-none\`, quando o Modo Tela Cheia é ativado o shell oculta \`ZONA 1\`, \`ZONA 2\` (\`ZONA 2.1\` e \`ZONA 2.2\`) e \`ZONA 3\`, expandindo \`<main>\` *in-place* para \`100vw × 100vh\` (\`fixed inset-0 m-0 z-[45]\`, mantendo \`px-6\` e \`w-full max-w-none\`) sem desmontar a árvore React, exibindo botão rápido \`Restaurar\` ao lado do Kebab e saída via tecla \`Esc\`. (Por ora habilitado apenas em \`/design/wireframe\`.)
-- **Barra de Filtros (\`<ListingFilters />\`):** Posicionada acima do \`<DataTableCard />\`, com abas segmentadas e contadores à esquerda, e \`<ClearableInput />\` + \`<ActionMenu />\` global + \`<ColumnSelector />\` (\`IconColumns\`, \`28x28px\`) à direita.
+- **Barra de Filtros (\`<ListingFilters />\` & \`<PeriodListingFilters />\`):** Posicionada acima do \`<DataTableCard />\`, com abas segmentadas e contadores à esquerda (ou seletor de período + \`Mais filtros\` + chips + faixa de totalizadores em grids orientadas a data via \`<PeriodListingFilters />\`), e \`<ClearableInput />\` + \`<ColumnSelector />\` (\`IconColumns\`, \`28x28px\`) à direita.
 - **Tabela Canônica (\`<DataTableCard />\`):**
   1. Primeira coluna à esquerda fixa (\`w-12\`) exclusiva para \`<ActionMenu />\`, representada no cabeçalho por um ícone de raio pequeno (\`<IconBolt size={13} />\`) sem alterar a altura da linha de título.
   2. Zebra Striping suave automático (\`.sf-canonical-table\`) e destaque em **cor suave** (\`tr[data-row-active="true"]\`) aplicado automaticamente em toda a linha quando o menu Kebab da linha está aberto.
@@ -174,6 +176,55 @@ import { Switch } from "@/components/ui/switch";
   label="Sincronização automática"
 />`,
 
+  buttonsOnly: `import { Button } from "@/components/ui/button";
+import { IconDownload, IconEye, IconPlus, IconRefresh, IconTrash } from "@tabler/icons-react";
+
+<Button size="sm" className="gap-1.5">
+  <IconPlus size={15} /> Novo
+</Button>
+<Button size="sm" variant="outline" className="gap-1.5">
+  <IconDownload size={15} /> Baixar
+</Button>
+<Button size="sm" variant="secondary" className="gap-1.5">
+  <IconRefresh size={15} /> Atualizar
+</Button>
+<Button size="sm" variant="ghost" className="gap-1.5">
+  <IconEye size={15} /> Visualizar
+</Button>
+<Button size="sm" variant="destructive" className="gap-1.5">
+  <IconTrash size={15} /> Excluir
+</Button>`,
+
+  actionMenus: `import { ActionMenu, ActionMenuItem, ActionMenuSeparator } from "@/components/ui/action-menu";
+import { ChevronActionMenu } from "@/components/ui/chevron-action-menu";
+import {
+  IconArrowBackUp,
+  IconArrowForwardUp,
+  IconDownload,
+  IconEdit,
+  IconEye,
+  IconFolders,
+  IconTrash,
+} from "@tabler/icons-react";
+
+// Menu Kebab (tabelas, filtros e cabeçalhos)
+<ActionMenu title="Ações">
+  <ActionMenuItem icon={<IconEye size={14} />} label="Visualizar" />
+  <ActionMenuItem icon={<IconEdit size={14} />} label="Editar" />
+  <ActionMenuSeparator />
+  <ActionMenuItem icon={<IconTrash size={14} />} label="Excluir" variant="danger" />
+</ActionMenu>
+
+// Menu de Seta (bolhas de chat, cartões e miniaturas de mídia/PDF)
+<div className="group relative rounded-lg border bg-card p-3 pr-9">
+  <ChevronActionMenu surface="media" title="Opções">
+    <ActionMenuItem icon={<IconArrowBackUp size={14} />} label="Responder" />
+    <ActionMenuItem icon={<IconArrowForwardUp size={14} />} label="Encaminhar" />
+    <ActionMenuItem icon={<IconDownload size={14} />} label="Baixar" />
+    <ActionMenuItem icon={<IconFolders size={14} />} label="Arquivos" />
+  </ChevronActionMenu>
+</div>`,
+
   buttonsAndKebab: `import { Button } from "@/components/ui/button";
 import { ActionMenu, ActionMenuItem, ActionMenuSeparator } from "@/components/ui/action-menu";
 import { IconEdit, IconEye, IconPlus, IconTrash } from "@tabler/icons-react";
@@ -217,6 +268,25 @@ import { DataTableCard } from "@/components/ui/data-table-card";
     {/* 1ª Coluna fixa w-12 para Ações */}
   </table>
 </DataTableCard>`,
+  periodListingTemplate: `import { PeriodListingFilters } from "@/components/ui/period-listing-filters";
+
+<PeriodListingFilters
+  period={period}
+  onPeriodChange={setPeriod}
+  searchValue={search}
+  onSearchChange={setSearch}
+  onSearchSubmit={() => setAppliedSearch(search)}
+  primaryFilterSlot={/* Select principal */}
+  moreFiltersContent={/* Filtros avançados no popover */}
+  hasMoreFiltersActive={hasMoreFilters}
+  onClearAllFilters={handleClearAll}
+  chips={activeChips}
+  totals={[
+    { key: "open", label: "Em aberto", value: 12 },
+    { key: "done", label: "Realizados", value: 34, valueClassName: "text-emerald-600" },
+    { key: "total", label: "Total no período", value: 46, highlight: true },
+  ]}
+/>`,
   pageFullscreenMenu: `import { ActionMenuItem } from "@/components/ui/action-menu";
 import { Card, CardHeader, CardTitle } from "@/components/ui/card";
 import { PageFullscreenMenu } from "@/components/ui/page-fullscreen-menu";
@@ -239,4 +309,26 @@ import { IconDownload } from "@tabler/icons-react";
     </div>
   </CardHeader>
 </Card>`,
+  chatFeedTemplate: `import { ChatComposer } from "@/components/ui/chat-composer";
+import { ChatDateDivider, ChatFeed, ChatFeedBubble } from "@/components/ui/chat-feed";
+import { MarkdownRenderer } from "@/components/ui/markdown-renderer";
+
+<div className="flex flex-col flex-1 min-h-0 overflow-hidden">
+  <ChatFeed scrollKey={convId} followTrigger={messages.length}>
+    <ChatDateDivider isoDate={msg.created_at} />
+    <ChatFeedBubble surface="outbound" messageId={msg.id} timestamp={msg.created_at}>
+      <MarkdownRenderer content={msg.content} variant="default" />
+    </ChatFeedBubble>
+    <ChatFeedBubble surface="inbound" messageId={reply.id} timestamp={reply.created_at}>
+      <MarkdownRenderer content={reply.content} variant="default" />
+    </ChatFeedBubble>
+  </ChatFeed>
+
+  <ChatComposer
+    entityKey={convId}
+    onSend={(text) => handleSend(text)}
+    isSending={isSending}
+    onStop={handleStop}
+  />
+</div>`,
 };
