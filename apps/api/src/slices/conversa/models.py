@@ -70,6 +70,34 @@ class ConversaTemplate(Base):
     meta_template_id: Mapped[str | None] = mapped_column(String(100), nullable=True)
 
 
+class ConversaFavoriteFolder(Base):
+    """Pasta de Favoritos compartilhada por workspace e tipada (`group` | `contact`) na sidebar do CRM."""
+
+    __tablename__ = "conversa_favorite_folders"
+    __table_args__ = (
+        UniqueConstraint("workspace_id", "name", name="uq_conversa_fav_folder_ws_name"),
+    )
+
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    target_type: Mapped[str] = mapped_column(
+        String(20),
+        index=True,
+        nullable=False,
+    )  # group | contact
+    sort_order: Mapped[int] = mapped_column(
+        Integer,
+        default=0,
+        server_default="0",
+        nullable=False,
+    )
+
+
 class ConversaContact(Base):
     """Contato omnichannel unificado do App Conversa com identidade estável `wa_identity` e ficha JSONB."""
 
@@ -115,12 +143,19 @@ class ConversaContact(Base):
         index=True,
         nullable=True,
     )
+    favorite_folder_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("conversa_favorite_folders.id", ondelete="SET NULL"),
+        index=True,
+        nullable=True,
+    )
 
     # Atributos transitórios preenchidos em lote pelo service para serialização O(1)
     person_name: str | None = None
     person_profile_name: str | None = None
     person_code: int | None = None
     person_doc_num: str | None = None
+    favorite_folder_name: str | None = None
 
     threads: Mapped[list["ConversaThread"]] = relationship(
         "ConversaThread",
@@ -286,6 +321,7 @@ class ConversaWhatsAppGroup(Base):
     """Grupo de WhatsApp monitorado via SoftForge WhatsApp Gateway no App Conversa."""
 
     __tablename__ = "conversa_whatsapp_groups"
+    __allow_unmapped__ = True
     __table_args__ = (
         UniqueConstraint("workspace_id", "group_jid", name="uq_conversa_group_ws_jid"),
     )
@@ -308,6 +344,17 @@ class ConversaWhatsAppGroup(Base):
         DateTime(timezone=True),
         nullable=True,
     )
+    favorite_folder_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("conversa_favorite_folders.id", ondelete="SET NULL"),
+        index=True,
+        nullable=True,
+    )
+
+    # Atributos transitórios preenchidos em lote pelo service para serialização O(1)
+    last_message_direction: str | None = None
+    last_message_status: str | None = None
+    favorite_folder_name: str | None = None
 
     messages: Mapped[list["ConversaWhatsAppGroupMessage"]] = relationship(
         "ConversaWhatsAppGroupMessage",
