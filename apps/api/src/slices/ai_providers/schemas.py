@@ -26,6 +26,12 @@ ALL_AI_CAPABILITIES: tuple[AiCapabilityLiteral, ...] = (
     "embeddings",
 )
 
+ROUTABLE_AI_CAPABILITIES: tuple[AiCapabilityLiteral, ...] = (
+    "audio_transcription",
+    "fast_task",
+    "embeddings",
+)
+
 
 class AiDriverInfoResponse(BaseModel):
     slug: ProviderSlugLiteral

@@ -180,7 +180,7 @@ export const AiChatView: React.FC = () => {
             `/api/v1/workspaces/${wsId}/ai-chat/conversations`
           ),
           AXIOS_INSTANCE.get<AiAssistantOption[]>(
-            `/api/v1/workspaces/${wsId}/ai-assistants?active_only=true`
+            `/api/v1/workspaces/${wsId}/ai-assistants?active_only=true&scope=ai_chat`
           ),
           AXIOS_INSTANCE.get<AiCatalogPublicOverview>(
             `/api/v1/workspaces/${wsId}/ai-providers/catalog?capability=chat`

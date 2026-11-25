@@ -335,7 +335,7 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     appId: "agentico",
     slug: "tarefas",
     aliases: ["tarefas-ia", "dev_tasks", "dev-tasks", "agent-tasks"],
-    label: "Tarefas",
+    label: "Tarefas de IA",
     icon: IconListCheck,
     exportName: "DevTasksView",
     category: "addon",

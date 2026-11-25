@@ -24,6 +24,7 @@ from src.slices.ai_providers.models import (
 )
 from src.slices.ai_providers.schemas import (
     ALL_AI_CAPABILITIES,
+    ROUTABLE_AI_CAPABILITIES,
     AiCapabilityLiteral,
     AiCapabilityRouteResponse,
     AiCapabilityRouteUpsert,
@@ -540,6 +541,8 @@ async def delete_model(
 async def list_capability_routes(
     session: AsyncSession,
     workspace_id: uuid.UUID,
+    *,
+    include_chat: bool = False,
 ) -> list[AiCapabilityRouteResponse]:
     await ensure_legacy_workspace_config_migrated(session, workspace_id)
     conns = {
@@ -559,8 +562,9 @@ async def list_capability_routes(
         ).all()
     }
 
+    target_capabilities = ALL_AI_CAPABILITIES if include_chat else ROUTABLE_AI_CAPABILITIES
     items: list[AiCapabilityRouteResponse] = []
-    for cap in ALL_AI_CAPABILITIES:
+    for cap in target_capabilities:
         r = routes.get(cap)
         p_conn = conns.get(r.primary_connection_id) if r and r.primary_connection_id else None
         fb_conn = conns.get(r.fallback_connection_id) if r and r.fallback_connection_id else None
@@ -638,7 +642,11 @@ async def upsert_capability_route(
         user_id=actor_user_id,
         user_email=actor_email,
     )
-    all_routes = await list_capability_routes(session, workspace_id)
+    all_routes = await list_capability_routes(
+        session,
+        workspace_id,
+        include_chat=(capability == "chat"),
+    )
     return next(item for item in all_routes if item.capability == capability)
 
 

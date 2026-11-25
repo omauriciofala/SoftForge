@@ -149,6 +149,8 @@ async def test_ai_chat_with_catalog_assistant_and_sse_stream(
         json={
             "name": "Arquiteto SoftForge",
             "system_prompt": "Responda como arquiteto de software sênior.",
+            "provider_connection_id": conn_id,
+            "model_override": first_model_id,
             "temperature": 0.4,
             "rag_enabled": False,
         },

@@ -267,4 +267,108 @@ describe("<TaskPromptModal /> — Abertura limpa em 1. Aberta", () => {
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toContain("Controlador Único ativo em produção.");
   });
+
+  it("captura automaticamente o assistente padrão de Tarefas de IA, permite trocar no seletor e envia assistant_id", async () => {
+    vi.spyOn(AXIOS_INSTANCE, "get").mockResolvedValueOnce({
+      data: [
+        {
+          id: "asst-sec-1",
+          name: "Revisor Secundário",
+          model_override: "openai/gpt-4o-mini",
+          is_default: false,
+        },
+        {
+          id: "asst-def-2",
+          name: "Arquiteto DevTasks",
+          model_override: "anthropic/claude-3.5-sonnet",
+          is_default: true,
+        },
+      ],
+    } as never);
+
+    const postSpy = vi.spyOn(AXIOS_INSTANCE, "post").mockResolvedValueOnce({
+      data: {
+        id: "task-asst-1",
+        code: "TSK-100",
+        title: "Tarefa com assistente",
+        status: "new",
+        assistant_id: "asst-sec-1",
+        assistant_name: "Revisor Secundário",
+      },
+    } as never);
+
+    render(
+      <TaskPromptModal
+        open={true}
+        workspaceId="ws-1"
+        onClose={vi.fn()}
+      />
+    );
+
+    const asstField = await screen.findByTestId("task-prompt-assistant-field");
+    expect(asstField.textContent).toContain("Arquiteto DevTasks");
+
+    // Troca para o segundo assistente no dropdown
+    const combo = asstField.querySelector("[role='combobox']") as HTMLElement;
+    fireEvent.click(combo);
+    fireEvent.click(await screen.findByText("Revisor Secundário"));
+
+    fireEvent.change(screen.getByLabelText("Prompt da Tarefa"), {
+      target: { value: "Objetivo: Validar envio do assistant_id selecionado" },
+    });
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Salvar" }));
+    });
+
+    await waitFor(() => {
+      expect(postSpy).toHaveBeenCalledWith(
+        "/api/v1/workspaces/ws-1/dev-tasks",
+        expect.objectContaining({
+          assistant_id: "asst-sec-1",
+          initial_status: "new",
+        })
+      );
+    });
+  });
+
+  it("exibe aviso não-bloqueante com link para /ia/assistentes quando nenhum assistente está marcado para Tarefas de IA", async () => {
+    vi.spyOn(AXIOS_INSTANCE, "get").mockResolvedValueOnce({ data: [] } as never);
+    const postSpy = vi.spyOn(AXIOS_INSTANCE, "post").mockResolvedValueOnce({
+      data: {
+        id: "task-no-asst",
+        code: "TSK-101",
+        title: "Tarefa sem assistente",
+        status: "new",
+      },
+    } as never);
+
+    render(
+      <TaskPromptModal
+        open={true}
+        workspaceId="ws-1"
+        onClose={vi.fn()}
+      />
+    );
+
+    const notice = await screen.findByTestId("task-prompt-no-assistant-notice");
+    expect(notice.textContent).toContain("Tarefas de IA");
+    const link = screen.getByRole("link", { name: "Configurar em /ia/assistentes" });
+    expect(link).toHaveAttribute("href", "/ia/assistentes");
+
+    fireEvent.change(screen.getByLabelText("Prompt da Tarefa"), {
+      target: { value: "Objetivo: Permitir salvar mesmo sem assistente vinculado" },
+    });
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Salvar" }));
+    });
+
+    await waitFor(() => {
+      expect(postSpy).toHaveBeenCalledWith(
+        "/api/v1/workspaces/ws-1/dev-tasks",
+        expect.not.objectContaining({ assistant_id: expect.anything() })
+      );
+    });
+  });
 });

@@ -59,6 +59,10 @@ class AiPromptTemplate(Base):
     )
 
 
+def _default_interaction_scopes() -> list[str]:
+    return ["ai_chat"]
+
+
 class AiAssistant(Base):
     """Assistente / Persona de IA configurada no App Agêntico para uso no Chat IA e módulos."""
 
@@ -91,6 +95,11 @@ class AiAssistant(Base):
         nullable=True,
     )
     model_override: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    interaction_scopes: Mapped[list[str]] = mapped_column(
+        JSON,
+        default=_default_interaction_scopes,
+        nullable=False,
+    )
     temperature: Mapped[float] = mapped_column(Float, default=0.7, server_default="0.7", nullable=False)
     max_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
     rag_enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true", nullable=False)

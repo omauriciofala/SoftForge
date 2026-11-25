@@ -17,6 +17,7 @@ import {
   IconTerminal2,
   IconX,
 } from "@tabler/icons-react";
+import { AXIOS_INSTANCE } from "@/lib/api-client";
 import { Button } from "@/components/ui/button";
 import { ChatComposer, type ChatComposerHandle } from "@/components/ui/chat-composer";
 import {
@@ -80,6 +81,13 @@ const LazyEmbeddedTerminalPane =
     : null;
 
 export type InterviewTabKey = "terminal" | "chat" | "compilation";
+
+interface InterviewAssistantInfo {
+  id: string;
+  name: string;
+  model_override?: string | null;
+  is_default?: boolean;
+}
 
 const INTERVIEW_TERMINAL_AGENTS: Array<{
   id: InterviewTerminalAgentProfile;
@@ -197,7 +205,9 @@ export const InterviewWorkspaceModal: React.FC<InterviewWorkspaceModalProps> = (
   >(null);
   const [isStoppingTui, setIsStoppingTui] = useState(false);
 
-  // Estado da aba 2: Chat vinculado à DevTask
+  // Estado da aba 2: Chat vinculado à DevTask + assistente capturado
+  const [devTaskAssistants, setDevTaskAssistants] = useState<InterviewAssistantInfo[]>([]);
+  const [loadingAssistants, setLoadingAssistants] = useState(false);
   const [conversationId, setConversationId] = useState<string | null>(null);
   const [messages, setMessages] = useState<InterviewMessageItem[]>([]);
   const [loadingChat, setLoadingChat] = useState(false);
@@ -293,12 +303,19 @@ export const InterviewWorkspaceModal: React.FC<InterviewWorkspaceModalProps> = (
     if (!workspaceId) return;
     let cancelled = false;
     setLoadingChat(true);
+    setLoadingAssistants(true);
     void (async () => {
       try {
-        const list = await listTaskInterviewConversations(workspaceId, task.id);
+        const [convRes, asstRes] = await Promise.allSettled([
+          listTaskInterviewConversations(workspaceId, task.id),
+          AXIOS_INSTANCE.get<InterviewAssistantInfo[]>(
+            `/api/v1/workspaces/${workspaceId}/ai-assistants`,
+            { params: { active_only: true, scope: "dev_tasks" } }
+          ),
+        ]);
         if (cancelled) return;
-        if (list.length > 0) {
-          const detail = await getTaskInterviewConversation(workspaceId, list[0].id);
+        if (convRes.status === "fulfilled" && convRes.value.length > 0) {
+          const detail = await getTaskInterviewConversation(workspaceId, convRes.value[0].id);
           if (cancelled) return;
           setConversationId(detail.id);
           setMessages(detail.messages || []);
@@ -306,14 +323,21 @@ export const InterviewWorkspaceModal: React.FC<InterviewWorkspaceModalProps> = (
           setConversationId(null);
           setMessages([]);
         }
+        if (asstRes.status === "fulfilled" && Array.isArray(asstRes.value?.data)) {
+          setDevTaskAssistants(asstRes.value.data);
+        } else {
+          setDevTaskAssistants([]);
+        }
       } catch {
         if (!cancelled) {
           setConversationId(null);
           setMessages([]);
+          setDevTaskAssistants([]);
         }
       } finally {
         if (!cancelled) {
           setLoadingChat(false);
+          setLoadingAssistants(false);
         }
       }
     })();
@@ -446,6 +470,32 @@ export const InterviewWorkspaceModal: React.FC<InterviewWorkspaceModalProps> = (
       verificationCommand.trim().length >= 2
   );
 
+  const activeInterviewAssistant = useMemo<InterviewAssistantInfo | null>(() => {
+    if (task?.assistant_id) {
+      const matched = devTaskAssistants.find((a) => a.id === task.assistant_id);
+      if (matched) return matched;
+      return {
+        id: task.assistant_id,
+        name: task.assistant_name || "Assistente vinculado",
+        model_override: null,
+      };
+    }
+    return devTaskAssistants.find((a) => a.is_default) || devTaskAssistants[0] || null;
+  }, [task?.assistant_id, task?.assistant_name, devTaskAssistants]);
+
+  const effectiveAssistantId = activeInterviewAssistant?.id || task?.assistant_id || null;
+
+  const handleGoToAssistants = useCallback(
+    (e: React.MouseEvent<HTMLAnchorElement>) => {
+      if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+      e.preventDefault();
+      window.history.pushState({}, "", "/ia/assistentes");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+      onClose();
+    },
+    [onClose]
+  );
+
   const showTempFeedback = useCallback((msg: string) => {
     setFeedbackMsg(msg);
     window.setTimeout(() => {
@@ -485,7 +535,8 @@ export const InterviewWorkspaceModal: React.FC<InterviewWorkspaceModalProps> = (
           const created = await createTaskInterviewConversation(
             workspaceId,
             task.id,
-            `Entrevista ${task.code || task.formatted_number} — ${task.title}`
+            `Entrevista ${task.code || task.formatted_number} — ${task.title}`,
+            effectiveAssistantId
           );
           targetConvId = created.id;
           setConversationId(created.id);
@@ -496,6 +547,7 @@ export const InterviewWorkspaceModal: React.FC<InterviewWorkspaceModalProps> = (
           workspaceId,
           conversationId: targetConvId,
           content: cleanContent,
+          assistantId: effectiveAssistantId,
           signal: controller.signal,
           onUserMessage: (persistedUserMsg) => {
             setMessages((prev) =>
@@ -537,7 +589,7 @@ export const InterviewWorkspaceModal: React.FC<InterviewWorkspaceModalProps> = (
         setChatError(
           extractErrorMsg(
             err,
-            "Não foi possível enviar a mensagem. Verifique o provedor em /ia/provedores ou preencha diretamente a aba Compilação."
+            "Não foi possível enviar a mensagem. Verifique o Assistente em /ia/assistentes ou preencha diretamente a aba Compilação."
           )
         );
       } finally {
@@ -546,7 +598,7 @@ export const InterviewWorkspaceModal: React.FC<InterviewWorkspaceModalProps> = (
         window.requestAnimationFrame(() => chatInputRef.current?.focus());
       }
     },
-    [task, workspaceId, isSendingMsg, chatInput, conversationId]
+    [task, workspaceId, isSendingMsg, chatInput, conversationId, effectiveAssistantId]
   );
 
   const handleStartInterviewTerminal = useCallback(async () => {
@@ -1229,6 +1281,46 @@ export const InterviewWorkspaceModal: React.FC<InterviewWorkspaceModalProps> = (
               {(task.instruction || task.description || "").trim() || "Sem instrução detalhada inicial."}
             </p>
           </div>
+
+          {activeInterviewAssistant ? (
+            <div
+              data-testid="interview-active-assistant-banner"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-card px-3 py-2 text-xs"
+            >
+              <span className="flex items-center gap-2 text-foreground">
+                <IconRobot size={14} className="text-primary shrink-0" />
+                <span>
+                  Assistente ativo: <strong>{activeInterviewAssistant.name}</strong>
+                </span>
+              </span>
+              {activeInterviewAssistant.model_override && (
+                <span className="font-mono text-[11px] text-muted-foreground">
+                  {activeInterviewAssistant.model_override}
+                </span>
+              )}
+            </div>
+          ) : (
+            !loadingAssistants && (
+              <div
+                data-testid="interview-no-assistant-notice"
+                className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground"
+              >
+                <span className="flex items-center gap-1.5">
+                  <IconRobot size={14} className="text-amber-600 dark:text-amber-400 shrink-0" />
+                  <span>
+                    Nenhum assistente configurado para <strong>Tarefas de IA</strong>. Configure em Assistentes caso queira usar chat ou compilação por IA.
+                  </span>
+                </span>
+                <a
+                  href="/ia/assistentes"
+                  onClick={handleGoToAssistants}
+                  className="font-medium text-primary hover:underline"
+                >
+                  Configurar em /ia/assistentes
+                </a>
+              </div>
+            )
+          )}
 
           {chatError && (
             <div

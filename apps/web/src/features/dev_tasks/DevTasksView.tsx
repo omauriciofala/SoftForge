@@ -132,6 +132,8 @@ export interface DevTask {
   project_name?: string | null;
   project_slug?: string | null;
   project_dev_path?: string | null;
+  assistant_id?: string | null;
+  assistant_name?: string | null;
   title: string;
   instruction: string | null;
   description: string | null;
@@ -994,7 +996,7 @@ export const DevTasksView: React.FC = () => {
   return (
     <div className="space-y-4">
       <ListingHeader
-        title="Tarefas"
+        title="Tarefas de IA"
         subtitle="Pipeline de tarefas agênticas."
         primaryActionLabel="Nova Tarefa"
         onPrimaryAction={openCreateDraftModal}

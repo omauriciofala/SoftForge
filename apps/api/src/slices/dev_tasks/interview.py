@@ -623,12 +623,68 @@ async def _try_llm_complete(
     source_module: str,
     system_prompt: str,
     user_prompt: str,
+    assistant_id: uuid.UUID | None = None,
 ) -> tuple[str | None, str | None, str | None]:
-    """Tenta completar via Catálogo AI Gateway ou ai_chat legacy com fallback seguro para offline."""
+    """Tenta completar via Catálogo AI Gateway (usando Assistente vinculado/escopo) ou ai_chat legacy."""
+    connection_id_override: uuid.UUID | None = None
+    model_override: str | None = None
+    effective_system_prompt = system_prompt
+    effective_temperature = 0.2
+    effective_max_tokens: int | None = None
+
+    try:
+        from src.slices.ai_assistants.service import (
+            get_assistant_or_404,
+            get_prompt_template_or_404,
+            resolve_default_assistant_for_scope,
+        )
+
+        assistant = None
+        if assistant_id is not None:
+            try:
+                cand = await get_assistant_or_404(session, workspace_id, assistant_id)
+                if cand.is_active:
+                    assistant = cand
+            except Exception:
+                assistant = None
+        if assistant is None:
+            assistant = await resolve_default_assistant_for_scope(
+                session,
+                workspace_id,
+                "dev_tasks",
+            )
+
+        if assistant is not None:
+            connection_id_override = assistant.provider_connection_id
+            model_override = (assistant.model_override or "").strip() or None
+            effective_temperature = (
+                assistant.temperature if assistant.temperature is not None else 0.2
+            )
+            effective_max_tokens = assistant.max_tokens
+            asst_prompt = (assistant.system_prompt or "").strip()
+            if not asst_prompt and assistant.prompt_template_id is not None:
+                try:
+                    tpl = await get_prompt_template_or_404(
+                        session, workspace_id, assistant.prompt_template_id
+                    )
+                    asst_prompt = (tpl.content or "").strip()
+                except Exception:
+                    pass
+            if asst_prompt:
+                effective_system_prompt = f"{asst_prompt}\n\n---\n{system_prompt}"
+    except ImportError:
+        pass
+
     try:
         from src.slices.ai_providers.gateway import chat_complete, resolve_route
 
-        await resolve_route(session, workspace_id, "chat")
+        await resolve_route(
+            session,
+            workspace_id,
+            "chat",
+            connection_id_override=connection_id_override,
+            model_override=model_override,
+        )
         gw_res = await chat_complete(
             session,
             workspace_id=workspace_id,
@@ -636,8 +692,11 @@ async def _try_llm_complete(
             source_module=source_module,
             capability="chat",
             messages=[{"role": "user", "content": user_prompt}],
-            system_prompt=system_prompt,
-            temperature=0.2,
+            system_prompt=effective_system_prompt,
+            temperature=effective_temperature,
+            max_tokens=effective_max_tokens,
+            connection_id_override=connection_id_override,
+            model_override=model_override,
         )
         content = (gw_res.content or "").strip()
         if content and not content.startswith("**[Resposta Simulada"):
@@ -660,16 +719,16 @@ async def _try_llm_complete(
             if cfg is not None and not cfg.api_key.strip().startswith(("sk-demo", "test-")):
                 reply = await call_llm_provider(
                     provider=cfg.provider,
-                    model=cfg.model,
+                    model=model_override or cfg.model,
                     api_key=cfg.api_key,
                     messages=[{"role": "user", "content": user_prompt}],
                     base_url=cfg.base_url,
-                    system_prompt=system_prompt,
-                    temperature=0.2,
+                    system_prompt=effective_system_prompt,
+                    temperature=effective_temperature,
                 )
                 clean_reply = (reply or "").strip()
                 if clean_reply:
-                    return clean_reply, cfg.provider, cfg.model
+                    return clean_reply, cfg.provider, model_override or cfg.model
         except ImportError:
             pass
         except Exception as exc:
@@ -988,6 +1047,7 @@ async def compile_dev_task_interview(
             source_module="dev_tasks_interview_compiler",
             system_prompt=system_prompt,
             user_prompt=user_prompt,
+            assistant_id=task.assistant_id,
         )
         if llm_out:
             parsed = parse_compilation_sections(llm_out)
@@ -1221,6 +1281,7 @@ async def draft_plan_from_compilation(
             source_module="dev_tasks_plan_generator",
             system_prompt=system_prompt,
             user_prompt=user_prompt,
+            assistant_id=task.assistant_id,
         )
         parsed = _extract_json_object(llm_raw) if llm_raw else None
         if parsed and isinstance(parsed.get("plan_markdown"), str) and parsed["plan_markdown"].strip():

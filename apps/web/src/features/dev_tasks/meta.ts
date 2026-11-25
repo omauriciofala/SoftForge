@@ -32,7 +32,7 @@ export const FEATURE_META: Partial<FeatureMetadata> = {
   appId: "agentico",
   slug: "tarefas",
   aliases: ["tarefas-ia", "dev_tasks", "dev-tasks", "agent-tasks"],
-  label: "Tarefas",
+  label: "Tarefas de IA",
   icon: IconListCheck,
   category: "addon",
   order: 5,

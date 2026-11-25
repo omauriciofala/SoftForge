@@ -151,24 +151,51 @@ async def _resolve_optional_assistant(
     workspace_id: uuid.UUID,
     user_id: uuid.UUID,
     assistant_id: uuid.UUID | None,
+    *,
+    dev_task_id: uuid.UUID | None = None,
 ) -> tuple[uuid.UUID | None, str, uuid.UUID | None, str | None, float, int | None]:
-    """Resolve assistente ativo (ou padrão do Agêntico) preservando Deletion Test."""
+    """Resolve assistente ativo (explícito, vinculado à DevTask ou padrão por escopo) preservando Deletion Test."""
     try:
         from src.slices.ai_assistants.service import (
             ensure_default_assistant,
             get_assistant_or_404,
             get_prompt_template_or_404,
+            resolve_default_assistant_for_scope,
         )
     except ImportError:
         return None, DEFAULT_SYSTEM_PROMPT, None, None, 0.7, None
 
     try:
+        assistant = None
         if assistant_id is not None:
             assistant = await get_assistant_or_404(session, workspace_id, assistant_id)
         else:
-            assistant = await ensure_default_assistant(
-                session, workspace_id, created_by_user_id=user_id
-            )
+            if dev_task_id is not None:
+                try:
+                    linked_task = await _resolve_optional_dev_task(session, workspace_id, dev_task_id)
+                except Exception:
+                    linked_task = None
+                linked_asst_id = getattr(linked_task, "assistant_id", None) if linked_task else None
+                if linked_asst_id is not None:
+                    try:
+                        cand = await get_assistant_or_404(session, workspace_id, linked_asst_id)
+                        if cand.is_active:
+                            assistant = cand
+                    except Exception:
+                        assistant = None
+                if assistant is None:
+                    assistant = await resolve_default_assistant_for_scope(
+                        session, workspace_id, "dev_tasks"
+                    )
+            else:
+                assistant = await resolve_default_assistant_for_scope(
+                    session, workspace_id, "ai_chat"
+                )
+
+            if assistant is None:
+                assistant = await ensure_default_assistant(
+                    session, workspace_id, created_by_user_id=user_id
+                )
     except Exception as exc:
         if assistant_id is not None:
             raise HTTPException(
@@ -653,18 +680,25 @@ async def create_conversation(
     provider_connection_id: uuid.UUID | None = None,
     model: str | None = None,
 ) -> AiConversation:
+    resolved_assistant_id = assistant_id
     resolved_title = title.strip() or "Nova Conversa"
     if dev_task_id is not None:
         linked_task = await _resolve_optional_dev_task(session, workspace_id, dev_task_id)
-        if linked_task is not None and resolved_title == "Nova Conversa":
-            resolved_title = f"Entrevista {linked_task.code} — {str(linked_task.title)[:80]}"
+        if linked_task is not None:
+            if resolved_title == "Nova Conversa":
+                resolved_title = f"Entrevista {linked_task.code} — {str(linked_task.title)[:80]}"
+            if (
+                resolved_assistant_id is None
+                and getattr(linked_task, "assistant_id", None) is not None
+            ):
+                resolved_assistant_id = linked_task.assistant_id
 
     conv = AiConversation(
         workspace_id=workspace_id,
         user_id=user_id,
         title=resolved_title,
         dev_task_id=dev_task_id,
-        assistant_id=assistant_id,
+        assistant_id=resolved_assistant_id,
         provider_connection_id=provider_connection_id,
         model=model.strip() if model else None,
     )
@@ -808,7 +842,13 @@ async def _prepare_chat_turn(
         asst_model_override,
         asst_temp,
         asst_max_tokens,
-    ) = await _resolve_optional_assistant(session, workspace_id, user_id, chosen_assistant_id)
+    ) = await _resolve_optional_assistant(
+        session,
+        workspace_id,
+        user_id,
+        chosen_assistant_id,
+        dev_task_id=conv.dev_task_id,
+    )
 
     chosen_conn_id = provider_connection_id or asst_conn_id or conv.provider_connection_id
     chosen_model = (model_override or "").strip() or (asst_model_override or "").strip() or None
@@ -849,7 +889,7 @@ async def _prepare_chat_turn(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=(
                     "Nenhum provedor de IA configurado para Chat. "
-                    "Configure uma conexão e rota de chat em Agêntico > Provedores (/ia/provedores)."
+                    "Configure Provedor e Modelo no Assistente em Agêntico > Assistentes (/ia/assistentes)."
                 ),
             )
         resolved_provider = legacy_cfg.provider

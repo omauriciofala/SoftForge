@@ -116,6 +116,11 @@ class DevTask(Base):
         index=True,
         nullable=True,
     )
+    assistant_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        index=True,
+        nullable=True,
+    )
     parent_task_id: Mapped[uuid.UUID | None] = mapped_column(
         Uuid(as_uuid=True),
         ForeignKey("dev_tasks.id", ondelete="CASCADE"),
@@ -189,6 +194,11 @@ class DevTask(Base):
     @property
     def project_dev_path(self) -> str | None:
         val = getattr(self, "_project_dev_path", None)
+        return str(val) if val else None
+
+    @property
+    def assistant_name(self) -> str | None:
+        val = getattr(self, "_assistant_name", None)
         return str(val) if val else None
 
     @property

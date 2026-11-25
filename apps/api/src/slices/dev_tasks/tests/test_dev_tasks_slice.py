@@ -2051,3 +2051,265 @@ async def test_dev_tasks_interview_terminal_rbac_lifecycle_and_compile(
     assert "InterviewWorkspaceModal.tsx" in compiled
     assert "Manter 3 abas" in compiled
 
+
+@pytest.mark.asyncio
+async def test_dev_task_assistant_link_hydration_and_interview_resolution(
+    client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import src.slices.ai_providers.gateway as ai_gateway
+    from src.slices.ai_providers.gateway import (
+        GatewayChatResult,
+        ResolvedRoute,
+        ResolvedTarget,
+    )
+
+    headers, ws_id = await _setup_workspace(
+        client,
+        f"dt_asst_{uuid.uuid4().hex[:6]}@softforge.com",
+        "DevTasks Assistant Workspace",
+    )
+
+    conn_res = await client.post(
+        f"/api/v1/workspaces/{ws_id}/ai-providers/connections",
+        headers=headers,
+        json={
+            "name": "OpenRouter DevTasks",
+            "provider_slug": "openrouter",
+            "api_key": "sk-demo-devtasks-1234",
+            "is_active": True,
+        },
+    )
+    assert conn_res.status_code == 201
+    conn_id = conn_res.json()["id"]
+
+    alpha_res = await client.post(
+        f"/api/v1/workspaces/{ws_id}/ai-assistants",
+        headers=headers,
+        json={
+            "name": "AsstAlpha",
+            "system_prompt": "Persona Alpha de Entrevista",
+            "provider_connection_id": conn_id,
+            "model_override": "anthropic/claude-3.5-sonnet",
+            "interaction_scopes": ["dev_tasks"],
+            "temperature": 0.15,
+            "is_default": False,
+            "is_active": True,
+        },
+    )
+    assert alpha_res.status_code == 201, alpha_res.text
+    alpha_id = alpha_res.json()["id"]
+
+    beta_res = await client.post(
+        f"/api/v1/workspaces/{ws_id}/ai-assistants",
+        headers=headers,
+        json={
+            "name": "AsstBeta",
+            "system_prompt": "Persona Beta Padrão",
+            "provider_connection_id": conn_id,
+            "model_override": "openai/gpt-4o-mini",
+            "interaction_scopes": ["ai_chat", "dev_tasks"],
+            "temperature": 0.45,
+            "is_default": True,
+            "is_active": True,
+        },
+    )
+    assert beta_res.status_code == 201, beta_res.text
+    beta_id = beta_res.json()["id"]
+
+    # Assistente inexistente deve ser rejeitado com 400
+    bad_task = await client.post(
+        f"/api/v1/workspaces/{ws_id}/dev-tasks",
+        headers=headers,
+        json={
+            "title": "Tarefa com assistente inválido",
+            "assistant_id": str(uuid.uuid4()),
+            "initial_status": "new",
+        },
+    )
+    assert bad_task.status_code == 400
+
+    # Criar tarefa com assistant_id válido hidrata assistant_name no POST, GET e listagem
+    create_res = await client.post(
+        f"/api/v1/workspaces/{ws_id}/dev-tasks",
+        headers=headers,
+        json={
+            "title": "Tarefa vinculada a AsstAlpha",
+            "instruction": "Validar persistência e entrevista com assistente vinculado.",
+            "assistant_id": alpha_id,
+            "initial_status": "new",
+        },
+    )
+    assert create_res.status_code == 201, create_res.text
+    created = create_res.json()
+    task_id = created["id"]
+    assert created["assistant_id"] == alpha_id
+    assert created["assistant_name"] == "AsstAlpha"
+
+    detail_res = await client.get(
+        f"/api/v1/workspaces/{ws_id}/dev-tasks/{task_id}",
+        headers=headers,
+    )
+    assert detail_res.status_code == 200
+    assert detail_res.json()["assistant_name"] == "AsstAlpha"
+
+    list_res = await client.get(
+        f"/api/v1/workspaces/{ws_id}/dev-tasks",
+        headers=headers,
+    )
+    assert list_res.status_code == 200
+    listed = next(item for item in list_res.json()["items"] if item["id"] == task_id)
+    assert listed["assistant_id"] == alpha_id
+    assert listed["assistant_name"] == "AsstAlpha"
+
+    # Conversa de entrevista sem assistant_id explícito herda assistant_id da tarefa
+    conv_res = await client.post(
+        f"/api/v1/workspaces/{ws_id}/ai-chat/conversations",
+        headers=headers,
+        json={"title": "Nova Conversa", "dev_task_id": task_id},
+    )
+    assert conv_res.status_code == 201, conv_res.text
+    assert conv_res.json()["assistant_id"] == alpha_id
+
+    # PATCH alterna e depois limpa assistant_id
+    upd_beta = await client.patch(
+        f"/api/v1/workspaces/{ws_id}/dev-tasks/{task_id}",
+        headers=headers,
+        json={"assistant_id": beta_id},
+    )
+    assert upd_beta.status_code == 200
+    assert upd_beta.json()["assistant_id"] == beta_id
+    assert upd_beta.json()["assistant_name"] == "AsstBeta"
+
+    # Entrar em entrevista e validar _try_llm_complete usando assistente vinculado vs escopo dev_tasks
+    iv_res = await client.post(
+        f"/api/v1/workspaces/{ws_id}/dev-tasks/{task_id}/interview",
+        headers=headers,
+    )
+    assert iv_res.status_code == 200
+
+    await client.patch(
+        f"/api/v1/workspaces/{ws_id}/dev-tasks/{task_id}",
+        headers=headers,
+        json={"assistant_id": alpha_id},
+    )
+
+    llm_calls: list[dict] = []
+
+    class _DummyConn:
+        id = uuid.UUID(conn_id)
+        provider_slug = "openrouter"
+
+    async def fake_resolve_route(
+        session: AsyncSession,
+        workspace_id: uuid.UUID,
+        capability: str,
+        *,
+        connection_id_override: uuid.UUID | None = None,
+        model_override: str | None = None,
+    ) -> ResolvedRoute:
+        _ = (session, workspace_id, capability)
+        return ResolvedRoute(
+            capability="chat",
+            primary=ResolvedTarget(
+                connection=_DummyConn(),  # type: ignore[arg-type]
+                model_id=model_override or "fallback",
+            ),
+            fallback=None,
+            config_json={},
+        )
+
+    async def fake_chat_complete(
+        session: AsyncSession,
+        *,
+        workspace_id: uuid.UUID,
+        user_id: uuid.UUID | None,
+        source_module: str,
+        messages: list[dict[str, str]],
+        capability: str = "chat",
+        system_prompt: str | None = None,
+        temperature: float = 0.7,
+        max_tokens: int | None = None,
+        connection_id_override: uuid.UUID | None = None,
+        model_override: str | None = None,
+    ) -> GatewayChatResult:
+        _ = (session, workspace_id, user_id, capability, messages, max_tokens)
+        llm_calls.append(
+            {
+                "source_module": source_module,
+                "system_prompt": system_prompt,
+                "temperature": temperature,
+                "connection_id_override": str(connection_id_override) if connection_id_override else None,
+                "model_override": model_override,
+            }
+        )
+        if source_module == "dev_tasks_plan_generator":
+            content = json.dumps(
+                {
+                    "plan_markdown": "## Plano Beta\n- Execução validada.",
+                    "target_files": ["apps/api/src/slices/dev_tasks/service.py"],
+                    "acceptance_criteria": ["Assistente padrão de dev_tasks aplicado"],
+                    "verification_command": "echo OK",
+                    "execution_prompt": "[TASK] Executar plano validado",
+                }
+            )
+        else:
+            content = (
+                "## Objetivo\n- Validar vínculo do assistente.\n"
+                "## Contexto\n- Tarefa vinculada.\n"
+                "## Escopo (Inclui)\n- Persistir assistant_id.\n"
+                "## Decisões\n- Usar AsstAlpha."
+            )
+        return GatewayChatResult(
+            content=content,
+            connection_id=uuid.UUID(conn_id),
+            provider_slug="openrouter",
+            model_id=model_override or "mock-model",
+            prompt_tokens=10,
+            completion_tokens=20,
+            total_tokens=30,
+            estimated_cost_usd=0.0,
+            latency_ms=5,
+            used_fallback=False,
+        )
+
+    monkeypatch.setattr(ai_gateway, "resolve_route", fake_resolve_route)
+    monkeypatch.setattr(ai_gateway, "chat_complete", fake_chat_complete)
+
+    comp_res = await client.post(
+        f"/api/v1/workspaces/{ws_id}/dev-tasks/{task_id}/interview/compile",
+        headers=headers,
+        json={"use_ai": True, "save": True},
+    )
+    assert comp_res.status_code == 200, comp_res.text
+    assert comp_res.json()["used_llm"] is True
+    assert len(llm_calls) == 1
+    assert llm_calls[0]["connection_id_override"] == conn_id
+    assert llm_calls[0]["model_override"] == "anthropic/claude-3.5-sonnet"
+    assert llm_calls[0]["temperature"] == pytest.approx(0.15)
+    assert (llm_calls[0]["system_prompt"] or "").startswith("Persona Alpha de Entrevista")
+
+    # Limpar assistant_id deve fazer draft-plan recorrer ao assistente padrão com escopo dev_tasks (AsstBeta)
+    cleared_res = await client.patch(
+        f"/api/v1/workspaces/{ws_id}/dev-tasks/{task_id}",
+        headers=headers,
+        json={"assistant_id": None},
+    )
+    assert cleared_res.status_code == 200
+    assert cleared_res.json()["assistant_id"] is None
+    assert cleared_res.json()["assistant_name"] is None
+
+    draft_res = await client.post(
+        f"/api/v1/workspaces/{ws_id}/dev-tasks/{task_id}/interview/draft-plan",
+        headers=headers,
+        json={"use_ai": True},
+    )
+    assert draft_res.status_code == 200, draft_res.text
+    assert draft_res.json()["used_llm"] is True
+    assert len(llm_calls) == 2
+    assert llm_calls[1]["connection_id_override"] == conn_id
+    assert llm_calls[1]["model_override"] == "openai/gpt-4o-mini"
+    assert llm_calls[1]["temperature"] == pytest.approx(0.45)
+    assert (llm_calls[1]["system_prompt"] or "").startswith("Persona Beta Padrão")
+
+
