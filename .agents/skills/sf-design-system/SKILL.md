@@ -1,12 +1,9 @@
 ---
-name: radix-ui-design-system
+name: sf-design-system
 description: "Padrão visual e de componentes do SoftForge (DESIGN.md — Padrão Tabler): cabeçalhos <PageHeader /> / <ListingHeader /> com border-b pb-4, <ListingFilters />, <DataTableCard />, <ActionMenu />, primitivos Radix UI com Tailwind CSS semântico + CVA, ícones @tabler/icons-react e suporte a White-Labeling."
-risk: safe
-source: softforge-curated
-date_added: "2026-10-11"
 ---
 
-# Radix UI & Tabler Design System Patterns (SoftForge — `DESIGN.md`)
+# Design System Radix UI e Tabler (`sf-design-system`)
 
 > **Fonte Única da Verdade Visual:** Leia obrigatoriamente [`/DESIGN.md`](file:///var/www/dev-softforge.redepronta.com/DESIGN.md) e consulte `apps/web/src/features/design_system/DesignSystemView.tsx` (`/design-system`) antes de criar ou alterar qualquer componente ou View.
 
@@ -71,7 +68,7 @@ DialogContent.displayName = DialogPrimitive.Content.displayName;
 
 ---
 
-## 3. Checklist Rápido antes de Entregar UI
+## 3. Checklist Rápido Antes de Entregar UI
 
 - [ ] A View usa `<PageHeader />` ou `<ListingHeader />` + `<DataTableCard />` conforme `/DESIGN.md`?
 - [ ] Todos os ícones vêm de `@tabler/icons-react` (zero `lucide-react`)?

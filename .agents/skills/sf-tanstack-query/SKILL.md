@@ -1,12 +1,9 @@
 ---
-name: tanstack-query-expert
-description: "Expert em TanStack Query v5 e Clientes HTTP por Fatia no SoftForge (Vite SPA). Módulos *Api.ts tipados sobre @/lib/api-client, Query Key Factories por workspace/fatia, mutações com Optimistic Updates e invalidação cirúrgica de cache."
-risk: safe
-source: softforge-curated
-date_added: "2026-10-11"
+name: sf-tanstack-query
+description: "Padrão de TanStack Query v5 e Clientes HTTP por Fatia no SoftForge (Vite SPA). Módulos *Api.ts tipados sobre @/lib/api-client, Query Key Factories por workspace/fatia, mutações com Optimistic Updates e invalidação cirúrgica de cache."
 ---
 
-# TanStack Query v5 & Slice API Clients (SoftForge)
+# TanStack Query v5 e Clientes HTTP por Fatia (`sf-tanstack-query`)
 
 Guia oficial de comunicação HTTP, cache e estado assíncrono no frontend do SoftForge (**Vite 5 + React 18 SPA + TanStack Query v5 + `@/lib/api-client`**).
 
@@ -91,7 +88,7 @@ export function useCreateProject(workspaceId: string) {
 
 ---
 
-## 4. Optimistic Updates com Rollback Seguro
+## 4. Atualizações Otimistas (*Optimistic Updates*) com Rollback Seguro
 
 Para ações instantâneas de UI (ex.: alternar `<Switch />` ativo/padrão ou reordenar itens):
 

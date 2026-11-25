@@ -161,7 +161,7 @@ async def get_workspace_observer_reports(
     response_model=ObserverReportResponse,
     status_code=status.HTTP_201_CREATED,
     summary="Executar Observação ao vivo (Produção + Dev + Guardrails)",
-    description="Dispara sob demanda a varredura unificada do Observador (/observa-softforge.redepronta.com), persistindo o relatório no histórico.",
+    description="Dispara sob demanda a varredura unificada do Observador (/sf-observa), persistindo o relatório no histórico.",
 )
 async def post_workspace_observer_run(
     workspace_id: uuid.UUID,

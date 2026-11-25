@@ -322,7 +322,7 @@ async def run_observer_scan(
 ) -> ObserverReport:
     """
     Executa uma varredura ao vivo de Produção primeiro, depois Desenvolvimento e Guardrails,
-    seguindo os critérios objetivos de `/observa-softforge.redepronta.com`, e persiste o relatório.
+    seguindo os critérios objetivos de `/sf-observa`, e persiste o relatório.
     """
     bridge_obs = (
         await _bridge_rpc({"cmd": "observe_softforge"}, timeout=10.0)
@@ -459,7 +459,7 @@ async def run_observer_scan(
                 "suggested_slice": "audit",
                 "suggested_task_type": "bugfix",
                 "incident_ids": [],
-                "agent_prompt": f"Investigue os containers não saudáveis em Produção ({names_str}) seguindo a skill /observa-softforge.redepronta.com e verifique os logs recentes.",
+                "agent_prompt": f"Investigue os containers não saudáveis em Produção ({names_str}) seguindo a skill /sf-observa e verifique os logs recentes.",
             }
         )
     elif mismatch_prod:

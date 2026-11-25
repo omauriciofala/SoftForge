@@ -1,12 +1,9 @@
 ---
-name: api-security-best-practices
+name: sf-seguranca-api
 description: "Padrões de segurança de API do SoftForge (FastAPI + Pydantic v2 + SQLAlchemy 2.0 + Vertical Slices): autenticação JWT via src/core/security.py, RBAC multi-tenant via require_workspace_role, validação de schema Pydantic, rate limiting via src/core/ratelimit e headers defensivos do middleware. Use ao criar ou proteger endpoints, conduzir auditoria de segurança ou revisar conformidade OWASP API Top 10 na stack FastAPI."
-risk: safe
-source: community-adapted-softforge
-date_added: "2026-10-11"
 ---
 
-# API Security Best Practices — SoftForge (FastAPI + Pydantic v2)
+# Segurança de API — SoftForge (FastAPI + Pydantic v2)
 
 Guia de segurança de API **adaptado ao ecossistema SoftForge** (FastAPI + Pydantic v2 + SQLAlchemy 2.0 + Vertical Slices). O SoftForge **já entrega** os pilares de segurança via módulos canônicos do core — esta skill ensina a **usá-los corretamente** nas fatias verticais.
 
@@ -141,7 +138,7 @@ Anti-padrões:
 
 ---
 
-## 5. Headers defensivos — já aplicados pelo middleware
+## 5. Headers Defensivos — Já Aplicados pelo Middleware
 
 `src.core.middleware.SecurityHeadersMiddleware` já injeta em **todas** as respostas:
 - `X-Content-Type-Options: nosniff` (MIME-sniffing)
@@ -153,7 +150,7 @@ Não duplique esses headers por rota. Configure o **CORS** na config global — 
 
 ---
 
-## 6. Checklist de Segurança de Rota (mapeado ao OWASP API Top 10)
+## 6. Checklist de Segurança de Rota (Mapeado ao OWASP API Top 10)
 
 - [ ] **Autenticação (Broken Auth):** rota protegida usa `Depends(get_current_user)` / `get_current_api_key` quando não é pública.
 - [ ] **Autorização (BOLA/BFLA):** rota com `workspace_id` usa `require_workspace_role(...)` com o papel mínimo correto.
@@ -162,15 +159,15 @@ Não duplique esses headers por rota. Configure o **CORS** na config global — 
 - [ ] **Rate limiting (consumo de recursos):** `check_rate_limit` com limite adequado (estrito em auth, genérico no resto).
 - [ ] **Headers (misconfig):** confirmado que a resposta carrega os 4 headers via middleware.
 - [ ] **Segredos:** nenhum `SECRET_KEY` hardcoded; tudo via `settings`/env (`src.config.settings`).
-- [ ] **Testes:** rota coberta com cenários negativos (401/403/422/429) na suíte da fatia + `python tools/scripts/verify.py`.
+- [ ] **Testes:** rota coberta com cenários negativos (401/403/422/429) na suíte da fatia + `python3 tools/scripts/verify.py`.
 
 ---
 
-## 7. Referência conceitual (design)
+## 7. Referência Conceitual (Design)
 
 Para padrões de *desenho* de segurança além desta stack, consulte o **OWASP API Security Top 10** (https://owasp.org/www-project-api-security/) e o **RFC 8725** (JWT). A adaptação aqui presente (FastAPI/Pydantic, módulos do core) é o que deve guiar qualquer código no SoftForge.
 
-## Related Skills
-- `pytest-skill` — escrever os testes de cenários 401/403/422/429 da fatia
-- `code-review` — revisar conformidade de segurança antes de entregar
-- `diagnosing-bugs` — investigar falha de autorização/rate limit sem chutar
+## Skills Relacionadas
+- `sf-pytest` — escrever os testes de cenários 401/403/422/429 da fatia
+- `sf-ponytail` (submodo `review`) — revisar conformidade de segurança antes de entregar
+- `sf-diagnostico-bugs` — investigar falha de autorização/rate limit sem chutar

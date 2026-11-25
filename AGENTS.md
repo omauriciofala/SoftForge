@@ -30,9 +30,9 @@
      python3 tools/scripts/verify.py
      ```
 
-### 1.1 Skills Locais da Stack (`.agents/skills/`) + Skills Globais (`~/.agents/skills/`)
-- **Locais deste repositório:** `karpathy-guidelines`, `api-security-best-practices`, `postgres-best-practices`, `pytest-skill`, `react-vite-best-practices`, `tanstack-query-expert`, `radix-ui-design-system`, `dev-tasks`, `observa-softforge.redepronta.com`, `sf-atualiza-prod`, `sf-docs-release`.
-- **Globais do servidor `agy1`:** `softforge-ops`, `diagnosing-bugs`, `code-review`, `codebase-design`, `domain-modeling`, `tdd`, `writing-for-agents`, `atualizar-producao`, `obsidian-second-brain`.
+### 1.1 Skills Locais da Stack (`.agents/skills/`) + Skills Hub Sob Demanda (`/skill`)
+- **Locais deste repositório (`10 sf-*`):** `sf-seguranca-api`, `sf-dev-tasks`, `sf-observa`, `sf-postgres`, `sf-pytest`, `sf-design-system`, `sf-react-vite`, `sf-tanstack-query`, `sf-atualiza-prod`, `sf-docs-release`.
+- **Skills Hub (`8 sf-*` privadas + `2` públicas) & Globais (`agy1`):** Hub sob demanda (`sf-ops`, `sf-entrevista`, `sf-executa-planos`, `sf-ponytail`, `sf-diagnostico-bugs`, `sf-modelagem-dominio`, `sf-tdd`, `sf-redacao-agentes`; públicas `super-grill-me-pt-br`, `swiss-design-pt-br`); globais do host (`atualizar-producao`, `obsidian-second-brain`, `container-ops`, etc.).
 
 ---
 

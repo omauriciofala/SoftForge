@@ -1,11 +1,11 @@
 ---
-name: dev-tasks
+name: sf-dev-tasks
 description: "Gerencia tarefas autônomas de desenvolvimento criadas e executadas por agentes de IA (com código único XXX-XXX, slice_name, task_type, priority e verificação determinística) via CLI dev_tasks.py e servidor MCP nativo do SoftForge."
 ---
 
-# SoftForge DevTasks — Autonomous Agent Workflow & Skill
+# SoftForge DevTasks — Fluxo Autônomo de Agentes (`sf-dev-tasks`)
 
-> *"Never declare victory without automated verification. Never mix planning with execution."*
+> *"Nunca declare vitória sem verificação automatizada. Nunca misture planejamento com execução."*
 
 **Regra de Domínio Inegociável (`ADR-0011` + Errata `JQ9-L4U`):** As tarefas de `/ia/tarefas/*` (`DevTasks`) seguem um **Pipeline Canônico de 6 Estágios** (`1. Aberta` com subestado `Rascunho`, listada em `/ia/tarefas/abertas` `Abertas` → `2. Entrevista` → `3. Plano` → `4. Em Execução` → `5. Homologação` → `6. Concluída`) com separação estrita em **2 Momentos** e **Controlador Único em Produção (`softforge-prod-api`)**:
 
@@ -18,7 +18,7 @@ description: "Gerencia tarefas autônomas de desenvolvimento criadas e executada
    - Ao receber `executar XXX-XXX`, o agente executa `dev_tasks.py claim XXX-XXX --agent <agente>` (rejeitado pela API em `draft`, `new` e `interview`), criando `/run/user/1001/softforge-active-tasks/XXX-XXX.json`.
    - Para delegar a subagentes, crie **Subtarefas** com `--parent <XXX-XXX>` (nascem em `3. Plano`; o subagente conclui direto em `6. Concluída` após guardrail).
    - Após guardrail código `0` e `git commit` com `(XXX-XXX)` no ambiente `dev`, entregue com `dev_tasks.py submit XXX-XXX --commit <SHA> --summary "..."`. A Tarefa-Mãe vai sempre para `5. Homologação` (`review`) e gera o relatório automático em `Relatórios/`.
-   - A transição `5. Homologação` → `6. Concluída` ocorre via `/atualizar-produção` (`promote-release`, gravando `prod_version`) ou botão `Concluir` na UI (`/ia/tarefas/homologacao`). Se reprovada, `Devolver` retorna para `3. Plano`.
+   - A transição `5. Homologação` → `6. Concluída` ocorre via `/sf-atualiza-prod` (`promote-release`, gravando `prod_version`) ou botão `Concluir` na UI (`/ia/tarefas/homologacao`). Se reprovada, `Devolver` retorna para `3. Plano`.
 
 ---
 
@@ -57,4 +57,3 @@ python3 tools/scripts/dev_tasks.py promote-release --domain softforge.redepronta
 ```
 
 Tools MCP equivalentes em `/api/v1/mcp` e `dev_tasks.py mcp`: `list_dev_tasks`, `get_dev_task`, `create_dev_task`, `confirm_dev_task`, `start_interview_dev_task`, `plan_dev_task`, `reopen_interview_dev_task`, `claim_dev_task`, `log_dev_task_progress`, `submit_dev_task`, `approve_dev_task`, `return_dev_task`, `complete_dev_task`, `fail_dev_task`.
-

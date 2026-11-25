@@ -52,7 +52,7 @@ python3 scripts/sf-docs-release.py prepare --version <vX.Y.Z> --with-task
 - **Nunca** alterar `verify.py`, `sync_docs_portal.py` ou criar capítulos.
 - Se nenhum capítulo mudou de estado permanente, não commitar nada — apenas registrar a conclusão.
 - A tarefa `doc` provisionada (`--with-task`) existe para satisfazer o marcador do `safety-gate`;
-  edite `dev` somente enquanto ela estiver em `3. Em Execução`.
+  edite `dev` somente enquanto ela estiver em `4. Em Execução`.
 
 ## 5. Fronteira com `/sf-atualiza-prod`
 

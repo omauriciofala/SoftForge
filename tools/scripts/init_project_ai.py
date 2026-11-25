@@ -23,7 +23,6 @@ def sync_ai_guidelines(target_dir: Path) -> None:
 
     # Lista de arquivos e pastas para sincronizar
     items_to_sync = [
-        (".agents/skills/karpathy-guidelines/SKILL.md", target_dir / ".agents" / "skills" / "karpathy-guidelines" / "SKILL.md"),
         (".agents/rules/karpathy-guidelines.md", target_dir / ".agents" / "rules" / "karpathy-guidelines.md"),
         (".agents/rules/versioning-policy.md", target_dir / ".agents" / "rules" / "versioning-policy.md"),
         (".agents/rules/documentation-first.md", target_dir / ".agents" / "rules" / "documentation-first.md"),

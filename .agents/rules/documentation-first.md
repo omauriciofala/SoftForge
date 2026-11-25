@@ -14,7 +14,7 @@ O SoftForge é um framework **AI-Native** operado por humanos e agentes autônom
 
 1. **No Segundo Cérebro do Servidor `agy1` (`/home/mol/Obsidian/Cerebro/5. Agêntico/Projetos/<dominio>/`):**
    - **`Ficha-Tecnica.md`**: Arquitetura, URLs Prod/Dev, containers, portas e caminhos em `/var/www/` e `/var/repo/`.
-   - **`Glossario.md`** (Skill `domain-modeling`): Linguagem Ubíqua do domínio de negócio (livre de jargão de implementação).
+   - **`Glossario.md`** (Skill `sf-modelagem-dominio`): Linguagem Ubíqua do domínio de negócio (livre de jargão de implementação).
    - **`ADRs/`**: Decisões arquiteturais relevantes (`NNNN-titulo.md`).
    - **`Planos/` e `Relatórios/`**: Planos de implementação/extração e relatórios pós-tarefa (`YYYY-MM-DD - <Título>.md`).
    - **`Change-log.md`**: Registro por versão SemVer (`vX.Y.Z`) + seção `## 🚧 [Em Homologação — DEV]`.
