@@ -47,6 +47,8 @@ import {
   type InterviewTabKey,
   InterviewWorkspaceModal,
 } from "./InterviewWorkspaceModal";
+import { AnswerQuestionModal } from "./AnswerQuestionModal";
+import type { AnswerQuestionResponse } from "./interviewApi";
 import { TaskPromptModal } from "./TaskPromptModal";
 import type { DevTaskSelfEvaluation } from "./interviewUtils";
 import { estimatePromptTokens } from "./promptEditorUtils";
@@ -329,6 +331,8 @@ export const DevTasksView: React.FC = () => {
   const [showReopenForm, setShowReopenForm] = useState(false);
   const [reopenReason, setReopenReason] = useState("");
   const [isReopening, setIsReopening] = useState(false);
+  const [answeringQuestion, setAnsweringQuestion] = useState<string | null>(null);
+  const [answerFeedback, setAnswerFeedback] = useState<string | null>(null);
   const [executionBanner, setExecutionBanner] = useState<{
     taskCode: string;
     agentRoute: string;
@@ -399,6 +403,8 @@ export const DevTasksView: React.FC = () => {
       setReturnReason("");
       setShowReopenForm(false);
       setReopenReason("");
+      setAnsweringQuestion(null);
+      setAnswerFeedback(null);
       setActionError(null);
       return;
     }
@@ -642,7 +648,8 @@ export const DevTasksView: React.FC = () => {
       !selectedTaskId ||
       isPromptModalOpen ||
       Boolean(deletingDraftTask) ||
-      Boolean(interviewModalTask)
+      Boolean(interviewModalTask) ||
+      Boolean(answeringQuestion)
     ) {
       return;
     }
@@ -653,7 +660,7 @@ export const DevTasksView: React.FC = () => {
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [selectedTaskId, isPromptModalOpen, deletingDraftTask, interviewModalTask]);
+  }, [selectedTaskId, isPromptModalOpen, deletingDraftTask, interviewModalTask, answeringQuestion]);
 
   const handleCopyCliRef = (task: DevTask) => {
     const taskRef = formatTaskNumber(task) || task.id;
@@ -711,6 +718,35 @@ export const DevTasksView: React.FC = () => {
       if (!prev || prev.id !== updatedTask.id) return prev;
       return normalizeStatusKey(updatedTask.status) === "interview" ? updatedTask : null;
     });
+    void fetchTasks();
+  };
+
+  const isWorkspaceAdmin =
+    activeWorkspace?.role === "owner" || activeWorkspace?.role === "admin";
+  const answerableStages = useMemo(
+    () => new Set(["interview", "planned", "blocked", "review"]),
+    []
+  );
+
+  const handleQuestionAnswered = (result: AnswerQuestionResponse) => {
+    setSelectedTaskDetail(result.task);
+    setTasks((prev) =>
+      prev.map((item) => (item.id === result.task.id ? result.task : item))
+    );
+    setAnsweringQuestion(null);
+    setAnswerFeedback("Resposta registrada na Compilação e prontidão recalculada.");
+    window.setTimeout(() => {
+      setAnswerFeedback((prev) =>
+        prev === "Resposta registrada na Compilação e prontidão recalculada." ? null : prev
+      );
+    }, 4000);
+    if (activeWorkspace) {
+      window.dispatchEvent(
+        new CustomEvent("softforge:dev-tasks-changed", {
+          detail: { workspaceId: activeWorkspace.id },
+        })
+      );
+    }
     void fetchTasks();
   };
 
@@ -2039,6 +2075,53 @@ export const DevTasksView: React.FC = () => {
                         ))}
                       </div>
                     )}
+                  {answerFeedback && (
+                    <div
+                      role="status"
+                      data-testid="drawer-answer-feedback"
+                      className="rounded border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300"
+                    >
+                      {answerFeedback}
+                    </div>
+                  )}
+                  {selectedTask.self_evaluation.open_questions &&
+                    selectedTask.self_evaluation.open_questions.length > 0 && (
+                      <div
+                        data-testid="drawer-open-questions"
+                        className="rounded border border-amber-500/30 bg-amber-500/10 p-2.5 space-y-2"
+                      >
+                        <div className="text-[11px] font-semibold text-amber-800 dark:text-amber-200">
+                          Perguntas em aberto ({selectedTask.self_evaluation.open_questions.length})
+                        </div>
+                        <ul className="space-y-1.5">
+                          {selectedTask.self_evaluation.open_questions.map((q, idx) => {
+                            const canAnswer =
+                              isWorkspaceAdmin &&
+                              answerableStages.has(normalizeStatusKey(selectedTask.status));
+                            return (
+                              <li
+                                key={`${idx}-${q.slice(0, 24)}`}
+                                className="flex items-start justify-between gap-2 text-[11px] text-foreground"
+                              >
+                                <span className="leading-snug break-words">{q}</span>
+                                {canAnswer && (
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="outline"
+                                    data-testid={`drawer-answer-question-btn-${idx}`}
+                                    onClick={() => setAnsweringQuestion(q)}
+                                    className="h-6 px-2 text-[11px] shrink-0"
+                                  >
+                                    Responder
+                                  </Button>
+                                )}
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      </div>
+                    )}
                 </div>
               )}
 
@@ -2259,6 +2342,14 @@ export const DevTasksView: React.FC = () => {
             initialTab={interviewInitialTab}
             onClose={() => setInterviewModalTask(null)}
             onTaskUpdated={handleInterviewTaskUpdated}
+          />
+          <AnswerQuestionModal
+            open={Boolean(answeringQuestion && selectedTask)}
+            workspaceId={activeWorkspace.id}
+            task={selectedTask}
+            question={answeringQuestion}
+            onClose={() => setAnsweringQuestion(null)}
+            onAnswered={handleQuestionAnswered}
           />
           <Modal
             open={Boolean(deletingDraftTask)}

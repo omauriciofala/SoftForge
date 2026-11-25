@@ -776,6 +776,7 @@ def _run_via_docker(container: str, argv: list[str], env_mode: str) -> int:
         "return",
         "fail",
         "promote-release",
+        "recalc-readiness",
     ) and subcmd != "mcp"
     res = subprocess.run(cmd, capture_output=capture_needed, text=capture_needed)
 
@@ -824,6 +825,14 @@ def _run_via_docker(container: str, argv: list[str], env_mode: str) -> int:
                 remove_active_task_marker(task_ref, fb_data)
                 sync_obsidian_report_doc(fb_data)
             return fb_code
+
+    if subcmd == "recalc-readiness" and res.returncode != 0 and res.stderr and "invalid choice: 'recalc-readiness'" in res.stderr:
+        print(
+            "ℹ️ O container de produção ainda não recebeu a promoção de G8W-JLW (/sf-atualiza-prod). "
+            "Para testar na sandbox, execute com `--env dev`.",
+            file=sys.stderr,
+        )
+        return res.returncode
 
     if res.returncode != 0:
         return res.returncode

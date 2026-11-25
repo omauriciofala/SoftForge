@@ -2313,3 +2313,316 @@ async def test_dev_task_assistant_link_hydration_and_interview_resolution(
     assert (llm_calls[1]["system_prompt"] or "").startswith("Persona Beta Padrão")
 
 
+@pytest.mark.asyncio
+async def test_open_questions_closure_variants_not_counted() -> None:
+    from src.slices.dev_tasks.interview import evaluate_dev_task_readiness
+
+    closure_variants = [
+        "Nenhuma pendente (entrevista encerrada).",
+        "Nenhuma pendência bloqueante registrada.",
+        "Sem perguntas em aberto após alinhamento.",
+        "Tudo respondido pelo operador.",
+        "Atende ao escopo e critérios combinados.",
+        "Nenhum ponto em aberto restante.",
+        "Qual o timeout máximo? — **Resposta:** 30 segundos",
+        "Qual a porta SMTP? — Resposta: 587",
+    ]
+    for closure_text in closure_variants:
+        compiled = (
+            "## Objetivo\n- Corrigir autoavaliação.\n"
+            "## Contexto\n- Pipeline de 6 estágios no SoftForge.\n"
+            "## Escopo (Inclui)\n- Parser tolerante de encerramento.\n"
+            "## Fora de Escopo (Não inclui)\n- Migração Alembic.\n"
+            "## Decisões\n- Compilação Markdown é fonte da verdade.\n"
+            "## Riscos\n- Falsos positivos.\n"
+            f"## Perguntas em Aberto\n- {closure_text}\n"
+            "## Arquivos e Áreas Afetadas\n- `apps/api/src/slices/dev_tasks/interview.py`\n"
+            "## Critérios de Aceite\n- Atende ao objetivo de eliminar falso positivo.\n"
+            "## Verificação\n- `python3 tools/scripts/verify.py`\n"
+        )
+        res = evaluate_dev_task_readiness(
+            title="Corrigir falso positivo",
+            instruction="Corrigir parser tolerante em Perguntas em Aberto",
+            interview_summary=compiled,
+            plan_markdown="## Plano\n- Atualizar _is_placeholder_question",
+            target_files=["apps/api/src/slices/dev_tasks/interview.py"],
+            acceptance_criteria=["Atende aos critérios"],
+            verification_command="python3 tools/scripts/verify.py",
+            execution_prompt="[G8W] Aplicar parser tolerante em interview.py",
+        )
+        assert res.open_questions == [], f"Falhou para variante: {closure_text}"
+        q_chk = next(c for c in res.checks if c.id == "open_questions")
+        assert q_chk.status == "pass"
+        assert res.readiness == "ready"
+        assert res.score == 100
+
+    # Pergunta real pendente deve continuar sendo detectada
+    pending_compiled = (
+        "## Objetivo\n- Validar pergunta real.\n"
+        "## Contexto\n- Entrevista em andamento.\n"
+        "## Escopo (Inclui)\n- Modal de resposta.\n"
+        "## Fora de Escopo (Não inclui)\n- Edição em lote.\n"
+        "## Decisões\n- RBAC ADMIN.\n"
+        "## Riscos\n- Timeout.\n"
+        "## Perguntas em Aberto\n- Qual o limite de caracteres por resposta?\n"
+        "## Arquivos e Áreas Afetadas\n- `apps/api/src/slices/dev_tasks/interview.py`\n"
+        "## Critérios de Aceite\n- Validar resposta.\n"
+        "## Verificação\n- `pytest`\n"
+    )
+    pending_res = evaluate_dev_task_readiness(
+        title="Validar pergunta real",
+        instruction="Validar detecção de pergunta pendente real",
+        interview_summary=pending_compiled,
+        plan_markdown="## Plano\n- Etapa 1",
+        target_files=["apps/api/src/slices/dev_tasks/interview.py"],
+        acceptance_criteria=["Validar resposta"],
+        verification_command="pytest",
+        execution_prompt="[TEST] Executar validação",
+    )
+    assert pending_res.open_questions == ["Qual o limite de caracteres por resposta?"]
+    assert pending_res.readiness == "needs_attention"
+    assert pending_res.score == 94
+
+
+@pytest.mark.asyncio
+async def test_answer_open_question_reopens_planned_preserves_plan_and_enforces_admin_rbac(
+    client: AsyncClient,
+    db_session: AsyncSession,
+) -> None:
+    headers, ws_id = await _setup_workspace(
+        client,
+        f"ans_owner_{uuid.uuid4().hex[:6]}@softforge.com",
+        "Answer Question Workspace",
+    )
+
+    # Registrar usuário MEMBER para validar RBAC 403
+    mem_email = f"ans_mem_{uuid.uuid4().hex[:6]}@softforge.com"
+    await client.post(
+        "/api/v1/auth/register",
+        json={"email": mem_email, "password": "Password123!", "full_name": "Member"},
+    )
+    mem_login = await client.post(
+        "/api/v1/auth/login",
+        json={"email": mem_email, "password": "Password123!"},
+    )
+    mem_headers = {"Authorization": f"Bearer {mem_login.json()['access_token']}"}
+    await client.post(
+        f"/api/v1/workspaces/{ws_id}/members",
+        headers=headers,
+        json={"email": mem_email, "role": "member"},
+    )
+
+    compiled_with_q = (
+        "## Objetivo\n- Responder pergunta em aberto pelo drawer.\n"
+        "## Contexto\n- Tarefa em plano com pendência real.\n"
+        "## Escopo (Inclui)\n- Endpoint ADMIN e modal de resposta.\n"
+        "## Fora de Escopo (Não inclui)\n- Lote.\n"
+        "## Decisões\n- Usar Markdown como fonte da verdade.\n"
+        "## Riscos\n- Conflito de status.\n"
+        "## Perguntas em Aberto\n- Qual o limite máximo da resposta?\n"
+        "## Arquivos e Áreas Afetadas\n- `apps/api/src/slices/dev_tasks/interview.py`\n"
+        "## Critérios de Aceite\n- Persistir resposta em Decisões.\n"
+        "## Verificação\n- `pytest`\n"
+    )
+
+    planned = await _create_planned_root_task(
+        client,
+        ws_id,
+        headers,
+        title="Tarefa com Pergunta em Aberto",
+        instruction="Implementar fluxo de resposta pelo drawer.",
+        plan_payload={
+            "plan_markdown": "## Plano Original Preservado\n- Manter ao reabrir",
+            "target_files": ["apps/api/src/slices/dev_tasks/interview.py"],
+            "acceptance_criteria": ["Persistir resposta em Decisões"],
+            "verification_command": "pytest",
+            "interview_summary": compiled_with_q,
+            "execution_prompt": "[TASK] Executar resposta",
+        },
+    )
+    task_id = planned["id"]
+    assert planned["status"] == "planned"
+
+    # MEMBER recebe 403
+    mem_res = await client.post(
+        f"/api/v1/workspaces/{ws_id}/dev-tasks/{task_id}/interview/answer-question",
+        headers=mem_headers,
+        json={
+            "question": "Qual o limite máximo da resposta?",
+            "answer": "Limite máximo de 260 caracteres.",
+        },
+    )
+    assert mem_res.status_code == 403
+
+    # Pergunta inexistente retorna 404
+    not_found_res = await client.post(
+        f"/api/v1/workspaces/{ws_id}/dev-tasks/{task_id}/interview/answer-question",
+        headers=headers,
+        json={
+            "question": "Pergunta que não existe?",
+            "answer": "N/A",
+        },
+    )
+    assert not_found_res.status_code == 404
+
+    # ADMIN responde em planned -> reabre para interview, preserva plano, move para Decisões e zera pendências
+    ok_res = await client.post(
+        f"/api/v1/workspaces/{ws_id}/dev-tasks/{task_id}/interview/answer-question",
+        headers=headers,
+        json={
+            "question": "Qual o limite máximo da resposta?",
+            "answer": "Limite fixo de 260 caracteres por resposta.",
+        },
+    )
+    assert ok_res.status_code == 200, ok_res.text
+    payload = ok_res.json()
+    assert payload["task"]["status"] == "interview"
+    assert payload["task"]["plan_markdown"] == "## Plano Original Preservado\n- Manter ao reabrir"
+    assert payload["self_evaluation"]["open_questions"] == []
+    assert payload["self_evaluation"]["readiness"] == "ready"
+    assert payload["self_evaluation"]["score"] == 100
+    assert "Qual o limite máximo da resposta?" not in payload["compilation_markdown"].split("## Perguntas em Aberto")[1].split("## Riscos")[0]
+    assert "Limite fixo de 260 caracteres por resposta." in payload["compilation_markdown"]
+    note_contents = " | ".join(n["content"] for n in payload["task"]["notes"])
+    assert "Pergunta em aberto respondida" in note_contents
+
+    # Segunda tarefa já em interview mantém estágio interview ao responder
+    iv_create = await client.post(
+        f"/api/v1/workspaces/{ws_id}/dev-tasks",
+        headers=headers,
+        json={
+            "title": "Tarefa em Entrevista",
+            "instruction": "Testar resposta mantendo interview",
+            "initial_status": "new",
+        },
+    )
+    iv_id = iv_create.json()["id"]
+    await client.post(f"/api/v1/workspaces/{ws_id}/dev-tasks/{iv_id}/interview", headers=headers)
+    await client.patch(
+        f"/api/v1/workspaces/{ws_id}/dev-tasks/{iv_id}",
+        headers=headers,
+        json={"interview_summary": compiled_with_q},
+    )
+    iv_ans = await client.post(
+        f"/api/v1/workspaces/{ws_id}/dev-tasks/{iv_id}/interview/answer-question",
+        headers=headers,
+        json={
+            "question": "Qual o limite máximo da resposta?",
+            "answer": "Confirmado em 260 chars.",
+        },
+    )
+    assert iv_ans.status_code == 200, iv_ans.text
+    assert iv_ans.json()["task"]["status"] == "interview"
+    assert iv_ans.json()["self_evaluation"]["open_questions"] == []
+
+    # Tarefa em new (estágio não permitido) rejeita com 400
+    new_task = await client.post(
+        f"/api/v1/workspaces/{ws_id}/dev-tasks",
+        headers=headers,
+        json={"title": "Tarefa Aberta", "initial_status": "new"},
+    )
+    bad_stage = await client.post(
+        f"/api/v1/workspaces/{ws_id}/dev-tasks/{new_task.json()['id']}/interview/answer-question",
+        headers=headers,
+        json={"question": "Alguma pergunta?", "answer": "Resposta"},
+    )
+    assert bad_stage.status_code == 400
+    _ = db_session
+
+
+@pytest.mark.asyncio
+async def test_recalc_readiness_dry_run_and_apply(
+    client: AsyncClient,
+    db_session: AsyncSession,
+) -> None:
+    from src.slices.dev_tasks.cli import recalc_readiness_for_workspace
+    from src.slices.dev_tasks.models import DevTask
+
+    headers, ws_id = await _setup_workspace(
+        client,
+        f"recalc_{uuid.uuid4().hex[:6]}@softforge.com",
+        "Recalc Workspace",
+    )
+    ws_uuid = uuid.UUID(ws_id)
+
+    compiled_closure = (
+        "## Objetivo\n- Simular caso 49X-62X.\n"
+        "## Contexto\n- Falso positivo antigo persistido no JSON.\n"
+        "## Escopo (Inclui)\n- Recalcular prontidão.\n"
+        "## Fora de Escopo (Não inclui)\n- Migração.\n"
+        "## Decisões\n- Parser tolerante.\n"
+        "## Riscos\n- Risco de regressão controlado.\n"
+        "## Perguntas em Aberto\n- Nenhuma pendente (entrevista encerrada)\n"
+        "## Arquivos e Áreas Afetadas\n- `apps/api/src/slices/dev_tasks/interview.py`\n"
+        "## Critérios de Aceite\n- Zerar falso positivo.\n"
+        "## Verificação\n- `pytest`\n"
+    )
+
+    planned = await _create_planned_root_task(
+        client,
+        ws_id,
+        headers,
+        title="Caso 49X-62X",
+        instruction="Falso positivo de Perguntas em Aberto",
+        plan_payload={
+            "plan_markdown": "## Plano\n- Etapa 1",
+            "target_files": ["apps/api/src/slices/dev_tasks/interview.py"],
+            "acceptance_criteria": ["Zerar falso positivo"],
+            "verification_command": "pytest",
+            "interview_summary": compiled_closure,
+            "execution_prompt": "[49X] Corrigir pronto",
+        },
+    )
+    task_uuid = uuid.UUID(planned["id"])
+
+    # Injetar self_evaluation legado congelado em 94 / needs_attention com falso positivo
+    stale_eval = {
+        "score": 94,
+        "readiness": "needs_attention",
+        "can_promote_to_plan": True,
+        "estimated_tokens": 50,
+        "checks": [],
+        "open_questions": ["Nenhuma pendente (entrevista encerrada)"],
+        "warnings": ["Pergunta em aberto: Nenhuma pendente (entrevista encerrada)"],
+        "evaluated_at": "2026-11-24T00:00:00Z",
+    }
+    task_row = (await db_session.execute(select(DevTask).where(DevTask.id == task_uuid))).scalar_one()
+    task_row.self_evaluation = stale_eval
+    await db_session.commit()
+
+    # 1. --dry-run detecta mudança mas NÃO altera o banco
+    dry_report = await recalc_readiness_for_workspace(
+        db_session,
+        ws_uuid,
+        stages=["planned"],
+        dry_run=True,
+    )
+    await db_session.rollback()
+    assert len(dry_report) == 1
+    assert dry_report[0]["changed"] is True
+    assert dry_report[0]["before"]["score"] == 94
+    assert dry_report[0]["after"]["score"] == 100
+    assert dry_report[0]["after"]["open_questions"] == []
+
+    refetched_after_dry = (await db_session.execute(select(DevTask).where(DevTask.id == task_uuid))).scalar_one()
+    assert refetched_after_dry.self_evaluation["score"] == 94
+    assert refetched_after_dry.self_evaluation["open_questions"] == ["Nenhuma pendente (entrevista encerrada)"]
+
+    # 2. Execução real persiste novo self_evaluation sem falsos positivos
+    apply_report = await recalc_readiness_for_workspace(
+        db_session,
+        ws_uuid,
+        stages=["planned"],
+        dry_run=False,
+    )
+    await db_session.commit()
+    assert apply_report[0]["changed"] is True
+    assert apply_report[0]["after"]["readiness"] == "ready"
+
+    refetched_applied = (await db_session.execute(select(DevTask).where(DevTask.id == task_uuid))).scalar_one()
+    assert refetched_applied.self_evaluation["score"] == 100
+    assert refetched_applied.self_evaluation["readiness"] == "ready"
+    assert refetched_applied.self_evaluation["open_questions"] == []
+
+
+

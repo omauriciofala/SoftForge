@@ -438,3 +438,44 @@ class DevTaskSelfEvaluateRequest(BaseModel):
         default=True,
         description="Se True, grava o resultado calculado em dev_tasks.self_evaluation",
     )
+
+
+class DevTaskAnswerQuestionRequest(BaseModel):
+    question: str = Field(
+        min_length=3,
+        max_length=500,
+        description="Texto (ou trecho) da pergunta em aberto localizada na Compilação",
+    )
+    answer: str = Field(
+        min_length=1,
+        max_length=260,
+        description="Resposta objetiva do operador (máx. 260 caracteres)",
+    )
+    author: str | None = Field(
+        default=None,
+        max_length=100,
+        description="Nome/e-mail opcional do autor da resposta",
+    )
+
+    @field_validator("question")
+    @classmethod
+    def validate_question(cls, value: str) -> str:
+        clean = value.strip()
+        if len(clean) < 3:
+            raise ValueError("Informe a pergunta em aberto (mínimo 3 caracteres).")
+        return clean
+
+    @field_validator("answer")
+    @classmethod
+    def validate_answer(cls, value: str) -> str:
+        clean = value.strip()
+        if not clean:
+            raise ValueError("Informe uma resposta não vazia.")
+        return clean
+
+
+class DevTaskAnswerQuestionResponse(BaseModel):
+    task: DevTaskResponse
+    compilation_markdown: str
+    self_evaluation: DevTaskSelfEvaluationResponse
+    answered_question: str

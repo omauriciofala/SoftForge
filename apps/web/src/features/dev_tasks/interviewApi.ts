@@ -339,3 +339,28 @@ export async function promoteTaskToPlan(
   );
   return res.data;
 }
+
+export interface AnswerQuestionPayload {
+  question: string;
+  answer: string;
+  author?: string;
+}
+
+export interface AnswerQuestionResponse {
+  task: DevTask;
+  compilation_markdown: string;
+  self_evaluation: DevTaskSelfEvaluation;
+  answered_question: string;
+}
+
+export async function answerQuestion(
+  workspaceId: string,
+  taskId: string,
+  payload: AnswerQuestionPayload
+): Promise<AnswerQuestionResponse> {
+  const res = await AXIOS_INSTANCE.post<AnswerQuestionResponse>(
+    `/api/v1/workspaces/${workspaceId}/dev-tasks/${taskId}/interview/answer-question`,
+    payload
+  );
+  return res.data;
+}
