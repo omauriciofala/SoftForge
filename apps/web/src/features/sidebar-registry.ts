@@ -53,10 +53,12 @@ export interface DynamicAppSidebarContribution {
   itemsByFeatureId?: Record<string, DynamicSidebarItemState>;
   extraSections?: DynamicSidebarExtraSection[];
   breadcrumbSuffix?: string | null;
+  modals?: React.ReactNode;
 }
 
 export type AppSidebarHook = (params: {
   workspaceId?: string;
+  workspaceRole?: "owner" | "admin" | "member" | "viewer";
   pathname: string;
   navigate: (to: string, opts?: { replace?: boolean }) => void;
 }) => DynamicAppSidebarContribution | null;
