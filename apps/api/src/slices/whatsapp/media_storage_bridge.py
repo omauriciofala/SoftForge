@@ -23,6 +23,7 @@ from src.slices.storage.folders_acl import resolve_folder_permissions
 from src.slices.storage.models import StorageFileModuleLink, StorageFolder, StoredFile
 from src.slices.storage.service import (
     build_download_url,
+    build_thumbnail_url,
     ensure_additive_person_links,
     ensure_file_module_link,
     format_file_code,
@@ -41,7 +42,7 @@ _STORAGE_DOWNLOAD_UUID_RE = re.compile(
 )
 
 INTERNAL_STORAGE_META_KEYS = frozenset(
-    {"gateway_filenames", "gateway_filename", "album_id", "album_by_ref"}
+    {"gateway_filenames", "gateway_filename", "album_id", "album_by_ref", "page_count"}
 )
 
 _MEDIA_PLACEHOLDERS = frozenset(
@@ -988,10 +989,24 @@ async def enrich_messages_with_storage_state(
                 )
                 if st_file is not None and not resolved_filename:
                     resolved_filename = st_file.filename
+                try:
+                    m.media_thumbnail_url = None
+                    m.media_page_count = None
+                    m.media_file_size_bytes = None
+                except Exception:
+                    pass
             else:
                 out[m.id] = (st_file.id, format_file_code(st_file), False)
                 resolved_filename = st_file.filename
                 raw_meta = st_file.metadata_json if isinstance(st_file.metadata_json, dict) else {}
+                raw_page_count = raw_meta.get("page_count")
+                page_count = (
+                    int(raw_page_count)
+                    if isinstance(raw_page_count, int)
+                    and not isinstance(raw_page_count, bool)
+                    and raw_page_count > 0
+                    else None
+                )
                 st_links = links_by_fid.get(st_file.id, [])
                 matched_link = _match_module_link_by_ext(st_links, ext_id)
                 resolved_album_id = _resolve_album_id_from_meta(raw_meta, ext_id) or resolved_album_id
@@ -1000,6 +1015,9 @@ async def enrich_messages_with_storage_state(
                         k: v for k, v in raw_meta.items() if k not in INTERNAL_STORAGE_META_KEYS
                     }
                     m._stored_description = st_file.description
+                    m.media_file_size_bytes = st_file.file_size_bytes
+                    m.media_thumbnail_url = build_thumbnail_url(st_file)
+                    m.media_page_count = page_count
                     if hasattr(m, "media_mime_type") and not getattr(m, "media_mime_type", None) and st_file.content_type:
                         m.media_mime_type = st_file.content_type
                 except Exception:

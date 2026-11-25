@@ -491,6 +491,85 @@ def _extract_dimensions_fallback(data: bytes) -> tuple[int | None, int | None]:
     return extract_image_dimensions(data)
 
 
+def is_pdf_file(
+    filename: str | None,
+    content_type: str | None,
+    data: bytes | None = None,
+) -> bool:
+    """Identifica se o arquivo representa um documento PDF por MIME, extensão ou assinatura binária."""
+    clean_ct = (content_type or "").split(";")[0].strip().lower()
+    if clean_ct in ("application/pdf", "application/x-pdf"):
+        return True
+    if Path(filename or "").suffix.lower() == ".pdf":
+        return True
+    return bool(data is not None and data.startswith(b"%PDF-"))
+
+
+def process_pdf_thumbnail_and_metadata(
+    data: bytes,
+    storage_path: str,
+) -> tuple[int | None, int | None, str | None, int | None]:
+    """Renderiza a 1ª página de um PDF em miniatura WebP opaca (~600px) e extrai `(width, height, thumb_path, page_count)`."""
+    if not data or not data.startswith(b"%PDF-"):
+        return None, None, None, None
+
+    pdf: Any = None
+    try:
+        import pypdfium2 as pdfium
+        from PIL import Image
+
+        pdf = pdfium.PdfDocument(data)
+        page_count = int(len(pdf))
+        if page_count <= 0:
+            return None, None, None, None
+
+        page: Any = pdf[0]
+        bitmap: Any = None
+        try:
+            raw_w, raw_h = page.get_size()
+            page_w = max(float(raw_w or 600.0), 1.0)
+            page_h = max(float(raw_h or 800.0), 1.0)
+            scale = max(0.2, min(min(600.0 / page_w, 900.0 / page_h), 3.0))
+            bitmap = page.render(scale=scale)
+            pil_img = bitmap.to_pil()
+        finally:
+            if bitmap is not None:
+                try:
+                    bitmap.close()
+                except Exception:
+                    pass
+            try:
+                page.close()
+            except Exception:
+                pass
+
+        if pil_img.mode in ("RGBA", "LA", "P"):
+            rgba = pil_img.convert("RGBA")
+            rgb_img = Image.new("RGB", rgba.size, (255, 255, 255))
+            rgb_img.paste(rgba, mask=rgba.split()[3])
+        elif pil_img.mode != "RGB":
+            rgb_img = pil_img.convert("RGB")
+        else:
+            rgb_img = pil_img.copy()
+
+        if rgb_img.width > 600 or rgb_img.height > 900:
+            rgb_img.thumbnail((600, 900))
+
+        thumb_path = f"{storage_path}_thumb.webp"
+        buf = io.BytesIO()
+        rgb_img.save(buf, format="WEBP", quality=85)
+        save_bytes(thumb_path, buf.getvalue())
+        return int(rgb_img.width), int(rgb_img.height), thumb_path, page_count
+    except Exception:
+        return None, None, None, None
+    finally:
+        if pdf is not None:
+            try:
+                pdf.close()
+            except Exception:
+                pass
+
+
 def process_image_and_thumbnail(
     data: bytes,
     content_type: str,
@@ -524,6 +603,59 @@ def process_image_and_thumbnail(
             save_bytes(thumb_path, data)
             return w, h, thumb_path
         return None, None, None
+
+
+def process_file_thumbnail_and_metadata(
+    data: bytes,
+    content_type: str,
+    storage_path: str,
+    filename: str | None = None,
+) -> tuple[int | None, int | None, str | None, dict[str, Any]]:
+    """Extrai miniatura e metadados para imagens ou PDFs de forma unificada."""
+    if is_pdf_file(filename, content_type, data):
+        w, h, thumb_path, page_count = process_pdf_thumbnail_and_metadata(data, storage_path)
+        extra_meta: dict[str, Any] = {"page_count": page_count} if page_count else {}
+        return w, h, thumb_path, extra_meta
+    w, h, thumb_path = process_image_and_thumbnail(data, content_type, storage_path)
+    return w, h, thumb_path, {}
+
+
+async def ensure_pdf_thumbnail_on_demand(
+    session: AsyncSession,
+    file: StoredFile,
+) -> bool:
+    """Gera sob demanda a miniatura WebP e `page_count` para um PDF legado ainda sem thumbnail."""
+    if not is_pdf_file(file.filename, file.content_type):
+        return False
+
+    if file.thumbnail_path:
+        try:
+            resolve_local_storage_file_path(file.thumbnail_path)
+            return True
+        except Exception:
+            pass
+
+    try:
+        target = resolve_local_storage_file_path(file.storage_path)
+        data = target.read_bytes()
+    except Exception:
+        return False
+
+    w, h, thumb_path, page_count = process_pdf_thumbnail_and_metadata(data, file.storage_path)
+    if not thumb_path:
+        return False
+
+    file.thumbnail_path = thumb_path
+    if w and h:
+        file.width = w
+        file.height = h
+    if page_count:
+        meta = dict(file.metadata_json or {})
+        meta["page_count"] = page_count
+        file.metadata_json = meta
+    session.add(file)
+    await session.commit()
+    return True
 
 
 def resolve_host_repository_path() -> str:
@@ -584,8 +716,12 @@ def build_download_url(file_id: uuid.UUID, checksum_sha256: str | None = None) -
 
 
 def build_thumbnail_url(file: StoredFile) -> str | None:
-    """Gera a URL da miniatura para imagens."""
-    if not file.thumbnail_path and not (file.content_type or "").lower().startswith("image/"):
+    """Gera a URL da miniatura para imagens e PDFs (incluindo geração lazy)."""
+    if (
+        not file.thumbnail_path
+        and not (file.content_type or "").lower().startswith("image/")
+        and not is_pdf_file(file.filename, file.content_type)
+    ):
         return None
     base = f"{settings.API_V1_STR}/storage/files/{file.id}/thumbnail"
     if file.checksum_sha256:
@@ -828,6 +964,24 @@ async def upload_workspace_file(
                 stored_file.entity_type = entity_type.strip()
             if not stored_file.entity_id and entity_id:
                 stored_file.entity_id = entity_id.strip()
+            if not stored_file.thumbnail_path and is_pdf_file(
+                stored_file.filename, stored_file.content_type, data
+            ):
+                w, h, thumb_p, extra_pdf_meta = process_file_thumbnail_and_metadata(
+                    data=data,
+                    content_type=stored_file.content_type or content_type or "application/pdf",
+                    storage_path=stored_file.storage_path,
+                    filename=stored_file.filename,
+                )
+                if thumb_p:
+                    stored_file.thumbnail_path = thumb_p
+                if w and h and not stored_file.width:
+                    stored_file.width = w
+                    stored_file.height = h
+                if extra_pdf_meta:
+                    merged_meta = dict(stored_file.metadata_json or {})
+                    merged_meta.update(extra_pdf_meta)
+                    stored_file.metadata_json = merged_meta
             stored_file.updated_at = _utcnow()
             session.add(stored_file)
             await session.flush()
@@ -840,11 +994,14 @@ async def upload_workspace_file(
         storage_path = f"{ws_segment}/{folder_segment}/{file_id.hex[:8]}_{clean_name}"
 
         save_bytes(storage_path, data)
-        width, height, thumb_path = process_image_and_thumbnail(
+        width, height, thumb_path, extra_meta = process_file_thumbnail_and_metadata(
             data=data,
             content_type=content_type or "application/octet-stream",
             storage_path=storage_path,
+            filename=clean_name,
         )
+        merged_file_meta = dict(metadata_json or {})
+        merged_file_meta.update(extra_meta)
 
         stored_file = StoredFile(
             id=file_id,
@@ -864,7 +1021,7 @@ async def upload_workspace_file(
             category=category.strip() if category else None,
             description=description.strip() if description else None,
             tags=tags or [],
-            metadata_json=metadata_json or {},
+            metadata_json=merged_file_meta,
             checksum_sha256=checksum,
             thumbnail_path=thumb_path,
             width=width,
@@ -1334,10 +1491,11 @@ async def replace_workspace_file_content(
 
     save_bytes(file.storage_path, data)
     checksum = compute_sha256(data)
-    width, height, thumb_path = process_image_and_thumbnail(
+    width, height, thumb_path, extra_meta = process_file_thumbnail_and_metadata(
         data=data,
         content_type=effective_content_type,
         storage_path=file.storage_path,
+        filename=file.filename,
     )
 
     file.content_type = effective_content_type
@@ -1346,6 +1504,12 @@ async def replace_workspace_file_content(
     file.thumbnail_path = thumb_path
     file.width = width
     file.height = height
+    next_meta = dict(file.metadata_json or {})
+    if "page_count" in extra_meta:
+        next_meta["page_count"] = extra_meta["page_count"]
+    else:
+        next_meta.pop("page_count", None)
+    file.metadata_json = next_meta
 
     session.add(file)
 

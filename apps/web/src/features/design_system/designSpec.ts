@@ -54,12 +54,13 @@ export const DESIGN_MD_RAW = `# SoftForge — Design System & UI/UX Specificatio
 
 ---
 
-## 4. Botões, Ações e Menu Kebab (\`<ActionMenu />\`)
+## 4. Botões (\`<Button />\`) e Menus de Ação (\`<ActionMenu />\` & \`<ChevronActionMenu />\`)
 
 - **Ação Primária (\`variant="default"\`):** Máximo de 1 botão primário principal por topo de seção/modal, sempre acompanhado de ícone semântico à esquerda.
-- **Menu Kebab Canônico (\`<ActionMenu />\` e \`<ActionMenuItem />\`):** Botão quadrado \`28x28px\` (\`h-7 w-7\`), borda suave \`border-border\`, sem seta caret (\`▼\`).
+- **Menu Kebab Canônico (\`<ActionMenu />\` e \`<ActionMenuItem />\` — \`/design/menus-acao\`):** Botão quadrado \`28x28px\` (\`h-7 w-7\`), sempre visível, para tabelas (\`<DataTableCard />\`), filtros e cabeçalhos.
+- **Menu de Seta Canônico (\`<ChevronActionMenu />\` — \`/design/menus-acao\`):** Gatilho \`⌄\` compacto de canto (\`placement="corner"\` ou \`inline\`), com \`revealOnHover\` e \`surface="media"\` (pill de alto contraste sobre fotos/PDFs), para bolhas de chat e cartões contextuais.
 - **REGRA PÉTREA 1 (Ícone + Rótulo Obrigatórios):** Todo \`<ActionMenuItem />\` **DEVE** conter obrigatoriamente um ícone temático à esquerda **E** um rótulo textual descritivo visível à direita. É proibido criar itens de menu contendo apenas ícone sem texto.
-- **REGRA PÉTREA 2 (Renderização em Portal \`position: fixed\` + Auto-Flip Sem Gerar Scroll na Grid):** O dropdown do \`<ActionMenu />\` **DEVE** ser renderizado via React Portal (\`createPortal(..., document.body)\`) com posicionamento \`fixed\` calculado a partir do botão (\`getBoundingClientRect()\`) e **inversão automática para cima** quando próximo ao limite inferior da janela, flutuando por cima da moldura do \`<DataTableCard />\` sem jamais gerar scroll na última linha da grid.
+- **REGRA PÉTREA 2 (Renderização em Portal \`position: fixed\` + Auto-Flip Sem Gerar Scroll na Grid):** Tanto \`<ActionMenu />\` quanto \`<ChevronActionMenu />\` renderizam via React Portal (\`createPortal(..., document.body)\`) com posicionamento \`fixed\` calculado a partir do gatilho (\`getBoundingClientRect()\`) e **inversão automática para cima** quando próximo ao limite inferior da janela.
 
 ---
 
@@ -174,6 +175,55 @@ import { Switch } from "@/components/ui/switch";
   onCheckedChange={setAutoSync}
   label="Sincronização automática"
 />`,
+
+  buttonsOnly: `import { Button } from "@/components/ui/button";
+import { IconDownload, IconEye, IconPlus, IconRefresh, IconTrash } from "@tabler/icons-react";
+
+<Button size="sm" className="gap-1.5">
+  <IconPlus size={15} /> Novo
+</Button>
+<Button size="sm" variant="outline" className="gap-1.5">
+  <IconDownload size={15} /> Baixar
+</Button>
+<Button size="sm" variant="secondary" className="gap-1.5">
+  <IconRefresh size={15} /> Atualizar
+</Button>
+<Button size="sm" variant="ghost" className="gap-1.5">
+  <IconEye size={15} /> Visualizar
+</Button>
+<Button size="sm" variant="destructive" className="gap-1.5">
+  <IconTrash size={15} /> Excluir
+</Button>`,
+
+  actionMenus: `import { ActionMenu, ActionMenuItem, ActionMenuSeparator } from "@/components/ui/action-menu";
+import { ChevronActionMenu } from "@/components/ui/chevron-action-menu";
+import {
+  IconArrowBackUp,
+  IconArrowForwardUp,
+  IconDownload,
+  IconEdit,
+  IconEye,
+  IconFolders,
+  IconTrash,
+} from "@tabler/icons-react";
+
+// Menu Kebab (tabelas, filtros e cabeçalhos)
+<ActionMenu title="Ações">
+  <ActionMenuItem icon={<IconEye size={14} />} label="Visualizar" />
+  <ActionMenuItem icon={<IconEdit size={14} />} label="Editar" />
+  <ActionMenuSeparator />
+  <ActionMenuItem icon={<IconTrash size={14} />} label="Excluir" variant="danger" />
+</ActionMenu>
+
+// Menu de Seta (bolhas de chat, cartões e miniaturas de mídia/PDF)
+<div className="group relative rounded-lg border bg-card p-3 pr-9">
+  <ChevronActionMenu surface="media" title="Opções">
+    <ActionMenuItem icon={<IconArrowBackUp size={14} />} label="Responder" />
+    <ActionMenuItem icon={<IconArrowForwardUp size={14} />} label="Encaminhar" />
+    <ActionMenuItem icon={<IconDownload size={14} />} label="Baixar" />
+    <ActionMenuItem icon={<IconFolders size={14} />} label="Arquivos" />
+  </ChevronActionMenu>
+</div>`,
 
   buttonsAndKebab: `import { Button } from "@/components/ui/button";
 import { ActionMenu, ActionMenuItem, ActionMenuSeparator } from "@/components/ui/action-menu";

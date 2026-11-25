@@ -62,12 +62,14 @@ from src.slices.storage.service import (
     delete_workspace_file,
     empty_storage_trash,
     ensure_file_module_link,
+    ensure_pdf_thumbnail_on_demand,
     execute_storage_batch_action,
     get_public_share_info,
     get_server_repo_explorer,
     get_storage_explorer,
     get_stored_file,
     get_workspace_file_by_code,
+    is_pdf_file,
     list_person_linked_files,
     list_share_links,
     list_workspace_files,
@@ -1230,8 +1232,11 @@ async def download_file(
 
 @router.get(
     "/storage/files/{file_id}/thumbnail",
-    summary="Visualizar miniatura WebP de imagem",
-    description="Retorna a miniatura WebP gerada para uma imagem (ou fallback para a imagem original).",
+    summary="Visualizar miniatura WebP de imagem ou PDF",
+    description=(
+        "Retorna a miniatura WebP gerada para uma imagem ou 1ª página de PDF "
+        "(com geração sob demanda para PDFs legados e HTTP 404 se indisponível)."
+    ),
 )
 async def download_thumbnail(
     file_id: uuid.UUID,
@@ -1241,6 +1246,12 @@ async def download_thumbnail(
 ) -> Response:
     file = await get_stored_file(session, file_id)
     await _authorize_file_read(session, file, current_user)
+    if is_pdf_file(file.filename, file.content_type):
+        ok = await ensure_pdf_thumbnail_on_demand(session, file)
+        if not ok or not file.thumbnail_path:
+            raise NotFoundException(message="Miniatura indisponível para este PDF.")
+    elif not file.thumbnail_path and not (file.content_type or "").lower().startswith("image/"):
+        raise NotFoundException(message="Miniatura indisponível para este arquivo.")
     return build_efficient_file_response(request, file, thumb=True)
 
 

@@ -6,7 +6,6 @@ import {
   IconBrandWhatsapp,
   IconCheck,
   IconCopy,
-  IconDownload,
   IconExternalLink,
   IconFolders,
   IconHistory,
@@ -21,6 +20,7 @@ import {
 } from "@tabler/icons-react";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
 import { Button } from "@/components/ui/button";
+import { ChatDocumentCard, isPdfDocument } from "@/components/ui/chat-document-card";
 import {
   buildConversationGallery,
   ChatGalleryModal,
@@ -28,7 +28,9 @@ import {
   extractFilenameFromMediaUrl,
   renderChatDocumentIcon,
   resolveChatDocumentMeta,
+  type GalleryDocItem,
 } from "@/components/ui/chat-gallery-modal";
+import { ChatPdfViewerModal } from "@/components/ui/chat-pdf-viewer-modal";
 import {
   ChatImageMosaic,
   groupTimelineMessages,
@@ -47,13 +49,14 @@ import {
 } from "@/features/conversa_inbox/components/ChatDateDivider";
 import { ChatAudioPlayer } from "@/features/conversa_inbox/components/ChatAudioPlayer";
 import { ChatFormattedBody } from "@/features/conversa_inbox/components/ChatFormattedBody";
+import {
+  buildFriendlyMediaFilename,
+  downloadChatMediaFile,
+} from "@/features/conversa_inbox/components/chatMediaPresentation";
+import { ChatBubbleHoverMenu } from "@/features/conversa_inbox/components/chatReplyAndMentionUtils";
 import { useExclusiveMediaPlayback } from "@/features/conversa_inbox/components/exclusiveMediaPlayback";
 import {
   getChatBubbleSurfaceClass,
-  getChatDocumentCardClass,
-  getChatDocumentDownloadBtnClass,
-  getChatDocumentIconBoxClass,
-  getChatDocumentSecondaryBtnClass,
   getChatStorageChipClass,
 } from "@/features/conversa_inbox/components/chatBubbleStyles";
 import { parseAppRouteSegments } from "@/features/registry";
@@ -105,6 +108,9 @@ interface AuditMessageItem {
   media_url?: string | null;
   media_mime_type?: string | null;
   media_filename?: string | null;
+  media_thumbnail_url?: string | null;
+  media_page_count?: number | null;
+  media_file_size_bytes?: number | null;
   stored_file_id?: string | null;
   stored_file_code?: string | null;
   media_deleted?: boolean;
@@ -206,6 +212,7 @@ export const ConversaThreadAuditView: React.FC = () => {
   const [studioFile, setStudioFile] = useState<StoredFileItem | null>(null);
   const [studioOpen, setStudioOpen] = useState(false);
   const [editingPersonId, setEditingPersonId] = useState<string | null>(null);
+  const [pdfViewerTarget, setPdfViewerTarget] = useState<AuditMessageItem | null>(null);
 
   const auditTrail = useMemo(
     () =>
@@ -808,11 +815,23 @@ export const ConversaThreadAuditView: React.FC = () => {
                             ))}
                             <div
                               className={cn(
-                                "max-w-[85%] lg:max-w-[70%] rounded-2xl px-4 py-2.5 text-xs space-y-1.5 shadow-2xs",
+                                "group/bubble relative max-w-[85%] lg:max-w-[70%] rounded-2xl px-4 py-2.5 text-xs space-y-1.5 shadow-2xs",
                                 getChatBubbleSurfaceClass(isOutbound)
                               )}
                             >
-                              <div className="flex items-center justify-between gap-3 text-[10px] opacity-85 font-mono">
+                              <ChatBubbleHoverMenu
+                                onOpenStorageStudio={
+                                  studioChildren.length > 0
+                                    ? () =>
+                                        void handleOpenStoredFileStudio(
+                                          studioChildren[0].stored_file_code ||
+                                            studioChildren[0].stored_file_id!
+                                        )
+                                    : undefined
+                                }
+                                isOutbound={isOutbound}
+                              />
+                              <div className="flex items-center justify-between gap-3 text-[10px] opacity-85 font-mono pr-6">
                                 <span>
                                   {isOutbound
                                     ? `Saída · ${primary.sender_name || "Operador"}`
@@ -920,11 +939,41 @@ export const ConversaThreadAuditView: React.FC = () => {
                         >
                         <div
                           className={cn(
-                            "max-w-[85%] lg:max-w-[70%] rounded-2xl px-4 py-2.5 text-xs space-y-1.5 shadow-2xs",
+                            "group/bubble relative max-w-[85%] lg:max-w-[70%] rounded-2xl px-4 py-2.5 text-xs space-y-1.5 shadow-2xs",
                             getChatBubbleSurfaceClass(isOutbound)
                           )}
                         >
-                          <div className="flex items-center justify-between gap-3 text-[10px] opacity-85 font-mono">
+                          <ChatBubbleHoverMenu
+                            onDownload={
+                              m.media_url &&
+                              !m.media_deleted &&
+                              ["audio", "image", "video", "document"].includes(m.message_type)
+                                ? () => {
+                                    void downloadChatMediaFile(
+                                      m.media_url!,
+                                      buildFriendlyMediaFilename({
+                                        mediaType: m.message_type,
+                                        contactName: thread.contact_name,
+                                        createdAt: m.created_at,
+                                        mediaFilename: m.media_filename,
+                                        mediaMimeType: m.media_mime_type,
+                                        mediaUrl: m.media_url,
+                                      })
+                                    );
+                                  }
+                                : undefined
+                            }
+                            onOpenStorageStudio={
+                              m.stored_file_id && !m.media_deleted
+                                ? () =>
+                                    void handleOpenStoredFileStudio(
+                                      m.stored_file_code || m.stored_file_id!
+                                    )
+                                : undefined
+                            }
+                            isOutbound={isOutbound}
+                          />
+                          <div className="flex items-center justify-between gap-3 text-[10px] opacity-85 font-mono pr-6">
                             <span>
                               {isOutbound
                                 ? `Saída · ${m.sender_name || "Operador"}`
@@ -992,59 +1041,42 @@ export const ConversaThreadAuditView: React.FC = () => {
                           )}
 
                           {isDoc && docMeta && !m.media_deleted && (
-                            <div
-                              className={cn(
-                                "flex items-center justify-between gap-3 rounded-xl p-2.5 my-1 border",
-                                getChatDocumentCardClass(isOutbound)
-                              )}
-                            >
-                              <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                                <div
-                                  className={cn(
-                                    "h-9 w-9 rounded-lg flex items-center justify-center shrink-0 border",
-                                    getChatDocumentIconBoxClass(isOutbound)
-                                  )}
-                                >
-                                  {renderChatDocumentIcon(docMeta.ext)}
-                                </div>
-                                <div className="min-w-0 flex-1">
-                                  <div className="text-xs font-semibold truncate">
-                                    {docMeta.displayTitle}
-                                  </div>
-                                  <div className="text-[10px] opacity-80 font-mono uppercase">
-                                    Documento · {docMeta.ext}
-                                    {m.stored_file_code ? ` · ${m.stored_file_code}` : ""}
-                                  </div>
-                                </div>
-                              </div>
-                              {m.media_url && (
-                                <div className="flex items-center gap-1.5 shrink-0">
-                                  <a
-                                    href={withAuthMediaUrl(m.media_url)}
-                                    target="_blank"
-                                    rel="noreferrer"
-                                    className={cn(
-                                      "inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium border",
-                                      getChatDocumentSecondaryBtnClass(isOutbound)
-                                    )}
-                                  >
-                                    <IconExternalLink size={13} />
-                                    <span>Abrir</span>
-                                  </a>
-                                  <a
-                                    href={withAuthMediaUrl(m.media_url)}
-                                    download={docMeta.displayTitle}
-                                    className={cn(
-                                      "inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium border",
-                                      getChatDocumentDownloadBtnClass(isOutbound)
-                                    )}
-                                  >
-                                    <IconDownload size={13} />
-                                    <span>Baixar</span>
-                                  </a>
-                                </div>
-                              )}
-                            </div>
+                            <ChatDocumentCard
+                              title={docMeta.displayTitle}
+                              ext={docMeta.ext}
+                              mimeType={m.media_mime_type}
+                              mediaUrl={m.media_url}
+                              thumbnailUrl={m.media_thumbnail_url}
+                              pageCount={m.media_page_count}
+                              fileSizeBytes={m.media_file_size_bytes}
+                              storedFileCode={m.stored_file_code}
+                              isOutbound={isOutbound}
+                              onClick={() => {
+                                if (isPdfDocument(docMeta.ext, m.media_mime_type) && m.media_url) {
+                                  setPdfViewerTarget(m);
+                                  return;
+                                }
+                                if (m.stored_file_id) {
+                                  void handleOpenStoredFileStudio(
+                                    m.stored_file_code || m.stored_file_id
+                                  );
+                                  return;
+                                }
+                                if (m.media_url) {
+                                  void downloadChatMediaFile(
+                                    m.media_url,
+                                    buildFriendlyMediaFilename({
+                                      mediaType: m.message_type,
+                                      contactName: thread.contact_name,
+                                      createdAt: m.created_at,
+                                      mediaFilename: m.media_filename,
+                                      mediaMimeType: m.media_mime_type,
+                                      mediaUrl: m.media_url,
+                                    })
+                                  );
+                                }
+                              }}
+                            />
                           )}
 
                           {m.stored_file_id && !m.media_deleted && (
@@ -1120,6 +1152,11 @@ export const ConversaThreadAuditView: React.FC = () => {
                     (m.message_type === "document" ? fileMeta.ext : m.message_type.toUpperCase());
                   const mediaSubtitle =
                     m.message_type === "document" ? fileMeta.caption : resolveChatMediaCaption(m);
+                  const isAuditPdf =
+                    m.message_type === "document" &&
+                    isPdfDocument(ext, m.media_mime_type) &&
+                    Boolean(m.media_url) &&
+                    !m.media_deleted;
                   return (
                     <div
                       key={m.id}
@@ -1132,6 +1169,12 @@ export const ConversaThreadAuditView: React.FC = () => {
                             alt={mediaSubtitle || m.media_filename || "Imagem"}
                             className="h-11 w-11 rounded-lg object-cover border border-border shrink-0"
                           />
+                        ) : isAuditPdf && m.media_thumbnail_url ? (
+                          <img
+                            src={withAuthMediaUrl(m.media_thumbnail_url)}
+                            alt={fileMeta.displayTitle}
+                            className="h-11 w-11 rounded-lg object-cover object-top bg-white border border-border shrink-0"
+                          />
                         ) : (
                           <div className="h-11 w-11 rounded-lg border border-border bg-muted/40 flex items-center justify-center shrink-0">
                             {renderChatDocumentIcon(ext, false)}
@@ -1140,13 +1183,23 @@ export const ConversaThreadAuditView: React.FC = () => {
 
                         <div className="min-w-0">
                           <div className="flex items-center gap-2">
-                            <span className="text-xs font-semibold text-foreground truncate">
-                              {m.message_type === "document"
-                                ? fileMeta.displayTitle
-                                : m.media_filename ||
-                                  m.stored_file_code ||
-                                  m.message_type.toUpperCase()}
-                            </span>
+                            {isAuditPdf ? (
+                              <button
+                                type="button"
+                                onClick={() => setPdfViewerTarget(m)}
+                                className="text-xs font-semibold text-foreground hover:underline truncate text-left cursor-pointer"
+                              >
+                                {fileMeta.displayTitle}
+                              </button>
+                            ) : (
+                              <span className="text-xs font-semibold text-foreground truncate">
+                                {m.message_type === "document"
+                                  ? fileMeta.displayTitle
+                                  : m.media_filename ||
+                                    m.stored_file_code ||
+                                    m.message_type.toUpperCase()}
+                              </span>
+                            )}
                             {m.stored_file_code && (
                               <span className="text-[10px] font-mono text-muted-foreground">
                                 {m.stored_file_code}
@@ -1214,8 +1267,63 @@ export const ConversaThreadAuditView: React.FC = () => {
               setIsGalleryOpen(false);
               setLightboxIndex(index);
             }}
+            onOpenDocument={(doc: GalleryDocItem) => {
+              const matched = messages.find((item) => item.id === doc.messageId);
+              if (isPdfDocument(doc.ext, doc.mimeType) && doc.url) {
+                setIsGalleryOpen(false);
+                if (matched) {
+                  setPdfViewerTarget(matched);
+                }
+                return;
+              }
+              if (doc.storedFileId) {
+                setIsGalleryOpen(false);
+                void handleOpenStoredFileStudio(doc.storedFileCode || doc.storedFileId);
+                return;
+              }
+              if (doc.url) {
+                void downloadChatMediaFile(doc.url, doc.fileName);
+              }
+            }}
             onJumpToMessage={handleJumpToMessage}
           />
+
+          {pdfViewerTarget && (() => {
+            const viewerMeta = resolveChatDocumentMeta(
+              pdfViewerTarget.body,
+              pdfViewerTarget.media_url,
+              pdfViewerTarget.media_mime_type,
+              pdfViewerTarget.media_filename,
+              pdfViewerTarget.caption
+            );
+            return (
+              <ChatPdfViewerModal
+                open
+                onClose={() => setPdfViewerTarget(null)}
+                url={pdfViewerTarget.media_url || null}
+                fileName={viewerMeta.displayTitle}
+                pageCount={pdfViewerTarget.media_page_count}
+                fileSizeBytes={pdfViewerTarget.media_file_size_bytes}
+                onDownload={
+                  pdfViewerTarget.media_url
+                    ? () => {
+                        void downloadChatMediaFile(
+                          pdfViewerTarget.media_url!,
+                          buildFriendlyMediaFilename({
+                            mediaType: pdfViewerTarget.message_type,
+                            contactName: thread.contact_name,
+                            createdAt: pdfViewerTarget.created_at,
+                            mediaFilename: pdfViewerTarget.media_filename,
+                            mediaMimeType: pdfViewerTarget.media_mime_type,
+                            mediaUrl: pdfViewerTarget.media_url,
+                          })
+                        );
+                      }
+                    : undefined
+                }
+              />
+            );
+          })()}
 
           {lightboxIndex !== null && gallery.mediaItems.length > 0 && (
             <ChatMediaLightbox

@@ -63,6 +63,11 @@ export interface GalleryDocItem {
   fileName: string;
   ext: string;
   mimeType: string | null;
+  thumbnailUrl?: string | null;
+  pageCount?: number | null;
+  fileSizeBytes?: number | null;
+  storedFileId?: string | null;
+  storedFileCode?: string | null;
   senderName: string;
   createdAt: string;
 }
@@ -90,6 +95,9 @@ export interface ChatGallerySourceMessage {
   media_url?: string | null;
   media_mime_type?: string | null;
   media_filename?: string | null;
+  media_thumbnail_url?: string | null;
+  media_page_count?: number | null;
+  media_file_size_bytes?: number | null;
   media_deleted?: boolean;
   stored_file_id?: string | null;
   stored_file_code?: string | null;
@@ -377,12 +385,18 @@ export function buildConversationGallery(
         m.media_filename,
         m.caption
       );
+      const authThumbUrl = authenticateStorageUrlIfNeeded(m.media_thumbnail_url);
       docItems.push({
         messageId: m.id,
         url: authUrl,
         fileName: docMeta.displayTitle,
         ext: docMeta.ext,
         mimeType: m.media_mime_type || null,
+        thumbnailUrl: authThumbUrl,
+        pageCount: m.media_page_count ?? null,
+        fileSizeBytes: m.media_file_size_bytes ?? null,
+        storedFileId: m.stored_file_id ?? null,
+        storedFileCode: m.stored_file_code ?? null,
         senderName,
         createdAt: m.created_at,
       });
@@ -436,6 +450,7 @@ export const ChatGalleryModal: React.FC<{
   linkItems: GalleryLinkItem[];
   onClose: () => void;
   onSelectMedia: (mediaIndex: number) => void;
+  onOpenDocument?: (doc: GalleryDocItem) => void;
   onJumpToMessage?: (messageId: string) => void;
   onForwardMessage?: (messageId: string) => void;
 }> = ({
@@ -448,10 +463,12 @@ export const ChatGalleryModal: React.FC<{
   linkItems,
   onClose,
   onSelectMedia,
+  onOpenDocument,
   onJumpToMessage,
   onForwardMessage,
 }) => {
   const [tab, setTab] = useState<GalleryTab>(initialTab);
+  const [failedDocThumbs, setFailedDocThumbs] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
     if (open) {
@@ -782,15 +799,51 @@ export const ChatGalleryModal: React.FC<{
                 </div>
               ) : (
                 <ul className="space-y-2">
-                  {reversedDocs.map((doc, idx) => (
+                  {reversedDocs.map((doc, idx) => {
+                    const hasPdfThumb =
+                      doc.ext.toUpperCase() === "PDF" &&
+                      Boolean(doc.thumbnailUrl) &&
+                      !failedDocThumbs[doc.messageId];
+                    const pageInfo =
+                      typeof doc.pageCount === "number" && doc.pageCount > 0
+                        ? ` · ${doc.pageCount} ${doc.pageCount === 1 ? "página" : "páginas"}`
+                        : "";
+                    return (
                     <li
                       key={`${doc.messageId}-${idx}`}
                       className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-card px-3.5 py-2.5 transition-colors hover:bg-muted/30"
                     >
-                      <div className="flex min-w-0 flex-1 items-center gap-3">
-                        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary border border-primary/20">
-                          {renderChatDocumentIcon(doc.ext, false)}
-                        </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (onOpenDocument && doc.url) {
+                            onOpenDocument(doc);
+                          } else if (doc.url && typeof window !== "undefined") {
+                            window.open(doc.url, "_blank", "noopener,noreferrer");
+                          }
+                        }}
+                        className="flex min-w-0 flex-1 items-center gap-3 text-left cursor-pointer"
+                      >
+                        {hasPdfThumb ? (
+                          <span className="flex h-12 w-10 shrink-0 items-center justify-center overflow-hidden rounded border border-border bg-white">
+                            <img
+                              src={doc.thumbnailUrl!}
+                              alt={doc.fileName}
+                              loading="lazy"
+                              onError={() =>
+                                setFailedDocThumbs((prev) => ({
+                                  ...prev,
+                                  [doc.messageId]: true,
+                                }))
+                              }
+                              className="h-full w-full object-cover object-top"
+                            />
+                          </span>
+                        ) : (
+                          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary border border-primary/20">
+                            {renderChatDocumentIcon(doc.ext, false)}
+                          </span>
+                        )}
                         <div className="min-w-0">
                           <p
                             className="truncate text-xs font-semibold text-foreground"
@@ -799,11 +852,11 @@ export const ChatGalleryModal: React.FC<{
                             {doc.fileName}
                           </p>
                           <p className="truncate text-[11px] text-muted-foreground">
-                            <span className="font-mono uppercase">{doc.ext}</span> ·{" "}
-                            {doc.senderName} · {formatFullDateTimePtBr(doc.createdAt)}
+                            <span className="font-mono uppercase">{doc.ext}</span>
+                            {pageInfo} · {doc.senderName} · {formatFullDateTimePtBr(doc.createdAt)}
                           </p>
                         </div>
-                      </div>
+                      </button>
 
                       <div className="flex shrink-0 items-center gap-1.5">
                         {onJumpToMessage && (
@@ -858,7 +911,8 @@ export const ChatGalleryModal: React.FC<{
                         )}
                       </div>
                     </li>
-                  ))}
+                    );
+                  })}
                 </ul>
               )}
             </>

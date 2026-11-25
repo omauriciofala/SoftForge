@@ -4099,6 +4099,121 @@ async def test_conversa_group_open_direct_chat_flow_and_rbac(
     assert res_other_ws.status_code == 404
 
 
+@pytest.mark.asyncio
+async def test_conversa_pdf_document_enrichment_in_thread_and_group(client: AsyncClient) -> None:
+    """Valida retorno de media_thumbnail_url, media_page_count e media_file_size_bytes em PDFs 1:1 e grupo."""
+    import io
+
+    from PIL import Image
+
+    imgs = [Image.new("RGB", (280, 380), (255, 255, 255)) for _ in range(2)]
+    buf = io.BytesIO()
+    imgs[0].save(buf, format="PDF", save_all=True, append_images=imgs[1:])
+    pdf_bytes = buf.getvalue()
+    pdf_b64 = f"data:application/pdf;base64,{base64.b64encode(pdf_bytes).decode('ascii')}"
+
+    workspace_id, headers = await _setup_workspace(client, "pdfdoc")
+
+    # 1. Conversa 1:1
+    c_resp = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/conversa/contacts",
+        json={
+            "name": "Cliente PDF",
+            "wa_identity": "5511944443333@s.whatsapp.net",
+            "phone": "5511944443333",
+            "channel": "whatsapp",
+        },
+        headers=headers,
+    )
+    assert c_resp.status_code == 201
+    contact_id = c_resp.json()["id"]
+
+    t_resp = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/conversa/threads",
+        json={"contact_id": contact_id, "channel": "whatsapp"},
+        headers=headers,
+    )
+    assert t_resp.status_code == 201
+    thread_id = t_resp.json()["id"]
+
+    post_t_msg = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/conversa/threads/{thread_id}/messages",
+        json={
+            "message_type": "document",
+            "body": "",
+            "media_data": pdf_b64,
+            "media_filename": "proposta_servicos.pdf",
+            "media_mime_type": "application/pdf",
+        },
+        headers=headers,
+    )
+    assert post_t_msg.status_code == 201
+    t_msg = post_t_msg.json()
+    assert t_msg["media_page_count"] == 2
+    assert t_msg["media_file_size_bytes"] == len(pdf_bytes)
+    assert t_msg["media_thumbnail_url"]
+    assert "/api/v1/storage/files/" in t_msg["media_thumbnail_url"]
+    assert "/thumbnail" in t_msg["media_thumbnail_url"]
+
+    list_t_msgs = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/conversa/threads/{thread_id}/messages",
+        headers=headers,
+    )
+    assert list_t_msgs.status_code == 200
+    listed_t = list_t_msgs.json()[0]
+    assert listed_t["media_page_count"] == 2
+    assert listed_t["media_file_size_bytes"] == len(pdf_bytes)
+    assert listed_t["media_thumbnail_url"] == t_msg["media_thumbnail_url"]
+
+    thumb_get = await client.get(listed_t["media_thumbnail_url"], headers=headers)
+    assert thumb_get.status_code == 200
+    assert "image/webp" in thumb_get.headers["content-type"]
+
+    # 2. Grupo WhatsApp
+    g_resp = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/conversa/groups",
+        json={
+            "group_jid": "12036309998887@g.us",
+            "instance_name": "instancia-pdf",
+            "subject": "Grupo Documentos PDF",
+            "participant_count": 10,
+            "is_monitored": True,
+        },
+        headers=headers,
+    )
+    assert g_resp.status_code == 201
+    group_id = g_resp.json()["id"]
+
+    post_g_msg = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/conversa/groups/{group_id}/messages",
+        json={
+            "direction": "outbound",
+            "message_type": "document",
+            "body": "",
+            "media_data": pdf_b64,
+            "media_filename": "manual_grupo.pdf",
+            "media_mime_type": "application/pdf",
+        },
+        headers=headers,
+    )
+    assert post_g_msg.status_code == 201
+    g_msg = post_g_msg.json()
+    assert g_msg["media_page_count"] == 2
+    assert g_msg["media_file_size_bytes"] == len(pdf_bytes)
+    assert g_msg["media_thumbnail_url"]
+
+    list_g_msgs = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/conversa/groups/{group_id}/messages",
+        headers=headers,
+    )
+    assert list_g_msgs.status_code == 200
+    listed_g = list_g_msgs.json()[0]
+    assert listed_g["media_page_count"] == 2
+    assert listed_g["media_file_size_bytes"] == len(pdf_bytes)
+    assert listed_g["media_thumbnail_url"] == g_msg["media_thumbnail_url"]
+
+
+
 
 
 

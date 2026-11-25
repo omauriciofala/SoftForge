@@ -4007,7 +4007,7 @@ async def create_group_message(
 
 
 _INTERNAL_STORAGE_META_KEYS = frozenset(
-    {"gateway_filenames", "gateway_filename", "album_id", "album_by_ref"}
+    {"gateway_filenames", "gateway_filename", "album_id", "album_by_ref", "page_count"}
 )
 
 
