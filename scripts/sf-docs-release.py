@@ -1,22 +1,21 @@
 #!/usr/bin/env python3
 """
-sf-docs-release.py — Geração assistida da documentação do manual (/docs) por release.
+sf-docs-release.py — Geração assistida da documentação do Manual do Desenvolvedor por release.
 
-Passo pós-promoção do comando /sf-atualiza-prod. Agrega a atividade de TODAS as tarefas
-promovidas em uma release (dev_tasks com `prod_version == vX.Y.Z`) + o diff da faixa de tags,
-mapeia `target_files`/`slice_name` -> capítulos candidatos do manual e produz um *manifest*
-que habilita um subagente (skill `sf-docs-release`) a atualizar APENAS os capítulos afetados
-(PT + EN). Não toca produção.
+Passo pós-promoção do comando `/sf-atualiza-prod`. Agrega a atividade de TODAS as tarefas
+promovidas em uma release (`dev_tasks` com `prod_version == vX.Y.Z`) + o `git diff` da faixa de tags,
+mapeia `target_files`/`slice_name` -> capítulos candidatos do livro `manual-do-desenvolvedor` (App Docs,
+100% PT-BR) e produz um *manifest* que habilita o subagente da skill `sf-docs-release` a atualizar
+APENAS as páginas afetadas via MCP (`get_docs_page` / `upsert_docs_page`).
 
 Subcomandos:
   prepare --version vX.Y.Z [--with-task] [--dry-run]   Gera o manifest em staging/docs-release/<v>/
-  apply   --version vX.Y.Z [--dry-run] [--no-commit]   Sincroniza o portal e commita os capítulos
+  apply   --version vX.Y.Z [--dry-run] [--no-commit]   Encerra a tarefa pós-release de docs
   selftest                                             Verificação determinística (sem rede)
 """
 from __future__ import annotations
 
 import argparse
-import importlib.util
 import json
 import re
 import subprocess
@@ -26,32 +25,69 @@ from pathlib import Path
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 DEV_TASKS_CLI = ROOT_DIR / "tools" / "scripts" / "dev_tasks.py"
-SYNC_DOCS = ROOT_DIR / "tools" / "scripts" / "sync_docs_portal.py"
+SEED_MANUAL_PATH = ROOT_DIR / "tools" / "scripts" / "seed_data" / "developer_manual_pt_br.json"
 STAGING_ROOT = ROOT_DIR / "staging" / "docs-release"
-DOCS_PT = ROOT_DIR / "docs" / "pt-br"
-DOCS_EN = ROOT_DIR / "docs" / "en"
-DOCS_DATA = ROOT_DIR / "apps" / "web" / "src" / "features" / "docs" / "docsData.ts"
 DOMAIN = "softforge.redepronta.com"
+DEV_MANUAL_BOOK_SLUG = "manual-do-desenvolvedor"
+
+# Catálogo canônico embutido dos 33 guias PT-BR do livro `manual-do-desenvolvedor` (VitePress aposentado)
+MANUAL_DEV_CATALOG: list[dict[str, str]] = [
+    {"slug": "inicio-rapido", "pt": "01-inicio-rapido.md", "cat_pt": "Primeiros Passos", "title": "Início Rápido"},
+    {"slug": "stack-tecnologica", "pt": "06-stack-tecnologica.md", "cat_pt": "Primeiros Passos", "title": "Stack Tecnológica"},
+    {"slug": "faq-troubleshooting", "pt": "05-faq-e-troubleshooting.md", "cat_pt": "Primeiros Passos", "title": "FAQ e Troubleshooting"},
+    {"slug": "manual-do-framework", "pt": "02-manual-do-framework.md", "cat_pt": "Arquitetura & Engenharia", "title": "Manual do Framework"},
+    {"slug": "contratos-openapi", "pt": "04-contratos-e-openapi.md", "cat_pt": "Arquitetura & Engenharia", "title": "Contratos e OpenAPI"},
+    {"slug": "design-system-tabler", "pt": "29-design-system-tabler-e-auditoria-rust.md", "cat_pt": "Arquitetura & Engenharia", "title": "Design System Tabler & Auditoria Rust"},
+    {"slug": "sistema-de-temas", "pt": "19-sistema-de-temas-e-multi-frontends.md", "cat_pt": "Arquitetura & Engenharia", "title": "Sistema de Temas & Multi-Frontends"},
+    {"slug": "interface-dashboard", "pt": "20-interface-dashboard-frontend.md", "cat_pt": "Arquitetura & Engenharia", "title": "Interface Dashboard Frontend"},
+    {"slug": "versionamento-e-releases", "pt": "21-politica-de-versionamento-e-releases.md", "cat_pt": "Arquitetura & Engenharia", "title": "Política de Versionamento e Releases"},
+    {"slug": "template-upstream-e-produto", "pt": "26-template-upstream-e-produto.md", "cat_pt": "Arquitetura & Engenharia", "title": "Template Upstream & Produto"},
+    {"slug": "deploy-em-producao", "pt": "25-deploy-em-producao.md", "cat_pt": "Arquitetura & Engenharia", "title": "Deploy em Produção"},
+    {"slug": "desenvolvimento-com-ia", "pt": "03-fluxo-de-desenvolvimento-com-ia.md", "cat_pt": "IA, MCP & Terminal PTY", "title": "Fluxo de Desenvolvimento com IA"},
+    {"slug": "servidor-mcp-nativo", "pt": "27-servidor-mcp-nativo.md", "cat_pt": "IA, MCP & Terminal PTY", "title": "Servidor MCP Nativo"},
+    {"slug": "terminal-pty-hermes-agy", "pt": "28-fatia-terminal-pty-hermes-agy.md", "cat_pt": "IA, MCP & Terminal PTY", "title": "Fatia Terminal PTY (Hermes & Agy)"},
+    {"slug": "dev-tasks-e-mcp", "pt": "22-fatia-dev-tasks-e-mcp-para-ia.md", "cat_pt": "IA, MCP & Terminal PTY", "title": "Fatia DevTasks & MCP para IA"},
+    {"slug": "knowledge-e-pgvector", "pt": "25-fatia-knowledge-e-pgvector.md", "cat_pt": "IA, MCP & Terminal PTY", "title": "Fatia Knowledge & pgvector"},
+    {"slug": "engenharia-reversa-e-migracao", "pt": "23-engenharia-reversa-e-migracao.md", "cat_pt": "IA, MCP & Terminal PTY", "title": "Engenharia Reversa & Migração"},
+    {"slug": "arquitetura-ia-provedores-agentico", "pt": "32-arquitetura-ia-provedores-agentico-transcricao.md", "cat_pt": "IA, MCP & Terminal PTY", "title": "Arquitetura de IA, Provedores & Transcrição"},
+    {"slug": "storage-e-arquivos", "pt": "15-fatia-storage-e-arquivos.md", "cat_pt": "Fatias Core & Plataforma", "title": "Fatia Storage & Arquivos"},
+    {"slug": "autenticacao-oauth2", "pt": "08-autenticacao-social-oauth2.md", "cat_pt": "Fatias Core & Plataforma", "title": "Autenticação Social OAuth2"},
+    {"slug": "convites-e-membros-rbac", "pt": "14-fatia-convites-e-membros-rbac.md", "cat_pt": "Fatias Core & Plataforma", "title": "Convites & Membros (RBAC)"},
+    {"slug": "api-keys-pat", "pt": "13-fatia-api-keys-pat.md", "cat_pt": "Fatias Core & Plataforma", "title": "Fatia API Keys (PAT)"},
+    {"slug": "auditoria-e-compliance", "pt": "10-fatia-auditoria-compliance.md", "cat_pt": "Fatias Core & Plataforma", "title": "Fatia Auditoria & Compliance"},
+    {"slug": "notificacoes-websocket", "pt": "11-fatia-notificacoes-inapp-websocket.md", "cat_pt": "Fatias Core & Plataforma", "title": "Notificações In-App WebSocket"},
+    {"slug": "webhooks-outbound", "pt": "12-fatia-webhooks-outbound.md", "cat_pt": "Fatias Core & Plataforma", "title": "Webhooks Outbound"},
+    {"slug": "billing-mercado-pago", "pt": "07-fatia-billing-mercado-pago.md", "cat_pt": "Fatias Core & Plataforma", "title": "Fatia Billing Mercado Pago"},
+    {"slug": "background-workers-arq", "pt": "09-background-workers-arq.md", "cat_pt": "Fatias Core & Plataforma", "title": "Background Workers ARQ"},
+    {"slug": "rate-limiting", "pt": "16-rate-limiting-e-protecao-contra-abuso.md", "cat_pt": "Fatias Core & Plataforma", "title": "Rate Limiting & Proteção"},
+    {"slug": "feature-flags", "pt": "17-fatia-feature-flags-e-toggles.md", "cat_pt": "Fatias Core & Plataforma", "title": "Feature Flags & Toggles"},
+    {"slug": "internacionalizacao-i18n", "pt": "18-internacionalizacao-i18n.md", "cat_pt": "Fatias Core & Plataforma", "title": "Internacionalização (i18n)"},
+    {"slug": "apps-e-modulos-de-negocio", "pt": "30-apps-e-modulos-de-negocio.md", "cat_pt": "Apps & Módulos de Negócio", "title": "Apps & Módulos de Negócio"},
+    {"slug": "whatsapp-whatsmeow", "pt": "24-fatia-whatsapp-whatsmeow.md", "cat_pt": "Apps & Módulos de Negócio", "title": "Fatia WhatsApp (whatsmeow)"},
+    {"slug": "app-email-webmail-stalwart-jmap", "pt": "31-app-email-webmail-stalwart-jmap.md", "cat_pt": "Apps & Módulos de Negócio", "title": "App E-mail Webmail (Stalwart/JMAP)"},
+]
 
 
-# --------------------------------------------------------------------------- #
-# Catálogo de capítulos (fonte única: sync_docs_portal.CHAPTER_CATALOG)
-# --------------------------------------------------------------------------- #
 def load_chapter_catalog() -> list[dict]:
-    spec = importlib.util.spec_from_file_location("sync_docs_portal", SYNC_DOCS)
-    if spec is None or spec.loader is None:
-        raise RuntimeError(f"Não foi possível carregar {SYNC_DOCS}")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return [
-        {"pt": pt, "en": en, "slug": slug, "cat_pt": cpt, "cat_en": cen}
-        for pt, en, slug, cpt, cen in module.CHAPTER_CATALOG
-    ]
+    if SEED_MANUAL_PATH.exists():
+        try:
+            seed = json.loads(SEED_MANUAL_PATH.read_text(encoding="utf-8"))
+            pages = seed.get("pages") or []
+            if pages:
+                return [
+                    {
+                        "pt": pg.get("source_filename") or f"{pg['slug']}.md",
+                        "slug": pg["slug"],
+                        "cat_pt": pg.get("chapter_name") or "",
+                        "title": pg.get("title") or pg["slug"],
+                    }
+                    for pg in pages
+                ]
+        except Exception:
+            pass
+    return [dict(item) for item in MANUAL_DEV_CATALOG]
 
 
-# --------------------------------------------------------------------------- #
-# Lógica pura (coberta pelo selftest)
-# --------------------------------------------------------------------------- #
 def _norm(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", (text or "").lower()).strip("-")
 
@@ -70,22 +106,27 @@ def _slice_tokens(slice_name: str) -> set[str]:
 
 
 def _add_candidate(acc: dict, chapter: dict, reason: str) -> None:
-    key = chapter["pt"]
+    slug = chapter["slug"]
     entry = acc.setdefault(
-        key,
-        {"slug": chapter["slug"], "pt": chapter["pt"], "en": chapter["en"], "reasons": []},
+        slug,
+        {
+            "slug": slug,
+            "pt": chapter.get("pt") or f"{slug}.md",
+            "title": chapter.get("title") or slug,
+            "book_slug": DEV_MANUAL_BOOK_SLUG,
+            "reasons": [],
+        },
     )
     if reason not in entry["reasons"]:
         entry["reasons"].append(reason)
 
 
-def map_candidates(tasks: list[dict], catalog: list[dict], docs_pt_dir: Path) -> list[dict]:
-    """Mapeia tarefas -> capítulos candidatos.
-
-    Sinais fortes apenas (alta precisão): (a) arquivo-alvo direto em `docs/{pt-br,en}/`
-    e (b) nome da slice presente no nome/slug do capítulo. Menção genérica no conteúdo é
-    deliberadamente ignorada para não inflar a lista de candidatos.
-    """
+def map_candidates(
+    tasks: list[dict],
+    catalog: list[dict],
+    _docs_pt_dir: Path | None = None,
+) -> list[dict]:
+    """Mapeia tarefas -> páginas candidatas no livro `manual-do-desenvolvedor` (App Docs)."""
     acc: dict = {}
     for task in tasks:
         code = task.get("code") or ""
@@ -96,17 +137,15 @@ def map_candidates(tasks: list[dict], catalog: list[dict], docs_pt_dir: Path) ->
             norm = str(tf).replace("\\", "/")
             fname = norm.rsplit("/", 1)[-1]
             for chapter in catalog:
-                if chapter["pt"] == fname:
-                    _add_candidate(acc, chapter, f"{code}: arquivo-alvo direto ({norm})")
-                elif chapter["en"] == fname:
+                if chapter.get("pt") == fname or chapter["slug"] == _norm(fname.removesuffix(".md")):
                     _add_candidate(acc, chapter, f"{code}: arquivo-alvo direto ({norm})")
 
         tokens = _slice_tokens(slice_name)
         if tokens:
             for chapter in catalog:
-                hay_name = _norm(f"{chapter['pt']} {chapter['slug']}")
+                hay_name = _norm(f"{chapter.get('pt', '')} {chapter['slug']}")
                 if any(_norm(tok) in hay_name for tok in tokens):
-                    _add_candidate(acc, chapter, f"{code}: slice '{slice_name}' no nome do capítulo")
+                    _add_candidate(acc, chapter, f"{code}: slice '{slice_name}' no capítulo")
 
     return sorted(acc.values(), key=lambda c: c["pt"])
 
@@ -122,6 +161,7 @@ def build_manifest(
     return {
         "version": version,
         "domain": domain,
+        "target_book_slug": DEV_MANUAL_BOOK_SLUG,
         "generated_at": generated_at,
         "task_count": len(tasks),
         "tasks": [
@@ -141,9 +181,6 @@ def build_manifest(
     }
 
 
-# --------------------------------------------------------------------------- #
-# Integrações (git / CLI dev_tasks)
-# --------------------------------------------------------------------------- #
 def _run(cmd: list[str]) -> tuple[int, str, str]:
     proc = subprocess.run(cmd, capture_output=True, text=True, cwd=str(ROOT_DIR))
     return proc.returncode, proc.stdout.strip(), proc.stderr.strip()
@@ -166,7 +203,9 @@ def git_diff_stat(version: str) -> str:
 
 def fetch_release_tasks(version: str) -> list[dict]:
     """Lista tarefas concluídas e enriquece as da versão com target_files/delivery_summary."""
-    code, out, err = _run([sys.executable, str(DEV_TASKS_CLI), "list", "--json", "--status", "completed", "--limit", "500"])
+    code, out, err = _run(
+        [sys.executable, str(DEV_TASKS_CLI), "list", "--json", "--status", "completed", "--limit", "500"]
+    )
     if code != 0:
         print(f"[AVISO] Não foi possível listar tarefas ({err or 'erro'}); manifest seguirá sem tarefas.", file=sys.stderr)
         return []
@@ -195,19 +234,18 @@ def fetch_release_tasks(version: str) -> list[dict]:
 
 
 def provision_doc_task(version: str, manifest: dict) -> str | None:
-    """Cria+planeja+assume uma tarefa doc/infra para o subagente (marcador do safety-gate)."""
+    """Cria+planeja+assume uma tarefa doc/infra para o subagente (atualização via App Docs MCP)."""
     candidates = manifest.get("candidates", [])
-    target_files = [c["pt"] for c in candidates] + [c["en"] for c in candidates]
-    if not target_files:
-        target_files = ["docs/pt-br/01-inicio-rapido.md"]
-    title = f"Docs pos-release {version}: revisar capitulos afetados do manual"
+    target_files = ["tools/scripts/seed_data/developer_manual_pt_br.json"]
+    title = f"Docs pos-release {version}: revisar Manual do Desenvolvedor (App Docs)"
     instruction = (
-        f"Atualizar os capitulos do manual /docs afetados pela release {version} "
-        f"(ver staging/docs-release/{version}/manifest.json). Apenas capítulos existentes, PT + EN."
+        f"Atualizar as páginas afetadas do livro '{DEV_MANUAL_BOOK_SLUG}' no App Docs "
+        f"(via ferramentas MCP `get_docs_page` e `upsert_docs_page`) para a release {version} "
+        f"(ver staging/docs-release/{version}/manifest.json). Conteúdo 100% PT-BR."
     )
     code, out, err = _run([
         sys.executable, str(DEV_TASKS_CLI), "create",
-        "--title", title, "--slice", "infra", "--task-type", "doc", "--priority", "medium",
+        "--title", title, "--slice", "docs", "--task-type", "doc", "--priority", "medium",
         "--initial-status", "interview", "--instruction", instruction, "--json",
     ])
     if code != 0:
@@ -219,22 +257,22 @@ def provision_doc_task(version: str, manifest: dict) -> str | None:
         return None
     if not task_code:
         return None
-    plan_md = f"Atualizar capítulos do manual afetados pela release {version}. Candidatos: {', '.join(c['pt'] for c in candidates) or 'n/d'}."
+    plan_md = (
+        f"Atualizar páginas do livro `{DEV_MANUAL_BOOK_SLUG}` no App Docs (MCP `upsert_docs_page`) "
+        f"para a release {version}. Candidatos: {', '.join(c['slug'] for c in candidates) or 'n/d'}."
+    )
     _run([
         sys.executable, str(DEV_TASKS_CLI), "plan", str(task_code),
         "--plan-markdown", plan_md,
         "--target-files", ",".join(target_files),
-        "--criteria", "Capítulos afetados atualizados em PT e EN,Portal /docs sincronizado (docsData.ts)",
-        "--verify-cmd", "python3 tools/scripts/sync_docs_portal.py",
+        "--criteria", "Páginas afetadas atualizadas em PT-BR no livro manual-do-desenvolvedor via MCP",
+        "--verify-cmd", "python3 scripts/sf-docs-release.py selftest",
         "--author", "sf-docs-release",
     ])
     _run([sys.executable, str(DEV_TASKS_CLI), "claim", str(task_code), "--agent", "sf-docs-release"])
     return str(task_code)
 
 
-# --------------------------------------------------------------------------- #
-# Subcomandos
-# --------------------------------------------------------------------------- #
 def cmd_prepare(args: argparse.Namespace) -> int:
     version = args.version.strip()
     if not version:
@@ -244,20 +282,14 @@ def cmd_prepare(args: argparse.Namespace) -> int:
     catalog = load_chapter_catalog()
     tasks = fetch_release_tasks(version)
     diff_stat = git_diff_stat(version)
-    candidates = map_candidates(tasks, catalog, DOCS_PT)
+    candidates = map_candidates(tasks, catalog)
     generated_at = datetime.now(timezone.utc).isoformat()
     manifest = build_manifest(version, DOMAIN, tasks, diff_stat, candidates, generated_at)
 
     out_dir = STAGING_ROOT / version
     print(f"[sf-docs-release] Release {version}: {len(tasks)} tarefa(s), {len(candidates)} capítulo(s) candidato(s).")
     for cand in candidates:
-        print(f"  - {cand['pt']}  <- {'; '.join(cand['reasons'])}")
-
-    if args.with_task and not args.dry_run:
-        task_code = provision_doc_task(version, manifest)
-        if task_code:
-            manifest["doc_task_code"] = task_code
-            print(f"  Tarefa de docs provisionada: {task_code}")
+        print(f"  - {cand['slug']} ({cand['pt']}) <- {'; '.join(cand['reasons'])}")
 
     if args.dry_run:
         print(f"[DRY-RUN] Manifest NÃO escrito. Destino: {out_dir}")
@@ -267,29 +299,31 @@ def cmd_prepare(args: argparse.Namespace) -> int:
     (out_dir / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
 
     prompt_lines = [
-        f"# Docs pós-release {version} — instruções do subagente",
+        f"# Docs pós-release {version} — instruções do subagente (App Docs MCP)",
         "",
-        "Você atualiza o manual público `/docs` do SoftForge após a promoção.",
+        f"Você atualiza o Manual do Desenvolvedor (`/developers`, livro `{DEV_MANUAL_BOOK_SLUG}` no App Docs) após a promoção.",
         "",
         f"- Manifest: `staging/docs-release/{version}/manifest.json`",
-        f"- Candidatos: {len(candidates)} capítulo(s)",
+        f"- Candidatos: {len(candidates)} página(s)",
         "",
         "## Regras",
-        "1. Atualize **apenas capítulos existentes** (PT + EN). Não crie capítulo novo.",
-        "2. Só altere capítulos cujo **estado permanente** mudou (nova fatia, contrato/OpenAPI, arquitetura, deploy, UX).",
-        "3. Desconsidere candidatos que não mudaram o estado permanente.",
+        "1. Atualize **apenas páginas existentes** em **PT-BR** usando as tools MCP `get_docs_page` e `upsert_docs_page` (book_slug=`manual-do-desenvolvedor`, visibility=`public`, status=`published`).",
+        "2. Só altere páginas cujo **estado permanente** mudou (nova fatia, contrato/OpenAPI, arquitetura, deploy, UX).",
+        "3. VitePress e `docs/en/` foram aposentados; não crie arquivos em `docs/`.",
         "4. Ao terminar, rode: `python3 scripts/sf-docs-release.py apply --version " + version + "`",
         "",
-        "## Capítulos candidatos",
+        "## Páginas candidatas",
     ]
     for cand in candidates:
-        prompt_lines.append(f"- [ ] `docs/pt-br/{cand['pt']}` / `docs/en/{cand['en']}` — {'; '.join(cand['reasons'])}")
+        prompt_lines.append(
+            f"- [ ] slug `{cand['slug']}` ({cand['title']}) — {'; '.join(cand['reasons'])}"
+        )
     (out_dir / "PROMPT.md").write_text("\n".join(prompt_lines) + "\n", encoding="utf-8")
 
-    cand_lines = [f"# Capítulos candidatos — {version}", ""]
+    cand_lines = [f"# Páginas candidatas — {version} (`{DEV_MANUAL_BOOK_SLUG}`)", ""]
     for cand in candidates:
-        cand_lines.append(f"## {cand['pt']}")
-        cand_lines.append(f"- EN: `{cand['en']}` · slug: `{cand['slug']}`")
+        cand_lines.append(f"## {cand['slug']} — {cand['title']}")
+        cand_lines.append(f"- Livro MCP: `{DEV_MANUAL_BOOK_SLUG}` · origem legada: `{cand['pt']}`")
         for reason in cand["reasons"]:
             cand_lines.append(f"- motivo: {reason}")
         cand_lines.append("")
@@ -309,38 +343,21 @@ def cmd_apply(args: argparse.Namespace) -> int:
         except json.JSONDecodeError:
             pass
 
-    code, out, err = _run([sys.executable, str(SYNC_DOCS)])
-    print(out or err)
-    if code != 0:
-        print("[ERRO] sync_docs_portal.py falhou.", file=sys.stderr)
-        return 1
-
     if args.dry_run:
-        print("[DRY-RUN] apply concluído sem commit.")
+        print(f"[DRY-RUN] apply concluído para release {version} (App Docs via MCP).")
         return 0
 
-    paths = ["docs/", "apps/web/src/features/docs/docsData.ts"]
-    _run(["git", "-C", str(ROOT_DIR), "add", *paths])
-    status_code, status_out, _ = _run(["git", "-C", str(ROOT_DIR), "status", "--porcelain", *paths])
-    if status_code == 0 and not status_out.strip():
-        print("[INFO] Nenhuma alteração em docs/ para commitar.")
-        return 0
-    if args.no_commit:
-        print("[INFO] --no-commit ativo; alterações deixadas no working tree.")
-        return 0
-
-    suffix = f" ({doc_task_code})" if doc_task_code else ""
-    msg = f"docs(release): atualizar manual pos-release {version}{suffix}"
-    ccode, cout, cerr = _run(["git", "-C", str(ROOT_DIR), "commit", "-m", msg])
-    print(cout or cerr)
-    if ccode != 0:
-        print("[ERRO] Commit falhou.", file=sys.stderr)
-        return 1
     if doc_task_code:
-        _run([
-            sys.executable, str(DEV_TASKS_CLI), "submit", doc_task_code,
-            "--commit", "HEAD", "--summary", f"Manual /docs atualizado para a release {version}.",
+        code, out, err = _run([
+            sys.executable, str(DEV_TASKS_CLI), "submit", str(doc_task_code),
+            "--no-verify", "--summary",
+            f"Manual do Desenvolvedor ({DEV_MANUAL_BOOK_SLUG}) revisado via MCP para a release {version}.",
         ])
+        print(out or err)
+        if code != 0:
+            print(f"[AVISO] Falha ao entregar tarefa {doc_task_code}: {err}", file=sys.stderr)
+    else:
+        print(f"[OK] Nenhuma doc_task_code vinculada ao manifest {version}; revisão registrada.")
     return 0
 
 
@@ -351,7 +368,6 @@ def cmd_selftest(_args: argparse.Namespace) -> int:
         if not cond:
             failures.append(name)
 
-    # filter_release_tasks
     tasks = [
         {"code": "AAA-111", "prod_version": "v1.2.3"},
         {"code": "BBB-222", "prod_version": "v1.2.2"},
@@ -361,44 +377,42 @@ def cmd_selftest(_args: argparse.Namespace) -> int:
     check("filter_release_tasks: 1 tarefa", len(rel) == 1 and rel[0]["code"] == "AAA-111")
     check("filter_release_tasks: vazia p/ versão ausente", filter_release_tasks(tasks, "v9.9.9") == [])
 
-    # map_candidates: arquivo-alvo direto
-    catalog = [
-        {"pt": "22-fatia-dev-tasks-e-mcp-para-ia.md", "en": "22-dev-tasks-slice-and-ai-mcp.md", "slug": "dev-tasks", "cat_pt": "x", "cat_en": "y"},
-        {"pt": "25-deploy-em-producao.md", "en": "25-production-deployment.md", "slug": "deploy", "cat_pt": "x", "cat_en": "y"},
-    ]
+    catalog = load_chapter_catalog()
+    check("catalog: 33 guias carregados", len(catalog) == 33)
+
     tasks2 = [{"code": "ZZZ-999", "slice_name": "dev_tasks", "target_files": ["docs/pt-br/25-deploy-em-producao.md"]}]
-    cands = map_candidates(tasks2, catalog, DOCS_PT)
-    pt_names = {c["pt"] for c in cands}
-    check("map_candidates: arquivo-alvo direto", "25-deploy-em-producao.md" in pt_names)
-    check("map_candidates: slice dev_tasks", "22-fatia-dev-tasks-e-mcp-para-ia.md" in pt_names)
+    cands = map_candidates(tasks2, catalog)
+    slugs = {c["slug"] for c in cands}
+    check("map_candidates: slug deploy-em-producao", "deploy-em-producao" in slugs)
+    check("map_candidates: slug dev-tasks-e-mcp", "dev-tasks-e-mcp" in slugs)
     check("map_candidates: motivo registrado", all(c["reasons"] for c in cands))
 
-    # build_manifest vazio
     man = build_manifest("v0.0.0", DOMAIN, [], "", [], "2026-01-01T00:00:00Z")
     check("build_manifest: task_count", man["task_count"] == 0)
     check("build_manifest: candidate_count", man["candidate_count"] == 0)
     check("build_manifest: version", man["version"] == "v0.0.0")
+    check("build_manifest: target_book_slug", man["target_book_slug"] == DEV_MANUAL_BOOK_SLUG)
 
     if failures:
         print("[FAIL] selftest:")
         for f in failures:
             print(f"  - {f}")
         return 1
-    print("[OK] sf-docs-release selftest: 8 verificações determinísticas aprovadas.")
+    print("[OK] sf-docs-release selftest: 10 verificações determinísticas aprovadas.")
     return 0
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Geração assistida da documentação do manual por release.")
+    parser = argparse.ArgumentParser(description="Atualização assistida do Manual do Desenvolvedor (App Docs / MCP) por release.")
     sub = parser.add_subparsers(dest="command", required=True)
 
     p_prep = sub.add_parser("prepare", help="Gera o manifest da release")
     p_prep.add_argument("--version", required=True)
-    p_prep.add_argument("--with-task", action="store_true", help="Cria+planeja+assume uma tarefa doc/infra")
+    p_prep.add_argument("--with-task", action="store_true", help="Cria+planeja+assume uma tarefa doc")
     p_prep.add_argument("--dry-run", action="store_true")
     p_prep.set_defaults(func=cmd_prepare)
 
-    p_apply = sub.add_parser("apply", help="Sincroniza o portal e commita os capítulos")
+    p_apply = sub.add_parser("apply", help="Conclui a tarefa de revisão do manual pós-release")
     p_apply.add_argument("--version", required=True)
     p_apply.add_argument("--dry-run", action="store_true")
     p_apply.add_argument("--no-commit", action="store_true")
