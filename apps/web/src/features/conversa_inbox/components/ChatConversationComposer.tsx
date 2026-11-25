@@ -60,6 +60,9 @@ export interface ChatConversationComposerProps {
   blockedSlot?: React.ReactNode;
   externalError?: string | null;
   onClearExternalError?: () => void;
+  /** Callback executado antes/depois do POST para exibir estado otimista `pending` (relógio) */
+  onOptimisticSendStart?: (draft: { tempId: string; body: string; createdAt: string }) => void;
+  onOptimisticSendEnd?: (tempId: string) => void;
   /** Callback executado após envio bem-sucedido (ou envio parcial em lotes de anexos) */
   onMessageSent?: () => Promise<void> | void;
 }
@@ -108,6 +111,8 @@ export const ChatConversationComposer = forwardRef<
       blockedSlot,
       externalError,
       onClearExternalError,
+      onOptimisticSendStart,
+      onOptimisticSendEnd,
       onMessageSent,
     },
     ref
@@ -451,6 +456,12 @@ export const ChatConversationComposer = forwardRef<
         const targetUrl = postMessagesUrlRef.current;
         const activeSender = senderNameRef.current?.trim();
         if (!targetUrl || !text.trim()) return false;
+        const tempId = `optimistic-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+        onOptimisticSendStart?.({
+          tempId,
+          body: text.trim(),
+          createdAt: new Date().toISOString(),
+        });
         setSending(true);
         setComposerError(null);
         try {
@@ -477,6 +488,7 @@ export const ChatConversationComposer = forwardRef<
           );
           return false;
         } finally {
+          onOptimisticSendEnd?.(tempId);
           setSending(false);
         }
       },

@@ -32,6 +32,11 @@ import { AXIOS_INSTANCE } from "@/lib/api-client";
 import { FichaAvatarHero } from "@/components/ui/avatar-lightbox-modal";
 import { Button } from "@/components/ui/button";
 import { ChatDocumentCard, isPdfDocument } from "@/components/ui/chat-document-card";
+import { ChatMessageInfoModal } from "@/components/ui/chat-message-info-modal";
+import {
+  ChatMessageStatusTicks,
+  resolveAggregateAlbumStatus,
+} from "@/components/ui/chat-message-status-ticks";
 import {
   buildConversationGallery,
   ChatGalleryModal,
@@ -140,6 +145,8 @@ interface ConversaThreadItem {
   last_inbound_at?: string | null;
   last_message_at?: string | null;
   last_message_preview?: string | null;
+  last_message_direction?: "inbound" | "outbound" | string | null;
+  last_message_status?: string | null;
   started_at?: string | null;
   closed_at?: string | null;
   messages_count?: number;
@@ -171,6 +178,9 @@ interface ConversaThreadMessageItem {
   metadata_json?: Record<string, unknown> | null;
   template_name?: string | null;
   status: string;
+  delivered_at?: string | null;
+  read_at?: string | null;
+  played_at?: string | null;
   transcription_text?: string | null;
   transcription_status?: string | null;
   transcription_provider?: string | null;
@@ -263,7 +273,7 @@ function buildThreadsSignature(items: ConversaThreadItem[]): string {
   return items
     .map(
       (t) =>
-        `${t.id}:${t.unread_count}:${t.last_message_at || ""}:${t.last_message_preview || ""}:${t.contact_name}:${t.contact_person_name || ""}:${t.ai_paused ? 1 : 0}:${t.window_open ? 1 : 0}:${t.status}`
+        `${t.id}:${t.unread_count}:${t.last_message_at || ""}:${t.last_message_preview || ""}:${t.last_message_direction || ""}:${t.last_message_status || ""}:${t.contact_name}:${t.contact_person_name || ""}:${t.ai_paused ? 1 : 0}:${t.window_open ? 1 : 0}:${t.status}`
     )
     .join("|");
 }
@@ -275,14 +285,18 @@ function buildMessagesSignature(items: ConversaThreadMessageItem[]): string {
   const transcribedCount = items.filter(
     (m) => Boolean(m.transcription_status && m.transcription_status !== "none")
   ).length;
+  const deliveredCount = items.filter((m) => m.status === "delivered").length;
+  const readCount = items.filter((m) => m.status === "read").length;
+  const playedCount = items.filter((m) => m.status === "played").length;
+  const failedCount = items.filter((m) => m.status === "failed").length;
   const tail = items
     .slice(-20)
     .map(
       (m) =>
-        `${m.id}:${m.status}:${m.media_deleted ? 1 : 0}:${m.stored_file_code || ""}:${m.media_url || ""}:${m.media_thumbnail_url || ""}:${m.media_page_count ?? ""}:${m.quoted_message_id || ""}:${m.body.slice(0, 64)}:${Object.keys(m.metadata_json || {}).length}:${m.transcription_status || ""}:${(m.transcription_text || "").slice(0, 32)}`
+        `${m.id}:${m.status}:${m.delivered_at || ""}:${m.read_at || ""}:${m.played_at || ""}:${m.media_deleted ? 1 : 0}:${m.stored_file_code || ""}:${m.media_url || ""}:${m.media_thumbnail_url || ""}:${m.media_page_count ?? ""}:${m.quoted_message_id || ""}:${m.body.slice(0, 64)}:${Object.keys(m.metadata_json || {}).length}:${m.transcription_status || ""}:${(m.transcription_text || "").slice(0, 32)}`
     )
     .join(",");
-  return `${items.length}|${transcribedCount}|${first.id}|${last.id}|${tail}`;
+  return `${items.length}|${transcribedCount}|${deliveredCount}:${readCount}:${playedCount}:${failedCount}|${first.id}|${last.id}|${tail}`;
 }
 
 interface InboxThreadListItemsProps {
@@ -374,16 +388,24 @@ const InboxThreadListItems: React.FC<InboxThreadListItemsProps> = React.memo(
 
                 <p
                   className={cn(
-                    "text-xs truncate mt-0.5",
+                    "text-xs truncate mt-0.5 flex items-center gap-1 min-w-0",
                     t.unread_count > 0
                       ? "text-foreground font-medium"
                       : "text-muted-foreground"
                   )}
                 >
-                  <ChatLastMessagePreview
-                    preview={t.last_message_preview}
-                    fallback="Sem mensagens ainda"
-                  />
+                  {t.last_message_direction === "outbound" && t.last_message_status && (
+                    <ChatMessageStatusTicks
+                      status={t.last_message_status}
+                      size="xs"
+                    />
+                  )}
+                  <span className="truncate min-w-0">
+                    <ChatLastMessagePreview
+                      preview={t.last_message_preview}
+                      fallback="Sem mensagens ainda"
+                    />
+                  </span>
                 </p>
 
                 <div className="flex items-center justify-between gap-2 mt-1 text-[10px]">
@@ -446,6 +468,7 @@ interface InboxMessageTimelineProps {
   onOpenLightbox: (index: number) => void;
   onOpenStoredFileStudio: (fileCodeOrId: string) => void;
   onOpenPdfViewer: (msg: ConversaThreadMessageItem) => void;
+  onShowMessageInfo: (msg: ConversaThreadMessageItem) => void;
   onReplyMessage: (msg: ConversaThreadMessageItem) => void;
   onForwardMessage: (msgs: ConversaThreadMessageItem[]) => void;
   onJumpToMessage: (messageId: string) => void;
@@ -470,6 +493,7 @@ const InboxMessageTimeline: React.FC<InboxMessageTimelineProps> = React.memo(
     onOpenLightbox,
     onOpenStoredFileStudio,
     onOpenPdfViewer,
+    onShowMessageInfo,
     onReplyMessage,
     onForwardMessage,
     onJumpToMessage,
@@ -615,6 +639,9 @@ const InboxMessageTimeline: React.FC<InboxMessageTimelineProps> = React.memo(
                               )
                           : undefined
                       }
+                      onShowMessageInfo={
+                        isOutbound ? () => onShowMessageInfo(entry.lastMessage) : undefined
+                      }
                       unregisteredContacts={albumUnregisteredContacts}
                       onInsertContact={contactCards?.onInsertContact}
                       isOutbound={isOutbound}
@@ -695,6 +722,18 @@ const InboxMessageTimeline: React.FC<InboxMessageTimelineProps> = React.memo(
                         getMessageLocalDayKey(entry.lastMessage.created_at)
                       )}
                       onJumpToFirstOfDay={onJumpToMessage}
+                      direction={primary.direction}
+                      status={
+                        isOutbound
+                          ? resolveAggregateAlbumStatus(entry.messages.map((c) => c.status))
+                          : entry.lastMessage.status
+                      }
+                      deliveredAt={entry.lastMessage.delivered_at}
+                      readAt={entry.lastMessage.read_at}
+                      playedAt={entry.lastMessage.played_at}
+                      onClickStatus={
+                        isOutbound ? () => onShowMessageInfo(entry.lastMessage) : undefined
+                      }
                     />
                   </div>
                 </div>
@@ -788,6 +827,11 @@ const InboxMessageTimeline: React.FC<InboxMessageTimelineProps> = React.memo(
                           )
                       : undefined
                   }
+                  onShowMessageInfo={
+                    isOutbound && m.status !== "pending"
+                      ? () => onShowMessageInfo(m)
+                      : undefined
+                  }
                   unregisteredContacts={msgUnregisteredContacts}
                   onInsertContact={contactCards?.onInsertContact}
                   isOutbound={isOutbound}
@@ -823,6 +867,7 @@ const InboxMessageTimeline: React.FC<InboxMessageTimelineProps> = React.memo(
                         messageId={m.id}
                         src={withAuthMediaUrl(m.media_url)}
                         direction={m.direction}
+                        isPlayedByRecipient={isOutbound && m.status === "played"}
                         registerHandle={registerAudioHandle}
                         onEndedSequence={(activeRate) => {
                           const nextId = nextAutoPlayAudioById.get(m.id);
@@ -939,6 +984,17 @@ const InboxMessageTimeline: React.FC<InboxMessageTimelineProps> = React.memo(
                   isoDate={m.created_at}
                   firstDayMessageId={firstMsgIdByDay.get(getMessageLocalDayKey(m.created_at))}
                   onJumpToFirstOfDay={onJumpToMessage}
+                  direction={m.direction}
+                  status={m.status}
+                  deliveredAt={m.delivered_at}
+                  readAt={m.read_at}
+                  playedAt={m.played_at}
+                  isAudio={m.message_type === "audio"}
+                  onClickStatus={
+                    isOutbound && m.status !== "pending"
+                      ? () => onShowMessageInfo(m)
+                      : undefined
+                  }
                 />
               </div>
               </div>
@@ -997,6 +1053,8 @@ export const ConversaInboxView: React.FC = () => {
   );
 
   const [messages, setMessages] = useState<ConversaThreadMessageItem[]>([]);
+  const [pendingMessages, setPendingMessages] = useState<ConversaThreadMessageItem[]>([]);
+  const [messageInfoTarget, setMessageInfoTarget] = useState<ConversaThreadMessageItem | null>(null);
   const [visibleMessageCount, setVisibleMessageCount] = useState<number>(MESSAGE_WINDOW_STEP);
   const [loadingThreads, setLoadingThreads] = useState(false);
   const [loadingMessages, setLoadingMessages] = useState(false);
@@ -1325,6 +1383,11 @@ export const ConversaInboxView: React.FC = () => {
         : messages,
     [messages, hiddenMessagesCount, visibleMessageCount]
   );
+
+  const displayedMessages = useMemo(() => {
+    const activePending = pendingMessages.filter((pm) => pm.thread_id === selectedThreadId);
+    return activePending.length > 0 ? [...visibleMessages, ...activePending] : visibleMessages;
+  }, [visibleMessages, pendingMessages, selectedThreadId]);
 
   const handleLoadOlderMessages = useCallback(() => {
     const container = messagesContainerRef.current;
@@ -2310,7 +2373,7 @@ export const ConversaInboxView: React.FC = () => {
                   totalCount={messages.length}
                   hiddenCount={hiddenMessagesCount}
                   allMessages={messages}
-                  visibleMessages={visibleMessages}
+                  visibleMessages={displayedMessages}
                   highlightedMsgId={highlightedMsgId}
                   mediaIndexByMessageId={mediaIndexByMessageId}
                   contactName={activeThread?.contact_name}
@@ -2319,6 +2382,7 @@ export const ConversaInboxView: React.FC = () => {
                   onOpenLightbox={setLightboxIndex}
                   onOpenStoredFileStudio={handleOpenStoredFileStudio}
                   onOpenPdfViewer={setPdfViewerTarget}
+                  onShowMessageInfo={setMessageInfoTarget}
                   onReplyMessage={handleSelectReplyMessage}
                   onForwardMessage={handleOpenForwardMessages}
                   onJumpToMessage={handleJumpToMessage}
@@ -2337,6 +2401,27 @@ export const ConversaInboxView: React.FC = () => {
                 postMessagesUrl={`/api/v1/workspaces/${activeWorkspace.id}/conversa/threads/${activeThread.id}/messages`}
                 replyTarget={replyTarget}
                 onCancelReply={() => setReplyTarget(null)}
+                onOptimisticSendStart={({ tempId, body, createdAt }) => {
+                  const tid = selectedThreadIdRef.current;
+                  if (!tid) return;
+                  setPendingMessages((prev) => [
+                    ...prev,
+                    {
+                      id: tempId,
+                      thread_id: tid,
+                      direction: "outbound",
+                      sender_type: "operator",
+                      sender_name: "Você",
+                      message_type: "text",
+                      body,
+                      status: "pending",
+                      created_at: createdAt,
+                    },
+                  ]);
+                }}
+                onOptimisticSendEnd={(tempId) => {
+                  setPendingMessages((prev) => prev.filter((pm) => pm.id !== tempId));
+                }}
                 onMessageSent={handleAfterThreadMessageSent}
                 externalError={templateError}
                 onClearExternalError={() => setTemplateError(null)}
@@ -2866,6 +2951,21 @@ export const ConversaInboxView: React.FC = () => {
           />
         );
       })()}
+
+      <ChatMessageInfoModal
+        open={Boolean(messageInfoTarget)}
+        onClose={() => setMessageInfoTarget(null)}
+        mode="direct"
+        previewText={
+          messageInfoTarget ? buildMessageReplyPreviewText(messageInfoTarget) : ""
+        }
+        sentAt={messageInfoTarget?.created_at}
+        status={messageInfoTarget?.status}
+        deliveredAt={messageInfoTarget?.delivered_at}
+        readAt={messageInfoTarget?.read_at}
+        playedAt={messageInfoTarget?.played_at}
+        isAudio={messageInfoTarget?.message_type === "audio"}
+      />
 
       <SliceSettingsDrawer
         open={isSliceDrawerOpen}

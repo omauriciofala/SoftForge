@@ -194,7 +194,12 @@ async def generate_unique_thread_code(
     return f"CNV-{''.join(secrets.choice(alphabet) for _ in range(6))}"
 
 
-def serialize_thread(thread: ConversaThread, messages_count: int = 0) -> ConversaThreadResponse:
+def serialize_thread(
+    thread: ConversaThread,
+    messages_count: int = 0,
+    last_message_direction: str | None = None,
+    last_message_status: str | None = None,
+) -> ConversaThreadResponse:
     contact = thread.contact
     return ConversaThreadResponse(
         id=thread.id,
@@ -215,6 +220,8 @@ def serialize_thread(thread: ConversaThread, messages_count: int = 0) -> Convers
         unread_count=thread.unread_count,
         last_message_preview=thread.last_message_preview,
         last_message_at=thread.last_message_at,
+        last_message_direction=last_message_direction,
+        last_message_status=last_message_status,
         last_inbound_at=thread.last_inbound_at,
         started_at=thread.started_at or thread.created_at,
         closed_at=thread.closed_at,
@@ -1090,6 +1097,84 @@ async def _count_messages_by_threads(
     return {tid: int(cnt) for tid, cnt in rows}
 
 
+async def _fetch_last_message_meta_by_threads(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    thread_ids: Sequence[uuid.UUID],
+) -> dict[uuid.UUID, tuple[str, str]]:
+    """Retorna `(direction, status)` da mensagem mais recente de cada thread sem N+1 (PG + SQLite)."""
+    if not thread_ids:
+        return {}
+    ranked_sq = (
+        select(
+            ConversaThreadMessage.thread_id.label("thread_id"),
+            ConversaThreadMessage.direction.label("direction"),
+            ConversaThreadMessage.status.label("status"),
+            func.row_number()
+            .over(
+                partition_by=ConversaThreadMessage.thread_id,
+                order_by=(
+                    ConversaThreadMessage.created_at.desc(),
+                    ConversaThreadMessage.id.desc(),
+                ),
+            )
+            .label("rn"),
+        )
+        .where(
+            ConversaThreadMessage.workspace_id == workspace_id,
+            ConversaThreadMessage.thread_id.in_(list(thread_ids)),
+        )
+        .subquery()
+    )
+    rows = (
+        await session.execute(
+            select(ranked_sq.c.thread_id, ranked_sq.c.direction, ranked_sq.c.status).where(
+                ranked_sq.c.rn == 1
+            )
+        )
+    ).all()
+    return {tid: (str(direction), str(status)) for tid, direction, status in rows}
+
+
+async def _fetch_last_message_meta_by_groups(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    group_ids: Sequence[uuid.UUID],
+) -> dict[uuid.UUID, tuple[str, str]]:
+    """Retorna `(direction, status)` da mensagem mais recente de cada grupo sem N+1 (PG + SQLite)."""
+    if not group_ids:
+        return {}
+    ranked_sq = (
+        select(
+            ConversaWhatsAppGroupMessage.group_id.label("group_id"),
+            ConversaWhatsAppGroupMessage.direction.label("direction"),
+            ConversaWhatsAppGroupMessage.status.label("status"),
+            func.row_number()
+            .over(
+                partition_by=ConversaWhatsAppGroupMessage.group_id,
+                order_by=(
+                    ConversaWhatsAppGroupMessage.created_at.desc(),
+                    ConversaWhatsAppGroupMessage.id.desc(),
+                ),
+            )
+            .label("rn"),
+        )
+        .where(
+            ConversaWhatsAppGroupMessage.workspace_id == workspace_id,
+            ConversaWhatsAppGroupMessage.group_id.in_(list(group_ids)),
+        )
+        .subquery()
+    )
+    rows = (
+        await session.execute(
+            select(ranked_sq.c.group_id, ranked_sq.c.direction, ranked_sq.c.status).where(
+                ranked_sq.c.rn == 1
+            )
+        )
+    ).all()
+    return {gid: (str(direction), str(status)) for gid, direction, status in rows}
+
+
 async def auto_resolve_inactive_conversations(
     session: AsyncSession,
     workspace_id: uuid.UUID | None = None,
@@ -1320,8 +1405,18 @@ async def list_threads(
         workspace_id,
         [t.contact for t in threads if t.contact is not None],
     )
-    counts = await _count_messages_by_threads(session, workspace_id, [t.id for t in threads])
-    return [serialize_thread(t, messages_count=counts.get(t.id, 0)) for t in threads]
+    thread_ids = [t.id for t in threads]
+    counts = await _count_messages_by_threads(session, workspace_id, thread_ids)
+    last_meta = await _fetch_last_message_meta_by_threads(session, workspace_id, thread_ids)
+    return [
+        serialize_thread(
+            t,
+            messages_count=counts.get(t.id, 0),
+            last_message_direction=last_meta.get(t.id, (None, None))[0],
+            last_message_status=last_meta.get(t.id, (None, None))[1],
+        )
+        for t in threads
+    ]
 
 
 async def list_contact_threads(
@@ -1373,7 +1468,14 @@ async def create_or_get_thread(
     if existing:
         existing.contact = contact
         counts = await _count_messages_by_threads(session, workspace_id, [existing.id])
-        return serialize_thread(existing, messages_count=counts.get(existing.id, 0))
+        last_meta = await _fetch_last_message_meta_by_threads(session, workspace_id, [existing.id])
+        l_dir, l_status = last_meta.get(existing.id, (None, None))
+        return serialize_thread(
+            existing,
+            messages_count=counts.get(existing.id, 0),
+            last_message_direction=l_dir,
+            last_message_status=l_status,
+        )
 
     now = datetime.now(UTC)
     new_tid = uuid.uuid4()
@@ -1451,7 +1553,14 @@ async def get_thread_by_ref(
     if thread.contact is not None:
         await _attach_person_metadata_to_contacts(session, workspace_id, [thread.contact])
     counts = await _count_messages_by_threads(session, workspace_id, [thread.id])
-    return serialize_thread(thread, messages_count=counts.get(thread.id, 0))
+    last_meta = await _fetch_last_message_meta_by_threads(session, workspace_id, [thread.id])
+    l_dir, l_status = last_meta.get(thread.id, (None, None))
+    return serialize_thread(
+        thread,
+        messages_count=counts.get(thread.id, 0),
+        last_message_direction=l_dir,
+        last_message_status=l_status,
+    )
 
 
 def _collect_contact_identity_candidates(contact: ConversaContact | None) -> set[str]:
@@ -1643,7 +1752,14 @@ async def update_thread(
     if thread.contact is not None:
         await _attach_person_metadata_to_contacts(session, workspace_id, [thread.contact])
     counts = await _count_messages_by_threads(session, workspace_id, [thread.id])
-    return serialize_thread(thread, messages_count=counts.get(thread.id, 0))
+    last_meta = await _fetch_last_message_meta_by_threads(session, workspace_id, [thread.id])
+    l_dir, l_status = last_meta.get(thread.id, (None, None))
+    return serialize_thread(
+        thread,
+        messages_count=counts.get(thread.id, 0),
+        last_message_direction=l_dir,
+        last_message_status=l_status,
+    )
 
 
 def _normalize_and_extract_media_filename(media_url: str | None) -> tuple[str | None, str | None]:
@@ -1991,7 +2107,7 @@ async def _dispatch_via_whatsapp_gateway(
     except Exception as exc:
         logger.warning(f"[Conversa->WhatsApp] Falha ao despachar mensagem via gateway para {to_target}: {exc}")
 
-    return None, "sent", None
+    return None, "failed", None
 
 
 async def _finalize_message_storage_enrichment(
@@ -2285,6 +2401,23 @@ async def send_thread_message(
     thread.last_message_at = now
     thread.unread_count = 0
 
+    if msg.external_id:
+        try:
+            from src.slices.whatsapp.service import (
+                apply_direct_message_receipt,
+                pop_pending_receipts,
+            )
+
+            for cached_rec in pop_pending_receipts(workspace_id, msg.external_id):
+                apply_direct_message_receipt(
+                    msg,
+                    next_status=str(cached_rec.get("status") or "delivered"),
+                    receipt_type=str(cached_rec.get("receipt_type") or ""),
+                    receipt_ts=cached_rec.get("timestamp") or now,
+                )
+        except ImportError:
+            pass
+
     session.add(msg)
     session.add(thread)
     await _sync_outbound_ext_ref_and_album_on_storage(
@@ -2498,7 +2631,15 @@ async def list_groups(
         )
     stmt = stmt.order_by(ConversaWhatsAppGroup.updated_at.desc())
     res = await session.execute(stmt)
-    return list(res.scalars().all())
+    groups = list(res.scalars().all())
+    last_meta = await _fetch_last_message_meta_by_groups(
+        session, workspace_id, [g.id for g in groups]
+    )
+    for grp in groups:
+        l_dir, l_status = last_meta.get(grp.id, (None, None))
+        grp.last_message_direction = l_dir  # type: ignore[attr-defined]
+        grp.last_message_status = l_status  # type: ignore[attr-defined]
+    return groups
 
 
 async def create_group(
@@ -3764,6 +3905,90 @@ async def list_group_messages(
         pass
 
     await _enrich_messages_with_quoted_siblings(session, workspace_id, items)
+
+    has_receipts = any(isinstance(getattr(m, "receipts_json", None), dict) and m.receipts_json for m in items)
+    if has_receipts:
+        from sqlalchemy.orm.attributes import set_committed_value
+
+        name_by_key: dict[str, str] = {}
+        name_by_phone: dict[str, str] = {}
+        for m_row in items:
+            s_jid = str(getattr(m_row, "sender_jid", "") or "").strip().lower()
+            s_name = str(getattr(m_row, "sender_name", "") or "").strip()
+            s_tok = s_jid.split("@", 1)[0].split(":", 1)[0] if s_jid else ""
+            if s_name and not _is_generic_group_sender_name(s_name, s_tok):
+                if s_tok:
+                    norm_jid = f"{s_tok}@{s_jid.split('@', 1)[1]}" if "@" in s_jid else s_tok
+                    name_by_key.setdefault(norm_jid, s_name)
+                    name_by_key.setdefault(s_tok, s_name)
+                s_phone_digits = re.sub(r"\D+", "", str(getattr(m_row, "sender_phone", "") or ""))
+                if len(s_phone_digits) >= 8:
+                    name_by_phone.setdefault(s_phone_digits, s_name)
+
+        needs_contact_lookup = False
+        for m_row in items:
+            for r_key, r_entry in (getattr(m_row, "receipts_json", None) or {}).items():
+                if not isinstance(r_entry, dict) or r_entry.get("name"):
+                    continue
+                k_low = str(r_key).strip().lower()
+                tok = k_low.split("@", 1)[0].split(":", 1)[0]
+                p_digits = re.sub(r"\D+", "", str(r_entry.get("phone") or tok))
+                if not (name_by_key.get(k_low) or name_by_key.get(tok) or (p_digits and name_by_phone.get(p_digits))):
+                    needs_contact_lookup = True
+                    break
+            if needs_contact_lookup:
+                break
+
+        if needs_contact_lookup:
+            contacts = list(
+                (
+                    await session.execute(
+                        select(ConversaContact).where(ConversaContact.workspace_id == workspace_id)
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            await _attach_person_metadata_to_contacts(session, workspace_id, contacts)
+            for c in contacts:
+                friendly = (c.person_profile_name or c.name or c.person_name or "").strip()
+                if not friendly:
+                    continue
+                if c.wa_identity:
+                    c_ident = c.wa_identity.strip().lower()
+                    name_by_key.setdefault(c_ident, friendly)
+                    name_by_key.setdefault(c_ident.split("@", 1)[0], friendly)
+                if c.wa_user_id:
+                    name_by_key.setdefault(c.wa_user_id.strip().lower(), friendly)
+                c_digits = re.sub(r"\D+", "", str(c.phone or ""))
+                if len(c_digits) >= 8:
+                    name_by_phone.setdefault(c_digits, friendly)
+                    name_by_phone.setdefault(c_digits[-10:], friendly)
+
+        for m_row in items:
+            raw_r = getattr(m_row, "receipts_json", None)
+            if not isinstance(raw_r, dict) or not raw_r:
+                continue
+            enriched_r: dict[str, Any] = {}
+            for r_key, r_entry in raw_r.items():
+                if not isinstance(r_entry, dict):
+                    continue
+                e_copy = dict(r_entry)
+                if not e_copy.get("name"):
+                    k_low = str(r_key).strip().lower()
+                    tok = k_low.split("@", 1)[0].split(":", 1)[0]
+                    p_digits = re.sub(r"\D+", "", str(e_copy.get("phone") or tok))
+                    resolved = (
+                        name_by_key.get(k_low)
+                        or name_by_key.get(tok)
+                        or (name_by_phone.get(p_digits) if p_digits else None)
+                        or (name_by_phone.get(p_digits[-10:]) if len(p_digits) >= 10 else None)
+                    )
+                    if resolved:
+                        e_copy["name"] = resolved
+                enriched_r[str(r_key)] = e_copy
+            set_committed_value(m_row, "receipts_json", enriched_r)
+
     return items
 
 
@@ -3921,8 +4146,9 @@ async def create_group_message(
                 req.message_type,
             )
 
+    msg_status = "sent" if req.direction == "outbound" else "delivered"
     if req.direction == "outbound":
-        gw_msg_id, _, gw_media_url = await _dispatch_via_whatsapp_gateway(
+        gw_msg_id, gw_status, gw_media_url = await _dispatch_via_whatsapp_gateway(
             session=session,
             workspace_id=workspace_id,
             to_target=group.group_jid,
@@ -3942,6 +4168,7 @@ async def create_group_message(
             ext_id = str(gw_msg_id)
         if gw_media_url and not resolved_media_url:
             resolved_media_url = gw_media_url
+        msg_status = gw_status
 
     if req.message_type == "document":
         effective_body = clean_body or clean_filename or "[document]"
@@ -3964,7 +4191,28 @@ async def create_group_message(
         quoted_sender_name=resolved_quoted_sender[:160] if resolved_quoted_sender else None,
         quoted_text=resolved_quoted_text[:2000] if resolved_quoted_text else None,
         external_id=ext_id,
+        status=msg_status,
     )
+    if req.direction == "outbound" and ext_id:
+        try:
+            from src.slices.whatsapp.service import (
+                apply_group_message_receipt,
+                pop_pending_receipts,
+            )
+
+            for cached_rec in pop_pending_receipts(workspace_id, ext_id):
+                apply_group_message_receipt(
+                    msg,
+                    group_participant_count=group.participant_count or 1,
+                    next_status=str(cached_rec.get("status") or "delivered"),
+                    receipt_type=str(cached_rec.get("receipt_type") or ""),
+                    receipt_ts=cached_rec.get("timestamp") or now,
+                    sender_jid=cached_rec.get("sender_jid"),
+                    sender_phone=cached_rec.get("sender_phone"),
+                    sender_name=cached_rec.get("sender_name"),
+                )
+        except ImportError:
+            pass
     group.last_message_preview = f"{effective_sender_name}: {effective_body}"[:480]
     group.last_message_at = now
     group.is_monitored = True

@@ -248,7 +248,19 @@ class ConversaThreadMessage(Base):
         String(30),
         default="sent",
         nullable=False,
-    )  # sent | delivered | read | failed
+    )  # pending | sent | delivered | read | played | failed
+    delivered_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+    read_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+    played_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
     transcription_text: Mapped[str | None] = mapped_column(Text, nullable=True)
     transcription_status: Mapped[str] = mapped_column(
         String(20),
@@ -333,6 +345,30 @@ class ConversaWhatsAppGroupMessage(Base):
     quoted_sender_name: Mapped[str | None] = mapped_column(String(160), nullable=True)
     quoted_text: Mapped[str | None] = mapped_column(Text, nullable=True)
     external_id: Mapped[str | None] = mapped_column(String(140), nullable=True)
+    status: Mapped[str] = mapped_column(
+        String(30),
+        default="sent",
+        server_default="sent",
+        nullable=False,
+    )  # pending | sent | delivered | read | played | failed
+    delivered_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+    read_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+    played_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+    receipts_json: Mapped[dict[str, Any]] = mapped_column(
+        JSON,
+        default=dict,
+        server_default="{}",
+        nullable=False,
+    )
     transcription_text: Mapped[str | None] = mapped_column(Text, nullable=True)
     transcription_status: Mapped[str] = mapped_column(
         String(20),

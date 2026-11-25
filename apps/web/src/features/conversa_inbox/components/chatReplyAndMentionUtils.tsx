@@ -4,6 +4,7 @@ import {
   IconArrowForwardUp,
   IconDownload,
   IconFolders,
+  IconInfoCircle,
   IconUserPlus,
   IconX,
 } from "@tabler/icons-react";
@@ -693,6 +694,7 @@ export interface ChatBubbleHoverMenuProps {
   onForward?: () => void;
   onDownload?: () => void;
   onOpenStorageStudio?: () => void;
+  onShowMessageInfo?: () => void;
   unregisteredContacts?: DetectedMessageContact[];
   onInsertContact?: (contact: DetectedMessageContact) => void;
   isOutbound: boolean;
@@ -704,6 +706,7 @@ export const ChatBubbleHoverMenu: React.FC<ChatBubbleHoverMenuProps> = ({
   onForward,
   onDownload,
   onOpenStorageStudio,
+  onShowMessageInfo,
   unregisteredContacts,
   onInsertContact,
   isOutbound,
@@ -712,7 +715,14 @@ export const ChatBubbleHoverMenu: React.FC<ChatBubbleHoverMenuProps> = ({
   const hasInsertContacts = Boolean(
     unregisteredContacts && unregisteredContacts.length > 0 && onInsertContact
   );
-  if (!onReply && !onForward && !onDownload && !onOpenStorageStudio && !hasInsertContacts) {
+  if (
+    !onReply &&
+    !onForward &&
+    !onDownload &&
+    !onOpenStorageStudio &&
+    !onShowMessageInfo &&
+    !hasInsertContacts
+  ) {
     return null;
   }
 
@@ -759,9 +769,21 @@ export const ChatBubbleHoverMenu: React.FC<ChatBubbleHoverMenuProps> = ({
           data-testid="chat-bubble-storage-action"
         />
       )}
+      {onShowMessageInfo && (
+        <ActionMenuItem
+          icon={<IconInfoCircle size={14} className="text-primary" />}
+          label="Dados"
+          onClick={onShowMessageInfo}
+          data-testid="chat-bubble-info-action"
+        />
+      )}
       {hasInsertContacts && (
         <>
-          {(onReply || onForward || onDownload || onOpenStorageStudio) && (
+          {(onReply ||
+            onForward ||
+            onDownload ||
+            onOpenStorageStudio ||
+            onShowMessageInfo) && (
             <ActionMenuSeparator />
           )}
           {unregisteredContacts!.map((contact, idx) => (

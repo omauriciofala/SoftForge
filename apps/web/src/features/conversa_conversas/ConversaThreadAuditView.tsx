@@ -21,6 +21,7 @@ import {
 import { AXIOS_INSTANCE } from "@/lib/api-client";
 import { Button } from "@/components/ui/button";
 import { ChatDocumentCard, isPdfDocument } from "@/components/ui/chat-document-card";
+import { resolveAggregateAlbumStatus } from "@/components/ui/chat-message-status-ticks";
 import {
   buildConversationGallery,
   ChatGalleryModal,
@@ -43,6 +44,7 @@ import { PageHeader } from "@/components/ui/page-header";
 import { useRouter } from "@/core/router";
 import { useBreadcrumbTrail } from "@/core/router/breadcrumb";
 import {
+  ChatBubbleTimestamp,
   ChatDateDivider,
   formatChatBubbleTimestamp,
   getMessageLocalDayKey,
@@ -116,6 +118,9 @@ interface AuditMessageItem {
   media_deleted?: boolean;
   template_name?: string | null;
   status: string;
+  delivered_at?: string | null;
+  read_at?: string | null;
+  played_at?: string | null;
   created_at: string;
 }
 
@@ -895,9 +900,20 @@ export const ConversaThreadAuditView: React.FC = () => {
                                   isOutbound={isOutbound}
                                 />
                               )}
-                              <div className="text-[10px] opacity-75 text-right font-mono">
-                                Status: {entry.lastMessage.status}
-                              </div>
+                              <ChatBubbleTimestamp
+                                isoDate={entry.lastMessage.created_at}
+                                direction={primary.direction}
+                                status={
+                                  isOutbound
+                                    ? resolveAggregateAlbumStatus(
+                                        entry.messages.map((c) => c.status)
+                                      )
+                                    : entry.lastMessage.status
+                                }
+                                deliveredAt={entry.lastMessage.delivered_at}
+                                readAt={entry.lastMessage.read_at}
+                                playedAt={entry.lastMessage.played_at}
+                              />
                             </div>
                           </div>
                         </React.Fragment>
@@ -1003,6 +1019,7 @@ export const ConversaThreadAuditView: React.FC = () => {
                                   messageId={m.id}
                                   src={withAuthMediaUrl(m.media_url)}
                                   direction={m.direction}
+                                  isPlayedByRecipient={isOutbound && m.status === "played"}
                                 />
                               )}
                               {m.media_url && m.message_type === "image" && (
@@ -1106,9 +1123,15 @@ export const ConversaThreadAuditView: React.FC = () => {
                             />
                           )}
 
-                          <div className="text-[10px] opacity-75 text-right font-mono">
-                            Status: {m.status}
-                          </div>
+                          <ChatBubbleTimestamp
+                            isoDate={m.created_at}
+                            direction={m.direction}
+                            status={m.status}
+                            deliveredAt={m.delivered_at}
+                            readAt={m.read_at}
+                            playedAt={m.played_at}
+                            isAudio={m.message_type === "audio"}
+                          />
                         </div>
                         </div>
                       </React.Fragment>
