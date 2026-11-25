@@ -21,6 +21,7 @@ from src.slices.dev_tasks.models import (
 )
 from src.slices.dev_tasks.schemas import (
     DevTaskApprove,
+    DevTaskConsolidate,
     DevTaskCreate,
     DevTaskNoteCreate,
     DevTaskPlan,
@@ -35,6 +36,7 @@ from src.slices.dev_tasks.service import (
     claim_dev_task,
     complete_dev_task,
     confirm_new_dev_task,
+    consolidate_dev_tasks,
     create_dev_task,
     ensure_default_workspace,
     fail_dev_task,
@@ -235,6 +237,57 @@ TOOLS_DEFINITIONS = [
                 "workspace_id": {"type": "string"},
             },
             "required": ["task_id", "plan_markdown", "target_files", "acceptance_criteria", "verification_command"],
+        },
+    },
+    {
+        "name": "consolidate_dev_tasks",
+        "description": "Consolida 2 ou mais tarefas abertas/em entrevista do mesmo projeto em 1 nova Tarefa-Mãe guarda-chuva em '3. Plano' (planned) convertendo as originais em Subtarefas.",
+        "required_scope": "write",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "source_task_ids": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "minItems": 2,
+                    "description": "Lista de códigos (XXX-XXX), números ou UUIDs das tarefas a consolidar (>= 2)",
+                },
+                "title": {"type": "string", "description": "Título consolidado da Tarefa-Mãe"},
+                "instruction": {"type": "string"},
+                "description": {"type": "string"},
+                "slice_name": {"type": "string", "default": "core"},
+                "task_type": {
+                    "type": "string",
+                    "enum": ["feature", "bugfix", "refactor", "test", "doc", "chore"],
+                    "default": "feature",
+                },
+                "priority": {
+                    "type": "string",
+                    "enum": ["low", "medium", "high", "urgent"],
+                    "default": "medium",
+                },
+                "plan_markdown": {"type": "string"},
+                "target_files": {"type": "array", "items": {"type": "string"}},
+                "acceptance_criteria": {"type": "array", "items": {"type": "string"}},
+                "verification_command": {"type": "string"},
+                "interview_summary": {"type": "string"},
+                "execution_prompt": {"type": "string"},
+                "project_id": {"type": "string", "description": "UUID do projeto vinculado"},
+                "project": {"type": "string", "description": "UUID, slug ou domínio do projeto"},
+                "domain_target": {"type": "string"},
+                "git_branch": {"type": "string"},
+                "assigned_agent": {"type": "string"},
+                "author": {"type": "string", "default": "agent"},
+                "workspace_id": {"type": "string"},
+            },
+            "required": [
+                "source_task_ids",
+                "title",
+                "plan_markdown",
+                "target_files",
+                "acceptance_criteria",
+                "verification_command",
+            ],
         },
     },
     {
@@ -501,6 +554,50 @@ async def execute_slice_tool(
         task_dict = DevTaskResponse.model_validate(task).model_dump(mode="json")
         await session.commit()
         return {"content": [{"type": "text", "text": json.dumps(task_dict, indent=2)}]}
+
+    elif tool_name == "consolidate_dev_tasks":
+        proj_ref = arguments.get("project_id") or arguments.get("project")
+        resolved_pid = None
+        if proj_ref is not None and str(proj_ref).strip():
+            resolved_pid = await resolve_project_ref_for_dev_task(session, ws_id, str(proj_ref))
+            if resolved_pid is None:
+                await session.rollback()
+                return {
+                    "content": [{"type": "text", "text": f"Projeto '{proj_ref}' não encontrado no workspace."}],
+                    "isError": True,
+                }
+        try:
+            consolidate_kwargs: dict[str, Any] = {
+                "source_task_ids": arguments.get("source_task_ids") or [],
+                "title": arguments["title"],
+                "instruction": arguments.get("instruction") or arguments.get("description"),
+                "description": arguments.get("description") or arguments.get("instruction"),
+                "slice_name": arguments.get("slice_name") or "core",
+                "task_type": DevTaskType(arguments.get("task_type", "feature")),
+                "priority": DevTaskPriority(arguments.get("priority", "medium")),
+                "plan_markdown": arguments["plan_markdown"],
+                "target_files": arguments.get("target_files") or [],
+                "acceptance_criteria": arguments.get("acceptance_criteria") or [],
+                "verification_command": arguments["verification_command"],
+                "interview_summary": arguments.get("interview_summary"),
+                "execution_prompt": arguments.get("execution_prompt"),
+                "project_id": resolved_pid,
+                "domain_target": arguments.get("domain_target"),
+                "git_branch": arguments.get("git_branch"),
+                "assigned_agent": arguments.get("assigned_agent") or "antigravity",
+                "author": arguments.get("author", "agent"),
+            }
+            cons_req = DevTaskConsolidate(**consolidate_kwargs)
+            task = await consolidate_dev_tasks(session, ws_id, cons_req)
+            task_dict = DevTaskResponse.model_validate(task).model_dump(mode="json")
+            await session.commit()
+            return {"content": [{"type": "text", "text": json.dumps(task_dict, indent=2)}]}
+        except Exception as exc:
+            await session.rollback()
+            return {
+                "content": [{"type": "text", "text": f"Erro ao consolidar tarefas: {exc}"}],
+                "isError": True,
+            }
 
     elif tool_name == "claim_dev_task":
         task_ref = str(arguments["task_id"])

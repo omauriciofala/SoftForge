@@ -29,6 +29,7 @@ from src.slices.dev_tasks.models import (
 )
 from src.slices.dev_tasks.schemas import (
     DevTaskApprove,
+    DevTaskConsolidate,
     DevTaskCreate,
     DevTaskNoteCreate,
     DevTaskPlan,
@@ -44,6 +45,7 @@ from src.slices.dev_tasks.service import (
     claim_dev_task,
     complete_dev_task,
     confirm_new_dev_task,
+    consolidate_dev_tasks,
     create_dev_task,
     fail_dev_task,
     list_dev_tasks,
@@ -355,6 +357,58 @@ async def cmd_plan(args: argparse.Namespace) -> None:
         except Exception as exc:
             await session.rollback()
             print(f"❌ Falha ao registrar plano: {exc}", file=sys.stderr)
+            sys.exit(1)
+
+
+async def cmd_consolidate(args: argparse.Namespace) -> None:
+    await init_db()
+    async with AsyncSessionLocal() as session:
+        ws_id = await resolve_target_workspace_id(session, args.workspace_id)
+        sources = _split_csv(args.sources)
+        plan_md = _read_plan_markdown(args.plan_markdown, args.plan_file)
+        if not plan_md:
+            print("❌ Informe --plan-markdown ou --plan-file.", file=sys.stderr)
+            sys.exit(1)
+        resolved_pid = None
+        if getattr(args, "project", None):
+            resolved_pid = await resolve_project_ref_for_dev_task(session, ws_id, args.project)
+            if resolved_pid is None:
+                print(f"❌ Projeto '{args.project}' não encontrado no workspace.", file=sys.stderr)
+                sys.exit(1)
+        instruction_text = args.instruction if args.instruction is not None else args.description
+        try:
+            req = DevTaskConsolidate(
+                source_task_ids=sources,
+                title=args.title,
+                instruction=instruction_text,
+                description=instruction_text,
+                slice_name=args.slice,
+                task_type=DevTaskType(args.task_type),
+                priority=DevTaskPriority(args.priority),
+                plan_markdown=plan_md,
+                target_files=_split_csv(args.target_files),
+                acceptance_criteria=_split_csv(args.criteria),
+                verification_command=args.verify_cmd,
+                interview_summary=args.interview_summary,
+                execution_prompt=args.execution_prompt,
+                project_id=resolved_pid,
+                domain_target=args.domain,
+                git_branch=args.branch,
+                assigned_agent=args.agent,
+                author=args.author,
+            )
+            task = await consolidate_dev_tasks(session, ws_id, req)
+            await session.commit()
+            if args.json:
+                print(json.dumps(DevTaskResponse.model_validate(task).model_dump(mode="json"), indent=2, ensure_ascii=False))
+            else:
+                sub_codes = ", ".join(s.formatted_number for s in (task.subtasks or []))
+                print(f"🗂️ Tarefa-Mãe consolidada {task.code} criada em '3. Plano' ({task.status}).")
+                print(f"Subtarefas ({task.subtasks_total}): {sub_codes}")
+                print(f"Aguardando: executar {task.code}")
+        except Exception as exc:
+            await session.rollback()
+            print(f"❌ Falha ao consolidar tarefas: {exc}", file=sys.stderr)
             sys.exit(1)
 
 
@@ -754,6 +808,33 @@ def build_parser() -> argparse.ArgumentParser:
     p_plan.add_argument("--workspace-id", help="UUID do workspace (opcional)")
     p_plan.add_argument("--json", action="store_true", help="Saída em formato JSON")
 
+    # consolidate
+    p_cons = subparsers.add_parser(
+        "consolidate",
+        help="Consolidar >=2 tarefas abertas/em entrevista em 1 nova Tarefa-Mãe guarda-chuva em '3. Plano'",
+    )
+    p_cons.add_argument("--sources", required=True, help="Códigos XXX-XXX, números ou UUIDs separados por vírgula")
+    p_cons.add_argument("--title", required=True, help="Título consolidado da Tarefa-Mãe")
+    p_cons.add_argument("--plan-markdown", help="Plano técnico consolidado em Markdown")
+    p_cons.add_argument("--plan-file", help="Arquivo Markdown contendo o plano")
+    p_cons.add_argument("--target-files", "--files", dest="target_files", required=True, help="Arquivos-alvo separados por vírgula")
+    p_cons.add_argument("--criteria", required=True, help="Critérios de aceite separados por vírgula")
+    p_cons.add_argument("--verify-cmd", required=True, help="Comando de verificação determinística")
+    p_cons.add_argument("--slice", default="core", help="Fatia vertical principal")
+    p_cons.add_argument("--task-type", "--type", dest="task_type", default="feature", choices=["feature", "bugfix", "refactor", "test", "doc", "chore"])
+    p_cons.add_argument("--priority", default="medium", choices=["low", "medium", "high", "urgent"])
+    p_cons.add_argument("--instruction", help="Instrução consolidada da Tarefa-Mãe")
+    p_cons.add_argument("--description", help="Alias para --instruction")
+    p_cons.add_argument("--interview-summary", help="Resumo da entrevista consolidada")
+    p_cons.add_argument("--execution-prompt", help="Prompt de execução curado opcional")
+    p_cons.add_argument("--project", help="UUID, slug ou domínio do projeto vinculado")
+    p_cons.add_argument("--domain", default=None, help="Domínio alvo")
+    p_cons.add_argument("--branch", help="Branch git opcional")
+    p_cons.add_argument("--agent", default="antigravity", help="Agente alocado")
+    p_cons.add_argument("--author", default="antigravity", help="Autor da consolidação")
+    p_cons.add_argument("--workspace-id", help="UUID do workspace (opcional)")
+    p_cons.add_argument("--json", action="store_true", help="Saída em formato JSON")
+
     # claim
     p_claim = subparsers.add_parser("claim", help="Agente assume a tarefa em '3. Plano' (inicia '4. Em Execução')")
     p_claim.add_argument("task_id", help="Código da tarefa (ex: K7M-9P2), número legado (#001) ou UUID")
@@ -867,6 +948,8 @@ def main() -> None:
         asyncio.run(cmd_reopen_interview(args))
     elif args.command == "plan":
         asyncio.run(cmd_plan(args))
+    elif args.command == "consolidate":
+        asyncio.run(cmd_consolidate(args))
     elif args.command == "claim":
         asyncio.run(cmd_claim(args))
     elif args.command == "note":

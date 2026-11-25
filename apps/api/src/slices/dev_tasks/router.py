@@ -25,6 +25,7 @@ from src.slices.dev_tasks.schemas import (
     DevTaskCompileInterviewResponse,
     DevTaskComplete,
     DevTaskConfirmNew,
+    DevTaskConsolidate,
     DevTaskCreate,
     DevTaskDraftPlanRequest,
     DevTaskDraftPlanResponse,
@@ -54,6 +55,7 @@ from src.slices.dev_tasks.service import (
     claim_dev_task,
     complete_dev_task,
     confirm_new_dev_task,
+    consolidate_dev_tasks,
     create_dev_task,
     delete_dev_task,
     execute_dev_task,
@@ -189,6 +191,34 @@ async def promote_release(
         promoted_codes=[t.code for t in promoted],
         items=[DevTaskResponse.model_validate(t) for t in promoted],
     )
+
+
+@router.post("/consolidate", response_model=DevTaskResponse, status_code=status.HTTP_201_CREATED)
+async def consolidate(
+    workspace_id: uuid.UUID,
+    req: DevTaskConsolidate,
+    current_user: Annotated[User, Depends(get_current_user)],
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+    request: Request,
+) -> DevTaskResponse:
+    _ = membership
+    task = await consolidate_dev_tasks(
+        session=session,
+        workspace_id=workspace_id,
+        req=req,
+        created_by_id=current_user.id,
+    )
+    await log_audit_event(
+        action="dev_task.consolidated",
+        resource_type="dev_task",
+        resource_id=str(task.id),
+        workspace_id=workspace_id,
+        user_id=current_user.id,
+        user_email=current_user.email,
+        request=request,
+    )
+    return DevTaskResponse.model_validate(task)
 
 
 @router.get("/{task_id}", response_model=DevTaskResponse)

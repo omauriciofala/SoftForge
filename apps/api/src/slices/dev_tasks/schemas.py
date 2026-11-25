@@ -166,6 +166,39 @@ class DevTaskPlan(BaseModel):
     author: str = Field(default="agent", min_length=1, max_length=100, description="Autor que fechou o plano")
 
 
+class DevTaskConsolidate(BaseModel):
+    source_task_ids: list[str] = Field(
+        min_length=2,
+        description="Lista de códigos (XXX-XXX), números ou UUIDs de tarefas abertas/em entrevista a consolidar como subtarefas (>= 2)",
+    )
+    title: str = Field(min_length=2, max_length=200, description="Título consolidado da nova Tarefa-Mãe guarda-chuva")
+    instruction: str | None = Field(default=None, description="Instrução consolidada da Tarefa-Mãe")
+    description: str | None = Field(default=None, description="Alias para instruction")
+    slice_name: str = Field(default="core", min_length=1, max_length=100, description="Fatia vertical principal")
+    task_type: DevTaskType = Field(default=DevTaskType.FEATURE, description="Tipo da tarefa consolidada")
+    priority: DevTaskPriority = Field(default=DevTaskPriority.MEDIUM, description="Prioridade da tarefa consolidada")
+    plan_markdown: str = Field(min_length=2, description="Plano técnico consolidado em Markdown")
+    target_files: list[str] = Field(min_length=1, description="Arquivos-alvo consolidados obrigatórios")
+    acceptance_criteria: list[str] = Field(min_length=1, description="Critérios de aceite consolidados obrigatórios")
+    verification_command: str = Field(min_length=2, max_length=500, description="Comando de verificação determinística")
+    interview_summary: str | None = Field(default=None, description="Resumo da entrevista consolidada")
+    execution_prompt: str | None = Field(default=None, description="Prompt curado de execução opcional")
+    project_id: uuid.UUID | None = Field(default=None, description="ID do projeto vinculado (opcional; herdado das origens)")
+    assistant_id: uuid.UUID | None = Field(default=None, description="ID do assistente de IA vinculado (opcional)")
+    domain_target: str | None = Field(default=None, max_length=120, description="Domínio alvo (opcional; herdado das origens)")
+    git_branch: str | None = Field(default=None, max_length=100, description="Branch git opcional")
+    assigned_agent: str | None = Field(default=None, max_length=100, description="Agente alocado opcional")
+    author: str = Field(default="agent", min_length=1, max_length=100, description="Autor da consolidação")
+
+    @model_validator(mode="after")
+    def reconcile_instruction_and_description(self) -> "DevTaskConsolidate":
+        if self.instruction and not self.description:
+            self.description = self.instruction
+        elif self.description and not self.instruction:
+            self.instruction = self.description
+        return self
+
+
 class DevTaskClaim(BaseModel):
     agent_name: str = Field(min_length=2, max_length=100, description="Nome ou identificador do agente que assume a tarefa")
     terminal_session_id: str | None = Field(default=None, max_length=64, description="UUID da sessão PTY do agente que assumiu a tarefa")
