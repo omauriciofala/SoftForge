@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 tools/scripts/observador.py
-CLI oficial da skill `/observa-softforge.redepronta.com`.
+CLI oficial da skill `/sf-observa`.
 Executa a observação unificada (Produção primeiro, depois Desenvolvimento e Guardrails),
 persiste o relatório em `observer_reports` (visível em /auditoria/observador) e exibe
 o resumo formatado no terminal.

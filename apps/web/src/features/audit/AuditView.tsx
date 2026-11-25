@@ -1033,7 +1033,7 @@ export const AuditView: React.FC = () => {
                   </span>{" "}
                   e guardrails (
                   <code className="font-mono text-[11px] bg-muted px-1 rounded">
-                    /observa-softforge.redepronta.com
+                    /sf-observa
                   </code>
                   ).
                 </CardDescription>
@@ -1045,12 +1045,12 @@ export const AuditView: React.FC = () => {
                   onClick={() =>
                     void handleSendToAgentTerminal(
                       "agy",
-                      "/observa-softforge.redepronta.com"
+                      "/sf-observa"
                     )
                   }
                   disabled={Boolean(dispatchingAgent)}
                   className="h-8 text-xs gap-1.5"
-                  title="Enviar comando /observa-softforge.redepronta.com para Gemini (Agy)"
+                  title="Enviar comando /sf-observa para Gemini (Agy)"
                 >
                   <IconSparkles size={14} stroke={1.75} className="text-primary" />
                   Gemini (Agy)
@@ -1061,12 +1061,12 @@ export const AuditView: React.FC = () => {
                   onClick={() =>
                     void handleSendToAgentTerminal(
                       "hermes",
-                      "/observa-softforge.redepronta.com"
+                      "/sf-observa"
                     )
                   }
                   disabled={Boolean(dispatchingAgent)}
                   className="h-8 text-xs gap-1.5"
-                  title="Enviar comando /observa-softforge.redepronta.com para Hermes"
+                  title="Enviar comando /sf-observa para Hermes"
                 >
                   <IconRobot size={14} stroke={1.75} className="text-amber-500" />
                   Hermes

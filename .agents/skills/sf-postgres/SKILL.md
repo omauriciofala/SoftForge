@@ -1,12 +1,9 @@
 ---
-name: postgres-best-practices
+name: sf-postgres
 description: "Diretrizes de banco de dados do SoftForge (SQLAlchemy 2.0 + Alembic): modelos tipados com Mapped/mapped_column + Uuid herdando de src.core.database.Base, índices em Foreign Keys, prevenção de N+1 (selectinload/joinedload), migrações seguras e compatibilidade SQLite (testes) vs PostgreSQL (produção). Use ao modelar tabelas, escrever consultas ou criar migrações na stack Python/FastAPI."
-risk: safe
-source: community-adapted-softforge
-date_added: "2026-10-11"
 ---
 
-# PostgreSQL & SQLAlchemy Best Practices (SoftForge)
+# Boas Práticas de PostgreSQL e SQLAlchemy 2.0 (`sf-postgres`)
 
 Guia de engenharia de banco relacional **adaptado ao SoftForge** (SQLAlchemy 2.0 assíncrono + Alembic + Pydantic). O multi-tenancy no SoftForge é aplicado por `workspace_id` na camada de aplicação (não por RLS de banco), e o pool de conexões é gerenciado pelo `create_async_engine` do core (`pool_pre_ping=True`).
 
@@ -18,12 +15,12 @@ Guia de engenharia de banco relacional **adaptado ao SoftForge** (SQLAlchemy 2.0
 
 1. **Herdar de `src.core.database.Base`.** Todo modelo em `apps/api/src/slices/<fatia>/models.py` estende o `Base`, que **já fornece** `id` (`Uuid(as_uuid=True)`, PK, index), `created_at` e `updated_at` (UTC). **Não redeclare** esses três campos.
 2. **Separação rígida DTO × ORM:** `models.py` é persistência; `schemas.py` (Pydantic v2) é o contrato público. Nunca devolva um modelo ORM direto à API sem `response_model`/`.model_validate()`.
-3. **Compatibilidade dupla:** 100% dos testes rodam em SQLite (`sqlite+aiosqlite:///:memory:`), e o mesmo código precisa rodar em PostgreSQL em produção — use tipos agnósticos (abaixo).
+3. **Compatibilidade dupla:** os testes do `verify.py` executam em PostgreSQL 16 + `pgvector` no sandbox (`deploy/local/sandbox.sh up`), com fallback rápido em SQLite (`sqlite+aiosqlite:///:memory:`) — use tipos agnósticos abaixo.
 4. **Frame de sessão:** a sessão assíncrona vem de `get_db()` (`src.core.database`); o `engine` usa `pool_pre_ping=True`.
 
 ---
 
-## 2. Padrão real de modelo (SQLAlchemy 2.0 tipado)
+## 2. Padrão Real de Modelo (SQLAlchemy 2.0 Tipado)
 
 Referência fiel — veja `src/slices/workspaces/models.py`:
 
@@ -54,7 +51,7 @@ class StoredFile(Base):
 Regras do padrão:
 - **UUID como `Uuid(as_uuid=True)`** com `default=uuid.uuid4` (via Base) — indexável em B-Tree, idêntico em SQLite e Postgres.
 - **`Mapped[type]` + `mapped_column(...)`** (não `Column`). Tipos `Mapped[str | None]` para colunas opcionais.
-- **Enums com `native_enum=False`** `String` guardado (compatível SQLite/Postgres; **não** use `Enum(..., native_enum=True)` que SQLite não suporta).
+- **Enums com `native_enum=False`** armazenando `String` (compatível SQLite/Postgres; **não** use `Enum(..., native_enum=True)` que o SQLite não suporta).
 - **JSON com `sqlalchemy.JSON`** (vira `json` no SQLite e `json/jsonb` no Postgres).
 - **Datas UTC com `DateTime(timezone=True)`.**
 - **Convenção de nomenclatura** já definida no `Base` (`POSTGRES_NAMING_CONVENTION`) — constraints/Alembic geram nomes estáveis (`fk_...`, `ix_...`).
@@ -102,12 +99,12 @@ tasks = (await session.scalars(stmt)).all()
 
 ---
 
-## 5. Migrações seguras com Alembic
+## 5. Migrações Seguras com Alembic
 
 1. **Geração e validação no guardrail:**
    ```bash
-   make migrate            # = docker compose exec api alembic upgrade heads
-   python tools/scripts/verify.py   # valida migrate.py sql (gera SQL sem aplicar)
+   python3 tools/scripts/migrate.py makemigrations "add <recurso>"
+   python3 tools/scripts/verify.py   # valida migrate.py sql e alembic heads único
    ```
 2. **Índice em tabela volumosa (só Postgres) sem lock:** `postgresql_concurrently=True`.
 3. **Default não-bloqueante em `NOT NULL` nova:** use constante (`server_default="false"` / `"0"`); o Postgres aplica em metadados sem reescrever a tabela.
@@ -115,7 +112,7 @@ tasks = (await session.scalars(stmt)).all()
 
 ---
 
-## 6. Tipos de dados agnósticos (SQLite dev ⇄ Postgres prod)
+## 6. Tipos de Dados Agnósticos (SQLite ⇄ Postgres)
 
 | Caso | Tipo |
 |---|---|
@@ -126,7 +123,7 @@ tasks = (await session.scalars(stmt)).all()
 | Enumerado | `Enum(..., native_enum=False)` (armazena `String`) |
 | Booleano | `Boolean` |
 
-**Sofora literalmente em SQLite e em Postgres:** evite tipos Postgres-only na definição (`ARRAY`, `JSONB`, `TSVECTOR`, `BYTEA`) quando o dado precisa de teste em SQLite — use `JSON`/`String` compatíveis. Se produção exigir um recurso Postgres-only (ex.: full-text `tsvector`), faça a particularidade num **migration separate** Postgres-guarded, não no modelo compartilhado.
+**Funciona literalmente em SQLite e em Postgres:** evite tipos Postgres-only na definição (`ARRAY`, `JSONB`, `TSVECTOR`, `BYTEA`) quando o dado precisar de fallback SQLite — use `JSON`/`String` compatíveis. Se produção exigir recurso específico de Postgres, proteja por dialeto na migração, não no modelo compartilhado (salvo extensões explicitamente adotadas com Postgres sandbox ativo, como `pgvector`).
 
 ---
 

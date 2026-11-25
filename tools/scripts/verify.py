@@ -474,6 +474,16 @@ def main(argv: list[str] | None = None) -> None:
         ):
             success = False
 
+    # 0.25 Validação de Nomenclatura de Skills (check_skill_naming.py)
+    skill_naming_script = root_dir / "tools" / "scripts" / "check_skill_naming.py"
+    if skill_naming_script.exists():
+        if not run_step(
+            "Skills Naming & Governance Guard (check_skill_naming.py)",
+            [py_exec, str(skill_naming_script)],
+            cwd=root_dir,
+        ):
+            success = False
+
     # 0.5 Sincronização Automática do Portal de Documentação (/docs/* <- docs/pt-br/*.md)
     sync_docs_script = root_dir / "tools" / "scripts" / "sync_docs_portal.py"
     if sync_docs_script.exists():

@@ -24,7 +24,7 @@ CoreDebian) e reside em `scripts/sf-atualiza-prod.sh`.
 
 1. **`dev` limpo (`Git Clean`):** todas as mudanças validadas commitadas em
    `/var/www/dev-softforge.redepronta.com` (branch `dev`).
-2. **`4. Homologação` populada:** as entregas descritas na seção
+2. **`5. Homologação` populada:** as entregas descritas na seção
    `## 🚧 [Em Homologação — DEV]` de
    `/home/mol/Obsidian/Cerebro/5. Agêntico/Projetos/softforge.redepronta.com/Change-log.md`.
 3. **Guardrails verdes** em `dev`: `./tools/sf-cli/target/release/sf audit-design` e
@@ -57,7 +57,7 @@ CoreDebian) e reside em `scripts/sf-atualiza-prod.sh`.
   `whatsapp-gateway` são recriados (`--no-deps`).
 - **Pipeline:** Git Clean → `rsync dev→prod` → commit/push em produção → injeção de
   `APP_VERSION` em `.env.prod` → `build`/`up` → `alembic upgrade heads` → healthcheck →
-  **tag SemVer de patch (`vX.Y.z`)** → `promote-release` (4. Homologação → 5. Concluída) →
+  **tag SemVer de patch (`vX.Y.z`)** → `promote-release` (5. Homologação → 6. Concluída) →
   atualização de `Change-log.md`/`Ficha-Tecnica.md`/`INDEX.md` no Obsidian.
 - **Disponibilidade:** a API em produção opera em réplica única no `agy1`. **Nunca** declare
   "zero downtime". Promoções rotineiras: *sem recriação dos serviços de dados, com breve
