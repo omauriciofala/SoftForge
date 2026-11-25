@@ -274,6 +274,9 @@ class ConversaThreadMessageResponse(BaseModel):
     media_url: str | None = None
     media_mime_type: str | None = None
     media_filename: str | None = None
+    media_thumbnail_url: str | None = None
+    media_page_count: int | None = None
+    media_file_size_bytes: int | None = None
     caption: str | None = None
     album_id: str | None = None
     stored_file_id: uuid.UUID | None = None
@@ -446,6 +449,9 @@ class ConversaGroupMessageResponse(BaseModel):
     media_url: str | None = None
     media_mime_type: str | None = None
     media_filename: str | None = None
+    media_thumbnail_url: str | None = None
+    media_page_count: int | None = None
+    media_file_size_bytes: int | None = None
     caption: str | None = None
     album_id: str | None = None
     stored_file_id: uuid.UUID | None = None

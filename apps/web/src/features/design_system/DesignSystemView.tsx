@@ -18,6 +18,7 @@ import { SearchableSelect, type SearchableOption } from "@/components/ui/searcha
 import { Switch } from "@/components/ui/switch";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { ActionMenu, ActionMenuItem, ActionMenuSeparator } from "@/components/ui/action-menu";
+import { ChevronActionMenu } from "@/components/ui/chevron-action-menu";
 import { ListingFilters, ListingHeader, PageHeader } from "@/components/ui/page-header";
 import { PeriodListingFilters } from "@/components/ui/period-listing-filters";
 import { DataTableCard, EmptyState } from "@/components/ui/data-table-card";
@@ -40,6 +41,8 @@ import { FEATURE_META } from "./meta";
 import { WireframeBlueprintSection } from "./WireframeBlueprintSection";
 import {
   IconAlertTriangle,
+  IconArrowBackUp,
+  IconArrowForwardUp,
   IconBell,
   IconBrain,
   IconBrandWhatsapp,
@@ -1090,8 +1093,7 @@ export const DesignSystemView: React.FC = () => {
             </div>
           )}
 
-          {/* 7. SEÇÃO: BOTÕES & MENU KEBAB */}
-          {/* Regra Pétrea (DESIGN.md §4): Todo <ActionMenuItem /> exige ícone à esquerda + rótulo à direita; dropdown em Portal fixed com auto-flip. */}
+          {/* 7. SEÇÃO: BOTÕES */}
           {activeSection.id === "botoes-acoes" && (
             <div className="space-y-5">
               <Card className="border-border">
@@ -1123,9 +1125,19 @@ export const DesignSystemView: React.FC = () => {
                       <span>Excluir</span>
                     </Button>
                   </div>
+
+                  <CodeSnippetBlock
+                    title="<Button />"
+                    code={CODE_SNIPPETS.buttonsOnly}
+                  />
                 </CardContent>
               </Card>
+            </div>
+          )}
 
+          {/* 8. SEÇÃO: MENUS DE AÇÃO */}
+          {activeSection.id === "menus-acao" && (
+            <div className="space-y-5">
               <Card className="border-border">
                 <CardHeader>
                   <CardTitle className="text-sm font-bold">
@@ -1165,10 +1177,109 @@ export const DesignSystemView: React.FC = () => {
                       </span>
                     )}
                   </div>
+                </CardContent>
+              </Card>
+
+              <Card className="border-border">
+                <CardHeader>
+                  <CardTitle className="text-sm font-bold">
+                    Menu de Seta (&lt;ChevronActionMenu /&gt;)
+                  </CardTitle>
+                </CardHeader>
+                <CardContent className="space-y-4">
+                  <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+                    <div className="group relative rounded-lg border border-border bg-card p-3.5 pr-9">
+                      <ChevronActionMenu
+                        title="Opções do cartão"
+                        triggerTestId="demo-chevron-default"
+                        onOpenChange={() => {}}
+                      >
+                        <ActionMenuItem
+                          icon={<IconArrowBackUp size={14} />}
+                          label="Responder"
+                          onClick={() => setLastActionFeedback("Responder")}
+                        />
+                        <ActionMenuItem
+                          icon={<IconArrowForwardUp size={14} />}
+                          label="Encaminhar"
+                          onClick={() => setLastActionFeedback("Encaminhar")}
+                        />
+                        <ActionMenuItem
+                          icon={<IconDownload size={14} />}
+                          label="Baixar"
+                          onClick={() => setLastActionFeedback("Baixar")}
+                        />
+                      </ChevronActionMenu>
+                      <div className="text-xs font-semibold text-foreground">Cartão padrão</div>
+                      <div className="mt-1 text-[11px] text-muted-foreground">
+                        Hover (revealOnHover)
+                      </div>
+                    </div>
+
+                    <div className="group relative h-24 overflow-hidden rounded-lg border border-border bg-white p-3.5 pr-9">
+                      <ChevronActionMenu
+                        title="Opções da mídia"
+                        surface="media"
+                        triggerTestId="demo-chevron-media"
+                      >
+                        <ActionMenuItem
+                          icon={<IconArrowForwardUp size={14} />}
+                          label="Encaminhar"
+                          onClick={() => setLastActionFeedback("Encaminhar")}
+                        />
+                        <ActionMenuItem
+                          icon={<IconDownload size={14} />}
+                          label="Baixar"
+                          onClick={() => setLastActionFeedback("Baixar")}
+                        />
+                        <ActionMenuItem
+                          icon={<IconFolders size={14} />}
+                          label="Arquivos"
+                          onClick={() => setLastActionFeedback("Arquivos")}
+                        />
+                      </ChevronActionMenu>
+                      <div className="text-xs font-semibold text-slate-900">Mídia / PDF</div>
+                      <div className="mt-1 text-[11px] text-slate-600">
+                        Contraste alto (surface="media")
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-3 rounded-lg border border-border bg-muted/20 p-3.5">
+                      <div>
+                        <div className="text-xs font-semibold text-foreground">Fixo inline</div>
+                        <div className="mt-1 text-[11px] text-muted-foreground">
+                          Sempre visível
+                        </div>
+                      </div>
+                      <ChevronActionMenu
+                        title="Opções fixas"
+                        revealOnHover={false}
+                        placement="inline"
+                        triggerTestId="demo-chevron-inline"
+                      >
+                        <ActionMenuItem
+                          icon={<IconEye size={14} />}
+                          label="Visualizar"
+                          onClick={() => setLastActionFeedback("Visualizar")}
+                        />
+                        <ActionMenuItem
+                          icon={<IconDownload size={14} />}
+                          label="Baixar"
+                          onClick={() => setLastActionFeedback("Baixar")}
+                        />
+                      </ChevronActionMenu>
+                    </div>
+                  </div>
+
+                  {lastActionFeedback && (
+                    <div className="text-xs font-medium text-primary">
+                      {lastActionFeedback}
+                    </div>
+                  )}
 
                   <CodeSnippetBlock
-                    title="<Button /> e <ActionMenu />"
-                    code={CODE_SNIPPETS.buttonsAndKebab}
+                    title="<ActionMenu /> e <ChevronActionMenu />"
+                    code={CODE_SNIPPETS.actionMenus}
                   />
                 </CardContent>
               </Card>

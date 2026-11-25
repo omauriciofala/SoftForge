@@ -21,15 +21,3 @@ export function getChatDocumentIconBoxClass(isOutbound: boolean): string {
     ? "bg-card border-primary/20"
     : "bg-background border-border";
 }
-
-export function getChatDocumentSecondaryBtnClass(isOutbound: boolean): string {
-  return isOutbound
-    ? "bg-card border-primary/25 hover:bg-muted/70 text-foreground"
-    : "bg-background border-border hover:bg-muted text-foreground";
-}
-
-export function getChatDocumentDownloadBtnClass(isOutbound: boolean): string {
-  return isOutbound
-    ? "bg-primary/15 hover:bg-primary/25 text-primary border-primary/30"
-    : "bg-primary text-primary-foreground border-primary hover:opacity-90";
-}

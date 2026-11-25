@@ -278,7 +278,8 @@ describe("Tarefa #152 — Separação Nome × Legenda de Anexos e Ladrilho Whats
 
     expect(await screen.findByText("orcamento_obra.pdf")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Gerenciar Canais" })).toBeNull();
-    expect(screen.getByText("Documento · PDF · ARQ-0010")).toBeTruthy();
+    expect(screen.getByText("PDF")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "ARQ-0010" })).toBeTruthy();
     expect(screen.getByText("Segue orçamento assinado")).toBeTruthy();
 
     // Legenda do álbum exibida exatamente 1 vez abaixo do ladrilho

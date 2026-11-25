@@ -1,13 +1,10 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
-  IconArrowForwardUp,
   IconBrandWhatsapp,
   IconCheck,
   IconChevronLeft,
   IconChevronUp,
-  IconDownload,
   IconEdit,
-  IconExternalLink,
   IconFilter,
   IconFolders,
   IconLayoutSidebarRightCollapse,
@@ -27,14 +24,16 @@ import {
 import { AXIOS_INSTANCE } from "@/lib/api-client";
 import { FichaAvatarHero } from "@/components/ui/avatar-lightbox-modal";
 import { Button } from "@/components/ui/button";
+import { ChatDocumentCard, isPdfDocument } from "@/components/ui/chat-document-card";
 import {
   buildConversationGallery,
   ChatGalleryModal,
   ChatMediaLightbox,
-  renderChatDocumentIcon,
   resolveChatDocumentMeta,
+  type GalleryDocItem,
   type GalleryMediaItem,
 } from "@/components/ui/chat-gallery-modal";
+import { ChatPdfViewerModal } from "@/components/ui/chat-pdf-viewer-modal";
 import {
   ChatImageMosaic,
   groupTimelineMessages,
@@ -103,10 +102,6 @@ import {
 import { useExclusiveMediaPlayback } from "@/features/conversa_inbox/components/exclusiveMediaPlayback";
 import {
   getChatBubbleSurfaceClass,
-  getChatDocumentCardClass,
-  getChatDocumentDownloadBtnClass,
-  getChatDocumentIconBoxClass,
-  getChatDocumentSecondaryBtnClass,
   getChatStorageChipClass,
 } from "@/features/conversa_inbox/components/chatBubbleStyles";
 import { AttachmentModal } from "@/features/storage/AttachmentModal";
@@ -147,6 +142,9 @@ interface ConversaGroupMessageItem {
   media_url?: string | null;
   media_mime_type?: string | null;
   media_filename?: string | null;
+  media_thumbnail_url?: string | null;
+  media_page_count?: number | null;
+  media_file_size_bytes?: number | null;
   stored_file_id?: string | null;
   stored_file_code?: string | null;
   media_deleted?: boolean;
@@ -206,7 +204,7 @@ function buildGroupMessagesSignature(items: ConversaGroupMessageItem[]): string 
     .slice(-20)
     .map(
       (m) =>
-        `${m.id}:${m.media_deleted ? 1 : 0}:${m.stored_file_code || ""}:${m.media_url || ""}:${m.quoted_message_id || ""}:${m.body.slice(0, 64)}:${Object.keys(m.metadata_json || {}).length}:${m.transcription_status || ""}:${(m.transcription_text || "").slice(0, 32)}`
+        `${m.id}:${m.media_deleted ? 1 : 0}:${m.stored_file_code || ""}:${m.media_url || ""}:${m.media_thumbnail_url || ""}:${m.media_page_count ?? ""}:${m.quoted_message_id || ""}:${m.body.slice(0, 64)}:${Object.keys(m.metadata_json || {}).length}:${m.transcription_status || ""}:${(m.transcription_text || "").slice(0, 32)}`
     )
     .join(",");
   return `${items.length}|${transcribedCount}|${first.id}|${last.id}|${tail}`;
@@ -348,6 +346,7 @@ interface GroupMessageTimelineProps {
   onLoadOlderMessages: () => void;
   onOpenLightbox: (index: number) => void;
   onOpenStoredFileStudio: (fileCodeOrId: string) => void;
+  onOpenPdfViewer: (msg: ConversaGroupMessageItem) => void;
   onReplyMessage: (msg: ConversaGroupMessageItem) => void;
   onForwardMessage: (msgs: ConversaGroupMessageItem[]) => void;
   onJumpToMessage: (messageId: string) => void;
@@ -375,6 +374,7 @@ const GroupMessageTimeline: React.FC<GroupMessageTimelineProps> = React.memo(
     onLoadOlderMessages,
     onOpenLightbox,
     onOpenStoredFileStudio,
+    onOpenPdfViewer,
     onReplyMessage,
     onForwardMessage,
     onJumpToMessage,
@@ -526,9 +526,19 @@ const GroupMessageTimeline: React.FC<GroupMessageTimelineProps> = React.memo(
                           ? () => onForwardMessage(entry.messages.filter((c) => !c.media_deleted))
                           : undefined
                       }
+                      onOpenStorageStudio={
+                        studioChildren.length > 0
+                          ? () =>
+                              onOpenStoredFileStudio(
+                                studioChildren[0].stored_file_code ||
+                                  studioChildren[0].stored_file_id!
+                              )
+                          : undefined
+                      }
                       unregisteredContacts={albumUnregisteredContacts}
                       onInsertContact={contactCards?.onInsertContact}
                       isOutbound={isOutbound}
+                      surface={!primary.media_deleted ? "media" : "default"}
                     />
                     <div className="font-semibold text-[11px] opacity-85 pr-5">
                       {albumDirectTarget ? (
@@ -662,6 +672,14 @@ const GroupMessageTimeline: React.FC<GroupMessageTimelineProps> = React.memo(
                 )
               : [];
 
+          const hasTopVisualMedia =
+            !m.media_deleted &&
+            ((m.message_type === "image" && Boolean(m.media_url)) ||
+              (isDoc &&
+                Boolean(docMeta) &&
+                isPdfDocument(docMeta?.ext, m.media_mime_type) &&
+                Boolean(m.media_thumbnail_url)));
+
           return (
             <React.Fragment key={m.id}>
               {entry.showDateDivider && <ChatDateDivider isoDate={m.created_at} />}
@@ -704,9 +722,18 @@ const GroupMessageTimeline: React.FC<GroupMessageTimelineProps> = React.memo(
                         }
                       : undefined
                   }
+                  onOpenStorageStudio={
+                    m.stored_file_id && !m.media_deleted
+                      ? () =>
+                          onOpenStoredFileStudio(
+                            m.stored_file_code || m.stored_file_id!
+                          )
+                      : undefined
+                  }
                   unregisteredContacts={msgUnregisteredContacts}
                   onInsertContact={contactCards?.onInsertContact}
                   isOutbound={isOutbound}
+                  surface={hasTopVisualMedia ? "media" : "default"}
                 />
                 {(() => {
                   const directTarget = resolveClickableGroupSenderTarget(
@@ -812,82 +839,42 @@ const GroupMessageTimeline: React.FC<GroupMessageTimelineProps> = React.memo(
                   </>
                 )}
                 {isDoc && docMeta && !m.media_deleted && (
-                  <div
-                    className={cn(
-                      "flex items-center justify-between gap-3 rounded-xl p-2.5 my-1 border",
-                      getChatDocumentCardClass(isOutbound)
-                    )}
-                  >
-                    <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                      <div
-                        className={cn(
-                          "h-9 w-9 rounded-lg flex items-center justify-center shrink-0 border",
-                          getChatDocumentIconBoxClass(isOutbound)
-                        )}
-                      >
-                        {renderChatDocumentIcon(docMeta.ext)}
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        <div
-                          className="text-xs font-semibold truncate"
-                          title={docMeta.displayTitle}
-                        >
-                          {docMeta.displayTitle}
-                        </div>
-                        <div className="text-[10px] opacity-80 font-mono uppercase">
-                          Documento · {docMeta.ext}
-                          {m.stored_file_code ? ` · ${m.stored_file_code}` : ""}
-                        </div>
-                      </div>
-                    </div>
-
-                    {m.media_url ? (
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        <a
-                          href={withAuthMediaUrl(m.media_url)}
-                          target="_blank"
-                          rel="noreferrer"
-                          title="Visualizar documento em nova aba"
-                          className={cn(
-                            "inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition-colors border",
-                            getChatDocumentSecondaryBtnClass(isOutbound)
-                          )}
-                        >
-                          <IconExternalLink size={13} />
-                          <span>Abrir</span>
-                        </a>
-                        <a
-                          href={withAuthMediaUrl(m.media_url)}
-                          download={docMeta.displayTitle}
-                          title="Baixar arquivo"
-                          className={cn(
-                            "inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition-colors border",
-                            getChatDocumentDownloadBtnClass(isOutbound)
-                          )}
-                        >
-                          <IconDownload size={13} />
-                          <span>Baixar</span>
-                        </a>
-                        <button
-                          type="button"
-                          onClick={() => onForwardMessage([m])}
-                          data-testid={`group-doc-forward-btn-${m.id}`}
-                          title="Encaminhar documento"
-                          className={cn(
-                            "inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition-colors border",
-                            getChatDocumentSecondaryBtnClass(isOutbound)
-                          )}
-                        >
-                          <IconArrowForwardUp size={13} />
-                          <span>Encaminhar</span>
-                        </button>
-                      </div>
-                    ) : (
-                      <span className="text-[10px] opacity-70 italic shrink-0">
-                        Sem arquivo
-                      </span>
-                    )}
-                  </div>
+                  <ChatDocumentCard
+                    title={docMeta.displayTitle}
+                    ext={docMeta.ext}
+                    mimeType={m.media_mime_type}
+                    mediaUrl={m.media_url}
+                    thumbnailUrl={m.media_thumbnail_url}
+                    pageCount={m.media_page_count}
+                    fileSizeBytes={m.media_file_size_bytes}
+                    storedFileCode={m.stored_file_code}
+                    isOutbound={isOutbound}
+                    onClick={() => {
+                      if (isPdfDocument(docMeta.ext, m.media_mime_type) && m.media_url) {
+                        onOpenPdfViewer(m);
+                        return;
+                      }
+                      if (m.stored_file_id) {
+                        onOpenStoredFileStudio(m.stored_file_code || m.stored_file_id);
+                        return;
+                      }
+                      if (m.media_url) {
+                        void downloadChatMediaFile(
+                          m.media_url,
+                          buildFriendlyMediaFilename({
+                            mediaType: m.message_type,
+                            contactName:
+                              resolveGroupMessageSenderDisplayName(m, participantLookup) ||
+                              groupSubject,
+                            createdAt: m.created_at,
+                            mediaFilename: m.media_filename,
+                            mediaMimeType: m.media_mime_type,
+                            mediaUrl: m.media_url,
+                          })
+                        );
+                      }
+                    }}
+                  />
                 )}
                 {m.stored_file_id && !m.media_deleted && (
                   <div className="flex justify-end pt-0.5">
@@ -1002,6 +989,7 @@ export const ConversaGroupsView: React.FC = () => {
   const [loadingParticipants, setLoadingParticipants] = useState(false);
   const [replyTarget, setReplyTarget] = useState<QuotedReplyDraft | null>(null);
   const [forwardPayload, setForwardPayload] = useState<ForwardablePayload | null>(null);
+  const [pdfViewerTarget, setPdfViewerTarget] = useState<ConversaGroupMessageItem | null>(null);
   const [insertContactDraft, setInsertContactDraft] =
     useState<DetectedMessageContact | null>(null);
   const [isRenameGroupOpen, setIsRenameGroupOpen] = useState(false);
@@ -2317,6 +2305,7 @@ export const ConversaGroupsView: React.FC = () => {
                   onLoadOlderMessages={handleLoadOlderMessages}
                   onOpenLightbox={setLightboxIndex}
                   onOpenStoredFileStudio={handleOpenStoredFileStudio}
+                  onOpenPdfViewer={setPdfViewerTarget}
                   onReplyMessage={handleSelectReplyMessage}
                   onForwardMessage={handleOpenForwardMessages}
                   onJumpToMessage={handleJumpToMessage}
@@ -2372,6 +2361,24 @@ export const ConversaGroupsView: React.FC = () => {
               onSelectMedia={(index: number) => {
                 setIsGalleryOpen(false);
                 setLightboxIndex(index);
+              }}
+              onOpenDocument={(doc: GalleryDocItem) => {
+                const matched = messages.find((item) => item.id === doc.messageId);
+                if (isPdfDocument(doc.ext, doc.mimeType) && doc.url) {
+                  setIsGalleryOpen(false);
+                  if (matched) {
+                    setPdfViewerTarget(matched);
+                  }
+                  return;
+                }
+                if (doc.storedFileId) {
+                  setIsGalleryOpen(false);
+                  void handleOpenStoredFileStudio(doc.storedFileCode || doc.storedFileId);
+                  return;
+                }
+                if (doc.url) {
+                  void downloadChatMediaFile(doc.url, doc.fileName);
+                }
               }}
               onJumpToMessage={handleJumpToMessage}
               onForwardMessage={handleOpenForwardByMessageId}
@@ -2907,6 +2914,52 @@ export const ConversaGroupsView: React.FC = () => {
           void handleAfterGroupMessageSent();
         }}
       />
+
+      {pdfViewerTarget && (() => {
+        const viewerMeta = resolveChatDocumentMeta(
+          pdfViewerTarget.body,
+          pdfViewerTarget.media_url,
+          pdfViewerTarget.media_mime_type,
+          pdfViewerTarget.media_filename,
+          pdfViewerTarget.caption
+        );
+        return (
+          <ChatPdfViewerModal
+            open
+            onClose={() => setPdfViewerTarget(null)}
+            url={pdfViewerTarget.media_url || null}
+            fileName={viewerMeta.displayTitle}
+            pageCount={pdfViewerTarget.media_page_count}
+            fileSizeBytes={pdfViewerTarget.media_file_size_bytes}
+            onDownload={
+              pdfViewerTarget.media_url
+                ? () => {
+                    void downloadChatMediaFile(
+                      pdfViewerTarget.media_url!,
+                      buildFriendlyMediaFilename({
+                        mediaType: pdfViewerTarget.message_type,
+                        contactName:
+                          resolveGroupMessageSenderDisplayName(
+                            pdfViewerTarget,
+                            participantLookup
+                          ) || activeGroup?.subject,
+                        createdAt: pdfViewerTarget.created_at,
+                        mediaFilename: pdfViewerTarget.media_filename,
+                        mediaMimeType: pdfViewerTarget.media_mime_type,
+                        mediaUrl: pdfViewerTarget.media_url,
+                      })
+                    );
+                  }
+                : undefined
+            }
+            onForward={
+              !pdfViewerTarget.media_deleted
+                ? () => handleOpenForwardMessages([pdfViewerTarget])
+                : undefined
+            }
+          />
+        );
+      })()}
 
       <SliceSettingsDrawer
         open={isSliceDrawerOpen}

@@ -6,8 +6,13 @@ import zlib
 
 import pytest
 from httpx import AsyncClient
+from PIL import Image
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.config import settings
+from src.slices.storage.core_io import resolve_local_storage_file_path
+from src.slices.storage.models import StoredFile
 
 
 @pytest.fixture(autouse=True)
@@ -1395,6 +1400,98 @@ async def test_storage_repo_explorer_uses_configurable_repo_root(
     assert exp_data["root_path"] == str(custom_root)
     assert exp_data["stats"]["root_path"] == str(custom_root)
     assert f"({custom_root})" in exp_data["current_name"]
+
+
+def _make_sample_pdf(pages: int = 2) -> bytes:
+    """Gera um PDF multi-página válido em memória usando Pillow."""
+    imgs = [
+        Image.new("RGB", (320, 440), (240 - idx * 20, 245, 255))
+        for idx in range(pages)
+    ]
+    buf = io.BytesIO()
+    imgs[0].save(buf, format="PDF", save_all=True, append_images=imgs[1:])
+    return buf.getvalue()
+
+
+@pytest.mark.asyncio
+async def test_storage_pdf_thumbnail_generation_lazy_and_corrupt_fallback(
+    client: AsyncClient,
+    db_session: AsyncSession,
+) -> None:
+    """Valida geração WebP de PDF, page_count, geração lazy sob demanda e fallback 404 para PDF corrompido."""
+    email = f"pdf_user_{uuid.uuid4().hex[:6]}@softforge.com"
+    await client.post(
+        "/api/v1/auth/register",
+        json={"email": email, "password": "Password123!", "full_name": "PDF Tester"},
+    )
+    login_resp = await client.post(
+        "/api/v1/auth/login",
+        json={"email": email, "password": "Password123!"},
+    )
+    headers = {"Authorization": f"Bearer {login_resp.json()['access_token']}"}
+
+    ws_resp = await client.post(
+        "/api/v1/workspaces",
+        json={"name": "PDF Workspace", "slug": f"pdf-ws-{uuid.uuid4().hex[:6]}"},
+        headers=headers,
+    )
+    ws_id = ws_resp.json()["id"]
+
+    # 1. Upload de PDF válido com 2 páginas -> gera miniatura WebP + page_count=2
+    pdf_bytes = _make_sample_pdf(pages=2)
+    up_resp = await client.post(
+        f"/api/v1/workspaces/{ws_id}/storage/upload",
+        files={"file": ("contrato_locacao.pdf", pdf_bytes, "application/pdf")},
+        headers=headers,
+    )
+    assert up_resp.status_code == 201
+    up_data = up_resp.json()
+    file_id = up_data["id"]
+    file_code = up_data["code"]
+    assert up_data["metadata_json"].get("page_count") == 2
+    assert up_data["thumbnail_url"]
+    assert f"/api/v1/storage/files/{file_id}/thumbnail" in up_data["thumbnail_url"]
+
+    thumb_resp = await client.get(up_data["thumbnail_url"], headers=headers)
+    assert thumb_resp.status_code == 200
+    assert "image/webp" in thumb_resp.headers["content-type"]
+    assert thumb_resp.content[:4] == b"RIFF"
+    assert b"WEBP" in thumb_resp.content[:16]
+
+    # 2. Simular PDF legado sem thumbnail em cache e sem page_count -> geração lazy no GET /thumbnail
+    stored = (
+        await db_session.execute(select(StoredFile).where(StoredFile.id == uuid.UUID(file_id)))
+    ).scalar_one()
+    assert stored.thumbnail_path
+    old_thumb_file = resolve_local_storage_file_path(stored.thumbnail_path)
+    if old_thumb_file.exists():
+        old_thumb_file.unlink()
+    stored.thumbnail_path = None
+    stored.metadata_json = {}
+    db_session.add(stored)
+    await db_session.commit()
+
+    lazy_resp = await client.get(f"/api/v1/storage/files/{file_id}/thumbnail", headers=headers)
+    assert lazy_resp.status_code == 200
+    assert "image/webp" in lazy_resp.headers["content-type"]
+    assert lazy_resp.content[:4] == b"RIFF"
+    assert b"WEBP" in lazy_resp.content[:16]
+
+    by_code_resp = await client.get(f"/api/v1/workspaces/{ws_id}/storage/by-code/{file_code}", headers=headers)
+    assert by_code_resp.status_code == 200
+    assert by_code_resp.json()["metadata_json"].get("page_count") == 2
+
+    # 3. Upload de PDF corrompido não quebra upload e /thumbnail retorna 404 (nunca application/pdf)
+    corrupt_resp = await client.post(
+        f"/api/v1/workspaces/{ws_id}/storage/upload",
+        files={"file": ("corrompido.pdf", b"%PDF-1.7\ncorrompido-invalido", "application/pdf")},
+        headers=headers,
+    )
+    assert corrupt_resp.status_code == 201
+    corrupt_id = corrupt_resp.json()["id"]
+    corrupt_thumb = await client.get(f"/api/v1/storage/files/{corrupt_id}/thumbnail", headers=headers)
+    assert corrupt_thumb.status_code == 404
+
 
 
 

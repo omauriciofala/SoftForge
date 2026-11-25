@@ -3,32 +3,27 @@ import { createPortal } from "react-dom";
 import { IconDotsVertical } from "@tabler/icons-react";
 import { cn } from "@/lib/utils";
 
-interface ActionMenuContextValue {
+export interface ActionMenuContextValue {
   closeMenu: () => void;
 }
 
-const ActionMenuContext = React.createContext<ActionMenuContextValue>({
+export const ActionMenuContext = React.createContext<ActionMenuContextValue>({
   closeMenu: () => undefined,
 });
 
-export interface ActionMenuProps {
-  children: React.ReactNode;
+export interface UseActionMenuPortalOptions {
   align?: "left" | "right" | "trigger-center";
   side?: "bottom" | "top";
-  title?: string;
   onOpenChange?: (open: boolean) => void;
-  className?: string;
+  highlightTableRow?: boolean;
 }
 
-// Regra Pétrea 2 (DESIGN.md §4): Dropdown renderizado via createPortal(..., document.body) com position: fixed e auto-flip para nunca gerar scroll na tabela.
-export const ActionMenu: React.FC<ActionMenuProps> = ({
-  children,
+export function useActionMenuPortal({
   align = "left",
   side = "bottom",
-  title = "Ações do registro",
   onOpenChange,
-  className,
-}) => {
+  highlightTableRow = false,
+}: UseActionMenuPortalOptions) {
   const [open, setOpen] = React.useState(false);
   const [coords, setCoords] = React.useState<{
     top?: number;
@@ -90,6 +85,7 @@ export const ActionMenu: React.FC<ActionMenuProps> = ({
   }, [open, updatePosition]);
 
   React.useEffect(() => {
+    if (!highlightTableRow) return;
     const tr = triggerRef.current?.closest("tr");
     if (!tr) return;
     if (open) {
@@ -100,7 +96,7 @@ export const ActionMenu: React.FC<ActionMenuProps> = ({
     return () => {
       tr.removeAttribute("data-row-active");
     };
-  }, [open]);
+  }, [open, highlightTableRow]);
 
   React.useEffect(() => {
     if (!open) return;
@@ -148,6 +144,41 @@ export const ActionMenu: React.FC<ActionMenuProps> = ({
       window.removeEventListener("resize", handleScrollOrResize);
     };
   }, [open, updateOpen, updatePosition]);
+
+  return {
+    open,
+    updateOpen,
+    coords,
+    triggerRef,
+    menuRef,
+    updatePosition,
+  };
+}
+
+export interface ActionMenuProps {
+  children: React.ReactNode;
+  align?: "left" | "right" | "trigger-center";
+  side?: "bottom" | "top";
+  title?: string;
+  onOpenChange?: (open: boolean) => void;
+  className?: string;
+}
+
+// Regra Pétrea 2 (DESIGN.md §4): Dropdown renderizado via createPortal(..., document.body) com position: fixed e auto-flip para nunca gerar scroll na tabela.
+export const ActionMenu: React.FC<ActionMenuProps> = ({
+  children,
+  align = "left",
+  side = "bottom",
+  title = "Ações do registro",
+  onOpenChange,
+  className,
+}) => {
+  const { open, updateOpen, coords, triggerRef, menuRef } = useActionMenuPortal({
+    align,
+    side,
+    onOpenChange,
+    highlightTableRow: true,
+  });
 
   return (
     <ActionMenuContext.Provider value={{ closeMenu: () => updateOpen(false) }}>
