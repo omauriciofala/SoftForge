@@ -905,4 +905,160 @@ describe("DevTasksView — Pipeline de 6 Estágios, Subtarefas e Homologação",
       expect(screen.getByText("NOV-222")).toBeInTheDocument();
     });
   });
+
+  it("permite ADMIN responder pergunta em aberto no Drawer para estágios permitidos e oculta em Concluídas", async () => {
+    const taskWithPending = {
+      id: "task-q-1",
+      task_number: 258,
+      code: "G8W-111",
+      formatted_number: "G8W-111",
+      slice_name: "dev_tasks",
+      workspace_id: "ws-1",
+      project_id: null,
+      title: "Responder pergunta pendente",
+      instruction: "Validar resposta via drawer",
+      description: "Validar resposta via drawer",
+      interview_summary: "## Perguntas em Aberto\n- Qual o limite de caracteres por resposta?",
+      plan_markdown: "## Plano Original\n- Etapa 1",
+      execution_prompt: "[G8W] Executar",
+      self_evaluation: {
+        score: 94,
+        readiness: "needs_attention" as const,
+        can_promote_to_plan: true,
+        estimated_tokens: 90,
+        checks: [
+          {
+            id: "open_questions",
+            label: "Perguntas em Aberto",
+            status: "warn" as const,
+            detail: "1 pergunta(s) em aberto aguardando resposta do operador.",
+          },
+        ],
+        open_questions: ["Qual o limite de caracteres por resposta?"],
+        warnings: [],
+        evaluated_at: "2026-11-24T12:00:00Z",
+      },
+      domain_target: "softforge.redepronta.com",
+      task_type: "bugfix",
+      priority: "medium",
+      status: "planned",
+      target_files: ["apps/api/src/slices/dev_tasks/interview.py"],
+      acceptance_criteria: ["Responder pelo drawer"],
+      verification_command: "pytest",
+      verification_output: null,
+      git_branch: "dev",
+      assigned_agent: "antigravity",
+      created_by_id: null,
+      created_at: "2026-11-24T12:00:00Z",
+      updated_at: "2026-11-24T12:00:00Z",
+      subtasks_total: 0,
+      subtasks_completed: 0,
+      subtasks: [],
+      notes: [],
+    };
+
+    const updatedAfterAnswer = {
+      ...taskWithPending,
+      status: "interview",
+      self_evaluation: {
+        score: 100,
+        readiness: "ready" as const,
+        can_promote_to_plan: true,
+        estimated_tokens: 95,
+        checks: [
+          {
+            id: "open_questions",
+            label: "Perguntas em Aberto",
+            status: "pass" as const,
+            detail: "Sem perguntas pendentes ou ambiguidades bloqueantes.",
+          },
+        ],
+        open_questions: [],
+        warnings: [],
+        evaluated_at: "2026-11-24T12:05:00Z",
+      },
+    };
+
+    const completedWithLegacyQuestion = {
+      ...taskWithPending,
+      id: "task-q-2",
+      code: "G8W-222",
+      formatted_number: "G8W-222",
+      title: "Tarefa Concluída",
+      status: "completed",
+    };
+
+    vi.spyOn(AXIOS_INSTANCE, "get").mockImplementation(async (url: string) => {
+      if (url.includes("/dev-tasks/task-q-1")) {
+        return { data: taskWithPending } as never;
+      }
+      if (url.includes("/dev-tasks/task-q-2")) {
+        return { data: completedWithLegacyQuestion } as never;
+      }
+      if (url.includes("/dev-tasks")) {
+        return {
+          data: { items: [taskWithPending, completedWithLegacyQuestion], total: 2 },
+        } as never;
+      }
+      if (url.includes("/projects")) {
+        return { data: { items: [] } } as never;
+      }
+      return { data: [] } as never;
+    });
+
+    const postSpy = vi.spyOn(AXIOS_INSTANCE, "post").mockResolvedValueOnce({
+      data: {
+        task: updatedAfterAnswer,
+        compilation_markdown: "## Decisões\n- Limite de 260 caracteres.",
+        self_evaluation: updatedAfterAnswer.self_evaluation,
+        answered_question: "Qual o limite de caracteres por resposta?",
+      },
+    } as never);
+
+    window.history.replaceState(null, "", "/ia/tarefas/todas");
+
+    render(
+      <RouterProvider>
+        <DashboardLayoutSafeWrapper />
+      </RouterProvider>
+    );
+
+    const rowCode = await screen.findByText("G8W-111");
+    fireEvent.click(rowCode);
+
+    const openQBox = await screen.findByTestId("drawer-open-questions");
+    expect(openQBox.textContent).toContain("Qual o limite de caracteres por resposta?");
+
+    fireEvent.click(screen.getByTestId("drawer-answer-question-btn-0"));
+
+    expect(await screen.findByTestId("answer-question-reopen-hint")).toBeInTheDocument();
+    expect(screen.getByTestId("answer-question-counter").textContent).toBe("0/260");
+
+    const answerInput = screen.getByLabelText("Resposta / Decisão") as HTMLTextAreaElement;
+    fireEvent.change(answerInput, { target: { value: "Limite fixo de 260 caracteres." } });
+    expect(screen.getByTestId("answer-question-counter").textContent).toBe("30/260");
+
+    fireEvent.click(screen.getByTestId("answer-question-submit-btn"));
+
+    await waitFor(() => {
+      expect(postSpy).toHaveBeenCalledWith(
+        "/api/v1/workspaces/ws-1/dev-tasks/task-q-1/interview/answer-question",
+        {
+          question: "Qual o limite de caracteres por resposta?",
+          answer: "Limite fixo de 260 caracteres.",
+        }
+      );
+      expect(screen.getByTestId("drawer-answer-feedback")).toBeInTheDocument();
+      expect(screen.queryByTestId("drawer-open-questions")).toBeNull();
+    });
+
+    // Em tarefa concluída, mesmo se houver open_questions legado, botão Responder NÃO aparece
+    fireEvent.click(screen.getByText("G8W-222"));
+    await screen.findByTestId("drawer-open-questions");
+    expect(screen.queryByTestId("drawer-answer-question-btn-0")).toBeNull();
+  });
 });
+
+function DashboardLayoutSafeWrapper() {
+  return <DevTasksView />;
+}

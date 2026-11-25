@@ -10,15 +10,22 @@ import json
 import logging
 import sys
 from pathlib import Path
+from typing import Any
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.config import settings
 from src.core.database import AsyncSessionLocal, Base, discover_and_import_models, engine
+from src.slices.dev_tasks.interview import evaluate_dev_task_readiness
 from src.slices.dev_tasks.mcp import main as mcp_main
 from src.slices.dev_tasks.mcp import resolve_target_workspace_id
 from src.slices.dev_tasks.models import (
+    DevTask,
     DevTaskNoteType,
     DevTaskPriority,
     DevTaskType,
+    normalize_dev_task_status,
 )
 from src.slices.dev_tasks.schemas import (
     DevTaskApprove,
@@ -511,6 +518,135 @@ async def cmd_fail(args: argparse.Namespace) -> None:
         print(f"⚠️ Tarefa {task.formatted_number} ({task.id}) marcada como {status_label}. Motivo: {args.reason}")
 
 
+async def recalc_readiness_for_workspace(
+    session: AsyncSession,
+    workspace_id: Any,
+    *,
+    stages: list[str],
+    dry_run: bool = False,
+) -> list[dict[str, Any]]:
+    """Recalcula `self_evaluation` das tarefas-raiz nos estágios selecionados sem nova migração."""
+    normalized_stages: list[str] = []
+    for raw in stages:
+        norm = normalize_dev_task_status(raw)
+        if norm and norm not in normalized_stages:
+            normalized_stages.append(norm)
+    if not normalized_stages:
+        normalized_stages = ["interview", "planned", "blocked", "review"]
+
+    stmt = (
+        select(DevTask)
+        .where(
+            DevTask.workspace_id == workspace_id,
+            DevTask.parent_task_id.is_(None),
+            DevTask.status.in_(normalized_stages),
+        )
+        .order_by(DevTask.task_number.asc())
+    )
+    tasks = list((await session.scalars(stmt)).all())
+    results: list[dict[str, Any]] = []
+
+    for t in tasks:
+        prev_eval = t.self_evaluation if isinstance(t.self_evaluation, dict) else None
+        prev_score = prev_eval.get("score") if prev_eval else None
+        prev_readiness = prev_eval.get("readiness") if prev_eval else None
+        prev_open_q = (
+            list(prev_eval.get("open_questions") or [])
+            if prev_eval and isinstance(prev_eval.get("open_questions"), list)
+            else []
+        )
+
+        new_eval = evaluate_dev_task_readiness(
+            title=t.title,
+            instruction=t.description,
+            interview_summary=t.interview_summary,
+            plan_markdown=t.plan_markdown,
+            target_files=t.target_files,
+            acceptance_criteria=t.acceptance_criteria,
+            verification_command=t.verification_command,
+            execution_prompt=t.execution_prompt,
+        )
+        changed = (
+            prev_eval is None
+            or prev_score != new_eval.score
+            or prev_readiness != new_eval.readiness
+            or prev_open_q != new_eval.open_questions
+        )
+        if changed and not dry_run:
+            t.self_evaluation = new_eval.model_dump(mode="json")
+
+        results.append(
+            {
+                "id": str(t.id),
+                "code": t.code,
+                "status": t.status,
+                "changed": changed,
+                "before": {
+                    "score": prev_score,
+                    "readiness": prev_readiness,
+                    "open_questions": prev_open_q,
+                },
+                "after": {
+                    "score": new_eval.score,
+                    "readiness": new_eval.readiness,
+                    "open_questions": list(new_eval.open_questions),
+                },
+            }
+        )
+
+    if not dry_run:
+        await session.flush()
+
+    return results
+
+
+async def cmd_recalc_readiness(args: argparse.Namespace) -> None:
+    await init_db()
+    async with AsyncSessionLocal() as session:
+        ws_id = await resolve_target_workspace_id(session, args.workspace_id)
+        stages = _split_csv(args.stages) or ["interview", "planned", "blocked", "review"]
+        report = await recalc_readiness_for_workspace(
+            session,
+            ws_id,
+            stages=stages,
+            dry_run=bool(args.dry_run),
+        )
+        if not args.dry_run:
+            await session.commit()
+
+        changed_count = sum(1 for item in report if item["changed"])
+        if args.json:
+            print(
+                json.dumps(
+                    {
+                        "workspace_id": str(ws_id),
+                        "dry_run": bool(args.dry_run),
+                        "total_checked": len(report),
+                        "changed_count": changed_count,
+                        "items": report,
+                    },
+                    indent=2,
+                    ensure_ascii=False,
+                )
+            )
+            return
+
+        prefix = "[DRY-RUN] " if args.dry_run else ""
+        print(
+            f"\n🔄 {prefix}recalc-readiness (Workspace: {ws_id} | Verificadas: {len(report)} | Alteradas: {changed_count})"
+        )
+        for item in report:
+            marker = "*" if item["changed"] else "="
+            b = item["before"]
+            a = item["after"]
+            print(
+                f"  {marker} {item['code']} [{item['status']}] "
+                f"score {b['score']}->{a['score']} | "
+                f"readiness {b['readiness']}->{a['readiness']} | "
+                f"perguntas {len(b['open_questions'])}->{len(a['open_questions'])}"
+            )
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="dev_tasks",
@@ -684,6 +820,24 @@ def build_parser() -> argparse.ArgumentParser:
     p_fail.add_argument("--details", help="Detalhes técnicos ou stack trace")
     p_fail.add_argument("--workspace-id", help="UUID do workspace (opcional)")
 
+    # recalc-readiness
+    p_recalc = subparsers.add_parser(
+        "recalc-readiness",
+        help="Recalcula self_evaluation nas tarefas nos estágios selecionados (backfill)",
+    )
+    p_recalc.add_argument(
+        "--stages",
+        default="interview,planned,blocked,review",
+        help="Estágios separados por vírgula (padrão: interview,planned,blocked,review)",
+    )
+    p_recalc.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Simula recálculo sem persistir no banco",
+    )
+    p_recalc.add_argument("--workspace-id", help="UUID do workspace (opcional)")
+    p_recalc.add_argument("--json", action="store_true", help="Saída em formato JSON")
+
     # mcp
     subparsers.add_parser("mcp", help="Executar servidor MCP JSON-RPC 2.0 sobre stdio")
 
@@ -729,6 +883,8 @@ def main() -> None:
         asyncio.run(cmd_complete(args))
     elif args.command == "fail":
         asyncio.run(cmd_fail(args))
+    elif args.command == "recalc-readiness":
+        asyncio.run(cmd_recalc_readiness(args))
 
 
 if __name__ == "__main__":
