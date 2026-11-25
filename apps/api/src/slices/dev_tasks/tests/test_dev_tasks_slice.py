@@ -2625,4 +2625,362 @@ async def test_recalc_readiness_dry_run_and_apply(
     assert refetched_applied.self_evaluation["open_questions"] == []
 
 
+@pytest.mark.asyncio
+async def test_consolidate_dev_tasks_rest_and_submit_lifecycle(
+    client: AsyncClient,
+) -> None:
+    headers, ws_id = await _setup_workspace(
+        client,
+        f"cons_rest_{uuid.uuid4().hex[:6]}@softforge.com",
+        "Consolidate REST Workspace",
+    )
+
+    proj_res = await client.post(
+        f"/api/v1/workspaces/{ws_id}/projects",
+        json={
+            "name": "SoftForge Test",
+            "slug": f"softforge-{uuid.uuid4().hex[:6]}",
+            "kind": "product",
+            "domain": "softforge.redepronta.com",
+            "dev_path": "/var/www/dev-softforge.redepronta.com",
+            "prod_path": "/var/www/softforge.redepronta.com",
+        },
+        headers=headers,
+    )
+    assert proj_res.status_code == 201, proj_res.text
+    proj_id = proj_res.json()["id"]
+
+    # Criar 3 tarefas-raiz no mesmo projeto em estágios distintos: draft, new e interview
+    t_draft_res = await client.post(
+        f"/api/v1/workspaces/{ws_id}/dev-tasks",
+        json={
+            "title": "Origem Rascunho",
+            "instruction": "Item 1 ainda em rascunho.",
+            "slice_name": "dev_tasks",
+            "project_id": proj_id,
+        },
+        headers=headers,
+    )
+    assert t_draft_res.status_code == 201, t_draft_res.text
+    t_draft = t_draft_res.json()
+    assert t_draft["status"] == "draft"
+
+    t_new_res = await client.post(
+        f"/api/v1/workspaces/{ws_id}/dev-tasks",
+        json={
+            "title": "Origem Aberta Confirmada",
+            "instruction": "Item 2 confirmado.",
+            "slice_name": "dev_tasks",
+            "project_id": proj_id,
+            "initial_status": "new",
+        },
+        headers=headers,
+    )
+    assert t_new_res.status_code == 201, t_new_res.text
+    t_new = t_new_res.json()
+    assert t_new["status"] == "new"
+
+    t_iv_create = await client.post(
+        f"/api/v1/workspaces/{ws_id}/dev-tasks",
+        json={
+            "title": "Origem Em Entrevista",
+            "instruction": "Item 3 em entrevista.",
+            "slice_name": "dev_tasks",
+            "project_id": proj_id,
+            "initial_status": "new",
+        },
+        headers=headers,
+    )
+    assert t_iv_create.status_code == 201, t_iv_create.text
+    t_iv_res = await client.post(
+        f"/api/v1/workspaces/{ws_id}/dev-tasks/{t_iv_create.json()['id']}/interview",
+        headers=headers,
+    )
+    assert t_iv_res.status_code == 200, t_iv_res.text
+    t_iv = t_iv_res.json()
+    assert t_iv["status"] == "interview"
+
+    compiled_summary = (
+        "## Objetivo\n- Consolidar 3 tarefas abertas em 1 plano único.\n"
+        "## Contexto\n- Todas pertencem à fatia dev_tasks em softforge.redepronta.com.\n"
+        "## Escopo (Inclui)\n- Implementar ação transacional consolidate.\n"
+        "## Fora de Escopo (Não inclui)\n- Migração Alembic.\n"
+        "## Decisões\n- Criar 1 Tarefa-Mãe guarda-chuva e mover originais para subtarefas.\n"
+        "## Riscos\n- Controlado por validação atômica.\n"
+        "## Perguntas em Aberto\n- Nenhuma pendência bloqueante registrada.\n"
+        "## Arquivos e Áreas Afetadas\n- `apps/api/src/slices/dev_tasks/service.py`\n"
+        "## Critérios de Aceite\n- Todas as 3 subtarefas vinculadas à Mãe.\n"
+        "## Verificação\n- `echo OK`\n"
+    )
+
+    cons_res = await client.post(
+        f"/api/v1/workspaces/{ws_id}/dev-tasks/consolidate",
+        json={
+            "source_task_ids": [t_draft["code"], t_new["code"], t_iv["code"]],
+            "title": "Entrega Consolidada Guarda-Chuva",
+            "slice_name": "dev_tasks",
+            "task_type": "feature",
+            "priority": "high",
+            "plan_markdown": "## Objetivo e Escopo\n- Unificar as 3 entregas.\n## Fora de Escopo\n- Frontend.",
+            "target_files": ["apps/api/src/slices/dev_tasks/service.py"],
+            "acceptance_criteria": ["Mãe em planned com 3 subtarefas"],
+            "verification_command": "echo OK",
+            "interview_summary": compiled_summary,
+            "author": "Operador",
+        },
+        headers=headers,
+    )
+    assert cons_res.status_code == 201, cons_res.text
+    master = cons_res.json()
+    master_code = master["code"]
+    assert master["status"] == "planned"
+    assert master["parent_task_id"] is None
+    assert master["project_id"] == proj_id
+    assert master["domain_target"] == "softforge.redepronta.com"
+    assert master["self_evaluation"]["readiness"] == "ready"
+    assert master["subtasks_total"] == 3
+    assert master["subtasks_completed"] == 0
+    assert {s["code"] for s in master["subtasks"]} == {t_draft["code"], t_new["code"], t_iv["code"]}
+    assert any(master_code in n["content"] and t_draft["code"] in n["content"] for n in master["notes"])
+
+    # Originais sumiram da listagem raiz de abertas (new/draft/interview)
+    for open_st in ("new", "draft", "interview"):
+        root_open = await client.get(
+            f"/api/v1/workspaces/{ws_id}/dev-tasks?status={open_st}&root_only=true",
+            headers=headers,
+        )
+        assert root_open.status_code == 200
+        assert root_open.json()["total"] == 0
+
+    # Cada original agora é subtarefa em 'planned' e registra nota rastreável
+    draft_detail = (
+        await client.get(f"/api/v1/workspaces/{ws_id}/dev-tasks/{t_draft['code']}", headers=headers)
+    ).json()
+    assert draft_detail["parent_task_id"] == master["id"]
+    assert draft_detail["status"] == "planned"
+    assert draft_detail["verification_command"] == "echo OK"
+    draft_notes = " | ".join(n["content"] for n in draft_detail["notes"])
+    assert "confirmado pelo operador" in draft_notes.lower()
+    assert master_code in draft_notes
+
+    # Ciclo de execução: claim na Mãe -> submit bloqueado enquanto subtarefas pendentes -> concluir 3 subtarefas -> submit da Mãe -> review
+    claim_master = await client.post(
+        f"/api/v1/workspaces/{ws_id}/dev-tasks/{master_code}/claim",
+        json={"agent_name": "antigravity"},
+        headers=headers,
+    )
+    assert claim_master.status_code == 200, claim_master.text
+
+    blocked_submit = await client.post(
+        f"/api/v1/workspaces/{ws_id}/dev-tasks/{master_code}/submit",
+        json={"summary": "Tentativa prematura", "dev_commit_sha": "deadbeef", "execute_verification": False},
+        headers=headers,
+    )
+    assert blocked_submit.status_code == 400
+
+    for sub in master["subtasks"]:
+        c_sub = await client.post(
+            f"/api/v1/workspaces/{ws_id}/dev-tasks/{sub['code']}/claim",
+            json={"agent_name": "subagente"},
+            headers=headers,
+        )
+        assert c_sub.status_code == 200, c_sub.text
+        s_sub = await client.post(
+            f"/api/v1/workspaces/{ws_id}/dev-tasks/{sub['code']}/submit",
+            json={"summary": f"Subtarefa {sub['code']} concluída", "execute_verification": False},
+            headers=headers,
+        )
+        assert s_sub.status_code == 200, s_sub.text
+        assert s_sub.json()["status"] == "completed"
+
+    ok_submit = await client.post(
+        f"/api/v1/workspaces/{ws_id}/dev-tasks/{master_code}/submit",
+        json={"summary": "Todas as subtarefas concluídas", "dev_commit_sha": "abc1234", "execute_verification": False},
+        headers=headers,
+    )
+    assert ok_submit.status_code == 200, ok_submit.text
+    submitted = ok_submit.json()
+    assert submitted["status"] == "review"
+    assert submitted["subtasks_completed"] == 3
+    assert submitted["subtasks_total"] == 3
+
+
+@pytest.mark.asyncio
+async def test_consolidate_dev_tasks_mcp_and_validation_rejections(
+    client: AsyncClient,
+    db_session: AsyncSession,
+) -> None:
+    from src.slices.dev_tasks.mcp import execute_slice_tool
+
+    headers, ws_id = await _setup_workspace(
+        client,
+        f"cons_mcp_{uuid.uuid4().hex[:6]}@softforge.com",
+        "Consolidate Validation & MCP Workspace",
+    )
+
+    proj_a = (
+        await client.post(
+            f"/api/v1/workspaces/{ws_id}/projects",
+            json={
+                "name": "Projeto A",
+                "slug": f"proj-a-{uuid.uuid4().hex[:6]}",
+                "kind": "product",
+                "domain": "softforge.redepronta.com",
+            },
+            headers=headers,
+        )
+    ).json()
+    proj_b = (
+        await client.post(
+            f"/api/v1/workspaces/{ws_id}/projects",
+            json={
+                "name": "Projeto B",
+                "slug": f"proj-b-{uuid.uuid4().hex[:6]}",
+                "kind": "infra",
+                "domain": "agy1.redepronta.com",
+            },
+            headers=headers,
+        )
+    ).json()
+
+    a1 = (
+        await client.post(
+            f"/api/v1/workspaces/{ws_id}/dev-tasks",
+            json={"title": "A1 aberta", "project_id": proj_a["id"], "initial_status": "new"},
+            headers=headers,
+        )
+    ).json()
+    a2 = (
+        await client.post(
+            f"/api/v1/workspaces/{ws_id}/dev-tasks",
+            json={"title": "A2 rascunho", "project_id": proj_a["id"], "initial_status": "draft"},
+            headers=headers,
+        )
+    ).json()
+    b1 = (
+        await client.post(
+            f"/api/v1/workspaces/{ws_id}/dev-tasks",
+            json={"title": "B1 outro dominio", "project_id": proj_b["id"], "initial_status": "new"},
+            headers=headers,
+        )
+    ).json()
+    planned_task = await _create_planned_root_task(
+        client,
+        ws_id,
+        headers,
+        title="Já planejada",
+        project_id=proj_a["id"],
+    )
+    parent_with_child = await _create_planned_root_task(
+        client,
+        ws_id,
+        headers,
+        title="Mãe com filha",
+        project_id=proj_a["id"],
+    )
+    child_task = (
+        await client.post(
+            f"/api/v1/workspaces/{ws_id}/dev-tasks",
+            json={"title": "Filha existente", "parent_task_id": parent_with_child["code"]},
+            headers=headers,
+        )
+    ).json()
+
+    # Forçar mãe com filha para status new apenas se necessário via DB? Na verdade validar que tanto
+    # status inválido quanto mãe com subtarefa são rejeitados; além disso testar explicitamente mãe em new com subtarefa:
+    from src.slices.dev_tasks.models import DevTask
+
+    parent_new = (
+        await client.post(
+            f"/api/v1/workspaces/{ws_id}/dev-tasks",
+            json={"title": "Raiz em new com subtarefa", "project_id": proj_a["id"], "initial_status": "new"},
+            headers=headers,
+        )
+    ).json()
+    await client.post(
+        f"/api/v1/workspaces/{ws_id}/dev-tasks",
+        json={"title": "Subtarefa da raiz em new", "parent_task_id": parent_new["code"]},
+        headers=headers,
+    )
+
+    base_payload = {
+        "title": "Tentativa Inválida",
+        "plan_markdown": "## Plano\n- Etapa 1",
+        "target_files": ["apps/api/src/slices/dev_tasks/service.py"],
+        "acceptance_criteria": ["Validar regra"],
+        "verification_command": "echo OK",
+    }
+
+    # 1. < 2 origens (schema 422)
+    res_lt2 = await client.post(
+        f"/api/v1/workspaces/{ws_id}/dev-tasks/consolidate",
+        json={**base_payload, "source_task_ids": [a1["code"]]},
+        headers=headers,
+    )
+    assert res_lt2.status_code == 422
+
+    # 2. Códigos duplicados (400)
+    res_dup = await client.post(
+        f"/api/v1/workspaces/{ws_id}/dev-tasks/consolidate",
+        json={**base_payload, "source_task_ids": [a1["code"], a1["code"]]},
+        headers=headers,
+    )
+    assert res_dup.status_code == 400
+
+    # 3. Tarefa já em planned (400)
+    res_planned = await client.post(
+        f"/api/v1/workspaces/{ws_id}/dev-tasks/consolidate",
+        json={**base_payload, "source_task_ids": [a1["code"], planned_task["code"]]},
+        headers=headers,
+    )
+    assert res_planned.status_code == 400
+
+    # 4. Subtarefa passada como origem (400)
+    res_child = await client.post(
+        f"/api/v1/workspaces/{ws_id}/dev-tasks/consolidate",
+        json={**base_payload, "source_task_ids": [a1["code"], child_task["code"]]},
+        headers=headers,
+    )
+    assert res_child.status_code == 400
+
+    # 5. Tarefa-raiz em new que já possui subtarefas próprias (evita sub-subtarefa -> 400)
+    res_grandparent = await client.post(
+        f"/api/v1/workspaces/{ws_id}/dev-tasks/consolidate",
+        json={**base_payload, "source_task_ids": [a1["code"], parent_new["code"]]},
+        headers=headers,
+    )
+    assert res_grandparent.status_code == 400
+
+    # 6. Domínios/projetos diferentes (400)
+    res_cross_proj = await client.post(
+        f"/api/v1/workspaces/{ws_id}/dev-tasks/consolidate",
+        json={**base_payload, "source_task_ids": [a1["code"], b1["code"]]},
+        headers=headers,
+    )
+    assert res_cross_proj.status_code == 400
+
+    # 7. Sucesso via MCP execute_slice_tool consolidando a1 + a2
+    mcp_res = await execute_slice_tool(
+        "consolidate_dev_tasks",
+        {
+            "source_task_ids": [a1["code"], a2["code"]],
+            "title": "Consolidação via MCP",
+            "slice_name": "dev_tasks",
+            "plan_markdown": "## Plano MCP\n- Consolidado",
+            "target_files": ["apps/api/src/slices/dev_tasks/mcp.py"],
+            "acceptance_criteria": ["2 subtarefas criadas"],
+            "verification_command": "echo MCP_OK",
+        },
+        db_session,
+        uuid.UUID(ws_id),
+    )
+    assert not mcp_res.get("isError"), mcp_res
+    mcp_master = json.loads(mcp_res["content"][0]["text"])
+    assert mcp_master["status"] == "planned"
+    assert mcp_master["subtasks_total"] == 2
+    assert {s["code"] for s in mcp_master["subtasks"]} == {a1["code"], a2["code"]}
+    db_row = (await db_session.execute(select(DevTask).where(DevTask.id == uuid.UUID(mcp_master["id"])))).scalar_one()
+    assert db_row.status == "planned"
+
+
 

@@ -30,6 +30,7 @@ from src.slices.dev_tasks.models import (
 )
 from src.slices.dev_tasks.schemas import (
     DevTaskApprove,
+    DevTaskConsolidate,
     DevTaskCreate,
     DevTaskExecuteRequest,
     DevTaskExecuteResponse,
@@ -955,6 +956,253 @@ async def plan_dev_task(
     await session.refresh(task)
     await hydrate_dev_tasks_subtasks(session, workspace_id, [task])
     return task
+
+
+async def consolidate_dev_tasks(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    req: DevTaskConsolidate,
+    created_by_id: uuid.UUID | None = None,
+) -> DevTask:
+    """Consolida >=2 tarefas abertas/em entrevista do mesmo projeto em 1 nova Tarefa-Mãe em 3. Plano."""
+    if not settings.is_production and os.getenv("TESTING") != "1":
+        raise AppException(
+            message=(
+                "Consolidação bloqueada: a Fábrica de Software opera exclusivamente em Produção "
+                "(https://softforge.redepronta.com). O ambiente de desenvolvimento é restrito a testes automatizados."
+            ),
+            status_code=403,
+        )
+
+    raw_refs = _clean_str_list(req.source_task_ids)
+    if len(raw_refs) < 2:
+        raise AppException(
+            message="Informe ao menos 2 tarefas abertas distintas para consolidar.",
+            status_code=400,
+        )
+
+    sources: list[DevTask] = []
+    seen_ids: set[uuid.UUID] = set()
+    allowed_statuses = (
+        DevTaskStatus.DRAFT.value,
+        DevTaskStatus.NEW.value,
+        DevTaskStatus.INTERVIEW.value,
+    )
+    for ref in raw_refs:
+        src = await resolve_dev_task_by_ref(session, workspace_id, ref)
+        if src.id in seen_ids:
+            raise AppException(
+                message=f"A tarefa {src.formatted_number} foi informada mais de uma vez na consolidação.",
+                status_code=400,
+            )
+        seen_ids.add(src.id)
+
+        if src.parent_task_id is not None:
+            raise AppException(
+                message=f"A tarefa {src.formatted_number} já é uma subtarefa e não pode ser consolidada.",
+                status_code=400,
+            )
+        if src.subtasks:
+            raise AppException(
+                message=(
+                    f"A tarefa {src.formatted_number} já possui subtarefas próprias e não pode ser convertida em subtarefa."
+                ),
+                status_code=400,
+            )
+        src_status = normalize_dev_task_status(src.status) or src.status
+        if src_status not in allowed_statuses:
+            raise AppException(
+                message=(
+                    f"A tarefa {src.formatted_number} está em '{src.status}'. "
+                    "Apenas tarefas em '1. Aberta' (draft/new) ou '2. Entrevista' (interview) podem ser consolidadas."
+                ),
+                status_code=400,
+            )
+        sources.append(src)
+
+    source_project_ids = {s.project_id for s in sources if s.project_id is not None}
+    if len(source_project_ids) > 1:
+        raise AppException(
+            message="Não é permitido consolidar tarefas de projetos diferentes.",
+            status_code=400,
+        )
+
+    source_domains = {(s.domain_target or "softforge.redepronta.com").strip().lower() for s in sources}
+    if len(source_domains) > 1:
+        raise AppException(
+            message=(
+                "Não é permitido consolidar tarefas de domínios/projetos diferentes "
+                f"({', '.join(sorted(source_domains))})."
+            ),
+            status_code=400,
+        )
+
+    inferred_project_id = next(iter(source_project_ids), None)
+    inferred_domain = next(iter(source_domains))
+
+    has_explicit_project = req.project_id is not None or bool(req.domain_target and req.domain_target.strip())
+    if has_explicit_project:
+        domain_explicit = bool(req.domain_target and req.domain_target.strip())
+        target_pid = req.project_id if req.project_id is not None else (
+            None if domain_explicit else inferred_project_id
+        )
+        target_domain = (req.domain_target or "").strip() if domain_explicit else (
+            "" if req.project_id is not None else inferred_domain
+        )
+        explicit_pid, explicit_domain = await _resolve_project_and_domain(
+            session=session,
+            workspace_id=workspace_id,
+            project_id=target_pid,
+            domain_target=target_domain,
+            domain_explicit=domain_explicit,
+        )
+        if (
+            (inferred_project_id is not None and explicit_pid is not None and explicit_pid != inferred_project_id)
+            or (inferred_project_id is not None and explicit_pid is None)
+            or explicit_domain.strip().lower() != inferred_domain
+        ):
+            raise AppException(
+                message="O projeto/domínio informado na consolidação diverge das tarefas de origem.",
+                status_code=400,
+            )
+        resolved_project_id = explicit_pid or inferred_project_id
+        resolved_domain = explicit_domain
+    else:
+        resolved_project_id, resolved_domain = await _resolve_project_and_domain(
+            session=session,
+            workspace_id=workspace_id,
+            project_id=inferred_project_id,
+            domain_target=inferred_domain,
+            domain_explicit=bool(inferred_domain),
+        )
+
+    plan_md = req.plan_markdown.strip()
+    target_files_clean = _clean_str_list(req.target_files)
+    criteria_clean = _clean_str_list(req.acceptance_criteria)
+    verify_cmd = req.verification_command.strip()
+
+    if not _has_complete_plan_contract(plan_md, target_files_clean, criteria_clean, verify_cmd):
+        raise AppException(
+            message=(
+                "Contrato incompleto para consolidar em '3. Plano': exija plan_markdown, "
+                "target_files (ao menos 1), acceptance_criteria (ao menos 1) e verification_command."
+            ),
+            status_code=400,
+        )
+
+    max_num_stmt = select(func.coalesce(func.max(DevTask.task_number), 0)).where(
+        DevTask.workspace_id == workspace_id
+    )
+    next_number = int((await session.execute(max_num_stmt)).scalar_one() or 0) + 1
+    reserved_provisional = await _get_reserved_provisional_codes(workspace_id)
+    master_code = await generate_unique_workspace_task_code(
+        session,
+        workspace_id,
+        extra_reserved=reserved_provisional,
+    )
+    resolved_assistant_id = await _validate_optional_assistant_id(
+        session,
+        workspace_id,
+        req.assistant_id,
+    )
+
+    source_codes_label = ", ".join(s.formatted_number for s in sources)
+    instruction_text = (req.instruction or "").strip() or (
+        f"Plano consolidado absorvendo as tarefas {source_codes_label}."
+    )
+    interview_sum = req.interview_summary.strip() if req.interview_summary and req.interview_summary.strip() else None
+    exec_prompt = req.execution_prompt.strip() if req.execution_prompt and req.execution_prompt.strip() else None
+
+    self_eval = evaluate_dev_task_readiness(
+        title=req.title.strip(),
+        instruction=instruction_text,
+        interview_summary=interview_sum,
+        plan_markdown=plan_md,
+        target_files=target_files_clean,
+        acceptance_criteria=criteria_clean,
+        verification_command=verify_cmd,
+        execution_prompt=exec_prompt,
+    ).model_dump(mode="json")
+
+    master = DevTask(
+        workspace_id=workspace_id,
+        project_id=resolved_project_id,
+        assistant_id=resolved_assistant_id,
+        parent_task_id=None,
+        task_number=next_number,
+        code=master_code,
+        slice_name=(req.slice_name or "core").strip().lower(),
+        title=req.title.strip(),
+        description=instruction_text,
+        interview_summary=interview_sum,
+        plan_markdown=plan_md,
+        execution_prompt=exec_prompt,
+        self_evaluation=self_eval,
+        domain_target=resolved_domain,
+        task_type=req.task_type.value,
+        priority=req.priority.value,
+        status=DevTaskStatus.PLANNED.value,
+        target_files=target_files_clean,
+        acceptance_criteria=criteria_clean,
+        verification_command=verify_cmd,
+        git_branch=req.git_branch,
+        assigned_agent=req.assigned_agent or "antigravity",
+        created_by_id=created_by_id,
+    )
+    session.add(master)
+    await session.flush()
+
+    author_clean = (req.author or "").strip() or "agent"
+    master_note = DevTaskNote(
+        task_id=master.id,
+        author=author_clean,
+        note_type=DevTaskNoteType.DECISION.value,
+        content=(
+            f"Plano consolidado '3. Plano' criado para {master.formatted_number} "
+            f"absorvendo {len(sources)} tarefa(s) como subtarefas: {source_codes_label}. "
+            f"Aguardando comando 'executar {master.formatted_number}'."
+        ),
+    )
+    session.add(master_note)
+
+    now_utc = datetime.now(UTC)
+    for src in sources:
+        prev_status = normalize_dev_task_status(src.status) or src.status
+        if prev_status == DevTaskStatus.DRAFT.value:
+            session.add(
+                DevTaskNote(
+                    task_id=src.id,
+                    author=author_clean,
+                    note_type=DevTaskNoteType.DECISION.value,
+                    content=(
+                        f"Rascunho {src.formatted_number} confirmado pelo operador durante consolidação "
+                        f"na Tarefa-Mãe {master.formatted_number}."
+                    ),
+                )
+            )
+        src.parent_task_id = master.id
+        src.status = DevTaskStatus.PLANNED.value
+        src.project_id = resolved_project_id
+        src.domain_target = resolved_domain
+        if not (src.verification_command or "").strip():
+            src.verification_command = verify_cmd
+        src.updated_at = now_utc
+        session.add(
+            DevTaskNote(
+                task_id=src.id,
+                author=author_clean,
+                note_type=DevTaskNoteType.DECISION.value,
+                content=(
+                    f"Tarefa {src.formatted_number} consolidada como subtarefa da Tarefa-Mãe "
+                    f"{master.formatted_number} ('{master.title}')."
+                ),
+            )
+        )
+
+    await session.flush()
+    await session.refresh(master)
+    await hydrate_dev_tasks_subtasks(session, workspace_id, [master])
+    return master
 
 
 async def confirm_new_dev_task(
