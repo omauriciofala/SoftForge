@@ -73,10 +73,21 @@ PROD_HOSTS=(
   "softforge.agy1.redepronta.com"
   "skills.redepronta.com"
   "skills.agy1.redepronta.com"
+  "docs.agy1.redepronta.com"
+)
+OPTIONAL_PROD_DNS_HOSTS=(
+  "docs.redepronta.com"
 )
 
 for host in "${PROD_HOSTS[@]}"; do
   check_https_no_proxy "https://${host}/"
+done
+for host in "${OPTIONAL_PROD_DNS_HOSTS[@]}"; do
+  if getent ahosts "${host}" >/dev/null 2>&1; then
+    check_https_no_proxy "https://${host}/"
+  else
+    echo "[AVISO] DNS ainda não propagado para ${host} (criar registro A -> 212.56.43.46 na Cloudflare)"
+  fi
 done
 check_health_no_proxy "https://softforge.redepronta.com/health"
 
@@ -101,9 +112,20 @@ if [[ "${WITH_DEV}" -eq 1 ]]; then
     "dev-softforge.agy1.redepronta.com"
     "dev-skills.redepronta.com"
     "dev-skills.agy1.redepronta.com"
+    "dev-docs.agy1.redepronta.com"
+  )
+  OPTIONAL_DEV_DNS_HOSTS=(
+    "dev-docs.redepronta.com"
   )
   for host in "${DEV_HOSTS[@]}"; do
     check_https_no_proxy "https://${host}/"
+  done
+  for host in "${OPTIONAL_DEV_DNS_HOSTS[@]}"; do
+    if getent ahosts "${host}" >/dev/null 2>&1; then
+      check_https_no_proxy "https://${host}/"
+    else
+      echo "[AVISO] DNS ainda não propagado para ${host} (criar registro A -> 212.56.43.46 na Cloudflare)"
+    fi
   done
   check_health_no_proxy "https://dev-softforge.redepronta.com/health"
 else

@@ -177,23 +177,11 @@ def update_changelog(
 
 
 def build_docs(root_dir: Path, dry_run: bool = False) -> None:
-    docs_dir = root_dir / "docs"
-    if not docs_dir.exists():
-        return
+    _ = root_dir
     if dry_run:
-        print("  [+] docs/dist seria recompilado com VitePress (dry-run)")
+        print("  [+] App Docs ativo em /developers via PostgreSQL/MCP (VitePress aposentado; dry-run)")
         return
-
-    npx_cmd = "npx.cmd" if sys.platform == "win32" else "npx"
-    res = subprocess.run(
-        [npx_cmd, "vitepress", "build"],
-        cwd=str(docs_dir),
-        check=False,
-    )
-    if res.returncode != 0:
-        print("\n[ERRO] Falha ao compilar documentação estática (docs/dist) para a release!")
-        sys.exit(1)
-    print("  [+] docs/dist recompilado com sucesso!")
+    print("  [+] Documentação técnica servida dinamicamente pelo App Docs (/developers).")
 
 
 def main() -> None:

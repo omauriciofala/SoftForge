@@ -2,7 +2,8 @@
 # Arquivos reais no host:
 #   - /srv/docker/core/traefik/dynamic/softforge-site.yml
 #   - /srv/docker/core/traefik/dynamic/skills-site.yml
-# Referência arquitetural: ADR-0016 (UTV-QPC)
+#   - /srv/docker/core/traefik/dynamic/docs-site.yml
+# Referência arquitetural: ADR-0016 (UTV-QPC) e ADR-0020 (ZQH-DS7)
 
 http:
   routers:
@@ -48,6 +49,38 @@ http:
 
     skills-agy1-dev:
       rule: "Host(`dev-skills.agy1.redepronta.com`)"
+      entryPoints:
+        - websecure
+      service: softforge-dev-api
+      tls:
+        certResolver: le
+
+    docs-prod:
+      rule: "Host(`docs.redepronta.com`)"
+      entryPoints:
+        - websecure
+      service: softforge-prod-api
+      tls:
+        certResolver: le
+
+    docs-agy1-prod:
+      rule: "Host(`docs.agy1.redepronta.com`)"
+      entryPoints:
+        - websecure
+      service: softforge-prod-api
+      tls:
+        certResolver: le
+
+    docs-dev:
+      rule: "Host(`dev-docs.redepronta.com`)"
+      entryPoints:
+        - websecure
+      service: softforge-dev-api
+      tls:
+        certResolver: le
+
+    docs-agy1-dev:
+      rule: "Host(`dev-docs.agy1.redepronta.com`)"
       entryPoints:
         - websecure
       service: softforge-dev-api

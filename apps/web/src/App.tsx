@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from "react";
+import React, { useEffect, useMemo, useRef } from "react";
 import { IconBolt, IconBook } from "@tabler/icons-react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { I18nProvider, LanguageSwitcher } from "./core/i18n";
@@ -21,11 +21,6 @@ const LazyDashboardLayout = React.lazy(() =>
     default: m.DashboardLayout,
   }))
 );
-const LazyDocsViewer = React.lazy(() =>
-  import("./features/docs/DocsViewer").then((m) => ({
-    default: m.DocsViewer,
-  }))
-);
 const LazyPessoasPublicAutoCadastroPage = React.lazy(() =>
   import("./features/pessoas_todas/PessoasPublicAutoCadastroPage").then((m) => ({
     default: m.PessoasPublicAutoCadastroPage,
@@ -37,15 +32,60 @@ const LazyPublicSkillsHubPage = React.lazy(() =>
   }))
 );
 
+const EmptyDocsPortal: React.FC = () => null;
+
+// Carregamento seguro para Deletion Test (prune_slices.py --minimal remove features/docs)
+const publicDocsModules = import.meta.glob<{
+  PublicDocsPortalPage: React.ComponentType;
+}>("./features/docs/PublicDocsPortalPage.tsx");
+
+const LazyPublicDocsPortalPage = React.lazy(async (): Promise<{ default: React.ComponentType }> => {
+  const loader = publicDocsModules["./features/docs/PublicDocsPortalPage.tsx"];
+  if (!loader) {
+    return { default: EmptyDocsPortal };
+  }
+  const mod = await loader();
+  return { default: mod.PublicDocsPortalPage };
+});
+
 const AUTH_SLUGS = new Set(["login", "entrar", "registro", "register", "criar-conta"]);
 const DOCS_SLUGS = new Set(["docs", "manual"]);
 const PUBLIC_AUTO_CADASTRO_SLUGS = new Set(["auto-cadastro", "cadastro-pessoa"]);
 const PUBLIC_SKILLS_SLUGS = new Set(["catalogo-skills"]);
+const PUBLIC_DOCS_PREVIEW_SLUGS = new Set(["portal-docs"]);
 
 function isSkillsHostname(): boolean {
   if (typeof window === "undefined") return false;
   const host = (window.location.hostname || "").trim().toLowerCase();
   return host.startsWith("skills.") || host.startsWith("dev-skills.");
+}
+
+function isDocsHostname(): boolean {
+  if (typeof window === "undefined") return false;
+  const host = (window.location.hostname || "").trim().toLowerCase();
+  return host.startsWith("docs.") || host.startsWith("dev-docs.");
+}
+
+function resolveDocsPortalOriginFromWindow(): string | null {
+  if (typeof window === "undefined") return null;
+  const host = (window.location.hostname || "").trim().toLowerCase();
+  const protocol = window.location.protocol || "https:";
+  if (!host || host === "localhost" || host === "127.0.0.1") {
+    return null;
+  }
+  if (host.startsWith("docs.") || host.startsWith("dev-docs.")) {
+    return window.location.origin;
+  }
+  if (host.startsWith("dev-softforge.")) {
+    return `${protocol}//${host.replace(/^dev-softforge\./, "dev-docs.")}`;
+  }
+  if (host.startsWith("softforge.")) {
+    return `${protocol}//${host.replace(/^softforge\./, "docs.")}`;
+  }
+  if (host.startsWith("dev-")) {
+    return `${protocol}//dev-docs.${host.slice(4)}`;
+  }
+  return `${protocol}//docs.${host}`;
 }
 const REDIRECT_STORAGE_KEY = "softforge_redirect_after_login";
 
@@ -112,28 +152,43 @@ const AppContent: React.FC = () => {
   const autoCadastroToken = extractAutoCadastroToken(pathname, search);
   const isPublicAutoCadastro = Boolean(autoCadastroToken);
   const isPublicSkills = isSkillsHostname() || PUBLIC_SKILLS_SLUGS.has(firstSegment);
+  const isPublicDocs = isDocsHostname() || PUBLIC_DOCS_PREVIEW_SLUGS.has(firstSegment);
   const previousAppPathRef = useRef<string>("/");
+
+  const docsRedirectTarget = useMemo(() => {
+    if (!isDocsRoute || isPublicDocs) return null;
+    const origin = resolveDocsPortalOriginFromWindow();
+    if (!origin) return null;
+    const subSlug = segments.slice(1).join("/");
+    return subSlug ? `${origin}/developers/${subSlug}` : `${origin}/developers`;
+  }, [isDocsRoute, isPublicDocs, segments]);
+
+  useEffect(() => {
+    if (docsRedirectTarget && typeof window !== "undefined") {
+      window.location.replace(docsRedirectTarget);
+    }
+  }, [docsRedirectTarget]);
 
   useEffect(() => {
     if (isPublicAutoCadastro || isPublicSkills) return;
-    if (!isDocsRoute && !isAuthRoute && pathname !== "/") {
+    if (!isDocsRoute && !isPublicDocs && !isAuthRoute && pathname !== "/") {
       previousAppPathRef.current = pathname;
     }
     const cachedColor = readCachedPublicBranding()?.primary_color;
-    if (isDocsRoute) {
+    if (isDocsRoute || isPublicDocs) {
       updateDocumentFavicon(IconBook, cachedColor);
     } else if (isAuthRoute || !user) {
       updateDocumentFavicon(IconBolt, cachedColor);
     }
-  }, [pathname, isDocsRoute, isAuthRoute, isPublicAutoCadastro, isPublicSkills, user]);
+  }, [pathname, isDocsRoute, isPublicDocs, isAuthRoute, isPublicAutoCadastro, isPublicSkills, user]);
 
-  // Garante que rotas públicas (/docs, /auto-cadastro, /login) também apliquem a cor primária do tenant
+  // Garante que rotas públicas (/docs, docs.redepronta.com, /auto-cadastro, /login) também apliquem a cor primária do tenant
   useEffect(() => {
     const cached = readCachedPublicBranding();
     if (cached?.primary_color) {
       applyPrimaryColorToDom(cached.primary_color, cached.border_radius, cached.font_scale);
     }
-    if ((!user || isDocsRoute || isPublicAutoCadastro) && typeof window !== "undefined" && typeof window.fetch === "function") {
+    if ((!user || isDocsRoute || isPublicDocs || isPublicAutoCadastro) && typeof window !== "undefined" && typeof window.fetch === "function") {
       let active = true;
       Promise.resolve(
         window.fetch("/api/v1/system/public-branding", {
@@ -144,7 +199,7 @@ const AppContent: React.FC = () => {
         .then((data) => {
           if (!active || !data || typeof data !== "object" || !data.primary_color) return;
           writeCachedPublicBranding(data);
-          if (isDocsRoute) {
+          if (isDocsRoute || isPublicDocs) {
             updateDocumentFavicon(IconBook, data.primary_color);
           } else if (isAuthRoute || isPublicAutoCadastro || !user) {
             updateDocumentFavicon(IconBolt, data.primary_color);
@@ -157,10 +212,10 @@ const AppContent: React.FC = () => {
         active = false;
       };
     }
-  }, [user, isDocsRoute, isAuthRoute, isPublicAutoCadastro]);
+  }, [user, isDocsRoute, isPublicDocs, isAuthRoute, isPublicAutoCadastro]);
 
   useEffect(() => {
-    if (isLoading || isDocsRoute || isPublicAutoCadastro || isPublicSkills) return;
+    if (isLoading || isDocsRoute || isPublicDocs || isPublicAutoCadastro || isPublicSkills) return;
 
     if (!user) {
       if (!isAuthRoute) {
@@ -184,22 +239,15 @@ const AppContent: React.FC = () => {
       }
       navigate(target, { replace: true });
     }
-  }, [user, isLoading, isDocsRoute, isAuthRoute, isPublicAutoCadastro, isPublicSkills, pathname, navigate]);
+  }, [user, isLoading, isDocsRoute, isPublicDocs, isAuthRoute, isPublicAutoCadastro, isPublicSkills, pathname, navigate]);
 
   const openDocs = () => {
-    navigate("/docs/inicio-rapido");
-  };
-
-  const closeDocs = () => {
-    if (!user) {
-      navigate("/login");
+    const origin = resolveDocsPortalOriginFromWindow();
+    if (origin && typeof window !== "undefined") {
+      window.open(`${origin}/developers`, "_blank", "noopener,noreferrer");
       return;
     }
-    const backTarget =
-      previousAppPathRef.current && previousAppPathRef.current !== "/"
-        ? previousAppPathRef.current
-        : "/home/inicio";
-    navigate(backTarget);
+    navigate("/portal-docs/developers");
   };
 
   if (autoCadastroToken) {
@@ -218,10 +266,14 @@ const AppContent: React.FC = () => {
     );
   }
 
-  if (isDocsRoute) {
+  if (docsRedirectTarget) {
+    return <LoadingScreen />;
+  }
+
+  if (isPublicDocs || isDocsRoute) {
     return (
       <React.Suspense fallback={<LoadingScreen />}>
-        <LazyDocsViewer onClose={closeDocs} />
+        <LazyPublicDocsPortalPage />
       </React.Suspense>
     );
   }

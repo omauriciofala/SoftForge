@@ -43,6 +43,7 @@ OPTIONAL_SLICES: tuple[str, ...] = (
     "dev_tasks",
     "terminal",
     "skills",
+    "docs",
     "knowledge",
     "whatsapp",
     "webmail",
@@ -98,6 +99,9 @@ APP_OPTIONAL_SLICES: dict[str, tuple[str, ...]] = {
         "tickets",
         "suprimentos",
     ),
+    "docs": (
+        "docs",
+    ),
 }
 
 # Pastas de frontend (apps/web/src/features/*) associadas a cada fatia opcional
@@ -109,6 +113,7 @@ SLICE_WEB_FEATURES: dict[str, tuple[str, ...]] = {
     "dev_tasks": ("dev_tasks",),
     "terminal": ("terminal",),
     "skills": ("skills",),
+    "docs": ("docs",),
     "knowledge": ("knowledge",),
     "billing": ("billing",),
     "webmail": ("webmail",),
@@ -193,6 +198,7 @@ MIGRATION_SLICE_MAP: dict[str, str] = {
     "0058_evolve_projects_agentic_hub_drop_legacy_tasks": "projects",
     "0059_add_dev_task_interview_assistant": "dev_tasks",
     "0062_add_terminal_agent_settings": "terminal",
+    "0067_add_docs_app_slice": "docs",
 }
 
 # Skills exclusivas da instância-mãe softforge.redepronta.com (removidas ao gerar fork derivado)
