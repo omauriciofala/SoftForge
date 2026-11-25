@@ -222,8 +222,10 @@ def _extract_task_ref_and_option(argv: list[str], opt_names: tuple[str, ...]) ->
                 "--details",
                 "--parent",
                 "--interview-summary",
+                "--execution-prompt",
                 "--plan-markdown",
                 "--plan-file",
+                "--sources",
                 "--domain",
                 "--initial-status",
                 "--code",
@@ -770,6 +772,7 @@ def _run_via_docker(container: str, argv: list[str], env_mode: str) -> int:
         "reopen-interview",
         "claim",
         "plan",
+        "consolidate",
         "submit",
         "complete",
         "approve",
@@ -834,10 +837,33 @@ def _run_via_docker(container: str, argv: list[str], env_mode: str) -> int:
         )
         return res.returncode
 
+    if subcmd == "consolidate" and res.returncode != 0 and res.stderr and "invalid choice: 'consolidate'" in res.stderr:
+        print(
+            "ℹ️ O container de produção ainda não recebeu a promoção de 8YU-4KA (/sf-atualiza-prod). "
+            "Para testar na sandbox, execute com `--env dev`.",
+            file=sys.stderr,
+        )
+        return res.returncode
+
     if res.returncode != 0:
         return res.returncode
 
-    if touch_host and subcmd in ("claim", "plan", "submit", "complete", "approve", "return", "fail"):
+    if touch_host and subcmd == "consolidate":
+        task_data: dict | None = None
+        if "--json" in argv and res.stdout:
+            try:
+                parsed = json.loads(res.stdout)
+                if isinstance(parsed, dict) and parsed.get("code"):
+                    task_data = parsed
+            except Exception:
+                task_data = None
+        if not task_data:
+            match = re.search(r"\b([2-9A-HJ-NP-Z]{3}-[2-9A-HJ-NP-Z]{3})\b", res.stdout or "")
+            if match:
+                task_data = _fetch_task_json_docker(container, env_flags, match.group(1))
+        if task_data:
+            sync_obsidian_plan_doc(task_data)
+    elif touch_host and subcmd in ("claim", "plan", "submit", "complete", "approve", "return", "fail"):
         task_ref, agent_opt = _extract_task_ref_and_option(argv, ("--agent",))
         if task_ref:
             task_data = _fetch_task_json_docker(container, env_flags, task_ref)

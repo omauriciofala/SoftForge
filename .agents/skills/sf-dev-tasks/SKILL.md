@@ -40,6 +40,7 @@ python3 tools/scripts/dev_tasks.py create --slice "dev_tasks" --task-type "featu
 python3 tools/scripts/dev_tasks.py confirm XXX-XXX --author "Operador"
 python3 tools/scripts/dev_tasks.py interview XXX-XXX
 python3 tools/scripts/dev_tasks.py plan XXX-XXX --plan-file /tmp/plano.md --target-files "a.py,b.tsx" --criteria "Critério 1,Critério 2" --verify-cmd "./tools/sf-cli/target/release/sf audit-design"
+python3 tools/scripts/dev_tasks.py consolidate --sources "AAA-111,BBB-222" --title "Título consolidado" --plan-markdown "..." --target-files "a.py,b.py" --criteria "Critério 1" --verify-cmd "./tools/sf-cli/target/release/sf audit-design && python3 tools/scripts/verify.py"
 python3 tools/scripts/dev_tasks.py reopen-interview XXX-XXX --reason "Ajustar requisito na entrevista"
 
 # Subtarefas enxutas para subagentes (nascem em 3. Plano)
@@ -56,4 +57,4 @@ python3 tools/scripts/dev_tasks.py return XXX-XXX --reason "Ajustar detalhe X"
 python3 tools/scripts/dev_tasks.py promote-release --domain softforge.redepronta.com --version v1.1.18
 ```
 
-Tools MCP equivalentes em `/api/v1/mcp` e `dev_tasks.py mcp`: `list_dev_tasks`, `get_dev_task`, `create_dev_task`, `confirm_dev_task`, `start_interview_dev_task`, `plan_dev_task`, `reopen_interview_dev_task`, `claim_dev_task`, `log_dev_task_progress`, `submit_dev_task`, `approve_dev_task`, `return_dev_task`, `complete_dev_task`, `fail_dev_task`.
+Tools MCP equivalentes em `/api/v1/mcp` e `dev_tasks.py mcp`: `list_dev_tasks`, `get_dev_task`, `create_dev_task`, `confirm_dev_task`, `start_interview_dev_task`, `plan_dev_task`, `consolidate_dev_tasks`, `reopen_interview_dev_task`, `claim_dev_task`, `log_dev_task_progress`, `submit_dev_task`, `approve_dev_task`, `return_dev_task`, `complete_dev_task`, `fail_dev_task`.
