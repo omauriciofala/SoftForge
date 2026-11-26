@@ -197,6 +197,21 @@ class DevTask(Base):
         return str(val) if val else None
 
     @property
+    def project_kind(self) -> str | None:
+        val = getattr(self, "_project_kind", None)
+        return str(val) if val else None
+
+    @property
+    def project_prod_path(self) -> str | None:
+        val = getattr(self, "_project_prod_path", None)
+        return str(val) if val else None
+
+    @property
+    def project_obsidian_path(self) -> str | None:
+        val = getattr(self, "_project_obsidian_path", None)
+        return str(val) if val else None
+
+    @property
     def assistant_name(self) -> str | None:
         val = getattr(self, "_assistant_name", None)
         return str(val) if val else None

@@ -4,8 +4,8 @@ Suporta execução híbrida e Controlador Único em Produção (`softforge-prod-
 1. Por padrão aponta para o controlador oficial em produção (`softforge-prod-api`), mantendo
    `--env dev` (ou `SOFTFORGE_DEV_TASKS_ENV=dev`) para testes automatizados e validação isolada.
 2. Executa `--verify-cmd` no host (raiz do monorepo) antes de `submit`/`complete` no container.
-3. Gerencia o marcador local de tarefa ativa (`/run/user/1001/softforge-active-tasks/<CODE>.json`)
-   e espelha automaticamente `Planos/` e `Relatórios/` no Obsidian (`/home/mol/Obsidian/Cerebro`).
+3. Gerencia o marcador local de tarefa ativa (`$XDG_RUNTIME_DIR/softforge-active-tasks/<CODE>.json`)
+   e espelha opcionalmente `Planos/` e `Relatórios/` no Obsidian quando configurado via env.
 """
 
 from __future__ import annotations
@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -24,8 +25,6 @@ root_dir = Path(__file__).resolve().parent.parent.parent
 api_dir = root_dir / "apps" / "api"
 
 TASK_CODE_RE = re.compile(r"^[2-9A-HJ-NP-Z]{3}-[2-9A-HJ-NP-Z]{3}$")
-DEFAULT_OBSIDIAN_VAULT = "/home/mol/Obsidian/Cerebro"
-SYNC_OBSIDIAN_SCRIPT = "/home/mol/Dev/CoreDebian/scripts/sync-obsidian.sh"
 
 
 def _active_tasks_dir() -> Path:
@@ -35,11 +34,36 @@ def _active_tasks_dir() -> Path:
     return Path(f"/run/user/{os.getuid()}/softforge-active-tasks")
 
 
-def _obsidian_vault_dir() -> Path:
-    override = os.environ.get("SOFTFORGE_OBSIDIAN_VAULT_DIR", "").strip()
-    if override:
-        return Path(override)
-    return Path(DEFAULT_OBSIDIAN_VAULT)
+def _resolve_obsidian_base_dir(
+    task_data: dict,
+    vault_dir: Path | None = None,
+) -> Path | None:
+    """Resolve a pasta base do projeto no Obsidian em modo opt-in estrito."""
+    env_vault = os.environ.get("SOFTFORGE_OBSIDIAN_VAULT_DIR", "").strip()
+    env_projects = os.environ.get("OBSIDIAN_PROJECTS_DIR", "").strip()
+
+    if vault_dir is None and not env_vault and not env_projects:
+        return None
+
+    resolved_vault = vault_dir or (Path(env_vault) if env_vault else None)
+    project_obs_path = str(task_data.get("project_obsidian_path") or "").strip()
+    domain = (task_data.get("domain_target") or "softforge.redepronta.com").strip() or "softforge.redepronta.com"
+
+    if project_obs_path:
+        obs_path_obj = Path(project_obs_path)
+        if obs_path_obj.is_absolute():
+            return obs_path_obj
+        if resolved_vault is not None:
+            return resolved_vault / project_obs_path
+        projects_path = Path(env_projects)
+        if projects_path.name == "Projetos" and projects_path.parent.name == "5. Agêntico":
+            return projects_path.parent.parent / project_obs_path
+        return projects_path / project_obs_path
+
+    if env_projects and vault_dir is None:
+        return Path(env_projects) / domain
+    assert resolved_vault is not None
+    return resolved_vault / "5. Agêntico" / "Projetos" / domain
 
 
 def _should_touch_host_side_effects(env_mode: str) -> bool:
@@ -48,6 +72,7 @@ def _should_touch_host_side_effects(env_mode: str) -> bool:
     return bool(
         os.environ.get("SOFTFORGE_ACTIVE_TASKS_DIR", "").strip()
         or os.environ.get("SOFTFORGE_OBSIDIAN_VAULT_DIR", "").strip()
+        or os.environ.get("OBSIDIAN_PROJECTS_DIR", "").strip()
     )
 
 
@@ -256,12 +281,21 @@ def _sanitize_filename_title(title: str, max_len: int = 72) -> str:
 def _trigger_obsidian_sync() -> None:
     if os.environ.get("SOFTFORGE_SKIP_OBSIDIAN_SYNC") == "1":
         return
-    sync_path = Path(SYNC_OBSIDIAN_SCRIPT)
-    if not sync_path.is_file():
+    sync_cmd = os.environ.get("SOFTFORGE_OBSIDIAN_SYNC_CMD", "").strip()
+    if not sync_cmd:
+        return
+    try:
+        parts = shlex.split(sync_cmd)
+    except ValueError:
+        return
+    if not parts:
+        return
+    executable = parts[0]
+    if not (Path(executable).is_file() or shutil.which(executable)):
         return
     try:
         subprocess.Popen(
-            [str(sync_path)],
+            parts,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             start_new_session=True,
@@ -326,9 +360,11 @@ def sync_obsidian_plan_doc(task_data: dict, vault_dir: Path | None = None) -> Pa
     code = str(task_data.get("code") or task_data.get("formatted_number") or "").strip().upper()
     if not TASK_CODE_RE.match(code):
         return None
-    vault = vault_dir or _obsidian_vault_dir()
+    base_dir = _resolve_obsidian_base_dir(task_data, vault_dir=vault_dir)
+    if base_dir is None:
+        return None
     domain = (task_data.get("domain_target") or "softforge.redepronta.com").strip() or "softforge.redepronta.com"
-    planos_dir = vault / "5. Agêntico" / "Projetos" / domain / "Planos"
+    planos_dir = base_dir / "Planos"
     planos_dir.mkdir(parents=True, exist_ok=True)
 
     today = datetime.now().strftime("%Y-%m-%d")
@@ -390,9 +426,11 @@ def sync_obsidian_report_doc(task_data: dict, vault_dir: Path | None = None) -> 
     code = str(task_data.get("code") or task_data.get("formatted_number") or "").strip().upper()
     if not TASK_CODE_RE.match(code):
         return None
-    vault = vault_dir or _obsidian_vault_dir()
+    base_dir = _resolve_obsidian_base_dir(task_data, vault_dir=vault_dir)
+    if base_dir is None:
+        return None
     domain = (task_data.get("domain_target") or "softforge.redepronta.com").strip() or "softforge.redepronta.com"
-    rel_dir = vault / "5. Agêntico" / "Projetos" / domain / "Relatórios"
+    rel_dir = base_dir / "Relatórios"
     rel_dir.mkdir(parents=True, exist_ok=True)
 
     today = datetime.now().strftime("%Y-%m-%d")

@@ -268,7 +268,10 @@ class DevTaskResponse(BaseModel):
     project_id: uuid.UUID | None
     project_name: str | None = None
     project_slug: str | None = None
+    project_kind: str | None = None
     project_dev_path: str | None = None
+    project_prod_path: str | None = None
+    project_obsidian_path: str | None = None
     assistant_id: uuid.UUID | None = None
     assistant_name: str | None = None
     title: str

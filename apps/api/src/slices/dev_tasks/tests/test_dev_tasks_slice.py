@@ -3106,5 +3106,116 @@ def test_execution_bootstrap_prompt_visual_step_trackers_and_step_derivation() -
     assert "M8S-7K3" in steps_eight_subs[-1]
 
 
+def test_execution_bootstrap_prompt_multi_project_softforge_vs_infra() -> None:
+    """Valida roteiro Dev-First para SoftForge vs roteiro MCP agnóstico para infra/externos."""
+    from src.slices.dev_tasks.models import DevTask
+    from src.slices.dev_tasks.service import build_execution_bootstrap_prompt
+
+    task_sf = DevTask(
+        workspace_id=uuid.uuid4(),
+        code="SF1-2K3",
+        title="Evoluir fatia core",
+        slice_name="core",
+        verification_command="./tools/sf-cli/target/release/sf audit-design && python3 tools/scripts/verify.py",
+        acceptance_criteria=["Entregar endpoint validado"],
+    )
+    prompt_sf = build_execution_bootstrap_prompt(
+        task_sf,
+        agent_profile="agy",
+        cwd="/var/www/dev-softforge.redepronta.com",
+        project_kind="product",
+        project_slug="softforge",
+        project_dev_path="/var/www/dev-softforge.redepronta.com",
+        project_prod_path="/var/www/softforge.redepronta.com",
+    )
+    assert "Execute a tarefa SoftForge SF1-2K3" in prompt_sf
+    assert "tools/scripts/dev_tasks.py get SF1-2K3" in prompt_sf
+    assert "branch dev" in prompt_sf
+    assert "sf audit-design" in prompt_sf
+    assert "verify.py" in prompt_sf
+
+    task_infra = DevTask(
+        workspace_id=uuid.uuid4(),
+        code="INF-9M2",
+        title="Organizar scripts CoreDebian",
+        slice_name="infra",
+        domain_target="agy1.redepronta.com",
+        verification_command="pytest scripts/tests/test_safety_gate.py",
+        acceptance_criteria=["Manter scripts organizados por domínio"],
+    )
+    prompt_infra = build_execution_bootstrap_prompt(
+        task_infra,
+        agent_profile="codex",
+        cwd="/home/mol/Dev/CoreDebian",
+        project_kind="infra",
+        project_slug="coredebian",
+        project_dev_path="/home/mol/Dev/CoreDebian",
+        project_obsidian_path="5. Agêntico/Agy1",
+    )
+    assert "Execute a tarefa INF-9M2" in prompt_infra
+    assert "Projeto: coredebian (infra)" in prompt_infra
+    assert 'get_dev_task(task_id="INF-9M2")' in prompt_infra
+    assert 'submit_dev_task(task_id="INF-9M2"' in prompt_infra
+    assert "pytest scripts/tests/test_safety_gate.py" in prompt_infra
+    assert "AGENTS.md" in prompt_infra
+    assert "5. Agêntico/Agy1" in prompt_infra
+    assert "tools/scripts/dev_tasks.py" not in prompt_infra
+    assert "sf audit-design" not in prompt_infra
+    assert "verify.py" not in prompt_infra
+    assert "branch dev" not in prompt_infra
+
+
+@pytest.mark.asyncio
+async def test_dev_task_hydrates_project_kind_prod_path_and_obsidian_path(
+    client: AsyncClient,
+) -> None:
+    headers, ws_id = await _setup_workspace(
+        client,
+        f"proj_meta_{uuid.uuid4().hex[:6]}@softforge.com",
+        "Project Metadata Workspace",
+    )
+    proj_res = await client.post(
+        f"/api/v1/workspaces/{ws_id}/projects",
+        json={
+            "name": "CoreDebian",
+            "slug": "coredebian-meta",
+            "kind": "infra",
+            "domain": "agy1.redepronta.com",
+            "dev_path": "/home/mol/Dev/CoreDebian",
+            "prod_path": "/etc/agy1",
+            "obsidian_path": "5. Agêntico/Agy1",
+        },
+        headers=headers,
+    )
+    assert proj_res.status_code in (200, 201), proj_res.text
+    proj_data = proj_res.json()
+
+    created = await client.post(
+        f"/api/v1/workspaces/{ws_id}/dev-tasks",
+        json={
+            "title": "Validar metadados de projeto na DevTask",
+            "project_id": proj_data["id"],
+            "initial_status": "new",
+        },
+        headers=headers,
+    )
+    assert created.status_code == 201, created.text
+    body = created.json()
+    assert body["project_kind"] == "infra"
+    assert body["project_dev_path"] == "/home/mol/Dev/CoreDebian"
+    assert body["project_prod_path"] == "/etc/agy1"
+    assert body["project_obsidian_path"] == "5. Agêntico/Agy1"
+
+    fetched = await client.get(
+        f"/api/v1/workspaces/{ws_id}/dev-tasks/{body['code']}",
+        headers=headers,
+    )
+    assert fetched.status_code == 200, fetched.text
+    fetched_body = fetched.json()
+    assert fetched_body["project_kind"] == "infra"
+    assert fetched_body["project_prod_path"] == "/etc/agy1"
+    assert fetched_body["project_obsidian_path"] == "5. Agêntico/Agy1"
+
+
 
 
