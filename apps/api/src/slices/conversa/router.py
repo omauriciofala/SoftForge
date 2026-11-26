@@ -366,11 +366,11 @@ async def create_contact_endpoint(
 @router.get(
     "/workspaces/{workspace_id}/conversa/contacts/{contact_id}",
     response_model=ConversaContactResponse,
-    summary="Obter detalhes de um contato omnichannel pelo ID",
+    summary="Obter detalhes de um contato omnichannel pelo ID ou slug",
 )
 async def get_contact_by_id_endpoint(
     workspace_id: uuid.UUID,
-    contact_id: uuid.UUID,
+    contact_id: str,
     membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.VIEWER))],
     session: Annotated[AsyncSession, Depends(get_db)],
 ) -> ConversaContactResponse:
@@ -386,7 +386,7 @@ async def get_contact_by_id_endpoint(
 )
 async def get_contact_threads_endpoint(
     workspace_id: uuid.UUID,
-    contact_id: uuid.UUID,
+    contact_id: str,
     membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.VIEWER))],
     session: Annotated[AsyncSession, Depends(get_db)],
 ) -> list[ConversaThreadResponse]:
@@ -660,7 +660,7 @@ async def get_groups_endpoint(
     instance_name: str | None = Query(default=None),
     monitored_only: bool = Query(default=False),
     q: str | None = Query(default=None),
-    favorite_folder_id: uuid.UUID | None = Query(default=None),
+    favorite_folder_id: str | None = Query(default=None),
     include_favorites: bool = Query(default=False),
 ) -> list[ConversaGroupResponse]:
     _ = membership
@@ -1377,7 +1377,7 @@ async def delete_favorite_folder_endpoint(
 )
 async def list_favorite_folder_contacts_endpoint(
     workspace_id: uuid.UUID,
-    folder_id: uuid.UUID,
+    folder_id: str,
     membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.VIEWER))],
     session: Annotated[AsyncSession, Depends(get_db)],
     q: str | None = Query(default=None),

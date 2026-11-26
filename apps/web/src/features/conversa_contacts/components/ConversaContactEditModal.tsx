@@ -11,6 +11,7 @@ export interface ConversaContactItem {
   id: string;
   workspace_id?: string;
   name: string;
+  slug?: string;
   name_source: string;
   phone?: string | null;
   wa_identity: string;
@@ -25,6 +26,7 @@ export interface ConversaContactItem {
   person_doc_num?: string | null;
   favorite_folder_id?: string | null;
   favorite_folder_name?: string | null;
+  favorite_folder_slug?: string | null;
   created_at?: string;
 }
 

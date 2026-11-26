@@ -6,6 +6,7 @@ from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Integer, String, Tex
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from src.core.database import Base
+from src.core.slugs import generate_fallback_slug
 
 
 class ConversaChannelConnection(Base):
@@ -76,6 +77,7 @@ class ConversaFavoriteFolder(Base):
     __tablename__ = "conversa_favorite_folders"
     __table_args__ = (
         UniqueConstraint("workspace_id", "name", name="uq_conversa_fav_folder_ws_name"),
+        UniqueConstraint("workspace_id", "slug", name="uq_conversa_fav_folders_ws_slug"),
     )
 
     workspace_id: Mapped[uuid.UUID] = mapped_column(
@@ -85,6 +87,12 @@ class ConversaFavoriteFolder(Base):
         nullable=False,
     )
     name: Mapped[str] = mapped_column(String(120), nullable=False)
+    slug: Mapped[str] = mapped_column(
+        String(140),
+        nullable=False,
+        index=True,
+        default=lambda: generate_fallback_slug("pasta", max_length=140),
+    )
     target_type: Mapped[str] = mapped_column(
         String(20),
         index=True,
@@ -105,6 +113,7 @@ class ConversaContact(Base):
     __allow_unmapped__ = True
     __table_args__ = (
         UniqueConstraint("workspace_id", "wa_identity", name="uq_conversa_contact_ws_identity"),
+        UniqueConstraint("workspace_id", "slug", name="uq_conversa_contacts_ws_slug"),
     )
 
     workspace_id: Mapped[uuid.UUID] = mapped_column(
@@ -123,6 +132,12 @@ class ConversaContact(Base):
     phone: Mapped[str | None] = mapped_column(String(40), index=True, nullable=True)
     wa_user_id: Mapped[str | None] = mapped_column(String(120), nullable=True)
     name: Mapped[str] = mapped_column(String(160), nullable=False)
+    slug: Mapped[str] = mapped_column(
+        String(180),
+        nullable=False,
+        index=True,
+        default=lambda: generate_fallback_slug("contato", max_length=180),
+    )
     name_source: Mapped[str] = mapped_column(
         String(20),
         default="perfil",
@@ -156,6 +171,7 @@ class ConversaContact(Base):
     person_code: int | None = None
     person_doc_num: str | None = None
     favorite_folder_name: str | None = None
+    favorite_folder_slug: str | None = None
 
     threads: Mapped[list["ConversaThread"]] = relationship(
         "ConversaThread",
@@ -324,6 +340,7 @@ class ConversaWhatsAppGroup(Base):
     __allow_unmapped__ = True
     __table_args__ = (
         UniqueConstraint("workspace_id", "group_jid", name="uq_conversa_group_ws_jid"),
+        UniqueConstraint("workspace_id", "slug", name="uq_conversa_wa_groups_ws_slug"),
     )
 
     workspace_id: Mapped[uuid.UUID] = mapped_column(
@@ -335,6 +352,12 @@ class ConversaWhatsAppGroup(Base):
     group_jid: Mapped[str] = mapped_column(String(140), index=True, nullable=False)
     instance_name: Mapped[str] = mapped_column(String(100), index=True, nullable=False)
     subject: Mapped[str] = mapped_column(String(200), nullable=False)
+    slug: Mapped[str] = mapped_column(
+        String(180),
+        nullable=False,
+        index=True,
+        default=lambda: generate_fallback_slug("grupo", max_length=180),
+    )
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     participant_count: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
     is_monitored: Mapped[bool] = mapped_column(Boolean, default=True, index=True, nullable=False)
@@ -355,6 +378,7 @@ class ConversaWhatsAppGroup(Base):
     last_message_direction: str | None = None
     last_message_status: str | None = None
     favorite_folder_name: str | None = None
+    favorite_folder_slug: str | None = None
 
     messages: Mapped[list["ConversaWhatsAppGroupMessage"]] = relationship(
         "ConversaWhatsAppGroupMessage",

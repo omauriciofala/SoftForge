@@ -76,6 +76,7 @@ interface AuditThreadDetail {
   workspace_id: string;
   contact_id: string;
   contact_name: string;
+  contact_slug?: string;
   contact_person_id?: string | null;
   contact_person_name?: string | null;
   contact_person_code?: number | null;
@@ -193,10 +194,19 @@ export const ConversaThreadAuditView: React.FC = () => {
   const { segments, navigate } = useRouter();
   useExclusiveMediaPlayback();
 
-  const threadRef = useMemo(() => {
-    const parsed = parseAppRouteSegments(segments || []);
-    return parsed.restSegments[0]?.trim() || null;
-  }, [segments]);
+  const parsedRoute = useMemo(
+    () => parseAppRouteSegments(segments || []),
+    [segments]
+  );
+  const isAuditRoute = useMemo(() => {
+    const slice = (parsedRoute.sliceSegment || "").toLowerCase();
+    return (
+      slice === "conversas" ||
+      slice === "conversa-auditoria" ||
+      slice === "auditoria-conversa"
+    );
+  }, [parsedRoute.sliceSegment]);
+  const threadRef = isAuditRoute ? parsedRoute.restSegments[0]?.trim() || null : null;
 
   const [thread, setThread] = useState<AuditThreadDetail | null>(null);
   const [messages, setMessages] = useState<AuditMessageItem[]>([]);
@@ -290,12 +300,13 @@ export const ConversaThreadAuditView: React.FC = () => {
   }, [workspaceId, threadRef]);
 
   useEffect(() => {
+    if (!isAuditRoute) return;
     if (!threadRef) {
       navigate("/crm/inbox", { replace: true });
       return;
     }
     void fetchAuditData();
-  }, [threadRef, fetchAuditData, navigate]);
+  }, [isAuditRoute, threadRef, fetchAuditData, navigate]);
 
   const handleOpenStoredFileStudio = useCallback(
     async (fileCodeOrId: string) => {
@@ -428,7 +439,11 @@ export const ConversaThreadAuditView: React.FC = () => {
                 <Button
                   variant="outline"
                   size="sm"
-                  onClick={() => navigate(`/crm/contatos/${thread.contact_id}/historico`)}
+                  onClick={() =>
+                    navigate(
+                      `/crm/contatos/${encodeURIComponent(thread.contact_slug || thread.contact_id)}/historico`
+                    )
+                  }
                 >
                   <IconHistory size={15} className="mr-1.5" />
                   <span>Histórico do Contato</span>
@@ -437,7 +452,9 @@ export const ConversaThreadAuditView: React.FC = () => {
                 {!isClosed && (
                   <Button
                     size="sm"
-                    onClick={() => navigate(`/crm/inbox?thread=${thread.id}`)}
+                    onClick={() =>
+                      navigate(`/crm/inbox?thread=${encodeURIComponent(thread.code || thread.id)}`)
+                    }
                   >
                     <IconInbox size={15} className="mr-1.5" />
                     <span>Abrir na Caixa de Entrada</span>

@@ -143,6 +143,7 @@ interface ConversaThreadItem {
   workspace_id: string;
   contact_id: string;
   contact_name: string;
+  contact_slug?: string;
   contact_wa_identity: string;
   contact_phone?: string | null;
   contact_person_id?: string | null;
@@ -163,7 +164,29 @@ interface ConversaThreadItem {
   messages_count?: number;
   contact_favorite_folder_id?: string | null;
   contact_favorite_folder_name?: string | null;
+  contact_favorite_folder_slug?: string | null;
   has_thread?: boolean;
+}
+
+function normalizeThreadCodeRef(raw: string | null | undefined): string | null {
+  const trimmed = raw?.trim();
+  if (!trimmed) return null;
+  const upper = trimmed.toUpperCase();
+  if (upper.startsWith("CNV-")) return upper;
+  if (/^[A-F0-9]{4,8}$/.test(upper)) return `CNV-${upper}`;
+  return null;
+}
+
+function matchesThreadRef(
+  thread: Pick<ConversaThreadItem, "id" | "code">,
+  ref: string | null | undefined
+): boolean {
+  const clean = ref?.trim();
+  if (!clean) return false;
+  if (thread.id === clean) return true;
+  const normRef = normalizeThreadCodeRef(clean);
+  const normThreadCode = normalizeThreadCodeRef(thread.code);
+  return Boolean(normRef && normThreadCode && normRef === normThreadCode);
 }
 
 interface ConversaThreadMessageItem {
@@ -296,6 +319,7 @@ function mapFavoriteContactToThreadItem(
     workspace_id: workspaceId,
     contact_id: item.contact_id,
     contact_name: item.contact_name,
+    contact_slug: item.contact_slug,
     contact_wa_identity: item.contact_wa_identity,
     contact_phone: item.contact_phone ?? null,
     contact_person_id: item.contact_person_id ?? null,
@@ -316,6 +340,7 @@ function mapFavoriteContactToThreadItem(
     messages_count: item.messages_count ?? 0,
     contact_favorite_folder_id: item.contact_favorite_folder_id ?? null,
     contact_favorite_folder_name: item.contact_favorite_folder_name ?? null,
+    contact_favorite_folder_slug: item.contact_favorite_folder_slug ?? null,
     has_thread: Boolean(item.thread_id),
   };
 }
@@ -1108,10 +1133,21 @@ export const ConversaInboxView: React.FC<ConversaInboxViewProps> = ({
   favoriteFolder,
 }) => {
   const { activeWorkspace } = useWorkspaces();
-  const { search, navigate } = useRouter();
+  const { pathname, search, navigate } = useRouter();
+  const navigateRef = useRef(navigate);
+  navigateRef.current = navigate;
   const queryClient = useOptionalQueryClient();
   const isFavoriteMode = Boolean(favoriteFolder);
   const favoriteFolderId = favoriteFolder?.id ?? null;
+  const safePathname =
+    pathname ||
+    (favoriteFolderId
+      ? `/crm/favoritos/${encodeURIComponent(favoriteFolder?.slug || favoriteFolderId)}`
+      : "/crm/inbox");
+  const safePathnameRef = useRef(safePathname);
+  safePathnameRef.current = safePathname;
+  const searchRef = useRef(search);
+  searchRef.current = search;
   const canEditFavorites = Boolean(
     activeWorkspace && activeWorkspace.role !== "viewer"
   );
@@ -1122,7 +1158,8 @@ export const ConversaInboxView: React.FC<ConversaInboxViewProps> = ({
   const [templates, setTemplates] = useState<ConversaTemplateItem[]>([]);
   const [selectedThreadId, setSelectedThreadId] = useState<string | null>(() => {
     if (typeof window === "undefined") return null;
-    return new URLSearchParams(search || "").get("thread") || null;
+    const rawParam = new URLSearchParams(search || "").get("thread")?.trim() || "";
+    return /^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(rawParam) ? rawParam : null;
   });
   const [studioFile, setStudioFile] = useState<StoredFileItem | null>(null);
   const [studioOpen, setStudioOpen] = useState(false);
@@ -1133,14 +1170,41 @@ export const ConversaInboxView: React.FC<ConversaInboxViewProps> = ({
   const selectedThreadIdRef = useRef<string | null>(selectedThreadId);
   selectedThreadIdRef.current = selectedThreadId;
   const selectedContactIdRef = useRef<string | null>(null);
+  const pendingQueryThreadRef = useRef<string | null>(
+    new URLSearchParams(search || "").get("thread")?.trim() || null
+  );
 
   useEffect(() => {
-    const tParam = new URLSearchParams(search || "").get("thread");
-    if (tParam) {
-      setSelectedThreadId(tParam);
-      setStatusFilter("open");
+    const tParam = new URLSearchParams(search || "").get("thread")?.trim() || null;
+    if (!tParam) {
+      pendingQueryThreadRef.current = null;
+      return;
+    }
+    setStatusFilter("open");
+    const matched = threadsRef.current.find((t) => matchesThreadRef(t, tParam));
+    if (matched) {
+      pendingQueryThreadRef.current = null;
+      selectedContactIdRef.current = matched.contact_id;
+      setSelectedThreadId(matched.id);
+    } else {
+      pendingQueryThreadRef.current = tParam;
+      if (/^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(tParam)) {
+        setSelectedThreadId(tParam);
+      }
     }
   }, [search]);
+
+  useEffect(() => {
+    const rawThread = new URLSearchParams(search || "").get("thread")?.trim();
+    if (!rawThread || threads.length === 0) return;
+    const matched = threads.find((t) => matchesThreadRef(t, rawThread));
+    if (!matched || isSyntheticThreadId(matched.id) || !matched.code || rawThread === matched.code) {
+      return;
+    }
+    const params = new URLSearchParams(search || "");
+    params.set("thread", matched.code);
+    navigateRef.current(`${safePathname}?${params.toString()}`, { replace: true });
+  }, [threads, search, safePathname]);
 
   const handleOpenStoredFileStudio = useCallback(
     async (fileCodeOrId: string) => {
@@ -1369,6 +1433,18 @@ export const ConversaInboxView: React.FC<ConversaInboxViewProps> = ({
             threadsSigRef.current = nextSig;
             setThreads(mapped);
           }
+          const pendingThread = pendingQueryThreadRef.current;
+          if (pendingThread) {
+            const matchedFromQuery = mapped.find((t) =>
+              matchesThreadRef(t, pendingThread)
+            );
+            if (matchedFromQuery) {
+              pendingQueryThreadRef.current = null;
+              selectedContactIdRef.current = matchedFromQuery.contact_id;
+              setSelectedThreadId(matchedFromQuery.id);
+              return;
+            }
+          }
           setSelectedThreadId((curr) => {
             if (curr && mapped.some((t) => t.id === curr)) {
               return curr;
@@ -1400,6 +1476,19 @@ export const ConversaInboxView: React.FC<ConversaInboxViewProps> = ({
         if (opts?.force || nextSig !== threadsSigRef.current) {
           threadsSigRef.current = nextSig;
           setThreads(activeOnly);
+        }
+
+        const pendingThread = pendingQueryThreadRef.current;
+        if (pendingThread) {
+          pendingQueryThreadRef.current = null;
+          const matchedFromQuery = activeOnly.find((t) =>
+            matchesThreadRef(t, pendingThread)
+          );
+          if (matchedFromQuery) {
+            selectedContactIdRef.current = matchedFromQuery.contact_id;
+            setSelectedThreadId(matchedFromQuery.id);
+            return;
+          }
         }
 
         setSelectedThreadId((curr) => {
@@ -1513,6 +1602,15 @@ export const ConversaInboxView: React.FC<ConversaInboxViewProps> = ({
     const matched = threadsRef.current.find((t) => t.id === threadId);
     selectedContactIdRef.current = matched?.contact_id ?? null;
     setSelectedThreadId(threadId);
+    if (matched && !isSyntheticThreadId(matched.id) && matched.code) {
+      const params = new URLSearchParams(searchRef.current || "");
+      params.set("thread", matched.code);
+      const qs = params.toString();
+      navigateRef.current(
+        qs ? `${safePathnameRef.current}?${qs}` : safePathnameRef.current,
+        { replace: true }
+      );
+    }
   }, []);
 
   // Marca conversa como lida no Inbox (e limpa balão verde no celular) após o tempo configurado de visualização
@@ -1860,10 +1958,11 @@ export const ConversaInboxView: React.FC<ConversaInboxViewProps> = ({
           resolved,
           defaultChannel: activeThread?.channel || "whatsapp",
           upsertSavedContact,
-          onNavigateThread: (threadId) => {
+          onNavigateThread: (threadRef) => {
             void fetchThreads({ silent: true, force: true }).then(() => {
-              setSelectedThreadId(threadId);
-              navigate(`/crm/inbox?thread=${threadId}`);
+              const matched = threadsRef.current.find((t) => matchesThreadRef(t, threadRef));
+              setSelectedThreadId(matched?.id || threadRef);
+              navigate(`/crm/inbox?thread=${encodeURIComponent(threadRef)}`);
             });
           },
         });
@@ -3206,7 +3305,13 @@ export const ConversaInboxView: React.FC<ConversaInboxViewProps> = ({
                       size="sm"
                       data-testid="inbox-ficha-history-btn"
                       onClick={() =>
-                        navigate(`/crm/contatos/${activeThread.contact_id}/historico`)
+                        navigate(
+                          `/crm/contatos/${encodeURIComponent(
+                            activeContact?.slug ||
+                              activeThread.contact_slug ||
+                              activeThread.contact_id
+                          )}/historico`
+                        )
                       }
                       title="Histórico de Conversas do Contato"
                       aria-label="Histórico de Conversas do Contato"

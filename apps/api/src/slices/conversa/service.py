@@ -19,7 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.config import settings
 from src.core.errors import AppException, NotFoundException
 from src.core.logging import logger
-from src.core.slugs import generate_unique_slug
+from src.core.slugs import generate_unique_slug, try_parse_uuid
 from src.slices.conversa.models import (
     ConversaAgentConfig,
     ConversaBooking,
@@ -214,6 +214,7 @@ def serialize_thread(
         workspace_id=thread.workspace_id,
         contact_id=thread.contact_id,
         contact_name=contact.name if contact else "Contato",
+        contact_slug=contact.slug if contact else "",
         contact_person_id=contact.person_id if contact else None,
         contact_person_name=contact.person_name if contact else None,
         contact_person_code=contact.person_code if contact else None,
@@ -223,6 +224,7 @@ def serialize_thread(
         contact_notes=contact.notes if contact else None,
         contact_favorite_folder_id=contact.favorite_folder_id if contact else None,
         contact_favorite_folder_name=getattr(contact, "favorite_folder_name", None) if contact else None,
+        contact_favorite_folder_slug=getattr(contact, "favorite_folder_slug", None) if contact else None,
         channel=thread.channel,
         status=thread.status,
         ai_paused=thread.ai_paused,
@@ -240,6 +242,92 @@ def serialize_thread(
         created_at=thread.created_at,
         updated_at=thread.updated_at,
     )
+
+
+def _contact_slug_inputs(
+    name: str | None,
+    phone: str | None = None,
+    wa_identity: str | None = None,
+) -> tuple[str, str]:
+    raw_name = (name or "").strip()
+    raw_phone = (phone or "").strip()
+    raw_identity = (wa_identity or "").split("@", 1)[0].split(":", 1)[0].strip()
+    fallback = raw_phone or raw_identity or "contato"
+    return (raw_name or fallback, fallback)
+
+
+def _group_slug_inputs(
+    subject: str | None,
+    group_jid: str | None = None,
+) -> tuple[str, str]:
+    clean_subject = (subject or "").strip()
+    clean_jid = (group_jid or "").strip()
+    jid_prefix = clean_jid.split("@", 1)[0].strip()
+    fallback = jid_prefix or "grupo"
+    raw = clean_subject if clean_subject and clean_subject != clean_jid else fallback
+    return (raw, fallback)
+
+
+async def _resolve_favorite_folder(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    folder_ref: uuid.UUID | str,
+    *,
+    not_found_message: str = "Pasta de favoritos não encontrada.",
+) -> ConversaFavoriteFolder:
+    parsed_uuid = try_parse_uuid(folder_ref)
+    if parsed_uuid is not None:
+        folder = await session.scalar(
+            select(ConversaFavoriteFolder).where(
+                ConversaFavoriteFolder.workspace_id == workspace_id,
+                ConversaFavoriteFolder.id == parsed_uuid,
+            )
+        )
+    else:
+        clean_slug = str(folder_ref or "").strip().lower()
+        folder = (
+            await session.scalar(
+                select(ConversaFavoriteFolder).where(
+                    ConversaFavoriteFolder.workspace_id == workspace_id,
+                    func.lower(ConversaFavoriteFolder.slug) == clean_slug,
+                )
+            )
+            if clean_slug
+            else None
+        )
+    if folder is None:
+        raise NotFoundException(message=not_found_message)
+    return folder
+
+
+async def _resolve_contact(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    contact_ref: uuid.UUID | str,
+) -> ConversaContact:
+    parsed_uuid = try_parse_uuid(contact_ref)
+    if parsed_uuid is not None:
+        item = await session.scalar(
+            select(ConversaContact).where(
+                ConversaContact.workspace_id == workspace_id,
+                ConversaContact.id == parsed_uuid,
+            )
+        )
+    else:
+        clean_slug = str(contact_ref or "").strip().lower()
+        item = (
+            await session.scalar(
+                select(ConversaContact).where(
+                    ConversaContact.workspace_id == workspace_id,
+                    func.lower(ConversaContact.slug) == clean_slug,
+                )
+            )
+            if clean_slug
+            else None
+        )
+    if item is None:
+        raise NotFoundException(message="Contato não encontrado.")
+    return item
 
 
 def serialize_social_interaction(
@@ -720,47 +808,51 @@ async def _attach_favorite_folder_names(
     workspace_id: uuid.UUID,
     items: Sequence[Any],
 ) -> None:
-    """Preenche `favorite_folder_name` em lote (1 query SQL) evitando N+1 na serialização."""
+    """Preenche `favorite_folder_name` e `favorite_folder_slug` em lote evitando N+1 na serialização."""
     folder_ids = {
         getattr(obj, "favorite_folder_id", None)
         for obj in items
         if obj is not None and getattr(obj, "favorite_folder_id", None) is not None
     }
     clean_ids = [fid for fid in folder_ids if fid is not None]
-    folder_names: dict[uuid.UUID, str] = {}
+    folder_meta: dict[uuid.UUID, tuple[str, str]] = {}
     if clean_ids:
         rows = (
             await session.execute(
-                select(ConversaFavoriteFolder.id, ConversaFavoriteFolder.name).where(
+                select(
+                    ConversaFavoriteFolder.id,
+                    ConversaFavoriteFolder.name,
+                    ConversaFavoriteFolder.slug,
+                ).where(
                     ConversaFavoriteFolder.workspace_id == workspace_id,
                     ConversaFavoriteFolder.id.in_(clean_ids),
                 )
             )
         ).all()
-        for fid, fname in rows:
-            folder_names[fid] = str(fname)
+        for fid, fname, fslug in rows:
+            folder_meta[fid] = (str(fname), str(fslug or ""))
 
     for obj in items:
         if obj is None:
             continue
         item_fid = getattr(obj, "favorite_folder_id", None)
-        obj.favorite_folder_name = folder_names.get(item_fid) if item_fid is not None else None
+        meta = folder_meta.get(item_fid) if item_fid is not None else None
+        obj.favorite_folder_name = meta[0] if meta else None
+        obj.favorite_folder_slug = meta[1] if meta else None
 
 
 async def _validate_favorite_folder_for_target(
     session: AsyncSession,
     workspace_id: uuid.UUID,
-    folder_id: uuid.UUID,
+    folder_id: uuid.UUID | str,
     expected_type: str,
 ) -> ConversaFavoriteFolder:
-    folder = await session.scalar(
-        select(ConversaFavoriteFolder).where(
-            ConversaFavoriteFolder.workspace_id == workspace_id,
-            ConversaFavoriteFolder.id == folder_id,
-        )
+    folder = await _resolve_favorite_folder(
+        session,
+        workspace_id,
+        folder_id,
+        not_found_message="Pasta de favoritos não encontrada neste Workspace.",
     )
-    if folder is None:
-        raise NotFoundException(message="Pasta de favoritos não encontrada neste Workspace.")
     if folder.target_type != expected_type:
         expected_label = "Grupos" if expected_type == "group" else "Contatos"
         raise AppException(
@@ -837,13 +929,24 @@ async def create_contact(
     except ImportError:
         pass
 
+    clean_contact_name = req.name.strip()
+    contact_raw, contact_fb = _contact_slug_inputs(clean_contact_name, req.phone, clean_identity)
+    contact_slug = await generate_unique_slug(
+        session,
+        ConversaContact,
+        raw_value=contact_raw,
+        scope_filters=[ConversaContact.workspace_id == workspace_id],
+        fallback=contact_fb,
+        max_length=180,
+    )
     item = ConversaContact(
         workspace_id=workspace_id,
         channel=req.channel,
         wa_identity=clean_identity,
         phone=req.phone.strip() if req.phone else None,
         wa_user_id=req.wa_user_id,
-        name=req.name.strip(),
+        name=clean_contact_name,
+        slug=contact_slug,
         name_source=req.name_source,
         source=req.source,
         notes=req.notes,
@@ -861,16 +964,9 @@ async def create_contact(
 async def get_contact_by_id(
     session: AsyncSession,
     workspace_id: uuid.UUID,
-    contact_id: uuid.UUID,
+    contact_id: uuid.UUID | str,
 ) -> ConversaContact:
-    stmt = select(ConversaContact).where(
-        ConversaContact.workspace_id == workspace_id,
-        ConversaContact.id == contact_id,
-    )
-    res = await session.execute(stmt)
-    item = res.scalar_one_or_none()
-    if not item:
-        raise NotFoundException(message="Contato não encontrado.")
+    item = await _resolve_contact(session, workspace_id, contact_id)
     await _attach_person_metadata_to_contacts(session, workspace_id, [item])
     await _attach_favorite_folder_names(session, workspace_id, [item])
     return item
@@ -1081,6 +1177,18 @@ async def update_contact(
             item.favorite_folder_id = req.favorite_folder_id
         else:
             item.favorite_folder_id = None
+
+    if (item.name or "").strip() != (previous_name or "").strip() or not (item.slug or "").strip():
+        c_raw, c_fb = _contact_slug_inputs(item.name, item.phone, item.wa_identity)
+        item.slug = await generate_unique_slug(
+            session,
+            ConversaContact,
+            raw_value=c_raw,
+            scope_filters=[ConversaContact.workspace_id == workspace_id],
+            fallback=c_fb,
+            max_length=180,
+            exclude_id=item.id,
+        )
 
     session.add(item)
     await session.commit()
@@ -1516,15 +1624,15 @@ async def list_threads(
 async def list_contact_threads(
     session: AsyncSession,
     workspace_id: uuid.UUID,
-    contact_id: uuid.UUID,
+    contact_id: uuid.UUID | str,
     include_tests: bool = False,
 ) -> list[ConversaThreadResponse]:
-    await get_contact_by_id(session, workspace_id, contact_id)
+    contact = await get_contact_by_id(session, workspace_id, contact_id)
     return await list_threads(
         session,
         workspace_id,
         include_tests=include_tests,
-        contact_id=contact_id,
+        contact_id=contact.id,
     )
 
 
@@ -2577,12 +2685,23 @@ async def ingest_inbound_message(
     contact = c_res.scalar_one_or_none()
 
     if not contact:
+        inbound_name = (req.profile_name or clean_identity).strip()
+        c_raw, c_fb = _contact_slug_inputs(inbound_name, req.phone, clean_identity)
+        c_slug = await generate_unique_slug(
+            session,
+            ConversaContact,
+            raw_value=c_raw,
+            scope_filters=[ConversaContact.workspace_id == workspace_id],
+            fallback=c_fb,
+            max_length=180,
+        )
         contact = ConversaContact(
             workspace_id=workspace_id,
             channel=req.channel,
             wa_identity=clean_identity,
             phone=req.phone.strip() if req.phone else None,
-            name=(req.profile_name or clean_identity).strip(),
+            name=inbound_name,
+            slug=c_slug,
             name_source="perfil",
             source="organico",
             ficha={},
@@ -2590,11 +2709,23 @@ async def ingest_inbound_message(
         session.add(contact)
         await session.flush()
     else:
+        old_inbound_name = (contact.name or "").strip()
         # Invariante Crítico: se name_source == 'manual', NUNCA sobrescreve o nome definido pelo operador
         if contact.name_source == "perfil" and req.profile_name and req.profile_name.strip():
             contact.name = req.profile_name.strip()
         if req.phone and not contact.phone:
             contact.phone = req.phone.strip()
+        if (contact.name or "").strip() != old_inbound_name or not (contact.slug or "").strip():
+            c_raw, c_fb = _contact_slug_inputs(contact.name, contact.phone, contact.wa_identity)
+            contact.slug = await generate_unique_slug(
+                session,
+                ConversaContact,
+                raw_value=c_raw,
+                scope_filters=[ConversaContact.workspace_id == workspace_id],
+                fallback=c_fb,
+                max_length=180,
+                exclude_id=contact.id,
+            )
         session.add(contact)
 
     t_stmt = (
@@ -2698,20 +2829,36 @@ async def list_groups(
     instance_name: str | None = None,
     monitored_only: bool = False,
     q: str | None = None,
-    favorite_folder_id: uuid.UUID | None = None,
+    favorite_folder_id: uuid.UUID | str | None = None,
     include_favorites: bool = False,
 ) -> list[ConversaWhatsAppGroup]:
     await _maybe_sweep_workspace_inactivity(session, workspace_id)
+    resolved_folder_id: uuid.UUID | None = None
+    if favorite_folder_id is not None and str(favorite_folder_id).strip():
+        parsed_folder = try_parse_uuid(favorite_folder_id)
+        if parsed_folder is not None:
+            resolved_folder_id = parsed_folder
+        else:
+            clean_f_slug = str(favorite_folder_id).strip().lower()
+            resolved_folder_id = await session.scalar(
+                select(ConversaFavoriteFolder.id).where(
+                    ConversaFavoriteFolder.workspace_id == workspace_id,
+                    func.lower(ConversaFavoriteFolder.slug) == clean_f_slug,
+                )
+            )
+            if resolved_folder_id is None:
+                return []
+
     stmt = select(ConversaWhatsAppGroup).where(
         ConversaWhatsAppGroup.workspace_id == workspace_id
     )
     if instance_name:
         stmt = stmt.where(ConversaWhatsAppGroup.instance_name == instance_name)
-    if favorite_folder_id is not None:
-        stmt = stmt.where(ConversaWhatsAppGroup.favorite_folder_id == favorite_folder_id)
+    if resolved_folder_id is not None:
+        stmt = stmt.where(ConversaWhatsAppGroup.favorite_folder_id == resolved_folder_id)
     elif not include_favorites:
         stmt = stmt.where(ConversaWhatsAppGroup.favorite_folder_id.is_(None))
-    if monitored_only and favorite_folder_id is None:
+    if monitored_only and resolved_folder_id is None:
         stmt = stmt.where(ConversaWhatsAppGroup.is_monitored.is_(True))
     clean_q = (q or "").strip()
     if clean_q:
@@ -2764,11 +2911,22 @@ async def create_group(
             code="GROUP_ALREADY_EXISTS",
         )
 
+    clean_subject = req.subject.strip()
+    g_raw, g_fb = _group_slug_inputs(clean_subject, clean_jid)
+    group_slug = await generate_unique_slug(
+        session,
+        ConversaWhatsAppGroup,
+        raw_value=g_raw,
+        scope_filters=[ConversaWhatsAppGroup.workspace_id == workspace_id],
+        fallback=g_fb,
+        max_length=180,
+    )
     item = ConversaWhatsAppGroup(
         workspace_id=workspace_id,
         group_jid=clean_jid,
         instance_name=req.instance_name.strip(),
-        subject=req.subject.strip(),
+        subject=clean_subject,
+        slug=group_slug,
         description=req.description,
         participant_count=req.participant_count,
         is_monitored=req.is_monitored,
@@ -3060,19 +3218,41 @@ async def create_whatsapp_group(
     )
     existing = (await session.execute(existing_stmt)).scalar_one_or_none()
     if existing:
+        old_existing_subject = (existing.subject or "").strip()
         existing.instance_name = chosen.name
         existing.subject = final_subject
         existing.description = description
         existing.participant_count = participant_count
         existing.is_monitored = True
         existing.last_message_at = datetime.now(UTC)
+        if (existing.subject or "").strip() != old_existing_subject or not (existing.slug or "").strip():
+            g_raw, g_fb = _group_slug_inputs(existing.subject, existing.group_jid)
+            existing.slug = await generate_unique_slug(
+                session,
+                ConversaWhatsAppGroup,
+                raw_value=g_raw,
+                scope_filters=[ConversaWhatsAppGroup.workspace_id == workspace_id],
+                fallback=g_fb,
+                max_length=180,
+                exclude_id=existing.id,
+            )
         item = existing
     else:
+        g_raw, g_fb = _group_slug_inputs(final_subject, group_jid)
+        group_slug = await generate_unique_slug(
+            session,
+            ConversaWhatsAppGroup,
+            raw_value=g_raw,
+            scope_filters=[ConversaWhatsAppGroup.workspace_id == workspace_id],
+            fallback=g_fb,
+            max_length=180,
+        )
         item = ConversaWhatsAppGroup(
             workspace_id=workspace_id,
             group_jid=group_jid,
             instance_name=chosen.name,
             subject=final_subject,
+            slug=group_slug,
             description=description,
             participant_count=participant_count,
             is_monitored=True,
@@ -3225,6 +3405,8 @@ async def update_group(
     if not item:
         raise NotFoundException(message="Grupo de WhatsApp não encontrado.")
 
+    old_group_subject = (item.subject or "").strip()
+
     if req.subject is not None:
         clean_subject = req.subject.strip()
         if clean_subject and clean_subject != item.subject:
@@ -3308,6 +3490,18 @@ async def update_group(
             )
         except ImportError:
             pass
+
+    if (item.subject or "").strip() != old_group_subject or not (item.slug or "").strip():
+        g_raw, g_fb = _group_slug_inputs(item.subject, item.group_jid)
+        item.slug = await generate_unique_slug(
+            session,
+            ConversaWhatsAppGroup,
+            raw_value=g_raw,
+            scope_filters=[ConversaWhatsAppGroup.workspace_id == workspace_id],
+            fallback=g_fb,
+            max_length=180,
+            exclude_id=item.id,
+        )
 
     session.add(item)
     await session.commit()
@@ -3936,6 +4130,15 @@ async def open_direct_chat_from_group(
             else ""
         )
         contact_name = clean_sender_name or person_display or phone_digits
+        c_raw, c_fb = _contact_slug_inputs(contact_name, phone_digits, phone_digits)
+        c_slug = await generate_unique_slug(
+            session,
+            ConversaContact,
+            raw_value=c_raw,
+            scope_filters=[ConversaContact.workspace_id == workspace_id],
+            fallback=c_fb,
+            max_length=180,
+        )
 
         matched_contact = ConversaContact(
             workspace_id=workspace_id,
@@ -3944,6 +4147,7 @@ async def open_direct_chat_from_group(
             phone=phone_digits,
             wa_user_id=clean_jid if (is_lid and jid_user_tok) else None,
             name=contact_name[:160],
+            slug=c_slug,
             name_source="perfil",
             source="organico",
             person_id=linked_person.id if linked_person is not None else None,
@@ -5579,12 +5783,23 @@ async def _resolve_contact_for_person_forward(
             await session.refresh(existing)
         return existing
 
+    forward_name = person_name or digits
+    c_raw, c_fb = _contact_slug_inputs(forward_name, digits, digits)
+    c_slug = await generate_unique_slug(
+        session,
+        ConversaContact,
+        raw_value=c_raw,
+        scope_filters=[ConversaContact.workspace_id == workspace_id],
+        fallback=c_fb,
+        max_length=180,
+    )
     contact = ConversaContact(
         workspace_id=workspace_id,
         channel="whatsapp",
         wa_identity=digits,
         phone=digits,
-        name=person_name or digits,
+        name=forward_name,
+        slug=c_slug,
         name_source="manual",
         source="organico",
         person_id=person_obj.id if person_obj is not None else None,
@@ -6167,6 +6382,7 @@ async def list_favorite_folders(
                 id=folder.id,
                 workspace_id=folder.workspace_id,
                 name=folder.name,
+                slug=folder.slug,
                 target_type=folder.target_type,
                 sort_order=folder.sort_order,
                 items_count=items_cnt,
@@ -6250,9 +6466,18 @@ async def create_favorite_folder(
         ).scalar_one()
         or -1
     )
+    folder_slug = await generate_unique_slug(
+        session,
+        ConversaFavoriteFolder,
+        raw_value=clean_name,
+        scope_filters=[ConversaFavoriteFolder.workspace_id == workspace_id],
+        fallback="pasta",
+        max_length=140,
+    )
     folder = ConversaFavoriteFolder(
         workspace_id=workspace_id,
         name=clean_name,
+        slug=folder_slug,
         target_type=req.target_type,
         sort_order=max_order + 1,
     )
@@ -6263,6 +6488,7 @@ async def create_favorite_folder(
         id=folder.id,
         workspace_id=folder.workspace_id,
         name=folder.name,
+        slug=folder.slug,
         target_type=folder.target_type,
         sort_order=folder.sort_order,
         items_count=0,
@@ -6275,17 +6501,11 @@ async def create_favorite_folder(
 async def update_favorite_folder(
     session: AsyncSession,
     workspace_id: uuid.UUID,
-    folder_id: uuid.UUID,
+    folder_id: uuid.UUID | str,
     req: ConversaFavoriteFolderUpdate,
 ) -> ConversaFavoriteFolderResponse:
-    folder = await session.scalar(
-        select(ConversaFavoriteFolder).where(
-            ConversaFavoriteFolder.workspace_id == workspace_id,
-            ConversaFavoriteFolder.id == folder_id,
-        )
-    )
-    if folder is None:
-        raise NotFoundException(message="Pasta de favoritos não encontrada.")
+    folder = await _resolve_favorite_folder(session, workspace_id, folder_id)
+    old_name = (folder.name or "").strip()
 
     if req.name is not None:
         clean_name = req.name.strip()
@@ -6312,6 +6532,17 @@ async def update_favorite_folder(
     if req.sort_order is not None:
         folder.sort_order = req.sort_order
 
+    if (folder.name or "").strip() != old_name or not (folder.slug or "").strip():
+        folder.slug = await generate_unique_slug(
+            session,
+            ConversaFavoriteFolder,
+            raw_value=folder.name,
+            scope_filters=[ConversaFavoriteFolder.workspace_id == workspace_id],
+            fallback="pasta",
+            max_length=140,
+            exclude_id=folder.id,
+        )
+
     session.add(folder)
     await session.commit()
     all_folders = await list_favorite_folders(session, workspace_id)
@@ -6324,16 +6555,9 @@ async def update_favorite_folder(
 async def delete_favorite_folder(
     session: AsyncSession,
     workspace_id: uuid.UUID,
-    folder_id: uuid.UUID,
+    folder_id: uuid.UUID | str,
 ) -> None:
-    folder = await session.scalar(
-        select(ConversaFavoriteFolder).where(
-            ConversaFavoriteFolder.workspace_id == workspace_id,
-            ConversaFavoriteFolder.id == folder_id,
-        )
-    )
-    if folder is None:
-        raise NotFoundException(message="Pasta de favoritos não encontrada.")
+    folder = await _resolve_favorite_folder(session, workspace_id, folder_id)
 
     await session.execute(
         update(ConversaWhatsAppGroup)
@@ -6360,17 +6584,10 @@ async def delete_favorite_folder(
 async def assign_item_to_favorite_folder(
     session: AsyncSession,
     workspace_id: uuid.UUID,
-    folder_id: uuid.UUID,
+    folder_id: uuid.UUID | str,
     item_id: uuid.UUID,
 ) -> ConversaFavoriteFolderResponse:
-    folder = await session.scalar(
-        select(ConversaFavoriteFolder).where(
-            ConversaFavoriteFolder.workspace_id == workspace_id,
-            ConversaFavoriteFolder.id == folder_id,
-        )
-    )
-    if folder is None:
-        raise NotFoundException(message="Pasta de favoritos não encontrada.")
+    folder = await _resolve_favorite_folder(session, workspace_id, folder_id)
 
     if folder.target_type == "group":
         grp = await session.scalar(
@@ -6431,17 +6648,10 @@ async def assign_item_to_favorite_folder(
 async def remove_item_from_favorite_folder(
     session: AsyncSession,
     workspace_id: uuid.UUID,
-    folder_id: uuid.UUID,
+    folder_id: uuid.UUID | str,
     item_id: uuid.UUID,
 ) -> None:
-    folder = await session.scalar(
-        select(ConversaFavoriteFolder).where(
-            ConversaFavoriteFolder.workspace_id == workspace_id,
-            ConversaFavoriteFolder.id == folder_id,
-        )
-    )
-    if folder is None:
-        raise NotFoundException(message="Pasta de favoritos não encontrada.")
+    folder = await _resolve_favorite_folder(session, workspace_id, folder_id)
 
     if folder.target_type == "group":
         await session.execute(
@@ -6471,7 +6681,7 @@ async def remove_item_from_favorite_folder(
 async def list_favorite_folder_contacts(
     session: AsyncSession,
     workspace_id: uuid.UUID,
-    folder_id: uuid.UUID,
+    folder_id: uuid.UUID | str,
     q: str | None = None,
 ) -> list[ConversaFavoriteContactItemResponse]:
     folder = await _validate_favorite_folder_for_target(
@@ -6582,6 +6792,7 @@ async def list_favorite_folder_contacts(
                 ConversaFavoriteContactItemResponse(
                     contact_id=c.id,
                     contact_name=c.name,
+                    contact_slug=c.slug,
                     contact_person_id=c.person_id,
                     contact_person_name=c.person_name,
                     contact_person_code=c.person_code,
@@ -6591,6 +6802,7 @@ async def list_favorite_folder_contacts(
                     contact_notes=c.notes,
                     contact_favorite_folder_id=folder.id,
                     contact_favorite_folder_name=folder.name,
+                    contact_favorite_folder_slug=folder.slug,
                     channel=t.channel,
                     thread_id=t.id,
                     thread_code=format_thread_code(t),
@@ -6616,6 +6828,7 @@ async def list_favorite_folder_contacts(
                 ConversaFavoriteContactItemResponse(
                     contact_id=c.id,
                     contact_name=c.name,
+                    contact_slug=c.slug,
                     contact_person_id=c.person_id,
                     contact_person_name=c.person_name,
                     contact_person_code=c.person_code,
@@ -6625,6 +6838,7 @@ async def list_favorite_folder_contacts(
                     contact_notes=c.notes,
                     contact_favorite_folder_id=folder.id,
                     contact_favorite_folder_name=folder.name,
+                    contact_favorite_folder_slug=folder.slug,
                     channel=c.channel,
                     thread_id=None,
                     thread_code="",

@@ -136,6 +136,7 @@ interface ConversaGroupItem {
   group_jid: string;
   instance_name: string;
   subject: string;
+  slug?: string;
   description?: string | null;
   participant_count: number;
   is_monitored: boolean;
@@ -146,6 +147,21 @@ interface ConversaGroupItem {
   last_message_status?: string | null;
   favorite_folder_id?: string | null;
   favorite_folder_name?: string | null;
+  favorite_folder_slug?: string | null;
+}
+
+function matchesGroupRef(
+  group: Pick<ConversaGroupItem, "id" | "group_jid" | "slug">,
+  ref: string | null | undefined
+): boolean {
+  const clean = ref?.trim();
+  if (!clean) return false;
+  const cleanLower = clean.toLowerCase();
+  return (
+    group.id === clean ||
+    group.group_jid === clean ||
+    Boolean(group.slug && group.slug.toLowerCase() === cleanLower)
+  );
 }
 
 interface ConversaGroupMessageItem {
@@ -1059,12 +1075,21 @@ export const ConversaGroupsView: React.FC<ConversaGroupsViewProps> = ({
   const { activeWorkspace } = useWorkspaces();
   const auth = useOptionalAuth();
   const operatorName = auth?.user?.full_name?.trim() || undefined;
-  const { search, navigate } = useRouter();
+  const { pathname, search, navigate } = useRouter();
   const navigateRef = useRef(navigate);
   navigateRef.current = navigate;
   const queryClient = useOptionalQueryClient();
   const isFavoriteMode = Boolean(favoriteFolder);
   const favoriteFolderId = favoriteFolder?.id ?? null;
+  const safePathname =
+    pathname ||
+    (favoriteFolderId
+      ? `/crm/favoritos/${encodeURIComponent(favoriteFolder?.slug || favoriteFolderId)}`
+      : "/crm/grupos");
+  const safePathnameRef = useRef(safePathname);
+  safePathnameRef.current = safePathname;
+  const searchRef = useRef(search);
+  searchRef.current = search;
   const canEditFavorites = Boolean(
     activeWorkspace && activeWorkspace.role !== "viewer"
   );
@@ -1086,19 +1111,17 @@ export const ConversaGroupsView: React.FC<ConversaGroupsViewProps> = ({
   const selectedGroupIdRef = useRef<string | null>(selectedGroupId);
   selectedGroupIdRef.current = selectedGroupId;
   const pendingQueryGroupRef = useRef<string | null>(
-    new URLSearchParams(search || "").get("group") || null
+    new URLSearchParams(search || "").get("group")?.trim() || null
   );
 
   useEffect(() => {
-    const gParam = new URLSearchParams(search || "").get("group");
+    const gParam = new URLSearchParams(search || "").get("group")?.trim() || null;
     if (!gParam) {
       pendingQueryGroupRef.current = null;
       return;
     }
     setStatusFilter("open");
-    const matched = groupsRef.current.find(
-      (g) => g.id === gParam || g.group_jid === gParam
-    );
+    const matched = groupsRef.current.find((g) => matchesGroupRef(g, gParam));
     if (matched) {
       pendingQueryGroupRef.current = null;
       if (!matched.is_monitored) {
@@ -1112,6 +1135,30 @@ export const ConversaGroupsView: React.FC<ConversaGroupsViewProps> = ({
       }
     }
   }, [search]);
+
+  useEffect(() => {
+    const rawParam = new URLSearchParams(search || "").get("group")?.trim();
+    if (!rawParam || groups.length === 0) return;
+    const matched = groups.find((g) => matchesGroupRef(g, rawParam));
+    if (!matched?.slug || rawParam === matched.slug) return;
+    const params = new URLSearchParams(search || "");
+    params.set("group", matched.slug);
+    navigateRef.current(`${safePathname}?${params.toString()}`, { replace: true });
+  }, [groups, search, safePathname]);
+
+  const handleSelectGroup = useCallback((groupId: string) => {
+    setSelectedGroupId(groupId);
+    const matched = groupsRef.current.find((g) => g.id === groupId);
+    if (matched?.slug) {
+      const params = new URLSearchParams(searchRef.current || "");
+      params.set("group", matched.slug);
+      const qs = params.toString();
+      navigateRef.current(
+        qs ? `${safePathnameRef.current}?${qs}` : safePathnameRef.current,
+        { replace: true }
+      );
+    }
+  }, []);
 
   const handleOpenStoredFileStudio = useCallback(
     async (fileCodeOrId: string) => {
@@ -1275,9 +1322,7 @@ export const ConversaGroupsView: React.FC<ConversaGroupsViewProps> = ({
         const pendingParam = pendingQueryGroupRef.current;
         if (pendingParam) {
           pendingQueryGroupRef.current = null;
-          const matchedFromQuery = res.data.find(
-            (g) => g.id === pendingParam || g.group_jid === pendingParam
-          );
+          const matchedFromQuery = res.data.find((g) => matchesGroupRef(g, pendingParam));
           if (matchedFromQuery) {
             if (!matchedFromQuery.is_monitored && !favoriteFolderId) {
               setIncludeArchived(true);
@@ -1292,13 +1337,14 @@ export const ConversaGroupsView: React.FC<ConversaGroupsViewProps> = ({
                 `/api/v1/workspaces/${activeWorkspace.id}/conversa/groups?include_favorites=true`
               );
               const favMatch = Array.isArray(allRes.data)
-                ? allRes.data.find(
-                    (g) => g.id === pendingParam || g.group_jid === pendingParam
-                  )
+                ? allRes.data.find((g) => matchesGroupRef(g, pendingParam))
                 : undefined;
               if (favMatch?.favorite_folder_id) {
+                const targetFolderRef =
+                  favMatch.favorite_folder_slug || favMatch.favorite_folder_id;
+                const targetGroupRef = favMatch.slug || favMatch.id;
                 navigateRef.current(
-                  `/crm/favoritos/${favMatch.favorite_folder_id}?group=${favMatch.id}`,
+                  `/crm/favoritos/${encodeURIComponent(targetFolderRef)}?group=${encodeURIComponent(targetGroupRef)}`,
                   { replace: true }
                 );
                 return;
@@ -1793,7 +1839,7 @@ export const ConversaGroupsView: React.FC<ConversaGroupsViewProps> = ({
       setOpeningDirectChatKey(target.key);
       setDirectChatError(null);
       try {
-        const res = await AXIOS_INSTANCE.post<{ id: string }>(
+        const res = await AXIOS_INSTANCE.post<{ id: string; code?: string }>(
           `/api/v1/workspaces/${activeWorkspace.id}/conversa/groups/${activeGroup.id}/open-direct-chat`,
           {
             contact_id: target.contactId,
@@ -1803,7 +1849,7 @@ export const ConversaGroupsView: React.FC<ConversaGroupsViewProps> = ({
           }
         );
         if (res.data?.id) {
-          navigate(`/crm/inbox?thread=${res.data.id}`);
+          navigate(`/crm/inbox?thread=${encodeURIComponent(res.data.code || res.data.id)}`);
         }
       } catch (err) {
         console.error("Erro ao abrir conversa direta a partir do grupo:", err);
@@ -1948,6 +1994,16 @@ export const ConversaGroupsView: React.FC<ConversaGroupsViewProps> = ({
         groupsSigRef.current = buildGroupsSignature(next);
         return next;
       });
+      if (res.data?.slug) {
+        const curParams = new URLSearchParams(searchRef.current || "");
+        if (curParams.has("group")) {
+          curParams.set("group", res.data.slug);
+          navigateRef.current(
+            `${safePathnameRef.current}?${curParams.toString()}`,
+            { replace: true }
+          );
+        }
+      }
       setIsRenameGroupOpen(false);
     } catch (err: unknown) {
       const respData = (
@@ -2036,6 +2092,13 @@ export const ConversaGroupsView: React.FC<ConversaGroupsViewProps> = ({
       setCreateParticipants([]);
       await fetchGroups({ force: true });
       setSelectedGroupId(res.data.id);
+      if (res.data?.slug) {
+        const params = new URLSearchParams(searchRef.current || "");
+        params.set("group", res.data.slug);
+        navigateRef.current(`${safePathnameRef.current}?${params.toString()}`, {
+          replace: true,
+        });
+      }
     } catch (err: unknown) {
       setCreateGroupError(
         extractApiError(err, "Não foi possível criar o grupo no WhatsApp.")
@@ -2491,7 +2554,7 @@ export const ConversaGroupsView: React.FC<ConversaGroupsViewProps> = ({
             loadingGroups={loadingGroups}
             groups={filteredGroups}
             selectedGroupId={selectedGroupId}
-            onSelectGroup={setSelectedGroupId}
+            onSelectGroup={handleSelectGroup}
             favoriteMode={isFavoriteMode}
             canAddFavoriteItem={canEditFavorites}
             onOpenAddFavoriteItem={() => void handleOpenAddGroupToFolder()}
