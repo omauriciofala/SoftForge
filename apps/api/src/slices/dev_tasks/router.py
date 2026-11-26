@@ -42,6 +42,8 @@ from src.slices.dev_tasks.schemas import (
     DevTaskPromoteReleaseResponse,
     DevTaskReopenInterview,
     DevTaskResponse,
+    DevTaskResumeConversationRequest,
+    DevTaskResumeConversationResponse,
     DevTaskReturn,
     DevTaskSelfEvaluateRequest,
     DevTaskSelfEvaluationResponse,
@@ -67,6 +69,7 @@ from src.slices.dev_tasks.service import (
     reopen_interview_dev_task,
     resolve_dev_task_by_ref,
     resolve_project_ref_for_dev_task,
+    resume_dev_task_conversation,
     return_dev_task,
     start_interview_dev_task,
     start_interview_terminal_session,
@@ -467,6 +470,8 @@ async def claim(
         task_id,
         req.agent_name,
         terminal_session_id=req.terminal_session_id,
+        agent_conversation_id=req.agent_conversation_id,
+        agent_profile=req.agent_profile,
     )
     return DevTaskResponse.model_validate(task)
 
@@ -605,5 +610,36 @@ async def execute(
             "status": result.task.status,
             "workspace_id": str(workspace_id),
         },
+    )
+    return result
+
+
+@router.post("/{task_id}/resume-conversation", response_model=DevTaskResumeConversationResponse)
+async def resume_conversation(
+    workspace_id: uuid.UUID,
+    task_id: str,
+    current_user: Annotated[User, Depends(get_current_user)],
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+    request: Request,
+    req: Annotated[DevTaskResumeConversationRequest | None, Body()] = None,
+) -> DevTaskResumeConversationResponse:
+    _ = membership
+    result = await resume_dev_task_conversation(
+        session=session,
+        workspace_id=workspace_id,
+        task_id=task_id,
+        req=req or DevTaskResumeConversationRequest(),
+        user_id=current_user.id,
+        user_email=current_user.email,
+    )
+    await log_audit_event(
+        action="dev_task.conversation_resumed",
+        resource_type="dev_task",
+        resource_id=str(result.task.id),
+        workspace_id=workspace_id,
+        user_id=current_user.id,
+        user_email=current_user.email,
+        request=request,
     )
     return result

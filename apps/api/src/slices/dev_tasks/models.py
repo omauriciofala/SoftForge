@@ -144,6 +144,15 @@ class DevTask(Base):
         index=True,
         nullable=True,
     )
+    agent_conversation_id: Mapped[str | None] = mapped_column(
+        String(128),
+        index=True,
+        nullable=True,
+    )
+    agent_profile: Mapped[str | None] = mapped_column(
+        String(32),
+        nullable=True,
+    )
     slice_name: Mapped[str] = mapped_column(
         String(100),
         default="core",

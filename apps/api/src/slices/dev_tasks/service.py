@@ -30,6 +30,7 @@ from src.slices.dev_tasks.models import (
     normalize_task_code,
 )
 from src.slices.dev_tasks.schemas import (
+    AgentExecutorProfile,
     DevTaskApprove,
     DevTaskConsolidate,
     DevTaskCreate,
@@ -42,6 +43,8 @@ from src.slices.dev_tasks.schemas import (
     DevTaskPromoteRelease,
     DevTaskReopenInterview,
     DevTaskResponse,
+    DevTaskResumeConversationRequest,
+    DevTaskResumeConversationResponse,
     DevTaskReturn,
     DevTaskSubmit,
     DevTaskUpdate,
@@ -544,6 +547,8 @@ async def create_dev_task(
         task_number=next_number,
         code=resolved_code,
         terminal_session_id=resolved_session_id,
+        agent_conversation_id=(req.agent_conversation_id or "").strip() or None,
+        agent_profile=(req.agent_profile or "").strip() or None,
         slice_name=slice_clean,
         title=req.title,
         description=instruction_text,
@@ -858,6 +863,10 @@ async def update_dev_task(
         task.assigned_agent = req.assigned_agent
     if req.terminal_session_id is not None:
         task.terminal_session_id = req.terminal_session_id or None
+    if req.agent_conversation_id is not None:
+        task.agent_conversation_id = req.agent_conversation_id.strip() or None
+    if req.agent_profile is not None:
+        task.agent_profile = req.agent_profile.strip() or None
 
     await session.flush()
     await session.refresh(task)
@@ -1351,6 +1360,8 @@ async def claim_dev_task(
     task_id: uuid.UUID | str | int,
     agent_name: str,
     terminal_session_id: str | None = None,
+    agent_conversation_id: str | None = None,
+    agent_profile: str | None = None,
 ) -> DevTask:
     task = await resolve_dev_task_by_ref(session, workspace_id, task_id)
 
@@ -1406,6 +1417,10 @@ async def claim_dev_task(
     task.status = DevTaskStatus.IN_PROGRESS.value
     if resolved_sid:
         task.terminal_session_id = resolved_sid
+    if agent_conversation_id is not None:
+        task.agent_conversation_id = agent_conversation_id.strip() or None
+    if agent_profile is not None:
+        task.agent_profile = agent_profile.strip() or None
     task.updated_at = datetime.now(UTC)
 
     note = DevTaskNote(
@@ -2194,6 +2209,73 @@ def build_execution_bootstrap_prompt(
     return "\n".join(lines)
 
 
+def _resolve_agent_profile_for_resume(
+    requested: AgentExecutorProfile | None,
+    saved_profile: str | None,
+    assigned_agent: str | None,
+) -> AgentExecutorProfile:
+    valid: dict[str, AgentExecutorProfile] = {
+        "agy": "agy",
+        "antigravity": "agy",
+        "claude": "claude",
+        "claude-code": "claude",
+        "codex": "codex",
+        "opencode": "opencode",
+        "hermes": "hermes",
+    }
+    for cand in (requested, saved_profile, assigned_agent):
+        norm = (cand or "").strip().lower()
+        if norm in valid:
+            return valid[norm]
+    return "agy"
+
+
+def _build_resume_incremental_prompt(
+    task: DevTask,
+    *,
+    agent_profile: str,
+    cwd: str,
+    extra_instruction: str | None = None,
+) -> str:
+    """Gera prompt enxuto e incremental ao retomar uma conversa TUI existente da DevTask."""
+    code = (task.code or task.formatted_number or str(task.id)).strip().upper()
+    normalized_status = normalize_dev_task_status(task.status) or task.status
+    lines = [
+        f"Retomando conversa da tarefa {code} — {task.title}",
+        f"Agente: {agent_profile} | Diretório: {cwd} | Estágio atual: {normalized_status}",
+    ]
+    if normalized_status == DevTaskStatus.IN_PROGRESS.value:
+        lines.append(
+            f"Marcador ativo do safety-gate preservado ({code}.json). Continue a execução de onde parou até concluir e entregar via submit."
+        )
+
+    notes_list = list(getattr(task, "notes", None) or [])
+    for note in reversed(notes_list):
+        if getattr(note, "note_type", None) == DevTaskNoteType.HOMOLOGATION.value and getattr(
+            note, "content", ""
+        ).strip():
+            lines.extend(
+                [
+                    "",
+                    f"ATENÇÃO — Nota recente de devolução da Homologação (priorize este ajuste): {note.content.strip()}",
+                ]
+            )
+            break
+
+    if normalized_status == DevTaskStatus.INTERVIEW.value:
+        for note in reversed(notes_list):
+            content_str = (getattr(note, "content", "") or "").strip()
+            if getattr(note, "note_type", None) == DevTaskNoteType.DECISION.value and "Entrevista reaberta" in content_str:
+                lines.extend(["", f"Contexto de reabertura da entrevista: {content_str}"])
+                break
+
+    extra = (extra_instruction or "").strip()
+    if extra:
+        lines.extend(["", f"Observação adicional do operador:\n{extra}"])
+
+    return "\n".join(lines)
+
+
 async def execute_dev_task(
     session: AsyncSession,
     workspace_id: uuid.UUID,
@@ -2203,7 +2285,7 @@ async def execute_dev_task(
     user_id: uuid.UUID,
     user_email: str,
 ) -> DevTaskExecuteResponse:
-    """Dispara sessão PTY limpa para a tarefa, gravando marcador safety-gate e assumindo '4. Em Execução'."""
+    """Dispara sessão PTY limpa ou retomada para a tarefa, gravando marcador safety-gate e assumindo '4. Em Execução'."""
     task = await resolve_dev_task_by_ref(session, workspace_id, task_id)
     normalized_status = normalize_dev_task_status(task.status) or task.status
 
@@ -2278,17 +2360,32 @@ async def execute_dev_task(
     assigned_agent = _AGENT_PROFILE_TO_ASSIGNED_AGENT[req.agent_profile]
     code = (task.code or task.formatted_number or str(task.id)).strip().upper()
 
-    prompt = build_execution_bootstrap_prompt(
-        task,
-        agent_profile=req.agent_profile,
-        cwd=resolved_cwd,
-        extra_instruction=req.extra_instruction,
-        project_kind=project_kind,
-        project_slug=project_slug,
-        project_dev_path=project_dev_path,
-        project_prod_path=project_prod_path,
-        project_obsidian_path=project_obsidian_path,
+    saved_conv_id = (getattr(task, "agent_conversation_id", None) or "").strip() or None
+    saved_profile = (getattr(task, "agent_profile", None) or "").strip() or None
+    should_resume = bool(
+        req.resume_conversation and saved_conv_id and saved_profile == req.agent_profile
     )
+    resume_id = saved_conv_id if should_resume else None
+
+    if should_resume:
+        prompt = _build_resume_incremental_prompt(
+            task,
+            agent_profile=req.agent_profile,
+            cwd=resolved_cwd,
+            extra_instruction=req.extra_instruction,
+        )
+    else:
+        prompt = build_execution_bootstrap_prompt(
+            task,
+            agent_profile=req.agent_profile,
+            cwd=resolved_cwd,
+            extra_instruction=req.extra_instruction,
+            project_kind=project_kind,
+            project_slug=project_slug,
+            project_dev_path=project_dev_path,
+            project_prod_path=project_prod_path,
+            project_obsidian_path=project_obsidian_path,
+        )
     marker_payload = {
         "code": code,
         "task_code": code,
@@ -2308,8 +2405,14 @@ async def execute_dev_task(
         initial_prompt=prompt,
         skip_permissions=req.skip_permissions,
         active_task_marker=marker_payload,
+        resume_conversation_id=resume_id,
     )
 
+    next_conv_id = (
+        resume_id
+        if should_resume
+        else ((spawned.agent_conversation_id or "").strip() or "")
+    )
     try:
         updated_task = await claim_dev_task(
             session=session,
@@ -2317,14 +2420,17 @@ async def execute_dev_task(
             task_id=task.id,
             agent_name=assigned_agent,
             terminal_session_id=spawned.id,
+            agent_conversation_id=next_conv_id,
+            agent_profile=req.agent_profile,
         )
+        mode_desc = f"retomada={resume_id[:8]}" if resume_id else "nova conversa"
         dispatch_note = DevTaskNote(
             task_id=updated_task.id,
             author=user_email or "Operador",
             note_type=DevTaskNoteType.PROGRESS.value,
             content=(
                 f"Execução disparada via UI (/ia/tarefas): agente={req.agent_profile} ({assigned_agent}), "
-                f"cwd={resolved_cwd}, session_id={spawned.id}."
+                f"{mode_desc}, cwd={resolved_cwd}, session_id={spawned.id}."
             ),
         )
         session.add(dispatch_note)
@@ -2396,11 +2502,25 @@ async def start_interview_terminal_session(
         project_prod_path=project_prod_path,
     )
     code = (task.code or task.formatted_number or str(task.id)).strip().upper()
-    prompt = build_interview_bootstrap_prompt(
-        task,
-        agent_profile=req.agent_profile,
-        cwd=resolved_cwd,
+    saved_conv_id = (getattr(task, "agent_conversation_id", None) or "").strip() or None
+    saved_profile = (getattr(task, "agent_profile", None) or "").strip() or None
+    should_resume = bool(
+        req.resume_conversation and saved_conv_id and saved_profile == req.agent_profile
     )
+    resume_id = saved_conv_id if should_resume else None
+
+    if should_resume:
+        prompt = _build_resume_incremental_prompt(
+            task,
+            agent_profile=req.agent_profile,
+            cwd=resolved_cwd,
+        )
+    else:
+        prompt = build_interview_bootstrap_prompt(
+            task,
+            agent_profile=req.agent_profile,
+            cwd=resolved_cwd,
+        )
 
     spawned = await spawn_agent_session_for_task(
         workspace_id=workspace_id,
@@ -2415,15 +2535,24 @@ async def start_interview_terminal_session(
         ephemeral=True,
         cols=req.cols,
         rows=req.rows,
+        resume_conversation_id=resume_id,
     )
 
+    task.agent_profile = req.agent_profile
+    if should_resume:
+        task.agent_conversation_id = resume_id
+    else:
+        captured = (spawned.agent_conversation_id or "").strip() or None
+        task.agent_conversation_id = captured
+
+    mode_desc = f"retomada={resume_id[:8]}" if resume_id else "nova conversa"
     note = DevTaskNote(
         task_id=task.id,
         author=user_email or "Operador",
         note_type=DevTaskNoteType.PROGRESS.value,
         content=(
             f"Entrevista TUI efêmera iniciada via /ia/tarefas/entrevista: "
-            f"agente={req.agent_profile}, cwd={resolved_cwd}, session_id={spawned.id}."
+            f"agente={req.agent_profile}, {mode_desc}, cwd={resolved_cwd}, session_id={spawned.id}."
         ),
     )
     session.add(note)
@@ -2437,4 +2566,130 @@ async def start_interview_terminal_session(
         agent_profile=req.agent_profile,
         cwd=resolved_cwd,
         prompt_preview=prompt[:240],
+    )
+
+
+async def resume_dev_task_conversation(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    task_id: uuid.UUID | str | int,
+    req: DevTaskResumeConversationRequest,
+    *,
+    user_id: uuid.UUID,
+    user_email: str,
+) -> DevTaskResumeConversationResponse:
+    """Retoma em 1 clique a conversa TUI persistida na DevTask respeitando estágio e safety-gate."""
+    task = await resolve_dev_task_by_ref(session, workspace_id, task_id)
+    conv_id = (getattr(task, "agent_conversation_id", None) or "").strip()
+    if not conv_id:
+        raise AppException(
+            message=f"A tarefa {task.formatted_number} não possui agent_conversation_id salvo para retomada.",
+            status_code=400,
+        )
+
+    profile = _resolve_agent_profile_for_resume(
+        req.agent_profile,
+        getattr(task, "agent_profile", None),
+        task.assigned_agent,
+    )
+
+    project_dev_path: str | None = None
+    project_prod_path: str | None = None
+    if task.project_id is not None:
+        try:
+            from src.slices.projects.models import Project
+
+            proj_row = (
+                await session.execute(
+                    select(Project.dev_path, Project.prod_path).where(
+                        Project.workspace_id == workspace_id,
+                        Project.id == task.project_id,
+                    )
+                )
+            ).first()
+            if proj_row:
+                project_dev_path, project_prod_path = proj_row[0], proj_row[1]
+        except ImportError:
+            pass
+
+    resolved_cwd = resolve_dev_cwd_for_task(
+        task.domain_target,
+        req.cwd,
+        project_dev_path=project_dev_path,
+        project_prod_path=project_prod_path,
+    )
+    normalized_status = normalize_dev_task_status(task.status) or task.status
+    code = (task.code or task.formatted_number or str(task.id)).strip().upper()
+    assigned_agent = _AGENT_PROFILE_TO_ASSIGNED_AGENT[profile]
+
+    is_in_progress = normalized_status == DevTaskStatus.IN_PROGRESS.value
+    is_interview = normalized_status == DevTaskStatus.INTERVIEW.value
+    marker_payload = (
+        {
+            "code": code,
+            "task_code": code,
+            "task_id": str(task.id),
+            "agent": assigned_agent,
+            "domain_target": task.domain_target or "softforge.redepronta.com",
+            "target_files": list(task.target_files or []),
+        }
+        if is_in_progress
+        else None
+    )
+
+    prompt = _build_resume_incremental_prompt(
+        task,
+        agent_profile=profile,
+        cwd=resolved_cwd,
+        extra_instruction=req.extra_instruction,
+    )
+    spawned = await spawn_agent_session_for_task(
+        workspace_id=workspace_id,
+        user_id=user_id,
+        user_email=user_email,
+        profile=profile,
+        task_code=code,
+        cwd=resolved_cwd,
+        initial_prompt=prompt,
+        skip_permissions=req.skip_permissions,
+        active_task_marker=marker_payload,
+        ephemeral=is_interview,
+        cols=req.cols,
+        rows=req.rows,
+        resume_conversation_id=conv_id,
+    )
+
+    try:
+        if not is_interview:
+            task.terminal_session_id = spawned.id
+        task.agent_profile = profile
+        task.updated_at = datetime.now(UTC)
+        note = DevTaskNote(
+            task_id=task.id,
+            author=user_email or "Operador",
+            note_type=DevTaskNoteType.PROGRESS.value,
+            content=(
+                f"Conversa {conv_id[:8]} retomada em 1 clique no agente {profile} "
+                f"(cwd={resolved_cwd}, session_id={spawned.id})."
+            ),
+        )
+        session.add(note)
+        await session.flush()
+        await session.refresh(task)
+        await hydrate_dev_tasks_subtasks(session, workspace_id, [task])
+    except Exception:
+        await rollback_spawned_agent_session(
+            workspace_id=workspace_id,
+            session_id=spawned.id,
+            task_code=code,
+        )
+        raise
+
+    return DevTaskResumeConversationResponse(
+        task=DevTaskResponse.model_validate(task),
+        session_id=spawned.id,
+        agent_profile=profile,
+        agent_route=f"/ia/{profile}?session={spawned.id}",
+        cwd=resolved_cwd,
+        resumed_conversation_id=conv_id,
     )

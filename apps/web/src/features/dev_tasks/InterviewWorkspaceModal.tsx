@@ -189,6 +189,7 @@ export const InterviewWorkspaceModal: React.FC<InterviewWorkspaceModalProps> = (
 
   // Estado da aba 1: Terminal TUI Embutido (efêmero, sem safety-gate)
   const [selectedAgent, setSelectedAgent] = useState<InterviewTerminalAgentProfile>("agy");
+  const [resumeConversation, setResumeConversation] = useState<boolean>(true);
   const [tuiSession, setTuiSession] = useState<{
     sessionId: string;
     agentProfile: InterviewTerminalAgentProfile;
@@ -268,7 +269,12 @@ export const InterviewWorkspaceModal: React.FC<InterviewWorkspaceModalProps> = (
     }
 
     setActiveTab(initialTab);
-    setSelectedAgent("agy");
+    const savedAgent = (task.agent_profile || "").trim().toLowerCase() as InterviewTerminalAgentProfile;
+    const validSavedAgent = INTERVIEW_TERMINAL_AGENTS.some((a) => a.id === savedAgent)
+      ? savedAgent
+      : "agy";
+    setSelectedAgent(validSavedAgent);
+    setResumeConversation(Boolean(task.agent_conversation_id));
     setTuiSession(null);
     setTuiError(null);
     setTuiActivityState("idle");
@@ -607,10 +613,15 @@ export const InterviewWorkspaceModal: React.FC<InterviewWorkspaceModalProps> = (
     setTuiError(null);
     try {
       const dims = tuiPaneRef.current?.getDimensions();
+      const canResume = Boolean(
+        task.agent_conversation_id &&
+          (!task.agent_profile || task.agent_profile === selectedAgent)
+      );
       const res = await startTaskInterviewTerminal(workspaceId, task.id, {
         agent_profile: selectedAgent,
         cols: dims?.cols || 120,
         rows: dims?.rows || 34,
+        resume_conversation: canResume ? resumeConversation : false,
       });
       setTuiActivityState("idle");
       setTuiSession({
@@ -636,7 +647,7 @@ export const InterviewWorkspaceModal: React.FC<InterviewWorkspaceModalProps> = (
     } finally {
       setIsStartingTui(false);
     }
-  }, [task, workspaceId, isStartingTui, selectedAgent, onTaskUpdated]);
+  }, [task, workspaceId, isStartingTui, selectedAgent, resumeConversation, onTaskUpdated]);
 
   const handleCompileInterview = useCallback(async () => {
     if (!task || !workspaceId || isCompiling) return;
@@ -1217,7 +1228,28 @@ export const InterviewWorkspaceModal: React.FC<InterviewWorkspaceModalProps> = (
               })}
             </div>
 
-            <div className="flex items-center justify-end pt-1">
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+              {task.agent_conversation_id &&
+              (!task.agent_profile || task.agent_profile === selectedAgent) ? (
+                <label className="flex items-center gap-2 cursor-pointer select-none text-xs text-foreground">
+                  <input
+                    type="checkbox"
+                    data-testid="interview-tui-resume-checkbox"
+                    checked={resumeConversation}
+                    onChange={(e) => setResumeConversation(e.target.checked)}
+                    className="h-4 w-4 rounded border-input text-primary focus:ring-primary"
+                  />
+                  <span>
+                    Retomar conversa anterior ({selectedAgent} ·{" "}
+                    <span className="font-mono text-muted-foreground">
+                      {task.agent_conversation_id.slice(0, 8)}
+                    </span>
+                    )
+                  </span>
+                </label>
+              ) : (
+                <span />
+              )}
               <Button
                 type="button"
                 size="sm"
