@@ -413,7 +413,9 @@ export const ProjectDetailDrawer: React.FC<ProjectDetailDrawerProps> = ({
                 variant="outline"
                 onClick={() => {
                   onClose();
-                  navigate(`/ia/tarefas/todas?project=${encodeURIComponent(project.id)}`);
+                  navigate(
+                    `/ia/tarefas/todas?project=${encodeURIComponent(project.slug || project.id)}`
+                  );
                 }}
                 className="h-7 text-xs gap-1"
               >

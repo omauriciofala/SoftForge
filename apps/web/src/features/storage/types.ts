@@ -120,6 +120,7 @@ export interface StorageFolderItem {
   owner_user_id: string;
   owner_name?: string | null;
   name: string;
+  slug?: string;
   color?: string | null;
   description?: string | null;
   acl_rules: FolderAclRules;
@@ -136,6 +137,7 @@ export interface StorageFolderItem {
 export interface StorageBreadcrumbItem {
   id: string;
   name: string;
+  slug?: string;
   scope: string;
 }
 
@@ -144,6 +146,7 @@ export interface StorageFolderTreeNode {
   parent_id?: string | null;
   scope: string;
   name: string;
+  slug?: string;
   color?: string | null;
   description?: string | null;
   acl_rules?: FolderAclRules;

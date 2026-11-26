@@ -410,4 +410,66 @@ async def test_pessoas_my_address_self_service_rbac_and_tenant_isolation(
     assert other_ws_id != ws_b_id
 
 
+@pytest.mark.asyncio
+async def test_pessoas_slug_generation_rename_and_lookup_by_slug_or_uuid(
+    client: AsyncClient,
+) -> None:
+    """Valida geração única de slug, lookup via UUID ou slug em GET /items/{ref} e rename."""
+    workspace_id, headers = await _setup_workspace(client)
+
+    p1_resp = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/pessoas/items",
+        json={"name": "João da Silva Serviços", "person_type": "PF"},
+        headers=headers,
+    )
+    assert p1_resp.status_code == 200
+    p1 = p1_resp.json()
+    assert p1["slug"] == "joao-da-silva-servicos"
+
+    p2_resp = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/pessoas/items",
+        json={"name": "João da Silva Serviços", "person_type": "PF"},
+        headers=headers,
+    )
+    assert p2_resp.status_code == 200
+    assert p2_resp.json()["slug"] == "joao-da-silva-servicos-2"
+
+    by_slug = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/pessoas/items/{p1['slug']}",
+        headers=headers,
+    )
+    assert by_slug.status_code == 200
+    assert by_slug.json()["id"] == p1["id"]
+    assert by_slug.json()["slug"] == "joao-da-silva-servicos"
+
+    by_uuid = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/pessoas/items/{p1['id']}",
+        headers=headers,
+    )
+    assert by_uuid.status_code == 200
+    assert by_uuid.json()["slug"] == "joao-da-silva-servicos"
+
+    renamed = await client.put(
+        f"/api/v1/workspaces/{workspace_id}/pessoas/items/{p1['id']}",
+        json={"name": "Maria Clara Tecnologia"},
+        headers=headers,
+    )
+    assert renamed.status_code == 200
+    assert renamed.json()["slug"] == "maria-clara-tecnologia"
+
+    old_res = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/pessoas/items/joao-da-silva-servicos",
+        headers=headers,
+    )
+    assert old_res.status_code == 404
+
+    new_res = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/pessoas/items/maria-clara-tecnologia",
+        headers=headers,
+    )
+    assert new_res.status_code == 200
+    assert new_res.json()["id"] == p1["id"]
+
+
+
 

@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.config import settings
 from src.core.errors import AppException, NotFoundException
 from src.core.logging import logger
+from src.core.slugs import generate_unique_slug
 from src.slices.conversa.models import (
     ConversaAgentConfig,
     ConversaBooking,
@@ -971,10 +972,20 @@ async def update_contact(
 
             await _unlink_previous_person()
 
+            clean_person_name = req.create_person.name.strip()[:255]
+            person_slug = await generate_unique_slug(
+                session,
+                PessoasPerson,
+                raw_value=clean_person_name,
+                scope_filters=[PessoasPerson.workspace_id == workspace_id],
+                fallback=f"pessoa-{next_code}",
+                max_length=180,
+            )
             new_person = PessoasPerson(
                 workspace_id=workspace_id,
                 code=next_code,
-                name=req.create_person.name.strip()[:255],
+                name=clean_person_name,
+                slug=person_slug,
                 profile_name=chosen_profile[:255],
                 doc_num=doc_digits,
                 person_type=infer_person_type(doc_digits, req.create_person.person_type),

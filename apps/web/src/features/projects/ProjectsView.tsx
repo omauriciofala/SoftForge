@@ -351,7 +351,9 @@ export const ProjectsView: React.FC = () => {
                           icon={<IconListCheck size={14} />}
                           label="Ver Tarefas"
                           onClick={() =>
-                            navigate(`/ia/tarefas/todas?project=${encodeURIComponent(proj.id)}`)
+                            navigate(
+                              `/ia/tarefas/todas?project=${encodeURIComponent(proj.slug || proj.id)}`
+                            )
                           }
                         />
                         <ActionMenuSeparator />
@@ -403,7 +405,9 @@ export const ProjectsView: React.FC = () => {
                       <button
                         type="button"
                         onClick={() =>
-                          navigate(`/ia/tarefas/todas?project=${encodeURIComponent(proj.id)}`)
+                          navigate(
+                            `/ia/tarefas/todas?project=${encodeURIComponent(proj.slug || proj.id)}`
+                          )
                         }
                         className="inline-flex items-center gap-1.5 font-mono text-xs text-primary hover:underline"
                       >

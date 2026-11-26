@@ -7,6 +7,7 @@ from sqlalchemy import Boolean, Date, DateTime, ForeignKey, Integer, String, Tex
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.core.database import Base
+from src.core.slugs import generate_fallback_slug
 
 
 class PessoasPerson(Base):
@@ -15,6 +16,7 @@ class PessoasPerson(Base):
     __tablename__ = "pessoas_persons"
     __table_args__ = (
         UniqueConstraint("workspace_id", "user_id", name="uq_pessoas_person_workspace_user"),
+        UniqueConstraint("workspace_id", "slug", name="uq_pessoas_persons_ws_slug"),
     )
 
     workspace_id: Mapped[uuid.UUID] = mapped_column(
@@ -31,6 +33,12 @@ class PessoasPerson(Base):
     )
     code: Mapped[int] = mapped_column(Integer, default=1, index=True, nullable=False)
     name: Mapped[str] = mapped_column(String(255), index=True, nullable=False)
+    slug: Mapped[str] = mapped_column(
+        String(180),
+        nullable=False,
+        index=True,
+        default=lambda: generate_fallback_slug("pessoa", max_length=180),
+    )
     profile_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     doc_num: Mapped[str | None] = mapped_column(String(20), index=True, nullable=True)
     person_type: Mapped[str] = mapped_column(

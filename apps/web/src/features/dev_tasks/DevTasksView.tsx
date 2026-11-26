@@ -307,6 +307,25 @@ export const DevTasksView: React.FC = () => {
     setProjectFilter((prev) => (prev === paramProj ? prev : paramProj));
   }, [search]);
 
+  // Normaliza URL legada ?project=<uuid> (ou slug com capitalização divergente) para ?project=<slug>
+  useEffect(() => {
+    const cleanFilter = projectFilter.trim();
+    if (!cleanFilter) return;
+    const fromProjects = projectsList.find(
+      (p) => p.id === cleanFilter || p.slug.toLowerCase() === cleanFilter.toLowerCase()
+    );
+    const fallbackSlug =
+      fromProjects?.slug ||
+      tasks.find((t) => t.project_id === cleanFilter && Boolean(t.project_slug))?.project_slug ||
+      "";
+    if (!fallbackSlug || fallbackSlug === cleanFilter) return;
+    const params = new URLSearchParams(search);
+    params.set("project", fallbackSlug);
+    const qs = params.toString();
+    setProjectFilter(fallbackSlug);
+    navigate(qs ? `${pathname}?${qs}` : pathname, { replace: true });
+  }, [projectFilter, projectsList, tasks, search, pathname, navigate]);
+
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const [selectedTaskDetail, setSelectedTaskDetail] = useState<DevTask | null>(null);
   const [copiedRef, setCopiedRef] = useState<string | null>(null);
@@ -461,7 +480,7 @@ export const DevTasksView: React.FC = () => {
     const map = new Map<string, SearchableOption>();
     for (const p of projectsList) {
       map.set(p.id, {
-        value: p.id,
+        value: p.slug || p.id,
         label: p.name,
         subtitle: p.domain || p.slug,
       });
@@ -469,7 +488,7 @@ export const DevTasksView: React.FC = () => {
     for (const t of tasks) {
       if (t.project_id && t.project_name && !map.has(t.project_id)) {
         map.set(t.project_id, {
-          value: t.project_id,
+          value: t.project_slug || t.project_id,
           label: t.project_name,
           subtitle: t.project_slug || t.domain_target,
         });
@@ -479,10 +498,17 @@ export const DevTasksView: React.FC = () => {
   }, [projectsList, tasks]);
 
   const handleProjectFilterChange = (nextProject: string) => {
-    setProjectFilter(nextProject);
+    const cleanNext = nextProject.trim();
+    const matched = cleanNext
+      ? projectsList.find(
+          (p) => p.id === cleanNext || p.slug.toLowerCase() === cleanNext.toLowerCase()
+        )
+      : undefined;
+    const canonicalProject = matched ? matched.slug || matched.id : nextProject;
+    setProjectFilter(canonicalProject);
     const params = new URLSearchParams(search);
-    if (nextProject) {
-      params.set("project", nextProject);
+    if (canonicalProject) {
+      params.set("project", canonicalProject);
     } else {
       params.delete("project");
     }

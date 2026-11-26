@@ -1493,6 +1493,115 @@ async def test_storage_pdf_thumbnail_generation_lazy_and_corrupt_fallback(
     assert corrupt_thumb.status_code == 404
 
 
+@pytest.mark.asyncio
+async def test_storage_folder_slug_generation_rename_and_explorer_lookup(
+    client: AsyncClient,
+) -> None:
+    """Valida geração única de slug, lookup por UUID/slug no explorer e regeneração no rename."""
+    email = f"slug_storage_{uuid.uuid4().hex[:6]}@softforge.com"
+    reg = await client.post(
+        "/api/v1/auth/register",
+        json={"email": email, "password": "Password123!", "full_name": "Storage Slugger"},
+    )
+    assert reg.status_code == 201
+    login = await client.post(
+        "/api/v1/auth/login",
+        json={"email": email, "password": "Password123!"},
+    )
+    assert login.status_code == 200
+    headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+
+    ws_resp = await client.post(
+        "/api/v1/workspaces",
+        json={"name": "Workspace Folder Slugs", "slug": f"ws-fslug-{uuid.uuid4().hex[:6]}"},
+        headers=headers,
+    )
+    assert ws_resp.status_code == 201
+    ws_id = ws_resp.json()["id"]
+
+    # 1. Criação com caracteres PT-BR e deduplicação no mesmo escopo vs escopo diferente
+    f1_resp = await client.post(
+        f"/api/v1/workspaces/{ws_id}/storage/folders",
+        json={"name": "Contratos & Faturamento 2026", "scope": "shared"},
+        headers=headers,
+    )
+    assert f1_resp.status_code == 201
+    f1 = f1_resp.json()
+    assert f1["slug"] == "contratos-faturamento-2026"
+
+    f2_resp = await client.post(
+        f"/api/v1/workspaces/{ws_id}/storage/folders",
+        json={"name": "Contratos & Faturamento 2026", "scope": "shared"},
+        headers=headers,
+    )
+    assert f2_resp.status_code == 201
+    assert f2_resp.json()["slug"] == "contratos-faturamento-2026-2"
+
+    f3_personal = await client.post(
+        f"/api/v1/workspaces/{ws_id}/storage/folders",
+        json={"name": "Contratos & Faturamento 2026", "scope": "personal"},
+        headers=headers,
+    )
+    assert f3_personal.status_code == 201
+    assert f3_personal.json()["slug"] == "contratos-faturamento-2026"
+
+    # 2. Upload dentro da pasta f1 e acesso ao explorer tanto por UUID quanto por slug
+    up_resp = await client.post(
+        f"/api/v1/workspaces/{ws_id}/storage/upload",
+        data={"folder_id": f1["id"], "scope": "shared"},
+        files={"file": ("contrato.txt", b"conteudo contrato", "text/plain")},
+        headers=headers,
+    )
+    assert up_resp.status_code == 201
+
+    by_slug = await client.get(
+        f"/api/v1/workspaces/{ws_id}/storage/explorer",
+        params={"scope": "shared", "folder_id": f1["slug"]},
+        headers=headers,
+    )
+    assert by_slug.status_code == 200
+    exp_slug = by_slug.json()
+    assert exp_slug["current_folder"]["id"] == f1["id"]
+    assert exp_slug["current_folder"]["slug"] == f1["slug"]
+    assert exp_slug["breadcrumbs"][0]["slug"] == f1["slug"]
+    assert any(node["slug"] == f1["slug"] for node in exp_slug["folder_tree"])
+    assert len(exp_slug["files"]) == 1
+    assert exp_slug["files"][0]["filename"] == "contrato.txt"
+
+    by_uuid = await client.get(
+        f"/api/v1/workspaces/{ws_id}/storage/explorer",
+        params={"scope": "shared", "folder_id": f1["id"]},
+        headers=headers,
+    )
+    assert by_uuid.status_code == 200
+    assert by_uuid.json()["current_folder"]["slug"] == f1["slug"]
+
+    # 3. Renomear pasta regenera slug e invalida o slug antigo
+    rename_resp = await client.patch(
+        f"/api/v1/workspaces/{ws_id}/storage/folders/{f1['id']}",
+        json={"name": "Acordos Estratégicos"},
+        headers=headers,
+    )
+    assert rename_resp.status_code == 200
+    assert rename_resp.json()["slug"] == "acordos-estrategicos"
+
+    old_lookup = await client.get(
+        f"/api/v1/workspaces/{ws_id}/storage/explorer",
+        params={"scope": "shared", "folder_id": "contratos-faturamento-2026"},
+        headers=headers,
+    )
+    assert old_lookup.status_code == 404
+
+    new_lookup = await client.get(
+        f"/api/v1/workspaces/{ws_id}/storage/explorer",
+        params={"scope": "shared", "folder_id": "acordos-estrategicos"},
+        headers=headers,
+    )
+    assert new_lookup.status_code == 200
+    assert new_lookup.json()["current_folder"]["id"] == f1["id"]
+
+
+
 
 
 
