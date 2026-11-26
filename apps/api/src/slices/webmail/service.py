@@ -8,6 +8,7 @@ import html
 import re
 import secrets
 import string
+import unicodedata
 import urllib.parse
 import uuid
 from collections.abc import Callable
@@ -21,6 +22,7 @@ from sqlalchemy.orm import selectinload
 
 from src.config import settings
 from src.core.errors import AppException, ForbiddenException, NotFoundException
+from src.core.slugs import make_unique_slug, slugify_kebab, try_parse_uuid
 from src.slices.audit.service import log_audit_event
 from src.slices.auth.models import User
 from src.slices.storage.core_io import get_stored_file, map_file_to_response, read_bytes
@@ -151,6 +153,153 @@ def _parse_addresses(raw_list: Any) -> list[EmailAddressEntry]:
     return out
 
 
+def _has_ascii_alnum(raw: str | None) -> bool:
+    text = str(raw or "").strip()
+    if not text:
+        return False
+    ascii_text = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode("ascii")
+    return any(ch.isalnum() for ch in ascii_text)
+
+
+async def _generate_account_slug(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    *,
+    email_address: str,
+    display_name: str | None = None,
+    exclude_id: uuid.UUID | None = None,
+) -> str:
+    stmt = select(WebmailAccount.slug).where(WebmailAccount.workspace_id == workspace_id)
+    if exclude_id is not None:
+        stmt = stmt.where(WebmailAccount.id != exclude_id)
+    rows = (await session.execute(stmt)).all()
+    existing = [str(row[0]) for row in rows if row and row[0]]
+    existing_lower = {s.strip().lower() for s in existing if s.strip()}
+
+    local_raw, _, domain_raw = (email_address or "").strip().lower().partition("@")
+    local_slug = (
+        slugify_kebab(local_raw, max_length=140, fallback="conta")
+        if _has_ascii_alnum(local_raw)
+        else ""
+    )
+    if local_slug and local_slug.lower() not in existing_lower:
+        return local_slug
+    if local_slug and _has_ascii_alnum(domain_raw):
+        return make_unique_slug(
+            f"{local_raw}-{domain_raw}",
+            existing,
+            max_length=140,
+            fallback="conta",
+        )
+    return make_unique_slug(
+        local_raw or display_name or "conta",
+        existing,
+        max_length=140,
+        fallback="conta",
+    )
+
+
+def _build_mailbox_slug_map(raw_mboxes: list[dict[str, Any]]) -> dict[str, str]:
+    """Gera mapa determinístico `{mailbox_id: slug}` único por conta (pastas customizadas têm prioridade)."""
+    ordered = sorted(raw_mboxes, key=lambda m: str(m.get("id") or ""))
+    custom_mboxes: list[dict[str, Any]] = []
+    system_mboxes: list[dict[str, Any]] = []
+    for mb in ordered:
+        role = str(mb.get("role") or "").strip().lower()
+        if not role or role not in _SYSTEM_MAILBOX_ROLES:
+            custom_mboxes.append(mb)
+        else:
+            system_mboxes.append(mb)
+
+    slug_map: dict[str, str] = {}
+    used_slugs: set[str] = set()
+
+    for mb in custom_mboxes:
+        mb_id = str(mb.get("id") or "").strip()
+        if not mb_id:
+            continue
+        fallback = f"pasta-{mb_id[:8]}" if mb_id else "pasta"
+        mb_slug = make_unique_slug(
+            str(mb.get("name") or ""),
+            used_slugs,
+            max_length=120,
+            fallback=fallback,
+        )
+        used_slugs.add(mb_slug.lower())
+        slug_map[mb_id] = mb_slug
+
+    for mb in system_mboxes:
+        mb_id = str(mb.get("id") or "").strip()
+        if not mb_id:
+            continue
+        role = str(mb.get("role") or "").strip().lower()
+        fallback = f"pasta-{mb_id[:8]}" if mb_id else "pasta"
+        mb_slug = make_unique_slug(
+            role or str(mb.get("name") or ""),
+            used_slugs,
+            max_length=120,
+            fallback=fallback,
+        )
+        used_slugs.add(mb_slug.lower())
+        slug_map[mb_id] = mb_slug
+
+    return slug_map
+
+
+def _match_accessible_account(
+    accessible: list[tuple[WebmailAccount, bool, bool]],
+    account_ref: str,
+) -> list[tuple[WebmailAccount, bool, bool]]:
+    parsed_uuid = try_parse_uuid(account_ref)
+    if parsed_uuid is not None:
+        return [pair for pair in accessible if pair[0].id == parsed_uuid]
+    clean_slug = account_ref.strip().lower()
+    if not clean_slug:
+        return []
+    return [pair for pair in accessible if (pair[0].slug or "").strip().lower() == clean_slug]
+
+
+async def _resolve_account_by_ref(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    account_ref: uuid.UUID | str,
+    *,
+    with_members: bool = False,
+) -> WebmailAccount | None:
+    parsed_uuid = try_parse_uuid(account_ref)
+    stmt = select(WebmailAccount).where(WebmailAccount.workspace_id == workspace_id)
+    if parsed_uuid is not None:
+        stmt = stmt.where(WebmailAccount.id == parsed_uuid)
+    else:
+        clean_slug = str(account_ref or "").strip().lower()
+        if not clean_slug:
+            return None
+        stmt = stmt.where(func.lower(WebmailAccount.slug) == clean_slug)
+    if with_members:
+        stmt = stmt.options(selectinload(WebmailAccount.members))
+    return (await session.execute(stmt)).scalar_one_or_none()
+
+
+async def _resolve_mailbox_id_by_ref(
+    client: StalwartClient,
+    acc: WebmailAccount,
+    mailbox_ref: str,
+) -> str:
+    clean_ref = str(mailbox_ref or "").strip()
+    if not clean_ref:
+        return clean_ref
+    mboxes = await client.list_mailboxes(acc.email_address, acc.stalwart_account_id)
+    for mb in mboxes:
+        if str(mb.get("id") or "") == clean_ref:
+            return clean_ref
+    slug_map = _build_mailbox_slug_map(mboxes)
+    low_ref = clean_ref.lower()
+    for mb_id, mb_slug in slug_map.items():
+        if mb_slug.lower() == low_ref:
+            return mb_id
+    return clean_ref
+
+
 def _serialize_signature(sig: WebmailSignature) -> WebmailSignatureRead:
     return WebmailSignatureRead(
         id=sig.id,
@@ -274,21 +423,18 @@ async def _load_accessible_accounts(
 async def _assert_account_access(
     session: AsyncSession,
     workspace_id: uuid.UUID,
-    account_id: uuid.UUID,
+    account_id: uuid.UUID | str,
     user: User,
     membership: WorkspaceMember,
     require_send: bool = False,
     require_manage: bool = False,
 ) -> WebmailAccount:
-    stmt = (
-        select(WebmailAccount)
-        .where(
-            WebmailAccount.id == account_id,
-            WebmailAccount.workspace_id == workspace_id,
-        )
-        .options(selectinload(WebmailAccount.members))
+    account = await _resolve_account_by_ref(
+        session,
+        workspace_id,
+        account_id,
+        with_members=True,
     )
-    account = (await session.execute(stmt)).scalar_one_or_none()
     if not account:
         raise NotFoundException(message="Caixa de e-mail não encontrada neste Workspace.")
     if not account.is_active and membership.role not in (WorkspaceRole.OWNER, WorkspaceRole.ADMIN):
@@ -371,6 +517,7 @@ def _build_account_summary(
         workspace_id=acc.workspace_id,
         domain_id=acc.domain_id,
         email_address=acc.email_address,
+        slug=acc.slug,
         display_name=acc.display_name,
         stalwart_account_id=acc.stalwart_account_id,
         account_type="personal" if acc.account_type == "personal" else "shared",
@@ -558,6 +705,7 @@ async def get_webmail_state(
 
         results = await asyncio.gather(*(_load_personal_mboxes(a) for a in personal_accounts))
         for acc_sum, raw_mboxes in results:
+            slug_map = _build_mailbox_slug_map(raw_mboxes)
             for mb in raw_mboxes:
                 role = str(mb.get("role") or "").lower() or None
                 if role == "drafts":
@@ -567,12 +715,19 @@ async def get_webmail_state(
                 elif role == "junk":
                     folder_unreads["spam"] += int(mb.get("unreadEmails") or 0)
                 if not role or role not in _SYSTEM_MAILBOX_ROLES:
+                    mb_id = str(mb.get("id") or "")
+                    mb_name = str(mb.get("name") or "")
+                    mb_slug = slug_map.get(mb_id) or slugify_kebab(
+                        mb_name, max_length=120, fallback="pasta"
+                    )
                     custom_mailboxes.append(
                         WebmailMailboxItem(
-                            id=str(mb.get("id") or ""),
+                            id=mb_id,
+                            slug=mb_slug,
                             account_id=acc_sum.id,
+                            account_slug=acc_sum.slug,
                             account_email=acc_sum.email_address,
-                            name=str(mb.get("name") or ""),
+                            name=mb_name,
                             role=role,
                             parent_id=str(mb["parentId"]) if mb.get("parentId") else None,
                             total_emails=int(mb.get("totalEmails") or 0),
@@ -746,8 +901,7 @@ async def list_mailboxes_for_view(
 ) -> list[WebmailMailboxItem]:
     accessible = await _load_accessible_accounts(session, workspace_id, user, membership)
     if account_id and account_id != "all":
-        target_uuid = uuid.UUID(account_id)
-        accessible = [pair for pair in accessible if pair[0].id == target_uuid]
+        accessible = _match_accessible_account(accessible, account_id)
         if not accessible:
             raise ForbiddenException(message="Caixa de e-mail não acessível.")
     if not accessible:
@@ -768,14 +922,22 @@ async def list_mailboxes_for_view(
             logger.warning(f"[Webmail] Falha ao listar pastas: {entry}")
             continue
         acc, mboxes = entry
+        slug_map = _build_mailbox_slug_map(mboxes)
         for mb in mboxes:
             role = mb.get("role")
+            mb_id = str(mb.get("id") or "")
+            mb_name = str(mb.get("name") or "")
+            mb_slug = slug_map.get(mb_id) or slugify_kebab(
+                str(role or mb_name), max_length=120, fallback="pasta"
+            )
             items.append(
                 WebmailMailboxItem(
-                    id=str(mb.get("id") or ""),
+                    id=mb_id,
+                    slug=mb_slug,
                     account_id=acc.id,
+                    account_slug=acc.slug,
                     account_email=acc.email_address,
-                    name=str(mb.get("name") or ""),
+                    name=mb_name,
                     role=str(role) if role else None,
                     parent_id=str(mb["parentId"]) if mb.get("parentId") else None,
                     total_emails=int(mb.get("totalEmails") or 0),
@@ -802,11 +964,20 @@ async def create_custom_mailbox(
     created = await client.create_mailbox(
         acc.email_address, acc.stalwart_account_id, payload.name, payload.parent_id
     )
+    created_id = str(created.get("id") or "")
+    raw_mboxes = await client.list_mailboxes(acc.email_address, acc.stalwart_account_id)
+    if created_id and not any(str(m.get("id") or "") == created_id for m in raw_mboxes):
+        raw_mboxes = [*raw_mboxes, created]
+    slug_map = _build_mailbox_slug_map(raw_mboxes)
+    mb_name = str(created.get("name") or payload.name)
+    mb_slug = slug_map.get(created_id) or slugify_kebab(mb_name, max_length=120, fallback="pasta")
     return WebmailMailboxItem(
-        id=str(created.get("id") or ""),
+        id=created_id,
+        slug=mb_slug,
         account_id=acc.id,
+        account_slug=acc.slug,
         account_email=acc.email_address,
-        name=str(created.get("name") or payload.name),
+        name=mb_name,
         role=None,
         parent_id=payload.parent_id,
         is_system=False,
@@ -816,7 +987,7 @@ async def create_custom_mailbox(
 async def rename_custom_mailbox(
     session: AsyncSession,
     workspace_id: uuid.UUID,
-    account_id: uuid.UUID,
+    account_id: uuid.UUID | str,
     mailbox_id: str,
     name: str,
     user: User,
@@ -826,13 +997,14 @@ async def rename_custom_mailbox(
         session, workspace_id, account_id, user, membership, require_send=True
     )
     client = get_stalwart_client()
-    await client.rename_mailbox(acc.email_address, acc.stalwart_account_id, mailbox_id, name)
+    resolved_mailbox_id = await _resolve_mailbox_id_by_ref(client, acc, mailbox_id)
+    await client.rename_mailbox(acc.email_address, acc.stalwart_account_id, resolved_mailbox_id, name)
 
 
 async def delete_custom_mailbox(
     session: AsyncSession,
     workspace_id: uuid.UUID,
-    account_id: uuid.UUID,
+    account_id: uuid.UUID | str,
     mailbox_id: str,
     user: User,
     membership: WorkspaceMember,
@@ -841,7 +1013,8 @@ async def delete_custom_mailbox(
         session, workspace_id, account_id, user, membership, require_send=True
     )
     client = get_stalwart_client()
-    await client.delete_mailbox(acc.email_address, acc.stalwart_account_id, mailbox_id)
+    resolved_mailbox_id = await _resolve_mailbox_id_by_ref(client, acc, mailbox_id)
+    await client.delete_mailbox(acc.email_address, acc.stalwart_account_id, resolved_mailbox_id)
 
 
 def _build_jmap_filter_for_folder(
@@ -862,10 +1035,21 @@ def _build_jmap_filter_for_folder(
             if excl_role in role_map:
                 conditions.append({"notInMailbox": role_map[excl_role]})
     elif low_folder.startswith("custom:"):
-        target_id = clean_folder.split(":", 1)[1].strip()
-        if not target_id:
+        target_ref = clean_folder.split(":", 1)[1].strip()
+        if not target_ref:
             return None
-        conditions.append({"inMailbox": target_id})
+        resolved_id = next(
+            (str(mb.get("id")) for mb in mailboxes if str(mb.get("id") or "") == target_ref),
+            None,
+        )
+        if resolved_id is None:
+            slug_map = _build_mailbox_slug_map(mailboxes)
+            low_ref = target_ref.lower()
+            resolved_id = next(
+                (mb_id for mb_id, mb_slug in slug_map.items() if mb_slug.lower() == low_ref),
+                None,
+            )
+        conditions.append({"inMailbox": resolved_id or target_ref})
     elif low_folder in ("inbox", "sent", "drafts", "archive", "spam", "junk", "trash"):
         mapped_role = "junk" if low_folder == "spam" else low_folder
         role_target_id = role_map.get(mapped_role)
@@ -905,8 +1089,7 @@ async def list_threads(
 ) -> WebmailThreadListResponse:
     accessible = await _load_accessible_accounts(session, workspace_id, user, membership)
     if account_id and account_id != "all":
-        target_uuid = uuid.UUID(account_id)
-        accessible = [pair for pair in accessible if pair[0].id == target_uuid]
+        accessible = _match_accessible_account(accessible, account_id)
         if not accessible:
             raise ForbiddenException(message="Você não possui acesso à caixa de e-mail informada.")
     else:
@@ -1285,7 +1468,7 @@ async def _resolve_inline_images_for_message(
 async def get_thread_detail(
     session: AsyncSession,
     workspace_id: uuid.UUID,
-    account_id: uuid.UUID,
+    account_id: uuid.UUID | str,
     thread_id: str,
     user: User,
     membership: WorkspaceMember,
@@ -2226,7 +2409,7 @@ async def delete_signature(
 async def get_account_vacation(
     session: AsyncSession,
     workspace_id: uuid.UUID,
-    account_id: uuid.UUID,
+    account_id: uuid.UUID | str,
     user: User,
     membership: WorkspaceMember,
 ) -> WebmailVacationResponse:
@@ -2247,7 +2430,7 @@ async def get_account_vacation(
 async def update_account_vacation(
     session: AsyncSession,
     workspace_id: uuid.UUID,
-    account_id: uuid.UUID,
+    account_id: uuid.UUID | str,
     user: User,
     membership: WorkspaceMember,
     payload: WebmailVacationUpdate,
@@ -2283,7 +2466,7 @@ async def update_account_vacation(
 async def get_account_forwarding(
     session: AsyncSession,
     workspace_id: uuid.UUID,
-    account_id: uuid.UUID,
+    account_id: uuid.UUID | str,
     user: User,
     membership: WorkspaceMember,
 ) -> WebmailForwardingRuleRead:
@@ -2296,7 +2479,7 @@ async def get_account_forwarding(
 async def update_account_forwarding(
     session: AsyncSession,
     workspace_id: uuid.UUID,
-    account_id: uuid.UUID,
+    account_id: uuid.UUID | str,
     user: User,
     membership: WorkspaceMember,
     payload: WebmailForwardingRuleUpdate,
@@ -2638,10 +2821,17 @@ async def create_admin_account(
             quota_bytes=quota_bytes,
         )
 
+    account_slug = await _generate_account_slug(
+        session,
+        workspace_id,
+        email_address=full_email,
+        display_name=payload.display_name,
+    )
     acc = WebmailAccount(
         workspace_id=workspace_id,
         domain_id=domain.id,
         email_address=full_email,
+        slug=account_slug,
         display_name=payload.display_name.strip(),
         stalwart_account_id=str(matched_remote.get("id") or ""),
         account_type=payload.account_type,
@@ -2688,20 +2878,21 @@ async def create_admin_account(
 async def update_admin_account(
     session: AsyncSession,
     workspace_id: uuid.UUID,
-    account_id: uuid.UUID,
+    account_id: uuid.UUID | str,
     payload: WebmailAdminAccountUpdate,
     actor: User,
 ) -> WebmailAccountSummary:
-    acc = (
-        await session.execute(
-            select(WebmailAccount).where(
-                WebmailAccount.id == account_id,
-                WebmailAccount.workspace_id == workspace_id,
-            )
-        )
-    ).scalar_one_or_none()
+    acc = await _resolve_account_by_ref(session, workspace_id, account_id)
     if not acc:
         raise NotFoundException(message="Caixa postal não encontrada.")
+    if not (acc.slug or "").strip():
+        acc.slug = await _generate_account_slug(
+            session,
+            workspace_id,
+            email_address=acc.email_address,
+            display_name=acc.display_name,
+            exclude_id=acc.id,
+        )
 
     quota_bytes = (
         int(payload.quota_mb) * 1024 * 1024
@@ -2746,18 +2937,11 @@ async def update_admin_account(
 async def replace_account_members(
     session: AsyncSession,
     workspace_id: uuid.UUID,
-    account_id: uuid.UUID,
+    account_id: uuid.UUID | str,
     payload: WebmailAccountMembersUpdate,
     actor: User,
 ) -> WebmailAccountSummary:
-    acc = (
-        await session.execute(
-            select(WebmailAccount).where(
-                WebmailAccount.id == account_id,
-                WebmailAccount.workspace_id == workspace_id,
-            )
-        )
-    ).scalar_one_or_none()
+    acc = await _resolve_account_by_ref(session, workspace_id, account_id)
     if not acc:
         raise NotFoundException(message="Caixa postal não encontrada.")
 
@@ -2872,11 +3056,19 @@ async def sync_workspace_with_stalwart(
 
         if acc is None:
             acc_type = "personal" if (matched_user_id or is_admin_role or local_part == "admin") else "shared"
+            acc_display_name = str(ra.get("description") or local_part.title())
+            account_slug = await _generate_account_slug(
+                session,
+                workspace_id,
+                email_address=em,
+                display_name=acc_display_name,
+            )
             acc = WebmailAccount(
                 workspace_id=workspace_id,
                 domain_id=dom_obj.id if dom_obj else None,
                 email_address=em,
-                display_name=str(ra.get("description") or local_part.title()),
+                slug=account_slug,
+                display_name=acc_display_name,
                 stalwart_account_id=str(ra.get("id") or ""),
                 account_type=acc_type,
                 owner_user_id=matched_user_id or (owner_uid if acc_type == "personal" else None),
@@ -2907,6 +3099,14 @@ async def sync_workspace_with_stalwart(
             acc.aliases_json = aliases
             acc.quota_bytes = quota_disk
             acc.used_quota_bytes = used_disk
+            if not (acc.slug or "").strip():
+                acc.slug = await _generate_account_slug(
+                    session,
+                    workspace_id,
+                    email_address=acc.email_address,
+                    display_name=acc.display_name,
+                    exclude_id=acc.id,
+                )
         accounts_synced += 1
 
     await session.commit()

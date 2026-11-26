@@ -113,8 +113,11 @@ def test_prune_minimal_keeps_only_core_and_consolidates_clean_baseline(tmp_path:
         "docs_books",
         "docs_pages",
         "docs_page_revisions",
+        "webmail_accounts",
     ):
         assert optional_table not in created_tables
+    assert "uq_webmail_account_ws_slug" not in baseline_code
+    assert "uq_conversa_fav_folders_ws_slug" not in baseline_code
     for core_table in ("users", "workspaces", "pessoas_persons", "stored_files", "storage_file_module_links"):
         assert core_table in created_tables
 

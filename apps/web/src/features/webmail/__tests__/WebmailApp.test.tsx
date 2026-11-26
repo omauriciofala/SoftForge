@@ -1,8 +1,9 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { RouterProvider } from "@/core/router";
+import { RouterProvider, useRouter } from "@/core/router";
 import { getRegisteredApps, getRegisteredFeatures } from "@/features/registry";
+import { useWebmailSidebarContribution } from "../sidebar";
 import { WebmailView } from "../WebmailView";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
 
@@ -833,6 +834,252 @@ describe("App E-mail (`email` / `/mail/*`)", () => {
           ],
         })
       );
+    });
+  });
+
+  it("emite slugs curtos na sidebar, redireciona URLs legadas com replace:true e sincroniza rename/exclusão de pasta", async () => {
+    let customFolderName = "Projetos";
+    let customFolderSlug = "projetos";
+
+    const buildSlugState = () => {
+      const personalAcc = {
+        id: "acc-pessoal",
+        workspace_id: "ws-mail-1",
+        domain_id: "dom-1",
+        email_address: "mauricio@redepronta.com",
+        slug: "mauricio",
+        display_name: "Mauricio",
+        stalwart_account_id: "p1",
+        account_type: "personal",
+        owner_user_id: "u-owner",
+        person_id: null,
+        aliases: [],
+        quota_bytes: 0,
+        used_quota_bytes: 0,
+        is_active: true,
+        can_send: true,
+        can_manage: true,
+        unread_count: 1,
+        session_state: "s1",
+        effective_signature: null,
+        members: [],
+      };
+      const sharedAcc = {
+        id: "acc-1",
+        workspace_id: "ws-mail-1",
+        domain_id: "dom-1",
+        email_address: "contato@uai21.com",
+        slug: "contato",
+        display_name: "Contato UAI21",
+        stalwart_account_id: "c",
+        account_type: "shared",
+        owner_user_id: null,
+        person_id: null,
+        aliases: [],
+        quota_bytes: 0,
+        used_quota_bytes: 0,
+        is_active: true,
+        can_send: true,
+        can_manage: true,
+        unread_count: 1,
+        session_state: "s1",
+        effective_signature: null,
+        members: [],
+      };
+      return {
+        configured: true,
+        total_unread: 2,
+        personal_unread: 1,
+        shared_unread: 1,
+        folder_unreads: { inbox: 1, drafts: 0, spam: 0 },
+        personal_accounts: [personalAcc],
+        shared_accounts: [sharedAcc],
+        accounts: [personalAcc, sharedAcc],
+        custom_mailboxes: [
+          {
+            id: "mb-proj",
+            slug: customFolderSlug,
+            account_id: "acc-pessoal",
+            account_slug: "mauricio",
+            account_email: "mauricio@redepronta.com",
+            name: customFolderName,
+            role: null,
+            parent_id: null,
+            total_emails: 1,
+            unread_emails: 0,
+            total_threads: 1,
+            unread_threads: 0,
+            is_system: false,
+          },
+        ],
+        personal_smtp: {
+          is_configured: true,
+          is_enabled: true,
+          from_email: "mauricio@redepronta.com",
+          from_name: "Mauricio",
+        },
+      };
+    };
+
+    const getSpy = vi.spyOn(AXIOS_INSTANCE, "get").mockImplementation(async (url: string) => {
+      if (url.endsWith("/webmail/state")) {
+        return { data: buildSlugState() } as never;
+      }
+      if (url.includes("/webmail/threads")) {
+        return { data: { items: [], total: 0, has_more: false } } as never;
+      }
+      return { data: [] } as never;
+    });
+
+    const patchSpy = vi
+      .spyOn(AXIOS_INSTANCE, "patch")
+      .mockImplementation(async (_url: string, body?: unknown) => {
+        const nextName = String((body as { name?: string })?.name || "Contratos Ativos");
+        customFolderName = nextName;
+        customFolderSlug = "contratos-ativos";
+        return { data: null } as never;
+      });
+
+    const deleteSpy = vi.spyOn(AXIOS_INSTANCE, "delete").mockResolvedValue({ data: null } as never);
+
+    // 1. Sidebar emite /mail/inbox/mauricio, /mail/compartilhado/contato e /mail/pasta/mauricio/projetos
+    const SidebarProbe = () => {
+      const { pathname, navigate } = useRouter();
+      const contrib = useWebmailSidebarContribution({
+        workspaceId: mockWs.id,
+        pathname,
+        navigate,
+      });
+      return (
+        <div>
+          <span data-testid="probe-personal-href">
+            {contrib?.itemsByFeatureId?.webmail?.subItems?.[0]?.href || ""}
+          </span>
+          <span data-testid="probe-shared-href">
+            {contrib?.itemsByFeatureId?.webmail_shared?.subItems?.[0]?.href || ""}
+          </span>
+          <span data-testid="probe-folder-href">
+            {contrib?.extraSections?.[0]?.items?.[0]?.href || ""}
+          </span>
+          <span data-testid="probe-breadcrumb">{contrib?.breadcrumbSuffix || ""}</span>
+        </div>
+      );
+    };
+
+    window.history.replaceState(null, "", "/mail/pasta/acc-pessoal/mb-proj");
+    const qc1 = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const sidebarRender = render(
+      <QueryClientProvider client={qc1}>
+        <RouterProvider>
+          <SidebarProbe />
+        </RouterProvider>
+      </QueryClientProvider>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("probe-personal-href").textContent).toBe("/mail/inbox/mauricio");
+      expect(screen.getByTestId("probe-shared-href").textContent).toBe("/mail/compartilhado/contato");
+      expect(screen.getByTestId("probe-folder-href").textContent).toBe("/mail/pasta/mauricio/projetos");
+      expect(screen.getByTestId("probe-breadcrumb").textContent).toBe("Projetos");
+    });
+    sidebarRender.unmount();
+
+    // 2. Redirect silencioso /mail/inbox/<uuid> -> /mail/inbox/mauricio
+    const replaceStateSpy = vi.spyOn(window.history, "replaceState");
+    window.history.replaceState(null, "", "/mail/inbox/acc-pessoal");
+    replaceStateSpy.mockClear();
+    const qc2 = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const inboxRender = render(
+      <QueryClientProvider client={qc2}>
+        <RouterProvider>
+          <WebmailView />
+        </RouterProvider>
+      </QueryClientProvider>
+    );
+    await waitFor(() => {
+      expect(window.location.pathname).toBe("/mail/inbox/mauricio");
+    });
+    expect(replaceStateSpy).toHaveBeenCalledWith(null, "", "/mail/inbox/mauricio");
+    inboxRender.unmount();
+
+    // 3. Redirect silencioso /mail/compartilhado/<uuid> -> /mail/compartilhado/contato
+    window.history.replaceState(null, "", "/mail/compartilhado/acc-1");
+    replaceStateSpy.mockClear();
+    const qc3 = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const sharedRender = render(
+      <QueryClientProvider client={qc3}>
+        <RouterProvider>
+          <WebmailView />
+        </RouterProvider>
+      </QueryClientProvider>
+    );
+    await waitFor(() => {
+      expect(window.location.pathname).toBe("/mail/compartilhado/contato");
+    });
+    expect(replaceStateSpy).toHaveBeenCalledWith(null, "", "/mail/compartilhado/contato");
+    sharedRender.unmount();
+
+    // 4. Redirect /mail/pasta/<uuid>/mb-proj -> /mail/pasta/mauricio/projetos + rename -> /mail/pasta/mauricio/contratos-ativos + delete -> /mail/inbox
+    window.history.replaceState(null, "", "/mail/pasta/acc-pessoal/mb-proj");
+    replaceStateSpy.mockClear();
+    const qc4 = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc4}>
+        <RouterProvider>
+          <WebmailView />
+        </RouterProvider>
+      </QueryClientProvider>
+    );
+
+    await waitFor(() => {
+      expect(window.location.pathname).toBe("/mail/pasta/mauricio/projetos");
+    });
+    expect(replaceStateSpy).toHaveBeenCalledWith(null, "", "/mail/pasta/mauricio/projetos");
+    expect(screen.getByRole("heading", { level: 1, name: "Projetos" })).toBeInTheDocument();
+    expect(
+      getSpy.mock.calls.some(
+        (call) =>
+          String(call[0]).includes("/webmail/threads") &&
+          ((call[1] as { params?: { folder?: string; account_id?: string } })?.params?.folder ===
+            "custom:mb-proj") &&
+          ((call[1] as { params?: { account_id?: string } })?.params?.account_id === "acc-pessoal")
+      )
+    ).toBe(true);
+
+    replaceStateSpy.mockClear();
+    window.dispatchEvent(
+      new CustomEvent("softforge:webmail-rename-folder", {
+        detail: buildSlugState().custom_mailboxes[0],
+      })
+    );
+    const renameInput = (await screen.findByPlaceholderText(
+      "Ex.: Financeiro, Contratos"
+    )) as HTMLInputElement;
+    fireEvent.change(renameInput, { target: { value: "Contratos Ativos" } });
+    fireEvent.click(screen.getByRole("button", { name: "Salvar" }));
+
+    await waitFor(() => {
+      expect(patchSpy).toHaveBeenCalledWith(
+        expect.stringContaining("/webmail/mailboxes/acc-pessoal/mb-proj"),
+        { name: "Contratos Ativos" }
+      );
+      expect(window.location.pathname).toBe("/mail/pasta/mauricio/contratos-ativos");
+    });
+    expect(replaceStateSpy).toHaveBeenCalledWith(null, "", "/mail/pasta/mauricio/contratos-ativos");
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "Contratos Ativos" })
+    ).toBeInTheDocument();
+
+    window.dispatchEvent(
+      new CustomEvent("softforge:webmail-delete-folder", {
+        detail: buildSlugState().custom_mailboxes[0],
+      })
+    );
+    await waitFor(() => {
+      expect(deleteSpy).toHaveBeenCalledWith(
+        expect.stringContaining("/webmail/mailboxes/acc-pessoal/mb-proj")
+      );
+      expect(window.location.pathname).toBe("/mail/inbox");
     });
   });
 });
