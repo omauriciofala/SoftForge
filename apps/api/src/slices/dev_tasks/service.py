@@ -1,6 +1,7 @@
 import asyncio
 import os
 import posixpath
+import re
 import uuid
 from collections.abc import Sequence
 from datetime import UTC, datetime
@@ -1842,6 +1843,14 @@ _AGENT_PROFILE_TO_ASSIGNED_AGENT: dict[str, str] = {
     "hermes": "hermes",
 }
 
+_AGENT_PROFILE_TO_STEP_TRACKER: dict[str, str] = {
+    "agy": "update_steps",
+    "claude": "TodoWrite (ou TaskCreate/TaskUpdate)",
+    "codex": "update_plan",
+    "opencode": "todowrite",
+    "hermes": "todo",
+}
+
 
 def _is_safe_dev_directory(
     raw: str,
@@ -1924,6 +1933,64 @@ def resolve_dev_cwd_for_task(
     return validated
 
 
+def _truncate_step_label(text: str, max_len: int = 88) -> str:
+    """Normaliza espaços/prefixos de lista e limita o rótulo curto de uma etapa no terminal."""
+    cleaned = " ".join(str(text or "").split())
+    cleaned = re.sub(r"^(?:[-*•]\s+|\d+[.)]\s+)", "", cleaned).strip()
+    if len(cleaned) <= max_len:
+        return cleaned
+    return f"{cleaned[: max_len - 3].rstrip()}..."
+
+
+def _build_suggested_execution_steps(task: DevTask) -> list[str]:
+    """Deriva de 3 a 7 etapas curtas em PT-BR a partir de subtarefas ou critérios da tarefa."""
+    code = (task.code or task.formatted_number or str(task.id)).strip().upper()
+    verify_step = "Validar testes e guardrails (sf audit-design e verify.py)"
+    submit_step = f"Commitar em dev ({code}) e entregar em 5. Homologação via dev_tasks.py submit {code}"
+
+    subtasks = list(getattr(task, "subtasks", None) or [])
+    if subtasks:
+        sub_steps: list[str] = []
+        for sub in subtasks[:5]:
+            sub_code = (getattr(sub, "code", None) or getattr(sub, "formatted_number", None) or "").strip().upper()
+            sub_title = _truncate_step_label(getattr(sub, "title", "") or "", max_len=72)
+            if sub_code and sub_title:
+                sub_steps.append(f"{sub_code}: {sub_title}")
+            elif sub_title:
+                sub_steps.append(sub_title)
+            elif sub_code:
+                sub_steps.append(f"Executar subtarefa {sub_code}")
+        if sub_steps:
+            return [*sub_steps, verify_step, submit_step]
+
+    criteria: list[str] = []
+    seen: set[str] = set()
+    for raw_item in getattr(task, "acceptance_criteria", None) or []:
+        label = _truncate_step_label(str(raw_item), max_len=82)
+        if not label:
+            continue
+        key = label.lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        criteria.append(label)
+
+    if len(criteria) == 0:
+        core_steps = [
+            "Inspecionar código e arquivos-alvo do plano",
+            "Implementar escopo planejado nos arquivos-alvo",
+        ]
+    elif len(criteria) == 1:
+        core_steps = [
+            "Inspecionar código e arquivos-alvo do plano",
+            criteria[0],
+        ]
+    else:
+        core_steps = criteria[:5]
+
+    return [*core_steps, verify_step, submit_step]
+
+
 def build_execution_bootstrap_prompt(
     task: DevTask,
     *,
@@ -1944,6 +2011,9 @@ def build_execution_bootstrap_prompt(
             homologation_note = note.content.strip()
             break
 
+    tracker_tool = _AGENT_PROFILE_TO_STEP_TRACKER.get(agent_profile, "rastreador nativo de tarefas")
+    suggested_steps = _build_suggested_execution_steps(task)
+
     lines = [
         f"Execute a tarefa SoftForge {code} — {task.title}",
         f"Slice: {task.slice_name} | Agente: {agent_profile} | Diretório DEV: {cwd} | Domínio: {domain_clean}",
@@ -1963,6 +2033,17 @@ def build_execution_bootstrap_prompt(
             f'(ou, em caso de impedimento real, python3 tools/scripts/dev_tasks.py fail {code} --blocked --reason "<motivo>"). '
             "Nunca pule direto para '6. Concluída'."
         ),
+        "",
+        f"Acompanhamento visual de etapas no terminal (tool nativa: {tracker_tool}):",
+        (
+            f"- Ao iniciar, registre as etapas abaixo usando `{tracker_tool}`, mantendo apenas "
+            "1 etapa `in_progress` por vez e atualizando a cada marco concluído."
+        ),
+        (
+            "- Fallback silencioso: se a tool nativa não estiver exposta nesta sessão/modo, "
+            "execute normalmente sem reclamar nem poluir o terminal com checklists textuais repetidos."
+        ),
+        *[f"  {idx}. {step}" for idx, step in enumerate(suggested_steps, start=1)],
     ]
 
     if homologation_note:

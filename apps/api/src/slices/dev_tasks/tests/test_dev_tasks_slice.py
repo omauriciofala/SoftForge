@@ -2983,4 +2983,128 @@ async def test_consolidate_dev_tasks_mcp_and_validation_rejections(
     assert db_row.status == "planned"
 
 
+def test_execution_bootstrap_prompt_visual_step_trackers_and_step_derivation() -> None:
+    """Valida injeção de tool nativa por perfil, 3-7 etapas PT-BR e fallback silencioso."""
+    from types import SimpleNamespace
+
+    from src.slices.dev_tasks.models import DevTask
+    from src.slices.dev_tasks.service import (
+        _build_suggested_execution_steps,
+        build_execution_bootstrap_prompt,
+    )
+
+    task_base = DevTask(
+        workspace_id=uuid.uuid4(),
+        code="T2K-9M4",
+        title="Validar rastreador visual nos 5 agentes",
+        slice_name="dev_tasks",
+        acceptance_criteria=[
+            "- Implementar helper puro de derivação",
+            "2. Cobrir perfis em testes unitários",
+            "Validar guardrails completos sem regressão",
+        ],
+    )
+
+    expected_by_profile = [
+        ("agy", "update_steps"),
+        ("claude", "TodoWrite (ou TaskCreate/TaskUpdate)"),
+        ("codex", "update_plan"),
+        ("opencode", "todowrite"),
+        ("hermes", "todo"),
+    ]
+    for profile, expected_tool in expected_by_profile:
+        prompt = build_execution_bootstrap_prompt(
+            task_base,
+            agent_profile=profile,
+            cwd="/var/www/dev-softforge.redepronta.com",
+        )
+        assert f"tool nativa: {expected_tool}" in prompt
+        assert f"`{expected_tool}`" in prompt
+        assert "1 etapa `in_progress` por vez" in prompt
+        assert "Fallback silencioso:" in prompt
+        assert "1. Implementar helper puro de derivação" in prompt
+        assert "2. Cobrir perfis em testes unitários" in prompt
+        assert "dev_tasks.py submit T2K-9M4" in prompt
+
+    # 0 critérios -> fallback de 4 etapas (3..7)
+    task_zero = DevTask(
+        workspace_id=uuid.uuid4(),
+        code="Z3R-2K7",
+        title="Sem critérios",
+        slice_name="core",
+        acceptance_criteria=[],
+    )
+    steps_zero = _build_suggested_execution_steps(task_zero)
+    assert 3 <= len(steps_zero) <= 7
+    assert steps_zero[-2].startswith("Validar testes e guardrails")
+    assert "Z3R-2K7" in steps_zero[-1]
+
+    # 1 critério -> 4 etapas (3..7)
+    task_one = DevTask(
+        workspace_id=uuid.uuid4(),
+        code="U4M-8P2",
+        title="Um critério",
+        slice_name="core",
+        acceptance_criteria=["Entregar endpoint /healthz enriquecido"],
+    )
+    steps_one = _build_suggested_execution_steps(task_one)
+    assert 3 <= len(steps_one) <= 7
+    assert "Entregar endpoint /healthz enriquecido" in steps_one
+
+    # 10 critérios -> cap estrito em 7 etapas
+    task_ten = DevTask(
+        workspace_id=uuid.uuid4(),
+        code="D3Z-5V9",
+        title="Dez critérios",
+        slice_name="core",
+        acceptance_criteria=[f"Critério número {i}" for i in range(1, 11)],
+    )
+    steps_ten = _build_suggested_execution_steps(task_ten)
+    assert len(steps_ten) == 7
+    assert steps_ten[0] == "Critério número 1"
+    assert steps_ten[4] == "Critério número 5"
+    assert steps_ten[-2].startswith("Validar testes e guardrails")
+    assert "D3Z-5V9" in steps_ten[-1]
+
+    # Com 2 subtarefas -> prioriza subtarefas + guardrails + submit (4 etapas)
+    task_two_subs = SimpleNamespace(
+        id=uuid.uuid4(),
+        code="M2S-4B8",
+        formatted_number="M2S-4B8",
+        title="Mãe com 2 subtarefas",
+        slice_name="core",
+        acceptance_criteria=["Ignorado quando há subtarefas"],
+        subtasks=[
+            SimpleNamespace(code="S1A-2B3", formatted_number="S1A-2B3", title="Migracao Core"),
+            SimpleNamespace(code="S2C-4D5", formatted_number="S2C-4D5", title="Frontend slugs"),
+        ],
+    )
+    steps_two_subs = _build_suggested_execution_steps(task_two_subs)  # type: ignore[arg-type]
+    assert len(steps_two_subs) == 4
+    assert steps_two_subs[0] == "S1A-2B3: Migracao Core"
+    assert steps_two_subs[1] == "S2C-4D5: Frontend slugs"
+    assert steps_two_subs[-2].startswith("Validar testes e guardrails")
+    assert "M2S-4B8" in steps_two_subs[-1]
+
+    # Com 8 subtarefas -> cap em 7 etapas (5 subtarefas + guardrails + submit)
+    task_eight_subs = SimpleNamespace(
+        id=uuid.uuid4(),
+        code="M8S-7K3",
+        formatted_number="M8S-7K3",
+        title="Mãe com 8 subtarefas",
+        slice_name="core",
+        acceptance_criteria=[],
+        subtasks=[
+            SimpleNamespace(code=f"SB{i}-2K9", formatted_number=f"SB{i}-2K9", title=f"Subtarefa {i}")
+            for i in range(1, 9)
+        ],
+    )
+    steps_eight_subs = _build_suggested_execution_steps(task_eight_subs)  # type: ignore[arg-type]
+    assert len(steps_eight_subs) == 7
+    assert steps_eight_subs[4] == "SB5-2K9: Subtarefa 5"
+    assert steps_eight_subs[-2].startswith("Validar testes e guardrails")
+    assert "M8S-7K3" in steps_eight_subs[-1]
+
+
+
 
