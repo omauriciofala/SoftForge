@@ -213,7 +213,10 @@ async def hydrate_dev_tasks_subtasks(
         else:
             set_committed_value(t, "subtasks", [])
 
-    project_info_by_id: dict[uuid.UUID, tuple[str, str, str | None]] = {}
+    project_info_by_id: dict[
+        uuid.UUID,
+        tuple[str, str, str | None, str | None, str | None, str | None],
+    ] = {}
     project_ids = list({t.project_id for t in tasks if t.project_id is not None})
     if project_ids:
         try:
@@ -221,14 +224,29 @@ async def hydrate_dev_tasks_subtasks(
 
             proj_rows = (
                 await session.execute(
-                    select(Project.id, Project.name, Project.slug, Project.dev_path).where(
+                    select(
+                        Project.id,
+                        Project.name,
+                        Project.slug,
+                        Project.kind,
+                        Project.dev_path,
+                        Project.prod_path,
+                        Project.obsidian_path,
+                    ).where(
                         Project.workspace_id == workspace_id,
                         Project.id.in_(project_ids),
                     )
                 )
             ).all()
-            for pid, pname, pslug, pdev in proj_rows:
-                project_info_by_id[pid] = (str(pname), str(pslug), str(pdev) if pdev else None)
+            for pid, pname, pslug, pkind, pdev, pprod, pobs in proj_rows:
+                project_info_by_id[pid] = (
+                    str(pname),
+                    str(pslug),
+                    str(pkind) if pkind else None,
+                    str(pdev) if pdev else None,
+                    str(pprod) if pprod else None,
+                    str(pobs) if pobs else None,
+                )
         except ImportError:
             pass
 
@@ -255,7 +273,10 @@ async def hydrate_dev_tasks_subtasks(
         info = project_info_by_id.get(t.project_id) if t.project_id is not None else None
         t.__dict__["_project_name"] = info[0] if info else None
         t.__dict__["_project_slug"] = info[1] if info else None
-        t.__dict__["_project_dev_path"] = info[2] if info else None
+        t.__dict__["_project_kind"] = info[2] if info else None
+        t.__dict__["_project_dev_path"] = info[3] if info else None
+        t.__dict__["_project_prod_path"] = info[4] if info else None
+        t.__dict__["_project_obsidian_path"] = info[5] if info else None
         t.__dict__["_assistant_name"] = (
             assistant_name_by_id.get(t.assistant_id) if t.assistant_id is not None else None
         )
@@ -1942,11 +1963,54 @@ def _truncate_step_label(text: str, max_len: int = 88) -> str:
     return f"{cleaned[: max_len - 3].rstrip()}..."
 
 
-def _build_suggested_execution_steps(task: DevTask) -> list[str]:
+def _is_softforge_project_context(
+    *,
+    project_kind: str | None,
+    project_slug: str | None,
+    project_dev_path: str | None,
+    cwd: str,
+) -> bool:
+    """Classifica se a tarefa pertence a um projeto SoftForge (Dev-First) ou infra/externo."""
+    kind_norm = (project_kind or "").strip().lower()
+    if kind_norm in {"infra", "library"}:
+        return False
+
+    slug_norm = (project_slug or "").strip().lower()
+    if slug_norm == "softforge":
+        return True
+
+    candidate_path = (project_dev_path or cwd or "").strip()
+    is_dev_www = False
+    if candidate_path:
+        norm = posixpath.normpath(candidate_path)
+        parts = Path(norm).parts
+        is_dev_www = (
+            len(parts) == 4
+            and parts[1] == "var"
+            and parts[2] == "www"
+            and (Path(norm).name.startswith("dev-") or Path(norm).name.startswith("dev."))
+            and len(Path(norm).name) > 4
+        )
+    if is_dev_www and kind_norm in {"", "product", "project"}:
+        return True
+    if not kind_norm and not slug_norm and not project_dev_path:
+        return is_dev_www
+    return False
+
+
+def _build_suggested_execution_steps(
+    task: DevTask,
+    *,
+    is_softforge: bool = True,
+) -> list[str]:
     """Deriva de 3 a 7 etapas curtas em PT-BR a partir de subtarefas ou critérios da tarefa."""
     code = (task.code or task.formatted_number or str(task.id)).strip().upper()
-    verify_step = "Validar testes e guardrails (sf audit-design e verify.py)"
-    submit_step = f"Commitar em dev ({code}) e entregar em 5. Homologação via dev_tasks.py submit {code}"
+    if is_softforge:
+        verify_step = "Validar testes e guardrails (sf audit-design e verify.py)"
+        submit_step = f"Commitar em dev ({code}) e entregar em 5. Homologação via dev_tasks.py submit {code}"
+    else:
+        verify_step = "Executar verification_command definido no contrato"
+        submit_step = f"Commitar ({code}) na branch do repositório e entregar via MCP submit_dev_task"
 
     subtasks = list(getattr(task, "subtasks", None) or [])
     if subtasks:
@@ -1997,10 +2061,36 @@ def build_execution_bootstrap_prompt(
     agent_profile: str,
     cwd: str,
     extra_instruction: str | None = None,
+    project_kind: str | None = None,
+    project_slug: str | None = None,
+    project_dev_path: str | None = None,
+    project_prod_path: str | None = None,
+    project_obsidian_path: str | None = None,
 ) -> str:
     """Gera prompt enxuto de bootstrap para os CLIs agênticos no Momento 2."""
     code = (task.code or task.formatted_number or str(task.id)).strip().upper()
     domain_clean = (task.domain_target or "softforge.redepronta.com").strip().removeprefix("dev-")
+
+    resolved_kind = project_kind if project_kind is not None else getattr(task, "project_kind", None)
+    resolved_slug = project_slug if project_slug is not None else getattr(task, "project_slug", None)
+    resolved_dev_path = (
+        project_dev_path if project_dev_path is not None else getattr(task, "project_dev_path", None)
+    )
+    resolved_prod_path = (
+        project_prod_path if project_prod_path is not None else getattr(task, "project_prod_path", None)
+    )
+    resolved_obsidian_path = (
+        project_obsidian_path
+        if project_obsidian_path is not None
+        else getattr(task, "project_obsidian_path", None)
+    )
+
+    is_softforge = _is_softforge_project_context(
+        project_kind=resolved_kind,
+        project_slug=resolved_slug,
+        project_dev_path=resolved_dev_path,
+        cwd=cwd,
+    )
 
     homologation_note: str | None = None
     notes_list = list(getattr(task, "notes", None) or [])
@@ -2012,39 +2102,78 @@ def build_execution_bootstrap_prompt(
             break
 
     tracker_tool = _AGENT_PROFILE_TO_STEP_TRACKER.get(agent_profile, "rastreador nativo de tarefas")
-    suggested_steps = _build_suggested_execution_steps(task)
+    suggested_steps = _build_suggested_execution_steps(task, is_softforge=is_softforge)
 
-    lines = [
-        f"Execute a tarefa SoftForge {code} — {task.title}",
-        f"Slice: {task.slice_name} | Agente: {agent_profile} | Diretório DEV: {cwd} | Domínio: {domain_clean}",
-        (
-            f"Estado: tarefa já assumida em '4. Em Execução' (in_progress) com marcador ativo do safety-gate "
-            f"(/run/user/1001/softforge-active-tasks/{code}.json)."
-        ),
-        "",
-        "Roteiro determinístico obrigatório (Momento 2 — Dev-First):",
-        f"1. Leia o contrato completo atualizado via: python3 tools/scripts/dev_tasks.py get {code} (ou MCP get_dev_task).",
-        f"2. Implemente estritamente em DEV ({cwd}) cobrindo target_files e acceptance_criteria.",
-        "3. Execute verification_command + guardrails (./tools/sf-cli/target/release/sf audit-design e python3 tools/scripts/verify.py) até exit 0.",
-        f"4. Faça commit na branch dev contendo ({code}) na mensagem (nunca edite produção nem incremente versão).",
-        (
-            f"5. Ao concluir com 100% dos checks verdes, entregue para '5. Homologação' (review) via: "
-            f'python3 tools/scripts/dev_tasks.py submit {code} --commit HEAD --summary "<resumo>" '
-            f'(ou, em caso de impedimento real, python3 tools/scripts/dev_tasks.py fail {code} --blocked --reason "<motivo>"). '
-            "Nunca pule direto para '6. Concluída'."
-        ),
-        "",
-        f"Acompanhamento visual de etapas no terminal (tool nativa: {tracker_tool}):",
-        (
-            f"- Ao iniciar, registre as etapas abaixo usando `{tracker_tool}`, mantendo apenas "
-            "1 etapa `in_progress` por vez e atualizando a cada marco concluído."
-        ),
-        (
-            "- Fallback silencioso: se a tool nativa não estiver exposta nesta sessão/modo, "
-            "execute normalmente sem reclamar nem poluir o terminal com checklists textuais repetidos."
-        ),
-        *[f"  {idx}. {step}" for idx, step in enumerate(suggested_steps, start=1)],
-    ]
+    if is_softforge:
+        lines = [
+            f"Execute a tarefa SoftForge {code} — {task.title}",
+            f"Slice: {task.slice_name} | Agente: {agent_profile} | Diretório DEV: {cwd} | Domínio: {domain_clean}",
+            (
+                f"Estado: tarefa já assumida em '4. Em Execução' (in_progress) com marcador ativo do safety-gate "
+                f"(/run/user/1001/softforge-active-tasks/{code}.json)."
+            ),
+            "",
+            "Roteiro determinístico obrigatório (Momento 2 — Dev-First):",
+            f"1. Leia o contrato completo atualizado via: python3 tools/scripts/dev_tasks.py get {code} (ou MCP get_dev_task).",
+            f"2. Implemente estritamente em DEV ({cwd}) cobrindo target_files e acceptance_criteria.",
+            "3. Execute verification_command + guardrails (./tools/sf-cli/target/release/sf audit-design e python3 tools/scripts/verify.py) até exit 0.",
+            f"4. Faça commit na branch dev contendo ({code}) na mensagem (nunca edite produção nem incremente versão).",
+            (
+                f"5. Ao concluir com 100% dos checks verdes, entregue para '5. Homologação' (review) via: "
+                f'python3 tools/scripts/dev_tasks.py submit {code} --commit HEAD --summary "<resumo>" '
+                f'(ou, em caso de impedimento real, python3 tools/scripts/dev_tasks.py fail {code} --blocked --reason "<motivo>"). '
+                "Nunca pule direto para '6. Concluída'."
+            ),
+        ]
+    else:
+        proj_label = resolved_slug or domain_clean
+        kind_label = (resolved_kind or "externo").strip()
+        verify_cmd = (getattr(task, "verification_command", None) or "").strip() or "conforme contrato"
+        meta_parts = [
+            f"Projeto: {proj_label} ({kind_label})",
+            f"Agente: {agent_profile}",
+            f"Diretório: {cwd}",
+        ]
+        if resolved_prod_path:
+            meta_parts.append(f"Produção protegida: {resolved_prod_path}")
+        if resolved_obsidian_path:
+            meta_parts.append(f"Obsidian: {resolved_obsidian_path}")
+        lines = [
+            f"Execute a tarefa {code} — {task.title}",
+            " | ".join(meta_parts),
+            (
+                f"Estado: tarefa já assumida em '4. Em Execução' (in_progress) no controlador DevTasks "
+                f"(marcador ativo {code}.json)."
+            ),
+            "",
+            "Roteiro determinístico obrigatório (Projeto Infra/Externo via MCP softforge):",
+            f'1. Leia o contrato completo atualizado via MCP `get_dev_task(task_id="{code}")` (e registre avanços via `log_dev_task_progress`).',
+            f"2. Implemente em `{cwd}` seguindo o `AGENTS.md` e a branch/regras próprias deste repositório, cobrindo `target_files` e `acceptance_criteria`.",
+            f"3. Execute exclusivamente o comando de verificação do contrato (`{verify_cmd}`) até obter exit 0.",
+            f"4. Faça commit na branch ativa do repositório contendo `({code})` na mensagem.",
+            (
+                f'5. Ao concluir com 100% dos checks verdes, entregue para \'5. Homologação\' (`review`) via MCP '
+                f'`submit_dev_task(task_id="{code}", dev_commit_sha="<SHA>", delivery_summary="<resumo>")` '
+                f'(ou `fail_dev_task(task_id="{code}", is_blocked=true, reason="<motivo>")` em caso de impedimento real). '
+                "Nunca pule direto para '6. Concluída'."
+            ),
+        ]
+
+    lines.extend(
+        [
+            "",
+            f"Acompanhamento visual de etapas no terminal (tool nativa: {tracker_tool}):",
+            (
+                f"- Ao iniciar, registre as etapas abaixo usando `{tracker_tool}`, mantendo apenas "
+                "1 etapa `in_progress` por vez e atualizando a cada marco concluído."
+            ),
+            (
+                "- Fallback silencioso: se a tool nativa não estiver exposta nesta sessão/modo, "
+                "execute normalmente sem reclamar nem poluir o terminal com checklists textuais repetidos."
+            ),
+            *[f"  {idx}. {step}" for idx, step in enumerate(suggested_steps, start=1)],
+        ]
+    )
 
     if homologation_note:
         lines.extend(
@@ -2106,22 +2235,37 @@ async def execute_dev_task(
             status_code=400,
         )
 
+    project_kind: str | None = None
+    project_slug: str | None = None
     project_dev_path: str | None = None
     project_prod_path: str | None = None
+    project_obsidian_path: str | None = None
     if task.project_id is not None:
         try:
             from src.slices.projects.models import Project
 
             proj_row = (
                 await session.execute(
-                    select(Project.dev_path, Project.prod_path).where(
+                    select(
+                        Project.kind,
+                        Project.slug,
+                        Project.dev_path,
+                        Project.prod_path,
+                        Project.obsidian_path,
+                    ).where(
                         Project.workspace_id == workspace_id,
                         Project.id == task.project_id,
                     )
                 )
             ).first()
             if proj_row:
-                project_dev_path, project_prod_path = proj_row[0], proj_row[1]
+                (
+                    project_kind,
+                    project_slug,
+                    project_dev_path,
+                    project_prod_path,
+                    project_obsidian_path,
+                ) = proj_row
         except ImportError:
             pass
 
@@ -2139,6 +2283,11 @@ async def execute_dev_task(
         agent_profile=req.agent_profile,
         cwd=resolved_cwd,
         extra_instruction=req.extra_instruction,
+        project_kind=project_kind,
+        project_slug=project_slug,
+        project_dev_path=project_dev_path,
+        project_prod_path=project_prod_path,
+        project_obsidian_path=project_obsidian_path,
     )
     marker_payload = {
         "code": code,

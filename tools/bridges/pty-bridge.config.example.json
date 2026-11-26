@@ -1,0 +1,50 @@
+{
+  "host": "127.0.0.1",
+  "hosts": ["127.0.0.1", "172.18.0.1"],
+  "port": 9129,
+  "default_cwd": "/var/www/dev-softforge.redepronta.com",
+  "api_container": "softforge-prod-api",
+  "dev_api_container": "softforge-dev-api",
+  "prod_postgres_container": "softforge-prod-postgres",
+  "postgres_user": "softforge",
+  "postgres_db": "softforge_db",
+  "mcp_url": "https://softforge.redepronta.com/api/v1/mcp",
+  "extra_path": "/usr/local/bin",
+  "allowed_cwds": {
+    "/var/www/dev-softforge.redepronta.com": "SoftForge — DEV (/var/www/dev-softforge.redepronta.com)",
+    "/var/www/softforge.redepronta.com": "SoftForge — PROD (/var/www/softforge.redepronta.com)"
+  },
+  "allowed_autonomous_cwds": [],
+  "profiles": {
+    "hermes": {
+      "bin": "hermes",
+      "label": "Hermes Agent TUI",
+      "description": "Terminal interativo oficial do Hermes Agent (hermes --tui)."
+    },
+    "agy": {
+      "bin": "agy",
+      "label": "Gemini (Agy)",
+      "description": "Assistente de código Gemini / Antigravity CLI (agy)."
+    },
+    "claude": {
+      "bin": "claude",
+      "label": "Claude (Claude Code)",
+      "description": "Agente autônomo Claude Code CLI."
+    },
+    "codex": {
+      "bin": "codex",
+      "label": "Codex (OpenAI)",
+      "description": "Agente autônomo OpenAI Codex CLI."
+    },
+    "opencode": {
+      "bin": "opencode",
+      "label": "OpenCode",
+      "description": "Agente autônomo OpenCode CLI."
+    },
+    "host_bash": {
+      "bin": "/bin/bash",
+      "label": "Bash Host",
+      "description": "Shell Bash completo do operador no servidor."
+    }
+  }
+}
