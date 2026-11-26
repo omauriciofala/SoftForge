@@ -7,7 +7,15 @@ import type {
   DynamicSidebarExtraItem,
   RegisteredAppSidebarPlugin,
 } from "@/features/sidebar-registry";
-import { webmailApi, webmailKeys } from "./webmailApi";
+import {
+  getAccountRouteRef,
+  getMailboxRouteRef,
+  matchesWebmailAccountRef,
+  matchesWebmailMailboxRef,
+  safeDecodeUriSegment,
+  webmailApi,
+  webmailKeys,
+} from "./webmailApi";
 
 const CONFIG_TAB_LABELS: Record<string, string> = {
   smtp: "Saída (SMTP)",
@@ -78,8 +86,14 @@ export const useWebmailSidebarContribution: AppSidebarHook = ({
     const customMailboxes = state?.custom_mailboxes || [];
 
     const extraItems: DynamicSidebarExtraItem[] = customMailboxes.map((mb) => {
-      const accountId = mb.account_id || personalAccounts[0]?.id || "";
-      const href = `/mail/pasta/${accountId}/${encodeURIComponent(mb.id)}`;
+      const matchedAcc =
+        allAccounts.find((a) => a.id === mb.account_id) || personalAccounts[0];
+      const accountId = mb.account_id || matchedAcc?.id || "";
+      const accountRef =
+        (mb.account_slug || "").trim() ||
+        (matchedAcc ? getAccountRouteRef(matchedAcc) : accountId);
+      const folderRef = getMailboxRouteRef(mb);
+      const href = `/mail/pasta/${encodeURIComponent(accountRef)}/${encodeURIComponent(folderRef)}`;
       return {
         id: `folder-${accountId}-${mb.id}`,
         label: mb.name,
@@ -125,15 +139,27 @@ export const useWebmailSidebarContribution: AppSidebarHook = ({
 
     let breadcrumbSuffix: string | null = null;
     if (sliceSeg === "inbox" && arg1) {
-      const acc = personalAccounts.find((a) => a.id === arg1) || allAccounts.find((a) => a.id === arg1);
+      const acc =
+        personalAccounts.find((a) => matchesWebmailAccountRef(a, arg1)) ||
+        allAccounts.find((a) => matchesWebmailAccountRef(a, arg1));
       if (acc) breadcrumbSuffix = acc.display_name || acc.email_address;
     } else if (sliceSeg === "compartilhado" && arg1) {
-      const acc = sharedAccounts.find((a) => a.id === arg1) || allAccounts.find((a) => a.id === arg1);
+      const acc =
+        sharedAccounts.find((a) => matchesWebmailAccountRef(a, arg1)) ||
+        allAccounts.find((a) => matchesWebmailAccountRef(a, arg1));
       if (acc) breadcrumbSuffix = acc.display_name || acc.email_address;
     } else if (sliceSeg === "pasta" && arg2) {
-      const decodedId = decodeURIComponent(arg2);
+      const decodedAccArg = safeDecodeUriSegment(arg1).toLowerCase();
+      const matchedAcc = arg1
+        ? allAccounts.find((a) => matchesWebmailAccountRef(a, arg1))
+        : undefined;
       const mb = customMailboxes.find(
-        (m) => m.id === decodedId && (!arg1 || m.account_id === arg1)
+        (m) =>
+          matchesWebmailMailboxRef(m, arg2) &&
+          (!arg1 ||
+            (matchedAcc ? m.account_id === matchedAcc.id : false) ||
+            (m.account_id || "").toLowerCase() === decodedAccArg ||
+            (m.account_slug || "").toLowerCase() === decodedAccArg)
       );
       if (mb) breadcrumbSuffix = mb.name;
     } else if (sliceSeg === "config" && arg1) {
@@ -148,7 +174,7 @@ export const useWebmailSidebarContribution: AppSidebarHook = ({
           subItems: personalAccounts.map((acc) => ({
             id: acc.id,
             label: acc.display_name || acc.email_address,
-            href: `/mail/inbox/${acc.id}`,
+            href: `/mail/inbox/${encodeURIComponent(getAccountRouteRef(acc))}`,
             count: acc.unread_count > 0 ? acc.unread_count : undefined,
             title: acc.email_address,
           })),
@@ -159,7 +185,7 @@ export const useWebmailSidebarContribution: AppSidebarHook = ({
           subItems: sharedAccounts.map((acc) => ({
             id: acc.id,
             label: acc.display_name || acc.email_address,
-            href: `/mail/compartilhado/${acc.id}`,
+            href: `/mail/compartilhado/${encodeURIComponent(getAccountRouteRef(acc))}`,
             count: acc.unread_count > 0 ? acc.unread_count : undefined,
             title: acc.email_address,
           })),

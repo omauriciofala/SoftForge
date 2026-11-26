@@ -18,6 +18,7 @@ from sqlalchemy import (
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from src.core.database import Base
+from src.core.slugs import generate_fallback_slug
 
 
 class WebmailDomain(Base):
@@ -53,6 +54,7 @@ class WebmailAccount(Base):
     __tablename__ = "webmail_accounts"
     __table_args__ = (
         UniqueConstraint("workspace_id", "email_address", name="uq_webmail_account_ws_email"),
+        UniqueConstraint("workspace_id", "slug", name="uq_webmail_account_ws_slug"),
     )
 
     workspace_id: Mapped[uuid.UUID] = mapped_column(
@@ -68,6 +70,12 @@ class WebmailAccount(Base):
         nullable=True,
     )
     email_address: Mapped[str] = mapped_column(String(255), index=True, nullable=False)
+    slug: Mapped[str] = mapped_column(
+        String(140),
+        index=True,
+        nullable=False,
+        default=lambda: generate_fallback_slug("conta", max_length=140),
+    )
     display_name: Mapped[str] = mapped_column(String(255), nullable=False)
     stalwart_account_id: Mapped[str] = mapped_column(String(64), index=True, nullable=False)
     account_type: Mapped[str] = mapped_column(

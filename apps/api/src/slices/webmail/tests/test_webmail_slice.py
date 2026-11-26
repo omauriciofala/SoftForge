@@ -1386,3 +1386,212 @@ async def test_webmail_thread_resolves_inline_cid_and_disposition_images_safely(
     assert by_name["vetor.svg"]["is_inline"] is False
     assert by_name["foto-enorme.png"]["is_inline"] is False
     assert by_name["proposta.pdf"]["is_inline"] is False
+
+
+@pytest.mark.asyncio
+async def test_webmail_friendly_slugs_collision_folders_and_lookup(
+    client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_stalwart = FakeStalwartClient()
+    monkeypatch.setattr(webmail_service, "get_stalwart_client", lambda: fake_stalwart)
+    monkeypatch.setattr(settings, "STALWART_ADMIN_USER", "admin")
+    monkeypatch.setattr(settings, "STALWART_ADMIN_PASSWORD", "secret")
+
+    owner_headers = await _register_and_login(client, "owner_slug@uai21.com", "Owner Slug")
+    dev_headers = await _register_and_login(client, "devuser@uai21.com", "Dev User Slug")
+
+    ws = (
+        await client.post("/api/v1/workspaces", json={"name": "Slug Mail WS"}, headers=owner_headers)
+    ).json()
+    ws_id = ws["id"]
+
+    inv = await client.post(
+        f"/api/v1/workspaces/{ws_id}/invites",
+        json={"email": "devuser@uai21.com", "role": "member"},
+        headers=owner_headers,
+    )
+    assert inv.status_code == 201
+    assert (
+        await client.post(
+            "/api/v1/workspaces/invites/accept",
+            json={"token": inv.json()["token"]},
+            headers=dev_headers,
+        )
+    ).status_code == 200
+
+    # Sync inicial gera slugs curtos pela parte local (contato e devuser)
+    sync_res = await client.post(
+        f"/api/v1/workspaces/{ws_id}/webmail/admin/sync",
+        headers=owner_headers,
+    )
+    assert sync_res.status_code == 200, sync_res.text
+    by_email = {a["email_address"]: a for a in sync_res.json()["accounts"]}
+    assert by_email["contato@uai21.com"]["slug"] == "contato"
+    assert by_email["devuser@uai21.com"]["slug"] == "devuser"
+    dev_acc = by_email["devuser@uai21.com"]
+
+    # Segundo domínio + colisão da mesma parte local "contato" -> desambiguação com domínio
+    dom2_res = await client.post(
+        f"/api/v1/workspaces/{ws_id}/webmail/admin/domains",
+        json={"domain_name": "redepronta.com", "description": "Rede Pronta"},
+        headers=owner_headers,
+    )
+    assert dom2_res.status_code == 201, dom2_res.text
+    dom2_id = dom2_res.json()["id"]
+
+    mauricio_res = await client.post(
+        f"/api/v1/workspaces/{ws_id}/webmail/admin/accounts",
+        json={
+            "domain_id": dom2_id,
+            "local_part": "mauricio",
+            "display_name": "Mauricio RedePronta",
+            "account_type": "shared",
+        },
+        headers=owner_headers,
+    )
+    assert mauricio_res.status_code == 201, mauricio_res.text
+    assert mauricio_res.json()["slug"] == "mauricio"
+
+    contato_col_res = await client.post(
+        f"/api/v1/workspaces/{ws_id}/webmail/admin/accounts",
+        json={
+            "domain_id": dom2_id,
+            "local_part": "contato",
+            "display_name": "Contato RedePronta",
+            "account_type": "shared",
+        },
+        headers=owner_headers,
+    )
+    assert contato_col_res.status_code == 201, contato_col_res.text
+    assert contato_col_res.json()["slug"] == "contato-redepronta-com"
+
+    # Lookup por slug e por UUID legado em threads, mailboxes e thread detail
+    threads_by_slug = await client.get(
+        f"/api/v1/workspaces/{ws_id}/webmail/threads",
+        params={"account_id": "devuser", "scope": "personal", "folder": "inbox"},
+        headers=dev_headers,
+    )
+    threads_by_uuid = await client.get(
+        f"/api/v1/workspaces/{ws_id}/webmail/threads",
+        params={"account_id": dev_acc["id"], "scope": "personal", "folder": "inbox"},
+        headers=dev_headers,
+    )
+    assert threads_by_slug.status_code == 200
+    assert threads_by_uuid.status_code == 200
+    assert threads_by_slug.json()["total"] == 1
+    assert threads_by_uuid.json()["items"][0]["thread_id"] == "th-2"
+
+    mboxes_by_slug = await client.get(
+        f"/api/v1/workspaces/{ws_id}/webmail/mailboxes",
+        params={"account_id": "devuser"},
+        headers=dev_headers,
+    )
+    assert mboxes_by_slug.status_code == 200
+    assert any(m["role"] == "inbox" and m["account_slug"] == "devuser" for m in mboxes_by_slug.json())
+
+    detail_by_slug = await client.get(
+        f"/api/v1/workspaces/{ws_id}/webmail/threads/devuser/th-2",
+        headers=dev_headers,
+    )
+    assert detail_by_slug.status_code == 200
+    assert detail_by_slug.json()["subject"] == "Alerta Técnico"
+
+    # Pastas JMAP customizadas: colisão, exposição em /state, filtro custom:<slug|id>, rename e delete
+    mb1_res = await client.post(
+        f"/api/v1/workspaces/{ws_id}/webmail/mailboxes",
+        json={"account_id": dev_acc["id"], "name": "Notas Fiscais"},
+        headers=dev_headers,
+    )
+    assert mb1_res.status_code == 201, mb1_res.text
+    mb1 = mb1_res.json()
+    assert mb1["slug"] == "notas-fiscais"
+    assert mb1["account_slug"] == "devuser"
+
+    mb2_res = await client.post(
+        f"/api/v1/workspaces/{ws_id}/webmail/mailboxes",
+        json={"account_id": dev_acc["id"], "name": "Notas Fiscais"},
+        headers=dev_headers,
+    )
+    assert mb2_res.status_code == 201, mb2_res.text
+    mb2 = mb2_res.json()
+    assert mb2["slug"] == "notas-fiscais-2"
+    assert mb2["account_slug"] == "devuser"
+
+    state_res = await client.get(
+        f"/api/v1/workspaces/{ws_id}/webmail/state",
+        headers=dev_headers,
+    )
+    assert state_res.status_code == 200
+    custom_slugs = {m["id"]: (m["slug"], m["account_slug"]) for m in state_res.json()["custom_mailboxes"]}
+    assert custom_slugs[mb1["id"]] == ("notas-fiscais", "devuser")
+    assert custom_slugs[mb2["id"]] == ("notas-fiscais-2", "devuser")
+
+    fake_stalwart.emails["d:em-nf"] = {
+        "id": "em-nf",
+        "threadId": "th-nf",
+        "mailboxIds": {mb1["id"]: True},
+        "keywords": {},
+        "from": [{"name": "Fiscal", "email": "nf@fornecedor.com"}],
+        "to": [{"name": "Dev User", "email": "devuser@uai21.com"}],
+        "cc": [],
+        "bcc": [],
+        "replyTo": [],
+        "subject": "Nota Fiscal #901",
+        "preview": "Segue DANFE",
+        "receivedAt": "2026-11-24T10:00:00Z",
+        "sentAt": "2026-11-24T10:00:00Z",
+        "hasAttachment": False,
+        "messageId": ["<nf-901@fornecedor.com>"],
+        "references": [],
+        "htmlBody": [],
+        "textBody": [{"partId": "2", "type": "text/plain"}],
+        "attachments": [],
+        "bodyValues": {"2": {"value": "Segue DANFE"}},
+    }
+
+    by_folder_slug = await client.get(
+        f"/api/v1/workspaces/{ws_id}/webmail/threads",
+        params={"account_id": "devuser", "scope": "personal", "folder": "custom:notas-fiscais"},
+        headers=dev_headers,
+    )
+    by_folder_id = await client.get(
+        f"/api/v1/workspaces/{ws_id}/webmail/threads",
+        params={"account_id": dev_acc["id"], "scope": "personal", "folder": f"custom:{mb1['id']}"},
+        headers=dev_headers,
+    )
+    assert by_folder_slug.status_code == 200
+    assert by_folder_id.status_code == 200
+    assert [it["thread_id"] for it in by_folder_slug.json()["items"]] == ["th-nf"]
+    assert [it["thread_id"] for it in by_folder_id.json()["items"]] == ["th-nf"]
+
+    del_res = await client.delete(
+        f"/api/v1/workspaces/{ws_id}/webmail/mailboxes/devuser/notas-fiscais-2",
+        headers=dev_headers,
+    )
+    assert del_res.status_code == 204
+
+    state_after_delete = await client.get(
+        f"/api/v1/workspaces/{ws_id}/webmail/state",
+        headers=dev_headers,
+    )
+    remaining_ids = {m["id"] for m in state_after_delete.json()["custom_mailboxes"]}
+    assert mb2["id"] not in remaining_ids
+    assert mb1["id"] in remaining_ids
+
+    rename_res = await client.patch(
+        f"/api/v1/workspaces/{ws_id}/webmail/mailboxes/devuser/notas-fiscais",
+        json={"name": "Contratos 2026"},
+        headers=dev_headers,
+    )
+    assert rename_res.status_code == 204
+
+    state_after_rename = await client.get(
+        f"/api/v1/workspaces/{ws_id}/webmail/state",
+        headers=dev_headers,
+    )
+    renamed_mb = next(
+        m for m in state_after_rename.json()["custom_mailboxes"] if m["id"] == mb1["id"]
+    )
+    assert renamed_mb["name"] == "Contratos 2026"
+    assert renamed_mb["slug"] == "contratos-2026"

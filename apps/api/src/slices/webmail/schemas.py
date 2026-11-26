@@ -66,6 +66,7 @@ class WebmailAccountSummary(BaseModel):
     workspace_id: uuid.UUID
     domain_id: uuid.UUID | None = None
     email_address: str
+    slug: str = ""
     display_name: str
     stalwart_account_id: str
     account_type: WebmailAccountType
@@ -154,7 +155,9 @@ class WebmailStateResponse(BaseModel):
 
 class WebmailMailboxItem(BaseModel):
     id: str
+    slug: str = ""
     account_id: uuid.UUID | None = None
+    account_slug: str | None = None
     account_email: str | None = None
     name: str
     role: str | None = None
