@@ -21,6 +21,7 @@
         python3 tools/scripts/dev_tasks.py submit <codigo> --commit HEAD --summary "<resumo da entrega>"
         ```
         *(Tarefas-raiz vão sempre para `5. Homologação` (`review`); apenas subtarefas encerram direto em `6. Concluída` via guardrail).*
+        - **Etapas visuais no terminal (tarefas 2+ passos):** organize 3 a 7 etapas curtas em PT-BR no rastreador nativo do agente (`agy`→`update_steps`, `claude`→`TodoWrite`/`TaskCreate`+`TaskUpdate`, `codex`→`update_plan`, `opencode`→`todowrite`, `hermes`→`todo`), mantendo apenas 1 etapa `in_progress` por vez e usando fallback silencioso caso a tool não esteja exposta na sessão.
 3. **Segundo Cérebro no Obsidian (`5. Agêntico/Projetos/<dominio>/`):**
    - Mantenha sincronizados na pasta canônica do projeto no Obsidian: `Ficha-Tecnica.md`, `Glossario.md` (Linguagem Ubíqua), `ADRs/`, `Planos/`, `Relatórios/` e `Change-log.md`.
 4. **Princípios Karpathy + Verificação Determinística (`verify.py` / `sf audit-design`):**
