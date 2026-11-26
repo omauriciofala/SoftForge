@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.core.errors import AppException, NotFoundException
 from src.core.queue import get_queue
 from src.core.security import get_password_hash
+from src.core.slugs import generate_unique_slug, make_unique_slug
 from src.slices.auth.models import RefreshToken, User
 from src.slices.auth.service import get_user_by_email
 from src.slices.workspaces.models import (
@@ -539,6 +540,11 @@ async def sync_workspace_members_with_persons(
     by_user_id: dict[uuid.UUID, Any] = {
         p.user_id: p for p in persons if p.user_id is not None
     }
+    existing_person_slugs = {
+        p.slug.strip().lower()
+        for p in persons
+        if getattr(p, "slug", None) and p.slug.strip()
+    }
     max_code = max((p.code for p in persons), default=100)
     changed = False
 
@@ -601,11 +607,19 @@ async def sync_workspace_members_with_persons(
             changed = True
         else:
             max_code += 1
+            member_slug = make_unique_slug(
+                full_name_clean,
+                existing_person_slugs,
+                max_length=180,
+                fallback=f"pessoa-{max_code}",
+            )
+            existing_person_slugs.add(member_slug.lower())
             new_person = PessoasPerson(
                 workspace_id=workspace_id,
                 user_id=user.id,
                 code=max_code,
                 name=full_name_clean,
+                slug=member_slug,
                 profile_name=full_name_clean,
                 person_type="PF",
                 status="active",
@@ -733,11 +747,20 @@ async def _resolve_or_create_person_for_access(
                 or (fallback_name or "").strip()
                 or email_clean.split("@")[0]
             )
+            access_slug = await generate_unique_slug(
+                session,
+                PessoasPerson,
+                raw_value=display_name,
+                scope_filters=[PessoasPerson.workspace_id == workspace_id],
+                fallback=f"pessoa-{max_code + 1}",
+                max_length=180,
+            )
             person = PessoasPerson(
                 workspace_id=workspace_id,
                 user_id=None,
                 code=max_code + 1,
                 name=display_name,
+                slug=access_slug,
                 profile_name=display_name,
                 doc_num=doc_digits or None,
                 person_type=_infer_person_type(doc_digits),

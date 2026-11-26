@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.config import settings
 from src.core.errors import AppException, ForbiddenException, NotFoundException
+from src.core.slugs import generate_unique_slug
 from src.slices.auth.models import User
 from src.slices.pessoas.models import PessoasPerson
 from src.slices.storage.core_io import (
@@ -171,12 +172,24 @@ async def ensure_quick_share_folder(
     if existing:
         return existing
 
+    folder_slug = await generate_unique_slug(
+        session,
+        StorageFolder,
+        raw_value=_QUICK_SHARE_FOLDER_NAME,
+        scope_filters=[
+            StorageFolder.workspace_id == workspace_id,
+            StorageFolder.scope == "shared",
+        ],
+        fallback="envios-rapidos",
+        max_length=160,
+    )
     folder = StorageFolder(
         workspace_id=workspace_id,
         parent_id=None,
         scope="shared",
         owner_user_id=user_id,
         name=_QUICK_SHARE_FOLDER_NAME,
+        slug=folder_slug,
         color="sky",
         description="Imagens, textos e arquivos compartilhados rapidamente pela barra superior (/s/...)",
         acl_rules={},

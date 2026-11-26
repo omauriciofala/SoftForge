@@ -8,6 +8,7 @@ from sqlalchemy.orm import selectinload
 
 from src.config import settings
 from src.core.errors import AppException, ForbiddenException, NotFoundException
+from src.core.slugs import generate_unique_slug, try_parse_uuid
 from src.slices.auth.models import User
 from src.slices.storage.core_io import (
     _file_has_person,
@@ -204,12 +205,24 @@ async def create_storage_folder(
     if not perms.can_upload:
         raise ForbiddenException(message="Você não possui permissão para criar pastas neste local.")
 
+    folder_slug = await generate_unique_slug(
+        session,
+        StorageFolder,
+        raw_value=clean_name,
+        scope_filters=[
+            StorageFolder.workspace_id == workspace_id,
+            StorageFolder.scope == scope,
+        ],
+        fallback="pasta",
+        max_length=160,
+    )
     folder = StorageFolder(
         workspace_id=workspace_id,
         parent_id=req.parent_id,
         scope=scope,
         owner_user_id=user.id,
         name=clean_name,
+        slug=folder_slug,
         color=req.color or "sky",
         description=req.description.strip() if req.description else None,
         acl_rules=req.acl_rules or {},
@@ -229,6 +242,7 @@ async def create_storage_folder(
         owner_user_id=folder.owner_user_id,
         owner_name=user.full_name or user.email,
         name=folder.name,
+        slug=folder.slug,
         color=folder.color,
         description=folder.description,
         acl_rules=folder.acl_rules or {},
@@ -270,6 +284,9 @@ async def update_storage_folder(
             message="Apenas Administradores ou o criador da pasta podem alterar permissões de acesso (ACL)."
         )
 
+    old_name = (folder.name or "").strip()
+    old_scope = folder.scope
+
     if req.name is not None and req.name.strip():
         folder.name = req.name.strip()
     if req.color is not None:
@@ -297,6 +314,21 @@ async def update_storage_folder(
         folder.parent_id = target_parent.id
         folder.scope = target_parent.scope
 
+    new_name = (folder.name or "").strip()
+    if new_name != old_name or folder.scope != old_scope or not (folder.slug or "").strip():
+        folder.slug = await generate_unique_slug(
+            session,
+            StorageFolder,
+            raw_value=new_name,
+            scope_filters=[
+                StorageFolder.workspace_id == workspace_id,
+                StorageFolder.scope == folder.scope,
+            ],
+            fallback="pasta",
+            max_length=160,
+            exclude_id=folder.id,
+        )
+
     if req.is_trashed is not None:
         if req.is_trashed and not perms.can_delete:
             raise ForbiddenException(message="Você não possui permissão para excluir esta pasta.")
@@ -317,6 +349,7 @@ async def update_storage_folder(
         owner_user_id=folder.owner_user_id,
         owner_name=folder.owner.full_name if folder.owner else None,
         name=folder.name,
+        slug=folder.slug,
         color=folder.color,
         description=folder.description,
         acl_rules=folder.acl_rules or {},
@@ -334,7 +367,7 @@ async def get_storage_explorer(
     user: User,
     membership: WorkspaceMember | None,
     scope: str = "shared",
-    folder_id: uuid.UUID | None = None,
+    folder_id: uuid.UUID | str | None = None,
     module_key: str | None = None,
     context_group: str | None = None,
     context_id: str | None = None,
@@ -431,13 +464,31 @@ async def get_storage_explorer(
             files_count_map[fi.folder_id] = files_count_map.get(fi.folder_id, 0) + 1
             folder_bytes_map[fi.folder_id] = folder_bytes_map.get(fi.folder_id, 0) + fi.file_size_bytes
 
-    # Resolve pasta atual se informada
+    # Resolve pasta atual se informada (aceita UUID ou slug)
     current_folder_obj: StorageFolder | None = None
-    if folder_id:
-        current_folder_obj = folders_by_id.get(folder_id)
+    if folder_id is not None and str(folder_id).strip():
+        raw_folder_ref = str(folder_id).strip()
+        parsed_folder_uuid = try_parse_uuid(folder_id)
+        if parsed_folder_uuid is not None:
+            current_folder_obj = folders_by_id.get(parsed_folder_uuid)
+        else:
+            clean_ref = raw_folder_ref.lower()
+            eligible = [
+                fl
+                for fl in all_folders
+                if (fl.slug or "").strip().lower() == clean_ref
+                and (fl.scope != "personal" or fl.owner_user_id == user.id)
+                and (clean_scope not in ("personal", "shared") or fl.scope == clean_scope)
+            ]
+            current_folder_obj = next(
+                (fl for fl in eligible if not fl.is_trashed),
+                eligible[0] if eligible else None,
+            )
         if not current_folder_obj:
             raise NotFoundException(message="Pasta não encontrada.")
         clean_scope = current_folder_obj.scope
+
+    resolved_folder_id: uuid.UUID | None = current_folder_obj.id if current_folder_obj else None
 
     eff_perms = resolve_folder_permissions(
         current_folder_obj, folders_by_id, user, membership, scope=clean_scope
@@ -457,7 +508,12 @@ async def get_storage_explorer(
             curr = folders_by_id.get(curr.parent_id) if curr.parent_id else None
         for node in reversed(chain):
             breadcrumbs.append(
-                StorageBreadcrumbItem(id=node.id, name=node.name, scope=node.scope)
+                StorageBreadcrumbItem(
+                    id=node.id,
+                    name=node.name,
+                    slug=node.slug,
+                    scope=node.scope,
+                )
             )
 
     # Monta Árvore Lateral de Pastas (somente pastas visíveis ao usuário)
@@ -484,6 +540,7 @@ async def get_storage_explorer(
                 parent_id=fl.parent_id,
                 scope=fl.scope,
                 name=fl.name,
+                slug=fl.slug,
                 color=fl.color,
                 description=fl.description,
                 acl_rules=fl.acl_rules or {},
@@ -503,6 +560,7 @@ async def get_storage_explorer(
             owner_user_id=fl.owner_user_id,
             owner_name=fl.owner.full_name if fl.owner else None,
             name=fl.name,
+            slug=fl.slug,
             color=fl.color,
             description=fl.description,
             acl_rules=fl.acl_rules or {},
@@ -684,7 +742,7 @@ async def get_storage_explorer(
                 if q_term in fl.name.lower() or (fl.description and q_term in fl.description.lower()):
                     out_folders.append(_serialize_folder(fl))
             else:
-                if fl.parent_id == folder_id:
+                if fl.parent_id == resolved_folder_id:
                     out_folders.append(_serialize_folder(fl))
 
         for fi in all_files:
@@ -697,7 +755,7 @@ async def get_storage_explorer(
             elif clean_scope == "shared":
                 if fi_scope == "personal":
                     continue
-                if fi_scope == "module" and folder_id is None and fi.folder_id is None:
+                if fi_scope == "module" and resolved_folder_id is None and fi.folder_id is None:
                     # Mantém raiz de Compartilhados limpa mostrando anexos exclusivos de módulos apenas em pasta ou busca
                     if not q_term and not m_group and not person_id:
                         continue
@@ -715,12 +773,12 @@ async def get_storage_explorer(
                         continue
 
             if q_term or m_group or person_id:
-                if folder_id and fi.folder_id != folder_id:
+                if resolved_folder_id and fi.folder_id != resolved_folder_id:
                     continue
                 if _matches_file_filter(fi):
                     out_files.append(map_file_to_response(fi))
             else:
-                if fi.folder_id == folder_id:
+                if fi.folder_id == resolved_folder_id:
                     out_files.append(map_file_to_response(fi))
 
     default_host_repo = (

@@ -6,6 +6,7 @@ from sqlalchemy import JSON, Boolean, Date, DateTime, ForeignKey, Index, Integer
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from src.core.database import Base
+from src.core.slugs import generate_fallback_slug
 
 if TYPE_CHECKING:
     from src.slices.auth.models import User
@@ -17,6 +18,9 @@ class StorageFolder(Base):
     """Pasta hierárquica no Gerenciador de Arquivos (escopos 'personal' e 'shared' com ACL)."""
 
     __tablename__ = "storage_folders"
+    __table_args__ = (
+        UniqueConstraint("workspace_id", "scope", "slug", name="uq_storage_folders_ws_scope_slug"),
+    )
 
     workspace_id: Mapped[uuid.UUID] = mapped_column(
         Uuid(as_uuid=True),
@@ -43,6 +47,12 @@ class StorageFolder(Base):
         index=True,
     )
     name: Mapped[str] = mapped_column(String(255), nullable=False)
+    slug: Mapped[str] = mapped_column(
+        String(160),
+        nullable=False,
+        index=True,
+        default=lambda: generate_fallback_slug("pasta", max_length=160),
+    )
     color: Mapped[str | None] = mapped_column(String(30), nullable=True)
     description: Mapped[str | None] = mapped_column(String(500), nullable=True)
     acl_rules: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)

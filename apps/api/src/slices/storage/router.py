@@ -278,7 +278,7 @@ async def get_explorer_view(
     membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.VIEWER))],
     session: Annotated[AsyncSession, Depends(get_db)],
     scope: str = Query(default="shared", description="Escopo: shared, personal, module, trash, all"),
-    folder_id: uuid.UUID | None = Query(default=None, description="ID da pasta atual"),
+    folder_id: str | None = Query(default=None, description="ID (UUID) ou slug da pasta atual"),
     module_key: str | None = Query(default=None, description="Chave do módulo quando scope=module"),
     context_group: str | None = Query(default=None, description="Grupo de contexto do módulo (ex: direct, groups)"),
     context_id: str | None = Query(default=None, description="ID do contato, grupo ou entidade dentro do módulo"),

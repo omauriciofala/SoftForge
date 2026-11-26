@@ -227,6 +227,7 @@ class StorageFolderResponse(BaseModel):
     owner_user_id: uuid.UUID
     owner_name: str | None = None
     name: str
+    slug: str = ""
     color: str | None = None
     description: str | None = None
     acl_rules: dict[str, Any] = Field(default_factory=dict)
@@ -245,6 +246,7 @@ class StorageFolderTreeNode(BaseModel):
     parent_id: uuid.UUID | None = None
     scope: str
     name: str
+    slug: str = ""
     color: str | None = None
     description: str | None = None
     acl_rules: dict[str, Any] = Field(default_factory=dict)
@@ -256,6 +258,7 @@ class StorageFolderTreeNode(BaseModel):
 class StorageBreadcrumbItem(BaseModel):
     id: uuid.UUID | None = None
     name: str
+    slug: str = ""
     scope: str
 
 
