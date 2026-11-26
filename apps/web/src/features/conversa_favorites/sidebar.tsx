@@ -76,6 +76,18 @@ function resolveActiveFavoriteFolderId(pathname: string): string | null {
   return null;
 }
 
+function matchesFavoriteFolderRef(
+  folder: Pick<ConversaFavoriteFolder, "id" | "slug">,
+  ref: string | null | undefined
+): boolean {
+  const clean = ref?.trim().toLowerCase();
+  if (!clean) return false;
+  return (
+    folder.id.toLowerCase() === clean ||
+    Boolean(folder.slug && folder.slug.toLowerCase() === clean)
+  );
+}
+
 export const useConversaSidebarContribution: AppSidebarHook = ({
   workspaceId,
   workspaceRole,
@@ -177,7 +189,9 @@ export const useConversaSidebarContribution: AppSidebarHook = ({
         notifyConversaFavoritesChanged(workspaceId);
         setIsCreateOpen(false);
         setCreateName("");
-        navigateRef.current(`/crm/favoritos/${created.id}`);
+        navigateRef.current(
+          `/crm/favoritos/${encodeURIComponent(created.slug || created.id)}`
+        );
       } catch (err) {
         setCreateError(
           extractFavoriteApiError(err, "Não foi possível criar a pasta.")
@@ -196,13 +210,30 @@ export const useConversaSidebarContribution: AppSidebarHook = ({
       setRenaming(true);
       setRenameError(null);
       try {
-        await conversaFavoritesApi.updateFolder(workspaceId, renameTarget.id, {
-          name: renameName.trim(),
-        });
+        const updated = await conversaFavoritesApi.updateFolder(
+          workspaceId,
+          renameTarget.id,
+          {
+            name: renameName.trim(),
+          }
+        );
         await queryClient.invalidateQueries({
           queryKey: conversaFavoritesKeys.workspace(workspaceId),
         });
         notifyConversaFavoritesChanged(workspaceId);
+        const currentFolderRef = resolveActiveFavoriteFolderId(pathname);
+        if (
+          currentFolderRef &&
+          matchesFavoriteFolderRef(renameTarget, currentFolderRef) &&
+          updated?.slug
+        ) {
+          const curSearch =
+            typeof window !== "undefined" ? window.location.search : "";
+          navigateRef.current(
+            `/crm/favoritos/${encodeURIComponent(updated.slug)}${curSearch}`,
+            { replace: true }
+          );
+        }
         setRenameTarget(null);
       } catch (err) {
         setRenameError(
@@ -227,8 +258,8 @@ export const useConversaSidebarContribution: AppSidebarHook = ({
       });
       notifyConversaFavoritesChanged(workspaceId);
       setDeleteTarget(null);
-      const currentFolderId = resolveActiveFavoriteFolderId(pathname);
-      if (currentFolderId === target.id) {
+      const currentFolderRef = resolveActiveFavoriteFolderId(pathname);
+      if (matchesFavoriteFolderRef(target, currentFolderRef)) {
         navigateRef.current(
           target.target_type === "group" ? "/crm/grupos" : "/crm/inbox"
         );
@@ -248,15 +279,15 @@ export const useConversaSidebarContribution: AppSidebarHook = ({
     const groupsUnread = summary?.groups_unread_count ?? 0;
     const folders = summary?.folders ?? [];
 
-    const activeFolderId = resolveActiveFavoriteFolderId(pathname);
-    const activeFolder = activeFolderId
-      ? folders.find((f) => f.id === activeFolderId)
+    const activeFolderRef = resolveActiveFavoriteFolderId(pathname);
+    const activeFolder = activeFolderRef
+      ? folders.find((f) => matchesFavoriteFolderRef(f, activeFolderRef))
       : undefined;
 
     const extraItems: DynamicSidebarExtraItem[] = folders.map((folder) => ({
       id: `favorite-folder-${folder.id}`,
       label: folder.name,
-      href: `/crm/favoritos/${folder.id}`,
+      href: `/crm/favoritos/${encodeURIComponent(folder.slug || folder.id)}`,
       icon: folder.target_type === "group" ? IconUsersGroup : IconUser,
       count: folder.unread_count > 0 ? folder.unread_count : undefined,
       title: `${folder.name} (${

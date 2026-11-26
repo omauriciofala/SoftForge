@@ -165,6 +165,7 @@ class ConversaContactResponse(BaseModel):
     phone: str | None = None
     wa_user_id: str | None = None
     name: str
+    slug: str = ""
     name_source: str
     source: str
     notes: str | None = None
@@ -177,6 +178,7 @@ class ConversaContactResponse(BaseModel):
     person_doc_num: str | None = None
     favorite_folder_id: uuid.UUID | None = None
     favorite_folder_name: str | None = None
+    favorite_folder_slug: str | None = None
     created_at: datetime
     updated_at: datetime
 
@@ -206,6 +208,7 @@ class ConversaThreadResponse(BaseModel):
     workspace_id: uuid.UUID
     contact_id: uuid.UUID
     contact_name: str
+    contact_slug: str = ""
     contact_person_id: uuid.UUID | None = None
     contact_person_name: str | None = None
     contact_person_code: int | None = None
@@ -215,6 +218,7 @@ class ConversaThreadResponse(BaseModel):
     contact_notes: str | None = None
     contact_favorite_folder_id: uuid.UUID | None = None
     contact_favorite_folder_name: str | None = None
+    contact_favorite_folder_slug: str | None = None
     channel: str
     status: str
     ai_paused: bool
@@ -351,6 +355,7 @@ class ConversaGroupResponse(BaseModel):
     group_jid: str
     instance_name: str
     subject: str
+    slug: str = ""
     description: str | None = None
     participant_count: int
     is_monitored: bool
@@ -361,6 +366,7 @@ class ConversaGroupResponse(BaseModel):
     last_message_status: str | None = None
     favorite_folder_id: uuid.UUID | None = None
     favorite_folder_name: str | None = None
+    favorite_folder_slug: str | None = None
     created_at: datetime
     updated_at: datetime
 
@@ -521,6 +527,7 @@ class ConversaFavoriteFolderResponse(BaseModel):
     id: uuid.UUID
     workspace_id: uuid.UUID
     name: str
+    slug: str = ""
     target_type: str
     sort_order: int = 0
     items_count: int = 0
@@ -542,6 +549,7 @@ class ConversaFavoriteFolderAssignItemRequest(BaseModel):
 class ConversaFavoriteContactItemResponse(BaseModel):
     contact_id: uuid.UUID
     contact_name: str
+    contact_slug: str = ""
     contact_person_id: uuid.UUID | None = None
     contact_person_name: str | None = None
     contact_person_code: int | None = None
@@ -551,6 +559,7 @@ class ConversaFavoriteContactItemResponse(BaseModel):
     contact_notes: str | None = None
     contact_favorite_folder_id: uuid.UUID | None = None
     contact_favorite_folder_name: str | None = None
+    contact_favorite_folder_slug: str | None = None
     channel: str
     thread_id: uuid.UUID | None = None
     thread_code: str = ""

@@ -18,6 +18,7 @@ from sqlalchemy.orm import selectinload
 from src.config import settings
 from src.core.errors import AppException, NotFoundException
 from src.core.logging import logger
+from src.core.slugs import generate_unique_slug
 from src.slices.whatsapp.media_storage_bridge import (
     decode_base64_media_payload,
     ensure_filename_with_extension,
@@ -2099,12 +2100,26 @@ async def _bridge_contact_to_conversa(
             initial_ficha["ddd"] = ddd_meta[0]
             initial_ficha["uf"] = ddd_meta[1]
             initial_ficha["estado"] = ddd_meta[2]
+        contact_name = cand_name or clean_phone
+        contact_fallback = (
+            (real_phone_val or clean_phone.split("@", 1)[0].split(":", 1)[0]).strip()
+            or "contato"
+        )
+        contact_slug = await generate_unique_slug(
+            session,
+            ConversaContact,
+            raw_value=contact_name,
+            scope_filters=[ConversaContact.workspace_id == workspace_id],
+            fallback=contact_fallback,
+            max_length=180,
+        )
         contact = ConversaContact(
             workspace_id=workspace_id,
             channel="whatsapp",
             wa_identity=clean_phone,
             phone=real_phone_val,
-            name=cand_name or clean_phone,
+            name=contact_name,
+            slug=contact_slug,
             name_source="perfil",
             source="organico",
             ficha=initial_ficha,
@@ -2112,10 +2127,25 @@ async def _bridge_contact_to_conversa(
         session.add(contact)
         await session.flush()
     else:
+        old_contact_name = (contact.name or "").strip()
         if contact.name_source == "perfil" and cand_name and cand_name != clean_phone:
             contact.name = cand_name
         if not contact.phone and real_phone_val:
             contact.phone = real_phone_val
+        if (contact.name or "").strip() != old_contact_name or not (contact.slug or "").strip():
+            contact_fallback = (
+                (contact.phone or clean_phone.split("@", 1)[0].split(":", 1)[0]).strip()
+                or "contato"
+            )
+            contact.slug = await generate_unique_slug(
+                session,
+                ConversaContact,
+                raw_value=contact.name,
+                scope_filters=[ConversaContact.workspace_id == workspace_id],
+                fallback=contact_fallback,
+                max_length=180,
+                exclude_id=contact.id,
+            )
         if ddd_meta:
             ficha_copy = dict(contact.ficha or {})
             if "uf" not in ficha_copy:
@@ -2480,11 +2510,22 @@ async def _bridge_group_to_conversa(
     created_new_group = False
     if not group:
         created_new_group = True
+        group_subject_raw = clean_subject if clean_subject and clean_subject != clean_jid else ""
+        group_fallback = clean_jid.split("@", 1)[0].strip() or "grupo"
+        group_slug = await generate_unique_slug(
+            session,
+            ConversaWhatsAppGroup,
+            raw_value=group_subject_raw or group_fallback,
+            scope_filters=[ConversaWhatsAppGroup.workspace_id == workspace_id],
+            fallback=group_fallback,
+            max_length=180,
+        )
         group = ConversaWhatsAppGroup(
             workspace_id=workspace_id,
             group_jid=clean_jid,
             instance_name=instance_name,
             subject=clean_subject or clean_jid,
+            slug=group_slug,
             description=description,
             participant_count=max(0, int(participant_count or 0)),
             is_monitored=bool(reopen_on_activity),
@@ -2494,8 +2535,21 @@ async def _bridge_group_to_conversa(
         session.add(group)
         await session.flush()
     else:
+        old_group_subject = (group.subject or "").strip()
         if clean_subject and clean_subject != clean_jid:
             group.subject = clean_subject
+        if (group.subject or "").strip() != old_group_subject or not (group.slug or "").strip():
+            group_subject_raw = group.subject if group.subject and group.subject != clean_jid else ""
+            group_fallback = clean_jid.split("@", 1)[0].strip() or "grupo"
+            group.slug = await generate_unique_slug(
+                session,
+                ConversaWhatsAppGroup,
+                raw_value=group_subject_raw or group_fallback,
+                scope_filters=[ConversaWhatsAppGroup.workspace_id == workspace_id],
+                fallback=group_fallback,
+                max_length=180,
+                exclude_id=group.id,
+            )
         if description:
             group.description = description
         if participant_count and int(participant_count) > 0:

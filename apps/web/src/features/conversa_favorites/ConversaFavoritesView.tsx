@@ -42,7 +42,7 @@ function extractFolderIdFromPath(pathname: string): string | null {
 
 export const ConversaFavoritesView: React.FC = () => {
   const { activeWorkspace } = useWorkspaces();
-  const { pathname, navigate } = useRouter();
+  const { pathname, search, navigate } = useRouter();
   const queryClient = useSafeQueryClient();
 
   const workspaceId = activeWorkspace?.id;
@@ -75,10 +75,26 @@ export const ConversaFavoritesView: React.FC = () => {
     };
   }, [workspaceId, queryClient]);
 
-  const folder = useMemo(
-    () => (foldersQuery.data || []).find((f) => f.id === folderId) || null,
-    [foldersQuery.data, folderId]
-  );
+  const folder = useMemo(() => {
+    const cleanRef = folderId?.trim().toLowerCase();
+    if (!cleanRef) return null;
+    return (
+      (foldersQuery.data || []).find(
+        (f) =>
+          f.id.toLowerCase() === cleanRef ||
+          Boolean(f.slug && f.slug.toLowerCase() === cleanRef)
+      ) || null
+    );
+  }, [foldersQuery.data, folderId]);
+
+  useEffect(() => {
+    if (!folder?.slug || !folderId) return;
+    if (folderId === folder.slug) return;
+    navigate(
+      `/crm/favoritos/${encodeURIComponent(folder.slug)}${search || ""}`,
+      { replace: true }
+    );
+  }, [folder, folderId, search, navigate]);
 
   if (!workspaceId) {
     return (

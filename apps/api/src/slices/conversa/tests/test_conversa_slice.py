@@ -4418,6 +4418,183 @@ async def test_conversa_gateway_failure_records_failed_and_batch_last_message_me
     assert last_g["receipts_json"]["5511955554444@s.whatsapp.net"]["name"] == "Fernanda Cliente"
 
 
+@pytest.mark.asyncio
+async def test_conversa_friendly_slugs_lookup_dedup_and_rename(
+    client: AsyncClient,
+) -> None:
+    """Valida geração única de slugs, lookup UUID/slug e regeneração no rename em Conversa."""
+    workspace_id, headers = await _setup_workspace(client, "slugs")
+
+    # 1. Pasta de favoritos: Obras Giga+ -> obras-giga e rename -> obras-estrategicas
+    fav_resp = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/conversa/favorites/folders",
+        json={"name": "Obras Giga+", "target_type": "contact"},
+        headers=headers,
+    )
+    assert fav_resp.status_code == 201
+    fav = fav_resp.json()
+    assert fav["slug"] == "obras-giga"
+
+    grp_fav_resp = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/conversa/favorites/folders",
+        json={"name": "Diretoria Regional", "target_type": "group"},
+        headers=headers,
+    )
+    assert grp_fav_resp.status_code == 201
+    grp_fav = grp_fav_resp.json()
+    assert grp_fav["slug"] == "diretoria-regional"
+
+    # 2. Contatos: deduplicação -2 e fallback por telefone quando nome não gera slug
+    c1_resp = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/conversa/contacts",
+        json={
+            "name": "Ana Júlia Obras",
+            "wa_identity": "5531999110011@s.whatsapp.net",
+            "phone": "5531999110011",
+            "channel": "whatsapp",
+            "name_source": "manual",
+        },
+        headers=headers,
+    )
+    assert c1_resp.status_code == 201
+    c1 = c1_resp.json()
+    assert c1["slug"] == "ana-julia-obras"
+
+    c2_resp = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/conversa/contacts",
+        json={
+            "name": "Ana Júlia Obras",
+            "wa_identity": "5531999110012@s.whatsapp.net",
+            "phone": "5531999110012",
+            "channel": "whatsapp",
+            "name_source": "manual",
+        },
+        headers=headers,
+    )
+    assert c2_resp.status_code == 201
+    assert c2_resp.json()["slug"] == "ana-julia-obras-2"
+
+    c3_resp = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/conversa/contacts",
+        json={
+            "name": "---",
+            "wa_identity": "5531988887777@s.whatsapp.net",
+            "phone": "5531988887777",
+            "channel": "whatsapp",
+            "name_source": "perfil",
+        },
+        headers=headers,
+    )
+    assert c3_resp.status_code == 201
+    assert c3_resp.json()["slug"] == "5531988887777"
+
+    # Lookup por slug e por UUID em contato + threads + pasta de favoritos
+    assign_c = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/conversa/favorites/folders/{fav['id']}/items",
+        json={"item_id": c1["id"]},
+        headers=headers,
+    )
+    assert assign_c.status_code == 200
+
+    th_resp = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/conversa/threads",
+        json={"contact_id": c1["id"], "channel": "whatsapp"},
+        headers=headers,
+    )
+    assert th_resp.status_code == 201
+    thread_data = th_resp.json()
+    assert thread_data["contact_slug"] == "ana-julia-obras"
+    assert thread_data["contact_favorite_folder_slug"] == "obras-giga"
+
+    c_by_slug = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/conversa/contacts/{c1['slug']}",
+        headers=headers,
+    )
+    assert c_by_slug.status_code == 200
+    assert c_by_slug.json()["id"] == c1["id"]
+
+    c_threads_by_slug = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/conversa/contacts/{c1['slug']}/threads",
+        headers=headers,
+    )
+    assert c_threads_by_slug.status_code == 200
+    assert len(c_threads_by_slug.json()) == 1
+
+    fav_contacts_by_slug = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/conversa/favorites/folders/{fav['slug']}/contacts",
+        headers=headers,
+    )
+    assert fav_contacts_by_slug.status_code == 200
+    assert fav_contacts_by_slug.json()[0]["contact_slug"] == "ana-julia-obras"
+    assert fav_contacts_by_slug.json()[0]["contact_favorite_folder_slug"] == "obras-giga"
+
+    # Renomear contato e pasta de favoritos regenera slugs e invalida slug anterior do contato
+    c_renamed = await client.patch(
+        f"/api/v1/workspaces/{workspace_id}/conversa/contacts/{c1['id']}",
+        json={"name": "Beatriz Souza Engenharia"},
+        headers=headers,
+    )
+    assert c_renamed.status_code == 200
+    assert c_renamed.json()["slug"] == "beatriz-souza-engenharia"
+
+    old_contact = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/conversa/contacts/ana-julia-obras",
+        headers=headers,
+    )
+    assert old_contact.status_code == 404
+
+    fav_renamed = await client.patch(
+        f"/api/v1/workspaces/{workspace_id}/conversa/favorites/folders/{fav['id']}",
+        json={"name": "Obras Estratégicas"},
+        headers=headers,
+    )
+    assert fav_renamed.status_code == 200
+    assert fav_renamed.json()["slug"] == "obras-estrategicas"
+
+    # 3. Grupos WhatsApp: slug único, lookup via favorite_folder slug e regeneração no rename
+    g1_resp = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/conversa/groups",
+        json={
+            "group_jid": "120363999000111@g.us",
+            "instance_name": "Comercial",
+            "subject": "Plantão Obras Centro",
+            "participant_count": 5,
+            "is_monitored": True,
+        },
+        headers=headers,
+    )
+    assert g1_resp.status_code == 201
+    g1 = g1_resp.json()
+    assert g1["slug"] == "plantao-obras-centro"
+
+    assign_g = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/conversa/favorites/folders/{grp_fav['id']}/items",
+        json={"item_id": g1["id"]},
+        headers=headers,
+    )
+    assert assign_g.status_code == 200
+
+    groups_by_folder_slug = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/conversa/groups",
+        params={"favorite_folder_id": grp_fav["slug"]},
+        headers=headers,
+    )
+    assert groups_by_folder_slug.status_code == 200
+    g_list = groups_by_folder_slug.json()
+    assert len(g_list) == 1
+    assert g_list[0]["slug"] == "plantao-obras-centro"
+    assert g_list[0]["favorite_folder_slug"] == "diretoria-regional"
+
+    g_renamed = await client.patch(
+        f"/api/v1/workspaces/{workspace_id}/conversa/groups/{g1['id']}",
+        json={"subject": "Grupo Operação Norte"},
+        headers=headers,
+    )
+    assert g_renamed.status_code == 200
+    assert g_renamed.json()["slug"] == "grupo-operacao-norte"
+
+
+
 
 
 

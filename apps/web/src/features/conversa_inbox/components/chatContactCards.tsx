@@ -817,7 +817,7 @@ export async function openOrCreateThreadForResolvedContact({
 
   if (!targetContact) return;
 
-  const threadRes = await AXIOS_INSTANCE.post<{ id: string }>(
+  const threadRes = await AXIOS_INSTANCE.post<{ id: string; code?: string }>(
     `/api/v1/workspaces/${workspaceId}/conversa/threads`,
     {
       contact_id: targetContact.id,
@@ -825,6 +825,6 @@ export async function openOrCreateThreadForResolvedContact({
     }
   );
   if (threadRes.data?.id) {
-    onNavigateThread(threadRes.data.id);
+    onNavigateThread(threadRes.data.code || threadRes.data.id);
   }
 }

@@ -32,6 +32,7 @@ import { ClearableInput } from "@/components/ui/clearable-input";
 import { ContactAvatar } from "@/components/ui/contact-avatar";
 import { EmptyState } from "@/components/ui/data-table-card";
 import { PageHeader } from "@/components/ui/page-header";
+import { useRouter } from "@/core/router";
 import { useBreadcrumbTrail } from "@/core/router/breadcrumb";
 import {
   ChatBubbleTimestamp,
@@ -60,6 +61,7 @@ interface ContactDetailItem {
   id: string;
   workspace_id: string;
   name: string;
+  slug?: string;
   name_source: string;
   phone?: string | null;
   wa_identity: string;
@@ -164,6 +166,7 @@ export const ContactHistoryPage: React.FC<ContactHistoryPageProps> = ({
   contactId,
   onOpenActiveThread,
 }) => {
+  const { navigate } = useRouter();
   useExclusiveMediaPlayback();
   const [contact, setContact] = useState<ContactDetailItem | null>(null);
   const [sessions, setSessions] = useState<ContactThreadSessionItem[]>([]);
@@ -214,6 +217,14 @@ export const ContactHistoryPage: React.FC<ContactHistoryPageProps> = ({
   }, [fetchHistoryOverview]);
 
   useEffect(() => {
+    if (!contact?.slug || !contactId) return;
+    if (contactId === contact.slug) return;
+    navigate(`/crm/contatos/${encodeURIComponent(contact.slug)}/historico`, {
+      replace: true,
+    });
+  }, [contact?.slug, contactId, navigate]);
+
+  useEffect(() => {
     let cancelled = false;
     setIsGalleryOpen(false);
     setLightboxIndex(null);
@@ -251,14 +262,14 @@ export const ContactHistoryPage: React.FC<ContactHistoryPageProps> = ({
     if (!contact) return;
     setStartingChat(true);
     try {
-      const res = await AXIOS_INSTANCE.post<{ id: string }>(
+      const res = await AXIOS_INSTANCE.post<{ id: string; code?: string }>(
         `/api/v1/workspaces/${workspaceId}/conversa/threads`,
         {
           contact_id: contact.id,
           channel: contact.channel,
         }
       );
-      onOpenActiveThread(res.data.id);
+      onOpenActiveThread(res.data.code || res.data.id);
     } catch (err) {
       console.error("Erro ao iniciar/abrir conversa 1:1:", err);
     } finally {

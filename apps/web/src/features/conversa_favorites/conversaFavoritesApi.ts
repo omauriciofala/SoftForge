@@ -8,6 +8,7 @@ export interface ConversaFavoriteFolder {
   id: string;
   workspace_id: string;
   name: string;
+  slug?: string;
   target_type: FavoriteFolderTargetType;
   sort_order: number;
   items_count: number;
@@ -25,6 +26,7 @@ export interface ConversaSidebarSummary {
 export interface ConversaFavoriteContactItem {
   contact_id: string;
   contact_name: string;
+  contact_slug?: string;
   contact_wa_identity: string;
   contact_phone?: string | null;
   contact_person_id?: string | null;
@@ -46,6 +48,7 @@ export interface ConversaFavoriteContactItem {
   messages_count: number;
   contact_favorite_folder_id?: string | null;
   contact_favorite_folder_name?: string | null;
+  contact_favorite_folder_slug?: string | null;
 }
 
 export interface ConversaFavoriteFolderCreatePayload {
