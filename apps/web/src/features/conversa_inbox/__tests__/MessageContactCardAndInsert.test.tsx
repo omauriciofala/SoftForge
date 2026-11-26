@@ -270,7 +270,7 @@ describe("Cartão Visual de Contato (Colorido/Cinza) e Inserção Rápida em Inb
     await user.click(card);
     await waitFor(() => {
       expect(postCalls.some((c) => c.url.includes("/conversa/threads") && c.body.contact_id === "ct-sup")).toBe(true);
-      expect(mockNavigate).toHaveBeenCalledWith("/crm/inbox?thread=th-sup");
+      expect(mockNavigate).toHaveBeenCalledWith("/crm/inbox?thread=CNV-BB22");
     });
   });
 

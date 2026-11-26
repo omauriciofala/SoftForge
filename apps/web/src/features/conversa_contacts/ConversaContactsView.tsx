@@ -70,7 +70,12 @@ export const ConversaContactsView: React.FC = () => {
       parsed.restSegments.length >= 2 &&
       parsed.restSegments[1]?.toLowerCase() === "historico"
     ) {
-      return parsed.restSegments[0];
+      const raw = parsed.restSegments[0];
+      try {
+        return decodeURIComponent(raw);
+      } catch {
+        return raw;
+      }
     }
     return null;
   }, [segments]);
@@ -158,14 +163,14 @@ export const ConversaContactsView: React.FC = () => {
   const handleOpenConversation = async (contact: ConversaContactItem) => {
     if (!workspaceId) return;
     try {
-      const res = await AXIOS_INSTANCE.post<{ id: string }>(
+      const res = await AXIOS_INSTANCE.post<{ id: string; code?: string }>(
         `/api/v1/workspaces/${workspaceId}/conversa/threads`,
         {
           contact_id: contact.id,
           channel: contact.channel,
         }
       );
-      navigate(`/crm/inbox?thread=${res.data.id}`);
+      navigate(`/crm/inbox?thread=${encodeURIComponent(res.data.code || res.data.id)}`);
     } catch (err) {
       console.error("Erro ao abrir conversa para o contato:", err);
     }
@@ -210,7 +215,9 @@ export const ConversaContactsView: React.FC = () => {
       <ContactHistoryPage
         workspaceId={activeWorkspace.id}
         contactId={historyContactId}
-        onOpenActiveThread={(threadId) => navigate(`/crm/inbox?thread=${threadId}`)}
+        onOpenActiveThread={(threadRef) =>
+          navigate(`/crm/inbox?thread=${encodeURIComponent(threadRef)}`)
+        }
       />
     );
   }
@@ -376,7 +383,9 @@ export const ConversaContactsView: React.FC = () => {
                           <ActionMenuItem
                             icon={<IconHistory size={14} />}
                             label="Histórico"
-                            onClick={() => navigate(`/crm/contatos/${c.id}/historico`)}
+                            onClick={() =>
+                              navigate(`/crm/contatos/${encodeURIComponent(c.slug || c.id)}/historico`)
+                            }
                           />
                           <ActionMenuItem
                             icon={<IconEdit size={14} />}

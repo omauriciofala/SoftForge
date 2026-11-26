@@ -15,6 +15,7 @@ import {
   IconPlus,
   IconPower,
   IconRobot,
+  IconRotate2,
   IconSettings,
   IconSourceCode,
   IconSparkles,
@@ -30,6 +31,10 @@ import {
 } from "@/components/ui/slice-settings-drawer";
 import { useRouter } from "@/core/router";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
+import {
+  type InterviewTerminalAgentProfile,
+  resumeTaskConversation,
+} from "@/features/dev_tasks/interviewApi";
 import { AXIOS_INSTANCE, refreshAccessTokenSilently } from "@/lib/api-client";
 import { cn } from "@/lib/utils";
 import {
@@ -113,6 +118,7 @@ export const TerminalView: React.FC = () => {
   const [hasLoadedCatalog, setHasLoadedCatalog] = useState<boolean>(false);
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [isSpawning, setIsSpawning] = useState<boolean>(false);
+  const [isResumingConversation, setIsResumingConversation] = useState<boolean>(false);
   const autoSpawnedSliceRef = useRef<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [wsStatus, setWsStatus] = useState<"disconnected" | "connecting" | "connected">(
@@ -966,6 +972,46 @@ export const TerminalView: React.FC = () => {
     );
   }, []);
 
+  const handleResumeActiveSession = useCallback(async () => {
+    if (!workspaceId || !activeSession?.task_id || isResumingConversation) return;
+    setIsResumingConversation(true);
+    setErrorMessage(null);
+    try {
+      const candidateProfile = (
+        activeSession.task_agent_profile || activeSession.profile
+      ) as InterviewTerminalAgentProfile;
+      const validProfiles: InterviewTerminalAgentProfile[] = [
+        "agy",
+        "claude",
+        "codex",
+        "opencode",
+        "hermes",
+      ];
+      const agentProfile = validProfiles.includes(candidateProfile)
+        ? candidateProfile
+        : undefined;
+      const res = await resumeTaskConversation(workspaceId, activeSession.task_id, {
+        ...(agentProfile ? { agent_profile: agentProfile } : {}),
+        cwd: activeSession.cwd,
+      });
+      await fetchCatalogSessionsAndSnippets();
+      setActiveSessionId(res.session_id);
+      navigate(`/ia/${res.agent_profile}?session=${encodeURIComponent(res.session_id)}`);
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error ? err.message : "Erro ao retomar conversa da tarefa."
+      );
+    } finally {
+      setIsResumingConversation(false);
+    }
+  }, [
+    workspaceId,
+    activeSession,
+    isResumingConversation,
+    fetchCatalogSessionsAndSnippets,
+    navigate,
+  ]);
+
   const handlePaneActivityChange = useCallback(
     (sid: string, state: TerminalActivityState) => {
       updateSessionActivityState(sid, state);
@@ -1689,19 +1735,56 @@ export const TerminalView: React.FC = () => {
       {/* Área Principal + Painel de Execução Rápida em Tela */}
       <div className="relative flex flex-1 min-h-0 overflow-hidden">
         {activeSession && workspaceId ? (
-          <div className="relative flex-1 min-h-0 overflow-hidden bg-background p-2">
-            <EmbeddedTerminalPane
-              ref={terminalPaneRef}
-              workspaceId={workspaceId}
-              sessionId={activeSession.id}
-              profile={activeSession.profile}
-              active={isEmulatorSlice}
-              onStatusChange={setWsStatus}
-              onActivityChange={handlePaneActivityChange}
-              onSessionMeta={handlePaneSessionMeta}
-              onExit={handlePaneExit}
-              containerClassName="overflow-hidden rounded-lg border border-border bg-card shadow-inner"
-            />
+          <div className="relative flex flex-1 flex-col gap-2 min-h-0 overflow-hidden bg-background p-2">
+            {!activeSession.is_alive &&
+              activeSession.task_id &&
+              (activeSession.agent_conversation_id ||
+                activeSession.task_agent_conversation_id) && (
+                <div
+                  data-testid="terminal-resume-conversation-banner"
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-card px-3 py-2 text-xs"
+                >
+                  <div className="text-muted-foreground">
+                    Processo da sessão encerrado. Conversa persistida:{" "}
+                    <span className="font-mono text-foreground">
+                      {activeSession.task_agent_profile || activeSession.profile} ·{" "}
+                      {(
+                        activeSession.task_agent_conversation_id ||
+                        activeSession.agent_conversation_id ||
+                        ""
+                      ).slice(0, 8)}
+                    </span>
+                  </div>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="default"
+                    data-testid="terminal-resume-conversation-btn"
+                    disabled={isResumingConversation}
+                    onClick={() => void handleResumeActiveSession()}
+                    className="h-7 px-2.5 text-xs gap-1.5"
+                  >
+                    <IconRotate2 size={14} />
+                    <span>
+                      {isResumingConversation ? "Retomando..." : "Retomar conversa"}
+                    </span>
+                  </Button>
+                </div>
+              )}
+            <div className="relative flex-1 min-h-0">
+              <EmbeddedTerminalPane
+                ref={terminalPaneRef}
+                workspaceId={workspaceId}
+                sessionId={activeSession.id}
+                profile={activeSession.profile}
+                active={isEmulatorSlice}
+                onStatusChange={setWsStatus}
+                onActivityChange={handlePaneActivityChange}
+                onSessionMeta={handlePaneSessionMeta}
+                onExit={handlePaneExit}
+                containerClassName="overflow-hidden rounded-lg border border-border bg-card shadow-inner"
+              />
+            </div>
           </div>
         ) : (
           <div className="flex flex-1 min-h-0 flex-col items-center justify-center overflow-y-auto p-6">

@@ -9,6 +9,7 @@ from fastapi import HTTPException, status
 from sqlalchemy import delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.core.slugs import generate_unique_slug, make_unique_slug, try_parse_uuid
 from src.slices.auth.models import User
 
 try:
@@ -164,6 +165,11 @@ class PessoasService:
         by_party_id = {p.financas_party_id: p for p in existing_persons if p.financas_party_id}
         by_doc = {normalize_digits(p.doc_num): p for p in existing_persons if normalize_digits(p.doc_num)}
         max_code = max((p.code for p in existing_persons), default=100)
+        existing_slugs = {
+            p.slug.strip().lower()
+            for p in existing_persons
+            if getattr(p, "slug", None) and p.slug.strip()
+        }
 
         changed = False
         for party in parties:
@@ -181,10 +187,18 @@ class PessoasService:
                     changed = True
             else:
                 max_code += 1
+                new_slug = make_unique_slug(
+                    party.name,
+                    existing_slugs,
+                    max_length=180,
+                    fallback=f"pessoa-{max_code}",
+                )
+                existing_slugs.add(new_slug.lower())
                 new_person = PessoasPerson(
                     workspace_id=workspace_id,
                     code=max_code,
                     name=party.name,
+                    slug=new_slug,
                     profile_name=party.trade_name or party.name,
                     doc_num=doc_digits or None,
                     person_type=infer_person_type(doc_digits, party.person_type),
@@ -629,14 +643,28 @@ class PessoasService:
         self,
         db: AsyncSession,
         workspace_id: uuid.UUID,
-        person_id: uuid.UUID,
+        person_id: uuid.UUID | str,
     ) -> PessoasPersonRead:
-        person = await db.scalar(
-            select(PessoasPerson).where(
-                PessoasPerson.id == person_id,
-                PessoasPerson.workspace_id == workspace_id,
+        parsed_uuid = try_parse_uuid(person_id)
+        if parsed_uuid is not None:
+            person = await db.scalar(
+                select(PessoasPerson).where(
+                    PessoasPerson.id == parsed_uuid,
+                    PessoasPerson.workspace_id == workspace_id,
+                )
             )
-        )
+        else:
+            clean_slug = str(person_id or "").strip().lower()
+            person = (
+                await db.scalar(
+                    select(PessoasPerson).where(
+                        func.lower(PessoasPerson.slug) == clean_slug,
+                        PessoasPerson.workspace_id == workspace_id,
+                    )
+                )
+                if clean_slug
+                else None
+            )
         if not person:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
@@ -672,12 +700,22 @@ class PessoasService:
             select(func.max(PessoasPerson.code)).where(PessoasPerson.workspace_id == workspace_id)
         )
         next_code = (max_code or 100) + 1
+        clean_name = payload.name.strip()
+        person_slug = await generate_unique_slug(
+            db,
+            PessoasPerson,
+            raw_value=clean_name,
+            scope_filters=[PessoasPerson.workspace_id == workspace_id],
+            fallback=f"pessoa-{next_code}",
+            max_length=180,
+        )
 
         person = PessoasPerson(
             workspace_id=workspace_id,
             code=next_code,
-            name=payload.name.strip(),
-            profile_name=(payload.profile_name or payload.name).strip(),
+            name=clean_name,
+            slug=person_slug,
+            profile_name=(payload.profile_name or clean_name).strip(),
             doc_num=doc_digits,
             person_type=infer_person_type(doc_digits, payload.person_type),
             status=payload.status or "active",
@@ -757,6 +795,7 @@ class PessoasService:
 
         data = payload.model_dump(exclude_unset=True)
         group_ids = data.pop("group_ids", None)
+        old_name = (person.name or "").strip()
 
         ws = await db.scalar(select(Workspace).where(Workspace.id == workspace_id))
         is_workspace_owner = bool(ws is not None and person.user_id is not None and ws.owner_id == person.user_id)
@@ -815,6 +854,18 @@ class PessoasService:
         )
         for key, value in data.items():
             setattr(person, key, value)
+
+        new_name = (person.name or "").strip()
+        if new_name != old_name or not (person.slug or "").strip():
+            person.slug = await generate_unique_slug(
+                db,
+                PessoasPerson,
+                raw_value=new_name,
+                scope_filters=[PessoasPerson.workspace_id == workspace_id],
+                fallback=f"pessoa-{person.code}",
+                max_length=180,
+                exclude_id=person.id,
+            )
 
         if group_ids is not None:
             existing_links = (

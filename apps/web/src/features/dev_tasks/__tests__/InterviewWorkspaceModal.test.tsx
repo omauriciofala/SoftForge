@@ -588,4 +588,52 @@ describe("InterviewWorkspaceModal — Terminal TUI, Chat Vinculado, Compilação
       "/ia/assistentes"
     );
   });
+
+  it("exibe toggle 'Retomar conversa anterior' na aba Terminal TUI quando há agent_conversation_id salvo e repassa resume_conversation", async () => {
+    vi.spyOn(AXIOS_INSTANCE, "get").mockResolvedValue({ data: [] } as never);
+    const postSpy = vi.spyOn(AXIOS_INSTANCE, "post").mockResolvedValue({
+      data: {
+        task: { ...baseTask, agent_profile: "codex", agent_conversation_id: "codex-iv-12345678" },
+        session_id: "pty-iv-resume-1",
+        agent_profile: "codex",
+        cwd: "/var/www/dev-softforge.redepronta.com",
+        prompt_preview: "...",
+      },
+    } as never);
+
+    render(
+      <InterviewWorkspaceModal
+        open={true}
+        workspaceId="ws-1"
+        task={{
+          ...baseTask,
+          agent_profile: "codex",
+          agent_conversation_id: "codex-iv-12345678",
+        }}
+        initialTab="terminal"
+        onClose={vi.fn()}
+        onTaskUpdated={vi.fn()}
+      />
+    );
+
+    const checkbox = (await screen.findByTestId(
+      "interview-tui-resume-checkbox"
+    )) as HTMLInputElement;
+    expect(checkbox.checked).toBe(true);
+
+    // Desmarcar para iniciar limpa -> envia resume_conversation: false
+    fireEvent.click(checkbox);
+    expect(checkbox.checked).toBe(false);
+
+    fireEvent.click(screen.getByTestId("interview-tui-start-btn"));
+    await waitFor(() => {
+      expect(postSpy).toHaveBeenCalledWith(
+        "/api/v1/workspaces/ws-1/dev-tasks/task-iv-1/interview/terminal",
+        expect.objectContaining({
+          agent_profile: "codex",
+          resume_conversation: false,
+        })
+      );
+    });
+  });
 });

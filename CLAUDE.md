@@ -20,6 +20,7 @@
      python3 tools/scripts/dev_tasks.py submit <CODIGO> --commit HEAD --summary "<resumo da entrega>"
      ```
      *(Tarefas-raiz transitam para `5. Homologação` (`review`); `/sf-atualiza-prod` promove para `6. Concluída`).*
+     - **Etapas visuais no terminal (2+ passos):** registre 3 a 7 etapas curtas em PT-BR com `TodoWrite` (ou `TaskCreate`/`TaskUpdate`), mantendo apenas 1 etapa `in_progress` por vez; sem a tool disponível na sessão, siga em fallback silencioso.
 3. **Segundo Cérebro no Obsidian (`/home/mol/Obsidian/Cerebro/5. Agêntico/Projetos/softforge.redepronta.com/`):**
    - Salve planos em `Planos/YYYY-MM-DD - <Título>.md`, relatórios pós-tarefa em `Relatórios/YYYY-MM-DD - <Título>.md`, atualize a seção `## 🚧 [Em Homologação — DEV]` do `Change-log.md` e execute `/home/mol/Dev/CoreDebian/scripts/sync-obsidian.sh`.
    - Para demandas transversais de infraestrutura/servidor `agy1`, utilize `5. Agêntico/Claude/`.

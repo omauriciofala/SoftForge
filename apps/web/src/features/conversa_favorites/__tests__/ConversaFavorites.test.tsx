@@ -7,6 +7,8 @@ import { ConversaFavoritesView } from "@/features/conversa_favorites/ConversaFav
 import type { ConversaFavoriteFolder } from "@/features/conversa_favorites/conversaFavoritesApi";
 import { ConversaGroupsView } from "@/features/conversa_groups/ConversaGroupsView";
 import { ConversaInboxView } from "@/features/conversa_inbox/ConversaInboxView";
+import { ContactHistoryPage } from "@/features/conversa_contacts/ContactHistoryPage";
+import { ConversaThreadAuditView } from "@/features/conversa_conversas/ConversaThreadAuditView";
 import { DashboardLayout } from "@/features/dashboard/DashboardLayout";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
 
@@ -97,6 +99,7 @@ describe("LX6-28B — Favoritos na sidebar do CRM (Grupos e Contatos)", () => {
         id: "folder-grp-1",
         workspace_id: mockWs.id,
         name: "Diretoria",
+        slug: "diretoria",
         target_type: "group",
         sort_order: 0,
         items_count: 1,
@@ -108,6 +111,7 @@ describe("LX6-28B — Favoritos na sidebar do CRM (Grupos e Contatos)", () => {
         id: "folder-cnt-1",
         workspace_id: mockWs.id,
         name: "Clientes VIP",
+        slug: "clientes-vip",
         target_type: "contact",
         sort_order: 1,
         items_count: 2,
@@ -148,6 +152,7 @@ describe("LX6-28B — Favoritos na sidebar do CRM (Grupos e Contatos)", () => {
             id: "folder-new-1",
             workspace_id: mockWs.id,
             name: body.name,
+            slug: body.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, ""),
             target_type: body.target_type,
             sort_order: 2,
             items_count: 0,
@@ -192,8 +197,8 @@ describe("LX6-28B — Favoritos na sidebar do CRM (Grupos e Contatos)", () => {
 
     expect(inboxLink).toHaveTextContent("12");
     expect(groupsLink).toHaveTextContent("5");
-    expect(diretoriaLink.getAttribute("href")).toBe("/crm/favoritos/folder-grp-1");
-    expect(vipLink.getAttribute("href")).toBe("/crm/favoritos/folder-cnt-1");
+    expect(diretoriaLink.getAttribute("href")).toBe("/crm/favoritos/diretoria");
+    expect(vipLink.getAttribute("href")).toBe("/crm/favoritos/clientes-vip");
     expect(within(aside).getByText("4")).toBeInTheDocument();
     expect(within(aside).getByText("7")).toBeInTheDocument();
 
@@ -221,7 +226,7 @@ describe("LX6-28B — Favoritos na sidebar do CRM (Grupos e Contatos)", () => {
         `/api/v1/workspaces/${mockWs.id}/conversa/favorites/folders`,
         { name: "Prioridade", target_type: "contact" }
       );
-      expect(window.location.pathname).toBe("/crm/favoritos/folder-new-1");
+      expect(window.location.pathname).toBe("/crm/favoritos/prioridade");
     });
 
     ownerRender.unmount();
@@ -602,5 +607,261 @@ describe("LX6-28B — Favoritos na sidebar do CRM (Grupos e Contatos)", () => {
       "POST /conversa/threads",
       "POST /conversa/threads/thr-reopened-2/messages",
     ]);
+  });
+
+  it("redireciona /crm/favoritos/<uuid>?group=<uuid> com replace para slugs e sincroniza URL no rename", async () => {
+    const user = userEvent.setup();
+    const folderUuid = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    const groupUuid = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+
+    let activeFolder: ConversaFavoriteFolder = {
+      id: folderUuid,
+      workspace_id: mockWs.id,
+      name: "Obras Giga+",
+      slug: "obras-giga",
+      target_type: "group",
+      sort_order: 0,
+      items_count: 1,
+      unread_count: 0,
+      created_at: "2026-11-24T10:00:00Z",
+      updated_at: "2026-11-24T10:00:00Z",
+    };
+
+    const favGroup = {
+      id: groupUuid,
+      workspace_id: mockWs.id,
+      group_jid: "120363000555@g.us",
+      instance_name: "Comercial",
+      subject: "Obras Centro",
+      slug: "obras-centro",
+      description: null,
+      participant_count: 4,
+      is_monitored: true,
+      unread_count: 0,
+      last_message_at: "2026-11-24T12:00:00Z",
+      last_message_preview: "Tudo certo",
+      favorite_folder_id: folderUuid,
+      favorite_folder_name: "Obras Giga+",
+      favorite_folder_slug: "obras-giga",
+    };
+
+    vi.spyOn(AXIOS_INSTANCE, "get").mockImplementation(async (url: string) => {
+      if (url.includes("/conversa/favorites/sidebar-summary")) {
+        return {
+          data: {
+            inbox_unread_count: 0,
+            groups_unread_count: 0,
+            folders: [{ ...activeFolder }],
+          },
+        } as never;
+      }
+      if (url.includes("/conversa/favorites/folders")) {
+        return { data: [{ ...activeFolder }] } as never;
+      }
+      if (url.includes("/conversa/groups")) {
+        return { data: [{ ...favGroup }] } as never;
+      }
+      if (url.includes("/conversa/agent/config")) {
+        return { data: { is_enabled: true } } as never;
+      }
+      if (url.includes("/session-tabs")) {
+        return { data: { tabs: [] } } as never;
+      }
+      return { data: [] } as never;
+    });
+
+    vi.spyOn(AXIOS_INSTANCE, "put").mockResolvedValue({ data: {} } as never);
+    vi.spyOn(AXIOS_INSTANCE, "patch").mockImplementation(async (url: string, body?: unknown) => {
+      if (url.includes(`/conversa/favorites/folders/${folderUuid}`)) {
+        const nextName = (body as { name?: string })?.name || "Obras Gerais";
+        activeFolder = {
+          ...activeFolder,
+          name: nextName,
+          slug: "obras-gerais",
+        };
+        return { data: { ...activeFolder } } as never;
+      }
+      return { data: {} } as never;
+    });
+
+    const replaceSpy = vi.spyOn(window.history, "replaceState");
+
+    window.history.replaceState(null, "", `/crm/favoritos/${folderUuid}?group=${groupUuid}`);
+    const favRender = renderWithQuery(
+      <RouterProvider>
+        <DashboardLayout />
+        <ConversaFavoritesView />
+      </RouterProvider>
+    );
+
+    await waitFor(() => {
+      expect(window.location.pathname).toBe("/crm/favoritos/obras-giga");
+      expect(window.location.search).toBe("?group=obras-centro");
+    });
+    expect(replaceSpy).toHaveBeenCalled();
+
+    // Renomear a pasta ativa pela sidebar sincroniza /crm/favoritos/<novo-slug>
+    const aside = screen.getByRole("complementary", { name: "Navegação principal" });
+    await user.click(within(aside).getByRole("button", { name: "Renomear Obras Giga+" }));
+    const renameInput = await screen.findByDisplayValue("Obras Giga+");
+    fireEvent.change(renameInput, { target: { value: "Obras Gerais" } });
+    fireEvent.click(screen.getByRole("button", { name: /^Salvar$/i }));
+
+    await waitFor(() => {
+      expect(window.location.pathname).toBe("/crm/favoritos/obras-gerais");
+      expect(window.location.search).toBe("?group=obras-centro");
+    });
+
+    favRender.unmount();
+  });
+
+  it("emite ?thread=<codigo> e /crm/contatos/<slug>/historico e redireciona UUID legado com replace:true", async () => {
+    const user = userEvent.setup();
+    const contactUuid = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+    const threadUuid1 = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
+    const threadUuid2 = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
+
+    const threadsList = [
+      {
+        id: threadUuid1,
+        code: "CNV-0401",
+        workspace_id: mockWs.id,
+        contact_id: contactUuid,
+        contact_name: "Ana Júlia Obras",
+        contact_slug: "ana-julia-obras",
+        contact_wa_identity: "5531999990001@s.whatsapp.net",
+        contact_phone: "5531999990001",
+        channel: "whatsapp",
+        status: "open",
+        unread_count: 0,
+        is_test: false,
+        ai_paused: false,
+        window_open: true,
+        last_message_at: "2026-11-25T10:00:00Z",
+        last_message_preview: "Olá!",
+        started_at: "2026-11-25T09:00:00Z",
+        closed_at: null,
+        messages_count: 1,
+      },
+      {
+        id: threadUuid2,
+        code: "CNV-0402",
+        workspace_id: mockWs.id,
+        contact_id: "ffffffff-ffff-4fff-8fff-ffffffffffff",
+        contact_name: "Carlos Campo",
+        contact_slug: "carlos-campo",
+        contact_wa_identity: "5531999990002@s.whatsapp.net",
+        contact_phone: "5531999990002",
+        channel: "whatsapp",
+        status: "open",
+        unread_count: 0,
+        is_test: false,
+        ai_paused: false,
+        window_open: true,
+        last_message_at: "2026-11-25T11:00:00Z",
+        last_message_preview: "Fechado",
+        started_at: "2026-11-25T10:30:00Z",
+        closed_at: null,
+        messages_count: 1,
+      },
+    ];
+
+    vi.spyOn(AXIOS_INSTANCE, "get").mockImplementation(async (url: string) => {
+      if (url.toLowerCase().includes("/conversa/threads/by-ref/cnv-0401")) {
+        return { data: threadsList[0] } as never;
+      }
+      if (url.includes("/conversa/threads?")) {
+        return { data: threadsList } as never;
+      }
+      if (url.includes(`/conversa/contacts/${contactUuid}/threads`) || url.includes("/conversa/contacts/ana-julia-obras/threads")) {
+        return { data: [threadsList[0]] } as never;
+      }
+      if (url.includes(`/conversa/contacts/${contactUuid}`) || url.includes("/conversa/contacts/ana-julia-obras")) {
+        return {
+          data: {
+            id: contactUuid,
+            workspace_id: mockWs.id,
+            name: "Ana Júlia Obras",
+            slug: "ana-julia-obras",
+            name_source: "manual",
+            phone: "5531999990001",
+            wa_identity: "5531999990001@s.whatsapp.net",
+            channel: "whatsapp",
+            source: "organico",
+            ficha: {},
+            created_at: "2026-11-25T09:00:00Z",
+          },
+        } as never;
+      }
+      if (url.includes("/conversa/agent/config")) {
+        return { data: { is_enabled: true } } as never;
+      }
+      return { data: [] } as never;
+    });
+
+    // 1. ConversaInboxView normaliza ?thread=<uuid> -> ?thread=CNV-0401 e emite slug em clique
+    window.history.replaceState(null, "", `/crm/inbox?thread=${threadUuid1}`);
+    const inboxRender = renderWithQuery(
+      <RouterProvider>
+        <ConversaInboxView />
+      </RouterProvider>
+    );
+
+    await waitFor(() => {
+      expect(window.location.search).toBe("?thread=CNV-0401");
+    });
+
+    const carlosItem = await screen.findByText("Carlos Campo");
+    await user.click(carlosItem);
+    await waitFor(() => {
+      expect(window.location.search).toBe("?thread=CNV-0402");
+    });
+    inboxRender.unmount();
+
+    // 2. ContactHistoryPage redireciona /crm/contatos/<uuid>/historico -> /crm/contatos/ana-julia-obras/historico
+    window.history.replaceState(null, "", `/crm/contatos/${contactUuid}/historico`);
+    const histRender = renderWithQuery(
+      <RouterProvider>
+        <ContactHistoryPage
+          workspaceId={mockWs.id}
+          contactId={contactUuid}
+          onOpenActiveThread={vi.fn()}
+        />
+      </RouterProvider>
+    );
+
+    await waitFor(() => {
+      expect(window.location.pathname).toBe("/crm/contatos/ana-julia-obras/historico");
+    });
+    histRender.unmount();
+
+    // 3. ConversaThreadAuditView emite /crm/contatos/<slug>/historico e /crm/inbox?thread=<codigo>
+    window.history.replaceState(null, "", "/crm/conversas/CNV-0401");
+    const auditRender = renderWithQuery(
+      <RouterProvider>
+        <ConversaThreadAuditView />
+      </RouterProvider>
+    );
+
+    const histBtn = await screen.findByRole("button", { name: /Histórico do Contato/i });
+    await user.click(histBtn);
+    await waitFor(() => {
+      expect(window.location.pathname).toBe("/crm/contatos/ana-julia-obras/historico");
+    });
+    auditRender.unmount();
+
+    window.history.replaceState(null, "", "/crm/conversas/CNV-0401");
+    renderWithQuery(
+      <RouterProvider>
+        <ConversaThreadAuditView />
+      </RouterProvider>
+    );
+
+    const openInboxBtn = await screen.findByRole("button", { name: /Abrir na Caixa de Entrada/i });
+    await user.click(openInboxBtn);
+    await waitFor(() => {
+      expect(window.location.pathname).toBe("/crm/inbox");
+      expect(window.location.search).toBe("?thread=CNV-0401");
+    });
   });
 });

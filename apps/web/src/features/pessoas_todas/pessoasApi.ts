@@ -24,6 +24,7 @@ export interface PessoasPerson {
   workspace_id: string;
   code: number;
   name: string;
+  slug?: string;
   profile_name: string | null;
   doc_num: string | null;
   person_type: "PF" | "PJ" | "ND";

@@ -32,6 +32,11 @@ import {
 } from "./components/WebmailReadingPane";
 import { FEATURE_META } from "./meta";
 import {
+  getAccountRouteRef,
+  getMailboxRouteRef,
+  matchesWebmailAccountRef,
+  matchesWebmailMailboxRef,
+  safeDecodeUriSegment,
   type WebmailActionType,
   type WebmailAttachmentItem,
   type WebmailMailboxItem,
@@ -118,20 +123,16 @@ export const WebmailView: React.FC = () => {
         ? "contas"
         : "smtp";
 
-  const routeAccountId = useMemo(() => {
+  const routeAccountRef = useMemo(() => {
     if ((currentSlug === "inbox" || isSharedRoute || isFolderRoute) && restSegs[0]) {
-      return restSegs[0];
+      return safeDecodeUriSegment(restSegs[0]) || "all";
     }
     return "all";
   }, [currentSlug, isFolderRoute, isSharedRoute, restSegs]);
 
-  const routeCustomFolderId = useMemo(() => {
+  const routeCustomFolderRef = useMemo(() => {
     if (isFolderRoute && restSegs[1]) {
-      try {
-        return decodeURIComponent(restSegs[1]);
-      } catch {
-        return restSegs[1];
-      }
+      return safeDecodeUriSegment(restSegs[1]) || null;
     }
     return null;
   }, [isFolderRoute, restSegs]);
@@ -203,24 +204,6 @@ export const WebmailView: React.FC = () => {
     }, 4500);
   }, []);
 
-  const activeScope: WebmailThreadScope = isSharedRoute ? "shared" : "personal";
-  const effectiveFolder = useMemo(() => {
-    if (isSharedRoute) return sharedFolderTab;
-    if (routeCustomFolderId) return `custom:${routeCustomFolderId}`;
-    return SLUG_TO_FOLDER_KEY[currentSlug] || "inbox";
-  }, [currentSlug, isSharedRoute, routeCustomFolderId, sharedFolderTab]);
-
-  useEffect(() => {
-    setSelectedThreadRef(null);
-    setCheckedEmails({});
-  }, [currentSlug, routeAccountId, routeCustomFolderId, workspaceId]);
-
-  useEffect(() => {
-    if (isSharedRoute) {
-      setSharedFolderTab("inbox");
-    }
-  }, [isSharedRoute, routeAccountId]);
-
   const stateQuery = useQuery({
     queryKey: webmailKeys.state(workspaceId),
     queryFn: () => webmailApi.getState(workspaceId),
@@ -247,14 +230,110 @@ export const WebmailView: React.FC = () => {
   );
 
   const scopedAccounts = isSharedRoute ? sharedAccounts : personalAccounts;
+  const resolvedRouteAccount = useMemo(() => {
+    if (routeAccountRef === "all") return null;
+    return (
+      scopedAccounts.find((a) => matchesWebmailAccountRef(a, routeAccountRef)) ||
+      accounts.find((a) => matchesWebmailAccountRef(a, routeAccountRef)) ||
+      null
+    );
+  }, [accounts, routeAccountRef, scopedAccounts]);
+
+  const resolvedCustomMailbox = useMemo(() => {
+    if (!isFolderRoute || !routeCustomFolderRef) return null;
+    return (
+      customMailboxes.find(
+        (m) =>
+          matchesWebmailMailboxRef(m, routeCustomFolderRef) &&
+          (routeAccountRef === "all" ||
+            (resolvedRouteAccount ? m.account_id === resolvedRouteAccount.id : false) ||
+            (m.account_id || "").toLowerCase() === routeAccountRef.toLowerCase() ||
+            (m.account_slug || "").toLowerCase() === routeAccountRef.toLowerCase())
+      ) || null
+    );
+  }, [customMailboxes, isFolderRoute, resolvedRouteAccount, routeAccountRef, routeCustomFolderRef]);
+
+  const effectiveAccountId =
+    routeAccountRef === "all" ? "all" : resolvedRouteAccount?.id || routeAccountRef;
+  const effectiveCustomFolderId =
+    isFolderRoute && routeCustomFolderRef
+      ? resolvedCustomMailbox?.id || routeCustomFolderRef
+      : null;
+
+  const activeScope: WebmailThreadScope = isSharedRoute ? "shared" : "personal";
+  const effectiveFolder = useMemo(() => {
+    if (isSharedRoute) return sharedFolderTab;
+    if (effectiveCustomFolderId) return `custom:${effectiveCustomFolderId}`;
+    return SLUG_TO_FOLDER_KEY[currentSlug] || "inbox";
+  }, [currentSlug, effectiveCustomFolderId, isSharedRoute, sharedFolderTab]);
+
+  useEffect(() => {
+    setSelectedThreadRef(null);
+    setCheckedEmails({});
+  }, [currentSlug, effectiveAccountId, effectiveCustomFolderId, workspaceId]);
+
+  useEffect(() => {
+    if (isSharedRoute) {
+      setSharedFolderTab("inbox");
+    }
+  }, [isSharedRoute, effectiveAccountId]);
+
+  useEffect(() => {
+    if (isConfigRoute || !stateQuery.data) return;
+    if (currentSlug === "inbox" || isSharedRoute) {
+      if (routeAccountRef === "all" || !resolvedRouteAccount?.slug) return;
+      const canonicalAccSlug = resolvedRouteAccount.slug.trim();
+      if (!canonicalAccSlug) return;
+      if (routeAccountRef.toLowerCase() !== canonicalAccSlug.toLowerCase()) {
+        const baseSeg = isSharedRoute ? "compartilhado" : "inbox";
+        navigate(`/mail/${baseSeg}/${encodeURIComponent(canonicalAccSlug)}`, {
+          replace: true,
+        });
+      }
+      return;
+    }
+    if (isFolderRoute && routeAccountRef !== "all" && routeCustomFolderRef) {
+      if (!resolvedCustomMailbox) return;
+      const canonicalAccSlug = (
+        resolvedCustomMailbox.account_slug ||
+        resolvedRouteAccount?.slug ||
+        ""
+      ).trim();
+      const canonicalFolderSlug = (resolvedCustomMailbox.slug || "").trim();
+      if (!canonicalAccSlug || !canonicalFolderSlug) return;
+      if (
+        routeAccountRef.toLowerCase() !== canonicalAccSlug.toLowerCase() ||
+        routeCustomFolderRef.toLowerCase() !== canonicalFolderSlug.toLowerCase()
+      ) {
+        navigate(
+          `/mail/pasta/${encodeURIComponent(canonicalAccSlug)}/${encodeURIComponent(canonicalFolderSlug)}`,
+          { replace: true }
+        );
+      }
+    }
+  }, [
+    currentSlug,
+    isConfigRoute,
+    isFolderRoute,
+    isSharedRoute,
+    navigate,
+    resolvedCustomMailbox,
+    resolvedRouteAccount,
+    routeAccountRef,
+    routeCustomFolderRef,
+    stateQuery.data,
+  ]);
+
   const shouldFetchThreads =
     Boolean(workspaceId) &&
     !isConfigRoute &&
-    (routeAccountId !== "all" || scopedAccounts.length > 0);
+    (routeAccountRef === "all"
+      ? scopedAccounts.length > 0
+      : Boolean(stateQuery.data) || !stateQuery.isLoading);
 
   const threadsQuery = useQuery({
     queryKey: webmailKeys.threads(workspaceId, {
-      accountId: routeAccountId,
+      accountId: effectiveAccountId,
       scope: activeScope,
       folder: effectiveFolder,
       q: searchQuery.trim(),
@@ -263,7 +342,7 @@ export const WebmailView: React.FC = () => {
     }),
     queryFn: () =>
       webmailApi.listThreads(workspaceId, {
-        accountId: routeAccountId,
+        accountId: effectiveAccountId,
         scope: activeScope,
         folder: effectiveFolder,
         q: searchQuery.trim() || undefined,
@@ -311,7 +390,11 @@ export const WebmailView: React.FC = () => {
       if (!mb.account_id) return;
       try {
         await webmailApi.deleteMailbox(workspaceId, mb.account_id, mb.id);
-        if (routeCustomFolderId === mb.id) {
+        if (
+          isFolderRoute &&
+          (resolvedCustomMailbox?.id === mb.id ||
+            matchesWebmailMailboxRef(mb, routeCustomFolderRef))
+        ) {
           navigate("/mail/inbox");
         }
         invalidateAllWebmail();
@@ -320,7 +403,15 @@ export const WebmailView: React.FC = () => {
         notify({ type: "error", text: "Não foi possível excluir a pasta." });
       }
     },
-    [invalidateAllWebmail, navigate, notify, routeCustomFolderId, workspaceId]
+    [
+      invalidateAllWebmail,
+      isFolderRoute,
+      navigate,
+      notify,
+      resolvedCustomMailbox?.id,
+      routeCustomFolderRef,
+      workspaceId,
+    ]
   );
   handleDeleteFolderRef.current = handleDeleteFolder;
 
@@ -353,21 +444,39 @@ export const WebmailView: React.FC = () => {
   }, []);
 
   const headerTitle = useMemo(() => {
-    if (isFolderRoute && routeCustomFolderId) {
-      const matched = customMailboxes.find((m) => m.id === routeCustomFolderId);
+    if (isFolderRoute && (resolvedCustomMailbox || effectiveCustomFolderId)) {
+      const matched =
+        resolvedCustomMailbox ||
+        customMailboxes.find(
+          (m) =>
+            m.id === effectiveCustomFolderId ||
+            matchesWebmailMailboxRef(m, routeCustomFolderRef)
+        );
       if (matched) return matched.name;
     }
-    if (routeAccountId !== "all") {
-      const acc = accounts.find((a) => a.id === routeAccountId);
+    if (routeAccountRef !== "all") {
+      const acc =
+        resolvedRouteAccount ||
+        accounts.find((a) => matchesWebmailAccountRef(a, routeAccountRef));
       if (acc) return acc.display_name || acc.email_address;
     }
     return SLUG_TO_TITLE[currentSlug] || "Entrada";
-  }, [accounts, currentSlug, customMailboxes, isFolderRoute, routeAccountId, routeCustomFolderId]);
+  }, [
+    accounts,
+    currentSlug,
+    customMailboxes,
+    effectiveCustomFolderId,
+    isFolderRoute,
+    resolvedCustomMailbox,
+    resolvedRouteAccount,
+    routeAccountRef,
+    routeCustomFolderRef,
+  ]);
 
   const openBlankComposer = () => {
     const pool = isSharedRoute ? sharedAccounts : personalAccounts;
     const defaultAcc =
-      pool.find((a) => a.id === routeAccountId && a.can_send) ||
+      pool.find((a) => a.id === effectiveAccountId && a.can_send) ||
       pool.find((a) => a.can_send) ||
       pool[0] ||
       accounts[0];
@@ -583,8 +692,8 @@ export const WebmailView: React.FC = () => {
   const handleSaveFolder = async () => {
     if (!folderNameInput.trim()) return;
     const targetAccId =
-      routeAccountId !== "all"
-        ? routeAccountId
+      effectiveAccountId !== "all"
+        ? resolvedRouteAccount?.id || effectiveAccountId
         : personalAccounts[0]?.id || accounts[0]?.id || "";
     if (!targetAccId) {
       notify({
@@ -595,12 +704,39 @@ export const WebmailView: React.FC = () => {
     }
     try {
       if (editingFolder) {
+        const editAccountId = editingFolder.account_id || targetAccId;
+        const wasViewingEditingFolder =
+          isFolderRoute &&
+          (resolvedCustomMailbox?.id === editingFolder.id ||
+            matchesWebmailMailboxRef(editingFolder, routeCustomFolderRef));
         await webmailApi.renameMailbox(
           workspaceId,
-          editingFolder.account_id || targetAccId,
+          editAccountId,
           editingFolder.id,
           folderNameInput.trim()
         );
+        if (wasViewingEditingFolder) {
+          const freshState = await webmailApi.getState(workspaceId);
+          queryClient.setQueryData(webmailKeys.state(workspaceId), freshState);
+          const updatedMb = (freshState.custom_mailboxes || []).find(
+            (m) =>
+              m.id === editingFolder.id &&
+              (!editingFolder.account_id || m.account_id === editingFolder.account_id)
+          );
+          if (updatedMb) {
+            const matchedAcc = (freshState.accounts || []).find(
+              (a) => a.id === (updatedMb.account_id || editAccountId)
+            );
+            const nextAccRef =
+              (updatedMb.account_slug || "").trim() ||
+              (matchedAcc ? getAccountRouteRef(matchedAcc) : editAccountId);
+            const nextFolderRef = getMailboxRouteRef(updatedMb);
+            navigate(
+              `/mail/pasta/${encodeURIComponent(nextAccRef)}/${encodeURIComponent(nextFolderRef)}`,
+              { replace: true }
+            );
+          }
+        }
         notify({ type: "success", text: "Pasta renomeada." });
       } else {
         await webmailApi.createMailbox(workspaceId, {
@@ -907,7 +1043,7 @@ export const WebmailView: React.FC = () => {
                             {item.preview || "—"}
                           </p>
                           <div className="flex items-center gap-1 shrink-0">
-                            {routeAccountId === "all" && (
+                            {routeAccountRef === "all" && (
                               <span className="rounded bg-muted px-1 py-0.2 text-[10px] text-muted-foreground max-w-[110px] truncate">
                                 {item.account_email.split("@")[0]}
                               </span>

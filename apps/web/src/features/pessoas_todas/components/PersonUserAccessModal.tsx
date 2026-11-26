@@ -276,10 +276,10 @@ export const PersonUserAccessModal: React.FC<PersonUserAccessModalProps> = ({
 
   const handleOpenMembers = () => {
     if (!person) return;
-    const pid = person.id;
+    const personRef = person.slug || person.id;
     onClose();
     onBeforeNavigateAway?.();
-    navigate(`/pes/usuarios/membros?personId=${pid}`);
+    navigate(`/pes/usuarios/membros?person=${encodeURIComponent(personRef)}`);
   };
 
   return (

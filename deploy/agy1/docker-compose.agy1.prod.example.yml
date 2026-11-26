@@ -17,6 +17,8 @@
 services:
   postgres:
     container_name: softforge-prod-postgres
+    mem_limit: ${MEM_LIMIT_POSTGRES:-1024m}
+    memswap_limit: ${MEMSWAP_LIMIT_POSTGRES:-1536m}
     ports: !reset []
     networks:
       - default
@@ -24,12 +26,16 @@ services:
 
   redis:
     container_name: softforge-prod-redis
+    mem_limit: ${MEM_LIMIT_REDIS:-256m}
+    memswap_limit: ${MEMSWAP_LIMIT_REDIS:-512m}
     ports: !reset []
     networks:
       - default
 
   whatsapp-gateway:
     container_name: softforge-prod-whatsapp-gateway
+    mem_limit: ${MEM_LIMIT_WHATSAPP_GATEWAY:-1536m}
+    memswap_limit: ${MEMSWAP_LIMIT_WHATSAPP_GATEWAY:-2g}
     env_file:
       - path: ${ENV_FILE:-.env.prod}
         required: false
@@ -40,6 +46,8 @@ services:
 
   api:
     container_name: softforge-prod-api
+    mem_limit: ${MEM_LIMIT_API:-1024m}
+    memswap_limit: ${MEMSWAP_LIMIT_API:-1536m}
     build:
       context: .
       dockerfile: apps/api/Dockerfile
@@ -62,6 +70,8 @@ services:
 
   worker:
     container_name: softforge-prod-worker
+    mem_limit: ${MEM_LIMIT_WORKER:-768m}
+    memswap_limit: ${MEMSWAP_LIMIT_WORKER:-1280m}
     build:
       context: .
       dockerfile: apps/api/Dockerfile
@@ -86,6 +96,8 @@ services:
       context: .
       dockerfile: apps/web/Dockerfile
     container_name: softforge-prod-web
+    mem_limit: ${MEM_LIMIT_WEB:-512m}
+    memswap_limit: ${MEMSWAP_LIMIT_WEB:-768m}
     restart: unless-stopped
     ports:
       - "127.0.0.1:3010:80"

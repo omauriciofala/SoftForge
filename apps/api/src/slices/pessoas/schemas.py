@@ -164,6 +164,7 @@ class PessoasPersonRead(BaseModel):
     workspace_id: uuid.UUID
     code: int
     name: str
+    slug: str = ""
     profile_name: str | None = None
     doc_num: str | None = None
     person_type: str

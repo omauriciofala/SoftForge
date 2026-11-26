@@ -531,6 +531,7 @@ export function treeNodeToFolderItem(
     scope: node.scope,
     owner_user_id: "",
     name: node.name,
+    slug: node.slug,
     color: node.color || "sky",
     description: node.description || null,
     acl_rules: node.acl_rules || {},

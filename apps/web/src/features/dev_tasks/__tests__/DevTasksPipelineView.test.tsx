@@ -2,7 +2,8 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { RouterProvider } from "@/core/router";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
-import { DEV_TASKS_SUB_NAV, DevTasksView } from "../DevTasksView";
+import { DEV_TASKS_SUB_NAV, type DevTask, DevTasksView } from "../DevTasksView";
+import { ExecuteTaskModal } from "../ExecuteTaskModal";
 
 vi.mock("@/features/workspaces/WorkspaceContext", () => ({
   useWorkspaces: () => ({
@@ -1056,6 +1057,206 @@ describe("DevTasksView — Pipeline de 6 Estágios, Subtarefas e Homologação",
     fireEvent.click(screen.getByText("G8W-222"));
     await screen.findByTestId("drawer-open-questions");
     expect(screen.queryByTestId("drawer-answer-question-btn-0")).toBeNull();
+  });
+
+  it("exibe 'Retomar conversa' no ActionMenu/Drawer quando agent_conversation_id existe e dispara POST /resume-conversation", async () => {
+    const taskWithSavedConv = {
+      id: "task-conv-1",
+      task_number: 250,
+      code: "CNV-222",
+      formatted_number: "CNV-222",
+      slice_name: "dev_tasks",
+      workspace_id: "ws-1",
+      project_id: null,
+      title: "Tarefa com conversa salva",
+      instruction: "Continuar implementação",
+      description: "Continuar implementação",
+      plan_markdown: "## Plano",
+      delivery_summary: null,
+      dev_commit_sha: null,
+      prod_version: null,
+      domain_target: "softforge.redepronta.com",
+      task_type: "feature",
+      priority: "high",
+      status: "planned",
+      target_files: ["a.py"],
+      acceptance_criteria: ["OK"],
+      verification_command: "echo OK",
+      verification_output: null,
+      git_branch: "dev",
+      assigned_agent: "codex",
+      agent_profile: "codex",
+      agent_conversation_id: "codex-thr-12345678-aaaa",
+      terminal_session_id: null,
+      created_by_id: null,
+      created_at: "2026-11-25T00:00:00Z",
+      updated_at: "2026-11-25T00:00:00Z",
+      subtasks_total: 0,
+      subtasks_completed: 0,
+      subtasks: [],
+      notes: [],
+    };
+
+    vi.spyOn(AXIOS_INSTANCE, "get").mockImplementation(async (url: string) => {
+      if (url.includes("/dev-tasks/task-conv-1")) {
+        return { data: taskWithSavedConv } as never;
+      }
+      if (url.includes("/dev-tasks")) {
+        return { data: { items: [taskWithSavedConv], total: 1 } } as never;
+      }
+      if (url.includes("/projects")) {
+        return { data: { items: [] } } as never;
+      }
+      return { data: [] } as never;
+    });
+
+    const postSpy = vi.spyOn(AXIOS_INSTANCE, "post").mockResolvedValueOnce({
+      data: {
+        task: { ...taskWithSavedConv, status: "in_progress", terminal_session_id: "pty-res-9" },
+        session_id: "pty-res-9",
+        agent_profile: "codex",
+        agent_conversation_id: "codex-thr-12345678-aaaa",
+        cwd: "/var/www/dev-softforge.redepronta.com",
+        prompt_preview: "Retomando...",
+      },
+    } as never);
+
+    window.history.replaceState(null, "", "/ia/tarefas/todas");
+
+    render(
+      <RouterProvider>
+        <DashboardLayoutSafeWrapper />
+      </RouterProvider>
+    );
+
+    const rowCode = await screen.findByText("CNV-222");
+    const row = rowCode.closest("tr");
+    expect(row).not.toBeNull();
+    fireEvent.click(within(row!).getByRole("button", { name: "Ações da tarefa CNV-222" }));
+    expect(await screen.findByText("Retomar conversa")).toBeInTheDocument();
+
+    fireEvent.click(rowCode);
+    const meta = await screen.findByTestId("drawer-agent-conversation-meta");
+    expect(meta.textContent).toContain("codex");
+    expect(meta.textContent).toContain("codex-th");
+
+    const resumeBtn = await screen.findByTestId("drawer-resume-conversation-btn");
+    fireEvent.click(resumeBtn);
+
+    await waitFor(() => {
+      expect(postSpy).toHaveBeenCalledWith(
+        "/api/v1/workspaces/ws-1/dev-tasks/task-conv-1/resume-conversation",
+        {}
+      );
+    });
+  });
+
+  it("ExecuteTaskModal envia resume_conversation=true no mesmo agente, false ao desmarcar e false ao trocar de agente", async () => {
+    vi.spyOn(AXIOS_INSTANCE, "get").mockResolvedValue({
+      data: { allowed_cwds: [] },
+    } as never);
+    const postSpy = vi.spyOn(AXIOS_INSTANCE, "post").mockResolvedValue({
+      data: {
+        task: { id: "task-ex-conv" },
+        session_id: "pty-1",
+        agent_profile: "codex",
+        cwd: "/var/www/dev-softforge.redepronta.com",
+        prompt_preview: "...",
+      },
+    } as never);
+
+    const savedTask: DevTask = {
+      id: "task-ex-conv",
+      task_number: 251,
+      code: "EXR-333",
+      formatted_number: "EXR-333",
+      slice_name: "dev_tasks",
+      workspace_id: "ws-1",
+      project_id: null,
+      title: "Executar com retomada",
+      instruction: "Executar",
+      description: "Executar",
+      plan_markdown: "## Plano",
+      domain_target: "softforge.redepronta.com",
+      task_type: "feature",
+      priority: "medium",
+      status: "planned",
+      target_files: ["a.py"],
+      acceptance_criteria: ["OK"],
+      verification_command: "echo OK",
+      verification_output: null,
+      git_branch: "dev",
+      assigned_agent: "codex",
+      agent_profile: "codex",
+      agent_conversation_id: "codex-conv-98765432",
+      created_by_id: null,
+      created_at: "2026-11-25T00:00:00Z",
+      updated_at: "2026-11-25T00:00:00Z",
+      subtasks_total: 0,
+      subtasks_completed: 0,
+      subtasks: [],
+      notes: [],
+    };
+
+    const { rerender } = render(
+      <ExecuteTaskModal
+        open={true}
+        workspaceId="ws-1"
+        task={savedTask}
+        allTasks={[savedTask]}
+        onClose={vi.fn()}
+        onExecuted={vi.fn()}
+      />
+    );
+
+    const resumeCheckbox = (await screen.findByTestId(
+      "execute-task-resume-checkbox"
+    )) as HTMLInputElement;
+    expect(resumeCheckbox.checked).toBe(true);
+
+    // 1. Submissão padrão no mesmo agente envia resume_conversation: true
+    fireEvent.click(screen.getByRole("button", { name: "Confirmar" }));
+    await waitFor(() => {
+      expect(postSpy).toHaveBeenLastCalledWith(
+        "/api/v1/workspaces/ws-1/dev-tasks/task-ex-conv/execute",
+        expect.objectContaining({ agent_profile: "codex", resume_conversation: true })
+      );
+    });
+
+    // 2. Desmarcar toggle envia resume_conversation: false
+    rerender(
+      <ExecuteTaskModal
+        open={true}
+        workspaceId="ws-1"
+        task={{ ...savedTask }}
+        allTasks={[savedTask]}
+        onClose={vi.fn()}
+        onExecuted={vi.fn()}
+      />
+    );
+    const resumeCheckbox2 = (await screen.findByTestId(
+      "execute-task-resume-checkbox"
+    )) as HTMLInputElement;
+    fireEvent.click(resumeCheckbox2);
+    expect(resumeCheckbox2.checked).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "Confirmar" }));
+    await waitFor(() => {
+      expect(postSpy).toHaveBeenLastCalledWith(
+        "/api/v1/workspaces/ws-1/dev-tasks/task-ex-conv/execute",
+        expect.objectContaining({ agent_profile: "codex", resume_conversation: false })
+      );
+    });
+
+    // 3. Trocar para outro agente oculta toggle, mostra aviso e envia resume_conversation: false
+    fireEvent.click(screen.getByRole("button", { name: /Claude/i }));
+    expect(await screen.findByTestId("execute-task-clean-switch-hint")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Confirmar" }));
+    await waitFor(() => {
+      expect(postSpy).toHaveBeenLastCalledWith(
+        "/api/v1/workspaces/ws-1/dev-tasks/task-ex-conv/execute",
+        expect.objectContaining({ agent_profile: "claude", resume_conversation: false })
+      );
+    });
   });
 });
 

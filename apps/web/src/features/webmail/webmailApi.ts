@@ -59,6 +59,7 @@ export interface WebmailAccountSummary {
   workspace_id: string;
   domain_id: string | null;
   email_address: string;
+  slug?: string;
   display_name: string;
   stalwart_account_id: string;
   account_type: WebmailAccountType;
@@ -147,7 +148,9 @@ export interface WebmailStateResponse {
 
 export interface WebmailMailboxItem {
   id: string;
+  slug?: string;
   account_id: string | null;
+  account_slug?: string | null;
   account_email: string | null;
   name: string;
   role: string | null;
@@ -370,6 +373,51 @@ export interface WebmailSyncResponse {
   accounts_synced: number;
   domains: WebmailDomainRead[];
   accounts: WebmailAccountSummary[];
+}
+
+export function safeDecodeUriSegment(raw?: string | null): string {
+  if (!raw) return "";
+  try {
+    return decodeURIComponent(raw).trim();
+  } catch {
+    return raw.trim();
+  }
+}
+
+export function getAccountRouteRef(
+  acc: Pick<WebmailAccountSummary, "id" | "slug">
+): string {
+  return (acc.slug || acc.id).trim();
+}
+
+export function getMailboxRouteRef(
+  mb: Pick<WebmailMailboxItem, "id" | "slug">
+): string {
+  return (mb.slug || mb.id).trim();
+}
+
+export function matchesWebmailAccountRef(
+  acc: Pick<WebmailAccountSummary, "id" | "slug">,
+  rawRef?: string | null
+): boolean {
+  const normalized = safeDecodeUriSegment(rawRef).toLowerCase();
+  if (!normalized) return false;
+  return (
+    acc.id.trim().toLowerCase() === normalized ||
+    (acc.slug || "").trim().toLowerCase() === normalized
+  );
+}
+
+export function matchesWebmailMailboxRef(
+  mb: Pick<WebmailMailboxItem, "id" | "slug">,
+  rawRef?: string | null
+): boolean {
+  const normalized = safeDecodeUriSegment(rawRef).toLowerCase();
+  if (!normalized) return false;
+  return (
+    mb.id.trim().toLowerCase() === normalized ||
+    (mb.slug || "").trim().toLowerCase() === normalized
+  );
 }
 
 export const webmailKeys = {

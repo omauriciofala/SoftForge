@@ -144,6 +144,15 @@ class DevTask(Base):
         index=True,
         nullable=True,
     )
+    agent_conversation_id: Mapped[str | None] = mapped_column(
+        String(128),
+        index=True,
+        nullable=True,
+    )
+    agent_profile: Mapped[str | None] = mapped_column(
+        String(32),
+        nullable=True,
+    )
     slice_name: Mapped[str] = mapped_column(
         String(100),
         default="core",
@@ -194,6 +203,21 @@ class DevTask(Base):
     @property
     def project_dev_path(self) -> str | None:
         val = getattr(self, "_project_dev_path", None)
+        return str(val) if val else None
+
+    @property
+    def project_kind(self) -> str | None:
+        val = getattr(self, "_project_kind", None)
+        return str(val) if val else None
+
+    @property
+    def project_prod_path(self) -> str | None:
+        val = getattr(self, "_project_prod_path", None)
+        return str(val) if val else None
+
+    @property
+    def project_obsidian_path(self) -> str | None:
+        val = getattr(self, "_project_obsidian_path", None)
         return str(val) if val else None
 
     @property

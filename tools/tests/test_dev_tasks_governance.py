@@ -20,6 +20,7 @@ def _load_module(name: str, file_path: Path):
     spec = importlib.util.spec_from_loader(name, loader)
     assert spec and spec.loader
     mod = importlib.util.module_from_spec(spec)
+    sys.modules[name] = mod
     spec.loader.exec_module(mod)
     return mod
 
@@ -280,3 +281,163 @@ def test_softforge_mcp_defaults_and_markers(tmp_path: Path, monkeypatch) -> None
         submit_resp,
     )
     assert not marker.exists()
+
+
+def test_portable_tools_no_hardcoded_home_and_obsidian_opt_in(tmp_path: Path, monkeypatch) -> None:
+    """Garante portabilidade Onda 2: zero /home/mol hardcoded, Obsidian opt-in e config JSON nas pontes."""
+    portable_files = [
+        ROOT_DIR / "tools" / "scripts" / "dev_tasks.py",
+        ROOT_DIR / "tools" / "bridges" / "softforge-pty-bridge.py",
+        ROOT_DIR / "tools" / "bridges" / "softforge-mcp.py",
+        ROOT_DIR / "tools" / "scripts" / "create-softforge-project.sh",
+    ]
+    for fpath in portable_files:
+        assert fpath.is_file(), f"Arquivo portável ausente: {fpath}"
+        content = fpath.read_text(encoding="utf-8")
+        assert "/home/mol" not in content, f"Path hardcoded /home/mol encontrado em {fpath}"
+
+    # 1. Testar tools/scripts/dev_tasks.py Obsidian opt-in + project_obsidian_path
+    monkeypatch.delenv("SOFTFORGE_OBSIDIAN_VAULT_DIR", raising=False)
+    monkeypatch.delenv("OBSIDIAN_PROJECTS_DIR", raising=False)
+    monkeypatch.delenv("SOFTFORGE_OBSIDIAN_SYNC_CMD", raising=False)
+    task_payload = {
+        "code": "APT-2N3",
+        "title": "Teste Opt-in",
+        "domain_target": "agy1.redepronta.com",
+        "project_obsidian_path": "5. Agêntico/Agy1",
+    }
+    assert dev_tasks.sync_obsidian_plan_doc(task_payload) is None
+    assert dev_tasks.sync_obsidian_report_doc(task_payload) is None
+
+    vault_dir = tmp_path / "vault"
+    monkeypatch.setenv("SOFTFORGE_OBSIDIAN_VAULT_DIR", str(vault_dir))
+    plan_file = dev_tasks.sync_obsidian_plan_doc(task_payload)
+    assert plan_file is not None and plan_file.is_file()
+    assert str(vault_dir / "5. Agêntico" / "Agy1" / "Planos") in str(plan_file)
+
+    fallback_file = dev_tasks.sync_obsidian_report_doc(
+        {"code": "FBK-3M4", "title": "Fallback Domain", "domain_target": "custom.local"}
+    )
+    assert fallback_file is not None and fallback_file.is_file()
+    assert str(vault_dir / "5. Agêntico" / "Projetos" / "custom.local" / "Relatórios") in str(fallback_file)
+
+    # 2. Testar tools/bridges/softforge-pty-bridge.py config JSON
+    cfg_file = tmp_path / "pty-config.json"
+    custom_dir = tmp_path / "custom-ws"
+    custom_dir.mkdir()
+    cfg_file.write_text(
+        json.dumps(
+            {
+                "default_cwd": str(custom_dir),
+                "allowed_cwds": {str(custom_dir): "Custom Workspace"},
+                "allowed_autonomous_cwds": [str(custom_dir)],
+                "profiles": {"agy": {"bin": "/opt/bin/agy-custom"}},
+            }
+        ),
+        encoding="utf-8",
+    )
+    pty_mod = _load_module("portable_pty_bridge", ROOT_DIR / "tools" / "bridges" / "softforge-pty-bridge.py")
+    pty_mod.reload_runtime_settings(cfg_file)
+    assert str(custom_dir) in pty_mod.ALLOWED_CWDS
+    assert str(custom_dir) in pty_mod.ALLOWED_AUTONOMOUS_CWDS
+    assert pty_mod._build_profile_argv("agy", True, "ola")[0] == "/opt/bin/agy-custom"
+
+    # 3. Testar tools/bridges/softforge-mcp.py config JSON
+    cred_file = tmp_path / "mcp-creds.json"
+    cred_file.write_text(
+        json.dumps({"mcp_url": "https://example.test/api/v1/mcp", "api_key": "sf_test_key", "workspace_id": "ws-1"}),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("SOFTFORGE_MCP_CREDENTIALS", str(cred_file))
+    monkeypatch.delenv("SOFTFORGE_MCP_URL", raising=False)
+    monkeypatch.delenv("SOFTFORGE_API_KEY", raising=False)
+    monkeypatch.delenv("SOFTFORGE_WORKSPACE_ID", raising=False)
+    mcp_mod = _load_module("portable_mcp_bridge", ROOT_DIR / "tools" / "bridges" / "softforge-mcp.py")
+    url, key, ws = mcp_mod.load_config()
+    assert url == "https://example.test/api/v1/mcp"
+    assert key == "sf_test_key"
+    assert ws == "ws-1"
+
+
+def test_pty_bridge_conversation_id_resume_argv_and_readonly_watchers(tmp_path: Path) -> None:
+    """Valida retomada de conversa nos 5 CLIs, sanitização de IDs e watchers somente-leitura."""
+    import os
+    import sqlite3
+    import time
+
+    pty_mod = _load_module("resume_pty_bridge", ROOT_DIR / "tools" / "bridges" / "softforge-pty-bridge.py")
+
+    # 1. Sanitização estrita de conversation_id (rejeita flags e metacaracteres com ValueError)
+    import pytest
+
+    assert pty_mod.validate_conversation_id("conv_abc-123:xyz.1") == "conv_abc-123:xyz.1"
+    for empty in (None, "", "   "):
+        assert pty_mod.validate_conversation_id(empty) is None
+    for invalid in ("--flag", "-r", "abc; rm -rf /", "abc def", "a/b"):
+        with pytest.raises(ValueError):
+            pty_mod.validate_conversation_id(invalid)
+
+    # 2. _build_profile_argv para os 5 CLIs com retomada e Claude --session-id
+    cid = "11111111-2222-3333-4444-555555555555"
+    agy_argv = pty_mod._build_profile_argv("agy", True, "Continuar", resume_conversation_id=cid)
+    assert "-r" in agy_argv and cid in agy_argv
+    assert "-i" in agy_argv and "Continuar" in agy_argv
+
+    claude_new = pty_mod._build_profile_argv("claude", True, "Iniciar", new_session_id=cid)
+    assert "--session-id" in claude_new and cid in claude_new
+    assert "--resume" not in claude_new
+
+    claude_res = pty_mod._build_profile_argv("claude", True, "Retomar", resume_conversation_id=cid)
+    assert "--resume" in claude_res and cid in claude_res
+    assert "--session-id" not in claude_res
+
+    codex_res = pty_mod._build_profile_argv("codex", True, "Retomar", resume_conversation_id=cid)
+    assert "resume" in codex_res and cid in codex_res
+
+    opencode_res = pty_mod._build_profile_argv("opencode", True, "Retomar", resume_conversation_id=cid)
+    assert "-s" in opencode_res and cid in opencode_res
+    assert "--prompt" in opencode_res
+
+    hermes_res = pty_mod._build_profile_argv("hermes", True, "Retomar", resume_conversation_id=cid)
+    assert hermes_res[:3] == [pty_mod.PROFILES["hermes"]["bin"], "chat", "--tui"]
+    assert "-r" in hermes_res and cid in hermes_res
+    assert "-q" in hermes_res and "Retomar" in hermes_res
+
+    # ID malicioso deve falhar fail-closed no _build_profile_argv
+    with pytest.raises(ValueError):
+        pty_mod._build_profile_argv("agy", True, None, resume_conversation_id="--inject")
+
+    # 3. Watchers somente-leitura para Agy, Codex, OpenCode e Hermes
+    started = time.time() - 5.0
+    cwd = str(tmp_path / "repo")
+
+    brain_dir = tmp_path / "agy_brain"
+    old_brain = brain_dir / "old-brain"
+    old_brain.mkdir(parents=True)
+    os.utime(old_brain, (started - 30, started - 30))
+    before = pty_mod._snapshot_agy_brains(brain_dir)
+    new_brain = brain_dir / "brain-new-9999"
+    new_brain.mkdir()
+    os.utime(new_brain, (started + 2, started + 2))
+    assert pty_mod._detect_agy_conversation_id(brain_dir, before, started) == "brain-new-9999"
+
+    codex_dir = tmp_path / "codex"
+    codex_dir.mkdir()
+    codex_db = codex_dir / "state_1.sqlite"
+    with sqlite3.connect(codex_db) as con:
+        con.execute("CREATE TABLE threads (id TEXT, cwd TEXT, created_at_ms INTEGER)")
+        con.execute("INSERT INTO threads VALUES (?, ?, ?)", ("codex-thr-1", cwd, int((started + 3) * 1000)))
+    assert pty_mod._detect_codex_conversation_id(codex_dir, cwd, started) == "codex-thr-1"
+
+    opencode_db = tmp_path / "opencode.db"
+    with sqlite3.connect(opencode_db) as con:
+        con.execute("CREATE TABLE session_v2 (id TEXT, directory TEXT, path TEXT, time_created INTEGER)")
+        con.execute("INSERT INTO session_v2 VALUES (?, ?, ?, ?)", ("ses_oc_777", cwd, cwd, int((started + 4) * 1000)))
+    assert pty_mod._detect_opencode_conversation_id(opencode_db, cwd, started) == "ses_oc_777"
+
+    hermes_db = tmp_path / "hermes_state.db"
+    with sqlite3.connect(hermes_db) as con:
+        con.execute("CREATE TABLE sessions (id TEXT, cwd TEXT, started_at TEXT)")
+        con.execute("INSERT INTO sessions VALUES (?, ?, ?)", ("hermes_sess_888", cwd, str(started + 4)))
+    assert pty_mod._detect_hermes_conversation_id(hermes_db, cwd, started) == "hermes_sess_888"
+

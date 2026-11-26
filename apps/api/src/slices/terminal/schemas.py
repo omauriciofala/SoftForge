@@ -56,6 +56,16 @@ class TerminalSessionCreateRequest(BaseModel):
         default=False,
         description="Quando verdadeiro, cria sessão efêmera para o drawer global ou entrevista (oculta em /ia/<agente> até promoção e sem marcador safety-gate)",
     )
+    resume_conversation_id: str | None = Field(
+        default=None,
+        max_length=128,
+        description="ID nativo opcional da conversa do agente CLI para retomada",
+    )
+    task_code: str | None = Field(
+        default=None,
+        max_length=32,
+        description="Código XXX-XXX opcional da DevTask vinculada",
+    )
 
 
 class TerminalResizeRequest(BaseModel):
@@ -118,6 +128,18 @@ class TerminalSessionResponse(BaseModel):
     task_status: str | None = Field(
         default=None,
         description="Status da tarefa vinculada no banco (todo, in_progress, completed, etc.)",
+    )
+    agent_conversation_id: str | None = Field(
+        default=None,
+        description="ID nativo da conversa capturado pela ponte PTY para esta sessão",
+    )
+    task_agent_conversation_id: str | None = Field(
+        default=None,
+        description="ID nativo da conversa persistido na DevTask vinculada",
+    )
+    task_agent_profile: str | None = Field(
+        default=None,
+        description="Perfil do agente persistido na DevTask vinculada",
     )
 
 

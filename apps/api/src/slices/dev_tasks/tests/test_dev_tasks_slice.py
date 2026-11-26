@@ -2983,4 +2983,482 @@ async def test_consolidate_dev_tasks_mcp_and_validation_rejections(
     assert db_row.status == "planned"
 
 
+def test_execution_bootstrap_prompt_visual_step_trackers_and_step_derivation() -> None:
+    """Valida injeção de tool nativa por perfil, 3-7 etapas PT-BR e fallback silencioso."""
+    from types import SimpleNamespace
+
+    from src.slices.dev_tasks.models import DevTask
+    from src.slices.dev_tasks.service import (
+        _build_suggested_execution_steps,
+        build_execution_bootstrap_prompt,
+    )
+
+    task_base = DevTask(
+        workspace_id=uuid.uuid4(),
+        code="T2K-9M4",
+        title="Validar rastreador visual nos 5 agentes",
+        slice_name="dev_tasks",
+        acceptance_criteria=[
+            "- Implementar helper puro de derivação",
+            "2. Cobrir perfis em testes unitários",
+            "Validar guardrails completos sem regressão",
+        ],
+    )
+
+    expected_by_profile = [
+        ("agy", "update_steps"),
+        ("claude", "TodoWrite (ou TaskCreate/TaskUpdate)"),
+        ("codex", "update_plan"),
+        ("opencode", "todowrite"),
+        ("hermes", "todo"),
+    ]
+    for profile, expected_tool in expected_by_profile:
+        prompt = build_execution_bootstrap_prompt(
+            task_base,
+            agent_profile=profile,
+            cwd="/var/www/dev-softforge.redepronta.com",
+        )
+        assert f"tool nativa: {expected_tool}" in prompt
+        assert f"`{expected_tool}`" in prompt
+        assert "1 etapa `in_progress` por vez" in prompt
+        assert "Fallback silencioso:" in prompt
+        assert "1. Implementar helper puro de derivação" in prompt
+        assert "2. Cobrir perfis em testes unitários" in prompt
+        assert "dev_tasks.py submit T2K-9M4" in prompt
+
+    # 0 critérios -> fallback de 4 etapas (3..7)
+    task_zero = DevTask(
+        workspace_id=uuid.uuid4(),
+        code="Z3R-2K7",
+        title="Sem critérios",
+        slice_name="core",
+        acceptance_criteria=[],
+    )
+    steps_zero = _build_suggested_execution_steps(task_zero)
+    assert 3 <= len(steps_zero) <= 7
+    assert steps_zero[-2].startswith("Validar testes e guardrails")
+    assert "Z3R-2K7" in steps_zero[-1]
+
+    # 1 critério -> 4 etapas (3..7)
+    task_one = DevTask(
+        workspace_id=uuid.uuid4(),
+        code="U4M-8P2",
+        title="Um critério",
+        slice_name="core",
+        acceptance_criteria=["Entregar endpoint /healthz enriquecido"],
+    )
+    steps_one = _build_suggested_execution_steps(task_one)
+    assert 3 <= len(steps_one) <= 7
+    assert "Entregar endpoint /healthz enriquecido" in steps_one
+
+    # 10 critérios -> cap estrito em 7 etapas
+    task_ten = DevTask(
+        workspace_id=uuid.uuid4(),
+        code="D3Z-5V9",
+        title="Dez critérios",
+        slice_name="core",
+        acceptance_criteria=[f"Critério número {i}" for i in range(1, 11)],
+    )
+    steps_ten = _build_suggested_execution_steps(task_ten)
+    assert len(steps_ten) == 7
+    assert steps_ten[0] == "Critério número 1"
+    assert steps_ten[4] == "Critério número 5"
+    assert steps_ten[-2].startswith("Validar testes e guardrails")
+    assert "D3Z-5V9" in steps_ten[-1]
+
+    # Com 2 subtarefas -> prioriza subtarefas + guardrails + submit (4 etapas)
+    task_two_subs = SimpleNamespace(
+        id=uuid.uuid4(),
+        code="M2S-4B8",
+        formatted_number="M2S-4B8",
+        title="Mãe com 2 subtarefas",
+        slice_name="core",
+        acceptance_criteria=["Ignorado quando há subtarefas"],
+        subtasks=[
+            SimpleNamespace(code="S1A-2B3", formatted_number="S1A-2B3", title="Migracao Core"),
+            SimpleNamespace(code="S2C-4D5", formatted_number="S2C-4D5", title="Frontend slugs"),
+        ],
+    )
+    steps_two_subs = _build_suggested_execution_steps(task_two_subs)  # type: ignore[arg-type]
+    assert len(steps_two_subs) == 4
+    assert steps_two_subs[0] == "S1A-2B3: Migracao Core"
+    assert steps_two_subs[1] == "S2C-4D5: Frontend slugs"
+    assert steps_two_subs[-2].startswith("Validar testes e guardrails")
+    assert "M2S-4B8" in steps_two_subs[-1]
+
+    # Com 8 subtarefas -> cap em 7 etapas (5 subtarefas + guardrails + submit)
+    task_eight_subs = SimpleNamespace(
+        id=uuid.uuid4(),
+        code="M8S-7K3",
+        formatted_number="M8S-7K3",
+        title="Mãe com 8 subtarefas",
+        slice_name="core",
+        acceptance_criteria=[],
+        subtasks=[
+            SimpleNamespace(code=f"SB{i}-2K9", formatted_number=f"SB{i}-2K9", title=f"Subtarefa {i}")
+            for i in range(1, 9)
+        ],
+    )
+    steps_eight_subs = _build_suggested_execution_steps(task_eight_subs)  # type: ignore[arg-type]
+    assert len(steps_eight_subs) == 7
+    assert steps_eight_subs[4] == "SB5-2K9: Subtarefa 5"
+    assert steps_eight_subs[-2].startswith("Validar testes e guardrails")
+    assert "M8S-7K3" in steps_eight_subs[-1]
+
+
+def test_execution_bootstrap_prompt_multi_project_softforge_vs_infra() -> None:
+    """Valida roteiro Dev-First para SoftForge vs roteiro MCP agnóstico para infra/externos."""
+    from src.slices.dev_tasks.models import DevTask
+    from src.slices.dev_tasks.service import build_execution_bootstrap_prompt
+
+    task_sf = DevTask(
+        workspace_id=uuid.uuid4(),
+        code="SF1-2K3",
+        title="Evoluir fatia core",
+        slice_name="core",
+        verification_command="./tools/sf-cli/target/release/sf audit-design && python3 tools/scripts/verify.py",
+        acceptance_criteria=["Entregar endpoint validado"],
+    )
+    prompt_sf = build_execution_bootstrap_prompt(
+        task_sf,
+        agent_profile="agy",
+        cwd="/var/www/dev-softforge.redepronta.com",
+        project_kind="product",
+        project_slug="softforge",
+        project_dev_path="/var/www/dev-softforge.redepronta.com",
+        project_prod_path="/var/www/softforge.redepronta.com",
+    )
+    assert "Execute a tarefa SoftForge SF1-2K3" in prompt_sf
+    assert "tools/scripts/dev_tasks.py get SF1-2K3" in prompt_sf
+    assert "branch dev" in prompt_sf
+    assert "sf audit-design" in prompt_sf
+    assert "verify.py" in prompt_sf
+
+    task_infra = DevTask(
+        workspace_id=uuid.uuid4(),
+        code="INF-9M2",
+        title="Organizar scripts CoreDebian",
+        slice_name="infra",
+        domain_target="agy1.redepronta.com",
+        verification_command="pytest scripts/tests/test_safety_gate.py",
+        acceptance_criteria=["Manter scripts organizados por domínio"],
+    )
+    prompt_infra = build_execution_bootstrap_prompt(
+        task_infra,
+        agent_profile="codex",
+        cwd="/home/mol/Dev/CoreDebian",
+        project_kind="infra",
+        project_slug="coredebian",
+        project_dev_path="/home/mol/Dev/CoreDebian",
+        project_obsidian_path="5. Agêntico/Agy1",
+    )
+    assert "Execute a tarefa INF-9M2" in prompt_infra
+    assert "Projeto: coredebian (infra)" in prompt_infra
+    assert 'get_dev_task(task_id="INF-9M2")' in prompt_infra
+    assert 'submit_dev_task(task_id="INF-9M2"' in prompt_infra
+    assert "pytest scripts/tests/test_safety_gate.py" in prompt_infra
+    assert "AGENTS.md" in prompt_infra
+    assert "5. Agêntico/Agy1" in prompt_infra
+    assert "tools/scripts/dev_tasks.py" not in prompt_infra
+    assert "sf audit-design" not in prompt_infra
+    assert "verify.py" not in prompt_infra
+    assert "branch dev" not in prompt_infra
+
+
+@pytest.mark.asyncio
+async def test_dev_task_hydrates_project_kind_prod_path_and_obsidian_path(
+    client: AsyncClient,
+) -> None:
+    headers, ws_id = await _setup_workspace(
+        client,
+        f"proj_meta_{uuid.uuid4().hex[:6]}@softforge.com",
+        "Project Metadata Workspace",
+    )
+    proj_res = await client.post(
+        f"/api/v1/workspaces/{ws_id}/projects",
+        json={
+            "name": "CoreDebian",
+            "slug": "coredebian-meta",
+            "kind": "infra",
+            "domain": "agy1.redepronta.com",
+            "dev_path": "/home/mol/Dev/CoreDebian",
+            "prod_path": "/etc/agy1",
+            "obsidian_path": "5. Agêntico/Agy1",
+        },
+        headers=headers,
+    )
+    assert proj_res.status_code in (200, 201), proj_res.text
+    proj_data = proj_res.json()
+
+    created = await client.post(
+        f"/api/v1/workspaces/{ws_id}/dev-tasks",
+        json={
+            "title": "Validar metadados de projeto na DevTask",
+            "project_id": proj_data["id"],
+            "initial_status": "new",
+        },
+        headers=headers,
+    )
+    assert created.status_code == 201, created.text
+    body = created.json()
+    assert body["project_kind"] == "infra"
+    assert body["project_dev_path"] == "/home/mol/Dev/CoreDebian"
+    assert body["project_prod_path"] == "/etc/agy1"
+    assert body["project_obsidian_path"] == "5. Agêntico/Agy1"
+
+    fetched = await client.get(
+        f"/api/v1/workspaces/{ws_id}/dev-tasks/{body['code']}",
+        headers=headers,
+    )
+    assert fetched.status_code == 200, fetched.text
+    fetched_body = fetched.json()
+    assert fetched_body["project_kind"] == "infra"
+    assert fetched_body["project_prod_path"] == "/etc/agy1"
+    assert fetched_body["project_obsidian_path"] == "5. Agêntico/Agy1"
+
+
+@pytest.mark.asyncio
+async def test_dev_task_conversation_persistence_execute_resume_and_rbac(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: object,
+) -> None:
+    """Valida persistência de agent_conversation_id, retomada padrão no mesmo agente e POST /resume-conversation."""
+    from pathlib import Path
+
+    from src.slices.auth.models import User
+    from src.slices.terminal import service as terminal_service
+    from src.slices.workspaces.models import WorkspaceMember, WorkspaceRole
+
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(Path(str(tmp_path))))
+    headers, workspace_id = await _setup_workspace(
+        client, "resume_owner@softforge.com", "Resume Conv Workspace"
+    )
+
+    member_email = "resume_member@softforge.com"
+    await client.post(
+        "/api/v1/auth/register",
+        json={"email": member_email, "password": "Password123!", "full_name": "Member Resume"},
+    )
+    member_login = await client.post(
+        "/api/v1/auth/login",
+        json={"email": member_email, "password": "Password123!"},
+    )
+    assert member_login.status_code == 200
+    member_headers = {"Authorization": f"Bearer {member_login.json()['access_token']}"}
+    member_user = (
+        await db_session.execute(select(User).where(User.email == member_email))
+    ).scalar_one()
+    db_session.add(
+        WorkspaceMember(
+            workspace_id=uuid.UUID(workspace_id),
+            user_id=member_user.id,
+            role=WorkspaceRole.MEMBER,
+        )
+    )
+    await db_session.flush()
+
+    bridge_calls: list[dict[str, object]] = []
+    sess_counter = 0
+
+    async def fake_bridge_rpc(payload: dict[str, object], timeout: float = 3.0) -> dict[str, object] | None:
+        nonlocal sess_counter
+        _ = timeout
+        bridge_calls.append(dict(payload))
+        if payload.get("cmd") == "create":
+            sess_counter += 1
+            resp_sess: dict[str, object] = {
+                "id": f"pty-resume-{sess_counter}",
+                "workspace_id": workspace_id,
+                "user_id": str(member_user.id),
+                "user_email": "resume_owner@softforge.com",
+                "profile": payload["profile"],
+                "title": payload["title"],
+                "cwd": payload["cwd"],
+                "cols": payload.get("cols", 120),
+                "rows": payload.get("rows", 34),
+                "pid": 60000 + sess_counter,
+                "is_alive": True,
+                "exit_code": None,
+                "created_at": 1700000100.0,
+                "last_activity_at": 1700000100.0,
+                "attached_clients": 0,
+                "activity_state": "idle",
+            }
+            if payload.get("resume_conversation_id"):
+                resp_sess["agent_conversation_id"] = payload["resume_conversation_id"]
+            elif payload.get("profile") == "claude":
+                resp_sess["agent_conversation_id"] = "claude-pre-uuid-1234"
+            return {"ok": True, "session": resp_sess}
+        return {"ok": True}
+
+    monkeypatch.setattr(terminal_service, "_bridge_rpc", fake_bridge_rpc)
+
+    planned = await _create_planned_root_task(
+        client,
+        workspace_id,
+        headers,
+        title="Tarefa com conversa persistida",
+        slice_name="dev_tasks",
+        domain_target="softforge.redepronta.com",
+    )
+    task_id = planned["id"]
+
+    # 1. Sem agent_conversation_id salvo -> /resume-conversation retorna 400; MEMBER retorna 403
+    assert (
+        await client.post(
+            f"/api/v1/workspaces/{workspace_id}/dev-tasks/{task_id}/resume-conversation",
+            json={},
+            headers=member_headers,
+        )
+    ).status_code == 403
+
+    assert (
+        await client.post(
+            f"/api/v1/workspaces/{workspace_id}/dev-tasks/{task_id}/resume-conversation",
+            json={},
+            headers=headers,
+        )
+    ).status_code == 400
+
+    # 2. Claim registra agent_conversation_id + agent_profile e preserva em submit -> return / reopen-interview
+    claim_res = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/dev-tasks/{task_id}/claim",
+        json={
+            "agent_name": "Agy",
+            "agent_profile": "agy",
+            "agent_conversation_id": "conv-agy-persisted-001",
+        },
+        headers=headers,
+    )
+    assert claim_res.status_code == 200, claim_res.text
+    assert claim_res.json()["agent_conversation_id"] == "conv-agy-persisted-001"
+    assert claim_res.json()["agent_profile"] == "agy"
+
+    sub1 = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/dev-tasks/{task_id}/submit",
+        json={"summary": "Entrega parcial 1", "dev_commit_sha": "abc1234", "execute_verification": True},
+        headers=headers,
+    )
+    assert sub1.status_code == 200, sub1.text
+
+    ret_res = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/dev-tasks/{task_id}/return",
+        json={"reason": "Ajustar critério"},
+        headers=headers,
+    )
+    assert ret_res.status_code == 200, ret_res.text
+    assert ret_res.json()["agent_conversation_id"] == "conv-agy-persisted-001"
+    assert ret_res.json()["agent_profile"] == "agy"
+
+    reopen_res = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/dev-tasks/{task_id}/reopen-interview",
+        json={"reason": "Nova rodada"},
+        headers=headers,
+    )
+    assert reopen_res.status_code == 200
+    assert reopen_res.json()["agent_conversation_id"] == "conv-agy-persisted-001"
+
+    # 3. Retomada em '2. Entrevista': sessão efêmera, sem marcador safety-gate e sem sobrescrever terminal_session_id
+    res_iv_resume = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/dev-tasks/{task_id}/resume-conversation",
+        json={"extra_instruction": "Continuar entrevista"},
+        headers=headers,
+    )
+    assert res_iv_resume.status_code == 200, res_iv_resume.text
+    iv_create_call = next(c for c in reversed(bridge_calls) if c.get("cmd") == "create")
+    assert iv_create_call["resume_conversation_id"] == "conv-agy-persisted-001"
+    assert res_iv_resume.json()["session_id"] in terminal_service._get_ephemeral_session_ids(workspace_id)
+    assert "active_task_marker" not in iv_create_call or iv_create_call["active_task_marker"] is None
+    assert res_iv_resume.json()["task"]["terminal_session_id"] is None
+
+    # Volta para planned para testar execute
+    pl2 = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/dev-tasks/{task_id}/plan",
+        json={
+            "plan_markdown": "## Plano atualizado",
+            "target_files": ["a.py"],
+            "acceptance_criteria": ["Critério OK"],
+            "verification_command": "echo OK",
+        },
+        headers=headers,
+    )
+    assert pl2.status_code == 200
+
+    # 4. Execute no mesmo agente (resume_conversation default=True) -> envia resume_conversation_id + prompt incremental
+    ex_resume = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/dev-tasks/{task_id}/execute",
+        json={"agent_profile": "agy", "extra_instruction": "Seguir etapa 2"},
+        headers=headers,
+    )
+    assert ex_resume.status_code == 200, ex_resume.text
+    create_resume = next(c for c in reversed(bridge_calls) if c.get("cmd") == "create")
+    assert create_resume["resume_conversation_id"] == "conv-agy-persisted-001"
+    assert "Retomando conversa da tarefa" in str(create_resume["initial_prompt"])
+    assert "Seguir etapa 2" in str(create_resume["initial_prompt"])
+
+    # 5. Retomada em '4. Em execução': ephemeral=False, active_task_marker preenchido e atualiza terminal_session_id
+    res_exec_resume = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/dev-tasks/{task_id}/resume-conversation",
+        json={"extra_instruction": "Voltar após queda"},
+        headers=headers,
+    )
+    assert res_exec_resume.status_code == 200, res_exec_resume.text
+    exec_res_call = next(c for c in reversed(bridge_calls) if c.get("cmd") == "create")
+    assert exec_res_call["resume_conversation_id"] == "conv-agy-persisted-001"
+    assert res_exec_resume.json()["session_id"] not in terminal_service._get_ephemeral_session_ids(workspace_id)
+    assert exec_res_call.get("active_task_marker") is not None
+    assert res_exec_resume.json()["task"]["terminal_session_id"] == res_exec_resume.json()["session_id"]
+
+    # 6. Troca de agente no execute (ex.: codex) ou resume_conversation=False inicia conversa limpa
+    sub2 = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/dev-tasks/{task_id}/submit",
+        json={"summary": "Entrega parcial 2", "dev_commit_sha": "def5678", "execute_verification": True},
+        headers=headers,
+    )
+    assert sub2.status_code == 200, sub2.text
+    ret2 = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/dev-tasks/{task_id}/return",
+        json={"reason": "Testar troca de agente"},
+        headers=headers,
+    )
+    assert ret2.status_code == 200, ret2.text
+
+    ex_clean = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/dev-tasks/{task_id}/execute",
+        json={"agent_profile": "agy", "resume_conversation": False},
+        headers=headers,
+    )
+    assert ex_clean.status_code == 200, ex_clean.text
+    clean_call = next(c for c in reversed(bridge_calls) if c.get("cmd") == "create")
+    assert clean_call.get("resume_conversation_id") is None
+
+    # Troca para claude deve limpar o id antigo de agy e adotar o session_id novo retornado
+    sub3 = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/dev-tasks/{task_id}/submit",
+        json={"summary": "Entrega parcial 3", "dev_commit_sha": "111aaaa", "execute_verification": True},
+        headers=headers,
+    )
+    assert sub3.status_code == 200, sub3.text
+    ret3 = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/dev-tasks/{task_id}/return",
+        json={"reason": "Trocar para claude"},
+        headers=headers,
+    )
+    assert ret3.status_code == 200, ret3.text
+    ex_switch = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/dev-tasks/{task_id}/execute",
+        json={"agent_profile": "claude"},
+        headers=headers,
+    )
+    assert ex_switch.status_code == 200, ex_switch.text
+    switch_call = next(c for c in reversed(bridge_calls) if c.get("cmd") == "create")
+    assert switch_call.get("resume_conversation_id") is None
+    assert ex_switch.json()["task"]["agent_profile"] == "claude"
+    assert ex_switch.json()["task"]["agent_conversation_id"] == "claude-pre-uuid-1234"
+
+
+
+
 

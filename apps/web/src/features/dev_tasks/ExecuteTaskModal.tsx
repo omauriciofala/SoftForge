@@ -111,15 +111,23 @@ export const ExecuteTaskModal: React.FC<ExecuteTaskModalProps> = ({
   const [cwd, setCwd] = useState<string>(preferredCwd);
   const [catalogCwds, setCatalogCwds] = useState<CatalogCwdOption[]>([]);
   const [extraInstruction, setExtraInstruction] = useState<string>("");
+  const [resumeConversation, setResumeConversation] = useState<boolean>(true);
   const [autoOpen, setAutoOpen] = useState<boolean>(true);
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
+  const savedConversationId = (task?.agent_conversation_id || "").trim();
+  const savedAgentProfile = task?.agent_profile
+    ? resolveDefaultAgentProfile(task.agent_profile)
+    : resolveDefaultAgentProfile(task?.assigned_agent);
+  const canResumeConversation = Boolean(savedConversationId && savedAgentProfile === agentProfile);
+
   useEffect(() => {
     if (!open || !task) return;
-    setAgentProfile(resolveDefaultAgentProfile(task.assigned_agent));
+    setAgentProfile(resolveDefaultAgentProfile(task.agent_profile || task.assigned_agent));
     setCwd(resolvePreferredDevCwd(task));
     setExtraInstruction("");
+    setResumeConversation(Boolean(task.agent_conversation_id));
     setAutoOpen(true);
     setErrorMsg(null);
   }, [open, task]);
@@ -194,6 +202,7 @@ export const ExecuteTaskModal: React.FC<ExecuteTaskModalProps> = ({
         cwd,
         skip_permissions: true,
         extra_instruction: extraInstruction.trim() || null,
+        resume_conversation: canResumeConversation ? resumeConversation : false,
       };
       const res = await AXIOS_INSTANCE.post<DevTaskExecuteResponse>(
         `/api/v1/workspaces/${workspaceId}/dev-tasks/${task.id}/execute`,
@@ -399,6 +408,34 @@ export const ExecuteTaskModal: React.FC<ExecuteTaskModalProps> = ({
             className="w-full rounded-md border border-input bg-background px-3 py-2 text-xs text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-hidden"
           />
         </div>
+
+        {/* Retomada de conversa persistida (ou aviso ao trocar de agente) */}
+        {savedConversationId &&
+          (canResumeConversation ? (
+            <label className="flex items-center gap-2 cursor-pointer select-none pt-1">
+              <input
+                type="checkbox"
+                data-testid="execute-task-resume-checkbox"
+                checked={resumeConversation}
+                onChange={(e) => setResumeConversation(e.target.checked)}
+                className="h-4 w-4 rounded border-input text-primary focus:ring-primary"
+              />
+              <span className="text-xs font-medium text-foreground">
+                Retomar conversa anterior ({savedAgentProfile} ·{" "}
+                <span className="font-mono text-muted-foreground">
+                  {savedConversationId.slice(0, 8)}
+                </span>
+                )
+              </span>
+            </label>
+          ) : (
+            <p
+              data-testid="execute-task-clean-switch-hint"
+              className="text-[11px] text-muted-foreground pt-1"
+            >
+              Troca de agente ({savedAgentProfile} → {agentProfile}) iniciará uma conversa limpa.
+            </p>
+          ))}
 
         {/* Checkbox Abrir sessão automaticamente */}
         <label className="flex items-center gap-2 cursor-pointer select-none pt-1">

@@ -355,7 +355,7 @@ def _run_container_tooling_tests(root_dir: Path, container: str) -> bool:
         print(f"[FAIL] [Tooling Tests] Falha ao preparar sandbox em {container}: {prep.stderr}")
         return False
 
-    for sub in ("scripts", "tests", "git-hooks"):
+    for sub in ("scripts", "tests", "git-hooks", "bridges"):
         src_path = root_dir / "tools" / sub
         if src_path.exists():
             cp_res = subprocess.run(

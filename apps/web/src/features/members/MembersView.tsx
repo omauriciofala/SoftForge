@@ -97,6 +97,7 @@ interface PersonDirectoryOption {
   id: string;
   code: number;
   name: string;
+  slug?: string;
   doc_num?: string | null;
   person_type: string;
   status: string;
@@ -161,7 +162,7 @@ function generateRandomPassword(): string {
 
 export const MembersView: React.FC = () => {
   const { activeWorkspace } = useWorkspaces();
-  const { segments, search, navigate } = useRouter();
+  const { pathname, segments, search, navigate } = useRouter();
 
   const activeSubPage = useMemo(() => {
     const parsed = parseAppRouteSegments(segments);
@@ -331,17 +332,31 @@ export const MembersView: React.FC = () => {
     loadAllData();
   }, [loadAllData]);
 
-  // Deep-link ?personId=<uuid> vindo do diretório de Pessoas
+  // Deep-link ?person=<slug> (e legado ?personId=<uuid>) vindo do diretório de Pessoas
   useEffect(() => {
     if (!search || personsList.length === 0) return;
     try {
       const params = new URLSearchParams(search);
+      const qPerson = params.get("person")?.trim();
       const qPersonId = params.get("personId")?.trim();
-      if (!qPersonId) return;
-      const targetPerson = personsList.find((p) => p.id === qPersonId);
+      const rawLookup = qPerson || qPersonId;
+      if (!rawLookup) return;
+      const lowerLookup = rawLookup.toLowerCase();
+      const targetPerson = personsList.find(
+        (p) => p.id === rawLookup || Boolean(p.slug && p.slug.toLowerCase() === lowerLookup)
+      );
       if (!targetPerson) return;
 
-      const existingMember = members.find((m) => m.person_id === qPersonId);
+      const canonicalSlug = targetPerson.slug || targetPerson.id;
+      if (qPersonId || (qPerson && canonicalSlug && qPerson !== canonicalSlug)) {
+        const nextParams = new URLSearchParams(search);
+        nextParams.delete("personId");
+        nextParams.set("person", canonicalSlug);
+        const nextQs = nextParams.toString();
+        navigate(nextQs ? `${pathname}?${nextQs}` : pathname, { replace: true });
+      }
+
+      const existingMember = members.find((m) => m.person_id === targetPerson.id);
       if (existingMember) {
         setMemberSearch(existingMember.email);
       } else {
@@ -353,7 +368,7 @@ export const MembersView: React.FC = () => {
     } catch {
       // ignore invalid query params
     }
-  }, [search, personsList, members]);
+  }, [search, pathname, navigate, personsList, members]);
 
   useEffect(() => {
     const handler = () => {

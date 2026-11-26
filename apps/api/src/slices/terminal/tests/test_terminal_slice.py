@@ -919,6 +919,124 @@ async def test_get_terminal_session_transcript_strips_ansi_and_tui_borders(
         term_service.local_pty_manager.close(fake_sess)
 
 
+@pytest.mark.asyncio
+async def test_list_terminal_sessions_syncs_agent_conversation_id_and_preserves_after_close(
+    client: AsyncClient,
+    auth_headers: dict[str, str],
+    test_workspace: dict,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import time
+    import uuid as uuid_lib
+
+    from src.slices.terminal import service as term_service
+
+    ws_str = test_workspace["id"]
+
+    res_create = await client.post(
+        f"/api/v1/workspaces/{ws_str}/dev-tasks",
+        headers=auth_headers,
+        json={"title": "Sync conversa watcher", "initial_status": "new"},
+    )
+    assert res_create.status_code == 201, res_create.text
+    task_code = res_create.json()["code"]
+    assert (
+        await client.post(
+            f"/api/v1/workspaces/{ws_str}/dev-tasks/{task_code}/interview",
+            headers=auth_headers,
+        )
+    ).status_code == 200
+    assert (
+        await client.post(
+            f"/api/v1/workspaces/{ws_str}/dev-tasks/{task_code}/plan",
+            headers=auth_headers,
+            json={
+                "plan_markdown": "## Plano",
+                "target_files": ["a.py"],
+                "acceptance_criteria": ["OK"],
+                "verification_command": "echo OK",
+            },
+        )
+    ).status_code == 200
+    assert (
+        await client.post(
+            f"/api/v1/workspaces/{ws_str}/dev-tasks/{task_code}/claim",
+            headers=auth_headers,
+            json={"agent_name": "codex", "agent_profile": "codex", "terminal_session_id": "pty-sync-1"},
+        )
+    ).status_code == 200
+
+    bridge_sessions: list[dict] = [
+        {
+            "id": "pty-sync-1",
+            "workspace_id": ws_str,
+            "user_id": str(uuid_lib.uuid4()),
+            "user_email": "owner@softforge.com",
+            "profile": "codex",
+            "title": task_code,
+            "cwd": "/var/www/dev-softforge.redepronta.com",
+            "cols": 120,
+            "rows": 34,
+            "pid": 77111,
+            "is_alive": True,
+            "exit_code": None,
+            "created_at": time.time(),
+            "last_activity_at": time.time(),
+            "attached_clients": 0,
+            "activity_state": "idle",
+            "agent_conversation_id": "codex-thr-synced-999",
+        }
+    ]
+
+    async def fake_bridge_rpc(payload: dict, timeout: float = 3.0) -> dict | None:
+        _ = timeout
+        cmd = payload.get("cmd")
+        if cmd == "list":
+            return {"ok": True, "sessions": [dict(s) for s in bridge_sessions]}
+        if cmd == "close":
+            bridge_sessions.clear()
+            return {"ok": True}
+        return {"ok": True}
+
+    monkeypatch.setattr(term_service, "_bridge_rpc", fake_bridge_rpc)
+
+    res_list = await client.get(
+        f"/api/v1/workspaces/{ws_str}/terminal/sessions",
+        headers=auth_headers,
+    )
+    assert res_list.status_code == 200, res_list.text
+    items = res_list.json()["items"]
+    assert len(items) == 1
+    assert items[0]["agent_conversation_id"] == "codex-thr-synced-999"
+    assert items[0]["task_agent_conversation_id"] == "codex-thr-synced-999"
+    assert items[0]["task_agent_profile"] == "codex"
+
+    res_task_mid = await client.get(
+        f"/api/v1/workspaces/{ws_str}/dev-tasks/{task_code}",
+        headers=auth_headers,
+    )
+    assert res_task_mid.status_code == 200
+    assert res_task_mid.json()["agent_conversation_id"] == "codex-thr-synced-999"
+    assert res_task_mid.json()["agent_profile"] == "codex"
+
+    # Fechar a aba com unfinished_task_action=keep_pending limpa terminal_session_id,
+    # mas preserva agent_conversation_id e agent_profile
+    res_del = await client.delete(
+        f"/api/v1/workspaces/{ws_str}/terminal/sessions/pty-sync-1?unfinished_task_action=keep_pending",
+        headers=auth_headers,
+    )
+    assert res_del.status_code == 204
+    res_task_after = await client.get(
+        f"/api/v1/workspaces/{ws_str}/dev-tasks/{task_code}",
+        headers=auth_headers,
+    )
+    assert res_task_after.status_code == 200
+    assert res_task_after.json()["terminal_session_id"] is None
+    assert res_task_after.json()["agent_conversation_id"] == "codex-thr-synced-999"
+    assert res_task_after.json()["agent_profile"] == "codex"
+
+
+
 
 
 

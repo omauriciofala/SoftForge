@@ -153,7 +153,7 @@ async def create_pessoa(
 @ws_router.get("/items/{person_id}", response_model=PessoasPersonRead)
 async def get_pessoa(
     workspace_id: uuid.UUID,
-    person_id: uuid.UUID,
+    person_id: str,
     db: Annotated[AsyncSession, Depends(get_db)],
     membership: Annotated[
         WorkspaceMember,

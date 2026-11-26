@@ -78,11 +78,43 @@ import {
 
 export { getFileMimeMeta, type FileMimeVisualMeta };
 
+const UUID_LIKE_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function isUuidLike(value: string | null | undefined): boolean {
+  return Boolean(value && UUID_LIKE_RE.test(value.trim()));
+}
+
+function decodeSegmentSafe(raw: string | undefined): string | null {
+  const cleaned = raw?.trim();
+  if (!cleaned) return null;
+  try {
+    return decodeURIComponent(cleaned);
+  } catch {
+    return cleaned;
+  }
+}
+
+function isFolderUrlSection(
+  section: ExplorerSection
+): section is "meus-arquivos" | "compartilhados" {
+  return section === "meus-arquivos" || section === "compartilhados";
+}
+
+function buildStorageFolderPath(
+  section: ExplorerSection,
+  folderRef: string | null | undefined
+): string {
+  const prefix = section === "meus-arquivos" ? "/arq/meus" : "/arq/rede";
+  const cleanRef = folderRef?.trim();
+  if (!cleanRef) return prefix;
+  return `${prefix}/${encodeURIComponent(cleanRef)}`;
+}
+
 export const StorageView: React.FC = () => {
   const { activeWorkspace } = useWorkspaces();
   const { segments, search, navigate } = useRouter();
 
-  // Determina a seção ativa pela URL (/arq/<secao> ou /app/arquivos/<secao>)
+  // Determina a seção ativa pela URL (/arq/<secao>[/<pasta-slug>] ou /app/arquivos/<secao>)
   const routeSliceSlug = useMemo<ExplorerSection>(() => {
     const seg = parseAppRouteSegments(segments).sliceSegment?.toLowerCase() || "inicio";
     if (seg === "inicio" || seg === "home" || seg === "painel" || seg === "recentes" || seg === "arquivos_inicio") {
@@ -101,11 +133,17 @@ export const StorageView: React.FC = () => {
     return "inicio";
   }, [segments]);
 
+  const routeFolderSegment = useMemo(() => {
+    if (!isFolderUrlSection(routeSliceSlug)) return null;
+    return decodeSegmentSafe(parseAppRouteSegments(segments).subSegment);
+  }, [routeSliceSlug, segments]);
+
   const [activeSection, setActiveSection] = useState<ExplorerSection>(routeSliceSlug);
   const [currentFolderId, setCurrentFolderId] = useState<string | null>(() => {
     if (typeof window === "undefined") return null;
+    if (routeFolderSegment) return routeFolderSegment;
     const params = new URLSearchParams(search || "");
-    const folderParam = params.get("folder");
+    const folderParam = params.get("folder")?.trim();
     if (folderParam) return folderParam;
     if (routeSliceSlug === "meus-arquivos") {
       return window.localStorage.getItem("softforge_storage_last_personal_folder") || null;
@@ -267,14 +305,15 @@ export const StorageView: React.FC = () => {
     }
   }, [activeSection, currentFolderId]);
 
-  // sincroniza quando o usuário clica na sidebar principal do App `Arquivos` ou navega com ?folder=<id>
+  // sincroniza quando o usuário navega em /arq/{meus,rede}[/<pasta-slug>] ou legado ?folder=<id|slug>
   useEffect(() => {
     const params = new URLSearchParams(search || "");
-    const folderParam = params.get("folder");
+    const folderParam = params.get("folder")?.trim() || null;
     const repoPathParam = params.get("path");
+    const nextFolderRef = routeFolderSegment || folderParam;
     setActiveSection(routeSliceSlug);
-    if (folderParam) {
-      setCurrentFolderId(folderParam);
+    if (nextFolderRef) {
+      setCurrentFolderId(nextFolderRef);
     } else if (routeSliceSlug === "meus-arquivos") {
       const savedPersonal =
         typeof window !== "undefined"
@@ -293,10 +332,10 @@ export const StorageView: React.FC = () => {
     if (routeSliceSlug === "repo" && repoPathParam !== null) {
       setRepoPath(repoPathParam);
     }
-    if (folderParam) {
+    if (nextFolderRef && isUuidLike(nextFolderRef)) {
       setExpandedFolderIds((prev) => {
         const next = new Set(prev);
-        next.add(folderParam);
+        next.add(nextFolderRef);
         return next;
       });
     }
@@ -312,7 +351,7 @@ export const StorageView: React.FC = () => {
     setSelectedFileIds(new Set());
     setSelectedFolderIds(new Set());
     setSelectedRepoPaths(new Set());
-  }, [routeSliceSlug, search]);
+  }, [routeSliceSlug, routeFolderSegment, search]);
 
   const effectiveScope = useMemo(() => {
     if (activeSection === "inicio") return "home";
@@ -324,6 +363,101 @@ export const StorageView: React.FC = () => {
 
   // Estado principal do Explorer
   const [explorer, setExplorer] = useState<StorageExplorerResponse | null>(null);
+
+  const resolvedFolderUuid = useMemo<string | null>(() => {
+    const activeRef = (currentFolderId || "").trim().toLowerCase();
+    if (!activeRef) return null;
+    const cur = explorer?.current_folder;
+    if (cur?.id) {
+      const curId = cur.id.toLowerCase();
+      const curSlug = (cur.slug || "").toLowerCase();
+      if (activeRef === curId || (curSlug && activeRef === curSlug)) {
+        return cur.id;
+      }
+    }
+    return isUuidLike(currentFolderId) ? currentFolderId : null;
+  }, [explorer?.current_folder, currentFolderId]);
+
+  const selectRootFolderAndResetUrl = useCallback(
+    (targetSection: ExplorerSection = activeSection, replaceUrl = false) => {
+      try {
+        if (typeof window !== "undefined") {
+          if (targetSection === "meus-arquivos") {
+            window.localStorage.removeItem("softforge_storage_last_personal_folder");
+          } else if (targetSection === "compartilhados") {
+            window.localStorage.removeItem("softforge_storage_last_shared_folder");
+          }
+        }
+      } catch {
+        // ignore
+      }
+      setCurrentFolderId(null);
+      setSelectedFileIds(new Set());
+      if (isFolderUrlSection(targetSection)) {
+        navigate(buildStorageFolderPath(targetSection, null), { replace: replaceUrl });
+      }
+    },
+    [activeSection, navigate]
+  );
+
+  // Normaliza URLs legadas (?folder=<uuid|slug>, /arq/{meus,rede}/<uuid>) para /arq/{meus,rede}/<slug> e expande árvore
+  useEffect(() => {
+    const cur = explorer?.current_folder;
+    if (!cur || !currentFolderId) return;
+    const curIdLower = cur.id.toLowerCase();
+    const curSlug = (cur.slug || "").trim();
+    const curSlugLower = curSlug.toLowerCase();
+    const refLower = currentFolderId.trim().toLowerCase();
+    if (refLower !== curIdLower && (!curSlugLower || refLower !== curSlugLower)) {
+      return;
+    }
+
+    const bcIds = (explorer?.breadcrumbs || []).map((b) => b.id).filter(Boolean);
+    if (bcIds.length > 0 || cur.id) {
+      setExpandedFolderIds((prev) => {
+        let changed = !prev.has(cur.id);
+        for (const id of bcIds) {
+          if (!prev.has(id)) changed = true;
+        }
+        if (!changed) return prev;
+        const next = new Set(prev);
+        next.add(cur.id);
+        for (const id of bcIds) next.add(id);
+        return next;
+      });
+    }
+
+    const canonicalRef = curSlug || cur.id;
+    const canonicalSection: "meus-arquivos" | "compartilhados" =
+      cur.scope === "personal" ? "meus-arquivos" : "compartilhados";
+    if (canonicalRef && currentFolderId !== canonicalRef) {
+      setCurrentFolderId(canonicalRef);
+    }
+
+    const params = new URLSearchParams(search || "");
+    const hasLegacyFolderParam = params.has("folder");
+    if (hasLegacyFolderParam || routeFolderSegment !== null) {
+      const shouldReplace =
+        hasLegacyFolderParam ||
+        routeFolderSegment !== canonicalRef ||
+        routeSliceSlug !== canonicalSection;
+      if (shouldReplace) {
+        params.delete("folder");
+        const qs = params.toString();
+        const canonicalPath =
+          buildStorageFolderPath(canonicalSection, canonicalRef) + (qs ? `?${qs}` : "");
+        navigate(canonicalPath, { replace: true });
+      }
+    }
+  }, [
+    explorer?.current_folder,
+    explorer?.breadcrumbs,
+    currentFolderId,
+    routeFolderSegment,
+    routeSliceSlug,
+    search,
+    navigate,
+  ]);
   const [shareLinks, setShareLinks] = useState<StorageShareLinkItem[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [loadedExplorerContextKey, setLoadedExplorerContextKey] = useState<string | null>(null);
@@ -510,9 +644,11 @@ export const StorageView: React.FC = () => {
     }, 4500);
   }, []);
 
-  const fetchExplorer = useCallback(async () => {
+  const fetchExplorer = useCallback(async (overrides?: { folderRefOverride?: string | null }) => {
     if (!activeWorkspace) return;
     const seq = ++fetchSeqRef.current;
+    const folderRefToUse =
+      overrides?.folderRefOverride !== undefined ? overrides.folderRefOverride : currentFolderId;
     setLoading(true);
     try {
       if (activeSection === "repo") {
@@ -530,7 +666,7 @@ export const StorageView: React.FC = () => {
       }
 
       const params: Record<string, string> = { scope: effectiveScope };
-      if (currentFolderId) params.folder_id = currentFolderId;
+      if (folderRefToUse) params.folder_id = folderRefToUse;
       if (selectedModuleKey) params.module_key = selectedModuleKey;
       if (selectedContextGroup) params.context_group = selectedContextGroup;
       if (selectedContextId) params.context_id = selectedContextId;
@@ -566,10 +702,10 @@ export const StorageView: React.FC = () => {
       }
       if (
         (activeSection === "meus-arquivos" || activeSection === "compartilhados") &&
-        currentFolderId &&
+        folderRefToUse &&
         status === 404
       ) {
-        setCurrentFolderId(null);
+        selectRootFolderAndResetUrl(activeSection, true);
         return;
       }
       setLoadedExplorerContextKey(targetExplorerContextKey);
@@ -596,6 +732,7 @@ export const StorageView: React.FC = () => {
     targetExplorerContextKey,
     targetRepoContextKey,
     notifyStatus,
+    selectRootFolderAndResetUrl,
   ]);
 
   useEffect(() => {
@@ -719,7 +856,11 @@ export const StorageView: React.FC = () => {
   };
 
   const openFolder = (folder: StorageFolderItem | StorageFolderTreeNode) => {
-    setCurrentFolderId(folder.id);
+    const nextRef = folder.slug || folder.id;
+    const nextSection: ExplorerSection =
+      folder.scope === "personal" ? "meus-arquivos" : "compartilhados";
+    setActiveSection(nextSection);
+    setCurrentFolderId(nextRef);
     setExpandedFolderIds((prev) => {
       const next = new Set(prev);
       next.add(folder.id);
@@ -727,11 +868,14 @@ export const StorageView: React.FC = () => {
     });
     setSelectedFileIds(new Set());
     setSelectedFolderIds(new Set());
+    navigate(buildStorageFolderPath(nextSection, nextRef));
   };
 
-  const navigateToFolder = (folder: { id: string; scope?: string }) => {
-    const targetSection = folder.scope === "personal" ? "meus" : "rede";
-    navigate(`/arq/${targetSection}?folder=${folder.id}`);
+  const navigateToFolder = (folder: { id: string; slug?: string; scope?: string }) => {
+    const nextSection: ExplorerSection =
+      folder.scope === "personal" ? "meus-arquivos" : "compartilhados";
+    const nextRef = folder.slug || folder.id;
+    navigate(buildStorageFolderPath(nextSection, nextRef));
   };
 
   const toggleRepoFolderExpanded = (path: string) => {
@@ -799,13 +943,13 @@ export const StorageView: React.FC = () => {
       return { folderId: null, scope: "personal", label: "Meus Arquivos (Raiz)" };
     }
     return {
-      folderId: currentFolderId,
+      folderId: resolvedFolderUuid,
       scope: effectiveScope === "personal" ? "personal" : "shared",
       label:
         explorer?.current_folder?.name ||
         (effectiveScope === "personal" ? "Meus Arquivos (Raiz)" : "Compartilhados (Raiz)"),
     };
-  }, [activeSection, repoPath, homeTargetFolderId, explorer, currentFolderId, effectiveScope]);
+  }, [activeSection, repoPath, homeTargetFolderId, explorer, resolvedFolderUuid, effectiveScope]);
 
   // Upload direto (Drag & Drop ou seletor rápido de múltiplos arquivos)
   const handleDirectUploadFiles = async (fileList: FileList | globalThis.File[]) => {
@@ -870,7 +1014,7 @@ export const StorageView: React.FC = () => {
 
   // Abrir Modal de Nova Pasta ou Renomear Pasta / Arquivo
   const openCreateFolderModal = (
-    parentOverride: string | null = currentFolderId,
+    parentOverride: string | null = resolvedFolderUuid,
     scopeOverride?: "shared" | "personal"
   ) => {
     setEditingFolder(null);
@@ -986,8 +1130,9 @@ export const StorageView: React.FC = () => {
         return;
       }
 
+      let nextFolderRefOverride: string | null | undefined;
       if (editingFolder) {
-        await AXIOS_INSTANCE.patch(
+        const patchRes = await AXIOS_INSTANCE.patch<StorageFolderItem>(
           `/api/v1/workspaces/${activeWorkspace.id}/storage/folders/${editingFolder.id}`,
           {
             name: folderNameInput.trim(),
@@ -995,6 +1140,26 @@ export const StorageView: React.FC = () => {
             description: folderDescInput.trim() || null,
           }
         );
+        const renamedFolder = patchRes?.data;
+        const isEditingActiveFolder =
+          resolvedFolderUuid === editingFolder.id ||
+          currentFolderId === editingFolder.id ||
+          (Boolean(editingFolder.slug) && currentFolderId === editingFolder.slug);
+        if (isEditingActiveFolder && renamedFolder) {
+          const updatedRef = renamedFolder.slug || renamedFolder.id;
+          const targetSection: ExplorerSection =
+            renamedFolder.scope === "personal" ? "meus-arquivos" : "compartilhados";
+          nextFolderRefOverride = updatedRef;
+          setCurrentFolderId(updatedRef);
+          if (isFolderUrlSection(activeSection) || isFolderUrlSection(targetSection)) {
+            const nextParams = new URLSearchParams(search || "");
+            nextParams.delete("folder");
+            const qs = nextParams.toString();
+            const nextUrl =
+              buildStorageFolderPath(targetSection, updatedRef) + (qs ? `?${qs}` : "");
+            navigate(nextUrl, { replace: true });
+          }
+        }
         notifyStatus("ok", `Pasta "${folderNameInput.trim()}" atualizada.`);
       } else {
         const res = await AXIOS_INSTANCE.post<StorageFolderItem>(
@@ -1023,13 +1188,21 @@ export const StorageView: React.FC = () => {
           if (activeSection === "inicio") {
             setHomeTargetFolderId(res.data.id);
           } else {
-            setCurrentFolderId(res.data.id);
+            const createdRef = res.data.slug || res.data.id;
+            const targetSection: ExplorerSection =
+              res.data.scope === "personal" ? "meus-arquivos" : "compartilhados";
+            nextFolderRefOverride = createdRef;
+            setActiveSection(targetSection);
+            setCurrentFolderId(createdRef);
+            navigate(buildStorageFolderPath(targetSection, createdRef));
           }
         }
         notifyStatus("ok", `Pasta "${folderNameInput.trim()}" criada com sucesso.`);
       }
       setFolderModalOpen(false);
-      await fetchExplorer();
+      await fetchExplorer(
+        nextFolderRefOverride !== undefined ? { folderRefOverride: nextFolderRefOverride } : undefined
+      );
     } catch (err: any) {
       notifyStatus("err", err?.response?.data?.message || "Não foi possível salvar a pasta.");
     } finally {
@@ -1655,11 +1828,8 @@ export const StorageView: React.FC = () => {
           onFolderSearchQueryChange={setFolderSearchQuery}
           explorer={explorer}
           repoExplorer={repoExplorer}
-          currentFolderId={currentFolderId}
-          onSelectRootFolder={() => {
-            setCurrentFolderId(null);
-            setSelectedFileIds(new Set());
-          }}
+          currentFolderId={resolvedFolderUuid}
+          onSelectRootFolder={() => selectRootFolderAndResetUrl()}
           repoPath={repoPath}
           onSelectRootRepo={() => {
             setRepoPath("");
@@ -1685,7 +1855,9 @@ export const StorageView: React.FC = () => {
             void handleDownloadZip([], [folderId], archiveName);
           }}
           onTrashFolder={(folderId) => {
-            if (currentFolderId === folderId) setCurrentFolderId(null);
+            if (resolvedFolderUuid === folderId || currentFolderId === folderId) {
+              selectRootFolderAndResetUrl();
+            }
             void executeBatchAction("trash", [], [folderId]);
           }}
           onOpenCreateRepoFolderModal={openCreateRepoFolderModal}
@@ -2020,7 +2192,7 @@ export const StorageView: React.FC = () => {
                       <button
                         type="button"
                         onClick={() => {
-                          setCurrentFolderId(null);
+                          selectRootFolderAndResetUrl();
                           if (activeSection === "modulos") {
                             handleSelectModulePath(null, null, null);
                           } else {
@@ -2097,22 +2269,34 @@ export const StorageView: React.FC = () => {
                           </>
                         )}
 
-                      {explorer?.breadcrumbs?.map((bc) => (
-                        <React.Fragment key={bc.id}>
-                          <IconChevronRight size={13} className="text-muted-foreground" />
-                          <button
-                            type="button"
-                            onClick={() => setCurrentFolderId(bc.id)}
-                            className={`hover:underline ${
-                              bc.id === currentFolderId
-                                ? "font-semibold text-foreground"
-                                : "text-muted-foreground"
-                            }`}
-                          >
-                            {bc.name}
-                          </button>
-                        </React.Fragment>
-                      ))}
+                      {explorer?.breadcrumbs?.map((bc) => {
+                        const bcRef = bc.slug || bc.id;
+                        const bcSection: ExplorerSection =
+                          bc.scope === "personal" ? "meus-arquivos" : "compartilhados";
+                        const isBcActive =
+                          bc.id === resolvedFolderUuid ||
+                          Boolean(currentFolderId && bcRef === currentFolderId);
+                        return (
+                          <React.Fragment key={bc.id}>
+                            <IconChevronRight size={13} className="text-muted-foreground" />
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setActiveSection(bcSection);
+                                setCurrentFolderId(bcRef);
+                                navigate(buildStorageFolderPath(bcSection, bcRef));
+                              }}
+                              className={`hover:underline ${
+                                isBcActive
+                                  ? "font-semibold text-foreground"
+                                  : "text-muted-foreground"
+                              }`}
+                            >
+                              {bc.name}
+                            </button>
+                          </React.Fragment>
+                        );
+                      })}
                     </div>
 
                     {/* Ações rápidas da pasta selecionada + Resumo de Permissões Efetivas */}
@@ -2291,7 +2475,7 @@ export const StorageView: React.FC = () => {
                               size="sm"
                               className="h-7 text-xs"
                               onClick={() => {
-                                setMoveTargetFolderId(currentFolderId || "");
+                                setMoveTargetFolderId(resolvedFolderUuid || "");
                                 setMoveModalOpen(true);
                               }}
                             >
@@ -2477,7 +2661,7 @@ export const StorageView: React.FC = () => {
                 onOpenMoveSingleFile={(fileId) => {
                   setSelectedFileIds(new Set([fileId]));
                   setSelectedFolderIds(new Set());
-                  setMoveTargetFolderId(currentFolderId || "");
+                  setMoveTargetFolderId(resolvedFolderUuid || "");
                   setMoveModalOpen(true);
                 }}
                 onExecuteBatchAction={(action, fileIds, folderIds, targetFolderId) =>

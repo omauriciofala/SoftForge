@@ -103,7 +103,7 @@ async def create_mailbox(
 @router.patch("/mailboxes/{account_id}/{mailbox_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def rename_mailbox(
     workspace_id: uuid.UUID,
-    account_id: uuid.UUID,
+    account_id: str,
     mailbox_id: str,
     payload: WebmailMailboxUpdate,
     db: Annotated[AsyncSession, Depends(get_db)],
@@ -118,7 +118,7 @@ async def rename_mailbox(
 @router.delete("/mailboxes/{account_id}/{mailbox_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_mailbox(
     workspace_id: uuid.UUID,
-    account_id: uuid.UUID,
+    account_id: str,
     mailbox_id: str,
     db: Annotated[AsyncSession, Depends(get_db)],
     current_user: Annotated[User, Depends(get_current_user)],
@@ -163,7 +163,7 @@ async def list_threads(
 @router.get("/threads/{account_id}/{thread_id}", response_model=WebmailThreadDetailResponse)
 async def get_thread(
     workspace_id: uuid.UUID,
-    account_id: uuid.UUID,
+    account_id: str,
     thread_id: str,
     db: Annotated[AsyncSession, Depends(get_db)],
     current_user: Annotated[User, Depends(get_current_user)],
@@ -400,7 +400,7 @@ async def delete_signature(
 @router.get("/accounts/{account_id}/vacation", response_model=WebmailVacationResponse)
 async def get_vacation(
     workspace_id: uuid.UUID,
-    account_id: uuid.UUID,
+    account_id: str,
     db: Annotated[AsyncSession, Depends(get_db)],
     current_user: Annotated[User, Depends(get_current_user)],
     membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.VIEWER))],
@@ -411,7 +411,7 @@ async def get_vacation(
 @router.put("/accounts/{account_id}/vacation", response_model=WebmailVacationResponse)
 async def update_vacation(
     workspace_id: uuid.UUID,
-    account_id: uuid.UUID,
+    account_id: str,
     payload: WebmailVacationUpdate,
     db: Annotated[AsyncSession, Depends(get_db)],
     current_user: Annotated[User, Depends(get_current_user)],
@@ -425,7 +425,7 @@ async def update_vacation(
 @router.get("/accounts/{account_id}/forwarding", response_model=WebmailForwardingRuleRead)
 async def get_forwarding(
     workspace_id: uuid.UUID,
-    account_id: uuid.UUID,
+    account_id: str,
     db: Annotated[AsyncSession, Depends(get_db)],
     current_user: Annotated[User, Depends(get_current_user)],
     membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.VIEWER))],
@@ -438,7 +438,7 @@ async def get_forwarding(
 @router.put("/accounts/{account_id}/forwarding", response_model=WebmailForwardingRuleRead)
 async def update_forwarding(
     workspace_id: uuid.UUID,
-    account_id: uuid.UUID,
+    account_id: str,
     payload: WebmailForwardingRuleUpdate,
     db: Annotated[AsyncSession, Depends(get_db)],
     current_user: Annotated[User, Depends(get_current_user)],
@@ -532,7 +532,7 @@ async def admin_create_account(
 @router.put("/admin/accounts/{account_id}", response_model=WebmailAccountSummary)
 async def admin_update_account(
     workspace_id: uuid.UUID,
-    account_id: uuid.UUID,
+    account_id: str,
     payload: WebmailAdminAccountUpdate,
     db: Annotated[AsyncSession, Depends(get_db)],
     current_user: Annotated[User, Depends(get_current_user)],
@@ -544,7 +544,7 @@ async def admin_update_account(
 @router.put("/admin/accounts/{account_id}/members", response_model=WebmailAccountSummary)
 async def admin_replace_account_members(
     workspace_id: uuid.UUID,
-    account_id: uuid.UUID,
+    account_id: str,
     payload: WebmailAccountMembersUpdate,
     db: Annotated[AsyncSession, Depends(get_db)],
     current_user: Annotated[User, Depends(get_current_user)],
