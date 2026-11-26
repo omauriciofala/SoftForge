@@ -434,9 +434,66 @@ async def _fetch_bound_tasks_for_sessions(
             "code": task.code,
             "title": task.title,
             "status": task.status,
+            "agent_conversation_id": getattr(task, "agent_conversation_id", None),
+            "agent_profile": getattr(task, "agent_profile", None),
         }
         for sid, (_, task) in best_by_sid.items()
     }
+
+
+_SAFE_CONVERSATION_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{3,127}$")
+
+
+def _validate_resume_conversation_id(raw: str | None) -> str | None:
+    if raw is None:
+        return None
+    cleaned = raw.strip()
+    if not cleaned:
+        return None
+    if not _SAFE_CONVERSATION_ID_RE.match(cleaned):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Identificador de conversa inválido para retomada: '{cleaned}'.",
+        )
+    return cleaned
+
+
+async def _sync_captured_conversation_to_dev_task(
+    db: AsyncSession | None,
+    workspace_id: uuid.UUID,
+    raw_sessions: list[dict[str, Any]],
+    bound_map: dict[str, dict[str, Any]],
+) -> None:
+    if db is None or not bound_map:
+        return
+    try:
+        from src.slices.dev_tasks.models import DevTask
+
+        dirty = False
+        for raw in raw_sessions:
+            sid = str(raw.get("id", ""))
+            prof = str(raw.get("profile", ""))
+            captured = str(raw.get("agent_conversation_id") or "").strip() or None
+            if not captured or not _is_agent_profile(prof):
+                continue
+            bound = bound_map.get(sid)
+            if not bound:
+                continue
+            if bound.get("agent_conversation_id") == captured and bound.get("agent_profile") == prof:
+                continue
+            task_uuid = uuid.UUID(str(bound["id"]))
+            task_row = await db.get(DevTask, task_uuid)
+            if task_row and task_row.workspace_id == workspace_id:
+                task_row.agent_conversation_id = captured
+                task_row.agent_profile = prof
+                bound["agent_conversation_id"] = captured
+                bound["agent_profile"] = prof
+                dirty = True
+        if dirty:
+            await db.flush()
+            await db.commit()
+    except Exception as exc:
+        logger.debug("Sync de agent_conversation_id ignorado: %s", exc)
 
 
 async def _handle_unfinished_task_on_close(
@@ -521,12 +578,15 @@ async def _enrich_host_session_dict(
     raw_copy = dict(raw_session)
     sid = str(raw_copy.get("id", ""))
     prof = str(raw_copy.get("profile", "host_bash"))
+    raw_copy.setdefault("agent_conversation_id", None)
     if not _is_agent_profile(prof) or sid in _get_ephemeral_session_ids(str(workspace_id)):
         raw_copy.setdefault("task_code", None)
         raw_copy.setdefault("task_persisted", False)
         raw_copy.setdefault("task_id", None)
         raw_copy.setdefault("task_title", None)
         raw_copy.setdefault("task_status", None)
+        raw_copy.setdefault("task_agent_conversation_id", None)
+        raw_copy.setdefault("task_agent_profile", None)
         return raw_copy
 
     prov_code = _get_stored_provisional_code(sid, str(raw_copy.get("title") or ""))
@@ -536,6 +596,7 @@ async def _enrich_host_session_dict(
         [sid],
         {sid: prov_code} if prov_code else {},
     )
+    await _sync_captured_conversation_to_dev_task(db, workspace_id, [raw_copy], bound_map)
     bound = bound_map.get(sid)
     if bound:
         _clear_provisional_code(sid)
@@ -545,6 +606,8 @@ async def _enrich_host_session_dict(
         raw_copy["task_id"] = bound["id"]
         raw_copy["task_title"] = bound["title"]
         raw_copy["task_status"] = bound["status"]
+        raw_copy["task_agent_conversation_id"] = bound.get("agent_conversation_id")
+        raw_copy["task_agent_profile"] = bound.get("agent_profile")
     else:
         if not prov_code:
             prov_code = await _generate_unique_provisional_code(db, workspace_id)
@@ -555,6 +618,8 @@ async def _enrich_host_session_dict(
         raw_copy["task_id"] = None
         raw_copy["task_title"] = None
         raw_copy["task_status"] = None
+        raw_copy["task_agent_conversation_id"] = None
+        raw_copy["task_agent_profile"] = None
     return raw_copy
 
 RING_BUFFER_CAPACITY = 1024 * 1024  # 1 MiB
@@ -1307,6 +1372,9 @@ async def list_terminal_sessions(
         bound_map = await _fetch_bound_tasks_for_sessions(
             db, workspace_id, agent_sids, provisional_by_sid
         )
+        await _sync_captured_conversation_to_dev_task(
+            db, workspace_id, visible_raw_sessions, bound_map
+        )
         used_prov_in_batch: set[str] = {
             b["code"] for b in bound_map.values() if b.get("code")
         }
@@ -1318,6 +1386,7 @@ async def list_terminal_sessions(
             last_act = float(raw_copy.get("last_activity_at", 0.0))
             created = float(raw_copy.get("created_at", 0.0))
             bridge_state = raw_copy.pop("activity_state", None)
+            raw_copy.setdefault("agent_conversation_id", None)
             state = compute_session_activity_state(
                 session_id=sid,
                 profile=prof,
@@ -1333,6 +1402,8 @@ async def list_terminal_sessions(
                 "task_id": None,
                 "task_title": None,
                 "task_status": None,
+                "task_agent_conversation_id": None,
+                "task_agent_profile": None,
             }
             if _is_agent_profile(prof) and sid not in ephemeral_ids:
                 bound = bound_map.get(sid)
@@ -1345,6 +1416,8 @@ async def list_terminal_sessions(
                         "task_id": bound["id"],
                         "task_title": bound["title"],
                         "task_status": bound["status"],
+                        "task_agent_conversation_id": bound.get("agent_conversation_id"),
+                        "task_agent_profile": bound.get("agent_profile"),
                     }
                 else:
                     prov_code = provisional_by_sid.get(sid)
@@ -1393,11 +1466,21 @@ async def create_terminal_session(
     ws_str = str(workspace_id)
 
     if req.profile != "container_shell":
+        clean_resume_id = _validate_resume_conversation_id(req.resume_conversation_id)
         provisional_code: str | None = None
         resolved_title = req.title
+        explicit_task_code = (
+            req.task_code.strip().upper()
+            if req.task_code and _AGENT_TASK_CODE_RE.match(req.task_code.strip().upper())
+            else None
+        )
         if _is_agent_profile(req.profile) and not req.ephemeral:
-            provisional_code = await _generate_unique_provisional_code(db, workspace_id)
-            resolved_title = provisional_code
+            if explicit_task_code:
+                resolved_title = explicit_task_code
+                provisional_code = explicit_task_code
+            else:
+                provisional_code = await _generate_unique_provisional_code(db, workspace_id)
+                resolved_title = provisional_code
         elif req.ephemeral and not resolved_title:
             resolved_title = req.profile
 
@@ -1413,6 +1496,8 @@ async def create_terminal_session(
             "rows": req.rows,
             "skip_permissions": req.skip_permissions,
         }
+        if clean_resume_id:
+            bridge_payload["resume_conversation_id"] = clean_resume_id
         if req.ephemeral:
             bridge_payload["active_task_marker"] = None
 
@@ -1491,25 +1576,31 @@ async def spawn_agent_session_for_task(
     ephemeral: bool = False,
     cols: int = 120,
     rows: int = 34,
+    resume_conversation_id: str | None = None,
 ) -> TerminalSessionResponse:
-    """Dispara sessão PTY limpa do agente com prompt inicial e marcador do safety-gate."""
+    """Dispara sessão PTY limpa ou retomada do agente com prompt inicial e marcador opcional."""
     ws_str = str(workspace_id)
     clean_code = task_code.strip().upper()
+    clean_resume_id = _validate_resume_conversation_id(resume_conversation_id)
+    bridge_payload: dict[str, Any] = {
+        "cmd": "create",
+        "workspace_id": ws_str,
+        "user_id": str(user_id),
+        "user_email": user_email,
+        "profile": profile,
+        "title": clean_code,
+        "cwd": cwd,
+        "cols": cols,
+        "rows": rows,
+        "skip_permissions": skip_permissions,
+        "initial_prompt": initial_prompt,
+        "active_task_marker": None if ephemeral else active_task_marker,
+    }
+    if clean_resume_id:
+        bridge_payload["resume_conversation_id"] = clean_resume_id
+
     bridge_res = await _bridge_rpc(
-        {
-            "cmd": "create",
-            "workspace_id": ws_str,
-            "user_id": str(user_id),
-            "user_email": user_email,
-            "profile": profile,
-            "title": clean_code,
-            "cwd": cwd,
-            "cols": cols,
-            "rows": rows,
-            "skip_permissions": skip_permissions,
-            "initial_prompt": initial_prompt,
-            "active_task_marker": None if ephemeral else active_task_marker,
-        },
+        bridge_payload,
         timeout=6.0,
     )
     if not bridge_res:
@@ -1527,6 +1618,7 @@ async def spawn_agent_session_for_task(
         )
     sess_payload = dict(bridge_res["session"])
     sess_payload["title"] = clean_code
+    sess_payload.setdefault("agent_conversation_id", clean_resume_id)
     if ephemeral:
         _mark_ephemeral_session(
             str(sess_payload["id"]),

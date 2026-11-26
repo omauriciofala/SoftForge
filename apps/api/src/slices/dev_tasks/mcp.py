@@ -182,6 +182,8 @@ TOOLS_DEFINITIONS = [
                 "assigned_agent": {"type": "string"},
                 "code": {"type": "string"},
                 "terminal_session_id": {"type": "string"},
+                "agent_conversation_id": {"type": "string"},
+                "agent_profile": {"type": "string"},
                 "workspace_id": {"type": "string"},
             },
             "required": ["title"],
@@ -315,6 +317,8 @@ TOOLS_DEFINITIONS = [
                 "task_id": {"type": "string"},
                 "agent_name": {"type": "string"},
                 "terminal_session_id": {"type": "string"},
+                "agent_conversation_id": {"type": "string"},
+                "agent_profile": {"type": "string"},
                 "workspace_id": {"type": "string"},
             },
             "required": ["task_id", "agent_name"],
@@ -335,6 +339,8 @@ TOOLS_DEFINITIONS = [
                     "enum": ["progress", "decision", "blocker", "verification", "homologation"],
                     "default": "progress",
                 },
+                "agent_conversation_id": {"type": "string", "description": "ID nativo opcional da conversa do agente CLI para vincular à tarefa"},
+                "agent_profile": {"type": "string", "description": "Perfil opcional do agente CLI (agy, claude, codex, opencode, hermes)"},
                 "workspace_id": {"type": "string"},
             },
             "required": ["task_id", "content"],
@@ -464,6 +470,8 @@ async def execute_slice_tool(
                 "project_name": t.project_name,
                 "project_slug": t.project_slug,
                 "terminal_session_id": t.terminal_session_id,
+                "agent_conversation_id": t.agent_conversation_id,
+                "agent_profile": t.agent_profile,
                 "slice_name": t.slice_name,
                 "title": t.title,
                 "instruction": t.instruction,
@@ -521,6 +529,8 @@ async def execute_slice_tool(
             "assigned_agent": arguments.get("assigned_agent") or "antigravity",
             "code": arguments.get("code"),
             "terminal_session_id": arguments.get("terminal_session_id"),
+            "agent_conversation_id": arguments.get("agent_conversation_id"),
+            "agent_profile": arguments.get("agent_profile"),
         }
         if arguments.get("domain_target"):
             create_kwargs["domain_target"] = str(arguments["domain_target"]).strip()
@@ -609,6 +619,8 @@ async def execute_slice_tool(
                 task_ref,
                 agent_name,
                 terminal_session_id=arguments.get("terminal_session_id"),
+                agent_conversation_id=arguments.get("agent_conversation_id"),
+                agent_profile=arguments.get("agent_profile"),
             )
             task_dict = DevTaskResponse.model_validate(task).model_dump(mode="json")
             await session.commit()
@@ -628,6 +640,15 @@ async def execute_slice_tool(
             content=arguments["content"],
         )
         note = await add_dev_task_note(session, ws_id, task_ref, note_req)
+        conv_id = str(arguments.get("agent_conversation_id") or "").strip()
+        prof = str(arguments.get("agent_profile") or "").strip()
+        if conv_id or prof:
+            task_obj = await resolve_dev_task_by_ref(session, ws_id, task_ref)
+            if conv_id:
+                task_obj.agent_conversation_id = conv_id
+            if prof:
+                task_obj.agent_profile = prof
+            await session.flush()
         await session.commit()
         return {
             "content": [

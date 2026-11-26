@@ -48,7 +48,7 @@ import {
   InterviewWorkspaceModal,
 } from "./InterviewWorkspaceModal";
 import { AnswerQuestionModal } from "./AnswerQuestionModal";
-import type { AnswerQuestionResponse } from "./interviewApi";
+import { type AnswerQuestionResponse, resumeTaskConversation } from "./interviewApi";
 import { TaskPromptModal } from "./TaskPromptModal";
 import type { DevTaskSelfEvaluation } from "./interviewUtils";
 import { estimatePromptTokens } from "./promptEditorUtils";
@@ -127,6 +127,8 @@ export interface DevTask {
   code?: string;
   formatted_number: string;
   terminal_session_id?: string | null;
+  agent_conversation_id?: string | null;
+  agent_profile?: string | null;
   parent_task_id?: string | null;
   slice_name: string;
   workspace_id: string;
@@ -330,6 +332,8 @@ export const DevTasksView: React.FC = () => {
   const [selectedTaskDetail, setSelectedTaskDetail] = useState<DevTask | null>(null);
   const [copiedRef, setCopiedRef] = useState<string | null>(null);
   const [copiedExecRef, setCopiedExecRef] = useState<string | null>(null);
+  const [copiedConversationRef, setCopiedConversationRef] = useState<string | null>(null);
+  const [resumingTaskId, setResumingTaskId] = useState<string | null>(null);
 
   // Estado de homologação (Concluir / Devolver) e disparo PTY (ExecuteTaskModal)
   const [isApproving, setIsApproving] = useState(false);
@@ -898,8 +902,36 @@ export const DevTasksView: React.FC = () => {
 
   const handleOpenAgentSession = (task: DevTask) => {
     if (!task.terminal_session_id) return;
-    const profile = resolveDefaultAgentProfile(task.assigned_agent);
+    const profile = resolveDefaultAgentProfile(task.agent_profile || task.assigned_agent);
     navigate(`/ia/${profile}?session=${encodeURIComponent(task.terminal_session_id)}`);
+  };
+
+  const handleCopyConversationId = (task: DevTask) => {
+    const convId = (task.agent_conversation_id || "").trim();
+    if (!convId) return;
+    void navigator.clipboard.writeText(convId);
+    setCopiedConversationRef(task.id);
+    setTimeout(() => setCopiedConversationRef(null), 2000);
+  };
+
+  const handleResumeConversation = async (task: DevTask) => {
+    if (!activeWorkspace || !task.agent_conversation_id || resumingTaskId) return;
+    setActionError(null);
+    setResumingTaskId(task.id);
+    try {
+      const res = await resumeTaskConversation(activeWorkspace.id, task.id);
+      setTasks((prev) => prev.map((t) => (t.id === res.task.id ? res.task : t)));
+      if (selectedTaskId === res.task.id) {
+        setSelectedTaskDetail(res.task);
+      }
+      navigate(`/ia/${res.agent_profile}?session=${encodeURIComponent(res.session_id)}`);
+    } catch (err: unknown) {
+      setActionError(
+        err instanceof Error ? err.message : "Erro ao retomar conversa da tarefa."
+      );
+    } finally {
+      setResumingTaskId(null);
+    }
   };
 
   const handleTaskExecuted = (result: DevTaskExecuteResponse, autoOpen: boolean) => {
@@ -1428,6 +1460,20 @@ export const DevTasksView: React.FC = () => {
                           />
                         </>
                       )}
+                      {task.agent_conversation_id && !task.terminal_session_id && (
+                        <>
+                          <ActionMenuSeparator />
+                          <ActionMenuItem
+                            icon={<IconRotate2 size={14} />}
+                            label={
+                              resumingTaskId === task.id
+                                ? "Retomando..."
+                                : "Retomar conversa"
+                            }
+                            onClick={() => void handleResumeConversation(task)}
+                          />
+                        </>
+                      )}
                       <ActionMenuSeparator />
                       <ActionMenuItem
                         icon={
@@ -1758,6 +1804,24 @@ export const DevTasksView: React.FC = () => {
                         <span>Abrir Sessão</span>
                       </Button>
                     )}
+                  {selectedTask.agent_conversation_id &&
+                    !selectedTask.terminal_session_id && (
+                      <Button
+                        size="sm"
+                        variant="default"
+                        data-testid="drawer-resume-conversation-btn"
+                        disabled={resumingTaskId === selectedTask.id}
+                        onClick={() => void handleResumeConversation(selectedTask)}
+                        className="h-7 px-2.5 text-[11px] gap-1"
+                      >
+                        <IconRotate2 size={13} />
+                        <span>
+                          {resumingTaskId === selectedTask.id
+                            ? "Retomando..."
+                            : "Retomar conversa"}
+                        </span>
+                      </Button>
+                    )}
                   <Button
                     size="sm"
                     variant="outline"
@@ -1820,6 +1884,32 @@ export const DevTasksView: React.FC = () => {
 
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-mono text-muted-foreground">
                 <span>Agente: {selectedTask.assigned_agent || "autônomo"}</span>
+                {selectedTask.agent_conversation_id && (
+                  <span
+                    data-testid="drawer-agent-conversation-meta"
+                    className="inline-flex items-center gap-1 text-foreground"
+                  >
+                    <span>
+                      Conversa:{" "}
+                      {selectedTask.agent_profile ||
+                        resolveDefaultAgentProfile(selectedTask.assigned_agent)}{" "}
+                      · {selectedTask.agent_conversation_id.slice(0, 8)}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => handleCopyConversationId(selectedTask)}
+                      className="inline-flex h-4 w-4 items-center justify-center rounded text-muted-foreground hover:text-foreground"
+                      title="Copiar ID completo da conversa"
+                      aria-label="Copiar ID completo da conversa"
+                    >
+                      {copiedConversationRef === selectedTask.id ? (
+                        <IconCheck size={11} className="text-emerald-500" />
+                      ) : (
+                        <IconCopy size={11} />
+                      )}
+                    </button>
+                  </span>
+                )}
                 {selectedTask.dev_commit_sha && (
                   <span className="inline-flex items-center gap-1 text-foreground">
                     <IconGitCommit size={12} className="text-primary" />

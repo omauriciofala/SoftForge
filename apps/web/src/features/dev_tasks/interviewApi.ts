@@ -241,6 +241,15 @@ export interface StartInterviewTerminalResponse {
   prompt_preview: string;
 }
 
+export interface ResumeTaskConversationResponse {
+  task: DevTask;
+  session_id: string;
+  agent_profile: InterviewTerminalAgentProfile;
+  agent_conversation_id: string;
+  cwd: string;
+  prompt_preview: string;
+}
+
 export async function startTaskInterviewTerminal(
   workspaceId: string,
   taskId: string,
@@ -248,11 +257,31 @@ export async function startTaskInterviewTerminal(
     agent_profile: InterviewTerminalAgentProfile;
     cols?: number;
     rows?: number;
+    resume_conversation?: boolean;
   }
 ): Promise<StartInterviewTerminalResponse> {
   const res = await AXIOS_INSTANCE.post<StartInterviewTerminalResponse>(
     `/api/v1/workspaces/${workspaceId}/dev-tasks/${taskId}/interview/terminal`,
     payload
+  );
+  return res.data;
+}
+
+export async function resumeTaskConversation(
+  workspaceId: string,
+  taskId: string,
+  payload?: {
+    agent_profile?: InterviewTerminalAgentProfile;
+    cwd?: string;
+    skip_permissions?: boolean;
+    extra_instruction?: string | null;
+    cols?: number;
+    rows?: number;
+  }
+): Promise<ResumeTaskConversationResponse> {
+  const res = await AXIOS_INSTANCE.post<ResumeTaskConversationResponse>(
+    `/api/v1/workspaces/${workspaceId}/dev-tasks/${taskId}/resume-conversation`,
+    payload || {}
   );
   return res.data;
 }

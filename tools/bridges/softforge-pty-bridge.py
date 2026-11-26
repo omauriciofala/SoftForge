@@ -26,6 +26,7 @@ import re
 import shlex
 import shutil
 import signal
+import sqlite3
 import struct
 import subprocess
 import termios
@@ -45,8 +46,21 @@ logger = logging.getLogger("softforge-pty-bridge")
 RING_BUFFER_CAPACITY = 1024 * 1024  # 1 MiB
 MAX_SESSIONS_PER_WORKSPACE = 12
 _SAFE_TASK_CODE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{1,31}$")
+_SAFE_CONVERSATION_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{3,127}$")
 
 _DEFAULT_REPO_ROOT = str(Path(__file__).resolve().parents[2])
+
+
+def validate_conversation_id(raw: str | None) -> str | None:
+    """Valida estritamente o ID de conversa para evitar injeção de flags CLI."""
+    if raw is None:
+        return None
+    cleaned = str(raw).strip()
+    if not cleaned:
+        return None
+    if not _SAFE_CONVERSATION_ID_RE.match(cleaned):
+        raise ValueError(f"Identificador de conversa inválido: {cleaned!r}")
+    return cleaned
 
 
 def _default_config_path() -> Path:
@@ -266,6 +280,22 @@ def _build_runtime_settings(cfg: dict[str, Any]) -> dict[str, Any]:
         ),
         "hosts": cfg.get("hosts") if isinstance(cfg.get("hosts"), list) else ["127.0.0.1", "172.18.0.1"],
         "port": int(os.environ.get("SOFTFORGE_PTY_BRIDGE_PORT") or cfg.get("port") or 9129),
+        "agy_brain_dir": (
+            os.environ.get("SOFTFORGE_AGY_BRAIN_DIR", "").strip()
+            or str(cfg.get("agy_brain_dir") or (Path.home() / ".gemini" / "antigravity-cli" / "brain"))
+        ),
+        "codex_dir": (
+            os.environ.get("SOFTFORGE_CODEX_DIR", "").strip()
+            or str(cfg.get("codex_dir") or (Path.home() / ".codex"))
+        ),
+        "opencode_db": (
+            os.environ.get("SOFTFORGE_OPENCODE_DB", "").strip()
+            or str(cfg.get("opencode_db") or (Path.home() / ".local" / "share" / "opencode" / "opencode.db"))
+        ),
+        "hermes_db": (
+            os.environ.get("SOFTFORGE_HERMES_DB", "").strip()
+            or str(cfg.get("hermes_db") or (Path.home() / ".hermes" / "state.db"))
+        ),
     }
 
 
@@ -386,18 +416,25 @@ def _build_profile_argv(
     profile: str,
     skip_permissions: bool,
     initial_prompt: str | None = None,
+    *,
+    resume_conversation_id: str | None = None,
+    new_session_id: str | None = None,
 ) -> list[str]:
     profile_meta = PROFILES.get(profile)
     if not profile_meta:
         raise ValueError(f"Perfil de terminal inválido: {profile}")
 
     prompt = (initial_prompt or "").strip()
+    rid = validate_conversation_id(resume_conversation_id)
+    nsid = validate_conversation_id(new_session_id)
     binary = str(profile_meta.get("bin") or profile_meta["argv"][0])
 
     if profile == "agy":
         argv = [binary]
         if skip_permissions:
             argv.append("--dangerously-skip-permissions")
+        if rid:
+            argv.extend(["-r", rid])
         if prompt:
             argv.extend(["-i", prompt])
         return argv
@@ -406,6 +443,10 @@ def _build_profile_argv(
         argv = [binary]
         if skip_permissions:
             argv.append("--dangerously-skip-permissions")
+        if rid:
+            argv.extend(["--resume", rid])
+        elif nsid:
+            argv.extend(["--session-id", nsid])
         if prompt:
             argv.append(prompt)
         return argv
@@ -414,6 +455,8 @@ def _build_profile_argv(
         codex_argv = [binary, "--no-daemon"]
         if skip_permissions:
             codex_argv.append("--dangerously-bypass-approvals-and-sandbox")
+        if rid:
+            codex_argv.extend(["resume", rid])
         if prompt:
             codex_argv.append(prompt)
         qbin = shlex.quote(binary)
@@ -429,16 +472,187 @@ def _build_profile_argv(
         argv = [binary]
         if skip_permissions:
             argv.append("--auto")
+        if rid:
+            argv.extend(["-s", rid])
         if prompt:
             argv.extend(["--prompt", prompt])
         return argv
 
     if profile == "hermes":
-        if prompt:
-            return [binary, "chat", "--tui", "-q", prompt]
+        if rid or prompt:
+            argv = [binary, "chat", "--tui"]
+            if rid:
+                argv.extend(["-r", rid])
+            if prompt:
+                argv.extend(["-q", prompt])
+            return argv
         return list(profile_meta["argv"])
 
     return list(profile_meta["argv"])
+
+
+def _snapshot_agy_brains(brain_dir: Path) -> set[str]:
+    if not brain_dir.is_dir():
+        return set()
+    try:
+        return {p.name for p in brain_dir.iterdir() if p.is_dir()}
+    except OSError:
+        return set()
+
+
+def _detect_agy_conversation_id(
+    brain_dir: Path,
+    before_names: set[str],
+    started_at: float,
+) -> str | None:
+    if not brain_dir.is_dir():
+        return None
+    candidates: list[tuple[float, str]] = []
+    try:
+        for p in brain_dir.iterdir():
+            if not p.is_dir():
+                continue
+            name = p.name
+            if not _SAFE_CONVERSATION_ID_RE.match(name):
+                continue
+            try:
+                mtime = p.stat().st_mtime
+            except OSError:
+                continue
+            if name not in before_names or mtime >= started_at - 1.0:
+                candidates.append((mtime, name))
+    except OSError:
+        return None
+    if not candidates:
+        return None
+    candidates.sort(reverse=True)
+    return candidates[0][1]
+
+
+def _detect_codex_conversation_id(
+    codex_dir: Path,
+    cwd: str,
+    started_at: float,
+) -> str | None:
+    if not codex_dir.is_dir():
+        return None
+    db_files = sorted(
+        codex_dir.glob("state_*.sqlite"),
+        key=lambda p: p.stat().st_mtime if p.exists() else 0.0,
+        reverse=True,
+    )
+    if not db_files:
+        return None
+    min_ms = int((started_at - 2.0) * 1000)
+    for db_path in db_files[:2]:
+        try:
+            con = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=0.5)
+            try:
+                row = con.execute(
+                    "SELECT id FROM threads WHERE cwd = ? AND created_at_ms >= ? ORDER BY created_at_ms DESC LIMIT 1",
+                    (cwd, min_ms),
+                ).fetchone()
+                if not row:
+                    row = con.execute(
+                        "SELECT id FROM threads WHERE created_at_ms >= ? ORDER BY created_at_ms DESC LIMIT 1",
+                        (min_ms,),
+                    ).fetchone()
+                if row and row[0]:
+                    cand = validate_conversation_id(str(row[0]))
+                    if cand:
+                        return cand
+            finally:
+                con.close()
+        except Exception:
+            continue
+    return None
+
+
+def _detect_opencode_conversation_id(
+    opencode_db: Path,
+    cwd: str,
+    started_at: float,
+) -> str | None:
+    if not opencode_db.is_file():
+        return None
+    min_ms = int((started_at - 2.0) * 1000)
+    min_sec = started_at - 2.0
+    try:
+        con = sqlite3.connect(f"file:{opencode_db}?mode=ro", uri=True, timeout=0.5)
+        try:
+            row = con.execute(
+                "SELECT id FROM session_v2 WHERE (directory = ? OR path = ?) "
+                "AND (time_created >= ? OR (time_created < 10000000000 AND time_created >= ?)) "
+                "ORDER BY time_created DESC LIMIT 1",
+                (cwd, cwd, min_ms, min_sec),
+            ).fetchone()
+            if not row:
+                row = con.execute(
+                    "SELECT id FROM session_v2 WHERE "
+                    "(time_created >= ? OR (time_created < 10000000000 AND time_created >= ?)) "
+                    "ORDER BY time_created DESC LIMIT 1",
+                    (min_ms, min_sec),
+                ).fetchone()
+            if row and row[0]:
+                return validate_conversation_id(str(row[0]))
+        finally:
+            con.close()
+    except Exception:
+        return None
+    return None
+
+
+def _parse_hermes_ts(val: Any) -> float | None:
+    if val is None:
+        return None
+    if isinstance(val, (int, float)):
+        fval = float(val)
+        return fval / 1000.0 if fval > 1e12 else fval
+    raw = str(val).strip()
+    if not raw:
+        return None
+    try:
+        fval = float(raw)
+        return fval / 1000.0 if fval > 1e12 else fval
+    except ValueError:
+        pass
+    try:
+        dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        return dt.timestamp()
+    except ValueError:
+        return None
+
+
+def _detect_hermes_conversation_id(
+    hermes_db: Path,
+    cwd: str,
+    started_at: float,
+) -> str | None:
+    if not hermes_db.is_file():
+        return None
+    try:
+        con = sqlite3.connect(f"file:{hermes_db}?mode=ro", uri=True, timeout=0.5)
+        try:
+            rows = con.execute(
+                "SELECT id, cwd, started_at FROM sessions ORDER BY rowid DESC LIMIT 20"
+            ).fetchall()
+            fallback_id: str | None = None
+            for sid_raw, row_cwd, row_started in rows:
+                ts = _parse_hermes_ts(row_started)
+                if ts is not None and ts < started_at - 2.0:
+                    continue
+                cand = validate_conversation_id(str(sid_raw))
+                if not cand:
+                    continue
+                if str(row_cwd or "").strip() == cwd:
+                    return cand
+                if fallback_id is None:
+                    fallback_id = cand
+            return fallback_id
+        finally:
+            con.close()
+    except Exception:
+        return None
 
 
 class RingBuffer:
@@ -553,6 +767,8 @@ class HostPtySession:
     closed: bool = False
     awaiting_first_visible_output: bool = False
     in_temp_alt_screen: bool = False
+    agent_conversation_id: str | None = None
+    _conv_watch_task: asyncio.Task[None] | None = field(default=None, repr=False)
 
     @property
     def is_alive(self) -> bool:
@@ -620,6 +836,7 @@ class HostPtySession:
             "last_activity_at": self.last_activity_at,
             "attached_clients": len(self.subscribers),
             "activity_state": self.activity_state,
+            "agent_conversation_id": self.agent_conversation_id,
         }
 
 
@@ -911,6 +1128,61 @@ class BridgeServer:
                 max_num = num
         return f"#{max_num + 1:02d}"
 
+    async def _watch_session_conversation_id(
+        self,
+        session: HostPtySession,
+        before_agy: set[str],
+    ) -> None:
+        """Watcher leve read-only pós-spawn para capturar IDs nativos dos CLIs sem travar."""
+        started_at = session.created_at
+        for _ in range(25):
+            if session.closed or session.agent_conversation_id:
+                return
+            await asyncio.sleep(1.0)
+            if session.closed or session.agent_conversation_id:
+                return
+            found: str | None = None
+            try:
+                if session.profile == "agy":
+                    found = await asyncio.to_thread(
+                        _detect_agy_conversation_id,
+                        Path(_RUNTIME["agy_brain_dir"]),
+                        before_agy,
+                        started_at,
+                    )
+                elif session.profile == "codex":
+                    found = await asyncio.to_thread(
+                        _detect_codex_conversation_id,
+                        Path(_RUNTIME["codex_dir"]),
+                        session.cwd,
+                        started_at,
+                    )
+                elif session.profile == "opencode":
+                    found = await asyncio.to_thread(
+                        _detect_opencode_conversation_id,
+                        Path(_RUNTIME["opencode_db"]),
+                        session.cwd,
+                        started_at,
+                    )
+                elif session.profile == "hermes":
+                    found = await asyncio.to_thread(
+                        _detect_hermes_conversation_id,
+                        Path(_RUNTIME["hermes_db"]),
+                        session.cwd,
+                        started_at,
+                    )
+            except Exception:
+                found = None
+            if found:
+                session.agent_conversation_id = found
+                logger.info(
+                    "Conversa capturada: session=%s profile=%s agent_conversation_id=%s",
+                    session.session_id,
+                    session.profile,
+                    found,
+                )
+                return
+
     def _spawn_session(
         self,
         *,
@@ -925,6 +1197,7 @@ class BridgeServer:
         skip_permissions: bool = True,
         initial_prompt: str | None = None,
         active_task_marker: dict[str, Any] | None = None,
+        resume_conversation_id: str | None = None,
     ) -> HostPtySession:
         ws_sessions = [
             s for s in self._sessions.values() if s.workspace_id == workspace_id and s.is_alive
@@ -937,10 +1210,11 @@ class BridgeServer:
             raise ValueError(f"Perfil de terminal inválido: {profile}")
 
         prompt_clean = (initial_prompt or "").strip()
+        rid = validate_conversation_id(resume_conversation_id)
         resolved_cwd = _resolve_safe_cwd(
             cwd,
             profile_meta["default_cwd"],
-            dev_only=bool(prompt_clean or active_task_marker),
+            dev_only=bool(prompt_clean or active_task_marker or rid),
         )
 
         cols = max(20, min(500, int(cols or 120)))
@@ -950,7 +1224,23 @@ class BridgeServer:
             workspace_id, profile
         )
 
-        argv = _build_profile_argv(profile, skip_permissions, prompt_clean or None)
+        new_claude_sid: str | None = None
+        if not rid and profile == "claude":
+            new_claude_sid = str(uuid.uuid4())
+        pre_conv_id = rid or new_claude_sid
+        before_agy = (
+            _snapshot_agy_brains(Path(_RUNTIME["agy_brain_dir"]))
+            if profile == "agy" and not pre_conv_id
+            else set()
+        )
+
+        argv = _build_profile_argv(
+            profile,
+            skip_permissions,
+            prompt_clean or None,
+            resume_conversation_id=rid,
+            new_session_id=new_claude_sid,
+        )
         marker_code = (
             str(active_task_marker.get("code") or active_task_marker.get("task_code") or "").strip().upper()
             if isinstance(active_task_marker, dict)
@@ -1051,6 +1341,7 @@ class BridgeServer:
             rows=rows,
             pid=pid,
             master_fd=master_fd,
+            agent_conversation_id=pre_conv_id,
         )
         if profile == "agy":
             init_cmd_label = (
@@ -1066,6 +1357,10 @@ class BridgeServer:
 
         loop = asyncio.get_running_loop()
         loop.add_reader(master_fd, self._on_master_readable, session)
+        if not pre_conv_id and profile in ("agy", "codex", "opencode", "hermes"):
+            session._conv_watch_task = loop.create_task(
+                self._watch_session_conversation_id(session, before_agy)
+            )
         logger.info(
             "Sessão PTY iniciada: id=%s profile=%s pid=%s cwd=%s workspace=%s",
             session_id,
@@ -1249,6 +1544,8 @@ class BridgeServer:
         if session.closed:
             return
         session.closed = True
+        if session._conv_watch_task and not session._conv_watch_task.done():
+            session._conv_watch_task.cancel()
         loop = asyncio.get_running_loop()
         try:
             loop.remove_reader(session.master_fd)
@@ -1363,6 +1660,7 @@ class BridgeServer:
                     skip_permissions=skip_permissions,
                     initial_prompt=req.get("initial_prompt"),
                     active_task_marker=req.get("active_task_marker"),
+                    resume_conversation_id=req.get("resume_conversation_id"),
                 )
                 writer.write((json.dumps({"ok": True, "session": session.to_dict()}) + "\n").encode("utf-8"))
                 await writer.drain()

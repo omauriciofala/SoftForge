@@ -78,6 +78,9 @@ export interface TerminalSessionItem {
   task_id?: string | null;
   task_title?: string | null;
   task_status?: string | null;
+  agent_conversation_id?: string | null;
+  task_agent_conversation_id?: string | null;
+  task_agent_profile?: string | null;
 }
 
 export interface TerminalSnippetItem {

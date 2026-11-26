@@ -82,6 +82,8 @@ class DevTaskCreate(BaseModel):
     assigned_agent: str | None = Field(default=None, max_length=100, description="Identificador do agente de IA alocado")
     code: str | None = Field(default=None, max_length=16, description="Código XXX-XXX opcional (ex.: prévia provisória da aba do agente)")
     terminal_session_id: str | None = Field(default=None, max_length=64, description="UUID da sessão PTY do agente vinculada à tarefa")
+    agent_conversation_id: str | None = Field(default=None, max_length=128, description="ID nativo da conversa do agente CLI para retomada")
+    agent_profile: str | None = Field(default=None, max_length=32, description="Perfil do agente CLI dono da conversa (agy, claude, codex, opencode, hermes)")
 
     @field_validator("initial_status")
     @classmethod
@@ -120,6 +122,8 @@ class DevTaskUpdate(BaseModel):
     git_branch: str | None = Field(default=None, max_length=100)
     assigned_agent: str | None = Field(default=None, max_length=100)
     terminal_session_id: str | None = Field(default=None, max_length=64)
+    agent_conversation_id: str | None = Field(default=None, max_length=128)
+    agent_profile: str | None = Field(default=None, max_length=32)
 
     @model_validator(mode="before")
     @classmethod
@@ -202,6 +206,8 @@ class DevTaskConsolidate(BaseModel):
 class DevTaskClaim(BaseModel):
     agent_name: str = Field(min_length=2, max_length=100, description="Nome ou identificador do agente que assume a tarefa")
     terminal_session_id: str | None = Field(default=None, max_length=64, description="UUID da sessão PTY do agente que assumiu a tarefa")
+    agent_conversation_id: str | None = Field(default=None, max_length=128, description="ID nativo da conversa do agente CLI")
+    agent_profile: str | None = Field(default=None, max_length=32, description="Perfil do agente CLI")
 
 
 class DevTaskSubmit(BaseModel):
@@ -262,6 +268,8 @@ class DevTaskResponse(BaseModel):
     code: str = ""
     formatted_number: str = ""
     terminal_session_id: str | None = None
+    agent_conversation_id: str | None = None
+    agent_profile: str | None = None
     parent_task_id: uuid.UUID | None = None
     slice_name: str = "core"
     workspace_id: uuid.UUID
@@ -349,6 +357,10 @@ class DevTaskExecuteRequest(BaseModel):
         max_length=2000,
         description="Instrução adicional opcional fornecida pelo operador no disparo",
     )
+    resume_conversation: bool = Field(
+        default=True,
+        description="Quando verdadeiro e houver agent_conversation_id do mesmo agente salvo na tarefa, retoma a conversa anterior em vez de iniciar limpa",
+    )
 
 
 class DevTaskExecuteResponse(BaseModel):
@@ -367,6 +379,10 @@ class DevTaskInterviewTerminalRequest(BaseModel):
     )
     cols: int = Field(default=120, ge=20, le=500, description="Largura inicial em colunas")
     rows: int = Field(default=34, ge=5, le=200, description="Altura inicial em linhas")
+    resume_conversation: bool = Field(
+        default=True,
+        description="Quando verdadeiro e houver agent_conversation_id do mesmo agente salvo na tarefa, retoma a conversa anterior",
+    )
 
 
 class DevTaskInterviewTerminalResponse(BaseModel):
@@ -375,6 +391,38 @@ class DevTaskInterviewTerminalResponse(BaseModel):
     agent_profile: AgentExecutorProfile
     cwd: str
     prompt_preview: str
+
+
+class DevTaskResumeConversationRequest(BaseModel):
+    agent_profile: AgentExecutorProfile | None = Field(
+        default=None,
+        description="Perfil do agente PTY (padrão: agent_profile salvo na tarefa ou assigned_agent)",
+    )
+    cwd: str | None = Field(
+        default=None,
+        max_length=255,
+        description="Diretório de trabalho DEV/projeto opcional",
+    )
+    extra_instruction: str | None = Field(
+        default=None,
+        max_length=2000,
+        description="Instrução incremental opcional enviada ao retomar a conversa",
+    )
+    skip_permissions: bool = Field(
+        default=True,
+        description="Executa em modo autônomo (--dangerously-skip-permissions / equivalente)",
+    )
+    cols: int = Field(default=120, ge=20, le=500)
+    rows: int = Field(default=34, ge=5, le=200)
+
+
+class DevTaskResumeConversationResponse(BaseModel):
+    task: DevTaskResponse
+    session_id: str
+    agent_profile: AgentExecutorProfile
+    agent_route: str
+    cwd: str
+    resumed_conversation_id: str
 
 
 class DevTaskSelfEvaluationCheck(BaseModel):
