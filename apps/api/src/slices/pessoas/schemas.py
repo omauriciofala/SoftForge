@@ -2,8 +2,9 @@ from __future__ import annotations
 
 import uuid
 from datetime import date, datetime
+from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class PessoasGroupSummary(BaseModel):
@@ -392,3 +393,67 @@ class PessoasMyAddressUpdate(BaseModel):
     addr_city: str | None = Field(default=None, max_length=120)
     addr_state: str | None = Field(default=None, max_length=10)
     addr_ibge_code: str | None = Field(default=None, max_length=20)
+
+
+PixKeyTypeLiteral = Literal["cpf", "cnpj", "email", "phone", "random"]
+BankAccountTypeLiteral = Literal["checking", "savings", "payment"]
+
+
+class PessoasFinancialAccountCreate(BaseModel):
+    label: str | None = Field(default=None, max_length=120)
+    pix_key_type: PixKeyTypeLiteral | None = None
+    pix_key: str | None = Field(default=None, max_length=180)
+    bank_code: str | None = Field(default=None, max_length=20)
+    bank_name: str | None = Field(default=None, max_length=120)
+    agency: str | None = Field(default=None, max_length=30)
+    account_number: str | None = Field(default=None, max_length=40)
+    account_type: BankAccountTypeLiteral | None = None
+    holder_name: str | None = Field(default=None, max_length=160)
+    holder_document: str | None = Field(default=None, max_length=30)
+    is_default: bool = False
+    notes: str | None = None
+
+    @model_validator(mode="after")
+    def validate_pix_or_bank(self) -> PessoasFinancialAccountCreate:
+        has_pix = bool((self.pix_key or "").strip())
+        has_bank = bool((self.bank_name or "").strip() and (self.account_number or "").strip())
+        if not has_pix and not has_bank:
+            raise ValueError("Informe uma Chave PIX ou Banco e Número da Conta.")
+        return self
+
+
+class PessoasFinancialAccountUpdate(BaseModel):
+    label: str | None = Field(default=None, max_length=120)
+    pix_key_type: PixKeyTypeLiteral | None = None
+    pix_key: str | None = Field(default=None, max_length=180)
+    bank_code: str | None = Field(default=None, max_length=20)
+    bank_name: str | None = Field(default=None, max_length=120)
+    agency: str | None = Field(default=None, max_length=30)
+    account_number: str | None = Field(default=None, max_length=40)
+    account_type: BankAccountTypeLiteral | None = None
+    holder_name: str | None = Field(default=None, max_length=160)
+    holder_document: str | None = Field(default=None, max_length=30)
+    is_default: bool | None = None
+    notes: str | None = None
+
+
+class PessoasFinancialAccountRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    workspace_id: uuid.UUID
+    person_id: uuid.UUID
+    label: str | None = None
+    pix_key_type: str | None = None
+    pix_key: str | None = None
+    bank_code: str | None = None
+    bank_name: str | None = None
+    agency: str | None = None
+    account_number: str | None = None
+    account_type: str | None = None
+    holder_name: str | None = None
+    holder_document: str | None = None
+    is_default: bool = False
+    notes: str | None = None
+    created_at: datetime
+    updated_at: datetime

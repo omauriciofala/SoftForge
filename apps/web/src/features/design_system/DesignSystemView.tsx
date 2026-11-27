@@ -19,6 +19,7 @@ import { Switch } from "@/components/ui/switch";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { ActionMenu, ActionMenuItem, ActionMenuSeparator } from "@/components/ui/action-menu";
 import { ChevronActionMenu } from "@/components/ui/chevron-action-menu";
+import { ColumnSelector } from "@/components/ui/column-selector";
 import { ListingFilters, ListingHeader, PageHeader } from "@/components/ui/page-header";
 import { PeriodListingFilters } from "@/components/ui/period-listing-filters";
 import { DataTableCard, EmptyState } from "@/components/ui/data-table-card";
@@ -1278,9 +1279,103 @@ export const DesignSystemView: React.FC = () => {
                   )}
 
                   <CodeSnippetBlock
-                    title="<ActionMenu /> e <ChevronActionMenu />"
+                    title="<ActionMenu />, <ChevronActionMenu /> e <ColumnSelector />"
                     code={CODE_SNIPPETS.actionMenus}
                   />
+                </CardContent>
+              </Card>
+
+              <Card className="border-border">
+                <CardHeader>
+                  <div className="flex items-center justify-between gap-3">
+                    <CardTitle className="text-sm font-bold">
+                      Menu de Colunas (&lt;ColumnSelector /&gt;)
+                    </CardTitle>
+                    <ColumnSelector tableKey="design-menus-acao-demo" />
+                  </div>
+                </CardHeader>
+                <CardContent>
+                  <DataTableCard tableKey="design-menus-acao-demo">
+                    <table className="w-full text-left text-xs border-collapse">
+                      <thead>
+                        <tr className="border-b border-border bg-muted/40 text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+                          <th className="w-12 px-3 py-2 text-center">Ações</th>
+                          <th className="w-24 px-3 py-2">Código</th>
+                          <th className="px-3 py-2">Título</th>
+                          <th className="w-32 px-3 py-2">Responsável</th>
+                          <th className="w-28 px-3 py-2">Status</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-border">
+                        <tr>
+                          <td className="px-3 py-2 text-center">
+                            <ActionMenu title="Ações da linha">
+                              <ActionMenuItem
+                                icon={<IconEye size={14} />}
+                                label="Visualizar"
+                                onClick={() => setLastActionFeedback("Visualizar")}
+                              />
+                              <ActionMenuItem
+                                icon={<IconEdit size={14} />}
+                                label="Editar"
+                                onClick={() => setLastActionFeedback("Editar")}
+                              />
+                            </ActionMenu>
+                          </td>
+                          <td className="px-3 py-2 font-mono font-semibold text-primary">
+                            SF-101
+                          </td>
+                          <td className="px-3 py-2">Portal em tabelas</td>
+                          <td className="px-3 py-2 text-muted-foreground">Ana</td>
+                          <td className="px-3 py-2 text-muted-foreground">Ativo</td>
+                        </tr>
+                        <tr>
+                          <td className="px-3 py-2 text-center">
+                            <ActionMenu title="Ações da linha">
+                              <ActionMenuItem
+                                icon={<IconEye size={14} />}
+                                label="Visualizar"
+                                onClick={() => setLastActionFeedback("Visualizar")}
+                              />
+                              <ActionMenuItem
+                                icon={<IconEdit size={14} />}
+                                label="Editar"
+                                onClick={() => setLastActionFeedback("Editar")}
+                              />
+                            </ActionMenu>
+                          </td>
+                          <td className="px-3 py-2 font-mono font-semibold text-primary">
+                            SF-102
+                          </td>
+                          <td className="px-3 py-2">Filtro de colunas</td>
+                          <td className="px-3 py-2 text-muted-foreground">Bruno</td>
+                          <td className="px-3 py-2 text-muted-foreground">Ativo</td>
+                        </tr>
+                        <tr>
+                          <td className="px-3 py-2 text-center">
+                            <ActionMenu title="Ações da linha">
+                              <ActionMenuItem
+                                icon={<IconEye size={14} />}
+                                label="Visualizar"
+                                onClick={() => setLastActionFeedback("Visualizar")}
+                              />
+                              <ActionMenuItem
+                                icon={<IconEdit size={14} />}
+                                label="Editar"
+                                onClick={() => setLastActionFeedback("Editar")}
+                              />
+                            </ActionMenu>
+                          </td>
+                          <td className="px-3 py-2 font-mono font-semibold text-primary">
+                            SF-103
+                          </td>
+                          <td className="px-3 py-2">Ordem persistida</td>
+                          <td className="px-3 py-2 text-muted-foreground">Carla</td>
+                          <td className="px-3 py-2 text-muted-foreground">Revisão</td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  </DataTableCard>
                 </CardContent>
               </Card>
             </div>

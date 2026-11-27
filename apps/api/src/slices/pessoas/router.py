@@ -15,6 +15,9 @@ from src.slices.brasilapi.service import lookup_cep, lookup_cnpj
 from src.slices.pessoas.schemas import (
     PessoasBootstrapResponse,
     PessoasDependenciesResponse,
+    PessoasFinancialAccountCreate,
+    PessoasFinancialAccountRead,
+    PessoasFinancialAccountUpdate,
     PessoasGroupCreate,
     PessoasGroupRead,
     PessoasGroupUpdate,
@@ -243,6 +246,75 @@ async def move_pessoa_resources(
         person_id,
         payload,
         actor_name=current_user.full_name or current_user.email,
+    )
+
+
+@ws_router.get(
+    "/items/{person_id}/financial-accounts",
+    response_model=list[PessoasFinancialAccountRead],
+)
+async def list_pessoa_financial_accounts(
+    workspace_id: uuid.UUID,
+    person_id: uuid.UUID,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    membership: Annotated[
+        WorkspaceMember,
+        Depends(require_workspace_role(WorkspaceRole.VIEWER)),
+    ],
+) -> list[PessoasFinancialAccountRead]:
+    return await pessoas_service.list_financial_accounts(db, workspace_id, person_id)
+
+
+@ws_router.post(
+    "/items/{person_id}/financial-accounts",
+    response_model=PessoasFinancialAccountRead,
+)
+async def create_pessoa_financial_account(
+    workspace_id: uuid.UUID,
+    person_id: uuid.UUID,
+    payload: PessoasFinancialAccountCreate,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    membership: Annotated[
+        WorkspaceMember,
+        Depends(require_workspace_role(WorkspaceRole.MEMBER)),
+    ],
+) -> PessoasFinancialAccountRead:
+    return await pessoas_service.create_financial_account(db, workspace_id, person_id, payload)
+
+
+@ws_router.patch(
+    "/items/{person_id}/financial-accounts/{account_id}",
+    response_model=PessoasFinancialAccountRead,
+)
+async def update_pessoa_financial_account(
+    workspace_id: uuid.UUID,
+    person_id: uuid.UUID,
+    account_id: uuid.UUID,
+    payload: PessoasFinancialAccountUpdate,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    membership: Annotated[
+        WorkspaceMember,
+        Depends(require_workspace_role(WorkspaceRole.MEMBER)),
+    ],
+) -> PessoasFinancialAccountRead:
+    return await pessoas_service.update_financial_account(
+        db, workspace_id, person_id, account_id, payload
+    )
+
+
+@ws_router.delete("/items/{person_id}/financial-accounts/{account_id}")
+async def delete_pessoa_financial_account(
+    workspace_id: uuid.UUID,
+    person_id: uuid.UUID,
+    account_id: uuid.UUID,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    membership: Annotated[
+        WorkspaceMember,
+        Depends(require_workspace_role(WorkspaceRole.MEMBER)),
+    ],
+) -> dict[str, str]:
+    return await pessoas_service.delete_financial_account(
+        db, workspace_id, person_id, account_id
     )
 
 

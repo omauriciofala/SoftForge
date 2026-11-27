@@ -441,7 +441,7 @@ describe("Tarefas #141 & #142 — Vínculo Contato <-> Pessoa + Performance 60fp
     });
   });
 
-  it("exibe CNV-XXXX e link de Página Isolada no Drawer Ficha limpo (sem formulários manuais) e renderiza /crm/conversas/CNV-8F2A para auditoria (#144)", async () => {
+  it("exibe CNV-XXXX e botão Abrir em Tela Cheia no Drawer Ficha (sem target=_blank) e renderiza /crm/conversas/CNV-8F2A para auditoria (#144, 2U7-PMW)", async () => {
     const user = userEvent.setup();
 
     // 1. Confirma que conversa_conversas está registrada em /crm/conversas sem poluir a sidebar
@@ -451,7 +451,7 @@ describe("Tarefas #141 & #142 — Vínculo Contato <-> Pessoa + Performance 60fp
     expect(auditFeat?.showInSidebar).toBe(false);
     expect(getFeatureBasePath(auditFeat!)).toBe("/crm/conversas");
 
-    // 2. Na Caixa de Entrada (/crm/inbox): CNV-8F2A visível, formulários manuais removidos e link target=_blank presente
+    // 2. Na Caixa de Entrada (/crm/inbox): CNV-8F2A visível, botão Abrir em Tela Cheia sem target=_blank
     vi.spyOn(AXIOS_INSTANCE, "get").mockImplementation(async (url: string) => {
       if (url.includes("/conversa/threads/by-ref/CNV-8F2A")) {
         return {
@@ -562,7 +562,7 @@ describe("Tarefas #141 & #142 — Vínculo Contato <-> Pessoa + Performance 60fp
     ).toBeTruthy();
     expect(screen.getAllByText("CNV-8F2A").length).toBeGreaterThanOrEqual(2);
 
-    // Abre o Drawer Ficha e confirma limpeza + card Conversa Atual com link isolado
+    // Abre o Drawer Ficha e confirma limpeza + card Conversa Atual com botão Abrir em Tela Cheia
     await user.click(
       screen.getByRole("button", { name: "Abrir Ficha de Eng. Roberto Horizonte" })
     );
@@ -570,18 +570,34 @@ describe("Tarefas #141 & #142 — Vínculo Contato <-> Pessoa + Performance 60fp
     const fichaCode = await screen.findByTestId("inbox-ficha-thread-code");
     expect(fichaCode.textContent).toBe("CNV-8F2A");
 
-    const isolatedLink = screen.getByTestId(
-      "inbox-ficha-isolated-link"
-    ) as HTMLAnchorElement;
-    expect(isolatedLink.getAttribute("href")).toBe("/crm/conversas/CNV-8F2A");
-    expect(isolatedLink.getAttribute("target")).toBe("_blank");
+    const fullscreenBtn = screen.getByTestId("inbox-ficha-fullscreen-btn");
+    expect(fullscreenBtn.tagName).toBe("BUTTON");
+    expect(fullscreenBtn.getAttribute("target")).toBeNull();
+    expect(fullscreenBtn.textContent).toContain("Abrir em Tela Cheia");
 
     expect(screen.queryByText(/Adicionar \/ Atualizar Atributo/i)).toBeNull();
     expect(screen.queryByText(/Enriquecer via BrasilAPI/i)).toBeNull();
 
+    // Clica para abrir o Modal de Tela Cheia na mesma aba (sem alterar URL)
+    await user.click(fullscreenBtn);
+    const modalDialog = await screen.findByRole("dialog");
+    expect(await within(modalDialog).findByTestId("audit-thread-code")).toHaveTextContent(
+      "CNV-8F2A"
+    );
+    expect(mockNavigate).not.toHaveBeenCalled();
+    expect(
+      within(modalDialog).queryByRole("button", { name: "Abrir na Caixa de Entrada" })
+    ).toBeNull();
+
+    // Fecha via Esc e verifica desmontagem do modal
+    await user.keyboard("{Escape}");
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+
     unmount();
 
-    // 3. Renderiza a Página Isolada /crm/conversas/CNV-8F2A
+    // 3. Renderiza a rota direta /crm/conversas/CNV-8F2A no mesmo Modal de Tela Cheia
     mockRouterState.pathname = "/crm/conversas/CNV-8F2A";
     mockRouterState.segments = ["crm", "conversas", "CNV-8F2A"];
 
@@ -591,8 +607,8 @@ describe("Tarefas #141 & #142 — Vínculo Contato <-> Pessoa + Performance 60fp
     expect(auditCode.textContent).toBe("CNV-8F2A");
     expect(screen.getByText(/#77 · CONSTRUTORA HORIZONTE S\.A\./)).toBeTruthy();
     expect(
-      screen.getByText("Solicito proposta assinada para auditoria.")
-    ).toBeTruthy();
+      screen.getAllByText("Solicito proposta assinada para auditoria.").length
+    ).toBeGreaterThanOrEqual(1);
 
     // Alterna para a aba Mídias & Arquivos (1) e confere o código ARQ-9C10
     await user.click(screen.getByRole("tab", { name: /Mídias & Arquivos \(1\)/i }));

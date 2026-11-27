@@ -23,6 +23,8 @@ from src.slices.financas.schemas import (
     FinancasEntryUpdate,
     FinancasPartyCreate,
     FinancasPartyResponse,
+    FinancasPersonEntryCreate,
+    FinancasPersonOverviewResponse,
     FinancasSettlementCreate,
     FinancasStatementResponse,
     FinancasTagCreate,
@@ -36,6 +38,7 @@ from src.slices.financas.service import (
     create_direct_movement,
     create_entry,
     create_party,
+    create_person_entry,
     create_tag,
     delete_account,
     delete_category,
@@ -43,6 +46,7 @@ from src.slices.financas.service import (
     delete_entry,
     delete_settlement,
     get_cash_flow,
+    get_person_financial_overview,
     get_statement,
     list_accounts_overview,
     list_categories,
@@ -467,3 +471,42 @@ async def financas_create_tag_endpoint(
     ],
 ) -> FinancasTagResponse:
     return await create_tag(db, workspace_id, payload)
+
+
+# 8. Resumo Financeiro e Lançamentos por Pessoa (/crm/inbox & /pessoas)
+@router.get("/person/{person_id}/overview", response_model=FinancasPersonOverviewResponse)
+async def financas_person_overview_endpoint(
+    workspace_id: uuid.UUID,
+    person_id: uuid.UUID,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    membership: Annotated[
+        WorkspaceMember,
+        Depends(require_workspace_role(WorkspaceRole.VIEWER)),
+    ],
+    summary_only: bool = Query(default=False),
+) -> FinancasPersonOverviewResponse:
+    return await get_person_financial_overview(
+        db=db,
+        workspace_id=workspace_id,
+        person_id=person_id,
+        summary_only=summary_only,
+    )
+
+
+@router.post("/person/{person_id}/entries")
+async def financas_create_person_entry_endpoint(
+    workspace_id: uuid.UUID,
+    person_id: uuid.UUID,
+    payload: FinancasPersonEntryCreate,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    membership: Annotated[
+        WorkspaceMember,
+        Depends(require_workspace_role(WorkspaceRole.MEMBER)),
+    ],
+) -> dict[str, Any]:
+    return await create_person_entry(
+        db=db,
+        workspace_id=workspace_id,
+        person_id=person_id,
+        payload=payload,
+    )

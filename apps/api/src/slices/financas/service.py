@@ -10,6 +10,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.slices.brasilapi.service import lookup_cnpj
 from src.slices.conversa.models import ConversaContact
+
+try:
+    from src.slices.pessoas.models import PessoasPerson
+except ModuleNotFoundError:  # pragma: no cover - quando pessoas é podada
+    PessoasPerson = None  # type: ignore[assignment,misc]
 from src.slices.financas.models import (
     FinancasAccount,
     FinancasCategory,
@@ -38,6 +43,9 @@ from src.slices.financas.schemas import (
     FinancasEntryUpdate,
     FinancasPartyCreate,
     FinancasPartyResponse,
+    FinancasPersonEntryCreate,
+    FinancasPersonKpis,
+    FinancasPersonOverviewResponse,
     FinancasSettlementCreate,
     FinancasStatementResponse,
     FinancasTagCreate,
@@ -1257,6 +1265,307 @@ async def _recalculate_entry_totals(
 # =============================================================================
 
 
+async def _build_entry_rows(
+    db: AsyncSession,
+    entries: list[FinancasEntry],
+    deps: dict[str, Any],
+    today_iso: str,
+) -> list[dict[str, Any]]:
+    cat_map = {uuid.UUID(c["id"]): c for c in deps["categories"]}
+    cc_map = {uuid.UUID(cc["id"]): cc for cc in deps["cost_centers"]}
+    acc_map = {uuid.UUID(a["id"]): a for a in deps["accounts"]}
+    pm_map = {uuid.UUID(pm["id"]): pm for pm in deps["payment_methods"]}
+
+    entry_ids = [e.id for e in entries]
+    settlements_by_entry: dict[uuid.UUID, list[dict[str, Any]]] = {}
+    if entry_ids:
+        s_rows = list(
+            (
+                await db.scalars(
+                    select(FinancasSettlement)
+                    .where(FinancasSettlement.entry_id.in_(entry_ids))
+                    .order_by(FinancasSettlement.settlement_date.desc())
+                )
+            ).all()
+        )
+        for s in s_rows:
+            acc_info = acc_map.get(s.account_id)
+            pm_info = pm_map.get(s.payment_method_id) if s.payment_method_id else None
+            settlements_by_entry.setdefault(s.entry_id, []).append(
+                {
+                    "id": str(s.id),
+                    "entry_id": str(s.entry_id),
+                    "account_id": str(s.account_id),
+                    "account_name": acc_info["name"] if acc_info else "Conta Financeira",
+                    "payment_method_id": str(s.payment_method_id) if s.payment_method_id else None,
+                    "payment_method_name": pm_info["name"] if pm_info else "--",
+                    "settlement_date": s.settlement_date,
+                    "principal_amount": round(float(s.principal_amount or 0), 2),
+                    "interest_amount": round(float(s.interest_amount or 0), 2),
+                    "discount_amount": round(float(s.discount_amount or 0), 2),
+                    "net_amount": round(float(s.net_amount or 0), 2),
+                    "document_ref": s.document_ref,
+                    "observations": s.observations,
+                }
+            )
+
+    rows: list[dict[str, Any]] = []
+    for e in entries:
+        cat_info = cat_map.get(e.category_id) if e.category_id else None
+        cc_info = cc_map.get(e.cost_center_id) if e.cost_center_id else None
+        acc_info = acc_map.get(e.account_id) if e.account_id else None
+        pm_info = pm_map.get(e.payment_method_id) if e.payment_method_id else None
+        is_overdue = e.status in ("pending", "partial") and e.due_date < today_iso
+        is_due_today = e.status in ("pending", "partial") and e.due_date == today_iso
+
+        rows.append(
+            {
+                "id": str(e.id),
+                "code": e.code,
+                "entry_type": e.entry_type,
+                "description": e.description,
+                "document_number": e.document_number,
+                "party_id": str(e.party_id) if e.party_id else None,
+                "party_name": e.party_name or "Não vinculado",
+                "party_document": e.party_document,
+                "category_id": str(e.category_id) if e.category_id else None,
+                "category_code": cat_info["code"] if cat_info else None,
+                "category_name": cat_info["name"] if cat_info else None,
+                "cost_center_id": str(e.cost_center_id) if e.cost_center_id else None,
+                "cost_center_code": cc_info["code"] if cc_info else None,
+                "cost_center_name": cc_info["name"] if cc_info else None,
+                "account_id": str(e.account_id) if e.account_id else None,
+                "account_name": acc_info["name"] if acc_info else None,
+                "account_color": acc_info["color"] if acc_info else "#06064D",
+                "payment_method_id": str(e.payment_method_id) if e.payment_method_id else None,
+                "payment_method_name": pm_info["name"] if pm_info else None,
+                "competence_date": e.competence_date,
+                "due_date": e.due_date,
+                "original_amount": round(float(e.original_amount or 0), 2),
+                "discount_amount": round(float(e.discount_amount or 0), 2),
+                "interest_amount": round(float(e.interest_amount or 0), 2),
+                "paid_amount": round(float(e.paid_amount or 0), 2),
+                "balance_amount": round(float(e.balance_amount or 0), 2),
+                "status": e.status,
+                "is_overdue": is_overdue,
+                "is_due_today": is_due_today,
+                "last_settlement_date": e.last_settlement_date,
+                "recurrence_type": e.recurrence_type,
+                "recurrence_frequency": e.recurrence_frequency,
+                "recurrence_group_id": e.recurrence_group_id,
+                "installment_number": e.installment_number,
+                "installment_total": e.installment_total,
+                "tags": e.tags_json or [],
+                "observations": e.observations,
+                "settlements": settlements_by_entry.get(e.id, []),
+                "settlements_count": len(settlements_by_entry.get(e.id, [])),
+            }
+        )
+    return rows
+
+
+async def _resolve_person_party(
+    db: AsyncSession,
+    workspace_id: uuid.UUID,
+    person_id: uuid.UUID,
+    *,
+    provision_if_missing: bool = False,
+    entry_type: str = "receivable",
+) -> tuple[Any, FinancasParty | None]:
+    if PessoasPerson is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Módulo de Pessoas indisponível neste ambiente.",
+        )
+    person = await db.scalar(
+        select(PessoasPerson).where(
+            PessoasPerson.id == person_id,
+            PessoasPerson.workspace_id == workspace_id,
+        )
+    )
+    if not person:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Pessoa não encontrada.",
+        )
+
+    party: FinancasParty | None = None
+    if person.financas_party_id:
+        party = await db.scalar(
+            select(FinancasParty).where(
+                FinancasParty.id == person.financas_party_id,
+                FinancasParty.workspace_id == workspace_id,
+            )
+        )
+    if not party and person.doc_num:
+        party = await db.scalar(
+            select(FinancasParty).where(
+                FinancasParty.workspace_id == workspace_id,
+                FinancasParty.document == person.doc_num,
+            )
+        )
+        if party and provision_if_missing:
+            person.financas_party_id = party.id
+
+    if not party and provision_if_missing:
+        party = FinancasParty(
+            workspace_id=workspace_id,
+            name=person.name[:160],
+            trade_name=(person.profile_name or person.name)[:160],
+            person_type="PJ" if person.person_type == "PJ" else "PF",
+            document=person.doc_num,
+            is_customer=bool(person.is_customer or entry_type == "receivable"),
+            is_supplier=bool(person.is_supplier or entry_type == "payable"),
+            phone=person.ct_whatsapp_phone or person.ct_mobile_phone or person.ct_landline_phone,
+            email=person.ct_main_email,
+            city=person.addr_city,
+            uf=person.addr_state,
+            status=person.status == "active" and not person.is_trashed,
+        )
+        db.add(party)
+        await db.flush()
+        person.financas_party_id = party.id
+
+    return person, party
+
+
+async def get_person_financial_overview(
+    db: AsyncSession,
+    workspace_id: uuid.UUID,
+    person_id: uuid.UUID,
+    summary_only: bool = False,
+) -> FinancasPersonOverviewResponse:
+    _, party = await _resolve_person_party(
+        db,
+        workspace_id,
+        person_id,
+        provision_if_missing=False,
+    )
+    today_iso = date.today().isoformat()
+
+    all_entries: list[FinancasEntry] = []
+    if party is not None:
+        all_entries = list(
+            (
+                await db.scalars(
+                    select(FinancasEntry).where(
+                        FinancasEntry.workspace_id == workspace_id,
+                        FinancasEntry.party_id == party.id,
+                        FinancasEntry.entry_type.in_(("receivable", "payable")),
+                        FinancasEntry.status != "cancelled",
+                    )
+                )
+            ).all()
+        )
+
+    open_receivable = 0.0
+    open_payable = 0.0
+    overdue_count = 0
+    overdue_amount = 0.0
+    paid_total = 0.0
+
+    for entry in all_entries:
+        paid_total += float(entry.paid_amount or 0)
+        if entry.status in ("pending", "partial"):
+            bal = float(entry.balance_amount or 0)
+            if entry.entry_type == "receivable":
+                open_receivable += bal
+            else:
+                open_payable += bal
+            if entry.due_date < today_iso:
+                overdue_count += 1
+                overdue_amount += bal
+
+    kpis = FinancasPersonKpis(
+        open_receivable=round(open_receivable, 2),
+        open_payable=round(open_payable, 2),
+        overdue_count=overdue_count,
+        overdue_amount=round(overdue_amount, 2),
+        paid_total=round(paid_total, 2),
+        total_count=len(all_entries),
+    )
+
+    if summary_only:
+        return FinancasPersonOverviewResponse(
+            person_id=person_id,
+            party_id=party.id if party else None,
+            party_name=(party.trade_name or party.name) if party else None,
+            kpis=kpis,
+            entries=[],
+            deps={},
+        )
+
+    deps = await get_form_dependencies(db, workspace_id)
+    open_entries = sorted(
+        [e for e in all_entries if e.status in ("pending", "partial")],
+        key=lambda e: (0 if e.due_date < today_iso else 1, e.due_date),
+    )
+    paid_entries = sorted(
+        [e for e in all_entries if e.status == "paid"],
+        key=lambda e: e.due_date,
+        reverse=True,
+    )
+    rows = await _build_entry_rows(db, [*open_entries, *paid_entries], deps, today_iso)
+    return FinancasPersonOverviewResponse(
+        person_id=person_id,
+        party_id=party.id if party else None,
+        party_name=(party.trade_name or party.name) if party else None,
+        kpis=kpis,
+        entries=rows,
+        deps=deps,
+    )
+
+
+async def create_person_entry(
+    db: AsyncSession,
+    workspace_id: uuid.UUID,
+    person_id: uuid.UUID,
+    payload: FinancasPersonEntryCreate,
+) -> dict[str, Any]:
+    entry_type = "receivable" if payload.entry_type == "receivable" else "payable"
+    person, party = await _resolve_person_party(
+        db,
+        workspace_id,
+        person_id,
+        provision_if_missing=True,
+        entry_type=entry_type,
+    )
+    if party is None:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Falha ao provisionar favorecido financeiro.",
+        )
+    if entry_type == "receivable" and not person.is_customer:
+        person.is_customer = True
+    elif entry_type == "payable" and not person.is_supplier:
+        person.is_supplier = True
+
+    entry_payload = FinancasEntryCreate(
+        entry_type=entry_type,
+        description=payload.description,
+        document_number=payload.document_number,
+        party_id=party.id,
+        party_name=(party.trade_name or party.name),
+        party_document=party.document,
+        category_id=payload.category_id,
+        cost_center_id=payload.cost_center_id,
+        account_id=payload.account_id,
+        payment_method_id=payload.payment_method_id,
+        competence_date=payload.competence_date,
+        due_date=payload.due_date,
+        original_amount=payload.original_amount,
+        recurrence_type=payload.recurrence_type,
+        recurrence_frequency=payload.recurrence_frequency,
+        installment_total=payload.installment_total,
+        installment_value_mode=payload.installment_value_mode,
+        tag_ids=payload.tag_ids,
+        observations=payload.observations,
+        settle_now=payload.settle_now,
+        settlement_date=payload.settlement_date,
+    )
+    return await create_entry(db, workspace_id, entry_payload)
+
+
 async def list_entries(
     db: AsyncSession,
     workspace_id: uuid.UUID,
@@ -1335,96 +1644,7 @@ async def list_entries(
         filtered_entries = all_period_entries
 
     deps = await get_form_dependencies(db, workspace_id)
-    cat_map = {uuid.UUID(c["id"]): c for c in deps["categories"]}
-    cc_map = {uuid.UUID(cc["id"]): cc for cc in deps["cost_centers"]}
-    acc_map = {uuid.UUID(a["id"]): a for a in deps["accounts"]}
-    pm_map = {uuid.UUID(pm["id"]): pm for pm in deps["payment_methods"]}
-
-    entry_ids = [e.id for e in filtered_entries]
-    settlements_by_entry: dict[uuid.UUID, list[dict[str, Any]]] = {}
-    if entry_ids:
-        s_rows = list(
-            (
-                await db.scalars(
-                    select(FinancasSettlement)
-                    .where(FinancasSettlement.entry_id.in_(entry_ids))
-                    .order_by(FinancasSettlement.settlement_date.desc())
-                )
-            ).all()
-        )
-        for s in s_rows:
-            acc_info = acc_map.get(s.account_id)
-            pm_info = pm_map.get(s.payment_method_id) if s.payment_method_id else None
-            settlements_by_entry.setdefault(s.entry_id, []).append(
-                {
-                    "id": str(s.id),
-                    "entry_id": str(s.entry_id),
-                    "account_id": str(s.account_id),
-                    "account_name": acc_info["name"] if acc_info else "Conta Financeira",
-                    "payment_method_id": str(s.payment_method_id) if s.payment_method_id else None,
-                    "payment_method_name": pm_info["name"] if pm_info else "--",
-                    "settlement_date": s.settlement_date,
-                    "principal_amount": round(float(s.principal_amount or 0), 2),
-                    "interest_amount": round(float(s.interest_amount or 0), 2),
-                    "discount_amount": round(float(s.discount_amount or 0), 2),
-                    "net_amount": round(float(s.net_amount or 0), 2),
-                    "document_ref": s.document_ref,
-                    "observations": s.observations,
-                }
-            )
-
-    rows: list[dict[str, Any]] = []
-    for e in filtered_entries:
-        cat_info = cat_map.get(e.category_id) if e.category_id else None
-        cc_info = cc_map.get(e.cost_center_id) if e.cost_center_id else None
-        acc_info = acc_map.get(e.account_id) if e.account_id else None
-        pm_info = pm_map.get(e.payment_method_id) if e.payment_method_id else None
-        is_overdue = e.status in ("pending", "partial") and e.due_date < today_iso
-        is_due_today = e.status in ("pending", "partial") and e.due_date == today_iso
-
-        rows.append(
-            {
-                "id": str(e.id),
-                "code": e.code,
-                "entry_type": e.entry_type,
-                "description": e.description,
-                "document_number": e.document_number,
-                "party_id": str(e.party_id) if e.party_id else None,
-                "party_name": e.party_name or "Não vinculado",
-                "party_document": e.party_document,
-                "category_id": str(e.category_id) if e.category_id else None,
-                "category_code": cat_info["code"] if cat_info else None,
-                "category_name": cat_info["name"] if cat_info else None,
-                "cost_center_id": str(e.cost_center_id) if e.cost_center_id else None,
-                "cost_center_code": cc_info["code"] if cc_info else None,
-                "cost_center_name": cc_info["name"] if cc_info else None,
-                "account_id": str(e.account_id) if e.account_id else None,
-                "account_name": acc_info["name"] if acc_info else None,
-                "account_color": acc_info["color"] if acc_info else "#06064D",
-                "payment_method_id": str(e.payment_method_id) if e.payment_method_id else None,
-                "payment_method_name": pm_info["name"] if pm_info else None,
-                "competence_date": e.competence_date,
-                "due_date": e.due_date,
-                "original_amount": round(float(e.original_amount or 0), 2),
-                "discount_amount": round(float(e.discount_amount or 0), 2),
-                "interest_amount": round(float(e.interest_amount or 0), 2),
-                "paid_amount": round(float(e.paid_amount or 0), 2),
-                "balance_amount": round(float(e.balance_amount or 0), 2),
-                "status": e.status,
-                "is_overdue": is_overdue,
-                "is_due_today": is_due_today,
-                "last_settlement_date": e.last_settlement_date,
-                "recurrence_type": e.recurrence_type,
-                "recurrence_frequency": e.recurrence_frequency,
-                "recurrence_group_id": e.recurrence_group_id,
-                "installment_number": e.installment_number,
-                "installment_total": e.installment_total,
-                "tags": e.tags_json or [],
-                "observations": e.observations,
-                "settlements": settlements_by_entry.get(e.id, []),
-                "settlements_count": len(settlements_by_entry.get(e.id, [])),
-            }
-        )
+    rows = await _build_entry_rows(db, filtered_entries, deps, today_iso)
 
     return FinancasEntriesListResponse(
         rows=rows,

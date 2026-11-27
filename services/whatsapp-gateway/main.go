@@ -88,15 +88,16 @@ func (s *InstanceSession) setBehavior(cfg SessionBehaviorConfig) {
 
 // GatewayServer é o servidor central do WhatsApp Gateway
 type GatewayServer struct {
-	config          Config
-	container       *sqlstore.Container
-	db              *sql.DB
-	sessions        sync.Map // key: instanceID (string), value: *InstanceSession
-	restoreMu       sync.Mutex
-	historySyncMu   sync.Mutex
-	groupCache      sync.Map // key: groupJID (string), value: groupMeta
-	avatarMissCache sync.Map // key: jid (string), value: time.Time (expireAt)
-	logger          waLog.Logger
+	config            Config
+	container         *sqlstore.Container
+	db                *sql.DB
+	sessions          sync.Map // key: instanceID (string), value: *InstanceSession
+	restoreMu         sync.Mutex
+	historySyncMu     sync.Mutex
+	groupCache        sync.Map // key: groupJID (string), value: groupMeta
+	avatarMissCache   sync.Map // key: jid (string), value: time.Time (expireAt)
+	mediaRetryWaiters sync.Map // key: messageID (string), value: chan *events.MediaRetry
+	logger            waLog.Logger
 }
 
 type groupMeta struct {
@@ -1706,6 +1707,9 @@ func (s *GatewayServer) handleWhatsAppEvent(sess *InstanceSession, rawEv any) {
 			return
 		}
 		go s.processHistorySyncEvent(sess, evt.Data)
+
+	case *events.MediaRetry:
+		s.dispatchMediaRetryEvent(evt)
 
 	case *events.CallOffer:
 		callerJID := evt.CallCreator

@@ -1,3 +1,5 @@
+import { AXIOS_INSTANCE } from "@/lib/api-client";
+
 export interface PessoasGroupSummary {
   id: string;
   name: string;
@@ -263,4 +265,101 @@ export function brToIsoDate(br: string | null | undefined): string | null {
   const [dd, mm, yyyy] = parts;
   if (!dd || !mm || !yyyy || yyyy.length !== 4) return null;
   return `${yyyy}-${mm.padStart(2, "0")}-${dd.padStart(2, "0")}`;
+}
+
+export type PixKeyType = "cpf" | "cnpj" | "email" | "phone" | "random";
+export type BankAccountType = "checking" | "savings" | "payment";
+
+export interface PessoasFinancialAccount {
+  id: string;
+  workspace_id: string;
+  person_id: string;
+  label: string | null;
+  pix_key_type: PixKeyType | null;
+  pix_key: string | null;
+  bank_code: string | null;
+  bank_name: string | null;
+  agency: string | null;
+  account_number: string | null;
+  account_type: BankAccountType | null;
+  holder_name: string | null;
+  holder_document: string | null;
+  is_default: boolean;
+  notes: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface PessoasFinancialAccountPayload {
+  label?: string | null;
+  pix_key_type?: PixKeyType | null;
+  pix_key?: string | null;
+  bank_code?: string | null;
+  bank_name?: string | null;
+  agency?: string | null;
+  account_number?: string | null;
+  account_type?: BankAccountType | null;
+  holder_name?: string | null;
+  holder_document?: string | null;
+  is_default?: boolean;
+  notes?: string | null;
+}
+
+export const PIX_KEY_TYPE_OPTIONS: { value: PixKeyType; label: string }[] = [
+  { value: "cpf", label: "CPF" },
+  { value: "cnpj", label: "CNPJ" },
+  { value: "email", label: "E-mail" },
+  { value: "phone", label: "Telefone / Celular" },
+  { value: "random", label: "Chave Aleatória (EVP)" },
+];
+
+export const BANK_ACCOUNT_TYPE_OPTIONS: { value: BankAccountType; label: string }[] = [
+  { value: "checking", label: "Conta Corrente" },
+  { value: "savings", label: "Conta Poupança" },
+  { value: "payment", label: "Conta de Pagamento" },
+];
+
+export async function listPersonFinancialAccounts(
+  workspaceId: string,
+  personId: string
+): Promise<PessoasFinancialAccount[]> {
+  const res = await AXIOS_INSTANCE.get<PessoasFinancialAccount[]>(
+    `/api/v1/workspaces/${workspaceId}/pessoas/items/${personId}/financial-accounts`
+  );
+  return res.data || [];
+}
+
+export async function createPersonFinancialAccount(
+  workspaceId: string,
+  personId: string,
+  payload: PessoasFinancialAccountPayload
+): Promise<PessoasFinancialAccount> {
+  const res = await AXIOS_INSTANCE.post<PessoasFinancialAccount>(
+    `/api/v1/workspaces/${workspaceId}/pessoas/items/${personId}/financial-accounts`,
+    payload
+  );
+  return res.data;
+}
+
+export async function updatePersonFinancialAccount(
+  workspaceId: string,
+  personId: string,
+  accountId: string,
+  payload: PessoasFinancialAccountPayload
+): Promise<PessoasFinancialAccount> {
+  const res = await AXIOS_INSTANCE.patch<PessoasFinancialAccount>(
+    `/api/v1/workspaces/${workspaceId}/pessoas/items/${personId}/financial-accounts/${accountId}`,
+    payload
+  );
+  return res.data;
+}
+
+export async function deletePersonFinancialAccount(
+  workspaceId: string,
+  personId: string,
+  accountId: string
+): Promise<void> {
+  await AXIOS_INSTANCE.delete(
+    `/api/v1/workspaces/${workspaceId}/pessoas/items/${personId}/financial-accounts/${accountId}`
+  );
 }

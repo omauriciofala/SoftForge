@@ -16,7 +16,9 @@ import (
 	"go.mau.fi/whatsmeow/appstate"
 	waCommon "go.mau.fi/whatsmeow/proto/waCommon"
 	waE2E "go.mau.fi/whatsmeow/proto/waE2E"
+	waMmsRetry "go.mau.fi/whatsmeow/proto/waMmsRetry"
 	"go.mau.fi/whatsmeow/types"
+	"go.mau.fi/whatsmeow/types/events"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -1221,13 +1223,112 @@ func (s *GatewayServer) handleHistorySyncOnDemand(w http.ResponseWriter, r *http
 }
 
 type DownloadRawMediaRequest struct {
-	DirectPath    string `json:"direct_path"`
-	MediaKeyB64   string `json:"media_key"`
-	FileEncSHA256 string `json:"file_enc_sha256"`
-	FileSHA256    string `json:"file_sha256"`
-	FileLength    uint64 `json:"file_length"`
-	MediaType     string `json:"media_type"`
-	MimeType      string `json:"mimetype"`
+	DirectPath      string `json:"direct_path"`
+	MediaKeyB64     string `json:"media_key"`
+	FileEncSHA256   string `json:"file_enc_sha256"`
+	FileSHA256      string `json:"file_sha256"`
+	FileLength      uint64 `json:"file_length"`
+	MediaType       string `json:"media_type"`
+	MimeType        string `json:"mimetype"`
+	ChatJID         string `json:"chat_jid"`
+	SenderJID       string `json:"sender_jid"`
+	MessageID       string `json:"message_id"`
+	IsFromMe        bool   `json:"is_from_me"`
+	AllowMediaRetry bool   `json:"allow_media_retry"`
+}
+
+func (s *GatewayServer) dispatchMediaRetryEvent(evt *events.MediaRetry) {
+	if evt == nil || evt.MessageID == "" {
+		return
+	}
+	if val, ok := s.mediaRetryWaiters.Load(string(evt.MessageID)); ok {
+		if ch, okCh := val.(chan *events.MediaRetry); okCh {
+			select {
+			case ch <- evt:
+			default:
+			}
+		}
+	}
+}
+
+func (s *GatewayServer) attemptMediaRetryDownload(
+	ctx context.Context,
+	client *whatsmeow.Client,
+	req DownloadRawMediaRequest,
+	encHash []byte,
+	fileHash []byte,
+	mediaKey []byte,
+	wmType whatsmeow.MediaType,
+	mmsType string,
+) ([]byte, string, int, string, string) {
+	chatJID, err := s.parseRecipientTarget(req.ChatJID)
+	if err != nil {
+		return nil, "", http.StatusBadGateway, "invalid_chat_jid", fmt.Sprintf("ChatJID inválido para MediaRetry: %v", err)
+	}
+	senderJID := chatJID
+	if rawSender := strings.TrimSpace(req.SenderJID); rawSender != "" {
+		if parsedSender, sErr := s.parseRecipientTarget(rawSender); sErr == nil {
+			senderJID = parsedSender
+		}
+	}
+	msgID := strings.TrimSpace(req.MessageID)
+	info := &types.MessageInfo{
+		MessageSource: types.MessageSource{
+			Chat:     chatJID,
+			Sender:   senderJID,
+			IsFromMe: req.IsFromMe,
+			IsGroup:  chatJID.Server == types.GroupServer,
+		},
+		ID: types.MessageID(msgID),
+	}
+
+	waiterCh := make(chan *events.MediaRetry, 1)
+	s.mediaRetryWaiters.Store(msgID, waiterCh)
+	defer s.mediaRetryWaiters.Delete(msgID)
+
+	retryCtx, retryCancel := context.WithTimeout(ctx, 15*time.Second)
+	defer retryCancel()
+	if err := client.SendMediaRetryReceipt(retryCtx, info, mediaKey); err != nil {
+		return nil, "", http.StatusBadGateway, "send_failed", fmt.Sprintf("Falha ao enviar MediaRetryReceipt: %v", err)
+	}
+
+	timer := time.NewTimer(15 * time.Second)
+	defer timer.Stop()
+
+	var evt *events.MediaRetry
+	select {
+	case evt = <-waiterCh:
+	case <-timer.C:
+		return nil, "", http.StatusGatewayTimeout, "timeout", "Timeout aguardando resposta MediaRetry do aparelho"
+	case <-ctx.Done():
+		return nil, "", http.StatusGatewayTimeout, "canceled", "Requisição cancelada durante MediaRetry"
+	}
+
+	if evt == nil || evt.Error != nil {
+		code := 0
+		if evt != nil && evt.Error != nil {
+			code = evt.Error.Code
+		}
+		return nil, "", http.StatusGone, "error", fmt.Sprintf("Aparelho retornou erro no MediaRetry (code=%d)", code)
+	}
+
+	retryData, decErr := whatsmeow.DecryptMediaRetryNotification(evt, mediaKey)
+	if decErr != nil || retryData == nil {
+		return nil, "", http.StatusGone, "decrypt_error", fmt.Sprintf("Falha ao descriptografar resposta MediaRetry: %v", decErr)
+	}
+	if retryData.GetResult() != waMmsRetry.MediaRetryNotification_SUCCESS {
+		return nil, "", http.StatusGone, "not_found", fmt.Sprintf("Mídia indisponível no aparelho (%s)", retryData.GetResult().String())
+	}
+	newPath := strings.TrimSpace(retryData.GetDirectPath())
+	if newPath == "" {
+		return nil, "", http.StatusGone, "not_found", "MediaRetry retornou direct_path vazio"
+	}
+
+	data, dlErr := client.DownloadMediaWithPath(ctx, newPath, encHash, fileHash, mediaKey, wmType, mmsType, len(fileHash) == 0)
+	if dlErr != nil {
+		return nil, "", http.StatusBadGateway, "download_failed", fmt.Sprintf("Falha ao baixar mídia após MediaRetry: %v", dlErr)
+	}
+	return data, newPath, http.StatusOK, "rescued", ""
 }
 
 // POST /api/sessions/{id}/download-media — Descriptografa mídia E2E sob demanda via DownloadMediaWithPath
@@ -1270,10 +1371,28 @@ func (s *GatewayServer) handleDownloadRawMedia(w http.ResponseWriter, r *http.Re
 	ctx, cancel := context.WithTimeout(r.Context(), 55*time.Second)
 	defer cancel()
 
+	rescuedViaRetry := false
+	newDirectPath := ""
 	data, err := client.DownloadMediaWithPath(ctx, req.DirectPath, encHash, fileHash, mediaKey, wmType, mmsType, len(fileHash) == 0)
 	if err != nil {
-		respondError(w, http.StatusBadGateway, fmt.Sprintf("Falha ao descriptografar mídia: %v", err))
-		return
+		if req.AllowMediaRetry && strings.TrimSpace(req.MessageID) != "" && strings.TrimSpace(req.ChatJID) != "" {
+			retryBytes, retryPath, statusCode, retryStatus, retryMsg := s.attemptMediaRetryDownload(
+				ctx, client, req, encHash, fileHash, mediaKey, wmType, mmsType,
+			)
+			if statusCode != http.StatusOK {
+				respondJSON(w, statusCode, map[string]any{
+					"error":              retryMsg,
+					"media_retry_status": retryStatus,
+				})
+				return
+			}
+			data = retryBytes
+			newDirectPath = retryPath
+			rescuedViaRetry = true
+		} else {
+			respondError(w, http.StatusBadGateway, fmt.Sprintf("Falha ao descriptografar mídia: %v", err))
+			return
+		}
 	}
 
 	mime := req.MimeType
@@ -1281,11 +1400,16 @@ func (s *GatewayServer) handleDownloadRawMedia(w http.ResponseWriter, r *http.Re
 		mime = "application/octet-stream"
 	}
 
-	respondJSON(w, http.StatusOK, map[string]any{
-		"data_base64": base64.StdEncoding.EncodeToString(data),
-		"mimetype":    mime,
-		"size_bytes":  len(data),
-	})
+	respBody := map[string]any{
+		"data_base64":       base64.StdEncoding.EncodeToString(data),
+		"mimetype":          mime,
+		"size_bytes":        len(data),
+		"rescued_via_retry": rescuedViaRetry,
+	}
+	if newDirectPath != "" {
+		respBody["new_direct_path"] = newDirectPath
+	}
+	respondJSON(w, http.StatusOK, respBody)
 }
 
 func (s *GatewayServer) requireAuthenticatedClient(instanceID string) (*whatsmeow.Client, error) {

@@ -473,7 +473,7 @@ export const PeriodListingFilters: React.FC<PeriodListingFiltersProps> = ({
 
         {/* 5. Seletor de Colunas Canônico */}
         {showColumnSelector && (
-          <div className="lg:ml-auto lg:self-end">
+          <div className="flex items-center lg:h-9 lg:ml-auto lg:self-end">
             <ColumnSelector tableKey={tableKey} />
           </div>
         )}

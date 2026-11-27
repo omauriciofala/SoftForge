@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
+  IconArrowsMaximize,
   IconBrandFacebook,
   IconBrandInstagram,
   IconBrandWhatsapp,
@@ -8,6 +9,7 @@ import {
   IconChevronUp,
   IconClock,
   IconCopy,
+  IconCurrencyDollar,
   IconExternalLink,
   IconFilter,
   IconFolders,
@@ -64,6 +66,8 @@ import {
   ChatConversationComposer,
   type ChatConversationComposerHandle,
 } from "@/features/conversa_inbox/components/ChatConversationComposer";
+import { ContactFinancialModal } from "@/features/conversa_inbox/components/ContactFinancialModal";
+import { ConversaThreadAuditModal } from "@/features/conversa_conversas/ConversaThreadAuditModal";
 import {
   buildFirstMessageIdByDayMap,
   ChatBubbleTimestamp,
@@ -1289,6 +1293,10 @@ export const ConversaInboxView: React.FC<ConversaInboxViewProps> = ({
   const [isFichaOpen, setIsFichaOpen] = useState<boolean>(false);
   const [isEditContactOpen, setIsEditContactOpen] = useState<boolean>(false);
   const [editingLinkedPersonId, setEditingLinkedPersonId] = useState<string | null>(null);
+  const [isFinancialModalOpen, setIsFinancialModalOpen] = useState<boolean>(false);
+  const [financialOverdueCount, setFinancialOverdueCount] = useState<number>(0);
+  const [financialSummaryVersion, setFinancialSummaryVersion] = useState<number>(0);
+  const [fullscreenAuditThreadRef, setFullscreenAuditThreadRef] = useState<string | null>(null);
 
   // Message composer + HSM 24h template state
   const [selectedTemplateId, setSelectedTemplateId] = useState("");
@@ -1918,6 +1926,30 @@ export const ConversaInboxView: React.FC<ConversaInboxViewProps> = ({
       : null) ||
     activeThread?.contact_person_name ||
     null;
+
+  useEffect(() => {
+    if (!isFichaOpen || !linkedPersonId || !activeWorkspace?.id) {
+      setFinancialOverdueCount(0);
+      return;
+    }
+    let cancelled = false;
+    AXIOS_INSTANCE.get<{ kpis?: { overdue_count?: number } }>(
+      `/api/v1/workspaces/${activeWorkspace.id}/financas/person/${linkedPersonId}/overview?summary_only=true`
+    )
+      .then((res) => {
+        if (!cancelled) {
+          setFinancialOverdueCount(Number(res.data?.kpis?.overdue_count || 0));
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setFinancialOverdueCount(0);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isFichaOpen, linkedPersonId, activeWorkspace?.id, financialSummaryVersion]);
 
   const gallery = useMemo(
     () =>
@@ -3336,6 +3368,35 @@ export const ConversaInboxView: React.FC<ConversaInboxViewProps> = ({
                     >
                       <IconPhoto size={15} />
                     </Button>
+
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      data-testid="inbox-ficha-financial-btn"
+                      onClick={() => setIsFinancialModalOpen(true)}
+                      title={
+                        financialOverdueCount > 0
+                          ? `Dados Financeiros — ${financialOverdueCount} título(s) vencido(s)`
+                          : "Dados Financeiros do Contato/Pessoa"
+                      }
+                      aria-label="Dados Financeiros do Contato/Pessoa"
+                      className={cn(
+                        "relative h-7 w-7 p-0",
+                        financialOverdueCount > 0
+                          ? "text-destructive hover:text-destructive"
+                          : "text-muted-foreground hover:text-primary"
+                      )}
+                    >
+                      <IconCurrencyDollar size={15} />
+                      {financialOverdueCount > 0 && (
+                        <span
+                          data-testid="inbox-ficha-financial-overdue-dot"
+                          className="absolute top-1 right-1 h-1.5 w-1.5 rounded-full bg-destructive"
+                          aria-hidden="true"
+                        />
+                      )}
+                    </Button>
                   </div>
                 </div>
 
@@ -3372,17 +3433,18 @@ export const ConversaInboxView: React.FC<ConversaInboxViewProps> = ({
                     </div>
 
                     <div className="flex items-center gap-1.5">
-                      <a
-                        href={`/crm/conversas/${encodeURIComponent(formatThreadCodeLabel(activeThread))}`}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        data-testid="inbox-ficha-isolated-link"
-                        className="flex-1 inline-flex items-center justify-center gap-1.5 h-8 px-2.5 rounded-md border border-primary/30 bg-primary/10 text-primary hover:bg-primary/15 font-medium text-xs transition-colors"
-                        title="Abrir esta conversa em página isolada para acompanhamento e auditoria"
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setFullscreenAuditThreadRef(formatThreadCodeLabel(activeThread))
+                        }
+                        data-testid="inbox-ficha-fullscreen-btn"
+                        className="flex-1 inline-flex items-center justify-center gap-1.5 h-8 px-2.5 rounded-md border border-primary/30 bg-primary/10 text-primary hover:bg-primary/15 font-medium text-xs transition-colors cursor-pointer"
+                        title="Abrir auditoria completa desta conversa em Tela Cheia"
                       >
-                        <IconExternalLink size={14} />
-                        <span>Abrir Página Isolada</span>
-                      </a>
+                        <IconArrowsMaximize size={14} />
+                        <span>Abrir em Tela Cheia</span>
+                      </button>
 
                       <Button
                         type="button"
@@ -3513,6 +3575,38 @@ export const ConversaInboxView: React.FC<ConversaInboxViewProps> = ({
           setIsEditContactOpen(false);
           await fetchThreads({ silent: true, force: true });
         }}
+      />
+
+      {activeThread && (
+        <ContactFinancialModal
+          open={isFinancialModalOpen}
+          workspaceId={activeWorkspace.id}
+          contactName={activeContact?.name || activeThread.contact_name}
+          personId={linkedPersonId}
+          personName={linkedPersonName}
+          canEdit={activeWorkspace.role !== "viewer"}
+          onClose={() => setIsFinancialModalOpen(false)}
+          onRequestLinkPerson={() => {
+            setIsFinancialModalOpen(false);
+            setIsEditContactOpen(true);
+          }}
+          onInsertIntoChat={(snippet) => {
+            composerRef.current?.insertText(snippet);
+            setIsFinancialModalOpen(false);
+          }}
+          onNavigateToFinancas={(path) => {
+            setIsFinancialModalOpen(false);
+            navigate(path);
+          }}
+          onFinancialChanged={() => setFinancialSummaryVersion((v) => v + 1)}
+        />
+      )}
+
+      <ConversaThreadAuditModal
+        open={Boolean(fullscreenAuditThreadRef)}
+        threadRef={fullscreenAuditThreadRef}
+        sourceContext="inbox"
+        onClose={() => setFullscreenAuditThreadRef(null)}
       />
 
       <PersonFormModal

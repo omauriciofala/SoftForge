@@ -105,8 +105,22 @@ function inspectAndTransformNode(
   resolvedColumns: TableColumnConfig[],
   onDiscover: (cols: TableColumnConfig[]) => void
 ): React.ReactNode {
+  if (Array.isArray(node)) {
+    return React.Children.map(node, (child) =>
+      inspectAndTransformNode(child, resolvedColumns, onDiscover)
+    );
+  }
+
   if (!React.isValidElement(node)) {
     return node;
+  }
+
+  if (node.type === React.Fragment) {
+    const fragProps = node.props as { children?: React.ReactNode };
+    const mappedChildren = React.Children.map(fragProps.children, (child) =>
+      inspectAndTransformNode(child, resolvedColumns, onDiscover)
+    );
+    return React.cloneElement(node, fragProps, mappedChildren);
   }
 
   if (node.type === "table") {
@@ -370,6 +384,7 @@ export const ConfigurableTable: React.FC<ConfigurableTableProps> = ({
     discoveredRef.current = cols;
   }, []);
 
+  discoveredRef.current = null;
   const transformedChildren = inspectAndTransformNode(
     children,
     columns,
@@ -398,6 +413,7 @@ export const DataTableCard: React.FC<DataTableCardProps> = ({
     discoveredRef.current = cols;
   }, []);
 
+  discoveredRef.current = null;
   const transformedChildren = inspectAndTransformNode(
     children,
     columns,

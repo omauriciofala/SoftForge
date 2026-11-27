@@ -4,6 +4,7 @@ import {
   IconBuilding,
   IconCheck,
   IconCopy,
+  IconCurrencyDollar,
   IconDownload,
   IconEye,
   IconFileText,
@@ -53,8 +54,9 @@ import {
   PersonUserAccessModal,
   type PersonUserAccessFeedback,
 } from "./PersonUserAccessModal";
+import { PersonFinancialAccountsSection } from "./PersonFinancialAccountsSection";
 
-export type PersonModalTab = "main" | "documents" | "contact" | "address";
+export type PersonModalTab = "main" | "documents" | "contact" | "address" | "financial";
 
 export interface PersonFormState {
   id: string | null;
@@ -784,6 +786,19 @@ export const PersonFormModal: React.FC<PersonFormModalProps> = ({
             >
               <IconMapPin size={15} />
               4. Endereço (BrasilAPI)
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab("financial")}
+              className={`inline-flex items-center gap-1.5 border-b-2 px-4 py-2 text-xs font-semibold transition-colors ${
+                activeTab === "financial"
+                  ? "border-primary text-primary"
+                  : "border-transparent text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              <IconCurrencyDollar size={15} />
+              5. Financeiro
             </button>
           </div>
         }
@@ -1787,6 +1802,26 @@ export const PersonFormModal: React.FC<PersonFormModalProps> = ({
                       />
                     </div>
                   </div>
+                </div>
+              )}
+
+              {activeTab === "financial" && (
+                <div className="rounded-xl border border-border bg-card p-4 space-y-4">
+                  <div className="flex items-center gap-2 text-xs font-bold text-foreground border-b border-border pb-2">
+                    <IconCurrencyDollar size={16} className="text-primary" />
+                    <span>Chaves PIX & Contas Bancárias (1:N)</span>
+                  </div>
+                  {workspaceId && (form.id || personId) ? (
+                    <PersonFinancialAccountsSection
+                      workspaceId={workspaceId}
+                      personId={(form.id || personId) as string}
+                      canEdit={currentUserRole !== "viewer"}
+                    />
+                  ) : (
+                    <div className="rounded-lg border border-border bg-muted/20 p-4 text-xs text-muted-foreground">
+                      Salve o cadastro principal da Pessoa primeiro para gerenciar Chaves PIX e Contas Bancárias.
+                    </div>
+                  )}
                 </div>
               )}
             </>

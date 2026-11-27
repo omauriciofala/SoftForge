@@ -4460,10 +4460,11 @@ def _dispatch_agentic_channel_hook(
 async def _enqueue_pending_media_rescue_jobs(
     session: AsyncSession,
     message_ids: list[uuid.UUID],
-) -> None:
+    max_items: int = 50,
+) -> int:
     """Enfileira jobs assíncronos no Arq após commit (READ COMMITTED) para resgatar mídias pendentes."""
     if not message_ids:
-        return
+        return 0
     try:
         from src.core.queue import get_queue
         from src.core.queue.client import FakeQueueClient
@@ -4471,15 +4472,20 @@ async def _enqueue_pending_media_rescue_jobs(
         queue = await get_queue()
         if not isinstance(queue, FakeQueueClient):
             await session.commit()
-        for mid in message_ids[:50]:
+        enqueued = 0
+        for mid in message_ids[: max(1, max_items)]:
             await queue.enqueue("rescue_whatsapp_pending_media_task", message_id=str(mid))
+            enqueued += 1
+        return enqueued
     except Exception as exc:
         logger.warning(f"[WhatsApp->Worker] Falha ao enfileirar resgate de mídia pendente: {exc}")
+        return 0
 
 
 async def rescue_pending_whatsapp_media_by_id(
     session: AsyncSession,
     message_id: uuid.UUID,
+    allow_media_retry: bool = True,
 ) -> dict[str, Any]:
     """Descriptografa e arquiva em `stored_files` (`ARQ-XXXX`) uma mídia pendente de `WhatsAppMessage`."""
     stmt = (
@@ -4532,21 +4538,48 @@ async def rescue_pending_whatsapp_media_by_id(
     fname_hint = str(raw_info.get("filename") or msg.media_filename or "").strip() or None
     media_kind = (msg.media_type or "document").strip().lower()
 
+    is_group = (msg.to_phone or "").endswith("@g.us") or (msg.from_phone or "").endswith("@g.us")
+    chat_jid = (
+        (msg.to_phone if (msg.to_phone or "").endswith("@g.us") else msg.from_phone)
+        if is_group
+        else (msg.to_phone if msg.direction == "outbound" else msg.from_phone)
+    )
+    sender_jid = str(msg.sender_jid or msg.from_phone or "").strip()
+    if sender_jid in ("", "group", "system"):
+        sender_jid = ""
+
+    gw_payload: dict[str, Any] = {
+        "direct_path": direct_path,
+        "media_key": media_key,
+        "file_enc_sha256": file_enc,
+        "file_sha256": file_sha,
+        "file_length": file_len,
+        "media_type": media_kind,
+        "mimetype": mime_hint,
+        "chat_jid": chat_jid or "",
+        "sender_jid": sender_jid,
+        "message_id": str(msg.external_id or "").strip(),
+        "is_from_me": msg.direction == "outbound",
+        "allow_media_retry": bool(allow_media_retry and msg.external_id and chat_jid),
+    }
+
     async with httpx.AsyncClient(timeout=60.0) as client:
         resp = await client.post(
             f"{settings.WHATSAPP_GATEWAY_URL}/api/sessions/{msg.instance_id}/download-media",
-            json={
-                "direct_path": direct_path,
-                "media_key": media_key,
-                "file_enc_sha256": file_enc,
-                "file_sha256": file_sha,
-                "file_length": file_len,
-                "media_type": media_kind,
-                "mimetype": mime_hint,
-            },
+            json=gw_payload,
         )
     if resp.status_code != 200:
-        if resp.status_code in (404, 410) or attempts >= 5:
+        if resp.status_code in (404, 410):
+            msg.raw_media_info = None
+            session.add(msg)
+            await session.commit()
+            return {
+                "status": "unrecoverable",
+                "http_status": resp.status_code,
+                "attempts": attempts,
+                "message_id": str(message_id),
+            }
+        if attempts >= 5:
             msg.raw_media_info = None
         else:
             raw_info["_rescue_attempts"] = attempts
@@ -4647,22 +4680,97 @@ async def rescue_pending_whatsapp_media_by_id(
     }
 
 
+async def rescue_whatsapp_media_for_chat(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    instance_id: uuid.UUID | None,
+    chat_jid: str,
+    limit: int = 25,
+    enqueue_remaining: bool = True,
+) -> dict[str, Any]:
+    """Resgata sob demanda (síncrono até `limit` + enfileira restante) mídias pendentes de um chat/grupo."""
+    from sqlalchemy import String, cast
+
+    raw_t = str(chat_jid or "").strip()
+    _, norm_t, is_grp = normalize_whatsapp_target(raw_t)
+    cands = {raw_t, norm_t}
+    if is_grp and not raw_t.endswith("@g.us"):
+        cands.add(f"{norm_t}@g.us")
+    cands.discard("")
+
+    stmt = (
+        select(WhatsAppMessage.id)
+        .where(
+            WhatsAppMessage.workspace_id == workspace_id,
+            or_(
+                WhatsAppMessage.to_phone.in_(cands),
+                WhatsAppMessage.from_phone.in_(cands),
+            ),
+            WhatsAppMessage.raw_media_info.is_not(None),
+            cast(WhatsAppMessage.raw_media_info, String) != "null",
+            or_(
+                WhatsAppMessage.media_url.is_(None),
+                ~WhatsAppMessage.media_url.like("/api/v1/storage/files/%"),
+            ),
+        )
+        .order_by(WhatsAppMessage.created_at.desc())
+    )
+    if instance_id is not None:
+        stmt = stmt.where(WhatsAppMessage.instance_id == instance_id)
+
+    pending_ids = list((await session.execute(stmt)).scalars().all())
+    sync_limit = min(max(int(limit), 0), 30)
+    sync_ids = pending_ids[:sync_limit]
+    rest_ids = pending_ids[sync_limit:]
+
+    rescued = 0
+    unrecoverable = 0
+    failed = 0
+    for mid in sync_ids:
+        try:
+            res = await rescue_pending_whatsapp_media_by_id(session, mid, allow_media_retry=True)
+            st = res.get("status")
+            if st in ("rescued", "already_archived"):
+                rescued += 1
+            elif st in ("unrecoverable", "missing_keys", "exceeds_vault_limit"):
+                unrecoverable += 1
+            else:
+                failed += 1
+        except Exception as exc:
+            logger.warning(f"[WhatsAppRescueChat] Falha ao resgatar mídia {mid}: {exc}")
+            failed += 1
+
+    queued = 0
+    if enqueue_remaining and rest_ids:
+        queued = await _enqueue_pending_media_rescue_jobs(session, rest_ids, max_items=200)
+
+    return {
+        "chat_jid": raw_t,
+        "total_pending_before": len(pending_ids),
+        "processed": len(sync_ids),
+        "rescued": rescued,
+        "unrecoverable": unrecoverable,
+        "failed": failed,
+        "queued": queued,
+    }
+
+
 async def sweep_pending_whatsapp_media(
     session: AsyncSession,
     batch_limit: int = 20,
 ) -> dict[str, Any]:
-    """Varredura periódica de mídias recentes do WhatsApp ainda com `raw_media_info` pendente."""
-    from datetime import timedelta
-
+    """Varredura periódica de mídias do WhatsApp ainda com `raw_media_info` pendente (sem corte de idade)."""
     from sqlalchemy import String, cast
 
-    cutoff = datetime.now(UTC) - timedelta(days=14)
     stmt = (
         select(WhatsAppMessage.id)
         .where(
             WhatsAppMessage.raw_media_info.is_not(None),
             cast(WhatsAppMessage.raw_media_info, String) != "null",
-            WhatsAppMessage.created_at >= cutoff,
+            or_(
+                WhatsAppMessage.media_url.is_(None),
+                ~WhatsAppMessage.media_url.like("/api/v1/storage/files/%"),
+            ),
         )
         .order_by(WhatsAppMessage.created_at.desc())
         .limit(batch_limit)
@@ -4671,7 +4779,7 @@ async def sweep_pending_whatsapp_media(
     rescued = 0
     for mid in pending_ids:
         try:
-            res = await rescue_pending_whatsapp_media_by_id(session, mid)
+            res = await rescue_pending_whatsapp_media_by_id(session, mid, allow_media_retry=True)
             if res.get("status") in ("rescued", "already_archived"):
                 rescued += 1
         except Exception as exc:

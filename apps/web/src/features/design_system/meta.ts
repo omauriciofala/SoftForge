@@ -73,7 +73,8 @@ export const DESIGN_SECTIONS: DesignSectionMeta[] = [
     id: "menus-acao",
     title: "Menus de Ação",
     groupId: "componentes",
-    summary: "Menu Kebab (<ActionMenu />) e Menu de Seta (<ChevronActionMenu />) em Portal.",
+    summary:
+      "Menu Kebab (<ActionMenu />), Menu de Seta (<ChevronActionMenu />) e Menu de Colunas (<ColumnSelector />) em Portal.",
   },
   {
     id: "topos-filtros",
