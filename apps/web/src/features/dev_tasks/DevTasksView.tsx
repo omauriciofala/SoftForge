@@ -55,6 +55,8 @@ import { estimatePromptTokens } from "./promptEditorUtils";
 
 export { DEV_TASKS_SUB_NAV, FEATURE_META } from "./meta";
 
+const DEV_TASKS_TABLE_KEY = "dev-tasks";
+
 type StatusFilterKey =
   | "all"
   | "new"
@@ -1151,6 +1153,7 @@ export const DevTasksView: React.FC = () => {
 
       {statusTab === "all" ? (
         <PeriodListingFilters
+          tableKey={DEV_TASKS_TABLE_KEY}
           period={periodFilter}
           onPeriodChange={setPeriodFilter}
           searchValue={searchQuery}
@@ -1253,6 +1256,7 @@ export const DevTasksView: React.FC = () => {
         />
       ) : (
         <ListingFilters
+          tableKey={DEV_TASKS_TABLE_KEY}
           searchValue={searchQuery}
           onSearchChange={setSearchQuery}
           searchPlaceholder="Buscar código, título ou slice..."
@@ -1333,6 +1337,7 @@ export const DevTasksView: React.FC = () => {
       )}
 
       <DataTableCard
+        tableKey={DEV_TASKS_TABLE_KEY}
         pagination={{
           page,
           pageSize,

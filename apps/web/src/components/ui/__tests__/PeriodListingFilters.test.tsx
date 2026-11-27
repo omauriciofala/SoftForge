@@ -20,6 +20,7 @@ describe("<PeriodListingFilters /> — Componente Canônico de Filtros com Perí
 
     render(
       <PeriodListingFilters
+        tableKey="/design/tabelas-grids"
         period="2026-10"
         onPeriodChange={onPeriodChange}
         searchValue="fibra"
@@ -66,6 +67,8 @@ describe("<PeriodListingFilters /> — Componente Canônico de Filtros com Perí
 
     expect(screen.getByText("Backlog")).toBeInTheDocument();
     expect(screen.getByText("Total no período")).toBeInTheDocument();
+    const colBtn = screen.getByRole("button", { name: "Selecionar colunas da grade" });
+    expect(colBtn.closest("div")?.parentElement?.className).toContain("lg:h-9");
     expect(matchesIsoDatePeriod("2026-10-24T12:00:00Z", "2026-10")).toBe(true);
     expect(matchesIsoDatePeriod("2026-11-24T12:00:00Z", "2026-10")).toBe(false);
     expect(formatDateBrShort("2026-11-24T12:00:00Z")).toBe("24/11/2026");

@@ -1,4 +1,5 @@
 import * as React from "react";
+import { createPortal } from "react-dom";
 import {
   IconArrowDown,
   IconArrowUp,
@@ -9,6 +10,7 @@ import {
 } from "@tabler/icons-react";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
 import { cn } from "@/lib/utils";
+import { useActionMenuPortal } from "./action-menu";
 
 export interface TableColumnConfig {
   id: string;
@@ -558,6 +560,12 @@ export function useTableColumns(explicitKey?: string) {
     resetTableColumnsState(tableKey);
   }, [tableKey]);
 
+  const showAllColumns = React.useCallback(() => {
+    const current = computeResolvedColumns(tableKey);
+    const updated = current.map((c) => ({ ...c, visible: true }));
+    updateTableColumnsState(tableKey, updated);
+  }, [tableKey]);
+
   return {
     tableKey,
     columns,
@@ -565,45 +573,41 @@ export function useTableColumns(explicitKey?: string) {
     toggleColumn,
     moveColumn,
     resetColumns,
+    showAllColumns,
   };
 }
 
 export interface ColumnSelectorProps {
   tableKey?: string;
+  align?: "left" | "right" | "trigger-center";
+  side?: "bottom" | "top";
+  onOpenChange?: (open: boolean) => void;
   className?: string;
 }
 
 export const ColumnSelector: React.FC<ColumnSelectorProps> = ({
   tableKey,
+  align = "right",
+  side = "bottom",
+  onOpenChange,
   className,
 }) => {
-  const { columns, customized, toggleColumn, moveColumn, resetColumns } =
-    useTableColumns(tableKey);
-  const [open, setOpen] = React.useState(false);
+  const {
+    columns,
+    customized,
+    toggleColumn,
+    moveColumn,
+    resetColumns,
+    showAllColumns,
+  } = useTableColumns(tableKey);
+  const { open, updateOpen, coords, triggerRef, menuRef } = useActionMenuPortal({
+    align,
+    side,
+    onOpenChange,
+    highlightTableRow: false,
+  });
   const [dragIdx, setDragIdx] = React.useState<number | null>(null);
   const [dragOverIdx, setDragOverIdx] = React.useState<number | null>(null);
-  const containerRef = React.useRef<HTMLDivElement>(null);
-
-  React.useEffect(() => {
-    if (!open) return;
-    const handleClickOutside = (e: MouseEvent) => {
-      if (
-        containerRef.current &&
-        !containerRef.current.contains(e.target as Node)
-      ) {
-        setOpen(false);
-      }
-    };
-    const handleEsc = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
-    };
-    document.addEventListener("mousedown", handleClickOutside);
-    document.addEventListener("keydown", handleEsc);
-    return () => {
-      document.removeEventListener("mousedown", handleClickOutside);
-      document.removeEventListener("keydown", handleEsc);
-    };
-  }, [open]);
 
   if (columns.length === 0) {
     return null;
@@ -613,20 +617,24 @@ export const ColumnSelector: React.FC<ColumnSelectorProps> = ({
   const visibleNonLockedCount = columns.filter(
     (c) => !c.locked && c.visible
   ).length;
+  const hiddenCount = columns.filter((c) => !c.locked && !c.visible).length;
 
   return (
-    <div ref={containerRef} className="relative inline-flex shrink-0">
+    <div className="relative inline-flex shrink-0">
       <button
+        ref={triggerRef}
         type="button"
-        onClick={() => setOpen((prev) => !prev)}
+        onClick={(e) => {
+          e.stopPropagation();
+          updateOpen(!open);
+        }}
         title="Selecionar e ordenar colunas da grade"
         aria-label="Selecionar colunas da grade"
         aria-expanded={open}
         className={cn(
-          "relative inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border bg-card transition-colors shadow-2xs cursor-pointer",
-          open || customized
-            ? "border-primary/50 text-primary bg-primary/5"
-            : "border-border text-muted-foreground hover:text-foreground hover:border-border/80 hover:bg-muted/40",
+          "relative inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-border bg-background text-muted-foreground shadow-2xs transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring cursor-pointer",
+          open && "border-primary bg-primary/10 text-primary ring-1 ring-primary/30",
+          !open && customized && "border-primary/50 text-primary bg-primary/5",
           className
         )}
       >
@@ -639,35 +647,54 @@ export const ColumnSelector: React.FC<ColumnSelectorProps> = ({
         )}
       </button>
 
-      {open && (
-        <div
-          role="dialog"
-          aria-label="Configuração de colunas da tabela"
-          className="absolute right-0 top-full mt-1.5 z-50 w-72 rounded-xl border border-border bg-card text-card-foreground shadow-xl overflow-hidden"
-        >
-          <div className="flex items-center justify-between border-b border-border bg-muted/30 px-3.5 py-2.5">
-            <div className="flex items-center gap-1.5">
-              <IconColumns size={14} className="text-primary" />
-              <span className="text-xs font-bold text-foreground">
-                Colunas da Grade
-              </span>
-              <span className="font-mono text-[10px] text-muted-foreground">
-                ({visibleCount}/{columns.length})
-              </span>
-            </div>
+      {open &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div
+            ref={menuRef}
+            role="dialog"
+            aria-label="Configuração de colunas da tabela"
+            data-testid="column-selector-content"
+            style={coords}
+            onClick={(e) => e.stopPropagation()}
+            className="fixed z-[100] w-72 max-w-[calc(100vw-16px)] max-h-[calc(100vh-16px)] rounded-xl border border-border bg-card text-card-foreground shadow-xl overflow-hidden animate-in fade-in-0 zoom-in-95 duration-100"
+          >
+            <div className="flex items-center justify-between gap-2 border-b border-border bg-muted/30 px-3.5 py-2.5">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <IconColumns size={14} className="text-primary shrink-0" />
+                <span className="text-xs font-bold text-foreground truncate">
+                  Colunas da Grade
+                </span>
+                <span className="font-mono text-[10px] text-muted-foreground shrink-0">
+                  ({visibleCount}/{columns.length})
+                </span>
+              </div>
 
-            {customized && (
-              <button
-                type="button"
-                onClick={resetColumns}
-                className="inline-flex items-center gap-1 text-[11px] font-semibold text-primary hover:underline cursor-pointer"
-                title="Restaurar colunas e ordem padrão"
-              >
-                <IconRotateClockwise size={12} />
-                <span>Restaurar</span>
-              </button>
-            )}
-          </div>
+              <div className="flex items-center gap-2 shrink-0">
+                {hiddenCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={showAllColumns}
+                    className="text-[11px] font-semibold text-primary hover:underline cursor-pointer"
+                    title="Mostrar todas as colunas preservando a ordem atual"
+                  >
+                    Mostrar todas
+                  </button>
+                )}
+
+                {customized && (
+                  <button
+                    type="button"
+                    onClick={resetColumns}
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-primary hover:underline cursor-pointer"
+                    title="Restaurar colunas e ordem padrão"
+                  >
+                    <IconRotateClockwise size={12} />
+                    <span>Restaurar</span>
+                  </button>
+                )}
+              </div>
+            </div>
 
           <div className="max-h-72 overflow-y-auto divide-y divide-border/50 p-1.5">
             {columns.map((col, idx) => {
@@ -782,8 +809,9 @@ export const ColumnSelector: React.FC<ColumnSelectorProps> = ({
               );
             })}
           </div>
-        </div>
-      )}
+        </div>,
+          document.body
+        )}
     </div>
   );
 };
