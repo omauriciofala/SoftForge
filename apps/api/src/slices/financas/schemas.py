@@ -274,3 +274,42 @@ class FinancasStatementResponse(BaseModel):
     metrics: dict[str, Any]
     filters: dict[str, Any]
     deps: dict[str, Any]
+
+
+class FinancasPersonKpis(BaseModel):
+    open_receivable: float = 0.0
+    open_payable: float = 0.0
+    overdue_count: int = 0
+    overdue_amount: float = 0.0
+    paid_total: float = 0.0
+    total_count: int = 0
+
+
+class FinancasPersonOverviewResponse(BaseModel):
+    person_id: uuid.UUID
+    party_id: uuid.UUID | None = None
+    party_name: str | None = None
+    kpis: FinancasPersonKpis
+    entries: list[dict[str, Any]] = Field(default_factory=list)
+    deps: dict[str, Any] = Field(default_factory=dict)
+
+
+class FinancasPersonEntryCreate(BaseModel):
+    entry_type: str = "receivable"  # payable | receivable
+    description: str = Field(..., min_length=1, max_length=220)
+    document_number: str | None = None
+    category_id: uuid.UUID | None = None
+    cost_center_id: uuid.UUID | None = None
+    account_id: uuid.UUID | None = None
+    payment_method_id: uuid.UUID | None = None
+    competence_date: str | None = None
+    due_date: str
+    original_amount: float = Field(..., gt=0)
+    recurrence_type: str = "single"  # single | installment | recurring
+    recurrence_frequency: str = "monthly"  # weekly | biweekly | monthly | yearly
+    installment_total: int = 1
+    installment_value_mode: str = "repeat"  # repeat | divide
+    tag_ids: list[str] = Field(default_factory=list)
+    observations: str | None = None
+    settle_now: bool = False
+    settlement_date: str | None = None
