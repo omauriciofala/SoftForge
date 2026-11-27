@@ -187,3 +187,34 @@ class PessoasRegistrationInvite(Base):
     used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     person_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True)
     created_by_name: Mapped[str | None] = mapped_column(String(160), nullable=True)
+
+
+class PessoasFinancialAccount(Base):
+    """Chaves PIX e Contas Bancárias vinculadas a uma Pessoa (1:N)."""
+
+    __tablename__ = "pessoas_financial_accounts"
+
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    person_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("pessoas_persons.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    label: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    pix_key_type: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    pix_key: Mapped[str | None] = mapped_column(String(180), nullable=True)
+    bank_code: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    bank_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    agency: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    account_number: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    account_type: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    holder_name: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    holder_document: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    is_default: Mapped[bool] = mapped_column(Boolean, default=False, index=True, nullable=False)
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)

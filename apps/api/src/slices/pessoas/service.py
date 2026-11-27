@@ -24,6 +24,7 @@ except ModuleNotFoundError:  # pragma: no cover - quando financas é podada
     FinancasParty = None  # type: ignore[assignment,misc]
 
 from src.slices.pessoas.models import (
+    PessoasFinancialAccount,
     PessoasGroup,
     PessoasPerson,
     PessoasPersonGroupLink,
@@ -33,6 +34,9 @@ from src.slices.pessoas.schemas import (
     PessoasBootstrapResponse,
     PessoasDependenciesResponse,
     PessoasDependencyItem,
+    PessoasFinancialAccountCreate,
+    PessoasFinancialAccountRead,
+    PessoasFinancialAccountUpdate,
     PessoasGroupCreate,
     PessoasGroupRead,
     PessoasGroupSummary,
@@ -1270,6 +1274,32 @@ class PessoasService:
                     )
                 await db.delete(sfl)
 
+        # Migrar contas bancárias e chaves PIX 1:N preservando unicidade de is_default no destino
+        source_fin_accounts = (
+            await db.scalars(
+                select(PessoasFinancialAccount).where(
+                    PessoasFinancialAccount.workspace_id == workspace_id,
+                    PessoasFinancialAccount.person_id == source.id,
+                )
+            )
+        ).all()
+        if source_fin_accounts:
+            target_has_default = bool(
+                await db.scalar(
+                    select(PessoasFinancialAccount.id).where(
+                        PessoasFinancialAccount.workspace_id == workspace_id,
+                        PessoasFinancialAccount.person_id == target.id,
+                        PessoasFinancialAccount.is_default.is_(True),
+                    )
+                )
+            )
+            for acc in source_fin_accounts:
+                acc.person_id = target.id
+                if target_has_default:
+                    acc.is_default = False
+                elif acc.is_default:
+                    target_has_default = True
+
         source_trashed = False
         if payload.trash_source and not source.is_trashed:
             source.is_trashed = True
@@ -1723,6 +1753,199 @@ class PessoasService:
             addr_state=person.addr_state,
             addr_ibge_code=person.addr_ibge_code,
         )
+
+    async def _require_person(
+        self,
+        db: AsyncSession,
+        workspace_id: uuid.UUID,
+        person_id: uuid.UUID,
+    ) -> PessoasPerson:
+        person = await db.scalar(
+            select(PessoasPerson).where(
+                PessoasPerson.id == person_id,
+                PessoasPerson.workspace_id == workspace_id,
+            )
+        )
+        if not person:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Pessoa não encontrada.",
+            )
+        return person
+
+    async def list_financial_accounts(
+        self,
+        db: AsyncSession,
+        workspace_id: uuid.UUID,
+        person_id: uuid.UUID,
+    ) -> list[PessoasFinancialAccountRead]:
+        await self._require_person(db, workspace_id, person_id)
+        rows = list(
+            (
+                await db.scalars(
+                    select(PessoasFinancialAccount)
+                    .where(
+                        PessoasFinancialAccount.workspace_id == workspace_id,
+                        PessoasFinancialAccount.person_id == person_id,
+                    )
+                    .order_by(
+                        PessoasFinancialAccount.is_default.desc(),
+                        PessoasFinancialAccount.created_at.asc(),
+                    )
+                )
+            ).all()
+        )
+        return [PessoasFinancialAccountRead.model_validate(r) for r in rows]
+
+    async def create_financial_account(
+        self,
+        db: AsyncSession,
+        workspace_id: uuid.UUID,
+        person_id: uuid.UUID,
+        payload: PessoasFinancialAccountCreate,
+    ) -> PessoasFinancialAccountRead:
+        await self._require_person(db, workspace_id, person_id)
+        existing = list(
+            (
+                await db.scalars(
+                    select(PessoasFinancialAccount).where(
+                        PessoasFinancialAccount.workspace_id == workspace_id,
+                        PessoasFinancialAccount.person_id == person_id,
+                    )
+                )
+            ).all()
+        )
+        make_default = bool(payload.is_default) or len(existing) == 0
+        if make_default:
+            for item in existing:
+                item.is_default = False
+
+        def _clean_opt(val: str | None) -> str | None:
+            if isinstance(val, str) and val.strip():
+                return val.strip()
+            return None
+
+        acc = PessoasFinancialAccount(
+            workspace_id=workspace_id,
+            person_id=person_id,
+            label=_clean_opt(payload.label),
+            pix_key_type=payload.pix_key_type,
+            pix_key=_clean_opt(payload.pix_key),
+            bank_code=_clean_opt(payload.bank_code),
+            bank_name=_clean_opt(payload.bank_name),
+            agency=_clean_opt(payload.agency),
+            account_number=_clean_opt(payload.account_number),
+            account_type=payload.account_type,
+            holder_name=_clean_opt(payload.holder_name),
+            holder_document=_clean_opt(payload.holder_document),
+            is_default=make_default,
+            notes=_clean_opt(payload.notes),
+        )
+        db.add(acc)
+        await db.commit()
+        await db.refresh(acc)
+        return PessoasFinancialAccountRead.model_validate(acc)
+
+    async def update_financial_account(
+        self,
+        db: AsyncSession,
+        workspace_id: uuid.UUID,
+        person_id: uuid.UUID,
+        account_id: uuid.UUID,
+        payload: PessoasFinancialAccountUpdate,
+    ) -> PessoasFinancialAccountRead:
+        await self._require_person(db, workspace_id, person_id)
+        acc = await db.scalar(
+            select(PessoasFinancialAccount).where(
+                PessoasFinancialAccount.id == account_id,
+                PessoasFinancialAccount.person_id == person_id,
+                PessoasFinancialAccount.workspace_id == workspace_id,
+            )
+        )
+        if not acc:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Conta bancária / chave PIX não encontrada.",
+            )
+
+        data = payload.model_dump(exclude_unset=True)
+        for field_name, raw_val in data.items():
+            if field_name == "is_default":
+                continue
+            cleaned = raw_val.strip() if isinstance(raw_val, str) else raw_val
+            if cleaned == "":
+                cleaned = None
+            setattr(acc, field_name, cleaned)
+
+        has_pix = bool((acc.pix_key or "").strip())
+        has_bank = bool((acc.bank_name or "").strip() and (acc.account_number or "").strip())
+        if not has_pix and not has_bank:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Informe uma Chave PIX ou Banco e Número da Conta.",
+            )
+
+        if data.get("is_default") is True:
+            others = list(
+                (
+                    await db.scalars(
+                        select(PessoasFinancialAccount).where(
+                            PessoasFinancialAccount.workspace_id == workspace_id,
+                            PessoasFinancialAccount.person_id == person_id,
+                            PessoasFinancialAccount.id != acc.id,
+                        )
+                    )
+                ).all()
+            )
+            for other in others:
+                other.is_default = False
+            acc.is_default = True
+        elif data.get("is_default") is False:
+            acc.is_default = False
+
+        await db.commit()
+        await db.refresh(acc)
+        return PessoasFinancialAccountRead.model_validate(acc)
+
+    async def delete_financial_account(
+        self,
+        db: AsyncSession,
+        workspace_id: uuid.UUID,
+        person_id: uuid.UUID,
+        account_id: uuid.UUID,
+    ) -> dict[str, str]:
+        await self._require_person(db, workspace_id, person_id)
+        acc = await db.scalar(
+            select(PessoasFinancialAccount).where(
+                PessoasFinancialAccount.id == account_id,
+                PessoasFinancialAccount.person_id == person_id,
+                PessoasFinancialAccount.workspace_id == workspace_id,
+            )
+        )
+        if not acc:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Conta bancária / chave PIX não encontrada.",
+            )
+
+        was_default = bool(acc.is_default)
+        await db.delete(acc)
+        await db.flush()
+
+        if was_default:
+            next_acc = await db.scalar(
+                select(PessoasFinancialAccount)
+                .where(
+                    PessoasFinancialAccount.workspace_id == workspace_id,
+                    PessoasFinancialAccount.person_id == person_id,
+                )
+                .order_by(PessoasFinancialAccount.created_at.asc())
+            )
+            if next_acc is not None:
+                next_acc.is_default = True
+
+        await db.commit()
+        return {"status": "deleted"}
 
 
 pessoas_service = PessoasService()

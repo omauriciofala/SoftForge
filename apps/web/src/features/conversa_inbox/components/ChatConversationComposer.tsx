@@ -40,6 +40,7 @@ import { StorageFilePickerModal } from "@/features/storage/StorageFilePickerModa
 export interface ChatConversationComposerHandle {
   enqueueDroppedFiles: (files: File[]) => void;
   focusInput: () => void;
+  insertText: (snippet: string) => void;
 }
 
 export interface ChatConversationComposerProps {
@@ -266,6 +267,10 @@ export const ChatConversationComposer = forwardRef<
           void enqueueLocalFiles(files);
         },
         focusInput: () => {
+          messageComposerRef.current?.focus();
+        },
+        insertText: (snippet: string) => {
+          messageComposerRef.current?.insertText(snippet);
           messageComposerRef.current?.focus();
         },
       }),
