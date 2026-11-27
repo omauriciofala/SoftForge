@@ -188,10 +188,23 @@ describe("DesignSystemView — Vitrine limpa e sem poluição textual", () => {
 
     expect(screen.getByText("Menu Kebab (<ActionMenu />)")).toBeInTheDocument();
     expect(screen.getByText("Menu de Seta (<ChevronActionMenu />)")).toBeInTheDocument();
+    expect(screen.getByText("Menu de Colunas (<ColumnSelector />)")).toBeInTheDocument();
 
     expect(screen.queryByText(/Regra Pétrea/i)).toBeNull();
     expect(screen.queryByText(/Clique no botão Kebab/i)).toBeNull();
     expect(screen.queryByText(/Observe que cada item/i)).toBeNull();
+
+    expect(screen.getByText("SF-101")).toBeInTheDocument();
+    expect(screen.getByText("SF-102")).toBeInTheDocument();
+    expect(screen.getByText("SF-103")).toBeInTheDocument();
+    const colTrigger = screen.getByRole("button", { name: "Selecionar colunas da grade" });
+    fireEvent.click(colTrigger);
+    const colDialog = screen.getByRole("dialog", { name: "Configuração de colunas da tabela" });
+    fireEvent.click(within(colDialog).getByLabelText("Responsável"));
+    expect(screen.queryByRole("columnheader", { name: "Responsável" })).toBeNull();
+    fireEvent.click(within(colDialog).getByRole("button", { name: "Restaurar" }));
+    expect(screen.getByRole("columnheader", { name: "Responsável" })).toBeInTheDocument();
+    fireEvent.click(colTrigger);
 
     const kebabTrigger = screen.getByRole("button", { name: "Ações" });
     expect(kebabTrigger.className).toContain("h-7");

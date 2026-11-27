@@ -54,13 +54,14 @@ export const DESIGN_MD_RAW = `# SoftForge — Design System & UI/UX Specificatio
 
 ---
 
-## 4. Botões (\`<Button />\`) e Menus de Ação (\`<ActionMenu />\` & \`<ChevronActionMenu />\`)
+## 4. Botões (\`<Button />\`) e Menus de Ação (\`<ActionMenu />\`, \`<ChevronActionMenu />\` & \`<ColumnSelector />\`)
 
 - **Ação Primária (\`variant="default"\`):** Máximo de 1 botão primário principal por topo de seção/modal, sempre acompanhado de ícone semântico à esquerda.
 - **Menu Kebab Canônico (\`<ActionMenu />\` e \`<ActionMenuItem />\` — \`/design/menus-acao\`):** Botão quadrado \`28x28px\` (\`h-7 w-7\`), sempre visível, para tabelas (\`<DataTableCard />\`), filtros e cabeçalhos.
 - **Menu de Seta Canônico (\`<ChevronActionMenu />\` — \`/design/menus-acao\`):** Gatilho \`⌄\` compacto de canto (\`placement="corner"\` ou \`inline\`), com \`revealOnHover\` e \`surface="media"\` (pill de alto contraste sobre fotos/PDFs), para bolhas de chat e cartões contextuais.
+- **Menu de Colunas Canônico (\`<ColumnSelector />\` — \`/design/menus-acao\`):** Gatilho \`28x28px\` (\`IconColumns\`) acoplado a \`<DataTableCard />\` via \`tableKey\`, renderizado em Portal (\`useActionMenuPortal\`) com marcação/ocultação de colunas, reordenação (\`↑\`/\`↓\` e *drag-and-drop*), trava de colunas fixas e ações rápidas \`"Mostrar todas"\` e \`"Restaurar"\`.
 - **REGRA PÉTREA 1 (Ícone + Rótulo Obrigatórios):** Todo \`<ActionMenuItem />\` **DEVE** conter obrigatoriamente um ícone temático à esquerda **E** um rótulo textual descritivo visível à direita. É proibido criar itens de menu contendo apenas ícone sem texto.
-- **REGRA PÉTREA 2 (Renderização em Portal \`position: fixed\` + Auto-Flip Sem Gerar Scroll na Grid):** Tanto \`<ActionMenu />\` quanto \`<ChevronActionMenu />\` renderizam via React Portal (\`createPortal(..., document.body)\`) com posicionamento \`fixed\` calculado a partir do gatilho (\`getBoundingClientRect()\`) e **inversão automática para cima** quando próximo ao limite inferior da janela.
+- **REGRA PÉTREA 2 (Renderização em Portal \`position: fixed\` + Auto-Flip Sem Gerar Scroll na Grid):** \`<ActionMenu />\`, \`<ChevronActionMenu />\` e \`<ColumnSelector />\` renderizam via React Portal (\`createPortal(..., document.body)\`) com posicionamento \`fixed\` calculado a partir do gatilho (\`getBoundingClientRect()\`) e **inversão automática para cima** quando próximo ao limite inferior da janela.
 
 ---
 
@@ -197,6 +198,7 @@ import { IconDownload, IconEye, IconPlus, IconRefresh, IconTrash } from "@tabler
 
   actionMenus: `import { ActionMenu, ActionMenuItem, ActionMenuSeparator } from "@/components/ui/action-menu";
 import { ChevronActionMenu } from "@/components/ui/chevron-action-menu";
+import { ColumnSelector } from "@/components/ui/column-selector";
 import {
   IconArrowBackUp,
   IconArrowForwardUp,
@@ -223,7 +225,10 @@ import {
     <ActionMenuItem icon={<IconDownload size={14} />} label="Baixar" />
     <ActionMenuItem icon={<IconFolders size={14} />} label="Arquivos" />
   </ChevronActionMenu>
-</div>`,
+</div>
+
+// Menu de Colunas (tabelas acopladas via tableKey)
+<ColumnSelector tableKey="minha-tabela" />`,
 
   buttonsAndKebab: `import { Button } from "@/components/ui/button";
 import { ActionMenu, ActionMenuItem, ActionMenuSeparator } from "@/components/ui/action-menu";

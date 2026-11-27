@@ -1258,6 +1258,75 @@ describe("DevTasksView — Pipeline de 6 Estágios, Subtarefas e Homologação",
       );
     });
   });
+
+  it("habilita <ColumnSelector /> em /ia/tarefas/todas com tableKey='dev-tasks' e ícone de raio em Ações mesmo com múltiplos filhos no DataTableCard", async () => {
+    const sampleTask = {
+      id: "task-cols-1",
+      task_number: 300,
+      code: "H82-GLW",
+      formatted_number: "H82-GLW",
+      slice_name: "design_system",
+      workspace_id: "ws-1",
+      project_id: null,
+      title: "Canonizar ColumnSelector",
+      instruction: "Testar colunas",
+      description: "Testar colunas",
+      plan_markdown: "## Plano",
+      domain_target: "softforge.redepronta.com",
+      task_type: "feature",
+      priority: "high",
+      status: "planned",
+      target_files: ["a.tsx"],
+      acceptance_criteria: ["OK"],
+      verification_command: "npm test",
+      verification_output: null,
+      git_branch: "dev",
+      assigned_agent: "antigravity",
+      created_by_id: null,
+      created_at: "2026-11-26T08:00:00Z",
+      updated_at: "2026-11-26T08:00:00Z",
+      subtasks_total: 0,
+      subtasks_completed: 0,
+      subtasks: [],
+      notes: [],
+    };
+
+    vi.spyOn(AXIOS_INSTANCE, "get").mockImplementation(async (url: string) => {
+      if (url.includes("/dev-tasks")) {
+        return { data: { items: [sampleTask], total: 1 } } as never;
+      }
+      return { data: [] } as never;
+    });
+
+    window.history.replaceState(null, "", "/ia/tarefas/todas");
+
+    render(
+      <RouterProvider>
+        <DashboardLayoutSafeWrapper />
+      </RouterProvider>
+    );
+
+    expect(await screen.findByText("H82-GLW")).toBeInTheDocument();
+
+    // Prova que DataTableCard atravessou array de filhos e aplicou IconBolt na coluna Ações
+    const actionHeader = screen.getByRole("columnheader", { name: "Ações" });
+    expect(actionHeader.querySelector("svg")).not.toBeNull();
+
+    const colTrigger = await screen.findByRole("button", {
+      name: "Selecionar colunas da grade",
+    });
+    expect(colTrigger).toBeInTheDocument();
+
+    fireEvent.click(colTrigger);
+    const dialog = screen.getByRole("dialog", {
+      name: "Configuração de colunas da tabela",
+    });
+    expect(within(dialog).getByLabelText("Ações")).toBeDisabled();
+    fireEvent.click(within(dialog).getByLabelText("Slice"));
+    expect(screen.queryByRole("columnheader", { name: "Slice" })).toBeNull();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Mostrar todas" }));
+    expect(screen.getByRole("columnheader", { name: "Slice" })).toBeInTheDocument();
+  });
 });
 
 function DashboardLayoutSafeWrapper() {
