@@ -70,6 +70,7 @@ from src.slices.whatsapp.service import (
     get_status,
     normalize_whatsapp_target,
     reconnect_session,
+    rescue_whatsapp_media_for_chat,
     send_media_message,
     send_message,
     start_session,
@@ -1722,6 +1723,34 @@ async def hub_data_messages_link_context(
         "updated": len(rows),
         "context_ref": new_ctx,
     }
+
+
+class HubRescueMediaRequest(BaseModel):
+    chat_jid: str = Field(..., min_length=3, max_length=160)
+    limit: int = Field(default=25, ge=0, le=30)
+    enqueue_remaining: bool = Field(default=True)
+
+
+@hub_router.post(
+    "/data/rescue-media",
+    summary="Dispara resgate sob demanda (MediaRetry + fallback) de mídias pendentes de um chat/grupo",
+)
+async def hub_data_rescue_media(
+    req: HubRescueMediaRequest,
+    auth: Annotated[HubAuthContext, Depends(get_hub_auth)],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> dict[str, Any]:
+    if auth.auth_kind == "workspace_key":
+        _check_workspace_key_scope(auth.scopes, write=True)
+
+    return await rescue_whatsapp_media_for_chat(
+        session=session,
+        workspace_id=auth.workspace_id,
+        instance_id=auth.instance.id if auth.instance is not None else None,
+        chat_jid=req.chat_jid,
+        limit=req.limit,
+        enqueue_remaining=req.enqueue_remaining,
+    )
 
 
 @hub_router.get(

@@ -20,6 +20,7 @@ import (
 	"go.mau.fi/whatsmeow/store"
 	"go.mau.fi/whatsmeow/store/sqlstore"
 	"go.mau.fi/whatsmeow/types"
+	"go.mau.fi/whatsmeow/types/events"
 	waLog "go.mau.fi/whatsmeow/util/log"
 	"google.golang.org/protobuf/proto"
 )
@@ -696,5 +697,49 @@ func TestCheckWhatsAppAndGroupManagementValidation(t *testing.T) {
 	if recAddValidDisconnected.Code != http.StatusServiceUnavailable {
 		t.Fatalf("add-participants desconectado esperava 503, obteve %d", recAddValidDisconnected.Code)
 	}
+}
+
+func TestDownloadRawMediaRequestAndMediaRetryWaiterDispatch(t *testing.T) {
+	rawPayload := `{
+		"direct_path": "/v/t62.7118-24/abc",
+		"media_key": "dGVzdGtleQ==",
+		"media_type": "image",
+		"chat_jid": "120363000000000203@g.us",
+		"sender_jid": "100000000000001@lid",
+		"message_id": "4A67AAD1AC2B931A0664",
+		"is_from_me": false,
+		"allow_media_retry": true
+	}`
+	var req DownloadRawMediaRequest
+	if err := json.Unmarshal([]byte(rawPayload), &req); err != nil {
+		t.Fatalf("falha ao deserializar DownloadRawMediaRequest: %v", err)
+	}
+	if !req.AllowMediaRetry || req.MessageID != "4A67AAD1AC2B931A0664" || req.ChatJID != "120363000000000203@g.us" || req.SenderJID != "100000000000001@lid" {
+		t.Fatalf("campos de MediaRetry incorretos após unmarshal: %+v", req)
+	}
+
+	gw := newTestGateway(t)
+	ch := make(chan *events.MediaRetry, 1)
+	gw.mediaRetryWaiters.Store("MSG_RETRY_01", ch)
+	defer gw.mediaRetryWaiters.Delete("MSG_RETRY_01")
+
+	evt := &events.MediaRetry{
+		MessageID: types.MessageID("MSG_RETRY_01"),
+		FromMe:    false,
+	}
+	gw.dispatchMediaRetryEvent(evt)
+
+	select {
+	case got := <-ch:
+		if got == nil || string(got.MessageID) != "MSG_RETRY_01" {
+			t.Fatalf("evento MediaRetry incorreto: %+v", got)
+		}
+	default:
+		t.Fatal("esperado recebimento do evento MediaRetry no canal waiter")
+	}
+
+	// Evento sem waiter não deve bloquear nem gerar panic
+	gw.dispatchMediaRetryEvent(&events.MediaRetry{MessageID: types.MessageID("MSG_UNKNOWN")})
+	gw.dispatchMediaRetryEvent(nil)
 }
 

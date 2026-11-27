@@ -3184,6 +3184,238 @@ async def test_whatsapp_group_receipts_per_participant_and_race_condition_reconc
     assert race_send.json()["read_at"] is not None
 
 
+@pytest.mark.asyncio
+async def test_whatsapp_media_retry_rescue_on_demand_and_wide_sweep(
+    client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Valida MediaRetry payload, HTTP 410 unrecoverable, POST /api/wa/data/rescue-media e sweep > 14 dias."""
+    import base64
+    from datetime import UTC, datetime, timedelta
+
+    from src.core.database import get_db
+    from src.main import app
+    from src.slices.whatsapp.models import WhatsAppMessage
+    from src.slices.whatsapp.service import (
+        rescue_pending_whatsapp_media_by_id,
+        sweep_pending_whatsapp_media,
+    )
+
+    owner_email = f"rescue_owner_{uuid.uuid4().hex[:6]}@softforge.com"
+    await client.post(
+        "/api/v1/auth/register",
+        json={"email": owner_email, "password": "Password123!", "full_name": "Owner Rescue"},
+    )
+    tok = (
+        await client.post("/api/v1/auth/login", json={"email": owner_email, "password": "Password123!"})
+    ).json()["access_token"]
+    headers = {"Authorization": f"Bearer {tok}"}
+    ws_resp = await client.post(
+        "/api/v1/workspaces",
+        json={"name": "Rescue Org", "slug": f"rescue-{uuid.uuid4().hex[:6]}"},
+        headers=headers,
+    )
+    assert ws_resp.status_code == 201
+    ws_id = ws_resp.json()["id"]
+    create_inst = await client.post(
+        f"/api/v1/workspaces/{ws_id}/whatsapp/instances",
+        json={"name": "Inst Rescue MediaRetry", "phone_number": "559990107004"},
+        headers=headers,
+    )
+    assert create_inst.status_code == 201
+    inst_data = create_inst.json()
+    inst_id = uuid.UUID(inst_data["id"])
+    hub_headers = {"apikey": inst_data["api_key"]}
+
+    group_jid = "120363000000000203@g.us"
+    hist_resp = await client.post(
+        "/api/v1/whatsapp/webhook",
+        json={
+            "event": "whatsapp.history.sync",
+            "payload": {
+                "instance_id": str(inst_id),
+                "sync_type": "FULL",
+                "contacts": [],
+                "conversations": [],
+                "groups": [
+                    {
+                        "group_jid": group_jid,
+                        "subject": "SANTA LUZIA TESTE",
+                        "messages": [
+                            {
+                                "message_id": "MSG_RESCUE_OK_1",
+                                "sender_jid": "100000000000001@lid",
+                                "is_from_me": False,
+                                "timestamp": "2026-09-20T12:00:00Z",
+                                "media_type": "image",
+                                "raw_media_info": {
+                                    "direct_path": "/v/t62.7118-24/ok1",
+                                    "media_key": "a2V5X29rXzE=",
+                                    "mimetype": "image/jpeg",
+                                    "file_length": 4096,
+                                },
+                            },
+                            {
+                                "message_id": "MSG_RESCUE_410_2",
+                                "sender_jid": "100000000000001@lid",
+                                "is_from_me": False,
+                                "timestamp": "2026-09-10T12:00:00Z",
+                                "media_type": "image",
+                                "raw_media_info": {
+                                    "direct_path": "/v/t62.7118-24/gone2",
+                                    "media_key": "a2V5X2dvbmVfMg==",
+                                    "mimetype": "image/jpeg",
+                                    "file_length": 4096,
+                                },
+                            },
+                        ],
+                    }
+                ],
+            },
+        },
+    )
+    assert hist_resp.status_code == 200
+
+    # Força created_at > 60 dias na mensagem MSG_RESCUE_OK_1 para validar sweep sem corte de 14 dias
+    override_db = app.dependency_overrides[get_db]
+    agen = override_db()
+    db_sess = await agen.__anext__()
+    try:
+        from sqlalchemy import select
+
+        rows = (
+            await db_sess.execute(
+                select(WhatsAppMessage).where(WhatsAppMessage.instance_id == inst_id)
+            )
+        ).scalars().all()
+        by_ext = {r.external_id: r for r in rows}
+        assert len(by_ext) == 2
+        by_ext["MSG_RESCUE_OK_1"].created_at = datetime.now(UTC) - timedelta(days=60)
+        db_sess.add(by_ext["MSG_RESCUE_OK_1"])
+        await db_sess.commit()
+
+        captured_payloads: list[dict[str, object]] = []
+        fake_jpg = b"\xff\xd8\xff\xe0" + b"JFIFDATA" * 32
+
+        class _FakeGwResp:
+            def __init__(self, status_code: int, body: dict[str, object]) -> None:
+                self.status_code = status_code
+                self._body = body
+
+            def json(self) -> dict[str, object]:
+                return self._body
+
+        async def _fake_gw_post(self: object, url: str, **kwargs: object) -> _FakeGwResp:
+            payload = dict(kwargs.get("json") or {})  # type: ignore[arg-type]
+            captured_payloads.append(payload)
+            if payload.get("message_id") == "MSG_RESCUE_410_2":
+                return _FakeGwResp(410, {"error": "not_found", "media_retry_status": "not_found"})
+            return _FakeGwResp(
+                200,
+                {
+                    "data_base64": base64.b64encode(fake_jpg).decode("ascii"),
+                    "mimetype": "image/jpeg",
+                },
+            )
+
+        import httpx
+
+        monkeypatch.setattr(httpx.AsyncClient, "post", _fake_gw_post)
+
+        # 1. HTTP 410 marca raw_media_info=None e retorna unrecoverable
+        res_410 = await rescue_pending_whatsapp_media_by_id(
+            db_sess, by_ext["MSG_RESCUE_410_2"].id
+        )
+        assert res_410["status"] == "unrecoverable"
+        await db_sess.refresh(by_ext["MSG_RESCUE_410_2"])
+        assert by_ext["MSG_RESCUE_410_2"].raw_media_info is None
+
+        # 2. Sweep sem limite de 14 dias encontra e resgata a mensagem de 60 dias atrás
+        sweep_res = await sweep_pending_whatsapp_media(db_sess, batch_limit=10)
+        assert sweep_res["scanned"] >= 1
+        assert sweep_res["rescued"] >= 1
+        await db_sess.refresh(by_ext["MSG_RESCUE_OK_1"])
+        assert (by_ext["MSG_RESCUE_OK_1"].media_url or "").startswith("/api/v1/storage/files/")
+        assert by_ext["MSG_RESCUE_OK_1"].raw_media_info is None
+
+        assert any(
+            p.get("allow_media_retry") is True and p.get("chat_jid") == group_jid
+            for p in captured_payloads
+        )
+    finally:
+        try:
+            await agen.__anext__()
+        except StopAsyncIteration:
+            pass
+
+    # 3. Endpoint POST /api/wa/data/rescue-media resgata nova pendência no grupo e zera pendências
+    hist_ep = await client.post(
+        "/api/v1/whatsapp/webhook",
+        json={
+            "event": "whatsapp.history.sync",
+            "payload": {
+                "instance_id": str(inst_id),
+                "sync_type": "FULL",
+                "contacts": [],
+                "conversations": [],
+                "groups": [
+                    {
+                        "group_jid": group_jid,
+                        "subject": "SANTA LUZIA TESTE",
+                        "messages": [
+                            {
+                                "message_id": "MSG_RESCUE_EP_3",
+                                "sender_jid": "100000000000001@lid",
+                                "is_from_me": False,
+                                "timestamp": "2026-10-06T13:08:27Z",
+                                "media_type": "image",
+                                "raw_media_info": {
+                                    "direct_path": "/v/t62.7118-24/ep3",
+                                    "media_key": "a2V5X2VwXzM=",
+                                    "mimetype": "image/jpeg",
+                                    "file_length": 4096,
+                                },
+                            }
+                        ],
+                    }
+                ],
+            },
+        },
+    )
+    assert hist_ep.status_code == 200
+
+    fake_jpg_ep = b"\xff\xd8\xff\xe0" + b"EPDATA" * 32
+
+    class _FakeGwRespEp:
+        status_code = 200
+
+        def json(self) -> dict[str, object]:
+            return {
+                "data_base64": base64.b64encode(fake_jpg_ep).decode("ascii"),
+                "mimetype": "image/jpeg",
+            }
+
+    async def _fake_gw_post_ep(self: object, url: str, **kwargs: object) -> _FakeGwRespEp:
+        return _FakeGwRespEp()
+
+    import httpx as _httpx
+
+    monkeypatch.setattr(_httpx.AsyncClient, "post", _fake_gw_post_ep)
+    rescue_ep = await client.post(
+        "/api/wa/data/rescue-media",
+        json={"chat_jid": group_jid, "limit": 25, "enqueue_remaining": True},
+        headers=hub_headers,
+    )
+    assert rescue_ep.status_code == 200
+    body_ep = rescue_ep.json()
+    assert body_ep["chat_jid"] == group_jid
+    assert body_ep["total_pending_before"] == 1
+    assert body_ep["processed"] == 1
+    assert body_ep["rescued"] == 1
+
+
+
+
 
 
 
