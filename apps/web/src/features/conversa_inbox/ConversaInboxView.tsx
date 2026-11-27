@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
+  IconArrowsMaximize,
   IconBrandFacebook,
   IconBrandInstagram,
   IconBrandWhatsapp,
@@ -66,6 +67,7 @@ import {
   type ChatConversationComposerHandle,
 } from "@/features/conversa_inbox/components/ChatConversationComposer";
 import { ContactFinancialModal } from "@/features/conversa_inbox/components/ContactFinancialModal";
+import { ConversaThreadAuditModal } from "@/features/conversa_conversas/ConversaThreadAuditModal";
 import {
   buildFirstMessageIdByDayMap,
   ChatBubbleTimestamp,
@@ -1294,6 +1296,7 @@ export const ConversaInboxView: React.FC<ConversaInboxViewProps> = ({
   const [isFinancialModalOpen, setIsFinancialModalOpen] = useState<boolean>(false);
   const [financialOverdueCount, setFinancialOverdueCount] = useState<number>(0);
   const [financialSummaryVersion, setFinancialSummaryVersion] = useState<number>(0);
+  const [fullscreenAuditThreadRef, setFullscreenAuditThreadRef] = useState<string | null>(null);
 
   // Message composer + HSM 24h template state
   const [selectedTemplateId, setSelectedTemplateId] = useState("");
@@ -3430,17 +3433,18 @@ export const ConversaInboxView: React.FC<ConversaInboxViewProps> = ({
                     </div>
 
                     <div className="flex items-center gap-1.5">
-                      <a
-                        href={`/crm/conversas/${encodeURIComponent(formatThreadCodeLabel(activeThread))}`}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        data-testid="inbox-ficha-isolated-link"
-                        className="flex-1 inline-flex items-center justify-center gap-1.5 h-8 px-2.5 rounded-md border border-primary/30 bg-primary/10 text-primary hover:bg-primary/15 font-medium text-xs transition-colors"
-                        title="Abrir esta conversa em página isolada para acompanhamento e auditoria"
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setFullscreenAuditThreadRef(formatThreadCodeLabel(activeThread))
+                        }
+                        data-testid="inbox-ficha-fullscreen-btn"
+                        className="flex-1 inline-flex items-center justify-center gap-1.5 h-8 px-2.5 rounded-md border border-primary/30 bg-primary/10 text-primary hover:bg-primary/15 font-medium text-xs transition-colors cursor-pointer"
+                        title="Abrir auditoria completa desta conversa em Tela Cheia"
                       >
-                        <IconExternalLink size={14} />
-                        <span>Abrir Página Isolada</span>
-                      </a>
+                        <IconArrowsMaximize size={14} />
+                        <span>Abrir em Tela Cheia</span>
+                      </button>
 
                       <Button
                         type="button"
@@ -3597,6 +3601,13 @@ export const ConversaInboxView: React.FC<ConversaInboxViewProps> = ({
           onFinancialChanged={() => setFinancialSummaryVersion((v) => v + 1)}
         />
       )}
+
+      <ConversaThreadAuditModal
+        open={Boolean(fullscreenAuditThreadRef)}
+        threadRef={fullscreenAuditThreadRef}
+        sourceContext="inbox"
+        onClose={() => setFullscreenAuditThreadRef(null)}
+      />
 
       <PersonFormModal
         open={Boolean(editingLinkedPersonId)}

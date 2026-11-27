@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
+  IconArrowsMaximize,
   IconClock,
-  IconExternalLink,
   IconFolders,
   IconHistory,
   IconMessageCircle,
@@ -54,6 +54,7 @@ import {
   getChatStorageChipClass,
 } from "@/features/conversa_inbox/components/chatBubbleStyles";
 import { AttachmentModal } from "@/features/storage/AttachmentModal";
+import { ConversaThreadAuditModal } from "@/features/conversa_conversas/ConversaThreadAuditModal";
 import { type StoredFileItem, withAuthMediaUrl } from "@/features/storage/types";
 import { cn } from "@/lib/utils";
 
@@ -184,6 +185,7 @@ export const ContactHistoryPage: React.FC<ContactHistoryPageProps> = ({
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
   const [studioFile, setStudioFile] = useState<StoredFileItem | null>(null);
   const [studioOpen, setStudioOpen] = useState(false);
+  const [fullscreenAuditThreadRef, setFullscreenAuditThreadRef] = useState<string | null>(null);
   const [pdfViewerTarget, setPdfViewerTarget] = useState<ThreadHistoryMessageItem | null>(null);
 
   const fetchHistoryOverview = useCallback(async () => {
@@ -605,16 +607,20 @@ export const ContactHistoryPage: React.FC<ContactHistoryPageProps> = ({
                       <IconPhoto size={14} className="text-primary" />
                       <span>Galeria ({gallery.totalCount})</span>
                     </Button>
-                    <a
-                      href={`/crm/conversas/${encodeURIComponent(activeSession.code || activeSession.id)}`}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      title="Abrir conversa em página isolada para auditoria e acompanhamento"
-                      className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-background px-2.5 text-xs font-medium text-foreground hover:bg-muted transition-colors"
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      data-testid="contact-history-fullscreen-btn"
+                      onClick={() =>
+                        setFullscreenAuditThreadRef(activeSession.code || activeSession.id)
+                      }
+                      title="Abrir auditoria completa desta conversa em Tela Cheia"
+                      className="h-8 px-2.5 text-xs gap-1.5"
                     >
-                      <IconExternalLink size={14} className="text-primary" />
-                      <span>Página Isolada</span>
-                    </a>
+                      <IconArrowsMaximize size={14} className="text-primary" />
+                      <span>Tela Cheia</span>
+                    </Button>
                   </div>
                 </div>
 
@@ -1050,6 +1056,13 @@ export const ContactHistoryPage: React.FC<ContactHistoryPageProps> = ({
           setStudioOpen(false);
           setStudioFile(null);
         }}
+      />
+
+      <ConversaThreadAuditModal
+        open={Boolean(fullscreenAuditThreadRef)}
+        threadRef={fullscreenAuditThreadRef}
+        sourceContext="contact_history"
+        onClose={() => setFullscreenAuditThreadRef(null)}
       />
     </div>
   );
