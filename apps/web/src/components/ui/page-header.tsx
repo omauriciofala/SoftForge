@@ -11,6 +11,7 @@ import { cn } from "@/lib/utils";
 import { Button } from "./button";
 import { ClearableInput } from "./clearable-input";
 import { ColumnSelector } from "./column-selector";
+import { ViewModeToggle, type ViewMode } from "./view-mode-toggle";
 
 const LazySliceSettingsDrawer = React.lazy(() =>
   import("./slice-settings-drawer").then((m) => ({
@@ -189,6 +190,8 @@ export interface ListingFiltersProps {
   kebabMenu?: React.ReactNode;
   showColumnSelector?: boolean;
   tableKey?: string;
+  viewMode?: ViewMode;
+  onViewModeChange?: (mode: ViewMode) => void;
   className?: string;
 }
 
@@ -206,6 +209,8 @@ export const ListingFilters: React.FC<ListingFiltersProps> = ({
   kebabMenu,
   showColumnSelector = true,
   tableKey,
+  viewMode,
+  onViewModeChange,
   className,
 }) => {
   const effectiveSearch = search !== undefined ? search : searchValue ?? "";
@@ -267,8 +272,13 @@ export const ListingFilters: React.FC<ListingFiltersProps> = ({
           />
         )}
         {effectiveRightSlot}
+        {viewMode && onViewModeChange && (
+          <ViewModeToggle value={viewMode} onChange={onViewModeChange} />
+        )}
         {kebabMenu}
-        {showColumnSelector && <ColumnSelector tableKey={tableKey} />}
+        {showColumnSelector && viewMode !== "grid" && (
+          <ColumnSelector tableKey={tableKey} />
+        )}
       </div>
     </div>
   );

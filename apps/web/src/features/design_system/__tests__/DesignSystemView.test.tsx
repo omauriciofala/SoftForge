@@ -163,6 +163,12 @@ describe("DesignSystemView — Vitrine limpa e sem poluição textual", () => {
     mockSegments = ["design", "topos-filtros"];
     render(<DesignSystemView />);
     expect(screen.queryByRole("button", { name: "Opções da página" })).toBeNull();
+    const listToggleBtn = screen.getByRole("button", { name: "Lista" });
+    const gridToggleBtn = screen.getByRole("button", { name: "Grade" });
+    expect(listToggleBtn).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(gridToggleBtn);
+    expect(gridToggleBtn).toHaveAttribute("aria-pressed", "true");
+    expect(listToggleBtn).toHaveAttribute("aria-pressed", "false");
   });
 
   it("renderiza /design/botoes-acoes focado em <Button /> sem Menu Kebab e com rótulos enxutos PT-BR", () => {

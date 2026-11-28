@@ -22,6 +22,7 @@ import { ChevronActionMenu } from "@/components/ui/chevron-action-menu";
 import { ColumnSelector } from "@/components/ui/column-selector";
 import { ListingFilters, ListingHeader, PageHeader } from "@/components/ui/page-header";
 import { PeriodListingFilters } from "@/components/ui/period-listing-filters";
+import { type ViewMode } from "@/components/ui/view-mode-toggle";
 import { DataTableCard, EmptyState } from "@/components/ui/data-table-card";
 import { MarkdownRenderer } from "@/components/ui/markdown-renderer";
 import { Modal } from "@/components/ui/modal";
@@ -318,6 +319,7 @@ export const DesignSystemView: React.FC = () => {
   // Estados interativos do Playground de Listagem & Tabela Canônica
   const [tableTab, setTableTab] = useState("all");
   const [tableSearch, setTableSearch] = useState("");
+  const [demoViewMode, setDemoViewMode] = useState<ViewMode>("list");
   const [periodDemo, setPeriodDemo] = useState("2026-10");
   const [periodSearchDemo, setPeriodSearchDemo] = useState("");
   const [periodCityDemo, setPeriodCityDemo] = useState("all");
@@ -1425,6 +1427,8 @@ export const DesignSystemView: React.FC = () => {
                     searchValue={tableSearch}
                     onSearchChange={setTableSearch}
                     searchPlaceholder="Buscar..."
+                    viewMode={demoViewMode}
+                    onViewModeChange={setDemoViewMode}
                     kebabMenu={
                       <ActionMenu align="right" title="Ações">
                         <ActionMenuItem icon={<IconDownload size={14} />} label="Exportar" />
