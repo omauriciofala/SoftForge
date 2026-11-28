@@ -184,6 +184,7 @@ class WebmailUserSmtpConfig(Base):
         index=True,
         nullable=False,
     )
+    from_email: Mapped[str | None] = mapped_column(String(255), nullable=True)
     from_name: Mapped[str | None] = mapped_column(String(160), nullable=True)
     smtp_host: Mapped[str] = mapped_column(String(255), nullable=False)
     smtp_port: Mapped[int] = mapped_column(Integer, default=587, nullable=False)

@@ -283,7 +283,7 @@ export const WebmailComposerDock: React.FC<WebmailComposerDockProps> = ({
     personalSmtp?.is_configured && personalSmtp?.is_enabled
   );
   const isPersonalBlocked = sendMode === "personal_smtp" && !isPersonalSmtpReady;
-  const personalSenderEmail = personalSmtp?.from_email || user?.email || "";
+  const personalSenderEmail = (personalSmtp?.from_email || user?.email || "").trim();
   const personalSenderName = personalSmtp?.from_name || user?.full_name || personalSenderEmail;
 
   const handleLocalUpload = async (files: FileList | null) => {

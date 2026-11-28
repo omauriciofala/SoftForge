@@ -16,7 +16,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from loguru import logger
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -51,6 +51,7 @@ from src.slices.webmail.schemas import (
     WebmailDraftResponse,
     WebmailForwardingRuleRead,
     WebmailForwardingRuleUpdate,
+    WebmailLocalSmtpPreset,
     WebmailMailboxCreate,
     WebmailMailboxItem,
     WebmailMessageActionRequest,
@@ -603,16 +604,94 @@ def _normalize_smtp_security(val: str | None) -> Any:
     return "starttls"
 
 
+async def _load_user_allowed_from_emails_and_preset(
+    session: AsyncSession,
+    user: User,
+) -> tuple[list[str], WebmailLocalSmtpPreset | None]:
+    user_email = user.email.strip().lower()
+    allowed: list[str] = [user_email]
+    seen = {user_email}
+
+    personal_accounts = (
+        await session.scalars(
+            select(WebmailAccount)
+            .where(
+                WebmailAccount.is_active == True,  # noqa: E712
+                WebmailAccount.account_type == "personal",
+                or_(
+                    WebmailAccount.owner_user_id == user.id,
+                    func.lower(WebmailAccount.email_address) == user_email,
+                ),
+            )
+            .order_by(WebmailAccount.created_at.asc())
+        )
+    ).all()
+
+    for acc in personal_accounts:
+        addr = acc.email_address.strip().lower()
+        if addr and addr not in seen:
+            allowed.append(addr)
+            seen.add(addr)
+        for alias in acc.aliases_json or []:
+            clean_alias = str(alias or "").strip().lower()
+            if clean_alias and "@" in clean_alias and clean_alias not in seen:
+                allowed.append(clean_alias)
+                seen.add(clean_alias)
+
+    preset: WebmailLocalSmtpPreset | None = None
+    if personal_accounts:
+        primary = personal_accounts[0]
+        primary_email = primary.email_address.strip().lower()
+        domain = primary_email.split("@", 1)[1] if "@" in primary_email else ""
+        host = settings.STALWART_SMTP_HOST.strip() or (f"mail.{domain}" if domain else "")
+        if host and primary_email:
+            preset = WebmailLocalSmtpPreset(
+                from_email=primary_email,
+                smtp_host=host,
+                smtp_port=int(settings.STALWART_SMTP_PORT or 465),
+                security=_normalize_smtp_security(settings.STALWART_SMTP_SECURITY or "ssl"),
+                smtp_username=primary_email,
+            )
+    return allowed, preset
+
+
+def _resolve_effective_from_email(
+    requested_from: str | None,
+    cfg: WebmailUserSmtpConfig | None,
+    user: User,
+    allowed_from_emails: list[str],
+) -> str:
+    allowed_set = {item.strip().lower() for item in allowed_from_emails if item.strip()}
+    user_email = user.email.strip().lower()
+    allowed_set.add(user_email)
+
+    if requested_from is not None and requested_from.strip():
+        candidate = requested_from.strip().lower()
+        if candidate not in allowed_set:
+            raise ForbiddenException(
+                message="Endereço remetente não autorizado. Utilize seu e-mail de usuário ou uma conta pessoal vinculada."
+            )
+        return candidate
+
+    saved_from = (cfg.from_email or "").strip().lower() if cfg and cfg.from_email else ""
+    if saved_from and saved_from in allowed_set:
+        return saved_from
+    return user_email
+
+
 def _build_personal_smtp_summary(
     cfg: WebmailUserSmtpConfig | None,
     user: User,
+    allowed_from_emails: list[str] | None = None,
 ) -> WebmailPersonalSmtpSummary:
-    from_email = user.email.strip().lower()
+    allowed = allowed_from_emails or [user.email.strip().lower()]
+    from_email = _resolve_effective_from_email(None, cfg, user, allowed)
     if not cfg:
         return WebmailPersonalSmtpSummary(
             is_configured=False,
             is_enabled=False,
             from_email=from_email,
+            allowed_from_emails=allowed,
             from_name=user.full_name,
         )
     has_pw = bool(cfg.smtp_password_encrypted and cfg.smtp_password_encrypted.strip())
@@ -620,6 +699,7 @@ def _build_personal_smtp_summary(
         is_configured=bool(cfg.smtp_host.strip() and cfg.smtp_username.strip() and has_pw),
         is_enabled=bool(cfg.is_enabled),
         from_email=from_email,
+        allowed_from_emails=allowed,
         from_name=cfg.from_name,
         smtp_host=cfg.smtp_host,
         smtp_port=int(cfg.smtp_port or 587),
@@ -631,13 +711,21 @@ def _build_personal_smtp_summary(
     )
 
 
-def _serialize_smtp_read(cfg: WebmailUserSmtpConfig | None, user: User) -> WebmailUserSmtpConfigRead:
-    from_email = user.email.strip().lower()
+def _serialize_smtp_read(
+    cfg: WebmailUserSmtpConfig | None,
+    user: User,
+    allowed_from_emails: list[str] | None = None,
+    local_smtp_preset: WebmailLocalSmtpPreset | None = None,
+) -> WebmailUserSmtpConfigRead:
+    allowed = allowed_from_emails or [user.email.strip().lower()]
+    from_email = _resolve_effective_from_email(None, cfg, user, allowed)
     if not cfg:
         return WebmailUserSmtpConfigRead(
             is_configured=False,
             is_enabled=True,
             from_email=from_email,
+            allowed_from_emails=allowed,
+            local_smtp_preset=local_smtp_preset,
             from_name=user.full_name,
             smtp_host="",
             smtp_port=587,
@@ -650,6 +738,8 @@ def _serialize_smtp_read(cfg: WebmailUserSmtpConfig | None, user: User) -> Webma
         is_configured=bool(cfg.smtp_host.strip() and cfg.smtp_username.strip() and has_pw),
         is_enabled=bool(cfg.is_enabled),
         from_email=from_email,
+        allowed_from_emails=allowed,
+        local_smtp_preset=local_smtp_preset,
         from_name=cfg.from_name,
         smtp_host=cfg.smtp_host,
         smtp_port=int(cfg.smtp_port or 587),
@@ -680,7 +770,8 @@ async def get_webmail_state(
             select(WebmailUserSmtpConfig).where(WebmailUserSmtpConfig.user_id == user.id)
         )
     ).first()
-    personal_smtp = _build_personal_smtp_summary(cfg, user)
+    allowed_from_emails, _ = await _load_user_allowed_from_emails_and_preset(session, user)
+    personal_smtp = _build_personal_smtp_summary(cfg, user, allowed_from_emails)
 
     personal_unread = sum(a.unread_count for a in personal_accounts)
     shared_unread = sum(a.unread_count for a in shared_accounts)
@@ -761,7 +852,8 @@ async def get_user_smtp_config(session: AsyncSession, user: User) -> WebmailUser
             select(WebmailUserSmtpConfig).where(WebmailUserSmtpConfig.user_id == user.id)
         )
     ).first()
-    return _serialize_smtp_read(cfg, user)
+    allowed_from_emails, local_preset = await _load_user_allowed_from_emails_and_preset(session, user)
+    return _serialize_smtp_read(cfg, user, allowed_from_emails, local_preset)
 
 
 async def upsert_user_smtp_config(
@@ -775,6 +867,13 @@ async def upsert_user_smtp_config(
             select(WebmailUserSmtpConfig).where(WebmailUserSmtpConfig.user_id == user.id)
         )
     ).first()
+    allowed_from_emails, local_preset = await _load_user_allowed_from_emails_and_preset(session, user)
+    resolved_from = _resolve_effective_from_email(
+        payload.from_email,
+        cfg,
+        user,
+        allowed_from_emails,
+    )
 
     plain_pw = (payload.smtp_password or "").strip()
     encrypted_pw = cfg.smtp_password_encrypted if cfg else None
@@ -789,6 +888,7 @@ async def upsert_user_smtp_config(
     if cfg is None:
         cfg = WebmailUserSmtpConfig(
             user_id=user.id,
+            from_email=resolved_from,
             from_name=(payload.from_name or "").strip() or None,
             smtp_host=payload.smtp_host.strip(),
             smtp_port=int(payload.smtp_port),
@@ -799,6 +899,7 @@ async def upsert_user_smtp_config(
         )
         session.add(cfg)
     else:
+        cfg.from_email = resolved_from
         cfg.from_name = (payload.from_name or "").strip() or None
         cfg.smtp_host = payload.smtp_host.strip()
         cfg.smtp_port = int(payload.smtp_port)
@@ -817,7 +918,7 @@ async def upsert_user_smtp_config(
         user_id=user.id,
         user_email=user.email,
     )
-    return _serialize_smtp_read(cfg, user)
+    return _serialize_smtp_read(cfg, user, allowed_from_emails, local_preset)
 
 
 async def delete_user_smtp_config(session: AsyncSession, user: User) -> None:
@@ -855,7 +956,13 @@ async def test_user_smtp_config(
             status_code=400,
         )
 
-    from_email = user.email.strip().lower()
+    allowed_from_emails, _ = await _load_user_allowed_from_emails_and_preset(session, user)
+    from_email = _resolve_effective_from_email(
+        payload.from_email,
+        cfg,
+        user,
+        allowed_from_emails,
+    )
     from_name = (payload.from_name or (cfg.from_name if cfg else None) or user.full_name or from_email).strip()
     tested_at = datetime.now(UTC)
 
@@ -1974,11 +2081,13 @@ async def send_email_message(
                 code="WEBMAIL_PERSONAL_SMTP_REQUIRED",
             )
 
-        chosen_from = user.email.strip().lower()
-        if payload.from_email and payload.from_email.strip().lower() != chosen_from:
-            raise ForbiddenException(
-                message="Em envios pessoais o endereço remetente deve ser estritamente seu usuário."
-            )
+        allowed_from_emails, _ = await _load_user_allowed_from_emails_and_preset(session, user)
+        chosen_from = _resolve_effective_from_email(
+            payload.from_email,
+            cfg,
+            user,
+            allowed_from_emails,
+        )
 
         ctx_acc: WebmailAccount | None = None
         if payload.account_id is not None:
@@ -1988,9 +2097,17 @@ async def send_email_message(
 
         # Resolve conta Stalwart pessoal do próprio usuário para guardar cópia em Enviados
         all_accessible = await _load_accessible_accounts(session, workspace_id, user, membership)
+        owned_personal = [
+            acc for acc, _, _ in all_accessible if _is_personal_account_owned_by_user(acc, user)
+        ]
         personal_acc = next(
-            (acc for acc, _, _ in all_accessible if _is_personal_account_owned_by_user(acc, user)),
-            None,
+            (
+                acc
+                for acc in owned_personal
+                if acc.email_address.strip().lower() == chosen_from
+                or chosen_from in {str(a or "").strip().lower() for a in (acc.aliases_json or [])}
+            ),
+            owned_personal[0] if owned_personal else None,
         )
 
         eff_sig = _resolve_effective_signature(
