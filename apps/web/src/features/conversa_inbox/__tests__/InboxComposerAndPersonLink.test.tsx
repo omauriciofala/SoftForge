@@ -308,9 +308,13 @@ describe("Tarefas #141 & #142 — Vínculo Contato <-> Pessoa + Performance 60fp
       await screen.findByText("Editar Contato & Vínculo com Pessoa")
     ).toBeTruthy();
     expect(
-      await screen.findByText(/#109 — CARLOS FERRAGENS LTDA/i)
+      (await screen.findAllByText(/#109 — CARLOS FERRAGENS LTDA/i)).length
+    ).toBeGreaterThan(0);
+    expect(
+      screen.getByRole("textbox", {
+        name: "Buscar Pessoa por nome, perfil, código ou CPF/CNPJ",
+      })
     ).toBeTruthy();
-    expect(screen.getByRole("tab", { name: /Criar Nova Pessoa/i })).toBeTruthy();
   });
 
   it("expande a caixa de texto sem barra/setinhas de scroll (overflow-hidden) e abre o palco estilo WhatsApp Web com miniatura real de imagem, múltiplos anexos e Ctrl+V (#143)", async () => {
