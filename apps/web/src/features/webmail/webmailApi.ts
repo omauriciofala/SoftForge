@@ -77,10 +77,19 @@ export interface WebmailAccountSummary {
   members: WebmailAccountMemberInfo[];
 }
 
+export interface WebmailLocalSmtpPreset {
+  from_email: string;
+  smtp_host: string;
+  smtp_port: number;
+  security: WebmailSmtpSecurity;
+  smtp_username: string;
+}
+
 export interface WebmailPersonalSmtpSummary {
   is_configured: boolean;
   is_enabled: boolean;
   from_email: string;
+  allowed_from_emails?: string[];
   from_name: string | null;
   smtp_host: string | null;
   smtp_port: number;
@@ -95,6 +104,8 @@ export interface WebmailUserSmtpConfigRead {
   is_configured: boolean;
   is_enabled: boolean;
   from_email: string;
+  allowed_from_emails?: string[];
+  local_smtp_preset?: WebmailLocalSmtpPreset | null;
   from_name: string | null;
   smtp_host: string;
   smtp_port: number;
@@ -107,6 +118,7 @@ export interface WebmailUserSmtpConfigRead {
 }
 
 export interface WebmailUserSmtpConfigUpsert {
+  from_email?: string | null;
   from_name?: string | null;
   smtp_host: string;
   smtp_port: number;
@@ -118,6 +130,7 @@ export interface WebmailUserSmtpConfigUpsert {
 
 export interface WebmailUserSmtpTestRequest {
   send_test_email?: boolean;
+  from_email?: string | null;
   from_name?: string | null;
   smtp_host?: string | null;
   smtp_port?: number | null;

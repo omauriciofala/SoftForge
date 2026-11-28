@@ -202,6 +202,7 @@ MIGRATION_SLICE_MAP: dict[str, str] = {
     "0069_add_conversa_slugs": "whatsapp",
     "0070_add_webmail_slugs": "webmail",
     "0071_add_dev_task_agent_conversation": "dev_tasks",
+    "0073_add_webmail_smtp_from_email": "webmail",
 }
 
 # Skills exclusivas da instância-mãe softforge.redepronta.com (removidas ao gerar fork derivado)

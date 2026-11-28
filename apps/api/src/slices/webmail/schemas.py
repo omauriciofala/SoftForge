@@ -84,10 +84,19 @@ class WebmailAccountSummary(BaseModel):
     members: list[WebmailAccountMemberInfo] = Field(default_factory=list)
 
 
+class WebmailLocalSmtpPreset(BaseModel):
+    from_email: str
+    smtp_host: str
+    smtp_port: int = 465
+    security: WebmailSmtpSecurity = "ssl"
+    smtp_username: str
+
+
 class WebmailPersonalSmtpSummary(BaseModel):
     is_configured: bool = False
     is_enabled: bool = False
     from_email: str
+    allowed_from_emails: list[str] = Field(default_factory=list)
     from_name: str | None = None
     smtp_host: str | None = None
     smtp_port: int = 587
@@ -102,6 +111,8 @@ class WebmailUserSmtpConfigRead(BaseModel):
     is_configured: bool = False
     is_enabled: bool = False
     from_email: str
+    allowed_from_emails: list[str] = Field(default_factory=list)
+    local_smtp_preset: WebmailLocalSmtpPreset | None = None
     from_name: str | None = None
     smtp_host: str = ""
     smtp_port: int = 587
@@ -114,6 +125,7 @@ class WebmailUserSmtpConfigRead(BaseModel):
 
 
 class WebmailUserSmtpConfigUpsert(BaseModel):
+    from_email: str | None = Field(default=None, max_length=255)
     from_name: str | None = Field(default=None, max_length=160)
     smtp_host: str = Field(min_length=1, max_length=255)
     smtp_port: int = Field(default=587, ge=1, le=65535)
@@ -125,6 +137,7 @@ class WebmailUserSmtpConfigUpsert(BaseModel):
 
 class WebmailUserSmtpTestRequest(BaseModel):
     send_test_email: bool = False
+    from_email: str | None = Field(default=None, max_length=255)
     from_name: str | None = Field(default=None, max_length=160)
     smtp_host: str | None = Field(default=None, max_length=255)
     smtp_port: int | None = Field(default=None, ge=1, le=65535)

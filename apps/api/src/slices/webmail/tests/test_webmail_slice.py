@@ -1595,3 +1595,159 @@ async def test_webmail_friendly_slugs_collision_folders_and_lookup(
     )
     assert renamed_mb["name"] == "Contratos 2026"
     assert renamed_mb["slug"] == "contratos-2026"
+
+
+@pytest.mark.asyncio
+async def test_webmail_personal_smtp_allowed_from_emails_preset_and_anti_spoofing(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Valida allowed_from_emails (user.email + conta pessoal + alias), local_smtp_preset e anti-spoofing."""
+    import uuid
+
+    from src.slices.webmail.models import WebmailAccount
+
+    fake_stalwart = FakeStalwartClient()
+    monkeypatch.setattr(webmail_service, "get_stalwart_client", lambda: fake_stalwart)
+
+    smtp_sent_calls: list[dict[str, Any]] = []
+    smtp_test_calls: list[dict[str, Any]] = []
+
+    async def fake_test_smtp(**kwargs: Any) -> dict[str, str]:
+        smtp_test_calls.append(kwargs)
+        return {"message": f"Autenticado em {kwargs['host']}:{kwargs['port']}."}
+
+    async def fake_send_via_smtp(**kwargs: Any) -> dict[str, str]:
+        smtp_sent_calls.append(kwargs)
+        return {"email_id": "<smtp-pers-1@uai21.com>", "submission_id": "<smtp-pers-1@uai21.com>"}
+
+    monkeypatch.setattr(webmail_service, "test_smtp_connection", fake_test_smtp)
+    monkeypatch.setattr(webmail_service, "send_via_smtp", fake_send_via_smtp)
+
+    headers = await _register_and_login(client, "operador_ext@redepronta.com", "Operador Externo")
+    ws = (
+        await client.post("/api/v1/workspaces", json={"name": "Preset Mail WS"}, headers=headers)
+    ).json()
+    ws_id = ws["id"]
+
+    me_res = await client.get("/api/v1/auth/me", headers=headers)
+    assert me_res.status_code == 200
+    user_id = uuid.UUID(me_res.json()["id"])
+
+    # Cria domínio + conta pessoal de outro domínio vinculada por owner_user_id + alias
+    dom_res = await client.post(
+        f"/api/v1/workspaces/{ws_id}/webmail/admin/domains",
+        json={"domain_name": "uai21.com", "description": "UAI21"},
+        headers=headers,
+    )
+    assert dom_res.status_code == 201
+    personal_acc = WebmailAccount(
+        workspace_id=uuid.UUID(ws_id),
+        domain_id=uuid.UUID(dom_res.json()["id"]),
+        email_address="mauricio@uai21.com",
+        slug="mauricio-uai21",
+        display_name="Mauricio UAI21",
+        stalwart_account_id="p-uai21",
+        account_type="personal",
+        owner_user_id=user_id,
+        aliases_json=["diretoria@uai21.com"],
+        is_active=True,
+    )
+    db_session.add(personal_acc)
+    await db_session.commit()
+
+    # 1. GET /smtp-config expõe allowed_from_emails e local_smtp_preset mail.<domínio>:465 ssl
+    cfg_get = await client.get(f"/api/v1/workspaces/{ws_id}/webmail/smtp-config", headers=headers)
+    assert cfg_get.status_code == 200, cfg_get.text
+    body = cfg_get.json()
+    assert body["allowed_from_emails"] == [
+        "operador_ext@redepronta.com",
+        "mauricio@uai21.com",
+        "diretoria@uai21.com",
+    ]
+    assert body["local_smtp_preset"] == {
+        "from_email": "mauricio@uai21.com",
+        "smtp_host": "mail.uai21.com",
+        "smtp_port": 465,
+        "security": "ssl",
+        "smtp_username": "mauricio@uai21.com",
+    }
+
+    # 2. PUT rejeita remetente de terceiro -> HTTP 403
+    bad_put = await client.put(
+        f"/api/v1/workspaces/{ws_id}/webmail/smtp-config",
+        json={
+            "from_email": "intruso@terceiro.com",
+            "smtp_host": "mail.uai21.com",
+            "smtp_port": 465,
+            "security": "ssl",
+            "smtp_username": "mauricio@uai21.com",
+            "smtp_password": "secret-pass",
+            "is_enabled": True,
+        },
+        headers=headers,
+    )
+    assert bad_put.status_code == 403
+
+    # 3. PUT e /test aceitam from_email da conta pessoal vinculada e persistência funciona
+    ok_put = await client.put(
+        f"/api/v1/workspaces/{ws_id}/webmail/smtp-config",
+        json={
+            "from_email": "mauricio@uai21.com",
+            "from_name": "Mauricio UAI21",
+            "smtp_host": "mail.uai21.com",
+            "smtp_port": 465,
+            "security": "ssl",
+            "smtp_username": "mauricio@uai21.com",
+            "smtp_password": "secret-pass",
+            "is_enabled": True,
+        },
+        headers=headers,
+    )
+    assert ok_put.status_code == 200, ok_put.text
+    assert ok_put.json()["from_email"] == "mauricio@uai21.com"
+
+    bad_test = await client.post(
+        f"/api/v1/workspaces/{ws_id}/webmail/smtp-config/test",
+        json={"send_test_email": True, "from_email": "intruso@terceiro.com"},
+        headers=headers,
+    )
+    assert bad_test.status_code == 403
+
+    ok_test = await client.post(
+        f"/api/v1/workspaces/{ws_id}/webmail/smtp-config/test",
+        json={"send_test_email": True, "from_email": "diretoria@uai21.com"},
+        headers=headers,
+    )
+    assert ok_test.status_code == 200
+    assert smtp_test_calls[-1]["from_email"] == "diretoria@uai21.com"
+
+    # 4. POST /send rejeita spoofing com 403 e envia usando from_email salvo + copia em Sent
+    spoof_send = await client.post(
+        f"/api/v1/workspaces/{ws_id}/webmail/send",
+        json={
+            "send_mode": "personal_smtp",
+            "from_email": "intruso@terceiro.com",
+            "to": [{"email": "cliente@externo.com"}],
+            "subject": "Spoof",
+            "text_body": "Corpo",
+        },
+        headers=headers,
+    )
+    assert spoof_send.status_code == 403
+
+    ok_send = await client.post(
+        f"/api/v1/workspaces/{ws_id}/webmail/send",
+        json={
+            "send_mode": "personal_smtp",
+            "to": [{"email": "cliente@externo.com"}],
+            "subject": "Comercial",
+            "text_body": "Olá!",
+        },
+        headers=headers,
+    )
+    assert ok_send.status_code == 200, ok_send.text
+    assert ok_send.json()["from_email"] == "mauricio@uai21.com"
+    assert smtp_sent_calls[-1]["from_email"] == "mauricio@uai21.com"
+    assert fake_stalwart.stored_sent_calls[-1]["mailbox_email"] == "mauricio@uai21.com"
