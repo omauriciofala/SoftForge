@@ -18,6 +18,7 @@ import {
 } from "@tabler/icons-react";
 import { useRouter } from "@/core/router";
 import { type BreadcrumbTrailItem, useBreadcrumbTrail } from "@/core/router/breadcrumb";
+import { refreshAccessTokenSilently } from "@/lib/api-client";
 import { ActionMenu, ActionMenuDivider, ActionMenuItem } from "@/components/ui/action-menu";
 import { Button } from "@/components/ui/button";
 import { ClearableInput } from "@/components/ui/clearable-input";
@@ -38,6 +39,7 @@ import {
   type DocsSearchHit,
   type DocsShelfSummary,
   type DocsVisibility,
+  resolveDocsPortalTargetUrl,
   resolveDocsPublicOrigin,
 } from "./docsApi";
 import { DocsPageEditorPanel } from "./components/DocsPageEditorPanel";
@@ -590,6 +592,35 @@ export const DocsAdminView: React.FC = () => {
 
   useBreadcrumbTrail(breadcrumbTrail);
 
+  const handleOpenPortalDocs = useCallback(async () => {
+    const targetUrl = resolveDocsPortalTargetUrl(portalOrigin, {
+      section: activeSection,
+      shelfSlug: activeShelf?.slug,
+      bookSlug: activeBookTree?.slug,
+      isDeveloperManual: activeBookTree?.is_developer_manual,
+    });
+    const popup =
+      typeof window !== "undefined" ? window.open("about:blank", "_blank") : null;
+    try {
+      await refreshAccessTokenSilently();
+    } catch {
+      // Segue para o portal mesmo se o refresh silencioso falhar
+    }
+    if (popup && !popup.closed) {
+      popup.location.href = targetUrl;
+      return;
+    }
+    if (typeof window !== "undefined") {
+      window.open(targetUrl, "_blank", "noopener,noreferrer");
+    }
+  }, [
+    portalOrigin,
+    activeSection,
+    activeShelf?.slug,
+    activeBookTree?.slug,
+    activeBookTree?.is_developer_manual,
+  ]);
+
   // Modo Editor de Página Markdown em Split-View
   if (activeBookTree && (editingPage || creatingNewPage)) {
     return (
@@ -864,6 +895,16 @@ export const DocsAdminView: React.FC = () => {
         sliceId="docs"
         actions={
           <div className="flex flex-wrap items-center gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => void handleOpenPortalDocs()}
+              className="h-8 gap-1.5 text-xs"
+            >
+              <IconExternalLink size={14} />
+              <span>Abrir Portal Docs</span>
+            </Button>
             {activeBookTree ? (
               <>
                 <Button
@@ -902,15 +943,6 @@ export const DocsAdminView: React.FC = () => {
               </>
             ) : (
               <>
-                <a
-                  href={portalOrigin}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-card px-3 text-xs font-medium text-foreground hover:bg-muted"
-                >
-                  <IconExternalLink size={14} />
-                  <span>Abrir Portal Docs</span>
-                </a>
                 {activeSection === "estantes" && activeShelf && (
                   <>
                     <Button

@@ -4,11 +4,16 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Query, Request, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.config import settings
 from src.core.database import get_db
 from src.core.queue import get_queue
 from src.core.ratelimit import check_rate_limit
 from src.slices.audit.service import log_audit_event
+from src.slices.auth.cookies import (
+    clear_auth_cookies,
+    read_access_cookie,
+    read_refresh_cookie,
+    set_auth_cookies,
+)
 from src.slices.auth.dependencies import get_current_user
 from src.slices.auth.models import User
 from src.slices.auth.oauth import get_oauth_provider
@@ -42,27 +47,6 @@ from src.slices.auth.service import (
 )
 
 router = APIRouter(prefix="/auth", tags=["Autenticação"])
-
-
-def _set_auth_cookies(response: Response, tokens: TokenResponse) -> None:
-    is_secure = settings.is_production
-    response.set_cookie(
-        key="access_token",
-        value=tokens.access_token,
-        httponly=True,
-        secure=is_secure,
-        samesite="lax",
-        max_age=settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60,
-    )
-    response.set_cookie(
-        key="refresh_token",
-        value=tokens.refresh_token,
-        httponly=True,
-        secure=is_secure,
-        samesite="lax",
-        max_age=settings.REFRESH_TOKEN_EXPIRE_DAYS * 24 * 3600,
-    )
-
 
 
 @router.post(
@@ -103,7 +87,7 @@ async def login(
 ) -> TokenResponse:
     user = await authenticate_user(session, req)
     tokens = await create_tokens_for_user(session, user)
-    _set_auth_cookies(response, tokens)
+    set_auth_cookies(response, request, tokens)
     await log_audit_event(
         action="auth.login",
         resource_type="user",
@@ -128,13 +112,13 @@ async def refresh(
     req: RefreshTokenRequest | None = None,
 ) -> TokenResponse:
     body_refresh = req.refresh_token.strip() if req and req.refresh_token else None
-    cookie_refresh = request.cookies.get("refresh_token")
+    cookie_refresh = read_refresh_cookie(request)
     candidates = list(dict.fromkeys([t for t in (body_refresh, cookie_refresh) if t]))
 
     for candidate in candidates:
         try:
             tokens = await refresh_tokens(session, candidate)
-            _set_auth_cookies(response, tokens)
+            set_auth_cookies(response, request, tokens)
             return tokens
         except Exception:
             # Se o candidato falhar (ex.: body defasado em outra aba), tenta o próximo candidato ou keep-alive
@@ -144,7 +128,7 @@ async def refresh(
     access_candidate = (
         auth_header.removeprefix("Bearer ").strip()
         if auth_header.startswith("Bearer ")
-        else request.cookies.get("access_token")
+        else read_access_cookie(request)
     )
     if access_candidate:
         import uuid as _uuid
@@ -158,13 +142,13 @@ async def refresh(
                 user = await get_user_by_id(session, _uuid.UUID(str(payload["sub"])))
                 if user and user.is_active:
                     tokens = await create_tokens_for_user(session, user)
-                    _set_auth_cookies(response, tokens)
+                    set_auth_cookies(response, request, tokens)
                     return tokens
         except Exception:
             pass
 
     tokens = await refresh_tokens(session, candidates[0] if candidates else "")
-    _set_auth_cookies(response, tokens)
+    set_auth_cookies(response, request, tokens)
     return tokens
 
 
@@ -182,13 +166,12 @@ async def logout(
 ) -> dict[str, str]:
     refresh_token = (
         (body.refresh_token if body else None)
-        or request.cookies.get("refresh_token")
+        or read_refresh_cookie(request)
     )
     if refresh_token:
         await revoke_refresh_token(session, refresh_token)
 
-    response.delete_cookie(key="access_token")
-    response.delete_cookie(key="refresh_token")
+    clear_auth_cookies(response, request)
     return {"message": "Sessão encerrada com sucesso"}
 
 
@@ -302,7 +285,7 @@ async def revoke_my_other_sessions(
 ) -> RevokeOtherSessionsResponse:
     current_refresh = (
         (body.refresh_token.strip() if body and body.refresh_token else None)
-        or request.cookies.get("refresh_token")
+        or read_refresh_cookie(request)
     )
     revoked_count, active_count, new_tokens = await revoke_other_user_sessions(
         session=session,
@@ -310,7 +293,7 @@ async def revoke_my_other_sessions(
         current_refresh_token=current_refresh,
     )
     if new_tokens is not None:
-        _set_auth_cookies(response, new_tokens)
+        set_auth_cookies(response, request, new_tokens)
 
     await log_audit_event(
         action="auth.sessions_revoke_others",
@@ -386,7 +369,7 @@ async def oauth_callback(
     user, tokens, is_new_user = await authenticate_or_link_oauth_user(session, user_info)
 
     if response:
-        _set_auth_cookies(response, tokens)
+        set_auth_cookies(response, request, tokens)
 
     await log_audit_event(
         action="auth.oauth_login",

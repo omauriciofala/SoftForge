@@ -17,7 +17,9 @@ import {
   type DocsPageDetail,
   type PublicDevelopersPortal,
   type PublicDocsBootstrap,
+  resolveDocsPortalTargetUrl,
 } from "../docsApi";
+import * as apiClient from "@/lib/api-client";
 
 const mockAuthState: {
   user: { id: string; full_name: string; email: string } | null;
@@ -499,5 +501,57 @@ describe("App Docs — Registry, Portal Público & Admin", () => {
       expect(screen.getByText("Manual do Desenvolvedor")).toBeInTheDocument();
     });
     expect(screen.getByRole("button", { name: "Grade" })).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("resolve URL contextual e sincroniza sessão silenciosamente ao abrir Portal Docs", async () => {
+    expect(
+      resolveDocsPortalTargetUrl("https://docs.redepronta.com", { section: "estantes" })
+    ).toBe("https://docs.redepronta.com/");
+    expect(
+      resolveDocsPortalTargetUrl("https://docs.redepronta.com/", {
+        section: "estantes",
+        shelfSlug: "operacoes-redepronta",
+      })
+    ).toBe("https://docs.redepronta.com/estantes/operacoes-redepronta");
+    expect(
+      resolveDocsPortalTargetUrl("https://docs.redepronta.com", {
+        section: "livros",
+        bookSlug: "manual-do-desenvolvedor",
+      })
+    ).toBe("https://docs.redepronta.com/livros/manual-do-desenvolvedor");
+    expect(
+      resolveDocsPortalTargetUrl("https://docs.redepronta.com", {
+        section: "manual-dev",
+      })
+    ).toBe("https://docs.redepronta.com/developers");
+
+    window.localStorage.clear();
+    window.history.replaceState(null, "", "/doc/estantes/operacoes-redepronta");
+    vi.spyOn(docsApi, "getBootstrap").mockResolvedValue(sampleAdminBootstrap);
+    const refreshSpy = vi
+      .spyOn(apiClient, "refreshAccessTokenSilently")
+      .mockResolvedValue("fresh-token");
+    const mockPopup = { closed: false, location: { href: "" } } as unknown as Window;
+    const openSpy = vi.spyOn(window, "open").mockReturnValue(mockPopup);
+
+    render(
+      <I18nProvider>
+        <RouterProvider>
+          <DocsAdminView />
+        </RouterProvider>
+      </I18nProvider>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("Manual do Desenvolvedor")).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /Abrir Portal Docs/i }));
+
+    await waitFor(() => {
+      expect(refreshSpy).toHaveBeenCalledTimes(1);
+      expect(mockPopup.location.href).toMatch(/\/estantes\/operacoes-redepronta$/);
+    });
+    expect(openSpy).toHaveBeenCalledWith("about:blank", "_blank");
   });
 });
