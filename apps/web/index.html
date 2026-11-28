@@ -3,48 +3,68 @@
   <head>
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2032%2032%22%20width%3D%2232%22%20height%3D%2232%22%3E%3Crect%20width%3D%2232%22%20height%3D%2232%22%20rx%3D%228%22%20fill%3D%22%23334155%22%2F%3E%3Csvg%20x%3D%226%22%20y%3D%226%22%20width%3D%2220%22%20height%3D%2220%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%222.2%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22M13%203l0%207l6%200l-8%2011l0%20-7l-6%200l8%20-11%22%20%2F%3E%3C%2Fsvg%3E%3C%2Fsvg%3E" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#334155" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <link rel="manifest" href="/manifest.webmanifest" />
     <title>SoftForge — AI-Native Fullstack</title>
     <script>
       (function () {
         try {
-          var raw = localStorage.getItem("softforge_public_branding_cache_v1");
-          if (!raw) return;
-          var d = JSON.parse(raw);
-          if (!d || typeof d !== "object") return;
           var root = document.documentElement;
-          if (d.primary_color && typeof d.primary_color === "string") {
-            var hex = d.primary_color.replace("#", "").trim();
-            if (hex.length === 3) hex = hex[0] + hex[0] + hex[1] + hex[1] + hex[2] + hex[2];
-            if (hex.length === 6) {
-              var r = parseInt(hex.substring(0, 2), 16) / 255;
-              var g = parseInt(hex.substring(2, 4), 16) / 255;
-              var b = parseInt(hex.substring(4, 6), 16) / 255;
-              var max = Math.max(r, g, b), min = Math.min(r, g, b);
-              var h = 0, s = 0, l = (max + min) / 2;
-              if (max !== min) {
-                var diff = max - min;
-                s = l > 0.5 ? diff / (2 - max - min) : diff / (max + min);
-                if (max === r) h = (g - b) / diff + (g < b ? 6 : 0);
-                else if (max === g) h = (b - r) / diff + 2;
-                else h = (r - g) / diff + 4;
-                h = Math.round(h * 60);
+          var pref = localStorage.getItem("softforge_color_mode_v1") || "system";
+          var prefersDark =
+            typeof window.matchMedia === "function" &&
+            window.matchMedia("(prefers-color-scheme: dark)").matches;
+          var isDark = pref === "dark" || (pref === "system" && prefersDark);
+          root.classList.toggle("dark", isDark);
+          root.setAttribute("data-color-mode", pref);
+
+          var raw = localStorage.getItem("softforge_public_branding_cache_v1");
+          var primaryColor = "#334155";
+          if (raw) {
+            var d = JSON.parse(raw);
+            if (d && typeof d === "object") {
+              if (d.primary_color && typeof d.primary_color === "string") {
+                primaryColor = d.primary_color;
+                var hex = d.primary_color.replace("#", "").trim();
+                if (hex.length === 3) hex = hex[0] + hex[0] + hex[1] + hex[1] + hex[2] + hex[2];
+                if (hex.length === 6) {
+                  var r = parseInt(hex.substring(0, 2), 16) / 255;
+                  var g = parseInt(hex.substring(2, 4), 16) / 255;
+                  var b = parseInt(hex.substring(4, 6), 16) / 255;
+                  var max = Math.max(r, g, b), min = Math.min(r, g, b);
+                  var h = 0, s = 0, l = (max + min) / 2;
+                  if (max !== min) {
+                    var diff = max - min;
+                    s = l > 0.5 ? diff / (2 - max - min) : diff / (max + min);
+                    if (max === r) h = (g - b) / diff + (g < b ? 6 : 0);
+                    else if (max === g) h = (b - r) / diff + 2;
+                    else h = (r - g) / diff + 4;
+                    h = Math.round(h * 60);
+                  }
+                  var hsl = Math.round(h) + " " + (s * 100).toFixed(1) + "% " + (l * 100).toFixed(1) + "%";
+                  root.style.setProperty("--sf-color-primary", d.primary_color);
+                  root.style.setProperty("--primary", hsl);
+                  root.style.setProperty("--ring", hsl);
+                  root.style.setProperty("--accent-foreground", hsl);
+                }
               }
-              var hsl = Math.round(h) + " " + (s * 100).toFixed(1) + "% " + (l * 100).toFixed(1) + "%";
-              root.style.setProperty("--sf-color-primary", d.primary_color);
-              root.style.setProperty("--primary", hsl);
-              root.style.setProperty("--ring", hsl);
-              root.style.setProperty("--accent-foreground", hsl);
+              if (d.border_radius) {
+                root.style.setProperty("--sf-radius", d.border_radius);
+                root.style.setProperty("--radius", d.border_radius);
+              }
+              if (d.font_family) root.style.setProperty("--sf-font-family", d.font_family);
+              if (d.font_family_menu) root.style.setProperty("--sf-font-family-menu", d.font_family_menu);
+              if (d.font_family_heading) root.style.setProperty("--sf-font-family-heading", d.font_family_heading);
+              if (d.font_family_mono) root.style.setProperty("--sf-font-family-mono", d.font_family_mono);
             }
           }
-          if (d.border_radius) {
-            root.style.setProperty("--sf-radius", d.border_radius);
-            root.style.setProperty("--radius", d.border_radius);
+          var meta = document.querySelector('meta[name="theme-color"]');
+          if (meta) {
+            meta.setAttribute("content", isDark ? "#182330" : primaryColor);
           }
-          if (d.font_family) root.style.setProperty("--sf-font-family", d.font_family);
-          if (d.font_family_menu) root.style.setProperty("--sf-font-family-menu", d.font_family_menu);
-          if (d.font_family_heading) root.style.setProperty("--sf-font-family-heading", d.font_family_heading);
-          if (d.font_family_mono) root.style.setProperty("--sf-font-family-mono", d.font_family_mono);
         } catch (e) {}
       })();
     </script>
