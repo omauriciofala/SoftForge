@@ -4,10 +4,10 @@ import {
   IconBolt,
   IconBuildingSkyscraper,
   IconCheck,
+  IconChevronDown,
+  IconChevronUp,
   IconId,
   IconLoader2,
-  IconMapPin,
-  IconPhone,
   IconSearch,
   IconShieldCheck,
   IconUser,
@@ -19,7 +19,10 @@ import { MaskedInput } from "@/components/ui/masked-input";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { updateDocumentFavicon, updateDocumentTitle } from "@/core/router";
 import {
+  INVITE_ROLE_DEFINITIONS,
   brToIsoDate,
+  isValidCnpj,
+  isValidCpfCnpj,
   isoToBrDate,
   onlyDigits,
 } from "./pessoasApi";
@@ -37,7 +40,11 @@ interface PublicInviteInfo {
   token: string;
   workspace_name: string;
   default_role: string;
+  roles?: string[];
+  invite_mode?: string;
   expires_at: string;
+  prefill_name?: string | null;
+  prefill_phone?: string | null;
   education_levels: string[];
   marital_statuses: string[];
 }
@@ -50,23 +57,39 @@ interface PublicRegistrationSuccess {
   doc_num: string;
 }
 
-const ROLE_LABELS: Record<string, string> = {
-  customer: "Cliente",
-  supplier: "Fornecedor",
-  employee: "Colaborador",
-};
+const ROLE_LABELS: Record<string, string> = Object.fromEntries(
+  INVITE_ROLE_DEFINITIONS.map((r) => [r.value, r.label])
+);
 
 export const PessoasPublicAutoCadastroPage: React.FC<{ token: string }> = ({ token }) => {
   const [loadingInvite, setLoadingInvite] = useState(true);
   const [inviteError, setInviteError] = useState<string | null>(null);
   const [inviteInfo, setInviteInfo] = useState<PublicInviteInfo | null>(null);
 
-  // Estado do formulário
+  // Bloco 1: Identificação
   const [docNum, setDocNum] = useState("");
   const [name, setName] = useState("");
   const [profileName, setProfileName] = useState("");
 
-  // PF
+  // Bloco 2: Contato
+  const [ctMainEmail, setCtMainEmail] = useState("");
+  const [ctWhatsappPhone, setCtWhatsappPhone] = useState("");
+  const [ctMobilePhone, setCtMobilePhone] = useState("");
+  const [ctLandlinePhone, setCtLandlinePhone] = useState("");
+  const [ctWebsiteUrl, setCtWebsiteUrl] = useState("");
+
+  // Bloco 3: Endereço (opcional)
+  const [addrPostcode, setAddrPostcode] = useState("");
+  const [addrStreet, setAddrStreet] = useState("");
+  const [addrNumber, setAddrNumber] = useState("");
+  const [addrComplement, setAddrComplement] = useState("");
+  const [addrNeighborhood, setAddrNeighborhood] = useState("");
+  const [addrCity, setAddrCity] = useState("");
+  const [addrState, setAddrState] = useState("");
+  const [addrIbgeCode, setAddrIbgeCode] = useState("");
+
+  // Seção recolhida: Dados adicionais (opcional)
+  const [showAdditional, setShowAdditional] = useState(false);
   const [pfRg, setPfRg] = useState("");
   const [pfBirthDateBr, setPfBirthDateBr] = useState("");
   const [pfGender, setPfGender] = useState("");
@@ -76,28 +99,10 @@ export const PessoasPublicAutoCadastroPage: React.FC<{ token: string }> = ({ tok
   const [educationLevel, setEducationLevel] = useState("");
   const [maritalStatus, setMaritalStatus] = useState("");
 
-  // PJ
   const [pjStateNumber, setPjStateNumber] = useState("");
   const [pjCityNumber, setPjCityNumber] = useState("");
   const [pjFoundationDateBr, setPjFoundationDateBr] = useState("");
   const [pjCnae, setPjCnae] = useState("");
-
-  // Contato
-  const [ctMainEmail, setCtMainEmail] = useState("");
-  const [ctMobilePhone, setCtMobilePhone] = useState("");
-  const [ctWhatsappPhone, setCtWhatsappPhone] = useState("");
-  const [ctLandlinePhone, setCtLandlinePhone] = useState("");
-  const [ctWebsiteUrl, setCtWebsiteUrl] = useState("");
-
-  // Endereço
-  const [addrPostcode, setAddrPostcode] = useState("");
-  const [addrStreet, setAddrStreet] = useState("");
-  const [addrNumber, setAddrNumber] = useState("");
-  const [addrComplement, setAddrComplement] = useState("");
-  const [addrNeighborhood, setAddrNeighborhood] = useState("");
-  const [addrCity, setAddrCity] = useState("");
-  const [addrState, setAddrState] = useState("");
-  const [addrIbgeCode, setAddrIbgeCode] = useState("");
 
   // Enriquecimento e envio
   const [enrichingCnpj, setEnrichingCnpj] = useState(false);
@@ -112,6 +117,8 @@ export const PessoasPublicAutoCadastroPage: React.FC<{ token: string }> = ({ tok
   const docDigits = onlyDigits(docNum);
   const detectedType: "PF" | "PJ" | null =
     docDigits.length === 11 ? "PF" : docDigits.length === 14 ? "PJ" : null;
+  const docInvalid =
+    (docDigits.length === 11 || docDigits.length === 14) && !isValidCpfCnpj(docDigits);
 
   useEffect(() => {
     updateDocumentFavicon(IconId);
@@ -145,6 +152,13 @@ export const PessoasPublicAutoCadastroPage: React.FC<{ token: string }> = ({ tok
         const data: PublicInviteInfo = await res.json();
         if (!cancelled) {
           setInviteInfo(data);
+          if (data.prefill_phone) {
+            setCtWhatsappPhone((prev) => prev || data.prefill_phone || "");
+            setCtMobilePhone((prev) => prev || data.prefill_phone || "");
+          }
+          if (data.prefill_name) {
+            setProfileName((prev) => prev || data.prefill_name || "");
+          }
           updateDocumentTitle("Auto-Cadastro de Pessoa", data.workspace_name);
         }
       } catch {
@@ -163,7 +177,7 @@ export const PessoasPublicAutoCadastroPage: React.FC<{ token: string }> = ({ tok
 
   const handleLookupCnpj = useCallback(
     async (cnpjDigits: string) => {
-      if (cnpjDigits.length !== 14) return;
+      if (!isValidCnpj(cnpjDigits)) return;
       setEnrichingCnpj(true);
       setFormError(null);
       try {
@@ -173,8 +187,8 @@ export const PessoasPublicAutoCadastroPage: React.FC<{ token: string }> = ({ tok
         );
         if (!res.ok) return;
         const d = await res.json();
-        setName((prev) => d.razao_social || prev);
-        setProfileName((prev) => d.nome_fantasia || prev);
+        if (d.razao_social) setName((prev) => prev || d.razao_social);
+        if (d.nome_fantasia) setProfileName((prev) => prev || d.nome_fantasia);
         if (d.data_inicio_atividade) {
           setPjFoundationDateBr((prev) => isoToBrDate(d.data_inicio_atividade) || prev);
         }
@@ -200,7 +214,7 @@ export const PessoasPublicAutoCadastroPage: React.FC<{ token: string }> = ({ tok
         if (d.codigo_municipio_ibge) {
           setAddrIbgeCode((prev) => prev || String(d.codigo_municipio_ibge));
         }
-        setFormNotice("Dados de CNPJ preenchidos automaticamente via Receita Federal (BrasilAPI).");
+        setFormNotice("Dados do CNPJ preenchidos automaticamente via BrasilAPI.");
       } catch {
         // Silencioso para permitir preenchimento manual
       } finally {
@@ -234,20 +248,18 @@ export const PessoasPublicAutoCadastroPage: React.FC<{ token: string }> = ({ tok
     [token]
   );
 
-  // Disparo automático quando digita 14 dígitos (CNPJ)
   useEffect(() => {
-    if (docDigits.length === 14 && docDigits !== lastEnrichedCnpj) {
+    if (docDigits.length === 14 && isValidCnpj(docDigits) && docDigits !== lastEnrichedCnpj) {
       setLastEnrichedCnpj(docDigits);
-      handleLookupCnpj(docDigits);
+      void handleLookupCnpj(docDigits);
     }
   }, [docDigits, lastEnrichedCnpj, handleLookupCnpj]);
 
-  // Disparo automático quando digita 8 dígitos no CEP
   useEffect(() => {
     const cepDigits = onlyDigits(addrPostcode);
     if (cepDigits.length === 8 && cepDigits !== lastEnrichedCep) {
       setLastEnrichedCep(cepDigits);
-      handleLookupCep(cepDigits);
+      void handleLookupCep(cepDigits);
     }
   }, [addrPostcode, lastEnrichedCep, handleLookupCep]);
 
@@ -256,7 +268,7 @@ export const PessoasPublicAutoCadastroPage: React.FC<{ token: string }> = ({ tok
     setFormError(null);
     setFormNotice(null);
 
-    if (!detectedType) {
+    if (!detectedType || !isValidCpfCnpj(docDigits)) {
       setFormError("Informe um CPF (11 dígitos) ou CNPJ (14 dígitos) válido para prosseguir.");
       return;
     }
@@ -268,6 +280,11 @@ export const PessoasPublicAutoCadastroPage: React.FC<{ token: string }> = ({ tok
       );
       return;
     }
+    const cleanEmail = ctMainEmail.trim();
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(cleanEmail)) {
+      setFormError("Informe um e-mail principal válido.");
+      return;
+    }
 
     setSubmitting(true);
     try {
@@ -276,6 +293,11 @@ export const PessoasPublicAutoCadastroPage: React.FC<{ token: string }> = ({ tok
         profile_name: profileName.trim() || null,
         doc_num: docDigits,
         person_type: detectedType,
+        ct_main_email: cleanEmail,
+        ct_whatsapp_phone: onlyDigits(ctWhatsappPhone || ctMobilePhone) || null,
+        ct_mobile_phone: onlyDigits(ctMobilePhone || ctWhatsappPhone) || null,
+        ct_landline_phone: onlyDigits(ctLandlinePhone) || null,
+        ct_website_url: ctWebsiteUrl.trim() || null,
         pf_rg: pfRg.trim() || null,
         pf_birth_date: brToIsoDate(pfBirthDateBr),
         pf_gender: pfGender || null,
@@ -288,11 +310,6 @@ export const PessoasPublicAutoCadastroPage: React.FC<{ token: string }> = ({ tok
         pj_city_number: pjCityNumber.trim() || null,
         pj_foundation_date: brToIsoDate(pjFoundationDateBr),
         pj_cnae: pjCnae.trim() || null,
-        ct_main_email: ctMainEmail.trim() || null,
-        ct_website_url: ctWebsiteUrl.trim() || null,
-        ct_mobile_phone: onlyDigits(ctMobilePhone) || null,
-        ct_whatsapp_phone: onlyDigits(ctWhatsappPhone || ctMobilePhone) || null,
-        ct_landline_phone: onlyDigits(ctLandlinePhone) || null,
         addr_postcode: onlyDigits(addrPostcode) || null,
         addr_street: addrStreet.trim() || null,
         addr_number: addrNumber.trim() || null,
@@ -341,10 +358,22 @@ export const PessoasPublicAutoCadastroPage: React.FC<{ token: string }> = ({ tok
     }
   };
 
+  const rolesText = (
+    inviteInfo?.roles && inviteInfo.roles.length > 0
+      ? inviteInfo.roles
+      : inviteInfo?.default_role
+        ? [inviteInfo.default_role]
+        : []
+  )
+    .map((r) => ROLE_LABELS[r] || r)
+    .join(" · ");
+
   return (
-    <div className="min-h-screen bg-background text-foreground py-8 px-4 sm:px-6 flex flex-col items-center">
-      <div className="w-full max-w-4xl space-y-6">
-        {/* Cabeçalho Público Limpo da Organização */}
+    <div
+      data-invite-mode={inviteInfo?.invite_mode || "basic_person"}
+      className="min-h-screen bg-background text-foreground py-8 px-4 sm:px-6 flex flex-col items-center"
+    >
+      <div className="w-full max-w-3xl space-y-5">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-border pb-4">
           <div className="flex items-center gap-3">
             <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground shadow-xs">
@@ -352,36 +381,34 @@ export const PessoasPublicAutoCadastroPage: React.FC<{ token: string }> = ({ tok
             </div>
             <div>
               <h1 className="text-lg font-bold tracking-tight text-foreground">
-                {inviteInfo?.workspace_name || "Cadastro de Pessoa"}
+                {inviteInfo?.workspace_name || "Auto-Cadastro de Pessoa"}
               </h1>
               <p className="text-xs text-muted-foreground">
-                Formulário Público de Auto-Cadastro PF / PJ
-                {inviteInfo?.default_role
-                  ? ` • Perfil: ${ROLE_LABELS[inviteInfo.default_role] || "Cadastro Geral"}`
-                  : ""}
+                Auto-Cadastro
+                {rolesText ? ` • ${rolesText}` : ""}
               </p>
             </div>
           </div>
 
-          <div className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
-            <IconShieldCheck size={16} className="text-emerald-600 shrink-0" />
-            <span>Link seguro temporário (uso único • 24h)</span>
-          </div>
+          {inviteInfo ? (
+            <div className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+              <IconShieldCheck size={16} className="text-emerald-600 shrink-0" />
+              <span>Uso único · válido até {isoToBrDate(inviteInfo.expires_at)}</span>
+            </div>
+          ) : null}
         </div>
 
-        {/* Estado 1: Carregando Validação do Token */}
         {loadingInvite && (
           <Card>
             <CardContent className="py-16 flex flex-col items-center justify-center gap-3 text-center">
               <IconLoader2 size={28} className="animate-spin text-primary" />
               <p className="text-sm font-medium text-muted-foreground">
-                Validando código de acesso do link de auto-cadastro...
+                Validando link de auto-cadastro...
               </p>
             </CardContent>
           </Card>
         )}
 
-        {/* Estado 2: Link Inválido, Expirado ou Já Utilizado */}
         {!loadingInvite && inviteError && (
           <Card className="border-destructive/40">
             <CardContent className="py-12 px-6 flex flex-col items-center text-center space-y-3">
@@ -391,17 +418,16 @@ export const PessoasPublicAutoCadastroPage: React.FC<{ token: string }> = ({ tok
               <h2 className="text-base font-bold text-foreground">
                 Link de Auto-Cadastro Indisponível
               </h2>
-              <p className="text-xs text-muted-foreground max-w-md leading-relaxed">
+              <p role="alert" className="text-xs text-muted-foreground max-w-md leading-relaxed">
                 {inviteError}
               </p>
               <p className="text-[11px] text-muted-foreground">
-                Solicite um novo link temporário de auto-cadastro ao responsável pelo atendimento.
+                Solicite um novo link temporário ao responsável pelo atendimento.
               </p>
             </CardContent>
           </Card>
         )}
 
-        {/* Estado 3: Cadastro Concluído com Sucesso */}
         {!loadingInvite && !inviteError && registrationDone && (
           <Card className="border-emerald-500/40">
             <CardContent className="py-12 px-6 flex flex-col items-center text-center space-y-4">
@@ -424,11 +450,13 @@ export const PessoasPublicAutoCadastroPage: React.FC<{ token: string }> = ({ tok
           </Card>
         )}
 
-        {/* Estado 4: Formulário Progressivo de Auto-Cadastro */}
         {!loadingInvite && !inviteError && inviteInfo && !registrationDone && (
-          <form onSubmit={handleSubmit} className="space-y-5">
+          <form onSubmit={handleSubmit} className="space-y-4">
             {formError && (
-              <div className="flex items-center gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-4 py-3 text-xs font-medium text-destructive">
+              <div
+                role="alert"
+                className="flex items-center gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-4 py-3 text-xs font-medium text-destructive"
+              >
                 <IconAlertCircle size={16} className="shrink-0" />
                 <span>{formError}</span>
               </div>
@@ -441,22 +469,17 @@ export const PessoasPublicAutoCadastroPage: React.FC<{ token: string }> = ({ tok
               </div>
             )}
 
-            {/* SEÇÃO 1: PRINCIPAL & DOCUMENTOS (CPF / CNPJ) */}
+            {/* Bloco 1: Identificação */}
             <Card>
               <CardHeader className="pb-3 border-b border-border/60">
                 <div className="flex items-center justify-between gap-2 flex-wrap">
-                  <div className="flex items-center gap-2">
-                    <span className="flex h-6 w-6 items-center justify-center rounded-full bg-primary text-primary-foreground text-xs font-bold">
-                      1
-                    </span>
-                    <div>
-                      <CardTitle className="text-sm">Principal & Documentos</CardTitle>
-                      <CardDescription className="text-xs">
-                        Informe primeiro o CPF (11 dígitos) ou CNPJ (14 dígitos) para liberar os campos correspondentes.
-                      </CardDescription>
-                    </div>
+                  <div>
+                    <CardTitle className="text-sm">1. Identificação</CardTitle>
+                    <CardDescription className="text-xs">
+                      Informe CPF ou CNPJ para identificação automática PF/PJ.
+                    </CardDescription>
                   </div>
-                  {detectedType && (
+                  {detectedType && !docInvalid ? (
                     <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-primary">
                       {detectedType === "PJ" ? (
                         <>
@@ -470,11 +493,11 @@ export const PessoasPublicAutoCadastroPage: React.FC<{ token: string }> = ({ tok
                         </>
                       )}
                     </span>
-                  )}
+                  ) : null}
                 </div>
               </CardHeader>
-              <CardContent className="pt-4 space-y-4">
-                <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
+              <CardContent className="pt-4 space-y-3">
+                <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
                   <div className="md:col-span-4 space-y-1">
                     <label className="text-xs font-normal text-muted-foreground">
                       CPF / CNPJ *
@@ -482,19 +505,20 @@ export const PessoasPublicAutoCadastroPage: React.FC<{ token: string }> = ({ tok
                     <div className="flex items-center gap-1.5">
                       <MaskedInput
                         mask="cpf_cnpj"
+                        aria-label="CPF ou CNPJ"
                         value={docNum}
                         onValueChange={(formatted) => setDocNum(formatted)}
                         placeholder="000.000.000-00 ou 00.000.000/0000-00"
                         autoFocus
                       />
-                      {detectedType === "PJ" && (
+                      {detectedType === "PJ" && !docInvalid && (
                         <Button
                           type="button"
                           variant="outline"
                           size="sm"
-                          onClick={() => handleLookupCnpj(docDigits)}
+                          onClick={() => void handleLookupCnpj(docDigits)}
                           disabled={enrichingCnpj}
-                          title="Consultar CNPJ na Receita Federal"
+                          title="Consultar CNPJ na BrasilAPI"
                           className="h-9 px-2.5 shrink-0"
                         >
                           {enrichingCnpj ? (
@@ -505,265 +529,339 @@ export const PessoasPublicAutoCadastroPage: React.FC<{ token: string }> = ({ tok
                         </Button>
                       )}
                     </div>
-                    {!detectedType && (
-                      <p className="text-[11px] text-muted-foreground">
-                        Digite os 11 dígitos do CPF ou os 14 dígitos do CNPJ para continuar.
+                    {docInvalid && (
+                      <p role="alert" className="text-[11px] text-destructive">
+                        CPF ou CNPJ inválido. Verifique os dígitos verificadores.
                       </p>
                     )}
                   </div>
 
-                  {detectedType && (
-                    <>
-                      <div className="md:col-span-5 space-y-1">
-                        <label className="text-xs font-normal text-muted-foreground">
-                          {detectedType === "PJ" ? "Razão Social *" : "Nome Completo *"}
-                        </label>
-                        <ClearableInput
-                          value={name}
-                          onChange={(e) => setName(e.target.value)}
-                          onClear={() => setName("")}
-                          placeholder={
-                            detectedType === "PJ"
-                              ? "Razão social da empresa"
-                              : "Nome completo sem abreviações"
-                          }
-                          required
-                        />
-                      </div>
+                  <div className="md:col-span-5 space-y-1">
+                    <label className="text-xs font-normal text-muted-foreground">
+                      {detectedType === "PJ" ? "Razão Social *" : "Nome Completo *"}
+                    </label>
+                    <ClearableInput
+                      aria-label={detectedType === "PJ" ? "Razão Social" : "Nome Completo"}
+                      value={name}
+                      onChange={(e) => setName(e.target.value)}
+                      onClear={() => setName("")}
+                      placeholder={
+                        detectedType === "PJ"
+                          ? "Razão social da empresa"
+                          : "Nome completo"
+                      }
+                      required
+                    />
+                  </div>
 
-                      <div className="md:col-span-3 space-y-1">
-                        <label className="text-xs font-normal text-muted-foreground">
-                          {detectedType === "PJ"
-                            ? "Nome Fantasia"
-                            : "Nome de Perfil / Apelido"}
-                        </label>
-                        <ClearableInput
-                          value={profileName}
-                          onChange={(e) => setProfileName(e.target.value)}
-                          onClear={() => setProfileName("")}
-                          placeholder={
-                            detectedType === "PJ" ? "Nome fantasia" : "Como prefere ser chamado"
-                          }
-                        />
-                      </div>
-                    </>
-                  )}
+                  <div className="md:col-span-3 space-y-1">
+                    <label className="text-xs font-normal text-muted-foreground">
+                      {detectedType === "PJ"
+                        ? "Nome Fantasia"
+                        : "Nome de Perfil / Fantasia"}
+                    </label>
+                    <ClearableInput
+                      value={profileName}
+                      onChange={(e) => setProfileName(e.target.value)}
+                      onClear={() => setProfileName("")}
+                      placeholder="Como prefere ser chamado"
+                    />
+                  </div>
                 </div>
-
-                {/* Campos específicos de Pessoa Física (PF) */}
-                {detectedType === "PF" && (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3 pt-2 border-t border-border/60">
-                    <div className="space-y-1">
-                      <label className="text-xs font-normal text-muted-foreground">RG</label>
-                      <ClearableInput
-                        value={pfRg}
-                        onChange={(e) => setPfRg(e.target.value)}
-                        onClear={() => setPfRg("")}
-                        placeholder="Número do RG"
-                      />
-                    </div>
-
-                    <div className="space-y-1">
-                      <label className="text-xs font-normal text-muted-foreground">
-                        Data de Nascimento
-                      </label>
-                      <MaskedInput
-                        mask="date"
-                        value={pfBirthDateBr}
-                        onValueChange={(v) => setPfBirthDateBr(v)}
-                        placeholder="DD/MM/AAAA"
-                      />
-                    </div>
-
-                    <div className="space-y-1">
-                      <label className="text-xs font-normal text-muted-foreground">Gênero</label>
-                      <SearchableSelect
-                        value={pfGender}
-                        onChange={setPfGender}
-                        placeholder="Selecionar..."
-                        options={[
-                          { value: "", label: "Escolha" },
-                          { value: "Masculino", label: "Masculino" },
-                          { value: "Feminino", label: "Feminino" },
-                          { value: "Outro", label: "Outro" },
-                          { value: "Preferiu não dizer", label: "Preferiu não dizer" },
-                        ]}
-                      />
-                    </div>
-
-                    <div className="space-y-1">
-                      <label className="text-xs font-normal text-muted-foreground">
-                        Naturalidade
-                      </label>
-                      <ClearableInput
-                        value={placeOfBirth}
-                        onChange={(e) => setPlaceOfBirth(e.target.value)}
-                        onClear={() => setPlaceOfBirth("")}
-                        placeholder="Cidade / UF de nascimento"
-                      />
-                    </div>
-
-                    <div className="space-y-1">
-                      <label className="text-xs font-normal text-muted-foreground">
-                        Nome da Mãe
-                      </label>
-                      <ClearableInput
-                        value={motherName}
-                        onChange={(e) => setMotherName(e.target.value)}
-                        onClear={() => setMotherName("")}
-                        placeholder="Nome completo da mãe"
-                      />
-                    </div>
-
-                    <div className="space-y-1">
-                      <label className="text-xs font-normal text-muted-foreground">
-                        Nome do Pai
-                      </label>
-                      <ClearableInput
-                        value={fatherName}
-                        onChange={(e) => setFatherName(e.target.value)}
-                        onClear={() => setFatherName("")}
-                        placeholder="Nome completo do pai"
-                      />
-                    </div>
-
-                    <div className="space-y-1">
-                      <label className="text-xs font-normal text-muted-foreground">
-                        Grau de Instrução
-                      </label>
-                      <SearchableSelect
-                        value={educationLevel}
-                        onChange={setEducationLevel}
-                        placeholder="Selecionar..."
-                        options={[
-                          { value: "", label: "Escolha" },
-                          ...(inviteInfo.education_levels || []).map((lvl) => ({
-                            value: lvl,
-                            label: lvl,
-                          })),
-                        ]}
-                      />
-                    </div>
-
-                    <div className="space-y-1">
-                      <label className="text-xs font-normal text-muted-foreground">
-                        Estado Civil
-                      </label>
-                      <SearchableSelect
-                        value={maritalStatus}
-                        onChange={setMaritalStatus}
-                        placeholder="Selecionar..."
-                        options={[
-                          { value: "", label: "Escolha" },
-                          ...(inviteInfo.marital_statuses || []).map((st) => ({
-                            value: st,
-                            label: st,
-                          })),
-                        ]}
-                      />
-                    </div>
-                  </div>
-                )}
-
-                {/* Campos específicos de Pessoa Jurídica (PJ) */}
-                {detectedType === "PJ" && (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3 pt-2 border-t border-border/60">
-                    <div className="space-y-1">
-                      <label className="text-xs font-normal text-muted-foreground">
-                        Inscrição Estadual (IE)
-                      </label>
-                      <ClearableInput
-                        value={pjStateNumber}
-                        onChange={(e) => setPjStateNumber(e.target.value)}
-                        onClear={() => setPjStateNumber("")}
-                        placeholder="Isento ou número IE"
-                      />
-                    </div>
-
-                    <div className="space-y-1">
-                      <label className="text-xs font-normal text-muted-foreground">
-                        Inscrição Municipal (IM)
-                      </label>
-                      <ClearableInput
-                        value={pjCityNumber}
-                        onChange={(e) => setPjCityNumber(e.target.value)}
-                        onClear={() => setPjCityNumber("")}
-                        placeholder="Número IM"
-                      />
-                    </div>
-
-                    <div className="space-y-1">
-                      <label className="text-xs font-normal text-muted-foreground">
-                        Data de Fundação
-                      </label>
-                      <MaskedInput
-                        mask="date"
-                        value={pjFoundationDateBr}
-                        onValueChange={(v) => setPjFoundationDateBr(v)}
-                        placeholder="DD/MM/AAAA"
-                      />
-                    </div>
-
-                    <div className="space-y-1">
-                      <label className="text-xs font-normal text-muted-foreground">
-                        CNAE Principal
-                      </label>
-                      <ClearableInput
-                        value={pjCnae}
-                        onChange={(e) => setPjCnae(e.target.value)}
-                        onClear={() => setPjCnae("")}
-                        placeholder="Atividade econômica"
-                      />
-                    </div>
-                  </div>
-                )}
               </CardContent>
             </Card>
 
-            {/* SEÇÃO 2: CONTATO (Exibida após informar CPF/CNPJ) */}
-            {detectedType && (
-              <Card>
-                <CardHeader className="pb-3 border-b border-border/60">
-                  <div className="flex items-center gap-2">
-                    <span className="flex h-6 w-6 items-center justify-center rounded-full bg-primary text-primary-foreground text-xs font-bold">
-                      2
-                    </span>
+            {/* Bloco 2: Contato */}
+            <Card>
+              <CardHeader className="pb-3 border-b border-border/60">
+                <CardTitle className="text-sm">2. Contato</CardTitle>
+                <CardDescription className="text-xs">
+                  E-mail principal obrigatório e telefone para atendimento.
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="pt-4">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  <div className="space-y-1">
+                    <label className="text-xs font-normal text-muted-foreground">
+                      E-mail Principal *
+                    </label>
+                    <ClearableInput
+                      type="email"
+                      aria-label="E-mail Principal"
+                      value={ctMainEmail}
+                      onChange={(e) => setCtMainEmail(e.target.value)}
+                      onClear={() => setCtMainEmail("")}
+                      placeholder="nome@empresa.com.br"
+                      required
+                    />
+                  </div>
+
+                  <div className="space-y-1">
+                    <label className="text-xs font-normal text-muted-foreground">
+                      WhatsApp / Celular
+                    </label>
+                    <MaskedInput
+                      mask="phone"
+                      aria-label="WhatsApp ou Celular"
+                      value={ctWhatsappPhone}
+                      onValueChange={(v) => setCtWhatsappPhone(v)}
+                      placeholder="(00) 00000-0000"
+                    />
+                  </div>
+                </div>
+              </CardContent>
+            </Card>
+
+            {/* Bloco 3: Endereço (opcional) */}
+            <Card>
+              <CardHeader className="pb-3 border-b border-border/60">
+                <CardTitle className="text-sm">3. Endereço (opcional)</CardTitle>
+                <CardDescription className="text-xs">
+                  Digite o CEP para preenchimento automático.
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="pt-4">
+                <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+                  <div className="sm:col-span-3 space-y-1">
+                    <label className="text-xs font-normal text-muted-foreground">CEP</label>
                     <div className="flex items-center gap-1.5">
-                      <IconPhone size={15} className="text-primary" />
-                      <CardTitle className="text-sm">Contato</CardTitle>
+                      <MaskedInput
+                        mask="cep"
+                        value={addrPostcode}
+                        onValueChange={(v) => setAddrPostcode(v)}
+                        placeholder="00000-000"
+                      />
+                      {enrichingCep && <IconLoader2 size={15} className="animate-spin text-primary" />}
                     </div>
                   </div>
-                </CardHeader>
-                <CardContent className="pt-4">
-                  <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3">
-                    <div className="space-y-1">
-                      <label className="text-xs font-normal text-muted-foreground">
-                        E-mail Principal
-                      </label>
-                      <ClearableInput
-                        type="email"
-                        value={ctMainEmail}
-                        onChange={(e) => setCtMainEmail(e.target.value)}
-                        onClear={() => setCtMainEmail("")}
-                        placeholder="contato@exemplo.com.br"
-                      />
-                    </div>
+                  <div className="sm:col-span-7 space-y-1">
+                    <label className="text-xs font-normal text-muted-foreground">Logradouro</label>
+                    <ClearableInput
+                      value={addrStreet}
+                      onChange={(e) => setAddrStreet(e.target.value)}
+                      onClear={() => setAddrStreet("")}
+                      placeholder="Rua, Avenida..."
+                    />
+                  </div>
+                  <div className="sm:col-span-2 space-y-1">
+                    <label className="text-xs font-normal text-muted-foreground">Número</label>
+                    <ClearableInput
+                      value={addrNumber}
+                      onChange={(e) => setAddrNumber(e.target.value)}
+                      onClear={() => setAddrNumber("")}
+                      placeholder="Nº"
+                    />
+                  </div>
+                  <div className="sm:col-span-4 space-y-1">
+                    <label className="text-xs font-normal text-muted-foreground">Bairro</label>
+                    <ClearableInput
+                      value={addrNeighborhood}
+                      onChange={(e) => setAddrNeighborhood(e.target.value)}
+                      onClear={() => setAddrNeighborhood("")}
+                      placeholder="Bairro"
+                    />
+                  </div>
+                  <div className="sm:col-span-5 space-y-1">
+                    <label className="text-xs font-normal text-muted-foreground">Cidade</label>
+                    <ClearableInput
+                      value={addrCity}
+                      onChange={(e) => setAddrCity(e.target.value)}
+                      onClear={() => setAddrCity("")}
+                      placeholder="Cidade"
+                    />
+                  </div>
+                  <div className="sm:col-span-3 space-y-1">
+                    <label className="text-xs font-normal text-muted-foreground">UF</label>
+                    <SearchableSelect
+                      value={addrState}
+                      onChange={setAddrState}
+                      options={UF_OPTIONS}
+                      placeholder="UF"
+                    />
+                  </div>
+                  <div className="sm:col-span-12 space-y-1">
+                    <label className="text-xs font-normal text-muted-foreground">Complemento</label>
+                    <ClearableInput
+                      value={addrComplement}
+                      onChange={(e) => setAddrComplement(e.target.value)}
+                      onClear={() => setAddrComplement("")}
+                      placeholder="Sala, bloco, apartamento..."
+                    />
+                  </div>
+                </div>
+              </CardContent>
+            </Card>
 
-                    <div className="space-y-1">
-                      <label className="text-xs font-normal text-muted-foreground">
-                        Celular / WhatsApp
-                      </label>
-                      <MaskedInput
-                        mask="phone"
-                        value={ctMobilePhone}
-                        onValueChange={(v) => {
-                          setCtMobilePhone(v);
-                          if (!ctWhatsappPhone) setCtWhatsappPhone(v);
-                        }}
-                        placeholder="(00) 00000-0000"
-                      />
+            {/* Seção recolhida sob demanda: Dados adicionais (opcional) */}
+            <Card>
+              <div className="px-6 py-3 flex items-center justify-between">
+                <button
+                  type="button"
+                  aria-expanded={showAdditional}
+                  onClick={() => setShowAdditional((prev) => !prev)}
+                  className="flex w-full items-center justify-between text-left text-xs font-semibold text-foreground"
+                >
+                  <span>Dados adicionais (opcional)</span>
+                  {showAdditional ? <IconChevronUp size={16} /> : <IconChevronDown size={16} />}
+                </button>
+              </div>
+              {showAdditional && (
+                <CardContent className="pt-2 border-t border-border/60 space-y-3">
+                  {detectedType === "PJ" ? (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3">
+                      <div className="space-y-1">
+                        <label className="text-xs font-normal text-muted-foreground">
+                          Inscrição Estadual
+                        </label>
+                        <ClearableInput
+                          value={pjStateNumber}
+                          onChange={(e) => setPjStateNumber(e.target.value)}
+                          onClear={() => setPjStateNumber("")}
+                          placeholder="IE"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-xs font-normal text-muted-foreground">
+                          Inscrição Municipal
+                        </label>
+                        <ClearableInput
+                          value={pjCityNumber}
+                          onChange={(e) => setPjCityNumber(e.target.value)}
+                          onClear={() => setPjCityNumber("")}
+                          placeholder="IM"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-xs font-normal text-muted-foreground">
+                          Data de Fundação
+                        </label>
+                        <MaskedInput
+                          mask="date"
+                          value={pjFoundationDateBr}
+                          onValueChange={(v) => setPjFoundationDateBr(v)}
+                          placeholder="DD/MM/AAAA"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-xs font-normal text-muted-foreground">
+                          CNAE Principal
+                        </label>
+                        <ClearableInput
+                          value={pjCnae}
+                          onChange={(e) => setPjCnae(e.target.value)}
+                          onClear={() => setPjCnae("")}
+                          placeholder="CNAE"
+                        />
+                      </div>
                     </div>
+                  ) : (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3">
+                      <div className="space-y-1">
+                        <label className="text-xs font-normal text-muted-foreground">RG</label>
+                        <ClearableInput
+                          value={pfRg}
+                          onChange={(e) => setPfRg(e.target.value)}
+                          onClear={() => setPfRg("")}
+                          placeholder="RG"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-xs font-normal text-muted-foreground">
+                          Data de Nascimento
+                        </label>
+                        <MaskedInput
+                          mask="date"
+                          value={pfBirthDateBr}
+                          onValueChange={(v) => setPfBirthDateBr(v)}
+                          placeholder="DD/MM/AAAA"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-xs font-normal text-muted-foreground">Gênero</label>
+                        <SearchableSelect
+                          value={pfGender}
+                          onChange={setPfGender}
+                          placeholder="Selecionar..."
+                          options={[
+                            { value: "", label: "Escolha" },
+                            { value: "Masculino", label: "Masculino" },
+                            { value: "Feminino", label: "Feminino" },
+                            { value: "Outro", label: "Outro" },
+                            { value: "Preferiu não dizer", label: "Preferiu não dizer" },
+                          ]}
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-xs font-normal text-muted-foreground">
+                          Naturalidade
+                        </label>
+                        <ClearableInput
+                          value={placeOfBirth}
+                          onChange={(e) => setPlaceOfBirth(e.target.value)}
+                          onClear={() => setPlaceOfBirth("")}
+                          placeholder="Cidade / UF"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-xs font-normal text-muted-foreground">
+                          Nome da Mãe
+                        </label>
+                        <ClearableInput
+                          value={motherName}
+                          onChange={(e) => setMotherName(e.target.value)}
+                          onClear={() => setMotherName("")}
+                          placeholder="Nome da mãe"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-xs font-normal text-muted-foreground">
+                          Nome do Pai
+                        </label>
+                        <ClearableInput
+                          value={fatherName}
+                          onChange={(e) => setFatherName(e.target.value)}
+                          onClear={() => setFatherName("")}
+                          placeholder="Nome do pai"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-xs font-normal text-muted-foreground">
+                          Grau de Instrução
+                        </label>
+                        <SearchableSelect
+                          value={educationLevel}
+                          onChange={setEducationLevel}
+                          placeholder="Selecionar..."
+                          options={[
+                            { value: "", label: "Escolha" },
+                            ...(inviteInfo.education_levels || []).map((lvl) => ({
+                              value: lvl,
+                              label: lvl,
+                            })),
+                          ]}
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-xs font-normal text-muted-foreground">
+                          Estado Civil
+                        </label>
+                        <SearchableSelect
+                          value={maritalStatus}
+                          onChange={setMaritalStatus}
+                          placeholder="Selecionar..."
+                          options={[
+                            { value: "", label: "Escolha" },
+                            ...(inviteInfo.marital_statuses || []).map((st) => ({
+                              value: st,
+                              label: st,
+                            })),
+                          ]}
+                        />
+                      </div>
+                    </div>
+                  )}
 
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-border/60">
                     <div className="space-y-1">
                       <label className="text-xs font-normal text-muted-foreground">
                         Telefone Fixo
@@ -775,10 +873,9 @@ export const PessoasPublicAutoCadastroPage: React.FC<{ token: string }> = ({ tok
                         placeholder="(00) 0000-0000"
                       />
                     </div>
-
                     <div className="space-y-1">
                       <label className="text-xs font-normal text-muted-foreground">
-                        Site ou Rede Social
+                        Site / URL
                       </label>
                       <ClearableInput
                         value={ctWebsiteUrl}
@@ -789,138 +886,22 @@ export const PessoasPublicAutoCadastroPage: React.FC<{ token: string }> = ({ tok
                     </div>
                   </div>
                 </CardContent>
-              </Card>
-            )}
+              )}
+            </Card>
 
-            {/* SEÇÃO 3: ENDEREÇO (Exibida após informar CPF/CNPJ) */}
-            {detectedType && (
-              <Card>
-                <CardHeader className="pb-3 border-b border-border/60">
-                  <div className="flex items-center gap-2">
-                    <span className="flex h-6 w-6 items-center justify-center rounded-full bg-primary text-primary-foreground text-xs font-bold">
-                      3
-                    </span>
-                    <div className="flex items-center gap-1.5">
-                      <IconMapPin size={15} className="text-primary" />
-                      <CardTitle className="text-sm">Endereço</CardTitle>
-                    </div>
-                  </div>
-                </CardHeader>
-                <CardContent className="pt-4">
-                  <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-12 gap-3">
-                    <div className="md:col-span-3 space-y-1">
-                      <label className="text-xs font-normal text-muted-foreground">CEP</label>
-                      <div className="flex items-center gap-1.5">
-                        <MaskedInput
-                          mask="cep"
-                          value={addrPostcode}
-                          onValueChange={(v) => setAddrPostcode(v)}
-                          placeholder="00000-000"
-                        />
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          onClick={() => handleLookupCep(onlyDigits(addrPostcode))}
-                          disabled={enrichingCep || onlyDigits(addrPostcode).length !== 8}
-                          title="Buscar endereço pelo CEP"
-                          className="h-9 px-2.5 shrink-0"
-                        >
-                          {enrichingCep ? (
-                            <IconLoader2 size={15} className="animate-spin" />
-                          ) : (
-                            <IconSearch size={15} />
-                          )}
-                        </Button>
-                      </div>
-                    </div>
-
-                    <div className="md:col-span-7 space-y-1">
-                      <label className="text-xs font-normal text-muted-foreground">
-                        Logradouro (Rua / Av.)
-                      </label>
-                      <ClearableInput
-                        value={addrStreet}
-                        onChange={(e) => setAddrStreet(e.target.value)}
-                        onClear={() => setAddrStreet("")}
-                        placeholder="Rua, Avenida, Praça..."
-                      />
-                    </div>
-
-                    <div className="md:col-span-2 space-y-1">
-                      <label className="text-xs font-normal text-muted-foreground">Número</label>
-                      <ClearableInput
-                        value={addrNumber}
-                        onChange={(e) => setAddrNumber(e.target.value)}
-                        onClear={() => setAddrNumber("")}
-                        placeholder="Nº / S/N"
-                      />
-                    </div>
-
-                    <div className="md:col-span-4 space-y-1">
-                      <label className="text-xs font-normal text-muted-foreground">
-                        Complemento
-                      </label>
-                      <ClearableInput
-                        value={addrComplement}
-                        onChange={(e) => setAddrComplement(e.target.value)}
-                        onClear={() => setAddrComplement("")}
-                        placeholder="Sala, Bloco, Apto..."
-                      />
-                    </div>
-
-                    <div className="md:col-span-4 space-y-1">
-                      <label className="text-xs font-normal text-muted-foreground">Bairro</label>
-                      <ClearableInput
-                        value={addrNeighborhood}
-                        onChange={(e) => setAddrNeighborhood(e.target.value)}
-                        onClear={() => setAddrNeighborhood("")}
-                        placeholder="Bairro"
-                      />
-                    </div>
-
-                    <div className="md:col-span-3 space-y-1">
-                      <label className="text-xs font-normal text-muted-foreground">Cidade</label>
-                      <ClearableInput
-                        value={addrCity}
-                        onChange={(e) => setAddrCity(e.target.value)}
-                        onClear={() => setAddrCity("")}
-                        placeholder="Município"
-                      />
-                    </div>
-
-                    <div className="md:col-span-1 space-y-1">
-                      <label className="text-xs font-normal text-muted-foreground">UF</label>
-                      <SearchableSelect
-                        value={addrState}
-                        onChange={setAddrState}
-                        placeholder="UF"
-                        options={UF_OPTIONS}
-                      />
-                    </div>
-                  </div>
-                </CardContent>
-              </Card>
-            )}
-
-            {/* Botão Finalizar Cadastro */}
-            <div className="flex items-center justify-end gap-3 pt-1">
+            <div className="flex justify-end">
               <Button
                 type="submit"
-                disabled={!detectedType || !name.trim() || submitting}
+                size="sm"
+                disabled={submitting || !detectedType || docInvalid}
                 className="gap-1.5"
               >
                 {submitting ? (
-                  <>
-                    <IconLoader2 size={16} className="animate-spin" />
-                    <span>Enviando Cadastro...</span>
-                  </>
+                  <IconLoader2 size={15} className="animate-spin" />
                 ) : (
-                  <>
-                    <IconCheck size={16} stroke={2.2} />
-                    <span>Finalizar Cadastro</span>
-                  </>
+                  <IconCheck size={15} />
                 )}
+                <span>{submitting ? "Enviando..." : "Concluir Cadastro"}</span>
               </Button>
             </div>
           </form>
@@ -929,5 +910,3 @@ export const PessoasPublicAutoCadastroPage: React.FC<{ token: string }> = ({ tok
     </div>
   );
 };
-
-export default PessoasPublicAutoCadastroPage;

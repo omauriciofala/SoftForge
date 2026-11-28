@@ -4,6 +4,7 @@ import re
 import secrets
 import uuid
 from datetime import UTC, date, datetime, timedelta
+from typing import Literal
 
 from fastapi import HTTPException, status
 from sqlalchemy import delete, func, or_, select
@@ -31,6 +32,7 @@ from src.slices.pessoas.models import (
     PessoasRegistrationInvite,
 )
 from src.slices.pessoas.schemas import (
+    ALLOWED_INVITE_ROLES,
     PessoasBootstrapResponse,
     PessoasDependenciesResponse,
     PessoasDependencyItem,
@@ -54,6 +56,7 @@ from src.slices.pessoas.schemas import (
     PessoasPublicInviteInfo,
     PessoasPublicRegistrationPayload,
     PessoasPublicRegistrationResponse,
+    is_valid_cpf_cnpj,
 )
 from src.slices.storage.models import StorageFilePersonLink, StoredFile
 from src.slices.workspaces.models import (
@@ -1456,6 +1459,71 @@ class PessoasService:
         dto = PessoasGroupRead.model_validate(group)
         return dto
 
+    @staticmethod
+    def _is_raw_phone_or_placeholder(raw: str | None) -> bool:
+        clean = (raw or "").strip()
+        if not clean or clean in {"~", "-", "Contato"}:
+            return True
+        stripped = re.sub(r"@(s\.whatsapp\.net|lid|c\.us)$", "", clean, flags=re.IGNORECASE)
+        return not bool(re.search(r"[a-zA-ZÀ-ÿ]", stripped))
+
+    @staticmethod
+    def _resolve_invite_roles(invite: PessoasRegistrationInvite) -> list[str]:
+        if isinstance(invite.roles_json, list):
+            cleaned = [
+                str(r).strip().lower()
+                for r in invite.roles_json
+                if str(r).strip().lower() in ALLOWED_INVITE_ROLES
+            ]
+            if cleaned:
+                return list(dict.fromkeys(cleaned))
+        fallback = (invite.default_role or "customer").strip().lower()
+        return [fallback if fallback in ALLOWED_INVITE_ROLES else "customer"]
+
+    @staticmethod
+    def _compute_invite_status(
+        invite: PessoasRegistrationInvite,
+    ) -> Literal["pending", "used", "expired", "revoked"]:
+        if invite.revoked_at is not None:
+            return "revoked"
+        if invite.used_at is not None:
+            return "used"
+        exp = invite.expires_at
+        if exp.tzinfo is None:
+            exp = exp.replace(tzinfo=UTC)
+        if exp < datetime.now(UTC):
+            return "expired"
+        return "pending"
+
+    def _build_invite_read(
+        self,
+        invite: PessoasRegistrationInvite,
+        *,
+        conversa_contact_name: str | None = None,
+        person_name: str | None = None,
+    ) -> PessoasInviteRead:
+        resolved_roles = self._resolve_invite_roles(invite)
+        return PessoasInviteRead(
+            id=invite.id,
+            token=invite.token,
+            default_role=resolved_roles[0],
+            roles=resolved_roles,
+            invite_mode=invite.invite_mode or "basic_person",
+            status=self._compute_invite_status(invite),
+            expires_at=invite.expires_at,
+            registration_path=f"/auto-cadastro/{invite.token}",
+            conversa_contact_id=invite.conversa_contact_id,
+            conversa_contact_name=conversa_contact_name,
+            person_id=invite.person_id,
+            person_name=person_name,
+            note=invite.note,
+            created_by_name=invite.created_by_name,
+            used_at=invite.used_at,
+            revoked_at=invite.revoked_at,
+            revoked_by_name=invite.revoked_by_name,
+            created_at=invite.created_at,
+        )
+
     async def create_registration_invite(
         self,
         db: AsyncSession,
@@ -1463,25 +1531,156 @@ class PessoasService:
         payload: PessoasInviteCreate,
         created_by_name: str = "Operador",
     ) -> PessoasInviteRead:
+        raw_roles = (
+            payload.roles
+            if payload.roles is not None and len(payload.roles) > 0
+            else [payload.default_role or "customer"]
+        )
+        resolved_roles: list[str] = []
+        for r in raw_roles:
+            role_clean = (r or "").strip().lower()
+            if role_clean not in ALLOWED_INVITE_ROLES:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail=f"Papel de auto-cadastro inválido: {r}.",
+                )
+            if role_clean not in resolved_roles:
+                resolved_roles.append(role_clean)
+
+        if not resolved_roles:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Selecione pelo menos 1 papel para o link de auto-cadastro.",
+            )
+
+        contact_name: str | None = None
+        if payload.conversa_contact_id is not None and ConversaContact is not None:
+            contact_row = await db.scalar(
+                select(ConversaContact).where(
+                    ConversaContact.workspace_id == workspace_id,
+                    ConversaContact.id == payload.conversa_contact_id,
+                )
+            )
+            if not contact_row:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail="Contato do Conversa informado não foi encontrado.",
+                )
+            contact_name = contact_row.name
+
         token = secrets.token_urlsafe(24)
-        expires_at = datetime.now(UTC) + timedelta(hours=24)
+        expires_at = datetime.now(UTC) + timedelta(hours=payload.expires_in_hours)
+        clean_note = (payload.note or "").strip()[:255] or None
         invite = PessoasRegistrationInvite(
             workspace_id=workspace_id,
             token=token,
-            default_role=payload.default_role or "customer",
+            default_role=resolved_roles[0],
+            roles_json=resolved_roles,
+            conversa_contact_id=payload.conversa_contact_id,
+            invite_mode=payload.invite_mode,
+            note=clean_note,
             expires_at=expires_at,
-            created_by_name=created_by_name,
+            created_by_name=(created_by_name or "Operador")[:160],
         )
         db.add(invite)
         await db.commit()
         await db.refresh(invite)
-        return PessoasInviteRead(
-            id=invite.id,
-            token=invite.token,
-            default_role=invite.default_role,
-            expires_at=invite.expires_at,
-            registration_path=f"/app/pessoas/todas?auto_cadastro={invite.token}",
+        return self._build_invite_read(invite, conversa_contact_name=contact_name)
+
+    async def list_registration_invites(
+        self,
+        db: AsyncSession,
+        workspace_id: uuid.UUID,
+        limit: int = 50,
+    ) -> list[PessoasInviteRead]:
+        rows = (
+            await db.scalars(
+                select(PessoasRegistrationInvite)
+                .where(PessoasRegistrationInvite.workspace_id == workspace_id)
+                .order_by(PessoasRegistrationInvite.created_at.desc())
+                .limit(limit)
+            )
+        ).all()
+
+        person_ids = {r.person_id for r in rows if r.person_id is not None}
+        person_names: dict[uuid.UUID, str] = {}
+        if person_ids:
+            p_rows = (
+                await db.execute(
+                    select(PessoasPerson.id, PessoasPerson.name).where(
+                        PessoasPerson.workspace_id == workspace_id,
+                        PessoasPerson.id.in_(person_ids),
+                    )
+                )
+            ).all()
+            for pid, pname in p_rows:
+                person_names[pid] = pname
+
+        contact_ids = {r.conversa_contact_id for r in rows if r.conversa_contact_id is not None}
+        contact_names: dict[uuid.UUID, str] = {}
+        if contact_ids and ConversaContact is not None:
+            c_rows = (
+                await db.execute(
+                    select(ConversaContact.id, ConversaContact.name).where(
+                        ConversaContact.workspace_id == workspace_id,
+                        ConversaContact.id.in_(contact_ids),
+                    )
+                )
+            ).all()
+            for cid, cname in c_rows:
+                contact_names[cid] = cname
+
+        return [
+            self._build_invite_read(
+                inv,
+                conversa_contact_name=(
+                    contact_names.get(inv.conversa_contact_id)
+                    if inv.conversa_contact_id
+                    else None
+                ),
+                person_name=person_names.get(inv.person_id) if inv.person_id else None,
+            )
+            for inv in rows
+        ]
+
+    async def revoke_registration_invite(
+        self,
+        db: AsyncSession,
+        workspace_id: uuid.UUID,
+        invite_id: uuid.UUID,
+        revoked_by_name: str = "Operador",
+    ) -> PessoasInviteRead:
+        invite = await db.scalar(
+            select(PessoasRegistrationInvite).where(
+                PessoasRegistrationInvite.workspace_id == workspace_id,
+                PessoasRegistrationInvite.id == invite_id,
+            )
         )
+        if not invite:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Convite de auto-cadastro não encontrado.",
+            )
+        if invite.used_at is not None:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Este link já foi utilizado e não pode ser revogado.",
+            )
+        if invite.revoked_at is None:
+            invite.revoked_at = datetime.now(UTC)
+            invite.revoked_by_name = (revoked_by_name or "Operador")[:160]
+            await db.commit()
+            await db.refresh(invite)
+
+        contact_name: str | None = None
+        if invite.conversa_contact_id is not None and ConversaContact is not None:
+            contact_name = await db.scalar(
+                select(ConversaContact.name).where(
+                    ConversaContact.workspace_id == workspace_id,
+                    ConversaContact.id == invite.conversa_contact_id,
+                )
+            )
+        return self._build_invite_read(invite, conversa_contact_name=contact_name)
 
     async def get_valid_registration_invite(
         self,
@@ -1506,6 +1705,12 @@ class PessoasService:
                 detail="Código de acesso inválido ou link inexistente.",
             )
 
+        if invite.revoked_at is not None:
+            raise HTTPException(
+                status_code=status.HTTP_410_GONE,
+                detail="Este link de auto-cadastro foi revogado pelo atendente.",
+            )
+
         if invite.used_at is not None:
             raise HTTPException(
                 status_code=status.HTTP_410_GONE,
@@ -1519,7 +1724,7 @@ class PessoasService:
         if exp < now_utc:
             raise HTTPException(
                 status_code=status.HTTP_410_GONE,
-                detail="Este link de auto-cadastro expirou (validade de 24 horas).",
+                detail="Este link de auto-cadastro expirou.",
             )
 
         return invite
@@ -1534,11 +1739,35 @@ class PessoasService:
             select(Workspace).where(Workspace.id == invite.workspace_id)
         )
         ws_name = ws.name if ws else "Workspace"
+        resolved_roles = self._resolve_invite_roles(invite)
+
+        prefill_name: str | None = None
+        prefill_phone: str | None = None
+        if invite.conversa_contact_id is not None and ConversaContact is not None:
+            contact_row = await db.scalar(
+                select(ConversaContact).where(
+                    ConversaContact.workspace_id == invite.workspace_id,
+                    ConversaContact.id == invite.conversa_contact_id,
+                )
+            )
+            if contact_row:
+                prefill_phone = contact_row.phone or None
+                if not prefill_phone and contact_row.wa_identity:
+                    wa_head = contact_row.wa_identity.split("@")[0]
+                    if wa_head.isdigit():
+                        prefill_phone = wa_head
+                if not self._is_raw_phone_or_placeholder(contact_row.name):
+                    prefill_name = contact_row.name
+
         return PessoasPublicInviteInfo(
             token=invite.token,
             workspace_name=ws_name,
-            default_role=invite.default_role or "customer",
+            default_role=resolved_roles[0],
+            roles=resolved_roles,
+            invite_mode=invite.invite_mode or "basic_person",
             expires_at=invite.expires_at,
+            prefill_name=prefill_name,
+            prefill_phone=prefill_phone,
             education_levels=EDUCATION_LEVELS,
             marital_statuses=MARITAL_STATUSES,
         )
@@ -1551,32 +1780,33 @@ class PessoasService:
     ) -> PessoasPublicRegistrationResponse:
         invite = await self.get_valid_registration_invite(db, token)
         doc_digits = normalize_digits(payload.doc_num)
-        if len(doc_digits) not in (11, 14):
+        if not is_valid_cpf_cnpj(doc_digits):
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                 detail="Informe um CPF (11 dígitos) ou CNPJ (14 dígitos) válido.",
+            )
+
+        clean_email = (payload.ct_main_email or "").strip()
+        if not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", clean_email):
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Informe um e-mail principal válido.",
             )
 
         existing = await db.scalar(
             select(PessoasPerson).where(
                 PessoasPerson.workspace_id == invite.workspace_id,
                 PessoasPerson.doc_num == doc_digits,
+                PessoasPerson.is_trashed.is_(False),
             )
         )
         if existing:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
-                detail=f"O CPF/CNPJ {payload.doc_num.strip()} já está no cadastro.",
+                detail="CPF/CNPJ já cadastrado. Solicite ao atendente para vincular seu cadastro.",
             )
 
-        role = (invite.default_role or "customer").lower()
-        is_customer = role == "customer"
-        is_supplier = role == "supplier"
-        is_employee = role == "employee"
-        is_contact = role == "contact"
-        if not (is_customer or is_supplier or is_employee or is_contact):
-            is_customer = True
-
+        roles_set = set(self._resolve_invite_roles(invite))
         create_dto = PessoasPersonCreate(
             name=payload.name.strip(),
             profile_name=payload.profile_name,
@@ -1596,7 +1826,7 @@ class PessoasService:
             pj_city_number=payload.pj_city_number,
             pj_foundation_date=payload.pj_foundation_date,
             pj_cnae=payload.pj_cnae,
-            ct_main_email=payload.ct_main_email,
+            ct_main_email=clean_email[:255],
             ct_website_url=payload.ct_website_url,
             ct_mobile_phone=payload.ct_mobile_phone,
             ct_whatsapp_phone=payload.ct_whatsapp_phone or payload.ct_mobile_phone,
@@ -1609,13 +1839,43 @@ class PessoasService:
             addr_city=payload.addr_city,
             addr_state=payload.addr_state,
             addr_ibge_code=payload.addr_ibge_code,
-            is_customer=is_customer,
-            is_supplier=is_supplier,
-            is_employee=is_employee,
-            is_contact=is_contact,
+            is_customer="customer" in roles_set,
+            is_supplier="supplier" in roles_set,
+            is_employee="employee" in roles_set,
+            is_outsourced="outsourced" in roles_set,
+            is_seller="seller" in roles_set,
+            is_driver="driver" in roles_set,
+            is_carrier="carrier" in roles_set,
+            is_requester="requester" in roles_set,
+            is_contact=("contact" in roles_set) or (invite.conversa_contact_id is not None),
         )
 
         created = await self.create_person(db, invite.workspace_id, create_dto)
+
+        # Vínculo automático 1:1 com ConversaContact quando o link foi gerado do Conversa
+        if invite.conversa_contact_id is not None and ConversaContact is not None:
+            contact_row = await db.scalar(
+                select(ConversaContact).where(
+                    ConversaContact.workspace_id == invite.workspace_id,
+                    ConversaContact.id == invite.conversa_contact_id,
+                )
+            )
+            if contact_row is not None and contact_row.person_id is None:
+                contact_row.person_id = created.id
+                if self._is_raw_phone_or_placeholder(contact_row.name):
+                    contact_row.name = (created.profile_name or created.name)[:160]
+                    contact_row.name_source = "manual"
+                person_row = await db.scalar(
+                    select(PessoasPerson).where(
+                        PessoasPerson.workspace_id == invite.workspace_id,
+                        PessoasPerson.id == created.id,
+                    )
+                )
+                if person_row is not None:
+                    person_row.whatsapp_contact_id = contact_row.id
+                    person_row.is_contact = True
+                    if not person_row.ct_whatsapp_phone and contact_row.phone:
+                        person_row.ct_whatsapp_phone = contact_row.phone
 
         invite_row = await db.scalar(
             select(PessoasRegistrationInvite).where(
@@ -1625,7 +1885,7 @@ class PessoasService:
         if invite_row:
             invite_row.used_at = datetime.now(UTC)
             invite_row.person_id = created.id
-            await db.commit()
+        await db.commit()
 
         return PessoasPublicRegistrationResponse(
             status="registered",

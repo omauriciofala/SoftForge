@@ -30,6 +30,7 @@ import {
   type ConversaContactItem,
 } from "./components/ConversaContactEditModal";
 import { ContactHistoryPage } from "./ContactHistoryPage";
+import { AutoCadastroInviteModal } from "@/features/pessoas_todas/components/AutoCadastroInviteModal";
 import { PersonFormModal } from "@/features/pessoas_todas/components/PersonFormModal";
 
 export { FEATURE_META } from "./meta";
@@ -100,6 +101,7 @@ export const ConversaContactsView: React.FC = () => {
   // Unified Edit & Link to Person modal
   const [editingContact, setEditingContact] = useState<ConversaContactItem | null>(null);
   const [editingPersonId, setEditingPersonId] = useState<string | null>(null);
+  const [autoCadastroContact, setAutoCadastroContact] = useState<ConversaContactItem | null>(null);
 
   const fetchContacts = useCallback(async () => {
     if (!workspaceId) return;
@@ -397,6 +399,11 @@ export const ConversaContactsView: React.FC = () => {
                             label="Vincular a Pessoa"
                             onClick={() => handleStartEdit(c)}
                           />
+                          <ActionMenuItem
+                            icon={<IconLink size={14} />}
+                            label="Link de Auto-Cadastro"
+                            onClick={() => setAutoCadastroContact(c)}
+                          />
                           {c.person_id ? (
                             <ActionMenuItem
                               icon={<IconExternalLink size={14} />}
@@ -541,6 +548,14 @@ export const ConversaContactsView: React.FC = () => {
           setEditingPersonId(null);
           await fetchContacts();
         }}
+      />
+
+      <AutoCadastroInviteModal
+        open={Boolean(autoCadastroContact)}
+        workspaceId={workspaceId}
+        presetRoles={["contact", "customer"]}
+        conversaContact={autoCadastroContact}
+        onClose={() => setAutoCadastroContact(null)}
       />
     </div>
   );

@@ -4,9 +4,7 @@ import {
   IconBrandWhatsapp,
   IconBriefcase,
   IconBuildingStore,
-  IconCopy,
   IconEdit,
-  IconLink,
   IconPaperclip,
   IconRefresh,
   IconRotateClockwise,
@@ -20,7 +18,6 @@ import {
 import { AXIOS_INSTANCE } from "@/lib/api-client";
 import { ActionMenu, ActionMenuItem, ActionMenuSeparator } from "@/components/ui/action-menu";
 import { Button } from "@/components/ui/button";
-import { ClearableInput } from "@/components/ui/clearable-input";
 import { DataTableCard, EmptyState } from "@/components/ui/data-table-card";
 import { KpiCard, KpiGrid } from "@/components/ui/kpi-card";
 import { Modal } from "@/components/ui/modal";
@@ -33,7 +30,6 @@ import {
   PessoasBootstrapResponse,
   PessoasDependenciesResponse,
   PessoasGroup,
-  PessoasInviteRead,
   PessoasOverviewKPIs,
   PessoasPerson,
   buildWhatsAppUrl,
@@ -42,6 +38,7 @@ import {
   isoToBrDate,
   onlyDigits,
 } from "./pessoasApi";
+import { AutoCadastroInviteModal } from "./components/AutoCadastroInviteModal";
 import { PersonFormModal, type PersonModalTab } from "./components/PersonFormModal";
 import { PersonUserAccessModal } from "./components/PersonUserAccessModal";
 
@@ -113,8 +110,6 @@ export const PessoasDirectoryEngine: React.FC<PessoasDirectoryEngineProps> = ({
 
   // External Self-Registration Link Modal
   const [inviteModalOpen, setInviteModalOpen] = useState(false);
-  const [inviteResult, setInviteResult] = useState<PessoasInviteRead | null>(null);
-  const [inviteCopied, setInviteCopied] = useState(false);
 
   // Provisionamento & Gestão de Usuário de Acesso a partir de Pessoas
   const [userAccessPerson, setUserAccessPerson] = useState<PessoasPerson | null>(null);
@@ -169,28 +164,11 @@ export const PessoasDirectoryEngine: React.FC<PessoasDirectoryEngineProps> = ({
     }
   }, [createTriggerCounter]);
 
-  const handleGenerateInviteLink = useCallback(async () => {
-    if (!activeWorkspace) return;
-    try {
-      const res = await AXIOS_INSTANCE.post<PessoasInviteRead>(
-        `/api/v1/workspaces/${activeWorkspace.id}/pessoas/invites`,
-        {
-          default_role: presetRole || "customer",
-        }
-      );
-      setInviteResult(res.data);
-      setInviteCopied(false);
-      setInviteModalOpen(true);
-    } catch {
-      setFeedback({ type: "error", text: "Erro ao gerar link temporário de auto-cadastro." });
-    }
-  }, [activeWorkspace, presetRole]);
-
   useEffect(() => {
     if (inviteTriggerCounter > 0) {
-      handleGenerateInviteLink();
+      setInviteModalOpen(true);
     }
-  }, [inviteTriggerCounter, handleGenerateInviteLink]);
+  }, [inviteTriggerCounter]);
 
   useEffect(() => {
     setPage(1);
@@ -900,49 +878,13 @@ export const PessoasDirectoryEngine: React.FC<PessoasDirectoryEngineProps> = ({
         ) : null}
       </Modal>
 
-      {/* Modal Canônico: Link Temporário de Auto-Cadastro (24h) */}
-      <Modal
-        open={Boolean(inviteModalOpen && inviteResult)}
+      {/* Modal Canônico Compartilhado: Auto-Cadastro Configurável & Gestão de Links */}
+      <AutoCadastroInviteModal
+        open={inviteModalOpen}
+        workspaceId={activeWorkspace?.id}
+        presetRoles={presetRole ? [presetRole] : ["customer"]}
         onClose={() => setInviteModalOpen(false)}
-        size="sm"
-        icon={<IconLink size={17} />}
-        title="Link Temporário de Auto-Cadastro (24h)"
-        footer={
-          <div className="flex w-full items-center justify-end gap-2">
-            <Button variant="outline" size="sm" onClick={() => setInviteModalOpen(false)}>
-              Fechar
-            </Button>
-            {inviteResult ? (
-              <Button
-                type="button"
-                size="sm"
-                onClick={() => {
-                  navigator.clipboard.writeText(
-                    `${window.location.origin}${inviteResult.registration_path}`
-                  );
-                  setInviteCopied(true);
-                }}
-              >
-                <IconCopy size={14} className="mr-1" />
-                {inviteCopied ? "Copiado!" : "Copiar"}
-              </Button>
-            ) : null}
-          </div>
-        }
-      >
-        {inviteResult ? (
-          <div className="space-y-3 text-xs">
-            <p className="text-muted-foreground leading-relaxed">
-              Compartilhe este link temporário (válido por 24 horas) para preenchimento externo de
-              cadastro de pessoa:
-            </p>
-            <ClearableInput
-              readOnly
-              value={`${window.location.origin}${inviteResult.registration_path}`}
-            />
-          </div>
-        ) : null}
-      </Modal>
+      />
 
       <PersonUserAccessModal
         open={Boolean(userAccessPerson)}
