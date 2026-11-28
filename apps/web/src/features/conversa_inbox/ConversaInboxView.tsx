@@ -61,7 +61,9 @@ import { Modal } from "@/components/ui/modal";
 import { SearchableSelect, type SearchableOption } from "@/components/ui/searchable-select";
 import { SliceSettingsDrawer } from "@/components/ui/slice-settings-drawer";
 import { Switch } from "@/components/ui/switch";
+import { useIsMobile } from "@/core/mobile/useIsMobile";
 import { useRouter } from "@/core/router";
+import { useMobileViewport } from "@/features/dashboard/MobileShell";
 import {
   ChatConversationComposer,
   type ChatConversationComposerHandle,
@@ -1292,6 +1294,10 @@ export const ConversaInboxView: React.FC<ConversaInboxViewProps> = ({
 
   // Right Ficha Panel (Retrátil — inicia fechado como no WhatsApp Web)
   const [isFichaOpen, setIsFichaOpen] = useState<boolean>(false);
+  const isMobile = useIsMobile();
+  const { setMobileFullscreen } = useMobileViewport();
+  const isMobileRef = useRef(isMobile);
+  isMobileRef.current = isMobile;
   const [isEditContactOpen, setIsEditContactOpen] = useState<boolean>(false);
   const [isAutoCadastroOpen, setIsAutoCadastroOpen] = useState<boolean>(false);
   const [editingLinkedPersonId, setEditingLinkedPersonId] = useState<string | null>(null);
@@ -1466,6 +1472,7 @@ export const ConversaInboxView: React.FC<ConversaInboxViewProps> = ({
               );
               if (matchedByContact) return matchedByContact.id;
             }
+            if (isMobileRef.current) return null;
             return mapped[0]?.id || null;
           });
           return;
@@ -1505,6 +1512,7 @@ export const ConversaInboxView: React.FC<ConversaInboxViewProps> = ({
           if (curr && activeOnly.some((t) => t.id === curr)) {
             return curr;
           }
+          if (isMobileRef.current) return null;
           return activeOnly[0]?.id || null;
         });
       } catch (err) {
@@ -1593,6 +1601,11 @@ export const ConversaInboxView: React.FC<ConversaInboxViewProps> = ({
     () => threads.find((t) => t.id === selectedThreadId) || null,
     [threads, selectedThreadId]
   );
+
+  useEffect(() => {
+    setMobileFullscreen(Boolean(isMobile && activeThread));
+    return () => setMobileFullscreen(false);
+  }, [isMobile, activeThread, setMobileFullscreen]);
   activeContactIdRef.current = activeThread?.contact_id ?? null;
   if (activeThread?.contact_id) {
     selectedContactIdRef.current = activeThread.contact_id;
@@ -2529,7 +2542,12 @@ export const ConversaInboxView: React.FC<ConversaInboxViewProps> = ({
   }
 
   return (
-    <div className="flex-1 flex h-full min-h-0 w-full min-w-0 overflow-hidden bg-background">
+    <div
+      className={cn(
+        "flex-1 flex h-full min-h-0 w-full min-w-0 overflow-hidden bg-background",
+        isMobile && activeThread && "max-md:h-dvh"
+      )}
+    >
       {/* =====================================================================
           COLUNA 1 (SUB-SIDEBAR ESQUERDA): LISTA DE CONVERSAS COM CONTATOS
          ===================================================================== */}
@@ -2777,6 +2795,7 @@ export const ConversaInboxView: React.FC<ConversaInboxViewProps> = ({
         }}
         className={cn(
           "relative flex-1 flex flex-col h-full min-w-0 bg-background overflow-hidden",
+          isMobile && activeThread && "max-md:h-dvh",
           !activeThread && "max-md:hidden"
         )}
       >
@@ -2818,11 +2837,14 @@ export const ConversaInboxView: React.FC<ConversaInboxViewProps> = ({
               <div className="flex items-center gap-2.5 min-w-0">
                 <button
                   type="button"
-                  onClick={() => setSelectedThreadId(null)}
-                  className="md:hidden p-1.5 rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+                  onClick={() => {
+                    setSelectedThreadId(null);
+                    setIsFichaOpen(false);
+                  }}
+                  className="md:hidden h-10 w-10 flex items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground shrink-0"
                   aria-label="Voltar para a lista de conversas"
                 >
-                  <IconChevronLeft size={18} />
+                  <IconChevronLeft size={20} />
                 </button>
 
                 <button
@@ -3075,9 +3097,10 @@ export const ConversaInboxView: React.FC<ConversaInboxViewProps> = ({
                 <div ref={messagesEndRef} />
               </div>
 
-              <ChatConversationComposer
-                ref={composerRef}
-                workspaceId={activeWorkspace.id}
+              <div className="shrink-0 max-md:pb-safe [&_textarea]:max-md:text-base [&_input]:max-md:text-base">
+                <ChatConversationComposer
+                  ref={composerRef}
+                  workspaceId={activeWorkspace.id}
                 entityKey={
                   isFavoriteMode
                     ? `contact:${activeThread.contact_id}`
@@ -3155,6 +3178,7 @@ export const ConversaInboxView: React.FC<ConversaInboxViewProps> = ({
                   ) : undefined
                 }
               />
+              </div>
             </div>
 
             <ChatGalleryModal
@@ -3220,7 +3244,7 @@ export const ConversaInboxView: React.FC<ConversaInboxViewProps> = ({
       {isFichaOpen && activeThread && (
         <aside
           aria-label="Ficha de Qualificação do Contato"
-          className="w-80 h-full border-l border-border bg-card/40 flex flex-col shrink-0 overflow-hidden max-xl:fixed max-xl:right-0 max-xl:top-[var(--sf-shell-top-offset,48px)] max-xl:bottom-0 max-xl:z-30 max-xl:bg-card max-xl:shadow-xl"
+          className="w-80 h-full border-l border-border bg-card/40 flex flex-col shrink-0 overflow-hidden max-xl:fixed max-xl:right-0 max-xl:top-[var(--sf-shell-top-offset,48px)] max-xl:bottom-0 max-xl:z-30 max-xl:bg-card max-xl:shadow-xl max-md:inset-0 max-md:w-full max-md:top-0 max-md:z-50 max-md:bg-background max-md:pt-safe max-md:pb-safe"
         >
           <div className="h-14 px-4 border-b border-border flex items-center justify-between shrink-0 bg-card/60">
             <div className="flex items-center gap-2 min-w-0">
@@ -3234,9 +3258,9 @@ export const ConversaInboxView: React.FC<ConversaInboxViewProps> = ({
               onClick={toggleFichaPanel}
               title="Fechar painel da Ficha"
               aria-label="Fechar painel da Ficha"
-              className="p-1 rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+              className="h-9 w-9 flex items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
             >
-              <IconX size={15} />
+              <IconX size={16} />
             </button>
           </div>
 
