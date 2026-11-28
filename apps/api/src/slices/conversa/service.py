@@ -93,6 +93,7 @@ from src.slices.conversa.schemas import (
     WhatsAppNumberCheckItem,
     WhatsAppNumberCheckRequest,
     WhatsAppNumberCheckResponse,
+    is_valid_cpf_cnpj,
 )
 from src.slices.whatsapp.media_storage_bridge import (
     decode_base64_media_payload,
@@ -1036,21 +1037,26 @@ async def update_contact(
                 op_row.is_contact = False
 
         if req.create_person is not None:
-            doc_digits = normalize_digits(req.create_person.doc_num) or None
-            if doc_digits:
-                dup_p = await session.scalar(
-                    select(PessoasPerson).where(
-                        PessoasPerson.workspace_id == workspace_id,
-                        PessoasPerson.doc_num == doc_digits,
-                        PessoasPerson.is_trashed.is_(False),
-                    )
+            doc_digits = normalize_digits(req.create_person.doc_num)
+            if not is_valid_cpf_cnpj(doc_digits):
+                raise AppException(
+                    message="Informe um CPF (11 dígitos) ou CNPJ (14 dígitos) válido.",
+                    status_code=422,
+                    code="INVALID_PERSON_DOCUMENT",
                 )
-                if dup_p is not None:
-                    raise AppException(
-                        message=f"Já existe uma pessoa ativa com o CPF/CNPJ informado ({dup_p.name}).",
-                        status_code=409,
-                        code="PERSON_DOCUMENT_CONFLICT",
-                    )
+            dup_p = await session.scalar(
+                select(PessoasPerson).where(
+                    PessoasPerson.workspace_id == workspace_id,
+                    PessoasPerson.doc_num == doc_digits,
+                    PessoasPerson.is_trashed.is_(False),
+                )
+            )
+            if dup_p is not None:
+                raise AppException(
+                    message=f"Já existe uma pessoa ativa com o CPF/CNPJ informado ({dup_p.name}).",
+                    status_code=409,
+                    code="PERSON_DOCUMENT_CONFLICT",
+                )
 
             max_code = await session.scalar(
                 select(func.max(PessoasPerson.code)).where(

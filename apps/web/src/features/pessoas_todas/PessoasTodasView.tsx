@@ -13,8 +13,7 @@ export const PessoasTodasView: React.FC = () => {
   return (
     <div className="space-y-4">
       <ListingHeader
-        title="Todas as Pessoas (Cadastro Único PF / PJ)"
-        subtitle="Base mestra centralizada sincronizada com Finanças e Conversa."
+        title="Todas as Pessoas"
         actions={
           <div className="flex items-center gap-2">
             <Button
@@ -24,7 +23,7 @@ export const PessoasTodasView: React.FC = () => {
               onClick={() => setInviteCounter((c) => c + 1)}
             >
               <IconLink size={15} className="mr-1.5" />
-              Link de Auto-Cadastro
+              Auto-Cadastro
             </Button>
             <Button
               type="button"

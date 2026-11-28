@@ -216,6 +216,57 @@ export function onlyDigits(raw: string | null | undefined): string {
   return raw.replace(/\D+/g, "");
 }
 
+export function isValidCpf(raw: string | null | undefined): boolean {
+  const digits = onlyDigits(raw);
+  if (digits.length !== 11 || /^(\d)\1{10}$/.test(digits)) {
+    return false;
+  }
+  let sum = 0;
+  for (let i = 0; i < 9; i++) {
+    sum += Number(digits[i]) * (10 - i);
+  }
+  const d1 = ((sum * 10) % 11) % 10;
+  if (d1 !== Number(digits[9])) return false;
+
+  sum = 0;
+  for (let i = 0; i < 10; i++) {
+    sum += Number(digits[i]) * (11 - i);
+  }
+  const d2 = ((sum * 10) % 11) % 10;
+  return d2 === Number(digits[10]);
+}
+
+export function isValidCnpj(raw: string | null | undefined): boolean {
+  const digits = onlyDigits(raw);
+  if (digits.length !== 14 || /^(\d)\1{13}$/.test(digits)) {
+    return false;
+  }
+  const w1 = [5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2];
+  let sum = 0;
+  for (let i = 0; i < 12; i++) {
+    sum += Number(digits[i]) * w1[i];
+  }
+  let rem = sum % 11;
+  const d1 = rem < 2 ? 0 : 11 - rem;
+  if (d1 !== Number(digits[12])) return false;
+
+  const w2 = [6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2];
+  sum = 0;
+  for (let i = 0; i < 13; i++) {
+    sum += Number(digits[i]) * w2[i];
+  }
+  rem = sum % 11;
+  const d2 = rem < 2 ? 0 : 11 - rem;
+  return d2 === Number(digits[13]);
+}
+
+export function isValidCpfCnpj(raw: string | null | undefined): boolean {
+  const digits = onlyDigits(raw);
+  if (digits.length === 11) return isValidCpf(digits);
+  if (digits.length === 14) return isValidCnpj(digits);
+  return false;
+}
+
 export function formatCpfCnpj(raw: string | null | undefined): string {
   const d = onlyDigits(raw);
   if (!d) return "—";
