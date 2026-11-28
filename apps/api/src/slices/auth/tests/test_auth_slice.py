@@ -436,6 +436,196 @@ async def test_security_summary_and_revoke_other_sessions_preserves_password_flo
     assert sec_after.json()["active_sessions_count"] == 1
 
 
+@pytest.mark.asyncio
+async def test_cookie_domain_resolution_and_prod_dev_isolation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from starlette.requests import Request
+
+    from src.slices.auth.cookies import (
+        get_access_cookie_name,
+        get_refresh_cookie_name,
+        read_access_cookie,
+        resolve_auth_cookie_domain,
+    )
+
+    def make_req(headers: dict[str, str], cookies: str | None = None) -> Request:
+        raw_headers = [(k.lower().encode(), v.encode()) for k, v in headers.items()]
+        if cookies:
+            raw_headers.append((b"cookie", cookies.encode()))
+        scope = {
+            "type": "http",
+            "method": "GET",
+            "path": "/api/v1/auth/me",
+            "headers": raw_headers,
+            "scheme": "http",
+            "server": ("localhost", 8000),
+        }
+        return Request(scope)
+
+    monkeypatch.setattr(settings, "AUTH_COOKIE_DOMAIN", None)
+    monkeypatch.setattr(settings, "ENVIRONMENT", "development")
+
+    assert resolve_auth_cookie_domain(make_req({"host": "localhost:5173"})) is None
+    assert resolve_auth_cookie_domain(make_req({"host": "127.0.0.1:8000"})) is None
+    assert (
+        resolve_auth_cookie_domain(make_req({"host": "softforge.redepronta.com"}))
+        == ".redepronta.com"
+    )
+    assert (
+        resolve_auth_cookie_domain(make_req({"host": "dev-softforge.redepronta.com"}))
+        == ".redepronta.com"
+    )
+    assert (
+        resolve_auth_cookie_domain(make_req({"host": "softforge.agy1.redepronta.com"}))
+        == ".agy1.redepronta.com"
+    )
+    assert (
+        resolve_auth_cookie_domain(make_req({"host": "app.cliente.com.br"}))
+        == ".cliente.com.br"
+    )
+
+    # Em desenvolvimento no domínio compartilhado usa nomes isolados sf_dev_* sem ler access_token de prod
+    dev_req = make_req(
+        {"host": "dev-docs.redepronta.com"},
+        cookies="access_token=prod-jwt; sf_dev_access_token=dev-jwt",
+    )
+    assert get_access_cookie_name(dev_req) == "sf_dev_access_token"
+    assert get_refresh_cookie_name(dev_req) == "sf_dev_refresh_token"
+    assert read_access_cookie(dev_req) == "dev-jwt"
+
+    dev_only_prod_cookie_req = make_req(
+        {"host": "dev-docs.redepronta.com"},
+        cookies="access_token=prod-jwt",
+    )
+    assert read_access_cookie(dev_only_prod_cookie_req) is None
+
+    # Em produção usa os nomes canônicos access_token / refresh_token e respeita override
+    monkeypatch.setattr(settings, "ENVIRONMENT", "production")
+    prod_req = make_req(
+        {"host": "docs.redepronta.com"},
+        cookies="access_token=prod-jwt; sf_dev_access_token=dev-jwt",
+    )
+    assert get_access_cookie_name(prod_req) == "access_token"
+    assert get_refresh_cookie_name(prod_req) == "refresh_token"
+    assert read_access_cookie(prod_req) == "prod-jwt"
+
+    monkeypatch.setattr(settings, "AUTH_COOKIE_DOMAIN", "custom.redepronta.com")
+    assert resolve_auth_cookie_domain(prod_req) == ".custom.redepronta.com"
+
+
+@pytest.mark.asyncio
+async def test_sso_cross_subdomain_cookies_prod_and_dev_flows(
+    client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    email = "sso_docs@redepronta.com"
+    await client.post(
+        "/api/v1/auth/register",
+        json={"email": email, "password": "SsoPassword123!", "full_name": "SSO Operator"},
+    )
+
+    # 1. Produção: login em softforge.redepronta.com emite cookies no domínio pai .redepronta.com
+    monkeypatch.setattr(settings, "AUTH_COOKIE_DOMAIN", None)
+    monkeypatch.setattr(settings, "ENVIRONMENT", "production")
+    client.cookies.clear()
+    prod_login = await client.post(
+        "/api/v1/auth/login",
+        headers={"host": "softforge.redepronta.com", "x-forwarded-proto": "https"},
+        json={"email": email, "password": "SsoPassword123!"},
+    )
+    assert prod_login.status_code == 200
+    prod_set_cookies = prod_login.headers.get_list("set-cookie")
+    assert any(
+        "access_token=" in h and "Domain=.redepronta.com" in h and "HttpOnly" in h and "Secure" in h
+        for h in prod_set_cookies
+    )
+    assert any(
+        "refresh_token=" in h and "Domain=.redepronta.com" in h and "HttpOnly" in h
+        for h in prod_set_cookies
+    )
+
+    prod_access = prod_login.json()["access_token"]
+    prod_refresh = prod_login.json()["refresh_token"]
+
+    # Requisições subsequentes em docs.redepronta.com autenticam via cookie compartilhado
+    client.cookies.clear()
+    me_docs = await client.get(
+        "/api/v1/auth/me",
+        headers={
+            "host": "docs.redepronta.com",
+            "x-forwarded-proto": "https",
+            "cookie": f"access_token={prod_access}",
+        },
+    )
+    assert me_docs.status_code == 200
+    assert me_docs.json()["email"] == email
+
+    docs_boot = await client.get(
+        "/api/v1/docs/public/bootstrap",
+        headers={
+            "host": "docs.redepronta.com",
+            "x-forwarded-proto": "https",
+            "cookie": f"access_token={prod_access}",
+        },
+    )
+    assert docs_boot.status_code == 200
+    assert docs_boot.json()["authenticated"] is True
+    assert docs_boot.json()["user_email"] == email
+
+    # Logout limpa tanto host-only quanto Domain=.redepronta.com
+    prod_logout = await client.post(
+        "/api/v1/auth/logout",
+        headers={
+            "host": "docs.redepronta.com",
+            "x-forwarded-proto": "https",
+            "cookie": f"access_token={prod_access}; refresh_token={prod_refresh}",
+        },
+    )
+    assert prod_logout.status_code == 200
+    logout_cookies = prod_logout.headers.get_list("set-cookie")
+    assert any("access_token=" in h and "Max-Age=0" in h and "Domain=.redepronta.com" not in h for h in logout_cookies)
+    assert any("access_token=" in h and "Max-Age=0" in h and "Domain=.redepronta.com" in h for h in logout_cookies)
+
+    # 2. Desenvolvimento: emite sf_dev_* em .redepronta.com e ignora access_token de produção
+    monkeypatch.setattr(settings, "ENVIRONMENT", "development")
+    client.cookies.clear()
+    dev_login = await client.post(
+        "/api/v1/auth/login",
+        headers={"host": "dev-softforge.redepronta.com", "x-forwarded-proto": "https"},
+        json={"email": email, "password": "SsoPassword123!"},
+    )
+    assert dev_login.status_code == 200
+    dev_set_cookies = dev_login.headers.get_list("set-cookie")
+    assert any(
+        "sf_dev_access_token=" in h and "Domain=.redepronta.com" in h and "Secure" in h
+        for h in dev_set_cookies
+    )
+    dev_access = dev_login.json()["access_token"]
+
+    # Cookie de prod não autentica dev-docs, enquanto sf_dev_access_token autentica normalmente
+    dev_docs_with_prod_cookie = await client.get(
+        "/api/v1/docs/public/bootstrap",
+        headers={
+            "host": "dev-docs.redepronta.com",
+            "cookie": f"access_token={prod_access}",
+        },
+    )
+    assert dev_docs_with_prod_cookie.status_code == 200
+    assert dev_docs_with_prod_cookie.json()["authenticated"] is False
+
+    dev_docs_with_dev_cookie = await client.get(
+        "/api/v1/docs/public/bootstrap",
+        headers={
+            "host": "dev-docs.redepronta.com",
+            "cookie": f"sf_dev_access_token={dev_access}",
+        },
+    )
+    assert dev_docs_with_dev_cookie.status_code == 200
+    assert dev_docs_with_dev_cookie.json()["authenticated"] is True
+
+
+
 
 
 

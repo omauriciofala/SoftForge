@@ -314,6 +314,31 @@ export function resolveSoftForgeAdminOrigin(): string {
   return window.location.origin.replace(/\/+$/, "");
 }
 
+export function resolveDocsPortalTargetUrl(
+  portalOrigin: string,
+  context?: {
+    section?: "estantes" | "livros" | "manual-dev" | "busca";
+    shelfSlug?: string | null;
+    bookSlug?: string | null;
+    isDeveloperManual?: boolean;
+  }
+): string {
+  const base = portalOrigin.replace(/\/+$/, "");
+  if (context?.bookSlug) {
+    if (context.isDeveloperManual && context.section === "manual-dev") {
+      return `${base}/developers`;
+    }
+    return `${base}/livros/${encodeURIComponent(context.bookSlug)}`;
+  }
+  if (context?.shelfSlug) {
+    return `${base}/estantes/${encodeURIComponent(context.shelfSlug)}`;
+  }
+  if (context?.section === "manual-dev") {
+    return `${base}/developers`;
+  }
+  return `${base}/`;
+}
+
 export const docsApi = {
   getBootstrap: async (wsId: string): Promise<DocsBootstrap> => {
     const res = await AXIOS_INSTANCE.get<DocsBootstrap>(`/api/v1/workspaces/${wsId}/docs/bootstrap`);

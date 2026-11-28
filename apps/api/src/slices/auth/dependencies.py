@@ -1,7 +1,7 @@
 import uuid
 from typing import Annotated
 
-from fastapi import Cookie, Depends, Header, Query
+from fastapi import Depends, Header, Query, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.database import get_db
@@ -9,14 +9,15 @@ from src.core.errors import ForbiddenException, UnauthorizedException
 from src.core.security import decode_token
 from src.slices.apikeys.dependencies import current_api_key_context
 from src.slices.apikeys.service import authenticate_api_key
+from src.slices.auth.cookies import read_access_cookie
 from src.slices.auth.models import User
 from src.slices.auth.service import get_user_by_id
 
 
 async def get_current_user(
+    request: Request,
     session: Annotated[AsyncSession, Depends(get_db)],
     authorization: Annotated[str | None, Header()] = None,
-    access_token_cookie: Annotated[str | None, Cookie(alias="access_token")] = None,
     x_api_key: Annotated[str | None, Header(alias="X-API-Key")] = None,
 ) -> User:
     """
@@ -43,6 +44,7 @@ async def get_current_user(
     current_api_key_context.set(None)
 
     # 2. Checagem de JWT (Sessão Web Interativa)
+    access_token_cookie = read_access_cookie(request)
     token: str | None = None
     if authorization and authorization.lower().startswith("bearer "):
         token = authorization[7:].strip()
@@ -74,9 +76,9 @@ async def get_current_user(
 
 
 async def get_optional_current_user(
+    request: Request,
     session: Annotated[AsyncSession, Depends(get_db)],
     authorization: Annotated[str | None, Header()] = None,
-    access_token_cookie: Annotated[str | None, Cookie(alias="access_token")] = None,
     x_api_key: Annotated[str | None, Header(alias="X-API-Key")] = None,
     query_token: Annotated[str | None, Query(alias="token")] = None,
 ) -> User | None:
@@ -85,6 +87,7 @@ async def get_optional_current_user(
     (Header Authorization, Cookie HttpOnly, X-API-Key ou query ?token=),
     ou None para requisições anônimas (ex: download de arquivos públicos).
     """
+    access_token_cookie = read_access_cookie(request)
     effective_auth = authorization
     if not effective_auth and not access_token_cookie and not x_api_key and query_token:
         effective_auth = f"Bearer {query_token}"
@@ -94,9 +97,9 @@ async def get_optional_current_user(
 
     try:
         return await get_current_user(
+            request=request,
             session=session,
             authorization=effective_auth,
-            access_token_cookie=access_token_cookie,
             x_api_key=x_api_key,
         )
     except UnauthorizedException:
