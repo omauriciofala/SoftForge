@@ -6,7 +6,9 @@ import {
   IconEyeOff,
   IconLock,
   IconMail,
+  IconMoon,
   IconPhone,
+  IconSun,
   IconUser,
   IconWorld,
 } from "@tabler/icons-react";
@@ -17,6 +19,7 @@ import { updateDocumentFavicon, updateDocumentTitle, useRouter } from "@/core/ro
 import {
   applyPrimaryColorToDom,
   readCachedPublicBranding,
+  useColorMode,
   writeCachedPublicBranding,
 } from "@/core/theme";
 import { useAuth, type User } from "./AuthContext";
@@ -145,6 +148,8 @@ export const AuthForms: React.FC<AuthFormsProps> = ({ onOpenDocs }) => {
     return !(typeof window !== "undefined" && typeof window.fetch === "function");
   });
 
+  const { isDark, toggleLightDark } = useColorMode(branding.primary_color);
+
   useEffect(() => {
     setIsRegister(isRegisterRoute);
   }, [isRegisterRoute]);
@@ -271,7 +276,7 @@ export const AuthForms: React.FC<AuthFormsProps> = ({ onOpenDocs }) => {
     .join("");
 
   return (
-    <div className="min-h-screen w-full grid grid-cols-1 lg:grid-cols-12 bg-background">
+    <div className="min-h-dvh w-full grid grid-cols-1 lg:grid-cols-12 bg-background">
       {/* Painel Institucional Esquerdo (Split-Screen) */}
       <div
         className="hidden lg:flex lg:col-span-5 xl:col-span-6 relative flex-col justify-between p-10 xl:p-14 text-white overflow-hidden"
@@ -348,39 +353,57 @@ export const AuthForms: React.FC<AuthFormsProps> = ({ onOpenDocs }) => {
       </div>
 
       {/* Painel Direito: Formulário de Autenticação */}
-      <div className="col-span-1 lg:col-span-7 xl:col-span-6 flex flex-col justify-center items-center p-6 sm:p-12">
-        <div className="w-full max-w-sm space-y-6">
-          {/* Cabeçalho da Empresa (Visível no mobile e reforçado no topo do form) */}
-          <div className="space-y-2 text-center lg:text-left">
-            <div className="inline-flex lg:hidden items-center justify-center gap-2.5 mb-2">
-              {branding.logo_url ? (
-                <div className="h-10 w-10 rounded-lg border border-border bg-card p-1 flex items-center justify-center shadow-2xs">
-                  <img
-                    src={branding.logo_url}
-                    alt={branding.trade_name}
-                    className="h-full w-full object-contain"
-                  />
-                </div>
-              ) : (
-                <div
-                  className="h-10 w-10 rounded-lg text-white flex items-center justify-center font-bold text-sm shadow-2xs"
-                  style={{ backgroundColor: primaryColor }}
-                >
-                  {initials}
+      <div className="col-span-1 lg:col-span-7 xl:col-span-6 flex flex-col lg:justify-center lg:items-center min-h-dvh lg:p-12">
+        {/* Topo enxuto App-First visível exclusivamente no mobile (< lg) */}
+        <header
+          data-testid="auth-mobile-header"
+          className="flex lg:hidden items-center justify-between gap-3 px-4 py-3 pt-safe border-b border-border bg-card shrink-0"
+          style={{ borderTop: `3px solid ${primaryColor}` }}
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            {branding.logo_url ? (
+              <div className="h-9 w-9 rounded-lg border border-border bg-background p-1 flex items-center justify-center shrink-0">
+                <img
+                  src={branding.logo_url}
+                  alt={branding.trade_name}
+                  className="h-full w-full object-contain"
+                />
+              </div>
+            ) : (
+              <div
+                className="h-9 w-9 rounded-lg text-white flex items-center justify-center font-bold text-xs shrink-0"
+                style={{ backgroundColor: primaryColor }}
+              >
+                {initials}
+              </div>
+            )}
+            <div className="min-w-0">
+              <div className="text-sm font-bold text-foreground truncate">
+                {branding.trade_name}
+              </div>
+              {branding.legal_name && branding.legal_name !== branding.trade_name && (
+                <div className="text-[11px] text-muted-foreground truncate">
+                  {branding.legal_name}
                 </div>
               )}
-              <div className="text-left">
-                <div className="text-sm font-bold text-foreground leading-tight">
-                  {branding.trade_name}
-                </div>
-                {branding.legal_name && branding.legal_name !== branding.trade_name && (
-                  <div className="text-[11px] text-muted-foreground">
-                    {branding.legal_name}
-                  </div>
-                )}
-              </div>
             </div>
+          </div>
 
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={toggleLightDark}
+            aria-label={isDark ? "Alternar para modo claro" : "Alternar para modo escuro"}
+            title={isDark ? "Modo Claro" : "Modo Escuro"}
+            className="h-11 w-11 p-0 shrink-0"
+          >
+            {isDark ? <IconSun size={18} /> : <IconMoon size={18} />}
+          </Button>
+        </header>
+
+        <div className="w-full max-w-sm mx-auto my-auto p-6 sm:p-8 lg:p-0 pb-safe space-y-6">
+          <div className="space-y-1.5 text-left">
             <h2 className="text-xl font-bold tracking-tight text-foreground">
               {isRegister
                 ? `Criar conta em ${branding.trade_name}`
@@ -415,7 +438,8 @@ export const AuthForms: React.FC<AuthFormsProps> = ({ onOpenDocs }) => {
                     placeholder="Seu nome completo"
                     value={fullName}
                     onChange={(e) => setFullName(e.target.value)}
-                    className="pl-9"
+                    autoComplete="name"
+                    className="pl-9 h-11 md:h-9 text-base md:text-sm"
                     required
                   />
                 </div>
@@ -433,10 +457,13 @@ export const AuthForms: React.FC<AuthFormsProps> = ({ onOpenDocs }) => {
                 />
                 <Input
                   type="email"
+                  inputMode="email"
+                  autoComplete="email"
+                  autoCapitalize="none"
                   placeholder="dev@softforge.com"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  className="pl-9"
+                  className="pl-9 h-11 md:h-9 text-base md:text-sm"
                   required
                 />
               </div>
@@ -453,10 +480,11 @@ export const AuthForms: React.FC<AuthFormsProps> = ({ onOpenDocs }) => {
                 />
                 <Input
                   type={showPassword ? "text" : "password"}
+                  autoComplete={isRegister ? "new-password" : "current-password"}
                   placeholder="Mínimo 8 caracteres"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  className="pl-9 pr-9"
+                  className="pl-9 pr-11 md:pr-9 h-11 md:h-9 text-base md:text-sm"
                   required
                   minLength={8}
                 />
@@ -465,7 +493,7 @@ export const AuthForms: React.FC<AuthFormsProps> = ({ onOpenDocs }) => {
                   tabIndex={-1}
                   onClick={() => setShowPassword((v) => !v)}
                   aria-label={showPassword ? "Ocultar senha" : "Mostrar senha"}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground transition-colors"
+                  className="absolute right-0.5 md:right-2.5 top-1/2 -translate-y-1/2 h-11 w-11 md:h-8 md:w-8 flex items-center justify-center text-muted-foreground hover:text-foreground transition-colors"
                 >
                   {showPassword ? <IconEyeOff size={15} /> : <IconEye size={15} />}
                 </button>
@@ -474,7 +502,7 @@ export const AuthForms: React.FC<AuthFormsProps> = ({ onOpenDocs }) => {
 
             <Button
               type="submit"
-              className="w-full"
+              className="w-full min-h-[44px] md:min-h-0 h-11 md:h-9"
               disabled={loading}
               style={{ backgroundColor: primaryColor }}
             >
