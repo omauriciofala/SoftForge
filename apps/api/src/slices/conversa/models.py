@@ -705,6 +705,9 @@ class ConversaAgentConfig(Base):
         nullable=False,
     )
     is_enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    group_sender_stamp_enabled: Mapped[bool] = mapped_column(
+        Boolean, default=True, nullable=False
+    )
     model_provider: Mapped[str] = mapped_column(String(40), default="openai", nullable=False)
     model_name: Mapped[str] = mapped_column(String(80), default="gpt-4o-mini", nullable=False)
     system_prompt: Mapped[str] = mapped_column(

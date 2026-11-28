@@ -613,4 +613,73 @@ describe("Conversa Inbox & Grupos — Acessibilidade (Fonte) no Drawer, Interrup
 
     expect(await screen.findByText("IA desligada (IA Geral)")).toBeInTheDocument();
   });
+
+  it("exibe interruptor Carimbo do Nome em conversa_groups para owner/admin, alterna via PUT /agent/config e faz rollback em erro", async () => {
+    const groupsContrib = SLICE_SETTINGS.find(
+      (c) => c.sliceIds?.includes("conversa_groups") && c.sliceIds?.length === 1
+    );
+    expect(groupsContrib).toBeDefined();
+
+    // Member não vê a seção
+    const memberCtx: SliceSettingsRenderContext = {
+      workspaceId: "ws-acc-1",
+      sliceId: "conversa_groups",
+      sliceLabel: "Grupos",
+      sliceSlug: "grupos",
+      workspaceName: "Workspace Acessibilidade",
+      workspaceSlug: "ws-acc",
+      userRole: "member",
+      customParams: {},
+      setCustomParams: vi.fn(),
+      saving: false,
+      activeCustomModalKey: null,
+      openCustomModal: vi.fn(),
+      closeModal: vi.fn(),
+      openParametersModal: vi.fn(),
+      closeDrawer: vi.fn(),
+      navigate: vi.fn(),
+      persistSettingsAndCloseModal: vi.fn().mockResolvedValue(undefined),
+      copyToClipboard: vi.fn().mockResolvedValue(undefined),
+    };
+    expect(groupsContrib?.renderTopBlocks?.(memberCtx)).toBeNull();
+
+    // Owner vê, carrega estado e alterna com rollback em erro
+    vi.spyOn(AXIOS_INSTANCE, "get").mockResolvedValue({
+      data: { group_sender_stamp_enabled: true },
+    } as never);
+    const putSpy = vi
+      .spyOn(AXIOS_INSTANCE, "put")
+      .mockResolvedValueOnce({ data: { group_sender_stamp_enabled: false } } as never)
+      .mockRejectedValueOnce(new Error("500 fail"));
+
+    const ownerCtx: SliceSettingsRenderContext = {
+      ...memberCtx,
+      userRole: "owner",
+    };
+    const user = userEvent.setup();
+    render(<>{groupsContrib?.renderTopBlocks?.(ownerCtx)}</>);
+
+    const section = await screen.findByTestId("drawer-group-sender-stamp-section");
+    expect(section).toHaveTextContent("Carimbo do Nome");
+    const stampSwitch = within(section).getByRole("switch", {
+      name: "Alternar Carimbo do Nome nos Grupos",
+    });
+    await waitFor(() => expect(stampSwitch).not.toBeDisabled());
+    expect(stampSwitch).toHaveAttribute("aria-checked", "true");
+
+    await user.click(stampSwitch);
+    await waitFor(() => {
+      expect(putSpy).toHaveBeenCalledWith(
+        "/api/v1/workspaces/ws-acc-1/conversa/agent/config",
+        { group_sender_stamp_enabled: false }
+      );
+    });
+    expect(stampSwitch).toHaveAttribute("aria-checked", "false");
+
+    await user.click(stampSwitch);
+    expect(await within(section).findByRole("alert")).toHaveTextContent(
+      /Não foi possível atualizar a configuração de Carimbo do Nome/i
+    );
+    expect(stampSwitch).toHaveAttribute("aria-checked", "false");
+  });
 });

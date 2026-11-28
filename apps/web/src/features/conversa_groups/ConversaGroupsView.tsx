@@ -2807,7 +2807,6 @@ export const ConversaGroupsView: React.FC<ConversaGroupsViewProps> = ({
                 workspaceId={activeWorkspace.id}
                 entityKey={activeGroup.id}
                 postMessagesUrl={`/api/v1/workspaces/${activeWorkspace.id}/conversa/groups/${activeGroup.id}/messages`}
-                senderName={operatorName}
                 mentionParticipants={participants}
                 replyTarget={replyTarget}
                 onCancelReply={() => setReplyTarget(null)}
