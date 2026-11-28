@@ -23,8 +23,8 @@ SOFTFORGE_DOMAIN="softforge.redepronta.com"
 
 # Utilitários compartilhados (CoreDebian). Chamados por caminho absoluto; não modificados.
 DB_BACKUP_SCRIPT="${DB_BACKUP_SCRIPT:-/home/mol/Dev/CoreDebian/.agents/skills/data-backup-ops/scripts/db-backup.sh}"
-SYNC_OBSIDIAN_SCRIPT="${SYNC_OBSIDIAN_SCRIPT:-/home/mol/Dev/CoreDebian/scripts/sync-obsidian.sh}"
-APPLY_CONTAINER_LIMITS="${APPLY_CONTAINER_LIMITS:-/home/mol/Dev/CoreDebian/scripts/apply-container-limits.sh}"
+SYNC_OBSIDIAN_SCRIPT="${SYNC_OBSIDIAN_SCRIPT:-/home/mol/Dev/CoreDebian/scripts/host/sync-obsidian.sh}"
+APPLY_CONTAINER_LIMITS="${APPLY_CONTAINER_LIMITS:-/home/mol/Dev/CoreDebian/scripts/host/apply-container-limits.sh}"
 OBSIDIAN_PROJECTS_DIR="${OBSIDIAN_PROJECTS_DIR:-/home/mol/Obsidian/Cerebro/5. Agêntico/Projetos}"
 SOFTFORGE_HEALTH_WAIT_SLEEP="${SOFTFORGE_HEALTH_WAIT_SLEEP:-2}"
 
