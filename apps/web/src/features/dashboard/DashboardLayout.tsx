@@ -28,7 +28,10 @@ import {
   BreadcrumbProvider,
   useActiveBreadcrumbTrail,
 } from "@/core/router/breadcrumb";
+import { useIsMobile } from "@/core/mobile/useIsMobile";
 import { useTheme } from "@/core/theme";
+import { useColorMode } from "@/core/theme/colorMode";
+import { MobileShell } from "./MobileShell";
 import { useAuth } from "@/features/auth/AuthContext";
 import { NotificationBell } from "@/features/notifications/NotificationBell";
 import {
@@ -515,28 +518,14 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
       setSidebarContribution(null);
     }
   }, [activeSidebarPlugin]);
-  const [isDark, setIsDark] = useState<boolean>(() => {
-    if (typeof window !== "undefined") {
-      return document.documentElement.classList.contains("dark");
-    }
-    return false;
-  });
+  const isMobile = useIsMobile();
+  const { isDark, toggleLightDark } = useColorMode(activeTheme?.custom_primary_color);
 
   const toggleSidebarCollapsed = () => {
     const next = !sidebarCollapsed;
     setSidebarCollapsed(next);
     if (typeof window !== "undefined") {
       localStorage.setItem(STORAGE_PRIMARY_COLLAPSED_KEY, next ? "1" : "0");
-    }
-  };
-
-  const toggleDarkMode = () => {
-    const next = !isDark;
-    setIsDark(next);
-    if (next) {
-      document.documentElement.classList.add("dark");
-    } else {
-      document.documentElement.classList.remove("dark");
     }
   };
 
@@ -731,6 +720,21 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
     routeResolution.subSegment,
     preservedRestSegments,
   ]);
+
+  if (isMobile) {
+    return (
+      <MobileShell
+        activeAppId={activeAppId}
+        activeAppMeta={activeAppMeta}
+        activeFeature={activeFeature}
+        registeredApps={registeredApps}
+        accessibleFeatures={accessibleFeatures}
+        navigate={navigate}
+      >
+        {renderActiveView()}
+      </MobileShell>
+    );
+  }
 
   return (
     <div
@@ -1593,7 +1597,7 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
                   ? "text-slate-700 hover:bg-orange-200/70 hover:text-slate-950"
                   : "text-muted-foreground hover:text-foreground"
               }`}
-              onClick={toggleDarkMode}
+              onClick={toggleLightDark}
               title={isDark ? "Alternar para modo claro" : "Alternar para modo escuro"}
             >
               {isDark ? <IconSun size={17} stroke={1.5} /> : <IconMoon size={17} stroke={1.5} />}
