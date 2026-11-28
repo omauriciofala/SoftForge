@@ -1,10 +1,57 @@
 from __future__ import annotations
 
+import re
 import uuid
 from datetime import date, datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+ALLOWED_INVITE_ROLES: tuple[str, ...] = (
+    "customer",
+    "supplier",
+    "employee",
+    "outsourced",
+    "seller",
+    "driver",
+    "carrier",
+    "requester",
+    "contact",
+)
+
+
+def is_valid_cpf(raw: str | None) -> bool:
+    """Valida CPF com 11 dígitos, rejeitando sequências repetidas e checando DVs."""
+    digits = re.sub(r"\D+", "", raw or "")
+    if len(digits) != 11 or len(set(digits)) == 1:
+        return False
+    d1 = (sum(int(digits[i]) * (10 - i) for i in range(9)) * 10) % 11 % 10
+    d2 = (sum(int(digits[i]) * (11 - i) for i in range(10)) * 10) % 11 % 10
+    return int(digits[9]) == d1 and int(digits[10]) == d2
+
+
+def is_valid_cnpj(raw: str | None) -> bool:
+    """Valida CNPJ com 14 dígitos, rejeitando sequências repetidas e checando DVs."""
+    digits = re.sub(r"\D+", "", raw or "")
+    if len(digits) != 14 or len(set(digits)) == 1:
+        return False
+    w1 = (5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2)
+    r1 = sum(int(digits[i]) * w1[i] for i in range(12)) % 11
+    d1 = 0 if r1 < 2 else 11 - r1
+    w2 = (6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2)
+    r2 = sum(int(digits[i]) * w2[i] for i in range(13)) % 11
+    d2 = 0 if r2 < 2 else 11 - r2
+    return int(digits[12]) == d1 and int(digits[13]) == d2
+
+
+def is_valid_cpf_cnpj(raw: str | None) -> bool:
+    """Valida CPF (11 dígitos) ou CNPJ (14 dígitos) com dígitos verificadores."""
+    digits = re.sub(r"\D+", "", raw or "")
+    if len(digits) == 11:
+        return is_valid_cpf(digits)
+    if len(digits) == 14:
+        return is_valid_cnpj(digits)
+    return False
 
 
 class PessoasGroupSummary(BaseModel):
@@ -301,21 +348,43 @@ class PessoasMoveResponse(BaseModel):
 
 class PessoasInviteCreate(BaseModel):
     default_role: str = Field(default="customer", max_length=40)
+    roles: list[str] | None = None
+    expires_in_hours: Literal[24, 48, 168] = 24
+    conversa_contact_id: uuid.UUID | None = None
+    invite_mode: Literal["basic_person"] = "basic_person"
+    note: str | None = Field(default=None, max_length=255)
 
 
 class PessoasInviteRead(BaseModel):
     id: uuid.UUID
     token: str
     default_role: str
+    roles: list[str] = Field(default_factory=list)
+    invite_mode: str = "basic_person"
+    status: Literal["pending", "used", "expired", "revoked"] = "pending"
     expires_at: datetime
     registration_path: str
+    conversa_contact_id: uuid.UUID | None = None
+    conversa_contact_name: str | None = None
+    person_id: uuid.UUID | None = None
+    person_name: str | None = None
+    note: str | None = None
+    created_by_name: str | None = None
+    used_at: datetime | None = None
+    revoked_at: datetime | None = None
+    revoked_by_name: str | None = None
+    created_at: datetime | None = None
 
 
 class PessoasPublicInviteInfo(BaseModel):
     token: str
     workspace_name: str
     default_role: str
+    roles: list[str] = Field(default_factory=list)
+    invite_mode: str = "basic_person"
     expires_at: datetime
+    prefill_name: str | None = None
+    prefill_phone: str | None = None
     education_levels: list[str]
     marital_statuses: list[str]
 
@@ -343,7 +412,7 @@ class PessoasPublicRegistrationPayload(BaseModel):
     pj_cnae: str | None = Field(default=None, max_length=160)
 
     # Contato
-    ct_main_email: str | None = Field(default=None, max_length=255)
+    ct_main_email: str = Field(..., min_length=5, max_length=255)
     ct_website_url: str | None = Field(default=None, max_length=255)
     ct_mobile_phone: str | None = Field(default=None, max_length=40)
     ct_whatsapp_phone: str | None = Field(default=None, max_length=40)
@@ -358,6 +427,22 @@ class PessoasPublicRegistrationPayload(BaseModel):
     addr_city: str | None = Field(default=None, max_length=120)
     addr_state: str | None = Field(default=None, max_length=8)
     addr_ibge_code: str | None = Field(default=None, max_length=20)
+
+    @field_validator("doc_num")
+    @classmethod
+    def validate_doc_num(cls, value: str) -> str:
+        digits = re.sub(r"\D+", "", value or "")
+        if not is_valid_cpf_cnpj(digits):
+            raise ValueError("Informe um CPF (11 dígitos) ou CNPJ (14 dígitos) válido.")
+        return digits
+
+    @field_validator("ct_main_email")
+    @classmethod
+    def validate_email(cls, value: str) -> str:
+        clean = (value or "").strip()
+        if not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", clean):
+            raise ValueError("Informe um e-mail principal válido.")
+        return clean
 
 
 class PessoasPublicRegistrationResponse(BaseModel):

@@ -396,6 +396,18 @@ async def restore_grupo_pessoas(
     return await pessoas_service.restore_group(db, workspace_id, group_id)
 
 
+@ws_router.get("/invites", response_model=list[PessoasInviteRead])
+async def list_auto_cadastro_invites(
+    workspace_id: uuid.UUID,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    membership: Annotated[
+        WorkspaceMember,
+        Depends(require_workspace_role(WorkspaceRole.VIEWER)),
+    ],
+) -> list[PessoasInviteRead]:
+    return await pessoas_service.list_registration_invites(db, workspace_id)
+
+
 @ws_router.post("/invites", response_model=PessoasInviteRead)
 async def create_auto_cadastro_invite(
     workspace_id: uuid.UUID,
@@ -412,6 +424,25 @@ async def create_auto_cadastro_invite(
         workspace_id,
         payload,
         created_by_name=current_user.full_name or current_user.email,
+    )
+
+
+@ws_router.post("/invites/{invite_id}/revoke", response_model=PessoasInviteRead)
+async def revoke_auto_cadastro_invite(
+    workspace_id: uuid.UUID,
+    invite_id: uuid.UUID,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    membership: Annotated[
+        WorkspaceMember,
+        Depends(require_workspace_role(WorkspaceRole.MEMBER)),
+    ],
+    current_user: Annotated[User, Depends(get_current_user)],
+) -> PessoasInviteRead:
+    return await pessoas_service.revoke_registration_invite(
+        db,
+        workspace_id,
+        invite_id,
+        revoked_by_name=current_user.full_name or current_user.email,
     )
 
 

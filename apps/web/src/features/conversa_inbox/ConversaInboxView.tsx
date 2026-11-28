@@ -121,6 +121,7 @@ import {
   ConversaContactEditModal,
   type ConversaContactItem,
 } from "@/features/conversa_contacts/components/ConversaContactEditModal";
+import { AutoCadastroInviteModal } from "@/features/pessoas_todas/components/AutoCadastroInviteModal";
 import { PersonFormModal } from "@/features/pessoas_todas/components/PersonFormModal";
 import { AttachmentModal } from "@/features/storage/AttachmentModal";
 import { type StoredFileItem, withAuthMediaUrl } from "@/features/storage/types";
@@ -1292,6 +1293,7 @@ export const ConversaInboxView: React.FC<ConversaInboxViewProps> = ({
   // Right Ficha Panel (Retrátil — inicia fechado como no WhatsApp Web)
   const [isFichaOpen, setIsFichaOpen] = useState<boolean>(false);
   const [isEditContactOpen, setIsEditContactOpen] = useState<boolean>(false);
+  const [isAutoCadastroOpen, setIsAutoCadastroOpen] = useState<boolean>(false);
   const [editingLinkedPersonId, setEditingLinkedPersonId] = useState<string | null>(null);
   const [isFinancialModalOpen, setIsFinancialModalOpen] = useState<boolean>(false);
   const [financialOverdueCount, setFinancialOverdueCount] = useState<number>(0);
@@ -3335,6 +3337,19 @@ export const ConversaInboxView: React.FC<ConversaInboxViewProps> = ({
                       type="button"
                       variant="ghost"
                       size="sm"
+                      data-testid="inbox-ficha-auto-cadastro-btn"
+                      onClick={() => setIsAutoCadastroOpen(true)}
+                      title="Link de Auto-Cadastro"
+                      aria-label="Link de Auto-Cadastro"
+                      className="h-7 w-7 p-0 text-muted-foreground hover:text-primary"
+                    >
+                      <IconLink size={15} />
+                    </Button>
+
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
                       data-testid="inbox-ficha-history-btn"
                       onClick={() =>
                         navigate(
@@ -3573,6 +3588,27 @@ export const ConversaInboxView: React.FC<ConversaInboxViewProps> = ({
             )
           );
           setIsEditContactOpen(false);
+          await fetchThreads({ silent: true, force: true });
+        }}
+      />
+
+      <AutoCadastroInviteModal
+        open={isAutoCadastroOpen}
+        workspaceId={activeWorkspace.id}
+        presetRoles={["contact", "customer"]}
+        conversaContact={activeContact}
+        onClose={() => setIsAutoCadastroOpen(false)}
+        onSendToChat={async (messageText) => {
+          const targetThreadId = await ensureActiveOpenThreadId();
+          if (!targetThreadId) return;
+          await AXIOS_INSTANCE.post(
+            `/api/v1/workspaces/${activeWorkspace.id}/conversa/threads/${targetThreadId}/messages`,
+            {
+              body: messageText,
+              message_type: "text",
+            }
+          );
+          await fetchThreadMessages(targetThreadId, { silent: true, force: true });
           await fetchThreads({ silent: true, force: true });
         }}
       />

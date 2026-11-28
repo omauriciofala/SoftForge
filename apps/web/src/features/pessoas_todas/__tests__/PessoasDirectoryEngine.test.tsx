@@ -203,11 +203,12 @@ describe("TNG-FK7 — PessoasDirectoryEngine em conformidade DESIGN.md", () => {
     expect(within(moveDialog).getByText("Mover / Unificar Recursos de Pessoa")).toBeInTheDocument();
     await user.click(within(moveDialog).getByRole("button", { name: "Cancelar" }));
 
-    // 6. Modal Link de Auto-Cadastro via <Modal />
+    // 6. Modal compartilhado AutoCadastroInviteModal via <Modal />
     rerender(<PessoasDirectoryEngine inviteTriggerCounter={1} />);
     await waitFor(() => {
       expect(screen.getByRole("dialog")).toBeInTheDocument();
     });
-    expect(screen.getByText("Link Temporário de Auto-Cadastro (24h)")).toBeInTheDocument();
+    expect(screen.getByText("Link de Auto-Cadastro")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Gerar Link" })).toBeInTheDocument();
   });
 });

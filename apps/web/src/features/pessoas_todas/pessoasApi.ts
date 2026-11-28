@@ -152,12 +152,83 @@ export interface PessoasMoveResponse {
   source_trashed: boolean;
 }
 
+export type PessoasInviteStatus = "pending" | "used" | "expired" | "revoked";
+
 export interface PessoasInviteRead {
   id: string;
   token: string;
   default_role: string;
+  roles: string[];
+  invite_mode: string;
+  status: PessoasInviteStatus;
   expires_at: string;
   registration_path: string;
+  conversa_contact_id?: string | null;
+  conversa_contact_name?: string | null;
+  person_id?: string | null;
+  person_name?: string | null;
+  note?: string | null;
+  created_by_name?: string | null;
+  used_at?: string | null;
+  revoked_at?: string | null;
+  revoked_by_name?: string | null;
+  created_at?: string | null;
+}
+
+export interface PessoasInviteCreatePayload {
+  roles: string[];
+  default_role?: string;
+  expires_in_hours: 24 | 48 | 168;
+  conversa_contact_id?: string | null;
+  invite_mode?: "basic_person";
+  note?: string | null;
+}
+
+export interface InviteRoleOption {
+  value: string;
+  label: string;
+}
+
+export const INVITE_ROLE_DEFINITIONS: InviteRoleOption[] = [
+  { value: "customer", label: "Cliente" },
+  { value: "supplier", label: "Fornecedor" },
+  { value: "employee", label: "Colaborador" },
+  { value: "contact", label: "Contato" },
+  { value: "outsourced", label: "Terceirizado" },
+  { value: "seller", label: "Vendedor" },
+  { value: "driver", label: "Motorista" },
+  { value: "carrier", label: "Transportadora" },
+  { value: "requester", label: "Solicitante" },
+];
+
+export async function listRegistrationInvites(
+  workspaceId: string
+): Promise<PessoasInviteRead[]> {
+  const res = await AXIOS_INSTANCE.get<PessoasInviteRead[]>(
+    `/api/v1/workspaces/${workspaceId}/pessoas/invites`
+  );
+  return res.data || [];
+}
+
+export async function createRegistrationInvite(
+  workspaceId: string,
+  payload: PessoasInviteCreatePayload
+): Promise<PessoasInviteRead> {
+  const res = await AXIOS_INSTANCE.post<PessoasInviteRead>(
+    `/api/v1/workspaces/${workspaceId}/pessoas/invites`,
+    payload
+  );
+  return res.data;
+}
+
+export async function revokeRegistrationInvite(
+  workspaceId: string,
+  inviteId: string
+): Promise<PessoasInviteRead> {
+  const res = await AXIOS_INSTANCE.post<PessoasInviteRead>(
+    `/api/v1/workspaces/${workspaceId}/pessoas/invites/${inviteId}/revoke`
+  );
+  return res.data;
 }
 
 export interface RoleDefinition {
