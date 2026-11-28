@@ -785,6 +785,7 @@ class ConversaBookingResponse(BaseModel):
 class ConversaAgentConfigUpdate(BaseModel):
     agent_name: str | None = Field(default=None, min_length=2, max_length=120)
     is_enabled: bool | None = None
+    group_sender_stamp_enabled: bool | None = None
     model_provider: str | None = Field(default=None, max_length=40)
     model_name: str | None = Field(default=None, max_length=80)
     system_prompt: str | None = None
@@ -803,6 +804,7 @@ class ConversaAgentConfigResponse(BaseModel):
     workspace_id: uuid.UUID
     agent_name: str
     is_enabled: bool
+    group_sender_stamp_enabled: bool = True
     model_provider: str
     model_name: str
     system_prompt: str

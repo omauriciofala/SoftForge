@@ -2426,7 +2426,7 @@ async def test_grupo_participantes_e_mencoes_protocolares_arroba(
     assert len(msg_dispatches) == 1
     assert msg_dispatches[0][2] == {
         "to": "120363999111222@g.us",
-        "message": "@113624114811014 pode confirmar?",
+        "message": "*Conversa Tester:*\n@113624114811014 pode confirmar?",
         "mentioned_jids": ["113624114811014@lid"],
     }
 
@@ -4592,6 +4592,221 @@ async def test_conversa_friendly_slugs_lookup_dedup_and_rename(
     )
     assert g_renamed.status_code == 200
     assert g_renamed.json()["slug"] == "grupo-operacao-norte"
+
+
+@pytest.mark.asyncio
+async def test_group_sender_stamp_profile_name_toggle_and_inbox_real_sender_name(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Valida carimbo *Nome do Perfil:* em grupos, toggle group_sender_stamp_enabled e sender_name real no Inbox."""
+    from src.slices.auth.models import User
+    from src.slices.conversa import service as conversa_service
+    from src.slices.pessoas.models import PessoasPerson
+
+    dispatches: list[dict[str, Any]] = []
+
+    async def fake_dispatch(**kwargs: Any) -> tuple[str, str, str | None]:
+        dispatches.append(dict(kwargs))
+        return f"gw-{len(dispatches)}", "sent", None
+
+    monkeypatch.setattr(conversa_service, "_dispatch_via_whatsapp_gateway", fake_dispatch)
+
+    email = f"stamp_op_{uuid.uuid4().hex[:6]}@softforge.com"
+    await client.post(
+        "/api/v1/auth/register",
+        json={"email": email, "password": "Password123!", "full_name": "Mauricio Silva"},
+    )
+    login_resp = await client.post(
+        "/api/v1/auth/login",
+        json={"email": email, "password": "Password123!"},
+    )
+    assert login_resp.status_code == 200
+    headers = {"Authorization": f"Bearer {login_resp.json()['access_token']}"}
+    ws_resp = await client.post(
+        "/api/v1/workspaces",
+        json={"name": "Stamp WS", "slug": f"stamp-{uuid.uuid4().hex[:6]}"},
+        headers=headers,
+    )
+    assert ws_resp.status_code == 201
+    ws_id = ws_resp.json()["id"]
+
+    user_row = (await db_session.execute(select(User).where(User.email == email))).scalar_one()
+    person = PessoasPerson(
+        workspace_id=uuid.UUID(ws_id),
+        user_id=user_row.id,
+        code=1,
+        name="Mauricio Silva Pessoa",
+        slug="mauricio-silva-pessoa",
+        profile_name="Mauricio UAI21",
+        status="active",
+        is_employee=True,
+    )
+    db_session.add(person)
+    await db_session.commit()
+
+    # 1. GET /agent/config retorna group_sender_stamp_enabled=True por padrão
+    cfg_res = await client.get(
+        f"/api/v1/workspaces/{ws_id}/conversa/agent/config",
+        headers=headers,
+    )
+    assert cfg_res.status_code == 200
+    assert cfg_res.json()["group_sender_stamp_enabled"] is True
+
+    # 2. Cria grupo + envia texto, já carimbado (idempotência), imagem com legenda, imagem sem legenda e áudio
+    g_res = await client.post(
+        f"/api/v1/workspaces/{ws_id}/conversa/groups",
+        json={
+            "group_jid": "120363888000111@g.us",
+            "instance_name": "Comercial",
+            "subject": "Equipe Comercial",
+        },
+        headers=headers,
+    )
+    assert g_res.status_code == 201
+    gid = g_res.json()["id"]
+
+    m_txt = await client.post(
+        f"/api/v1/workspaces/{ws_id}/conversa/groups/{gid}/messages",
+        json={"body": "Bom dia equipe!"},
+        headers=headers,
+    )
+    assert m_txt.status_code == 201, m_txt.text
+    assert m_txt.json()["sender_name"] == "Mauricio UAI21"
+    assert m_txt.json()["body"] == "*Mauricio UAI21:*\nBom dia equipe!"
+    assert dispatches[-1]["text_body"] == "*Mauricio UAI21:*\nBom dia equipe!"
+
+    # Idempotente se corpo já vier prefixado
+    m_idem = await client.post(
+        f"/api/v1/workspaces/{ws_id}/conversa/groups/{gid}/messages",
+        json={"body": "*Mauricio UAI21:*\nJá formatado"},
+        headers=headers,
+    )
+    assert m_idem.status_code == 201
+    assert m_idem.json()["body"] == "*Mauricio UAI21:*\nJá formatado"
+
+    # Imagem com legenda -> carimba legenda
+    m_img_cap = await client.post(
+        f"/api/v1/workspaces/{ws_id}/conversa/groups/{gid}/messages",
+        json={
+            "message_type": "image",
+            "media_url": "https://cdn.local/foto.jpg",
+            "body": "Foto da entrega",
+        },
+        headers=headers,
+    )
+    assert m_img_cap.status_code == 201
+    assert m_img_cap.json()["body"] == "*Mauricio UAI21:*\nFoto da entrega"
+
+    # Imagem sem legenda e áudio -> NÃO força carimbo nem legenda
+    m_img_empty = await client.post(
+        f"/api/v1/workspaces/{ws_id}/conversa/groups/{gid}/messages",
+        json={"message_type": "image", "media_url": "https://cdn.local/foto2.jpg", "body": ""},
+        headers=headers,
+    )
+    assert m_img_empty.status_code == 201
+    assert m_img_empty.json()["body"] == "[image]"
+    assert dispatches[-1]["text_body"] == ""
+
+    m_audio = await client.post(
+        f"/api/v1/workspaces/{ws_id}/conversa/groups/{gid}/messages",
+        json={"message_type": "audio", "media_url": "https://cdn.local/voz.ogg", "body": ""},
+        headers=headers,
+    )
+    assert m_audio.status_code == 201
+    assert m_audio.json()["body"] == "[audio]"
+    assert dispatches[-1]["text_body"] == ""
+
+    # 3. Fallback: remove profile_name -> usa PessoasPerson.name; remove person -> User.full_name
+    person.profile_name = None
+    await db_session.commit()
+    m_pname = await client.post(
+        f"/api/v1/workspaces/{ws_id}/conversa/groups/{gid}/messages",
+        json={"body": "Sem profile_name"},
+        headers=headers,
+    )
+    assert m_pname.status_code == 201
+    assert m_pname.json()["sender_name"] == "Mauricio Silva Pessoa"
+    assert m_pname.json()["body"] == "*Mauricio Silva Pessoa:*\nSem profile_name"
+
+    await db_session.delete(person)
+    await db_session.commit()
+    m_uname = await client.post(
+        f"/api/v1/workspaces/{ws_id}/conversa/groups/{gid}/messages",
+        json={"body": "Sem pessoa"},
+        headers=headers,
+    )
+    assert m_uname.status_code == 201
+    assert m_uname.json()["sender_name"] == "Mauricio Silva"
+    assert m_uname.json()["body"] == "*Mauricio Silva:*\nSem pessoa"
+
+    # 4. Desativar group_sender_stamp_enabled envia texto limpo em grupos
+    put_off = await client.put(
+        f"/api/v1/workspaces/{ws_id}/conversa/agent/config",
+        json={"group_sender_stamp_enabled": False},
+        headers=headers,
+    )
+    assert put_off.status_code == 200
+    assert put_off.json()["group_sender_stamp_enabled"] is False
+
+    m_unstamped = await client.post(
+        f"/api/v1/workspaces/{ws_id}/conversa/groups/{gid}/messages",
+        json={"body": "Sem carimbo"},
+        headers=headers,
+    )
+    assert m_unstamped.status_code == 201
+    assert m_unstamped.json()["sender_name"] == "Mauricio Silva"
+    assert m_unstamped.json()["body"] == "Sem carimbo"
+    assert dispatches[-1]["text_body"] == "Sem carimbo"
+
+    # 5. Inbox 1:1 -> NÃO carimba texto no WhatsApp, mas grava sender_name real (sem 'Operador') e propaga na citação
+    db_session.add(
+        PessoasPerson(
+            workspace_id=uuid.UUID(ws_id),
+            user_id=user_row.id,
+            code=2,
+            name="Mauricio Completo",
+            slug="mauricio-completo",
+            profile_name="Mauricio Perfil",
+            status="active",
+            is_employee=True,
+        )
+    )
+    await db_session.commit()
+
+    ct_res = await client.post(
+        f"/api/v1/workspaces/{ws_id}/conversa/contacts",
+        json={"name": "Cliente 1:1", "phone": "5531999990001", "wa_identity": "5531999990001"},
+        headers=headers,
+    )
+    assert ct_res.status_code == 201
+    th_res = await client.post(
+        f"/api/v1/workspaces/{ws_id}/conversa/threads",
+        json={"contact_id": ct_res.json()["id"], "channel": "whatsapp"},
+        headers=headers,
+    )
+    assert th_res.status_code == 201
+    tid = th_res.json()["id"]
+
+    t_msg1 = await client.post(
+        f"/api/v1/workspaces/{ws_id}/conversa/threads/{tid}/messages",
+        json={"body": "Olá cliente no Inbox"},
+        headers=headers,
+    )
+    assert t_msg1.status_code == 201, t_msg1.text
+    assert t_msg1.json()["sender_name"] == "Mauricio Perfil"
+    assert t_msg1.json()["body"] == "Olá cliente no Inbox"
+    assert dispatches[-1]["text_body"] == "Olá cliente no Inbox"
+
+    t_reply = await client.post(
+        f"/api/v1/workspaces/{ws_id}/conversa/threads/{tid}/messages",
+        json={"body": "Respondendo", "quoted_message_id": t_msg1.json()["id"]},
+        headers=headers,
+    )
+    assert t_reply.status_code == 201
+    assert t_reply.json()["quoted_sender_name"] == "Mauricio Perfil"
+
 
 
 
