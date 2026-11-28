@@ -114,7 +114,7 @@ def test_commit_msg_hook_enforcement(tmp_path: Path, monkeypatch) -> None:
 
 
 def test_safety_gate_layer2_enforcement(tmp_path: Path) -> None:
-    gate_script = Path("/home/mol/Dev/CoreDebian/scripts/safety-gate.py")
+    gate_script = Path("/home/mol/Dev/CoreDebian/scripts/agents/safety-gate.py")
     if not gate_script.is_file():
         return
 
@@ -224,12 +224,12 @@ def test_prod_mode_never_falls_back_to_dev_container(monkeypatch) -> None:
 
 
 def test_softforge_mcp_defaults_and_markers(tmp_path: Path, monkeypatch) -> None:
-    mcp_script = Path("/home/mol/Dev/CoreDebian/scripts/softforge-mcp.py")
+    mcp_script = Path("/var/www/softforge.redepronta.com/tools/bridges/softforge-mcp.py")
     if not mcp_script.is_file():
         return
 
     mcp_mod = _load_module("softforge_mcp_bridge", mcp_script)
-    assert mcp_mod.DEFAULT_MCP_URL == "https://softforge.redepronta.com/api/v1/mcp"
+    assert mcp_mod.DEFAULT_MCP_URL == "http://127.0.0.1:8000/api/v1/mcp"
 
     markers_dir = tmp_path / "mcp_markers"
     monkeypatch.setenv("SOFTFORGE_ACTIVE_TASKS_DIR", str(markers_dir))
