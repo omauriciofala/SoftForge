@@ -400,13 +400,14 @@ describe("App Docs — Registry, Portal Público & Admin", () => {
     expect(screen.getByText("Admin Docs")).toBeInTheDocument();
   });
 
-  it("renderiza DocsAdminView, abre árvore do livro e editor Markdown Split-View", async () => {
+  it("renderiza DocsAdminView sem barra redundante, alterna Grade/Lista, faz drill-down em estante e abre editor Split-View", async () => {
+    window.localStorage.clear();
     window.history.replaceState(null, "", "/doc/estantes");
     vi.spyOn(docsApi, "getBootstrap").mockResolvedValue(sampleAdminBootstrap);
     vi.spyOn(docsApi, "getBookTree").mockResolvedValue(sampleBookTree);
     vi.spyOn(docsApi, "getPageDetail").mockResolvedValue(samplePageDetail);
 
-    render(
+    const { unmount } = render(
       <I18nProvider>
         <RouterProvider>
           <DocsAdminView />
@@ -418,6 +419,31 @@ describe("App Docs — Registry, Portal Público & Admin", () => {
       expect(screen.getByText("Operações Redepronta")).toBeInTheDocument();
     });
 
+    // Topo enxuto: sem barra redundante com a sidebar e sem botão Voltar
+    expect(screen.queryByRole("button", { name: /^Livros$/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Manual Dev$/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Busca$/i })).toBeNull();
+    expect(screen.queryByText(/Voltar para lista/i)).toBeNull();
+
+    // Inicia em modo Grade (oculta seletor de colunas)
+    const gridBtn = screen.getByRole("button", { name: "Grade" });
+    const listBtn = screen.getByRole("button", { name: "Lista" });
+    expect(gridBtn).toHaveAttribute("aria-pressed", "true");
+    expect(screen.queryByRole("button", { name: "Selecionar colunas da grade" })).toBeNull();
+
+    // Alterna para modo Lista (exibe tabela canônica e seletor de colunas) e persiste no localStorage
+    fireEvent.click(listBtn);
+    expect(listBtn).toHaveAttribute("aria-pressed", "true");
+    expect(window.localStorage.getItem("softforge_docs_shelves_view_mode")).toBe("list");
+    expect(
+      screen.getByRole("button", { name: "Selecionar colunas da grade" })
+    ).toBeInTheDocument();
+
+    // Volta para Grade
+    fireEvent.click(gridBtn);
+    expect(gridBtn).toHaveAttribute("aria-pressed", "true");
+    expect(window.localStorage.getItem("softforge_docs_shelves_view_mode")).toBe("grid");
+
     // Abre modal de criação de estante
     fireEvent.click(screen.getByRole("button", { name: /Nova Estante/i }));
     await waitFor(() => {
@@ -425,22 +451,53 @@ describe("App Docs — Registry, Portal Público & Admin", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: /Cancelar/i }));
 
-    // Vai para Livros, abre árvore e abre editor Split-View
-    fireEvent.click(screen.getByRole("button", { name: /^Livros$/i }));
+    // Clica na estante -> drill-down em /doc/estantes/operacoes-redepronta exibindo os livros dela
+    fireEvent.click(screen.getByText("Operações Redepronta"));
     await waitFor(() => {
+      expect(window.location.pathname).toBe("/doc/estantes/operacoes-redepronta");
       expect(screen.getByText("Manual do Desenvolvedor")).toBeInTheDocument();
     });
-    fireEvent.click(screen.getByText("Manual do Desenvolvedor"));
 
+    // + Novo Livro dentro da estante já pré-marca a estante no modal
+    fireEvent.click(screen.getByRole("button", { name: /Novo Livro/i }));
     await waitFor(() => {
+      expect(screen.getByText("Estantes associadas")).toBeInTheDocument();
+    });
+    const shelfCheckbox = screen.getByRole("checkbox", { name: /Operações Redepronta/i });
+    expect(shelfCheckbox).toBeChecked();
+    fireEvent.click(screen.getByRole("button", { name: /Cancelar/i }));
+
+    // Clica no livro da estante -> abre árvore do livro e editor Split-View
+    fireEvent.click(screen.getByText("Manual do Desenvolvedor"));
+    await waitFor(() => {
+      expect(window.location.pathname).toBe(
+        "/doc/estantes/operacoes-redepronta/manual-do-desenvolvedor"
+      );
       expect(screen.getByText("Primeiros Passos")).toBeInTheDocument();
     });
-    fireEvent.click(screen.getByText("Início Rápido"));
+    expect(screen.queryByText(/Voltar para lista/i)).toBeNull();
 
+    fireEvent.click(screen.getByText("Início Rápido"));
     await waitFor(() => {
       expect(screen.getByText(/Editando: Início Rápido/i)).toBeInTheDocument();
     });
     expect(screen.getByRole("button", { name: /Split-View/i })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Inserir do Arquivos/i })).toBeInTheDocument();
+
+    unmount();
+
+    // Em /doc/livros também inicia em Grade por padrão e alterna para Lista
+    window.history.replaceState(null, "", "/doc/livros");
+    render(
+      <I18nProvider>
+        <RouterProvider>
+          <DocsAdminView />
+        </RouterProvider>
+      </I18nProvider>
+    );
+    await waitFor(() => {
+      expect(screen.getByText("Manual do Desenvolvedor")).toBeInTheDocument();
+    });
+    expect(screen.getByRole("button", { name: "Grade" })).toHaveAttribute("aria-pressed", "true");
   });
 });

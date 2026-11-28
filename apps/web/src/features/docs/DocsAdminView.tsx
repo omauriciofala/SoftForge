@@ -1,6 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  IconArrowLeft,
   IconBook2,
   IconBooks,
   IconCode,
@@ -18,6 +17,7 @@ import {
   IconWorld,
 } from "@tabler/icons-react";
 import { useRouter } from "@/core/router";
+import { type BreadcrumbTrailItem, useBreadcrumbTrail } from "@/core/router/breadcrumb";
 import { ActionMenu, ActionMenuDivider, ActionMenuItem } from "@/components/ui/action-menu";
 import { Button } from "@/components/ui/button";
 import { ClearableInput } from "@/components/ui/clearable-input";
@@ -25,6 +25,7 @@ import { DataTableCard, EmptyState } from "@/components/ui/data-table-card";
 import { Modal } from "@/components/ui/modal";
 import { ListingFilters, PageHeader } from "@/components/ui/page-header";
 import { Switch } from "@/components/ui/switch";
+import { usePersistedViewMode } from "@/components/ui/view-mode-toggle";
 import { parseAppRouteSegments } from "@/features/registry";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
 import {
@@ -51,8 +52,10 @@ export const DocsAdminView: React.FC = () => {
   const wsId = activeWorkspace?.id || "";
   const { segments, navigate } = useRouter();
 
+  const parsedRoute = useMemo(() => parseAppRouteSegments(segments), [segments]);
+
   const activeSection = useMemo<AdminSection>(() => {
-    const sliceSeg = parseAppRouteSegments(segments).sliceSegment?.toLowerCase() || "estantes";
+    const sliceSeg = parsedRoute.sliceSegment?.toLowerCase() || "estantes";
     if (sliceSeg === "livros" || sliceSeg === "docs_livros" || sliceSeg === "books") {
       return "livros";
     }
@@ -63,18 +66,44 @@ export const DocsAdminView: React.FC = () => {
       return "busca";
     }
     return "estantes";
-  }, [segments]);
+  }, [parsedRoute.sliceSegment]);
+
+  const routeShelfSlug = useMemo(
+    () => (activeSection === "estantes" ? parsedRoute.restSegments[0]?.toLowerCase() || "" : ""),
+    [activeSection, parsedRoute.restSegments]
+  );
+
+  const routeBookSlug = useMemo(() => {
+    if (activeSection === "estantes") {
+      return parsedRoute.restSegments[1]?.toLowerCase() || "";
+    }
+    if (activeSection === "livros") {
+      return parsedRoute.restSegments[0]?.toLowerCase() || "";
+    }
+    return "";
+  }, [activeSection, parsedRoute.restSegments]);
 
   const [bootstrap, setBootstrap] = useState<DocsBootstrap | null>(null);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [filterText, setFilterText] = useState("");
   const [selectedShelfFilter, setSelectedShelfFilter] = useState<string>("");
+  const [shelfVisFilter, setShelfVisFilter] = useState<"all" | DocsVisibility>("all");
+  const [bookVisFilter, setBookVisFilter] = useState<"all" | DocsVisibility>("all");
+  const [shelvesViewMode, setShelvesViewMode] = usePersistedViewMode(
+    "softforge_docs_shelves_view_mode",
+    "grid"
+  );
+  const [booksViewMode, setBooksViewMode] = usePersistedViewMode(
+    "softforge_docs_books_view_mode",
+    "grid"
+  );
 
   const [activeBookTree, setActiveBookTree] = useState<DocsBookTree | null>(null);
   const [editingPage, setEditingPage] = useState<DocsPageDetail | null>(null);
   const [creatingNewPage, setCreatingNewPage] = useState(false);
   const [defaultNewPageChapterId, setDefaultNewPageChapterId] = useState<string | null>(null);
+  const pendingOpenPageIdRef = useRef<string | null>(null);
 
   // Modal Estante
   const [shelfModalOpen, setShelfModalOpen] = useState(false);
@@ -152,16 +181,79 @@ export const DocsAdminView: React.FC = () => {
     [wsId]
   );
 
-  const handleOpenPageEditor = async (pageId: string) => {
-    if (!wsId) return;
-    try {
-      const detail = await docsApi.getPageDetail(wsId, pageId);
-      setEditingPage(detail);
+  const handleOpenPageEditor = useCallback(
+    async (pageId: string) => {
+      if (!wsId) return;
+      try {
+        const detail = await docsApi.getPageDetail(wsId, pageId);
+        setEditingPage(detail);
+        setCreatingNewPage(false);
+      } catch {
+        setErrorMsg("Erro ao carregar conteúdo da página.");
+      }
+    },
+    [wsId]
+  );
+
+  const activeShelf = useMemo<DocsShelfSummary | null>(() => {
+    if (!routeShelfSlug) return null;
+    return (
+      (bootstrap?.shelves || []).find((s) => s.slug.toLowerCase() === routeShelfSlug) || null
+    );
+  }, [bootstrap?.shelves, routeShelfSlug]);
+
+  const routeBook = useMemo<DocsBookSummary | null>(() => {
+    if (!routeBookSlug) return null;
+    return (
+      (bootstrap?.books || []).find((b) => b.slug.toLowerCase() === routeBookSlug) || null
+    );
+  }, [bootstrap?.books, routeBookSlug]);
+
+  useEffect(() => {
+    if (!routeBookSlug) {
+      setActiveBookTree(null);
+      setEditingPage(null);
       setCreatingNewPage(false);
-    } catch {
-      setErrorMsg("Erro ao carregar conteúdo da página.");
+      return;
     }
-  };
+    if (!routeBook) return;
+    if (activeBookTree?.id !== routeBook.id) {
+      const pendingPageId = pendingOpenPageIdRef.current;
+      pendingOpenPageIdRef.current = null;
+      void openBookTree(routeBook.id).then(() => {
+        if (pendingPageId) {
+          void handleOpenPageEditor(pendingPageId);
+        }
+      });
+    } else if (pendingOpenPageIdRef.current) {
+      const pendingPageId = pendingOpenPageIdRef.current;
+      pendingOpenPageIdRef.current = null;
+      void handleOpenPageEditor(pendingPageId);
+    }
+  }, [routeBookSlug, routeBook, activeBookTree?.id, openBookTree, handleOpenPageEditor]);
+
+  const navigateToShelf = useCallback(
+    (shelf: Pick<DocsShelfSummary, "slug">) => {
+      setFilterText("");
+      setBookVisFilter("all");
+      navigate(`/doc/estantes/${encodeURIComponent(shelf.slug)}`);
+    },
+    [navigate]
+  );
+
+  const navigateToBook = useCallback(
+    (book: Pick<DocsBookSummary, "slug">, shelfContext?: Pick<DocsShelfSummary, "slug"> | null) => {
+      const targetShelf = shelfContext || activeShelf;
+      if (activeSection === "estantes" && targetShelf) {
+        navigate(
+          `/doc/estantes/${encodeURIComponent(targetShelf.slug)}/${encodeURIComponent(book.slug)}`
+        );
+        return;
+      }
+      navigate(`/doc/livros/${encodeURIComponent(book.slug)}`);
+    },
+    [activeSection, activeShelf, navigate]
+  );
 
   const openCreateShelfModal = () => {
     setEditingShelf(null);
@@ -219,6 +311,9 @@ export const DocsAdminView: React.FC = () => {
     if (!wsId) return;
     try {
       await docsApi.deleteShelf(wsId, shelf.id);
+      if (activeShelf?.id === shelf.id) {
+        navigate("/doc/estantes");
+      }
       await loadBootstrap();
     } catch {
       setErrorMsg("Erro ao excluir estante.");
@@ -289,6 +384,11 @@ export const DocsAdminView: React.FC = () => {
       await docsApi.deleteBook(wsId, book.id);
       if (activeBookTree?.id === book.id) {
         setActiveBookTree(null);
+        navigate(
+          activeSection === "estantes" && activeShelf
+            ? `/doc/estantes/${encodeURIComponent(activeShelf.slug)}`
+            : "/doc/livros"
+        );
       }
       await loadBootstrap();
     } catch {
@@ -379,32 +479,65 @@ export const DocsAdminView: React.FC = () => {
     }
   };
 
+  const shelfVisCounts = useMemo(() => {
+    const list = bootstrap?.shelves || [];
+    return {
+      all: list.length,
+      public: list.filter((s) => s.visibility === "public").length,
+      internal: list.filter((s) => s.visibility === "internal").length,
+    };
+  }, [bootstrap?.shelves]);
+
   const filteredShelves = useMemo(() => {
     const q = filterText.trim().toLowerCase();
-    const list = bootstrap?.shelves || [];
-    if (!q) return list;
-    return list.filter(
-      (s) =>
-        s.name.toLowerCase().includes(q) ||
-        s.slug.toLowerCase().includes(q) ||
-        s.description.toLowerCase().includes(q)
-    );
-  }, [bootstrap?.shelves, filterText]);
-
-  const filteredBooks = useMemo(() => {
-    const q = filterText.trim().toLowerCase();
-    return (bootstrap?.books || []).filter((b) => {
-      if (selectedShelfFilter && !b.shelf_ids.includes(selectedShelfFilter)) {
+    return (bootstrap?.shelves || []).filter((s) => {
+      if (shelfVisFilter !== "all" && s.visibility !== shelfVisFilter) {
         return false;
       }
       if (!q) return true;
       return (
-        b.name.toLowerCase().includes(q) ||
-        b.slug.toLowerCase().includes(q) ||
-        b.description.toLowerCase().includes(q)
+        s.name.toLowerCase().includes(q) ||
+        s.slug.toLowerCase().includes(q) ||
+        s.description.toLowerCase().includes(q)
       );
     });
-  }, [bootstrap?.books, filterText, selectedShelfFilter]);
+  }, [bootstrap?.shelves, filterText, shelfVisFilter]);
+
+  const activeShelfBooks = useMemo(() => {
+    if (!activeShelf) return [];
+    return (bootstrap?.books || []).filter((b) => b.shelf_ids.includes(activeShelf.id));
+  }, [bootstrap?.books, activeShelf]);
+
+  const filterBooksList = useCallback(
+    (source: DocsBookSummary[], shelfContext?: DocsShelfSummary | null) => {
+      const q = filterText.trim().toLowerCase();
+      return source.filter((b) => {
+        if (!shelfContext && selectedShelfFilter && !b.shelf_ids.includes(selectedShelfFilter)) {
+          return false;
+        }
+        if (bookVisFilter !== "all" && b.visibility !== bookVisFilter) {
+          return false;
+        }
+        if (!q) return true;
+        return (
+          b.name.toLowerCase().includes(q) ||
+          b.slug.toLowerCase().includes(q) ||
+          b.description.toLowerCase().includes(q)
+        );
+      });
+    },
+    [bookVisFilter, filterText, selectedShelfFilter]
+  );
+
+  const filteredAllBooks = useMemo(
+    () => filterBooksList(bootstrap?.books || [], null),
+    [bootstrap?.books, filterBooksList]
+  );
+
+  const filteredShelfBooks = useMemo(
+    () => filterBooksList(activeShelfBooks, activeShelf),
+    [activeShelfBooks, activeShelf, filterBooksList]
+  );
 
   const devManualBook = useMemo(
     () =>
@@ -413,6 +546,49 @@ export const DocsAdminView: React.FC = () => {
       ) || null,
     [bootstrap?.books]
   );
+
+  const breadcrumbTrail = useMemo<BreadcrumbTrailItem[]>(() => {
+    if (activeSection === "estantes" && activeShelf) {
+      if (activeBookTree) {
+        if (editingPage || creatingNewPage) {
+          return [
+            {
+              label: activeShelf.name,
+              href: `/doc/estantes/${encodeURIComponent(activeShelf.slug)}`,
+            },
+            {
+              label: activeBookTree.name,
+              href: `/doc/estantes/${encodeURIComponent(activeShelf.slug)}/${encodeURIComponent(activeBookTree.slug)}`,
+            },
+            { label: editingPage ? editingPage.title : "Nova Página" },
+          ];
+        }
+        return [
+          {
+            label: activeShelf.name,
+            href: `/doc/estantes/${encodeURIComponent(activeShelf.slug)}`,
+          },
+          { label: activeBookTree.name },
+        ];
+      }
+      return [{ label: activeShelf.name }];
+    }
+    if (activeSection === "livros" && activeBookTree) {
+      if (editingPage || creatingNewPage) {
+        return [
+          {
+            label: activeBookTree.name,
+            href: `/doc/livros/${encodeURIComponent(activeBookTree.slug)}`,
+          },
+          { label: editingPage ? editingPage.title : "Nova Página" },
+        ];
+      }
+      return [{ label: activeBookTree.name }];
+    }
+    return [];
+  }, [activeSection, activeShelf, activeBookTree, editingPage, creatingNewPage]);
+
+  useBreadcrumbTrail(breadcrumbTrail);
 
   // Modo Editor de Página Markdown em Split-View
   if (activeBookTree && (editingPage || creatingNewPage)) {
@@ -441,6 +617,245 @@ export const DocsAdminView: React.FC = () => {
     );
   }
 
+  const renderBooksListing = (
+    sourceBooks: DocsBookSummary[],
+    filteredList: DocsBookSummary[],
+    options: { tableKey: string; shelfContext?: DocsShelfSummary | null }
+  ) => {
+    const { tableKey, shelfContext } = options;
+    const visCounts = {
+      all: sourceBooks.length,
+      public: sourceBooks.filter((b) => b.visibility === "public").length,
+      internal: sourceBooks.filter((b) => b.visibility === "internal").length,
+    };
+
+    return (
+      <div className="space-y-4">
+        <ListingFilters
+          tableKey={tableKey}
+          tabs={[
+            { id: "all", label: "Todos", count: visCounts.all },
+            { id: "public", label: "Públicos", count: visCounts.public },
+            { id: "internal", label: "Internos", count: visCounts.internal },
+          ]}
+          activeTab={bookVisFilter}
+          onTabChange={(id) => setBookVisFilter(id as "all" | DocsVisibility)}
+          searchValue={filterText}
+          onSearchChange={setFilterText}
+          searchPlaceholder="Filtrar livros por nome ou slug..."
+          viewMode={booksViewMode}
+          onViewModeChange={setBooksViewMode}
+          rightSlot={
+            !shelfContext ? (
+              <select
+                value={selectedShelfFilter}
+                onChange={(e) => setSelectedShelfFilter(e.target.value)}
+                className="h-8 rounded-md border border-input bg-background px-2.5 text-xs"
+              >
+                <option value="">Todas as estantes</option>
+                {(bootstrap?.shelves || []).map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name}
+                  </option>
+                ))}
+              </select>
+            ) : undefined
+          }
+          kebabMenu={
+            <ActionMenu align="right" title="Ações">
+              <ActionMenuItem
+                icon={<IconRefresh size={14} />}
+                label="Atualizar"
+                onClick={() => void loadBootstrap()}
+              />
+            </ActionMenu>
+          }
+        />
+
+        {loading && sourceBooks.length === 0 ? (
+          <div className="py-12 text-center text-xs text-muted-foreground">Carregando livros...</div>
+        ) : filteredList.length === 0 ? (
+          <DataTableCard>
+            <EmptyState
+              title="Nenhum livro encontrado"
+              description={
+                shelfContext
+                  ? "Nenhum livro vinculado a esta estante para o filtro atual."
+                  : "Crie um novo livro ou ajuste o filtro selecionado."
+              }
+              actionLabel="Novo Livro"
+              onAction={() => openCreateBookModal(shelfContext?.id)}
+            />
+          </DataTableCard>
+        ) : booksViewMode === "grid" ? (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+            {filteredList.map((bk) => (
+              <div
+                key={bk.id}
+                className="group rounded-lg border border-border bg-card overflow-hidden hover:border-primary/50 transition-colors flex flex-col shadow-2xs"
+              >
+                <button
+                  type="button"
+                  onClick={() => navigateToBook(bk, shelfContext)}
+                  className="text-left flex-1 flex flex-col"
+                >
+                  {bk.cover_url ? (
+                    <img
+                      src={bk.cover_url}
+                      alt={bk.name}
+                      className="h-32 w-full object-cover border-b border-border bg-muted"
+                    />
+                  ) : (
+                    <div className="h-32 w-full bg-muted/40 border-b border-border flex items-center justify-center text-muted-foreground group-hover:text-primary transition-colors">
+                      <IconBook2 size={28} stroke={1.4} />
+                    </div>
+                  )}
+                  <div className="p-3.5 space-y-1.5 flex-1">
+                    <div className="flex items-start justify-between gap-2">
+                      <h3 className="text-sm font-bold text-foreground group-hover:text-primary line-clamp-1">
+                        {bk.name}
+                      </h3>
+                    </div>
+                    <p className="text-[11px] font-mono text-muted-foreground truncate">
+                      /{bk.slug} {bk.is_developer_manual ? "· /developers" : ""}
+                    </p>
+                    {bk.description && (
+                      <p className="text-xs text-muted-foreground line-clamp-2">{bk.description}</p>
+                    )}
+                  </div>
+                </button>
+                <div
+                  className="px-3.5 py-2.5 border-t border-border/60 flex items-center justify-between gap-2 text-[11px] text-muted-foreground"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <div className="flex items-center gap-2 min-w-0 truncate">
+                    <span>
+                      {bk.chapters_count} cap. · {bk.pages_count} pág.
+                    </span>
+                    <span>·</span>
+                    <span className="inline-flex items-center gap-1 text-foreground">
+                      {bk.visibility === "public" ? (
+                        <IconWorld size={13} className="text-primary" />
+                      ) : (
+                        <IconLock size={13} />
+                      )}
+                      <span>{bk.visibility === "public" ? "Público" : "Interno"}</span>
+                    </span>
+                  </div>
+                  <ActionMenu align="right">
+                    <ActionMenuItem
+                      icon={<IconFolder size={14} />}
+                      label="Abrir"
+                      onClick={() => navigateToBook(bk, shelfContext)}
+                    />
+                    <ActionMenuItem
+                      icon={<IconEdit size={14} />}
+                      label="Editar"
+                      onClick={() => openEditBookModal(bk)}
+                    />
+                    <ActionMenuDivider />
+                    <ActionMenuItem
+                      icon={<IconTrash size={14} />}
+                      label="Excluir"
+                      variant="danger"
+                      onClick={() => void handleDeleteBook(bk)}
+                    />
+                  </ActionMenu>
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <DataTableCard tableKey={tableKey}>
+            <table className="w-full text-left text-xs">
+              <thead className="border-b border-border bg-muted/40 text-muted-foreground">
+                <tr>
+                  <th className="w-12 px-3 py-2.5 font-semibold">Ações</th>
+                  <th className="px-4 py-2.5 font-semibold">Livro</th>
+                  {!shelfContext && <th className="px-4 py-2.5 font-semibold">Estantes</th>}
+                  <th className="px-4 py-2.5 font-semibold">Visibilidade</th>
+                  <th className="px-4 py-2.5 font-semibold">Estrutura</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border">
+                {filteredList.map((bk) => (
+                  <tr key={bk.id} className="hover:bg-muted/20">
+                    <td className="w-12 px-3 py-3">
+                      <ActionMenu align="left">
+                        <ActionMenuItem
+                          icon={<IconFolder size={14} />}
+                          label="Abrir"
+                          onClick={() => navigateToBook(bk, shelfContext)}
+                        />
+                        <ActionMenuItem
+                          icon={<IconEdit size={14} />}
+                          label="Editar"
+                          onClick={() => openEditBookModal(bk)}
+                        />
+                        <ActionMenuDivider />
+                        <ActionMenuItem
+                          icon={<IconTrash size={14} />}
+                          label="Excluir"
+                          variant="danger"
+                          onClick={() => void handleDeleteBook(bk)}
+                        />
+                      </ActionMenu>
+                    </td>
+                    <td className="px-4 py-3">
+                      <button
+                        type="button"
+                        onClick={() => navigateToBook(bk, shelfContext)}
+                        className="flex items-center gap-3 text-left group"
+                      >
+                        {bk.cover_url ? (
+                          <img
+                            src={bk.cover_url}
+                            alt={bk.name}
+                            className="h-9 w-9 rounded object-cover border border-border"
+                          />
+                        ) : (
+                          <div className="h-9 w-9 rounded border border-border bg-muted/40 flex items-center justify-center text-muted-foreground">
+                            <IconBook2 size={16} />
+                          </div>
+                        )}
+                        <div>
+                          <div className="font-semibold text-foreground group-hover:text-primary">
+                            {bk.name}
+                          </div>
+                          <div className="text-[11px] font-mono text-muted-foreground">
+                            /{bk.slug} {bk.is_developer_manual ? "· /developers" : ""}
+                          </div>
+                        </div>
+                      </button>
+                    </td>
+                    {!shelfContext && (
+                      <td className="px-4 py-3 text-muted-foreground">
+                        {bk.shelf_slugs.length > 0 ? bk.shelf_slugs.join(", ") : "Sem estante"}
+                      </td>
+                    )}
+                    <td className="px-4 py-3">
+                      <span className="inline-flex items-center gap-1 text-foreground">
+                        {bk.visibility === "public" ? (
+                          <IconWorld size={14} className="text-primary" />
+                        ) : (
+                          <IconLock size={14} />
+                        )}
+                        <span>{bk.visibility === "public" ? "Público" : "Interno"}</span>
+                      </span>
+                    </td>
+                    <td className="px-4 py-3 text-muted-foreground">
+                      {bk.chapters_count} cap. · {bk.pages_count} pág.
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </DataTableCard>
+        )}
+      </div>
+    );
+  };
+
   return (
     <div className="space-y-5">
       <PageHeader
@@ -449,42 +864,99 @@ export const DocsAdminView: React.FC = () => {
         sliceId="docs"
         actions={
           <div className="flex flex-wrap items-center gap-2">
-            <a
-              href={portalOrigin}
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-card px-3 text-xs font-medium text-foreground hover:bg-muted"
-            >
-              <IconExternalLink size={14} />
-              <span>Abrir Portal Docs</span>
-            </a>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => void loadBootstrap()}
-              className="h-8 gap-1.5 text-xs"
-            >
-              <IconRefresh size={14} />
-              <span>Atualizar</span>
-            </Button>
-            {activeSection === "estantes" && !activeBookTree && (
-              <Button type="button" size="sm" onClick={openCreateShelfModal} className="h-8 gap-1.5 text-xs">
-                <IconPlus size={14} />
-                <span>Nova Estante</span>
-              </Button>
-            )}
-            {(activeSection === "livros" || activeSection === "estantes") && !activeBookTree && (
-              <Button
-                type="button"
-                variant={activeSection === "livros" ? "default" : "outline"}
-                size="sm"
-                onClick={() => openCreateBookModal()}
-                className="h-8 gap-1.5 text-xs"
-              >
-                <IconPlus size={14} />
-                <span>Novo Livro</span>
-              </Button>
+            {activeBookTree ? (
+              <>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => openEditBookModal(activeBookTree)}
+                  className="h-8 gap-1.5 text-xs"
+                >
+                  <IconEdit size={14} />
+                  <span>Configurar</span>
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={openCreateChapterModal}
+                  className="h-8 gap-1.5 text-xs"
+                >
+                  <IconFolderPlus size={14} />
+                  <span>Novo Capítulo</span>
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => {
+                    setEditingPage(null);
+                    setDefaultNewPageChapterId(null);
+                    setCreatingNewPage(true);
+                  }}
+                  className="h-8 gap-1.5 text-xs"
+                >
+                  <IconPlus size={14} />
+                  <span>Nova Página</span>
+                </Button>
+              </>
+            ) : (
+              <>
+                <a
+                  href={portalOrigin}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-card px-3 text-xs font-medium text-foreground hover:bg-muted"
+                >
+                  <IconExternalLink size={14} />
+                  <span>Abrir Portal Docs</span>
+                </a>
+                {activeSection === "estantes" && activeShelf && (
+                  <>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => openEditShelfModal(activeShelf)}
+                      className="h-8 gap-1.5 text-xs"
+                    >
+                      <IconEdit size={14} />
+                      <span>Editar</span>
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      onClick={() => openCreateBookModal(activeShelf.id)}
+                      className="h-8 gap-1.5 text-xs"
+                    >
+                      <IconPlus size={14} />
+                      <span>Novo Livro</span>
+                    </Button>
+                  </>
+                )}
+                {activeSection === "estantes" && !activeShelf && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={openCreateShelfModal}
+                    className="h-8 gap-1.5 text-xs"
+                  >
+                    <IconPlus size={14} />
+                    <span>Nova Estante</span>
+                  </Button>
+                )}
+                {activeSection === "livros" && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={() => openCreateBookModal()}
+                    className="h-8 gap-1.5 text-xs"
+                  >
+                    <IconPlus size={14} />
+                    <span>Novo Livro</span>
+                  </Button>
+                )}
+              </>
             )}
           </div>
         }
@@ -496,119 +968,30 @@ export const DocsAdminView: React.FC = () => {
         </div>
       )}
 
-      {/* Métricas compactas + Navegação entre visões do App Docs */}
-      {!activeBookTree && (
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 border-b border-border pb-3">
-          <div className="flex flex-wrap items-center gap-1.5">
-            {(
-              [
-                ["estantes", "Estantes", IconBooks, "/doc/estantes"],
-                ["livros", "Livros", IconBook2, "/doc/livros"],
-                ["manual-dev", "Manual Dev", IconCode, "/doc/manual-dev"],
-                ["busca", "Busca", IconSearch, "/doc/busca"],
-              ] as const
-            ).map(([key, label, IconComp, path]) => (
-              <button
-                key={key}
-                type="button"
-                onClick={() => {
-                  setActiveBookTree(null);
-                  navigate(path);
-                }}
-                className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
-                  activeSection === key
-                    ? "bg-primary text-primary-foreground"
-                    : "border border-border bg-card text-muted-foreground hover:text-foreground"
-                }`}
-              >
-                <IconComp size={14} />
-                <span>{label}</span>
-              </button>
-            ))}
-          </div>
-
-          {bootstrap && (
-            <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
-              <span>{bootstrap.stats.total_shelves} estantes</span>
-              <span>·</span>
-              <span>{bootstrap.stats.total_books} livros</span>
-              <span>·</span>
-              <span>{bootstrap.stats.total_pages} páginas</span>
-              <span>·</span>
-              <span>{bootstrap.stats.public_pages} públicas</span>
-              <span>·</span>
-              <span>{bootstrap.stats.internal_pages} internas</span>
-            </div>
-          )}
-        </div>
-      )}
-
       {/* Árvore detalhada de um Livro aberto */}
       {activeBookTree ? (
         <div className="space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-border pb-4">
-            <div className="space-y-1">
-              <button
-                type="button"
-                onClick={() => setActiveBookTree(null)}
-                className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
-              >
-                <IconArrowLeft size={13} />
-                <span>Voltar para lista</span>
-              </button>
-              <div className="flex flex-wrap items-center gap-2.5">
-                <h2 className="text-xl font-bold text-foreground">{activeBookTree.name}</h2>
-                <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
-                  {activeBookTree.visibility === "public" ? <IconWorld size={14} className="text-primary" /> : <IconLock size={14} />}
-                  <span>{activeBookTree.visibility === "public" ? "Público" : "Interno"}</span>
-                </span>
-                {activeBookTree.is_developer_manual && (
-                  <span className="inline-flex items-center gap-1 text-xs font-medium text-primary">
-                    <IconCode size={14} />
-                    <span>/developers</span>
-                  </span>
+          <div className="space-y-1 border-b border-border pb-4">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <h2 className="text-xl font-bold text-foreground">{activeBookTree.name}</h2>
+              <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+                {activeBookTree.visibility === "public" ? (
+                  <IconWorld size={14} className="text-primary" />
+                ) : (
+                  <IconLock size={14} />
                 )}
-              </div>
-              {activeBookTree.description && (
-                <p className="text-xs text-muted-foreground">{activeBookTree.description}</p>
+                <span>{activeBookTree.visibility === "public" ? "Público" : "Interno"}</span>
+              </span>
+              {activeBookTree.is_developer_manual && (
+                <span className="inline-flex items-center gap-1 text-xs font-medium text-primary">
+                  <IconCode size={14} />
+                  <span>/developers</span>
+                </span>
               )}
             </div>
-
-            <div className="flex flex-wrap items-center gap-2">
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => openEditBookModal(activeBookTree)}
-                className="h-8 gap-1.5 text-xs"
-              >
-                <IconEdit size={14} />
-                <span>Configurar Livro</span>
-              </Button>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={openCreateChapterModal}
-                className="h-8 gap-1.5 text-xs"
-              >
-                <IconFolderPlus size={14} />
-                <span>Novo Capítulo</span>
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                onClick={() => {
-                  setEditingPage(null);
-                  setDefaultNewPageChapterId(null);
-                  setCreatingNewPage(true);
-                }}
-                className="h-8 gap-1.5 text-xs"
-              >
-                <IconPlus size={14} />
-                <span>Nova Página</span>
-              </Button>
-            </div>
+            {activeBookTree.description && (
+              <p className="text-xs text-muted-foreground">{activeBookTree.description}</p>
+            )}
           </div>
 
           {/* Páginas Soltas do Livro */}
@@ -740,13 +1123,68 @@ export const DocsAdminView: React.FC = () => {
             </div>
           ))}
         </div>
+      ) : activeSection === "estantes" && routeShelfSlug ? (
+        activeShelf ? (
+          <div className="space-y-4">
+            <div className="space-y-1 border-b border-border pb-3">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <h2 className="text-lg font-bold text-foreground">{activeShelf.name}</h2>
+                <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+                  {activeShelf.visibility === "public" ? (
+                    <IconWorld size={14} className="text-primary" />
+                  ) : (
+                    <IconLock size={14} />
+                  )}
+                  <span>{activeShelf.visibility === "public" ? "Pública" : "Interna"}</span>
+                </span>
+              </div>
+              {activeShelf.description && (
+                <p className="text-xs text-muted-foreground">{activeShelf.description}</p>
+              )}
+            </div>
+
+            {renderBooksListing(activeShelfBooks, filteredShelfBooks, {
+              tableKey: "docs-shelf-books",
+              shelfContext: activeShelf,
+            })}
+          </div>
+        ) : loading ? (
+          <div className="py-12 text-center text-xs text-muted-foreground">Carregando estante...</div>
+        ) : (
+          <DataTableCard>
+            <EmptyState
+              title="Estante não encontrada"
+              description="A estante solicitada não existe ou foi removida."
+              actionLabel="Todas as Estantes"
+              onAction={() => navigate("/doc/estantes")}
+            />
+          </DataTableCard>
+        )
       ) : activeSection === "estantes" ? (
         <div className="space-y-4">
           <ListingFilters
             tableKey="docs-shelves"
+            tabs={[
+              { id: "all", label: "Todas", count: shelfVisCounts.all },
+              { id: "public", label: "Públicas", count: shelfVisCounts.public },
+              { id: "internal", label: "Internas", count: shelfVisCounts.internal },
+            ]}
+            activeTab={shelfVisFilter}
+            onTabChange={(id) => setShelfVisFilter(id as "all" | DocsVisibility)}
             searchValue={filterText}
             onSearchChange={setFilterText}
             searchPlaceholder="Filtrar estantes por nome ou slug..."
+            viewMode={shelvesViewMode}
+            onViewModeChange={setShelvesViewMode}
+            kebabMenu={
+              <ActionMenu align="right" title="Ações">
+                <ActionMenuItem
+                  icon={<IconRefresh size={14} />}
+                  label="Atualizar"
+                  onClick={() => void loadBootstrap()}
+                />
+              </ActionMenu>
+            }
           />
 
           {loading ? (
@@ -755,75 +1193,160 @@ export const DocsAdminView: React.FC = () => {
             <DataTableCard>
               <EmptyState
                 title="Nenhuma estante encontrada"
-                description="Crie a primeira estante temática ou execute a migração BookStack/VitePress."
+                description="Crie a primeira estante temática ou ajuste o filtro atual."
                 actionLabel="Nova Estante"
                 onAction={openCreateShelfModal}
               />
             </DataTableCard>
+          ) : shelvesViewMode === "grid" ? (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+              {filteredShelves.map((sh) => (
+                <div
+                  key={sh.id}
+                  className="group rounded-lg border border-border bg-card overflow-hidden hover:border-primary/50 transition-colors flex flex-col shadow-2xs"
+                >
+                  <button
+                    type="button"
+                    onClick={() => navigateToShelf(sh)}
+                    className="text-left flex-1 flex flex-col"
+                  >
+                    {sh.cover_url ? (
+                      <img
+                        src={sh.cover_url}
+                        alt={sh.name}
+                        className="h-32 w-full object-cover border-b border-border bg-muted"
+                      />
+                    ) : (
+                      <div className="h-32 w-full bg-muted/40 border-b border-border flex items-center justify-center text-muted-foreground group-hover:text-primary transition-colors">
+                        <IconBooks size={28} stroke={1.4} />
+                      </div>
+                    )}
+                    <div className="p-3.5 space-y-1.5 flex-1">
+                      <h3 className="text-sm font-bold text-foreground group-hover:text-primary line-clamp-1">
+                        {sh.name}
+                      </h3>
+                      <p className="text-[11px] font-mono text-muted-foreground truncate">/{sh.slug}</p>
+                      {sh.description && (
+                        <p className="text-xs text-muted-foreground line-clamp-2">{sh.description}</p>
+                      )}
+                    </div>
+                  </button>
+                  <div
+                    className="px-3.5 py-2.5 border-t border-border/60 flex items-center justify-between gap-2 text-[11px] text-muted-foreground"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <div className="flex items-center gap-2 min-w-0 truncate">
+                      <span>{sh.books_count} livro(s)</span>
+                      <span>·</span>
+                      <span className="inline-flex items-center gap-1 text-foreground">
+                        {sh.visibility === "public" ? (
+                          <IconWorld size={13} className="text-primary" />
+                        ) : (
+                          <IconLock size={13} />
+                        )}
+                        <span>{sh.visibility === "public" ? "Pública" : "Interna"}</span>
+                      </span>
+                    </div>
+                    <ActionMenu align="right">
+                      <ActionMenuItem
+                        icon={<IconBook2 size={14} />}
+                        label="Abrir"
+                        onClick={() => navigateToShelf(sh)}
+                      />
+                      <ActionMenuItem
+                        icon={<IconEdit size={14} />}
+                        label="Editar"
+                        onClick={() => openEditShelfModal(sh)}
+                      />
+                      <ActionMenuDivider />
+                      <ActionMenuItem
+                        icon={<IconTrash size={14} />}
+                        label="Excluir"
+                        variant="danger"
+                        onClick={() => void handleDeleteShelf(sh)}
+                      />
+                    </ActionMenu>
+                  </div>
+                </div>
+              ))}
+            </div>
           ) : (
             <DataTableCard tableKey="docs-shelves">
               <table className="w-full text-left text-xs">
                 <thead className="border-b border-border bg-muted/40 text-muted-foreground">
                   <tr>
+                    <th className="w-12 px-3 py-2.5 font-semibold">Ações</th>
                     <th className="px-4 py-2.5 font-semibold">Estante</th>
                     <th className="px-4 py-2.5 font-semibold">Slug</th>
                     <th className="px-4 py-2.5 font-semibold">Visibilidade</th>
                     <th className="px-4 py-2.5 font-semibold">Livros</th>
-                    <th className="px-4 py-2.5 font-semibold text-right">Ações</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border">
                   {filteredShelves.map((sh) => (
                     <tr key={sh.id} className="hover:bg-muted/20">
+                      <td className="w-12 px-3 py-3">
+                        <ActionMenu align="left">
+                          <ActionMenuItem
+                            icon={<IconBook2 size={14} />}
+                            label="Abrir"
+                            onClick={() => navigateToShelf(sh)}
+                          />
+                          <ActionMenuItem
+                            icon={<IconEdit size={14} />}
+                            label="Editar"
+                            onClick={() => openEditShelfModal(sh)}
+                          />
+                          <ActionMenuDivider />
+                          <ActionMenuItem
+                            icon={<IconTrash size={14} />}
+                            label="Excluir"
+                            variant="danger"
+                            onClick={() => void handleDeleteShelf(sh)}
+                          />
+                        </ActionMenu>
+                      </td>
                       <td className="px-4 py-3">
-                        <div className="flex items-center gap-3">
+                        <button
+                          type="button"
+                          onClick={() => navigateToShelf(sh)}
+                          className="flex items-center gap-3 text-left group"
+                        >
                           {sh.cover_url ? (
-                            <img src={sh.cover_url} alt={sh.name} className="h-9 w-9 rounded object-cover border border-border" />
+                            <img
+                              src={sh.cover_url}
+                              alt={sh.name}
+                              className="h-9 w-9 rounded object-cover border border-border"
+                            />
                           ) : (
                             <div className="h-9 w-9 rounded border border-border bg-muted/40 flex items-center justify-center text-muted-foreground">
                               <IconBooks size={16} />
                             </div>
                           )}
                           <div>
-                            <div className="font-semibold text-foreground">{sh.name}</div>
+                            <div className="font-semibold text-foreground group-hover:text-primary">
+                              {sh.name}
+                            </div>
                             {sh.description && (
-                              <div className="text-[11px] text-muted-foreground line-clamp-1 max-w-md">{sh.description}</div>
+                              <div className="text-[11px] text-muted-foreground line-clamp-1 max-w-md">
+                                {sh.description}
+                              </div>
                             )}
                           </div>
-                        </div>
+                        </button>
                       </td>
                       <td className="px-4 py-3 font-mono text-muted-foreground">{sh.slug}</td>
                       <td className="px-4 py-3">
                         <span className="inline-flex items-center gap-1 text-foreground">
-                          {sh.visibility === "public" ? <IconWorld size={14} className="text-primary" /> : <IconLock size={14} />}
+                          {sh.visibility === "public" ? (
+                            <IconWorld size={14} className="text-primary" />
+                          ) : (
+                            <IconLock size={14} />
+                          )}
                           <span>{sh.visibility === "public" ? "Pública" : "Interna"}</span>
                         </span>
                       </td>
                       <td className="px-4 py-3 text-muted-foreground">{sh.books_count} livro(s)</td>
-                      <td className="px-4 py-3 text-right">
-                        <ActionMenu align="right">
-                          <ActionMenuItem
-                            icon={<IconBook2 size={14} />}
-                            label="Filtrar Livros"
-                            onClick={() => {
-                              setSelectedShelfFilter(sh.id);
-                              navigate("/doc/livros");
-                            }}
-                          />
-                          <ActionMenuItem
-                            icon={<IconEdit size={14} />}
-                            label="Editar Estante"
-                            onClick={() => openEditShelfModal(sh)}
-                          />
-                          <ActionMenuDivider />
-                          <ActionMenuItem
-                            icon={<IconTrash size={14} />}
-                            label="Excluir Estante"
-                            variant="danger"
-                            onClick={() => void handleDeleteShelf(sh)}
-                          />
-                        </ActionMenu>
-                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -832,113 +1355,10 @@ export const DocsAdminView: React.FC = () => {
           )}
         </div>
       ) : activeSection === "livros" ? (
-        <div className="space-y-4">
-          <ListingFilters
-            tableKey="docs-books"
-            searchValue={filterText}
-            onSearchChange={setFilterText}
-            searchPlaceholder="Filtrar livros por nome ou slug..."
-            rightSlot={
-              <select
-                value={selectedShelfFilter}
-                onChange={(e) => setSelectedShelfFilter(e.target.value)}
-                className="h-8 rounded-md border border-input bg-background px-2.5 text-xs"
-              >
-                <option value="">Todas as estantes</option>
-                {(bootstrap?.shelves || []).map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.name}
-                  </option>
-                ))}
-              </select>
-            }
-          />
-
-          {filteredBooks.length === 0 ? (
-            <DataTableCard>
-              <EmptyState
-                title="Nenhum livro encontrado"
-                description="Crie um novo livro ou ajuste o filtro selecionado."
-                actionLabel="Novo Livro"
-                onAction={() => openCreateBookModal()}
-              />
-            </DataTableCard>
-          ) : (
-            <DataTableCard tableKey="docs-books">
-              <table className="w-full text-left text-xs">
-                <thead className="border-b border-border bg-muted/40 text-muted-foreground">
-                  <tr>
-                    <th className="px-4 py-2.5 font-semibold">Livro</th>
-                    <th className="px-4 py-2.5 font-semibold">Estantes</th>
-                    <th className="px-4 py-2.5 font-semibold">Visibilidade</th>
-                    <th className="px-4 py-2.5 font-semibold">Estrutura</th>
-                    <th className="px-4 py-2.5 font-semibold text-right">Ações</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-border">
-                  {filteredBooks.map((bk) => (
-                    <tr key={bk.id} className="hover:bg-muted/20">
-                      <td className="px-4 py-3">
-                        <button
-                          type="button"
-                          onClick={() => void openBookTree(bk.id)}
-                          className="flex items-center gap-3 text-left group"
-                        >
-                          {bk.cover_url ? (
-                            <img src={bk.cover_url} alt={bk.name} className="h-9 w-9 rounded object-cover border border-border" />
-                          ) : (
-                            <div className="h-9 w-9 rounded border border-border bg-muted/40 flex items-center justify-center text-muted-foreground">
-                              <IconBook2 size={16} />
-                            </div>
-                          )}
-                          <div>
-                            <div className="font-semibold text-foreground group-hover:text-primary">{bk.name}</div>
-                            <div className="text-[11px] font-mono text-muted-foreground">
-                              /{bk.slug} {bk.is_developer_manual ? "· /developers" : ""}
-                            </div>
-                          </div>
-                        </button>
-                      </td>
-                      <td className="px-4 py-3 text-muted-foreground">
-                        {bk.shelf_slugs.length > 0 ? bk.shelf_slugs.join(", ") : "Sem estante"}
-                      </td>
-                      <td className="px-4 py-3">
-                        <span className="inline-flex items-center gap-1 text-foreground">
-                          {bk.visibility === "public" ? <IconWorld size={14} className="text-primary" /> : <IconLock size={14} />}
-                          <span>{bk.visibility === "public" ? "Público" : "Interno"}</span>
-                        </span>
-                      </td>
-                      <td className="px-4 py-3 text-muted-foreground">
-                        {bk.chapters_count} cap. · {bk.pages_count} pág.
-                      </td>
-                      <td className="px-4 py-3 text-right">
-                        <ActionMenu align="right">
-                          <ActionMenuItem
-                            icon={<IconFolder size={14} />}
-                            label="Abrir Capítulos e Páginas"
-                            onClick={() => void openBookTree(bk.id)}
-                          />
-                          <ActionMenuItem
-                            icon={<IconEdit size={14} />}
-                            label="Editar Livro"
-                            onClick={() => openEditBookModal(bk)}
-                          />
-                          <ActionMenuDivider />
-                          <ActionMenuItem
-                            icon={<IconTrash size={14} />}
-                            label="Excluir Livro"
-                            variant="danger"
-                            onClick={() => void handleDeleteBook(bk)}
-                          />
-                        </ActionMenu>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </DataTableCard>
-          )}
-        </div>
+        renderBooksListing(bootstrap?.books || [], filteredAllBooks, {
+          tableKey: "docs-books",
+          shelfContext: null,
+        })
       ) : activeSection === "manual-dev" ? (
         <div className="space-y-4">
           <div className="rounded-xl border border-border bg-card p-6 space-y-4">
@@ -955,7 +1375,7 @@ export const DocsAdminView: React.FC = () => {
                 <Button
                   type="button"
                   size="sm"
-                  onClick={() => void openBookTree(devManualBook.id)}
+                  onClick={() => navigate(`/doc/livros/${encodeURIComponent(devManualBook.slug)}`)}
                   className="h-8 gap-1.5 text-xs"
                 >
                   <IconEdit size={14} />
@@ -1070,13 +1490,13 @@ export const DocsAdminView: React.FC = () => {
                           variant="outline"
                           size="sm"
                           onClick={() => {
-                            if (hit.entity_type === "book") {
-                              void openBookTree(hit.id);
-                            } else if (hit.entity_type === "page") {
-                              const parentBook = (bootstrap?.books || []).find((b) => b.slug === hit.book_slug);
-                              if (parentBook) {
-                                void openBookTree(parentBook.id).then(() => handleOpenPageEditor(hit.id));
-                              }
+                            if (hit.entity_type === "shelf") {
+                              navigate(`/doc/estantes/${encodeURIComponent(hit.slug)}`);
+                            } else if (hit.entity_type === "book") {
+                              navigate(`/doc/livros/${encodeURIComponent(hit.slug)}`);
+                            } else if (hit.entity_type === "page" && hit.book_slug) {
+                              pendingOpenPageIdRef.current = hit.id;
+                              navigate(`/doc/livros/${encodeURIComponent(hit.book_slug)}`);
                             }
                           }}
                           className="h-7 px-2.5 text-[11px]"
