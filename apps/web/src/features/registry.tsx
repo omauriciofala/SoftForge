@@ -100,11 +100,18 @@ export interface AppMetadata {
   order: number;
   /** Quando false, o app fica oculto da grade 9-pontos e cards da Home, mas acessível via rodapé e busca Ctrl+K */
   showInLauncher?: boolean;
+  /** Habilita o app para a experiência mobile enxuta (< 768px) */
+  mobileReady?: boolean;
 }
 
 export interface RegisteredApp extends AppMetadata {
   defaultPath: string;
   features: RegisteredFeature[];
+}
+
+export interface MobileNavConfig {
+  order: number;
+  label?: string;
 }
 
 export interface FeatureMetadata {
@@ -123,6 +130,8 @@ export interface FeatureMetadata {
   allowedRoles?: Array<"owner" | "admin" | "member" | "viewer">;
   subNav?: SubNavGroup[];
   subNavSearchPlaceholder?: string;
+  mobileReady?: boolean;
+  mobileNav?: MobileNavConfig;
 }
 
 export interface RegisteredFeature extends FeatureMetadata {
@@ -197,6 +206,7 @@ export const APP_CATALOG: Record<string, AppMetadata> = {
     description: "Caixa de entrada omnichannel, WhatsApp, Social, Pipeline Kanban e Agente IA.",
     icon: IconMessages,
     order: 2,
+    mobileReady: true,
   },
   email: {
     id: "email",
@@ -289,6 +299,7 @@ export const APP_CATALOG: Record<string, AppMetadata> = {
     icon: IconUser,
     order: 99,
     showInLauncher: false,
+    mobileReady: true,
   },
 };
 
@@ -800,6 +811,8 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     order: 10,
     showInSidebar: true,
     sidebarSection: "Identidade",
+    mobileReady: true,
+    mobileNav: { order: 1, label: "Perfil" },
   },
   profile_feed: {
     id: "profile_feed",
@@ -826,6 +839,8 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     order: 30,
     showInSidebar: true,
     sidebarSection: "Conta & Acesso",
+    mobileReady: true,
+    mobileNav: { order: 3, label: "Endereço" },
   },
   profile_security: {
     id: "profile_security",
@@ -839,6 +854,8 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     order: 40,
     showInSidebar: true,
     sidebarSection: "Conta & Acesso",
+    mobileReady: true,
+    mobileNav: { order: 2, label: "Segurança" },
   },
 
   // =========================================================================
@@ -857,6 +874,8 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     showInSidebar: true,
     sidebarSection: "Atendimento",
     customShellLayout: true,
+    mobileReady: true,
+    mobileNav: { order: 1, label: "Conversas" },
   },
   conversa_conversas: {
     id: "conversa_conversas",
@@ -884,6 +903,8 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     showInSidebar: true,
     sidebarSection: "Atendimento",
     customShellLayout: true,
+    mobileReady: true,
+    mobileNav: { order: 2, label: "Grupos" },
   },
   conversa_favorites: {
     id: "conversa_favorites",
@@ -898,6 +919,8 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     showInSidebar: false,
     sidebarSection: "Atendimento",
     customShellLayout: true,
+    mobileReady: true,
+    mobileNav: { order: 3, label: "Favoritos" },
   },
   conversa_social: {
     id: "conversa_social",
@@ -937,6 +960,8 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     order: 50,
     showInSidebar: true,
     sidebarSection: "Comercial",
+    mobileReady: true,
+    mobileNav: { order: 4, label: "Contatos" },
   },
   conversa_bookings: {
     id: "conversa_bookings",
@@ -1806,6 +1831,8 @@ export function getRegisteredFeatures(): RegisteredFeature[] {
       subNav: customMeta.subNav ?? catalogEntry?.subNav,
       subNavSearchPlaceholder:
         customMeta.subNavSearchPlaceholder ?? catalogEntry?.subNavSearchPlaceholder,
+      mobileReady: customMeta.mobileReady ?? catalogEntry?.mobileReady,
+      mobileNav: customMeta.mobileNav ?? catalogEntry?.mobileNav,
       Component,
     });
   }
@@ -2057,3 +2084,29 @@ export function resolveFeatureBySlug(
         ))
   );
 }
+
+/**
+ * Retorna exclusivamente os aplicativos habilitados na grade principal Mobile (`mobileReady: true`),
+ * mantendo `home` (raiz) e `conta` (atalho de cabeçalho) separados.
+ */
+export function getMobileReadyApps(apps?: RegisteredApp[]): RegisteredApp[] {
+  const list = apps ?? getRegisteredApps();
+  return list.filter(
+    (app) => app.mobileReady === true && app.id !== "home" && app.id !== "conta"
+  );
+}
+
+/**
+ * Retorna os slices habilitados na barra inferior mobile para um App específico,
+ * ordenados por `mobileNav.order`.
+ */
+export function getMobileNavFeaturesForApp(
+  appId: string,
+  features?: RegisteredFeature[]
+): RegisteredFeature[] {
+  const list = features ?? getRegisteredFeatures();
+  return list
+    .filter((f) => f.appId === appId && f.mobileReady === true && Boolean(f.mobileNav))
+    .sort((a, b) => (a.mobileNav?.order ?? 99) - (b.mobileNav?.order ?? 99));
+}
+

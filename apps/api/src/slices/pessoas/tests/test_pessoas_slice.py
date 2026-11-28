@@ -124,7 +124,7 @@ async def test_pessoas_bootstrap_crud_and_groups_endpoints(client: AsyncClient) 
     assert invite_resp.status_code == 200
     invite_data = invite_resp.json()
     invite_token = invite_data["token"]
-    assert f"auto_cadastro={invite_token}" in invite_data["registration_path"]
+    assert invite_data["registration_path"] == f"/auto-cadastro/{invite_token}"
 
     # Public GET without auth header
     pub_info_resp = await client.get(f"/api/v1/pessoas/auto-cadastro/{invite_token}")
@@ -138,7 +138,7 @@ async def test_pessoas_bootstrap_crud_and_groups_endpoints(client: AsyncClient) 
         f"/api/v1/pessoas/auto-cadastro/{invite_token}",
         json={
             "name": "Carlos Auto Cadastro",
-            "doc_num": "987.654.321-09",
+            "doc_num": "987.654.321-00",
             "person_type": "PF",
             "ct_main_email": "carlos@autocadastro.com.br",
             "ct_mobile_phone": "(31) 98888-7777",

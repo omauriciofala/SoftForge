@@ -163,8 +163,9 @@ export const WebmailConfigSection: React.FC<WebmailConfigSectionProps> = ({
   const [loadingVac, setLoadingVac] = useState(false);
   const [savingVac, setSavingVac] = useState(false);
 
-  // SMTP Pessoal (Global por user_id com from_email travado em user.email)
+  // SMTP Pessoal (Global por user_id com seletor de remetentes autorizados)
   const [smtpConfig, setSmtpConfig] = useState<WebmailUserSmtpConfigRead | null>(null);
+  const [smtpFromEmail, setSmtpFromEmail] = useState("");
   const [smtpFromName, setSmtpFromName] = useState("");
   const [smtpHost, setSmtpHost] = useState("");
   const [smtpPort, setSmtpPort] = useState("587");
@@ -218,6 +219,7 @@ export const WebmailConfigSection: React.FC<WebmailConfigSectionProps> = ({
       .then((res) => {
         if (cancelled) return;
         setSmtpConfig(res);
+        setSmtpFromEmail(res.from_email || user?.email || "");
         setSmtpFromName(res.from_name || user?.full_name || "");
         setSmtpHost(res.smtp_host || "");
         setSmtpPort(String(res.smtp_port || 587));
@@ -613,6 +615,7 @@ export const WebmailConfigSection: React.FC<WebmailConfigSectionProps> = ({
     setSavingSmtp(true);
     try {
       const saved = await webmailApi.upsertSmtpConfig(workspaceId, {
+        from_email: smtpFromEmail.trim() || null,
         from_name: smtpFromName.trim() || null,
         smtp_host: smtpHost.trim(),
         smtp_port: Math.max(1, Math.min(65535, Number(smtpPort) || 587)),
@@ -622,6 +625,7 @@ export const WebmailConfigSection: React.FC<WebmailConfigSectionProps> = ({
         is_enabled: smtpEnabled,
       });
       setSmtpConfig(saved);
+      setSmtpFromEmail(saved.from_email || smtpFromEmail);
       setSmtpPassword("");
       onDataChanged();
       onNotify({ type: "success", text: "Configuração SMTP Pessoal salva." });
@@ -642,6 +646,7 @@ export const WebmailConfigSection: React.FC<WebmailConfigSectionProps> = ({
     try {
       const res = await webmailApi.testSmtpConfig(workspaceId, {
         send_test_email: sendTestEmailChecked,
+        from_email: smtpFromEmail.trim() || null,
         from_name: smtpFromName.trim() || null,
         smtp_host: smtpHost.trim() || null,
         smtp_port: Math.max(1, Math.min(65535, Number(smtpPort) || 587)),
@@ -1193,16 +1198,41 @@ export const WebmailConfigSection: React.FC<WebmailConfigSectionProps> = ({
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
             <div className="space-y-1">
               <label htmlFor="smtp-from-email" className="font-medium text-foreground">
-                E-mail Remetente (Travado)
+                {(smtpConfig?.allowed_from_emails?.length || 0) > 1
+                  ? "E-mail Remetente (De)"
+                  : "E-mail Remetente (Travado)"}
               </label>
-              <input
-                id="smtp-from-email"
-                type="email"
-                readOnly
-                disabled
-                value={smtpConfig?.from_email || user?.email || ""}
-                className="flex h-9 w-full rounded-md border border-input bg-muted/50 px-3 py-1 text-xs font-mono text-muted-foreground cursor-not-allowed"
-              />
+              {(smtpConfig?.allowed_from_emails?.length || 0) > 1 ? (
+                <select
+                  id="smtp-from-email"
+                  value={smtpFromEmail || smtpConfig?.from_email || user?.email || ""}
+                  disabled={loadingSmtp}
+                  onChange={(e) => {
+                    const nextFrom = e.target.value;
+                    const prevFrom = smtpFromEmail || smtpConfig?.from_email || "";
+                    setSmtpFromEmail(nextFrom);
+                    if (!smtpUsername.trim() || smtpUsername.trim().toLowerCase() === prevFrom.toLowerCase()) {
+                      setSmtpUsername(nextFrom);
+                    }
+                  }}
+                  className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-xs font-mono text-foreground shadow-2xs focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                >
+                  {(smtpConfig?.allowed_from_emails || []).map((emailOpt) => (
+                    <option key={emailOpt} value={emailOpt}>
+                      {emailOpt}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <input
+                  id="smtp-from-email"
+                  type="email"
+                  readOnly
+                  disabled
+                  value={smtpFromEmail || smtpConfig?.from_email || user?.email || ""}
+                  className="flex h-9 w-full rounded-md border border-input bg-muted/50 px-3 py-1 text-xs font-mono text-muted-foreground cursor-not-allowed"
+                />
+              )}
             </div>
 
             <div className="space-y-1">
@@ -1222,9 +1252,31 @@ export const WebmailConfigSection: React.FC<WebmailConfigSectionProps> = ({
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
             <div className="space-y-1 md:col-span-2">
-              <label htmlFor="smtp-host" className="font-medium text-foreground">
-                Servidor SMTP (Host)
-              </label>
+              <div className="flex items-center justify-between gap-2">
+                <label htmlFor="smtp-host" className="font-medium text-foreground">
+                  Servidor SMTP (Host)
+                </label>
+                {smtpConfig?.local_smtp_preset && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={loadingSmtp}
+                    onClick={() => {
+                      const preset = smtpConfig.local_smtp_preset;
+                      if (!preset) return;
+                      setSmtpFromEmail(preset.from_email);
+                      setSmtpHost(preset.smtp_host);
+                      setSmtpPort(String(preset.smtp_port || 465));
+                      setSmtpSecurity(preset.security || "ssl");
+                      setSmtpUsername(preset.smtp_username || preset.from_email);
+                    }}
+                    className="h-6 px-2 text-[11px]"
+                  >
+                    Usar servidor local (Stalwart)
+                  </Button>
+                )}
+              </div>
               <ClearableInput
                 id="smtp-host"
                 value={smtpHost}
@@ -1309,7 +1361,9 @@ export const WebmailConfigSection: React.FC<WebmailConfigSectionProps> = ({
               onChange={(e) => setSendTestEmailChecked(e.target.checked)}
               className="h-4 w-4 rounded border-input"
             />
-            <span>Enviar e-mail de teste para {smtpConfig?.from_email || user?.email}</span>
+            <span>
+              Enviar e-mail de teste para {smtpFromEmail || smtpConfig?.from_email || user?.email}
+            </span>
           </label>
 
           {smtpConfig?.last_tested_at && (

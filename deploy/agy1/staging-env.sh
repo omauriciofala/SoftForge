@@ -10,7 +10,7 @@ COMPOSE_CMD=(
   -f "${PROJECT_ROOT}/docker-compose.yml"
   -f "${PROJECT_ROOT}/docker-compose.agy1.yml"
 )
-LIMITS_SCRIPT="/home/mol/Dev/CoreDebian/scripts/apply-container-limits.sh"
+LIMITS_SCRIPT="/home/mol/Dev/CoreDebian/scripts/host/apply-container-limits.sh"
 
 usage() {
   cat << 'EOF'

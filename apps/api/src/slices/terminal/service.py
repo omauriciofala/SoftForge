@@ -2032,7 +2032,7 @@ DEFAULT_TERMINAL_SNIPPETS: list[dict[str, Any]] = [
     {
         "id": "builtin-hermes-obsidian",
         "title": "Sincronizar e Resumir Segundo Cérebro (Obsidian)",
-        "command": "Sincronize o cofre Obsidian com /home/mol/Dev/CoreDebian/scripts/sync-obsidian.sh e verifique o Change-log.md do projeto.",
+        "command": "Sincronize o cofre Obsidian com /home/mol/Dev/CoreDebian/scripts/host/sync-obsidian.sh e verifique o Change-log.md do projeto.",
         "description": "Aciona o Hermes para sincronizar e auditar a documentação viva no Obsidian.",
         "category": "obsidian",
         "target_profile": "hermes",
@@ -2272,7 +2272,7 @@ DEFAULT_TERMINAL_SNIPPETS: list[dict[str, Any]] = [
     {
         "id": "builtin-obsidian-sync",
         "title": "Sincronizar Segundo Cérebro (Obsidian <-> Drive)",
-        "command": "/home/mol/Dev/CoreDebian/scripts/sync-obsidian.sh",
+        "command": "/home/mol/Dev/CoreDebian/scripts/host/sync-obsidian.sh",
         "description": "Dispara a sincronização bidirecional imediata do cofre Obsidian (Cerebro) com o Google Drive.",
         "category": "obsidian",
         "target_profile": "host_bash",

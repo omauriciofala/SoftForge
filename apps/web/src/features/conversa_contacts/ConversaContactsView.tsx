@@ -13,6 +13,7 @@ import {
   IconUsers,
 } from "@tabler/icons-react";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
+import { useIsMobile } from "@/core/mobile/useIsMobile";
 import { useRouter } from "@/core/router";
 import { parseAppRouteSegments } from "@/features/registry";
 import { ActionMenu, ActionMenuItem, ActionMenuSeparator } from "@/components/ui/action-menu";
@@ -30,6 +31,7 @@ import {
   type ConversaContactItem,
 } from "./components/ConversaContactEditModal";
 import { ContactHistoryPage } from "./ContactHistoryPage";
+import { AutoCadastroInviteModal } from "@/features/pessoas_todas/components/AutoCadastroInviteModal";
 import { PersonFormModal } from "@/features/pessoas_todas/components/PersonFormModal";
 
 export { FEATURE_META } from "./meta";
@@ -63,6 +65,7 @@ const CREATE_CHANNEL_OPTIONS: SearchableOption[] = [
 export const ConversaContactsView: React.FC = () => {
   const { activeWorkspace } = useWorkspaces();
   const { navigate, segments } = useRouter();
+  const isMobile = useIsMobile();
 
   const historyContactId = useMemo(() => {
     const parsed = parseAppRouteSegments(segments || []);
@@ -100,6 +103,7 @@ export const ConversaContactsView: React.FC = () => {
   // Unified Edit & Link to Person modal
   const [editingContact, setEditingContact] = useState<ConversaContactItem | null>(null);
   const [editingPersonId, setEditingPersonId] = useState<string | null>(null);
+  const [autoCadastroContact, setAutoCadastroContact] = useState<ConversaContactItem | null>(null);
 
   const fetchContacts = useCallback(async () => {
     if (!workspaceId) return;
@@ -263,6 +267,141 @@ export const ConversaContactsView: React.FC = () => {
         }
       />
 
+      {isMobile ? (
+        loading && contacts.length === 0 ? (
+          <div className="py-12 text-center text-xs text-muted-foreground">
+            Carregando contatos...
+          </div>
+        ) : contacts.length === 0 ? (
+          <EmptyState
+            icon={<IconUsers className="h-5 w-5" />}
+            title="Nenhum contato encontrado"
+            description="Cadastre um contato manualmente ou receba mensagens na Caixa de Entrada."
+          />
+        ) : (
+          <div data-testid="mobile-contacts-list" className="space-y-2.5">
+            {contacts.map((c) => {
+              const fichaCount = Object.keys(c.ficha || {}).length;
+              return (
+                <div
+                  key={c.id}
+                  className="rounded-xl border border-border bg-card p-3.5 space-y-3"
+                >
+                  <div className="flex items-start justify-between gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => handleOpenConversation(c)}
+                      className="flex items-center gap-3 min-w-0 flex-1 text-left"
+                    >
+                      <div className="relative shrink-0">
+                        <ContactAvatar
+                          workspaceId={activeWorkspace.id}
+                          name={c.name}
+                          seed={c.phone || c.wa_identity || c.id}
+                          avatarTarget={c.phone || c.wa_identity}
+                          avatarUrl={c.avatar_url}
+                          size="md"
+                          shape="circle"
+                        />
+                        <div className="absolute -bottom-0.5 -right-0.5 h-4 w-4 rounded-full bg-card border border-border flex items-center justify-center shadow-2xs">
+                          {renderContactChannelIcon(c.channel)}
+                        </div>
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <p className="text-sm font-semibold text-foreground truncate">{c.name}</p>
+                        <p className="text-xs font-mono text-muted-foreground truncate">
+                          {c.phone || c.wa_identity || "Sem telefone/identidade"}
+                        </p>
+                        <p className="text-[11px] text-muted-foreground truncate">
+                          {c.person_name
+                            ? `Pessoa: ${c.person_name}`
+                            : `${c.channel}${fichaCount > 0 ? ` • ${fichaCount} atributo(s)` : ""}`}
+                        </p>
+                      </div>
+                    </button>
+                    <ActionMenu align="right" title={`Ações de ${c.name}`}>
+                      <ActionMenuItem
+                        icon={<IconMessageCircle size={14} />}
+                        label="Abrir Conversa 1:1"
+                        onClick={() => handleOpenConversation(c)}
+                      />
+                      <ActionMenuItem
+                        icon={<IconHistory size={14} />}
+                        label="Histórico"
+                        onClick={() =>
+                          navigate(
+                            `/crm/contatos/${encodeURIComponent(c.slug || c.id)}/historico`
+                          )
+                        }
+                      />
+                      <ActionMenuItem
+                        icon={<IconEdit size={14} />}
+                        label="Editar Contato"
+                        onClick={() => handleStartEdit(c)}
+                      />
+                      <ActionMenuItem
+                        icon={<IconLink size={14} />}
+                        label="Link de Auto-Cadastro"
+                        onClick={() => setAutoCadastroContact(c)}
+                      />
+                      {c.person_id ? (
+                        <ActionMenuItem
+                          icon={<IconExternalLink size={14} />}
+                          label="Editar Pessoa"
+                          onClick={() => setEditingPersonId(c.person_id!)}
+                        />
+                      ) : null}
+                      <ActionMenuItem
+                        icon={<IconRefresh size={14} />}
+                        label="Detectar UF/DDD (BrasilAPI)"
+                        onClick={() => handleEnrichContactBrasilApi(c.id)}
+                      />
+                      <ActionMenuSeparator />
+                      <ActionMenuItem
+                        icon={<IconTrash size={14} />}
+                        label="Excluir Contato"
+                        variant="danger"
+                        onClick={() => handleDeleteContact(c.id)}
+                      />
+                    </ActionMenu>
+                  </div>
+                  <div className="flex items-center gap-2 pt-1 border-t border-border/60">
+                    <Button
+                      type="button"
+                      size="sm"
+                      className="flex-1 h-9 text-xs gap-1.5"
+                      onClick={() => handleOpenConversation(c)}
+                    >
+                      <IconMessageCircle size={14} />
+                      <span>Conversar</span>
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="h-9 px-3 text-xs gap-1"
+                      onClick={() => handleStartEdit(c)}
+                    >
+                      <IconEdit size={14} />
+                      <span>Editar</span>
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="h-9 px-3 text-xs gap-1"
+                      onClick={() => setAutoCadastroContact(c)}
+                    >
+                      <IconLink size={14} />
+                      <span>Link</span>
+                    </Button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )
+      ) : (
       <DataTableCard tableKey="conversa-contacts-grid">
         {loading && contacts.length === 0 ? (
           <div className="py-12 text-center text-xs text-muted-foreground">
@@ -397,6 +536,11 @@ export const ConversaContactsView: React.FC = () => {
                             label="Vincular a Pessoa"
                             onClick={() => handleStartEdit(c)}
                           />
+                          <ActionMenuItem
+                            icon={<IconLink size={14} />}
+                            label="Link de Auto-Cadastro"
+                            onClick={() => setAutoCadastroContact(c)}
+                          />
                           {c.person_id ? (
                             <ActionMenuItem
                               icon={<IconExternalLink size={14} />}
@@ -426,6 +570,7 @@ export const ConversaContactsView: React.FC = () => {
           </div>
         )}
       </DataTableCard>
+      )}
 
       {/* Modal: Novo Contato Manual */}
       <Modal
@@ -541,6 +686,14 @@ export const ConversaContactsView: React.FC = () => {
           setEditingPersonId(null);
           await fetchContacts();
         }}
+      />
+
+      <AutoCadastroInviteModal
+        open={Boolean(autoCadastroContact)}
+        workspaceId={workspaceId}
+        presetRoles={["contact", "customer"]}
+        conversaContact={autoCadastroContact}
+        onClose={() => setAutoCadastroContact(null)}
       />
     </div>
   );

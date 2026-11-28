@@ -1,8 +1,43 @@
+import re
 import uuid
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+
+def is_valid_cpf(raw: str | None) -> bool:
+    """Valida CPF com 11 dígitos, rejeitando sequências repetidas e checando DVs."""
+    digits = re.sub(r"\D+", "", raw or "")
+    if len(digits) != 11 or len(set(digits)) == 1:
+        return False
+    d1 = (sum(int(digits[i]) * (10 - i) for i in range(9)) * 10) % 11 % 10
+    d2 = (sum(int(digits[i]) * (11 - i) for i in range(10)) * 10) % 11 % 10
+    return int(digits[9]) == d1 and int(digits[10]) == d2
+
+
+def is_valid_cnpj(raw: str | None) -> bool:
+    """Valida CNPJ com 14 dígitos, rejeitando sequências repetidas e checando DVs."""
+    digits = re.sub(r"\D+", "", raw or "")
+    if len(digits) != 14 or len(set(digits)) == 1:
+        return False
+    w1 = (5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2)
+    r1 = sum(int(digits[i]) * w1[i] for i in range(12)) % 11
+    d1 = 0 if r1 < 2 else 11 - r1
+    w2 = (6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2)
+    r2 = sum(int(digits[i]) * w2[i] for i in range(13)) % 11
+    d2 = 0 if r2 < 2 else 11 - r2
+    return int(digits[12]) == d1 and int(digits[13]) == d2
+
+
+def is_valid_cpf_cnpj(raw: str | None) -> bool:
+    """Valida CPF (11 dígitos) ou CNPJ (14 dígitos) com dígitos verificadores."""
+    digits = re.sub(r"\D+", "", raw or "")
+    if len(digits) == 11:
+        return is_valid_cpf(digits)
+    if len(digits) == 14:
+        return is_valid_cnpj(digits)
+    return False
 
 ChannelTypeLiteral = Literal["whatsapp", "whatsapp_cloud", "instagram", "messenger", "gbp"]
 ContactChannelLiteral = Literal["whatsapp", "whatsapp_cloud", "instagram", "messenger", "gbp"]
@@ -133,8 +168,16 @@ class ConversaQuickPersonCreate(BaseModel):
 
     name: str = Field(..., min_length=1, max_length=255)
     person_type: Literal["PF", "PJ", "ND"] | None = None
-    doc_num: str | None = Field(default=None, max_length=30)
+    doc_num: str = Field(..., min_length=11, max_length=30)
     email: str | None = Field(default=None, max_length=255)
+
+    @field_validator("doc_num")
+    @classmethod
+    def validate_doc_num(cls, value: str) -> str:
+        digits = re.sub(r"\D+", "", value or "")
+        if not is_valid_cpf_cnpj(digits):
+            raise ValueError("Informe um CPF (11 dígitos) ou CNPJ (14 dígitos) válido.")
+        return digits
 
 
 class ConversaContactUpdate(BaseModel):
@@ -785,6 +828,7 @@ class ConversaBookingResponse(BaseModel):
 class ConversaAgentConfigUpdate(BaseModel):
     agent_name: str | None = Field(default=None, min_length=2, max_length=120)
     is_enabled: bool | None = None
+    group_sender_stamp_enabled: bool | None = None
     model_provider: str | None = Field(default=None, max_length=40)
     model_name: str | None = Field(default=None, max_length=80)
     system_prompt: str | None = None
@@ -803,6 +847,7 @@ class ConversaAgentConfigResponse(BaseModel):
     workspace_id: uuid.UUID
     agent_name: str
     is_enabled: bool
+    group_sender_stamp_enabled: bool = True
     model_provider: str
     model_name: str
     system_prompt: str

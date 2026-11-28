@@ -106,7 +106,9 @@ export function SuprimentosInventarioView() {
   const [data, setData] = useState<SuprimentosBootstrapResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [search, setSearch] = useState("");
-  const [statusFilter, setStatusFilter] = useState<"ALL" | "IN_PROGRESS" | "CLOSED">("ALL");
+  const [statusFilter, setStatusFilter] = useState<"ALL" | "IN_PROGRESS" | "CLOSED">(
+    "IN_PROGRESS"
+  );
   const [feedback, setFeedback] = useState<{ type: "success" | "error"; text: string } | null>(
     null
   );
@@ -962,14 +964,14 @@ export function SuprimentosInventarioView() {
         searchPlaceholder="Buscar por protocolo, depósito, solicitante ou responsável..."
         onReset={() => {
           setSearch("");
-          setStatusFilter("ALL");
+          setStatusFilter("IN_PROGRESS");
         }}
       >
         <div className="inline-flex rounded-md border border-border bg-muted/30 p-0.5 text-xs">
           {[
-            { id: "ALL", label: "Todos" },
             { id: "IN_PROGRESS", label: "Em Andamento" },
             { id: "CLOSED", label: "Encerrados" },
+            { id: "ALL", label: "Todos" },
           ].map((t) => (
             <button
               key={t.id}
@@ -991,20 +993,45 @@ export function SuprimentosInventarioView() {
         {filteredInventories.length === 0 ? (
           <EmptyState
             icon={<IconClipboardList size={28} />}
-            title="Nenhum inventário encontrado"
-            description="Abra um inventário para realizar a conferência física de saldos de um depósito."
+            title={
+              inventories.length > 0 && statusFilter === "IN_PROGRESS" && !search.trim()
+                ? "Nenhum inventário em andamento"
+                : "Nenhum inventário encontrado"
+            }
+            description={
+              inventories.length > 0 && statusFilter === "IN_PROGRESS" && !search.trim()
+                ? "Não há inventários em andamento no momento. Você pode abrir um novo ou visualizar todos os registros."
+                : inventories.length > 0
+                  ? "Nenhum inventário corresponde aos filtros aplicados. Tente limpar a busca ou visualizar todos os registros."
+                  : "Abra um inventário para realizar a conferência física de saldos de um depósito."
+            }
             action={
-              <Button
-                type="button"
-                size="sm"
-                onClick={() => {
-                  setDepotId(physicalDepots[0]?.id || "");
-                  setCreateOpen(true);
-                }}
-              >
-                <IconPlus size={15} />
-                <span>Abrir Inventário</span>
-              </Button>
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                {inventories.length > 0 && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      setSearch("");
+                      setStatusFilter("ALL");
+                    }}
+                  >
+                    <span>Ver Todos</span>
+                  </Button>
+                )}
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => {
+                    setDepotId(physicalDepots[0]?.id || "");
+                    setCreateOpen(true);
+                  }}
+                >
+                  <IconPlus size={15} />
+                  <span>Abrir Inventário</span>
+                </Button>
+              </div>
             }
           />
         ) : (

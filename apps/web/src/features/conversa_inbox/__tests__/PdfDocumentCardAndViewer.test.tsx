@@ -1,6 +1,21 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const { mockPdfDestroy, mockGetDocument } = vi.hoisted(() => ({
+  mockPdfDestroy: vi.fn().mockResolvedValue(undefined),
+  mockGetDocument: vi.fn(),
+}));
+
+vi.mock("pdfjs-dist", () => ({
+  GlobalWorkerOptions: { workerSrc: "" },
+  getDocument: mockGetDocument,
+}));
+
+vi.mock("pdfjs-dist/build/pdf.worker.min.mjs?url", () => ({
+  default: "/assets/pdf.worker.mock.mjs",
+}));
+
 import { ChatDocumentCard } from "@/components/ui/chat-document-card";
 import { ConversaInboxView } from "@/features/conversa_inbox/ConversaInboxView";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
@@ -46,6 +61,26 @@ describe("EHB-SUY — <ChatDocumentCard />, <ChatPdfViewerModal /> e Menu de Set
   beforeEach(() => {
     window.localStorage.setItem("softforge_access_token", "tok-pdf-test");
     Element.prototype.scrollIntoView = vi.fn();
+    mockPdfDestroy.mockClear();
+    mockGetDocument.mockReset().mockImplementation(() => ({
+      promise: Promise.resolve({
+        numPages: 3,
+        destroy: mockPdfDestroy,
+        getPage: vi.fn(async (pageNumber: number) => ({
+          pageNumber,
+          getViewport: ({ scale }: { scale: number }) => ({
+            width: 595 * scale,
+            height: 842 * scale,
+          }),
+          render: vi.fn().mockReturnValue({
+            promise: Promise.resolve(),
+            cancel: vi.fn(),
+          }),
+        })),
+      }),
+      destroy: vi.fn(),
+    }));
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({} as never);
   });
 
   afterEach(() => {
@@ -259,12 +294,15 @@ describe("EHB-SUY — <ChatDocumentCard />, <ChatPdfViewerModal /> e Menu de Set
     expect(screen.getByTestId("chat-bubble-storage-action")).toBeInTheDocument();
     fireEvent.keyDown(window, { key: "Escape" });
 
-    // Clique no cartão PDF abre visualizador modal interno com Blob URL
+    // Clique no cartão PDF abre visualizador modal interno contínuo via pdfjs-dist
     await user.click(screen.getByText("contrato.pdf"));
     await waitFor(() => {
-      const iframe = screen.getByTestId("chat-pdf-viewer-iframe");
-      expect(iframe).toHaveAttribute("src", "blob:mock-pdf-1");
+      expect(screen.getByTestId("chat-pdf-viewer-pages")).toBeInTheDocument();
     });
+    expect(screen.queryByTestId("chat-pdf-viewer-iframe")).toBeNull();
+    expect(screen.getByTestId("chat-pdf-page-1")).toBeInTheDocument();
+    expect(screen.getByTestId("chat-pdf-page-3")).toBeInTheDocument();
+    expect(screen.getByTestId("chat-pdf-page-indicator")).toHaveTextContent("Página 1 de 3");
     expect(fetchMock).toHaveBeenCalled();
     expect(screen.getByRole("button", { name: /^Abrir$/ })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /^Baixar$/ })).toBeInTheDocument();
@@ -272,9 +310,9 @@ describe("EHB-SUY — <ChatDocumentCard />, <ChatPdfViewerModal /> e Menu de Set
 
     fireEvent.keyDown(window, { key: "Escape" });
     await waitFor(() => {
-      expect(screen.queryByTestId("chat-pdf-viewer-iframe")).toBeNull();
+      expect(screen.queryByTestId("chat-pdf-viewer-pages")).toBeNull();
     });
-    expect(revokeObjectUrlSpy).toHaveBeenCalledWith("blob:mock-pdf-1");
+    expect(mockPdfDestroy).toHaveBeenCalled();
 
     // Clique no cartão XLSX abre Estúdio de Arquivos (/storage/by-code/ARQ-0100)
     await user.click(screen.getByText("planilha.xlsx"));

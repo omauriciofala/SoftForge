@@ -152,12 +152,83 @@ export interface PessoasMoveResponse {
   source_trashed: boolean;
 }
 
+export type PessoasInviteStatus = "pending" | "used" | "expired" | "revoked";
+
 export interface PessoasInviteRead {
   id: string;
   token: string;
   default_role: string;
+  roles: string[];
+  invite_mode: string;
+  status: PessoasInviteStatus;
   expires_at: string;
   registration_path: string;
+  conversa_contact_id?: string | null;
+  conversa_contact_name?: string | null;
+  person_id?: string | null;
+  person_name?: string | null;
+  note?: string | null;
+  created_by_name?: string | null;
+  used_at?: string | null;
+  revoked_at?: string | null;
+  revoked_by_name?: string | null;
+  created_at?: string | null;
+}
+
+export interface PessoasInviteCreatePayload {
+  roles: string[];
+  default_role?: string;
+  expires_in_hours: 24 | 48 | 168;
+  conversa_contact_id?: string | null;
+  invite_mode?: "basic_person";
+  note?: string | null;
+}
+
+export interface InviteRoleOption {
+  value: string;
+  label: string;
+}
+
+export const INVITE_ROLE_DEFINITIONS: InviteRoleOption[] = [
+  { value: "customer", label: "Cliente" },
+  { value: "supplier", label: "Fornecedor" },
+  { value: "employee", label: "Colaborador" },
+  { value: "contact", label: "Contato" },
+  { value: "outsourced", label: "Terceirizado" },
+  { value: "seller", label: "Vendedor" },
+  { value: "driver", label: "Motorista" },
+  { value: "carrier", label: "Transportadora" },
+  { value: "requester", label: "Solicitante" },
+];
+
+export async function listRegistrationInvites(
+  workspaceId: string
+): Promise<PessoasInviteRead[]> {
+  const res = await AXIOS_INSTANCE.get<PessoasInviteRead[]>(
+    `/api/v1/workspaces/${workspaceId}/pessoas/invites`
+  );
+  return res.data || [];
+}
+
+export async function createRegistrationInvite(
+  workspaceId: string,
+  payload: PessoasInviteCreatePayload
+): Promise<PessoasInviteRead> {
+  const res = await AXIOS_INSTANCE.post<PessoasInviteRead>(
+    `/api/v1/workspaces/${workspaceId}/pessoas/invites`,
+    payload
+  );
+  return res.data;
+}
+
+export async function revokeRegistrationInvite(
+  workspaceId: string,
+  inviteId: string
+): Promise<PessoasInviteRead> {
+  const res = await AXIOS_INSTANCE.post<PessoasInviteRead>(
+    `/api/v1/workspaces/${workspaceId}/pessoas/invites/${inviteId}/revoke`
+  );
+  return res.data;
 }
 
 export interface RoleDefinition {
@@ -214,6 +285,57 @@ export const PERSON_ROLE_DEFINITIONS: RoleDefinition[] = [
 export function onlyDigits(raw: string | null | undefined): string {
   if (!raw) return "";
   return raw.replace(/\D+/g, "");
+}
+
+export function isValidCpf(raw: string | null | undefined): boolean {
+  const digits = onlyDigits(raw);
+  if (digits.length !== 11 || /^(\d)\1{10}$/.test(digits)) {
+    return false;
+  }
+  let sum = 0;
+  for (let i = 0; i < 9; i++) {
+    sum += Number(digits[i]) * (10 - i);
+  }
+  const d1 = ((sum * 10) % 11) % 10;
+  if (d1 !== Number(digits[9])) return false;
+
+  sum = 0;
+  for (let i = 0; i < 10; i++) {
+    sum += Number(digits[i]) * (11 - i);
+  }
+  const d2 = ((sum * 10) % 11) % 10;
+  return d2 === Number(digits[10]);
+}
+
+export function isValidCnpj(raw: string | null | undefined): boolean {
+  const digits = onlyDigits(raw);
+  if (digits.length !== 14 || /^(\d)\1{13}$/.test(digits)) {
+    return false;
+  }
+  const w1 = [5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2];
+  let sum = 0;
+  for (let i = 0; i < 12; i++) {
+    sum += Number(digits[i]) * w1[i];
+  }
+  let rem = sum % 11;
+  const d1 = rem < 2 ? 0 : 11 - rem;
+  if (d1 !== Number(digits[12])) return false;
+
+  const w2 = [6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2];
+  sum = 0;
+  for (let i = 0; i < 13; i++) {
+    sum += Number(digits[i]) * w2[i];
+  }
+  rem = sum % 11;
+  const d2 = rem < 2 ? 0 : 11 - rem;
+  return d2 === Number(digits[13]);
+}
+
+export function isValidCpfCnpj(raw: string | null | undefined): boolean {
+  const digits = onlyDigits(raw);
+  if (digits.length === 11) return isValidCpf(digits);
+  if (digits.length === 14) return isValidCnpj(digits);
+  return false;
 }
 
 export function formatCpfCnpj(raw: string | null | undefined): string {

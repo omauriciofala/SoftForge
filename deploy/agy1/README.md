@@ -69,7 +69,7 @@ Os arquivos reais com segredos e overrides específicos da máquina permanecem f
 | Redes externas do compose | `traefik` (overlay Swarm attachable) + `softforge-data` (bridge `--internal`) | Criar com `docker network create --driver overlay --attachable traefik` e `--driver bridge --internal softforge-data` |
 | Roteamento dinâmico Traefik | `/srv/docker/core/traefik/dynamic/{softforge-site,skills-site}.yml` | Substituir `Host(...)` e `certResolver` pelos domínios do novo servidor |
 
-Em produção no `agy1`, o script `/home/mol/Dev/CoreDebian/scripts/atualizar-producao.sh` preserva essas configurações em `/var/www/softforge.redepronta.com/docker-compose.agy1.yml` e separa estritamente a **camada de dados** (`postgres`, `redis`) da **camada de aplicação** (`api`, `worker`, `whatsapp-gateway`).
+Em produção no `agy1`, o script `/home/mol/Dev/CoreDebian/scripts/host/atualizar-producao.sh` preserva essas configurações em `/var/www/softforge.redepronta.com/docker-compose.agy1.yml` e separa estritamente a **camada de dados** (`postgres`, `redis`) da **camada de aplicação** (`api`, `worker`, `whatsapp-gateway`).
 
 ### Promoção Protegida, Janela de Manutenção e Política de Disponibilidade
 
@@ -77,7 +77,7 @@ Em produção no `agy1`, o script `/home/mol/Dev/CoreDebian/scripts/atualizar-pr
    - `atualizar-producao.sh` detecta drift de composição via `docker compose ... up -d --dry-run postgres redis` (tanto no `--dry-run` do script quanto na promoção real) e emite `[AVISO]` sem bloquear o deploy da API caso exista mudança pendente em `postgres`/`redis`.
    - Em deploys normais, os serviços de dados são garantidos com `up -d --no-recreate postgres redis`, redes declaradas faltantes são conectadas **a quente** via `docker network connect` (lendo `docker compose ... config --format json`) e o script aguarda `softforge-prod-postgres` e `softforge-prod-redis` ficarem `healthy` antes de subir exclusivamente a aplicação (`up -d --no-deps api worker whatsapp-gateway`).
 2. **Janela de manutenção intencional (`--allow-data-recreate`):**
-   - Quando houver mudança estrutural que realmente exija recriar `softforge-prod-postgres` ou `softforge-prod-redis` (ex.: upgrade de imagem ou flags de inicialização), execute `/home/mol/Dev/CoreDebian/scripts/atualizar-producao.sh --allow-data-recreate softforge.redepronta.com` (flag também aceita e repassada por `promover-versao.sh`).
+   - Quando houver mudança estrutural que realmente exija recriar `softforge-prod-postgres` ou `softforge-prod-redis` (ex.: upgrade de imagem ou flags de inicialização), execute `/home/mol/Dev/CoreDebian/scripts/host/atualizar-producao.sh --allow-data-recreate softforge.redepronta.com` (flag também aceita e repassada por `promover-versao.sh`).
    - Com `--allow-data-recreate`, o script exige que o backup canônico completo (`/home/mol/Dev/CoreDebian/.agents/skills/data-backup-ops/scripts/db-backup.sh`) conclua via `sudo` em modo **fail-fast** antes de recriar `postgres`/`redis`.
 3. **Política de comunicação de disponibilidade (réplica única):**
    - Como `softforge-prod-api` roda em réplica única no `agy1`, **evite afirmar "zero downtime" absoluto** em notas de release ou ADRs.

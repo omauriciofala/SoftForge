@@ -1082,4 +1082,137 @@ describe("App E-mail (`email` / `/mail/*`)", () => {
       expect(window.location.pathname).toBe("/mail/inbox");
     });
   });
+
+  it("permite selecionar remetente autorizado em /mail/config/smtp e preencher preset local (Stalwart)", async () => {
+    vi.spyOn(AXIOS_INSTANCE, "get").mockImplementation((async (url: string) => {
+      if (url.endsWith("/webmail/state")) {
+        return {
+          data: {
+            configured: true,
+            total_unread: 0,
+            personal_unread: 0,
+            shared_unread: 0,
+            folder_unreads: { inbox: 0, drafts: 0, spam: 0 },
+            personal_accounts: [],
+            shared_accounts: [],
+            accounts: [],
+            custom_mailboxes: [],
+            personal_smtp: null,
+          },
+        } as never;
+      }
+      if (url.endsWith("/webmail/smtp-config")) {
+        return {
+          data: {
+            is_configured: false,
+            is_enabled: true,
+            from_email: "mauricio@redepronta.com",
+            allowed_from_emails: [
+              "mauricio@redepronta.com",
+              "mauricio@uai21.com",
+              "diretoria@uai21.com",
+            ],
+            local_smtp_preset: {
+              from_email: "mauricio@uai21.com",
+              smtp_host: "mail.uai21.com",
+              smtp_port: 465,
+              security: "ssl",
+              smtp_username: "mauricio@uai21.com",
+            },
+            from_name: "Mauricio",
+            smtp_host: "",
+            smtp_port: 587,
+            security: "starttls",
+            smtp_username: "mauricio@redepronta.com",
+            has_password: false,
+          },
+        } as never;
+      }
+      if (
+        url.endsWith("/signatures") ||
+        url.endsWith("/admin/domains") ||
+        url.endsWith("/admin/accounts") ||
+        url.endsWith("/members") ||
+        url.includes("/mailboxes")
+      ) {
+        return { data: [] } as never;
+      }
+      return { data: { items: [], total: 0, has_more: false } } as never;
+    }) as never);
+
+    const putSpy = vi.spyOn(AXIOS_INSTANCE, "put").mockResolvedValueOnce({
+      data: {
+        is_configured: true,
+        is_enabled: true,
+        from_email: "mauricio@uai21.com",
+        allowed_from_emails: [
+          "mauricio@redepronta.com",
+          "mauricio@uai21.com",
+          "diretoria@uai21.com",
+        ],
+        local_smtp_preset: {
+          from_email: "mauricio@uai21.com",
+          smtp_host: "mail.uai21.com",
+          smtp_port: 465,
+          security: "ssl",
+          smtp_username: "mauricio@uai21.com",
+        },
+        from_name: "Mauricio",
+        smtp_host: "mail.uai21.com",
+        smtp_port: 465,
+        security: "ssl",
+        smtp_username: "mauricio@uai21.com",
+        has_password: true,
+      },
+    } as never);
+
+    window.history.replaceState(null, "", "/mail/config/smtp");
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <RouterProvider>
+          <WebmailView />
+        </RouterProvider>
+      </QueryClientProvider>
+    );
+
+    const fromSelect = (await screen.findByLabelText(/E-mail Remetente \(De\)/i)) as HTMLSelectElement;
+    expect(fromSelect.tagName).toBe("SELECT");
+
+    const presetBtn = await screen.findByRole("button", {
+      name: /Usar servidor local \(Stalwart\)/i,
+    });
+    fireEvent.click(presetBtn);
+
+    expect(fromSelect.value).toBe("mauricio@uai21.com");
+    expect((screen.getByLabelText(/Servidor SMTP \(Host\)/i) as HTMLInputElement).value).toBe(
+      "mail.uai21.com"
+    );
+    expect((screen.getByLabelText(/Porta/i) as HTMLInputElement).value).toBe("465");
+    expect((screen.getByLabelText(/Usuário SMTP/i) as HTMLInputElement).value).toBe(
+      "mauricio@uai21.com"
+    );
+    expect(
+      screen.getByText(/Enviar e-mail de teste para mauricio@uai21\.com/i)
+    ).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText(/Senha SMTP/i), {
+      target: { value: "senha-forte-uai21" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Salvar" }));
+
+    await waitFor(() => {
+      expect(putSpy).toHaveBeenCalledWith(
+        expect.stringContaining("/webmail/smtp-config"),
+        expect.objectContaining({
+          from_email: "mauricio@uai21.com",
+          smtp_host: "mail.uai21.com",
+          smtp_port: 465,
+          security: "ssl",
+          smtp_username: "mauricio@uai21.com",
+          smtp_password: "senha-forte-uai21",
+        })
+      );
+    });
+  });
 });

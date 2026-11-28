@@ -214,5 +214,5 @@ async def test_forward_media_album_and_caption_override_across_targets(client: A
     assert grp_msgs.status_code == 200
     g_items = grp_msgs.json()
     assert len(g_items) == 3
-    assert g_items[0]["body"] == "Legenda revisada no encaminhamento"
+    assert g_items[0]["body"] == "*Operador Forward:*\nLegenda revisada no encaminhamento"
     assert g_items[2]["body"] == "[image]"

@@ -112,6 +112,7 @@ describe("SuprimentosInventarioView — 3. Justificar Faltas (Linha em Branco Au
 
     render(<SuprimentosInventarioView />);
 
+    await user.click(await screen.findByRole("button", { name: "Todos" }));
     await waitFor(() => {
       expect(screen.getByText("INV-0001")).toBeInTheDocument();
     });
@@ -349,6 +350,7 @@ describe("SuprimentosInventarioView — 3. Justificar Faltas (Linha em Branco Au
 
     render(<SuprimentosInventarioView />);
 
+    await user.click(await screen.findByRole("button", { name: "Todos" }));
     await waitFor(() => {
       expect(screen.getByText("INV-0002")).toBeInTheDocument();
     });
@@ -527,6 +529,7 @@ describe("SuprimentosInventarioView — 3. Justificar Faltas (Linha em Branco Au
 
     const { unmount } = render(<SuprimentosInventarioView />);
 
+    await user.click(await screen.findByRole("button", { name: "Todos" }));
     await waitFor(() => {
       expect(screen.getByText("INV-0003")).toBeInTheDocument();
     });
@@ -731,6 +734,7 @@ describe("SuprimentosInventarioView — 3. Justificar Faltas (Linha em Branco Au
 
     render(<SuprimentosInventarioView />);
 
+    await user.click(await screen.findByRole("button", { name: "Todos" }));
     await waitFor(() => {
       expect(screen.getByText("INV-0004")).toBeInTheDocument();
     });
@@ -757,6 +761,180 @@ describe("SuprimentosInventarioView — 3. Justificar Faltas (Linha em Branco Au
     expect(newLineOptions).toContain("APLICADO EM CAMPO");
     expect(newLineOptions).toContain("SINISTRO CLIMÁTICO");
     expect(newLineOptions).not.toContain("MOTIVO LEGADO INATIVO");
+
+    getSpy.mockRestore();
+  });
+});
+
+describe("SuprimentosInventarioView — Filtro padrão Em Andamento e pílulas (/sup/inv)", () => {
+  it("inicia com a pílula 'Em Andamento' selecionada na ordem Em Andamento | Encerrados | Todos e filtra registros por status", async () => {
+    const user = userEvent.setup();
+    const mockBootstrap = {
+      kpis: EMPTY_SUPRIMENTOS_KPIS,
+      units: [],
+      departments: [],
+      operation_types: [],
+      depots: [],
+      materials: [],
+      services: [],
+      balances: [],
+      operations: [],
+      serials: [],
+      rfo_checks: [],
+      persons: [],
+      inventories: [
+        {
+          id: "inv-open-101",
+          workspace_id: "ws-sup-inv-1",
+          protocol: "INV-0101",
+          depot_id: "dep-p3-1",
+          depot_code: "P00306",
+          depot_name: "ALMOXARIFADO PARAUAPEBAS",
+          requester_person_id: null,
+          requester_person_name: null,
+          responsible_person_id: null,
+          responsible_person_name: null,
+          inventory_date: "2026-11-27",
+          closed_at: null,
+          status: "IN_PROGRESS" as const,
+          is_unified: false,
+          material_total: 10,
+          material_counted: 5,
+          divergent_items: 1,
+          serial_total: 0,
+          serial_counted: 0,
+          divergent_serials: 0,
+          notes: null,
+          created_at: "2026-11-27T09:00:00Z",
+          updated_at: "2026-11-27T09:00:00Z",
+          items_snapshot: [],
+        },
+        {
+          id: "inv-closed-102",
+          workspace_id: "ws-sup-inv-1",
+          protocol: "INV-0102",
+          depot_id: "dep-p3-2",
+          depot_code: "P00273",
+          depot_name: "ALMOXARIFADO IMPERATRIZ",
+          requester_person_id: null,
+          requester_person_name: null,
+          responsible_person_id: null,
+          responsible_person_name: null,
+          inventory_date: "2026-11-20",
+          closed_at: "2026-11-21T10:00:00Z",
+          status: "CLOSED" as const,
+          is_unified: false,
+          material_total: 8,
+          material_counted: 8,
+          divergent_items: 0,
+          serial_total: 0,
+          serial_counted: 0,
+          divergent_serials: 0,
+          notes: null,
+          created_at: "2026-11-20T09:00:00Z",
+          updated_at: "2026-11-21T10:00:00Z",
+          items_snapshot: [],
+        },
+      ],
+    };
+
+    const getSpy = vi
+      .spyOn(AXIOS_INSTANCE, "get")
+      .mockResolvedValue({ data: mockBootstrap });
+
+    render(<SuprimentosInventarioView />);
+
+    await waitFor(() => {
+      expect(screen.getByText("INV-0101")).toBeInTheDocument();
+    });
+
+    // INV-0102 (CLOSED) fica oculto por padrão porque "Em Andamento" é a pílula ativa
+    expect(screen.queryByText("INV-0102")).not.toBeInTheDocument();
+
+    const emAndamentoBtn = screen.getByRole("button", { name: "Em Andamento" });
+    const pillGroup = emAndamentoBtn.parentElement!;
+    const pills = within(pillGroup).getAllByRole("button");
+    expect(pills.map((p) => p.textContent?.trim())).toEqual([
+      "Em Andamento",
+      "Encerrados",
+      "Todos",
+    ]);
+    expect(emAndamentoBtn.className).toContain("text-primary");
+
+    // Alterna para Encerrados
+    await user.click(screen.getByRole("button", { name: "Encerrados" }));
+    expect(screen.getByText("INV-0102")).toBeInTheDocument();
+    expect(screen.queryByText("INV-0101")).not.toBeInTheDocument();
+
+    // Alterna para Todos
+    await user.click(screen.getByRole("button", { name: "Todos" }));
+    expect(screen.getByText("INV-0101")).toBeInTheDocument();
+    expect(screen.getByText("INV-0102")).toBeInTheDocument();
+
+    getSpy.mockRestore();
+  });
+
+  it("exibe 'Ver Todos' no estado vazio quando só existem inventários encerrados e revela a lista ao clicar", async () => {
+    const user = userEvent.setup();
+    const mockBootstrap = {
+      kpis: EMPTY_SUPRIMENTOS_KPIS,
+      units: [],
+      departments: [],
+      operation_types: [],
+      depots: [],
+      materials: [],
+      services: [],
+      balances: [],
+      operations: [],
+      serials: [],
+      rfo_checks: [],
+      persons: [],
+      inventories: [
+        {
+          id: "inv-closed-201",
+          workspace_id: "ws-sup-inv-1",
+          protocol: "INV-0201",
+          depot_id: "dep-p3-1",
+          depot_code: "P00306",
+          depot_name: "ALMOXARIFADO CENTRAL",
+          requester_person_id: null,
+          requester_person_name: null,
+          responsible_person_id: null,
+          responsible_person_name: null,
+          inventory_date: "2026-11-18",
+          closed_at: "2026-11-18T12:00:00Z",
+          status: "CLOSED" as const,
+          is_unified: false,
+          material_total: 5,
+          material_counted: 5,
+          divergent_items: 0,
+          serial_total: 0,
+          serial_counted: 0,
+          divergent_serials: 0,
+          notes: null,
+          created_at: "2026-11-18T09:00:00Z",
+          updated_at: "2026-11-18T12:00:00Z",
+          items_snapshot: [],
+        },
+      ],
+    };
+
+    const getSpy = vi
+      .spyOn(AXIOS_INSTANCE, "get")
+      .mockResolvedValue({ data: mockBootstrap });
+
+    render(<SuprimentosInventarioView />);
+
+    await waitFor(() => {
+      expect(screen.getByText("Nenhum inventário em andamento")).toBeInTheDocument();
+    });
+    expect(screen.getByRole("button", { name: "Abrir Inventário" })).toBeInTheDocument();
+
+    const verTodosBtn = screen.getByRole("button", { name: "Ver Todos" });
+    await user.click(verTodosBtn);
+
+    expect(screen.getByText("INV-0201")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Todos" }).className).toContain("text-primary");
 
     getSpy.mockRestore();
   });

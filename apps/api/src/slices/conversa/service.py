@@ -93,6 +93,7 @@ from src.slices.conversa.schemas import (
     WhatsAppNumberCheckItem,
     WhatsAppNumberCheckRequest,
     WhatsAppNumberCheckResponse,
+    is_valid_cpf_cnpj,
 )
 from src.slices.whatsapp.media_storage_bridge import (
     decode_base64_media_payload,
@@ -1036,21 +1037,26 @@ async def update_contact(
                 op_row.is_contact = False
 
         if req.create_person is not None:
-            doc_digits = normalize_digits(req.create_person.doc_num) or None
-            if doc_digits:
-                dup_p = await session.scalar(
-                    select(PessoasPerson).where(
-                        PessoasPerson.workspace_id == workspace_id,
-                        PessoasPerson.doc_num == doc_digits,
-                        PessoasPerson.is_trashed.is_(False),
-                    )
+            doc_digits = normalize_digits(req.create_person.doc_num)
+            if not is_valid_cpf_cnpj(doc_digits):
+                raise AppException(
+                    message="Informe um CPF (11 dígitos) ou CNPJ (14 dígitos) válido.",
+                    status_code=422,
+                    code="INVALID_PERSON_DOCUMENT",
                 )
-                if dup_p is not None:
-                    raise AppException(
-                        message=f"Já existe uma pessoa ativa com o CPF/CNPJ informado ({dup_p.name}).",
-                        status_code=409,
-                        code="PERSON_DOCUMENT_CONFLICT",
-                    )
+            dup_p = await session.scalar(
+                select(PessoasPerson).where(
+                    PessoasPerson.workspace_id == workspace_id,
+                    PessoasPerson.doc_num == doc_digits,
+                    PessoasPerson.is_trashed.is_(False),
+                )
+            )
+            if dup_p is not None:
+                raise AppException(
+                    message=f"Já existe uma pessoa ativa com o CPF/CNPJ informado ({dup_p.name}).",
+                    status_code=409,
+                    code="PERSON_DOCUMENT_CONFLICT",
+                )
 
             max_code = await session.scalar(
                 select(func.max(PessoasPerson.code)).where(
@@ -2442,6 +2448,12 @@ async def send_thread_message(
     ext_id = initial_ext_id
     clean_album_id = (req.album_id or "").strip()[:120] or None
     msg_status = "sent"
+    if req.sender_type == "ai":
+        resolved_sender_name = (req.sender_name or "").strip()[:160] or "IA"
+    else:
+        resolved_sender_name = await _resolve_operator_sender_name(
+            session, workspace_id, sender_user_id, req.sender_name
+        )
     resolved_media_url = req.media_url
     effective_b64 = req.media_data
     stored_file_obj = None
@@ -2468,7 +2480,7 @@ async def send_thread_message(
                 context_label=contact.name if contact else str(thread.id),
                 target_route=f"/crm/inbox?thread={thread.id}",
                 external_ref=initial_ext_id,
-                sender_name=req.sender_name or "Operador",
+                sender_name=resolved_sender_name,
                 caption=clean_body or None,
                 whatsapp_contact_id=contact.id if contact else None,
                 contact_phone=(contact.phone or contact.wa_identity) if contact else None,
@@ -2590,7 +2602,7 @@ async def send_thread_message(
         thread_id=thread.id,
         direction="outbound",
         sender_type=req.sender_type,
-        sender_name=req.sender_name or ("IA" if req.sender_type == "ai" else "Operador"),
+        sender_name=resolved_sender_name,
         message_type=req.message_type,
         body=effective_body,
         template_name=req.template_name,
@@ -4322,6 +4334,73 @@ async def list_group_messages(
     return items
 
 
+_GENERIC_OPERATOR_NAMES = frozenset({"operador", "você", "voce"})
+
+
+async def _resolve_operator_sender_name(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    sender_user_id: uuid.UUID | None,
+    explicit_sender_name: str | None = None,
+) -> str:
+    """Resolve nome do operador: explícito (não genérico) -> PessoasPerson.profile_name -> PessoasPerson.name -> User.full_name."""
+    explicit = (explicit_sender_name or "").strip()
+    if explicit and explicit.lower() not in _GENERIC_OPERATOR_NAMES:
+        return explicit[:160]
+
+    if sender_user_id is not None:
+        try:
+            from src.slices.pessoas.models import PessoasPerson
+
+            person = (
+                await session.scalars(
+                    select(PessoasPerson).where(
+                        PessoasPerson.workspace_id == workspace_id,
+                        PessoasPerson.user_id == sender_user_id,
+                        PessoasPerson.status == "active",
+                    )
+                )
+            ).first()
+            if person is not None:
+                prof = (person.profile_name or "").strip()
+                if prof and prof.lower() not in _GENERIC_OPERATOR_NAMES:
+                    return prof[:160]
+                pname = (person.name or "").strip()
+                if pname and pname.lower() not in _GENERIC_OPERATOR_NAMES:
+                    return pname[:160]
+        except ImportError:
+            pass
+
+        from src.slices.auth.models import User
+
+        auth_user = await session.get(User, sender_user_id)
+        if auth_user is not None:
+            fname = (auth_user.full_name or "").strip()
+            if fname and fname.lower() not in _GENERIC_OPERATOR_NAMES:
+                return fname[:160]
+
+    return "Operador"
+
+
+def _apply_group_sender_stamp(
+    body: str,
+    sender_name: str,
+    *,
+    message_type: str,
+    stamp_enabled: bool,
+) -> str:
+    """Aplica `*Nome do Perfil:*\\n<texto>` de forma idempotente em grupos (exceto áudio ou texto vazio)."""
+    if not stamp_enabled or message_type == "audio" or not body.strip():
+        return body
+    clean_name = sender_name.strip()
+    if not clean_name or clean_name.lower() in _GENERIC_OPERATOR_NAMES:
+        return body
+    prefix = f"*{clean_name}:*"
+    if body.startswith(prefix):
+        return body
+    return f"{prefix}\n{body}"
+
+
 async def create_group_message(
     session: AsyncSession,
     workspace_id: uuid.UUID,
@@ -4347,15 +4426,12 @@ async def create_group_message(
             code="EMPTY_MESSAGE",
         )
 
-    effective_sender_name = (req.sender_name or "").strip()
-    if not effective_sender_name and sender_user_id is not None:
-        from src.slices.auth.models import User
-
-        auth_user = await session.get(User, sender_user_id)
-        if auth_user and (auth_user.full_name or "").strip():
-            effective_sender_name = auth_user.full_name.strip()[:160]
-    if not effective_sender_name:
-        effective_sender_name = "Operador"
+    effective_sender_name = await _resolve_operator_sender_name(
+        session,
+        workspace_id,
+        sender_user_id,
+        req.sender_name,
+    )
 
     initial_ext_id = f"grp_{uuid.uuid4().hex[:12]}"
     ext_id = initial_ext_id
@@ -4476,13 +4552,28 @@ async def create_group_message(
                 req.message_type,
             )
 
+    outbound_body = clean_body
     msg_status = "sent" if req.direction == "outbound" else "delivered"
     if req.direction == "outbound":
+        stamp_flag = (
+            await session.execute(
+                select(ConversaAgentConfig.group_sender_stamp_enabled).where(
+                    ConversaAgentConfig.workspace_id == workspace_id
+                )
+            )
+        ).scalar_one_or_none()
+        stamp_enabled = True if stamp_flag is None else bool(stamp_flag)
+        outbound_body = _apply_group_sender_stamp(
+            clean_body,
+            effective_sender_name,
+            message_type=req.message_type,
+            stamp_enabled=stamp_enabled,
+        )
         gw_msg_id, gw_status, gw_media_url = await _dispatch_via_whatsapp_gateway(
             session=session,
             workspace_id=workspace_id,
             to_target=group.group_jid,
-            text_body=clean_body,
+            text_body=outbound_body,
             preferred_instance_name=group.instance_name,
             media_type=req.message_type,
             media_data=effective_b64,
@@ -4501,9 +4592,9 @@ async def create_group_message(
         msg_status = gw_status
 
     if req.message_type == "document":
-        effective_body = clean_body or clean_filename or "[document]"
+        effective_body = outbound_body or clean_filename or "[document]"
     else:
-        effective_body = clean_body or f"[{req.message_type}]"
+        effective_body = outbound_body or f"[{req.message_type}]"
 
     now = datetime.now(UTC)
     msg = ConversaWhatsAppGroupMessage(
@@ -4543,7 +4634,7 @@ async def create_group_message(
                 )
         except ImportError:
             pass
-    group.last_message_preview = f"{effective_sender_name}: {effective_body}"[:480]
+    group.last_message_preview = f"{effective_sender_name}: {clean_body or effective_body}"[:480]
     group.last_message_at = now
     group.is_monitored = True
     if req.direction == "inbound":
@@ -5371,6 +5462,7 @@ async def get_or_create_agent_config(
         workspace_id=workspace_id,
         agent_name="Assistente Conversa IA",
         is_enabled=True,
+        group_sender_stamp_enabled=True,
         model_provider="openai",
         model_name="gpt-4o-mini",
         system_prompt=(
@@ -5406,6 +5498,8 @@ async def update_agent_config(
         cfg.agent_name = req.agent_name.strip()
     if req.is_enabled is not None:
         cfg.is_enabled = req.is_enabled
+    if req.group_sender_stamp_enabled is not None:
+        cfg.group_sender_stamp_enabled = req.group_sender_stamp_enabled
     if req.model_provider is not None:
         cfg.model_provider = req.model_provider.strip()
     if req.model_name is not None:

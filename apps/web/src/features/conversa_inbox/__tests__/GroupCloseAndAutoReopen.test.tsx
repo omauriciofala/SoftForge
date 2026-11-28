@@ -310,7 +310,7 @@ describe("Tarefa #150 — Encerrar conversa em /crm/grupos, 2 abas paritárias e
     expect(screen.queryByRole("textbox", { name: "Autor da mensagem" })).toBeNull();
     expect(screen.queryByRole("switch", { name: "Enviado pela equipe" })).toBeNull();
 
-    // Envia mensagem pelo Enter com sender_name do usuário autenticado
+    // Envia mensagem pelo Enter sem enviar sender_name fixo (backend resolve Nome do Perfil)
     await user.type(textarea, "Segue atualização de obra{Enter}");
 
     await waitFor(() => {
@@ -319,7 +319,6 @@ describe("Tarefa #150 — Encerrar conversa em /crm/grupos, 2 abas paritárias e
         {
           body: "Segue atualização de obra",
           message_type: "text",
-          sender_name: "Maurício Operador",
         }
       );
     });

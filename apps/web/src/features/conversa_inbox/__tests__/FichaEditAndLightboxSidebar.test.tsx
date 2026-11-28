@@ -146,10 +146,8 @@ describe("Tarefas #147 & #148 — Modal Editar Contato na Ficha + Sidebar de Leg
       within(modal).getByText("Editar Contato & Vínculo com Pessoa")
     ).toBeTruthy();
 
-    // Seleciona a Pessoa existente (#99 — CONSTRUTORA PARAU LTDA); como o nome era numérico, adota "Carlos Campo"
-    const searchPersonTrigger = within(modal).getByRole("combobox");
-    await user.click(searchPersonTrigger);
-    await user.click(await screen.findByText(/#99 — CONSTRUTORA PARAU LTDA/i));
+    // Seleciona a Pessoa existente (#99 — CONSTRUTORA PARAU LTDA) direto na lista inteligente; como o nome era numérico, adota "Carlos Campo"
+    await user.click(await within(modal).findByText(/#99 — CONSTRUTORA PARAU LTDA/i));
 
     const saveBtn = within(modal).getByRole("button", { name: /^Salvar$/i });
     await user.click(saveBtn);

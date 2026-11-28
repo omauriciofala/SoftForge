@@ -20,7 +20,10 @@ export default defineConfig(({ mode }) => {
         output: {
           manualChunks(id) {
             if (!id.includes("node_modules")) return undefined;
-            if (id.includes("@xterm/")) {
+            if (id.includes("pdfjs-dist")) {
+            return "vendor-pdfjs";
+          }
+          if (id.includes("@xterm/")) {
               return "vendor-xterm";
             }
             if (id.includes("@tabler/icons-react")) {
