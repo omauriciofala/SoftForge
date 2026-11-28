@@ -54,8 +54,10 @@ import { Modal } from "@/components/ui/modal";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { SliceSettingsDrawer } from "@/components/ui/slice-settings-drawer";
 import { Switch } from "@/components/ui/switch";
+import { useIsMobile } from "@/core/mobile/useIsMobile";
 import { useRouter } from "@/core/router";
 import { useOptionalAuth } from "@/features/auth/AuthContext";
+import { useMobileViewport } from "@/features/dashboard/MobileShell";
 import {
   ChatConversationComposer,
   type ChatConversationComposerHandle,
@@ -1093,6 +1095,10 @@ export const ConversaGroupsView: React.FC<ConversaGroupsViewProps> = ({
   const canEditFavorites = Boolean(
     activeWorkspace && activeWorkspace.role !== "viewer"
   );
+  const isMobile = useIsMobile();
+  const { setMobileFullscreen } = useMobileViewport();
+  const isMobileRef = useRef(isMobile);
+  isMobileRef.current = isMobile;
   useExclusiveMediaPlayback();
 
   const [groups, setGroups] = useState<ConversaGroupItem[]>([]);
@@ -1362,6 +1368,7 @@ export const ConversaGroupsView: React.FC<ConversaGroupsViewProps> = ({
           ) {
             return curr;
           }
+          if (isMobileRef.current) return null;
           if (res.data.length === 0) return null;
           const firstVisible = allowArchived
             ? res.data[0]
@@ -1729,6 +1736,11 @@ export const ConversaGroupsView: React.FC<ConversaGroupsViewProps> = ({
     () => groups.find((g) => g.id === selectedGroupId) || null,
     [groups, selectedGroupId]
   );
+
+  useEffect(() => {
+    setMobileFullscreen(Boolean(isMobile && activeGroup));
+    return () => setMobileFullscreen(false);
+  }, [isMobile, activeGroup, setMobileFullscreen]);
 
   const groupReadConfig = useMemo(() => {
     const preferred =
@@ -2406,7 +2418,12 @@ export const ConversaGroupsView: React.FC<ConversaGroupsViewProps> = ({
   }
 
   return (
-    <div className="flex-1 flex h-full min-h-0 w-full min-w-0 overflow-hidden bg-background">
+    <div
+      className={cn(
+        "flex-1 flex h-full min-h-0 w-full min-w-0 overflow-hidden bg-background",
+        isMobile && activeGroup && "max-md:h-dvh"
+      )}
+    >
       {/* =====================================================================
           COLUNA 1 (SUB-SIDEBAR ESQUERDA): LISTA DE GRUPOS DE WHATSAPP
          ===================================================================== */}
@@ -2591,6 +2608,7 @@ export const ConversaGroupsView: React.FC<ConversaGroupsViewProps> = ({
         }}
         className={cn(
           "relative flex-1 flex flex-col h-full min-w-0 bg-background overflow-hidden",
+          isMobile && activeGroup && "max-md:h-dvh",
           !activeGroup && "max-md:hidden"
         )}
       >
@@ -2631,11 +2649,14 @@ export const ConversaGroupsView: React.FC<ConversaGroupsViewProps> = ({
               <div className="flex items-center gap-2.5 min-w-0">
                 <button
                   type="button"
-                  onClick={() => setSelectedGroupId(null)}
-                  className="md:hidden p-1.5 rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+                  onClick={() => {
+                    setSelectedGroupId(null);
+                    setIsFichaOpen(false);
+                  }}
+                  className="md:hidden h-10 w-10 flex items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground shrink-0"
                   aria-label="Voltar para a lista de grupos"
                 >
-                  <IconChevronLeft size={18} />
+                  <IconChevronLeft size={20} />
                 </button>
 
                 <button
@@ -2802,37 +2823,39 @@ export const ConversaGroupsView: React.FC<ConversaGroupsViewProps> = ({
                 </div>
               )}
 
-              <ChatConversationComposer
-                ref={composerRef}
-                workspaceId={activeWorkspace.id}
-                entityKey={activeGroup.id}
-                postMessagesUrl={`/api/v1/workspaces/${activeWorkspace.id}/conversa/groups/${activeGroup.id}/messages`}
-                mentionParticipants={participants}
-                replyTarget={replyTarget}
-                onCancelReply={() => setReplyTarget(null)}
-                onOptimisticSendStart={({ tempId, body, createdAt }) => {
-                  const gid = selectedGroupIdRef.current;
-                  if (!gid) return;
-                  setPendingMessages((prev) => [
-                    ...prev,
-                    {
-                      id: tempId,
-                      group_id: gid,
-                      sender_jid: "operator@softforge",
-                      sender_name: operatorName || "Operador",
-                      direction: "outbound",
-                      message_type: "text",
-                      body,
-                      status: "pending",
-                      created_at: createdAt,
-                    },
-                  ]);
-                }}
-                onOptimisticSendEnd={(tempId) => {
-                  setPendingMessages((prev) => prev.filter((pm) => pm.id !== tempId));
-                }}
-                onMessageSent={handleAfterGroupMessageSent}
-              />
+              <div className="shrink-0 max-md:pb-safe [&_textarea]:max-md:text-base [&_input]:max-md:text-base">
+                <ChatConversationComposer
+                  ref={composerRef}
+                  workspaceId={activeWorkspace.id}
+                  entityKey={activeGroup.id}
+                  postMessagesUrl={`/api/v1/workspaces/${activeWorkspace.id}/conversa/groups/${activeGroup.id}/messages`}
+                  mentionParticipants={participants}
+                  replyTarget={replyTarget}
+                  onCancelReply={() => setReplyTarget(null)}
+                  onOptimisticSendStart={({ tempId, body, createdAt }) => {
+                    const gid = selectedGroupIdRef.current;
+                    if (!gid) return;
+                    setPendingMessages((prev) => [
+                      ...prev,
+                      {
+                        id: tempId,
+                        group_id: gid,
+                        sender_jid: "operator@softforge",
+                        sender_name: operatorName || "Operador",
+                        direction: "outbound",
+                        message_type: "text",
+                        body,
+                        status: "pending",
+                        created_at: createdAt,
+                      },
+                    ]);
+                  }}
+                  onOptimisticSendEnd={(tempId) => {
+                    setPendingMessages((prev) => prev.filter((pm) => pm.id !== tempId));
+                  }}
+                  onMessageSent={handleAfterGroupMessageSent}
+                />
+              </div>
             </div>
 
             <ChatGalleryModal
@@ -2898,7 +2921,7 @@ export const ConversaGroupsView: React.FC<ConversaGroupsViewProps> = ({
       {isFichaOpen && activeGroup && (
         <aside
           aria-label="Ficha do Grupo"
-          className="w-80 h-full border-l border-border bg-card/40 flex flex-col shrink-0 overflow-hidden max-xl:fixed max-xl:right-0 max-xl:top-[var(--sf-shell-top-offset,48px)] max-xl:bottom-0 max-xl:z-30 max-xl:bg-card max-xl:shadow-xl"
+          className="w-80 h-full border-l border-border bg-card/40 flex flex-col shrink-0 overflow-hidden max-xl:fixed max-xl:right-0 max-xl:top-[var(--sf-shell-top-offset,48px)] max-xl:bottom-0 max-xl:z-30 max-xl:bg-card max-xl:shadow-xl max-md:inset-0 max-md:w-full max-md:top-0 max-md:z-50 max-md:bg-background max-md:pt-safe max-md:pb-safe"
         >
           <div className="h-14 px-4 border-b border-border flex items-center justify-between shrink-0 bg-card/60">
             <div className="flex items-center gap-2 min-w-0">
@@ -2912,9 +2935,9 @@ export const ConversaGroupsView: React.FC<ConversaGroupsViewProps> = ({
               onClick={toggleFichaPanel}
               title="Fechar painel da Ficha do Grupo"
               aria-label="Fechar painel da Ficha do Grupo"
-              className="p-1 rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+              className="h-9 w-9 flex items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
             >
-              <IconX size={15} />
+              <IconX size={16} />
             </button>
           </div>
 

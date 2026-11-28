@@ -178,7 +178,12 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(
     };
 
     return (
-      <div className={cn("border-t border-border bg-card px-4 py-3 shrink-0", className)}>
+      <div
+        className={cn(
+          "border-t border-border bg-card px-3 md:px-4 py-2.5 md:py-3 pb-safe shrink-0",
+          className
+        )}
+      >
         <div className="rounded-xl border border-border bg-background px-3 py-2.5 space-y-2 shadow-2xs focus-within:ring-1 focus-within:ring-primary">
           {label && inputId && (
             <label htmlFor={inputId} className="sr-only">
@@ -201,7 +206,7 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(
             }}
             placeholder={placeholder}
             disabled={disabled || isSending}
-            className="w-full resize-none bg-transparent text-sm leading-relaxed text-foreground placeholder:text-muted-foreground focus:outline-none overflow-hidden"
+            className="w-full resize-none bg-transparent text-base md:text-sm leading-relaxed text-foreground placeholder:text-muted-foreground focus:outline-none overflow-hidden"
           />
 
           <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-border/60">
@@ -220,7 +225,7 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(
                   size="sm"
                   data-testid={stopTestId}
                   onClick={onStop}
-                  className="h-7 px-3 text-xs gap-1.5"
+                  className="h-9 md:h-7 px-3.5 md:px-3 text-xs gap-1.5"
                 >
                   <IconPlayerStop size={14} />
                   <span>{stopLabel}</span>
@@ -231,7 +236,7 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(
                   size="sm"
                   disabled={disabled || isSending || !currentText.trim()}
                   onClick={() => void triggerSend()}
-                  className="h-7 px-3 text-xs gap-1.5"
+                  className="h-9 md:h-7 px-3.5 md:px-3 text-xs gap-1.5"
                 >
                   <IconSend size={14} stroke={1.9} />
                   <span>{sendLabel}</span>
