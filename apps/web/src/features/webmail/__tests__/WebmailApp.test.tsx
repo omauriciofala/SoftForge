@@ -1,8 +1,9 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { RouterProvider, useRouter } from "@/core/router";
 import { getRegisteredApps, getRegisteredFeatures } from "@/features/registry";
+import { WebmailReadingPane } from "../components/WebmailReadingPane";
 import { useWebmailSidebarContribution } from "../sidebar";
 import { WebmailView } from "../WebmailView";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
@@ -1214,5 +1215,151 @@ describe("App E-mail (`email` / `/mail/*`)", () => {
         })
       );
     });
+  });
+
+  it("NVJ-DYN: separa seções independentes (Endereços/Corpo/Anexos), usa dropdown Portal Responder ▾ na toolbar superior e remove barra do rodapé", async () => {
+    const onReplyAction = vi.fn();
+    render(
+      <WebmailReadingPane
+        loading={false}
+        onReplyAction={onReplyAction}
+        onMessageAction={vi.fn()}
+        onDownloadAttachment={vi.fn()}
+        onSaveAttachmentToStorage={vi.fn().mockResolvedValue(null)}
+        onOpenPersonModal={vi.fn()}
+        thread={{
+          thread_id: "th-nvj-1",
+          account_id: "acc-pessoal",
+          account_email: "mauricio@redepronta.com",
+          subject: "Proposta Comercial",
+          messages: [
+            {
+              id: "msg-single",
+              thread_id: "th-nvj-1",
+              account_id: "acc-pessoal",
+              account_email: "mauricio@redepronta.com",
+              subject: "Proposta Comercial",
+              from_addresses: [{ name: "Alice Remetente", email: "alice@cliente.com" }],
+              to_addresses: [{ name: "Mauricio", email: "mauricio@redepronta.com" }],
+              cc_addresses: [],
+              bcc_addresses: [],
+              reply_to_addresses: [],
+              received_at: "2026-11-28T10:00:00Z",
+              sent_at: "2026-11-28T10:00:00Z",
+              is_unread: false,
+              is_starred: false,
+              is_draft: false,
+              mailbox_ids: ["mb-inbox"],
+              html_body: "<p>Primeira mensagem individual</p>",
+              text_body: "Primeira mensagem individual",
+              attachments: [],
+              message_id_header: ["<m1@cliente.com>"],
+              references: [],
+              sender_person_id: null,
+              sender_person_name: null,
+            },
+            {
+              id: "msg-multi",
+              thread_id: "th-nvj-1",
+              account_id: "acc-pessoal",
+              account_email: "mauricio@redepronta.com",
+              subject: "Re: Proposta Comercial",
+              from_addresses: [{ name: "Bruno Diretor", email: "bruno@cliente.com" }],
+              to_addresses: [
+                { name: "Mauricio", email: "mauricio@redepronta.com" },
+                { name: "Financeiro", email: "fin@redepronta.com" },
+              ],
+              cc_addresses: [{ name: "Jurídico", email: "juridico@cliente.com" }],
+              bcc_addresses: [],
+              reply_to_addresses: [],
+              received_at: "2026-11-28T11:30:00Z",
+              sent_at: "2026-11-28T11:30:00Z",
+              is_unread: false,
+              is_starred: false,
+              is_draft: false,
+              mailbox_ids: ["mb-inbox"],
+              html_body: "<p>Segunda mensagem com Cc e anexo</p>",
+              text_body: "Segunda mensagem com Cc e anexo",
+              attachments: [
+                {
+                  part_id: "part-1",
+                  blob_id: "blob-1",
+                  name: "minuta.pdf",
+                  content_type: "application/pdf",
+                  size: 2048,
+                  cid: null,
+                  is_inline: false,
+                },
+              ],
+              message_id_header: ["<m2@cliente.com>"],
+              references: ["<m1@cliente.com>"],
+              sender_person_id: "pes-1",
+              sender_person_name: "Bruno Cliente",
+            },
+          ],
+        }}
+      />
+    );
+
+    // 1. Toolbar do rodapé removida: existe apenas 1 botão Responder e 1 botão Encaminhar na tela
+    expect(screen.getAllByRole("button", { name: /^Responder$/i })).toHaveLength(1);
+    expect(screen.getAllByRole("button", { name: /^Encaminhar$/i })).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: /^Responder a todos$/i })).toBeNull();
+
+    // 2. Mensagem ativa inicia sendo a última (msg-multi) com 3 seções independentes
+    const addrSection = screen.getByTestId("webmail-addresses-section");
+    const bodySection = screen.getByTestId("webmail-body-section");
+    const attSection = screen.getByTestId("webmail-attachments-section");
+    expect(addrSection).toBeInTheDocument();
+    expect(bodySection.querySelector("iframe")).toBeInTheDocument();
+    expect(within(attSection).getByText("Anexos (1)")).toBeInTheDocument();
+    expect(within(attSection).getByText("minuta.pdf")).toBeInTheDocument();
+
+    // Recolhido por padrão: exibe Para: resumido e NÃO exibe Cc:
+    expect(within(addrSection).getByTestId("webmail-addresses-summary")).toHaveTextContent(
+      /Mauricio <mauricio@redepronta\.com>/
+    );
+    expect(within(addrSection).queryByTestId("webmail-addresses-details")).toBeNull();
+    expect(within(addrSection).queryByText(/juridico@cliente\.com/)).toBeNull();
+
+    // Expandir endereços revela Cc: mantendo iframe do corpo visível intacto
+    fireEvent.click(screen.getByTestId("webmail-toggle-addresses-btn"));
+    expect(within(addrSection).getByTestId("webmail-addresses-details")).toHaveTextContent(
+      /juridico@cliente\.com/
+    );
+    expect(bodySection.querySelector("iframe")).toBeInTheDocument();
+
+    // 3. Dropdown Responder ▾ em Portal: com Cc, "Responder a todos" está habilitado
+    fireEvent.click(screen.getByTestId("webmail-reply-dropdown-trigger"));
+    const menuWithCc = screen.getByTestId("webmail-reply-dropdown-menu");
+    expect(menuWithCc.parentElement).toBe(document.body);
+    const replyAllEnabled = within(menuWithCc).getByRole("menuitem", {
+      name: "Responder a todos",
+    });
+    expect(replyAllEnabled).not.toBeDisabled();
+    fireEvent.click(replyAllEnabled);
+    expect(onReplyAction).toHaveBeenCalledWith(
+      "reply_all",
+      expect.objectContaining({ id: "msg-multi" })
+    );
+
+    // 4. Troca de mensagem ativa pelo card compacto da 1ª mensagem (destinatário único sem Cc)
+    fireEvent.click(screen.getByTestId("webmail-message-card-msg-single"));
+    expect(
+      screen.getByTestId("webmail-body-section").querySelector("iframe")?.getAttribute("srcdoc")
+    ).toContain("Primeira mensagem individual");
+
+    // 5. Na mensagem com 1 destinatário e sem Cc, Responder a todos aparece desabilitado e Responder atua sobre msg-single
+    fireEvent.click(screen.getByTestId("webmail-reply-dropdown-trigger"));
+    const menuSingle = screen.getByTestId("webmail-reply-dropdown-menu");
+    const replyAllDisabled = within(menuSingle).getByRole("menuitem", {
+      name: "Responder a todos",
+    });
+    expect(replyAllDisabled).toBeDisabled();
+    fireEvent.click(within(menuSingle).getByRole("menuitem", { name: "Responder" }));
+    expect(onReplyAction).toHaveBeenCalledWith(
+      "reply",
+      expect.objectContaining({ id: "msg-single" })
+    );
   });
 });
