@@ -15,6 +15,7 @@ import httpx
 from sqlalchemy import String, and_, case, cast, exists, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from src.config import settings
 from src.core.errors import AppException, NotFoundException
@@ -41,9 +42,12 @@ from src.slices.conversa.models import (
     ConversaLeadStageEvent,
     ConversaSocialInteraction,
     ConversaSocialPost,
+    ConversaSticker,
+    ConversaStickerPack,
     ConversaTemplate,
     ConversaThread,
     ConversaThreadMessage,
+    ConversaUserStickerPref,
     ConversaWhatsAppGroup,
     ConversaWhatsAppGroupMessage,
 )
@@ -85,6 +89,7 @@ from src.slices.conversa.schemas import (
     ConversaLeadStageMoveRequest,
     ConversaLeadUpdate,
     ConversaMessageDetailsUpdate,
+    ConversaMessageReactionResponse,
     ConversaResultsSummaryResponse,
     ConversaSidebarSummaryResponse,
     ConversaSocialInteractionCreate,
@@ -92,6 +97,15 @@ from src.slices.conversa.schemas import (
     ConversaSocialPostCreate,
     ConversaSocialReplyRequest,
     ConversaSocialStatusUpdate,
+    ConversaStickerFavoriteStateResponse,
+    ConversaStickerFromFileCreate,
+    ConversaStickerItemResponse,
+    ConversaStickerLibraryResponse,
+    ConversaStickerPackCreate,
+    ConversaStickerPackResponse,
+    ConversaStickerPackUpdate,
+    ConversaStickerStandaloneItem,
+    ConversaStickerUpdate,
     ConversaTemplateCreate,
     ConversaTemplateUpdate,
     ConversaThreadCreate,
@@ -2459,7 +2473,7 @@ async def _dispatch_via_whatsapp_gateway(
 
     clean_mentions = [str(m).strip() for m in (mentioned_jids or []) if str(m or "").strip()]
     payload: dict[str, Any]
-    if media_data and media_type in ("image", "video", "audio", "document"):
+    if media_data and media_type in ("image", "video", "audio", "document", "sticker"):
         raw_bytes_for_probe: bytes | None = None
         candidate_mime = media_mime_type
         if not media_data.startswith(("http://", "https://")) and is_generic_mime(candidate_mime):
@@ -2487,7 +2501,7 @@ async def _dispatch_via_whatsapp_gateway(
             "media_data": media_data,
             "filename": eff_filename,
             "mimetype": eff_mime,
-            "caption": text_body.strip(),
+            "caption": "" if media_type == "sticker" else text_body.strip(),
             "is_voice_note": is_voice_note,
         }
     else:
@@ -2739,7 +2753,7 @@ async def send_thread_message(
         "self" if (gw_quoted_id and orig_quoted is not None and orig_quoted.direction == "outbound") else None
     )
 
-    has_media_payload = req.message_type in ("image", "video", "audio", "document") or bool(
+    has_media_payload = req.message_type in ("image", "video", "audio", "document", "sticker") or bool(
         effective_b64 or resolved_media_url or stored_file_obj or clean_filename
     )
     inferred_mime: str | None = req.media_mime_type or (stored_file_obj.content_type if stored_file_obj else None)
@@ -2760,7 +2774,7 @@ async def send_thread_message(
             req.message_type,
             raw_bytes=probe_bytes,
         )
-        if req.message_type in ("image", "video", "audio", "document") and (
+        if req.message_type in ("image", "video", "audio", "document", "sticker") and (
             effective_b64 or resolved_media_url or stored_file_obj or clean_filename
         ):
             clean_filename = ensure_filename_with_extension(
@@ -2870,6 +2884,11 @@ async def send_thread_message(
         from src.slices.whatsapp.service import sync_contact_read_to_whatsapp_gateway
 
         await sync_contact_read_to_whatsapp_gateway(session, workspace_id, reply_targets)
+
+    if req.message_type == "sticker" and sender_user_id is not None:
+        used_sf_id = stored_file_obj.id if stored_file_obj else req.stored_file_id
+        if used_sf_id is not None:
+            await _record_user_sticker_usage(session, workspace_id, sender_user_id, used_sf_id)
 
     await session.commit()
     await session.refresh(msg)
@@ -4569,8 +4588,8 @@ def _apply_group_sender_stamp(
     message_type: str,
     stamp_enabled: bool,
 ) -> str:
-    """Aplica `*Nome do Perfil:*\\n<texto>` de forma idempotente em grupos (exceto áudio ou texto vazio)."""
-    if not stamp_enabled or message_type == "audio" or not body.strip():
+    """Aplica `*Nome do Perfil:*\\n<texto>` de forma idempotente em grupos (exceto áudio/figurinha ou texto vazio)."""
+    if not stamp_enabled or message_type in ("audio", "sticker") or not body.strip():
         return body
     clean_name = sender_name.strip()
     if not clean_name or clean_name.lower() in _GENERIC_OPERATOR_NAMES:
@@ -4696,7 +4715,7 @@ async def create_group_message(
     )
     gw_quoted_participant = resolved_quoted_participant if gw_quoted_id else None
 
-    has_group_media = req.message_type in ("image", "video", "audio", "document") or bool(
+    has_group_media = req.message_type in ("image", "video", "audio", "document", "sticker") or bool(
         effective_b64 or resolved_media_url or stored_file_obj or clean_filename
     )
     inferred_group_mime: str | None = req.media_mime_type or (
@@ -4723,7 +4742,7 @@ async def create_group_message(
             req.message_type,
             raw_bytes=probe_group_bytes,
         )
-        if req.message_type in ("image", "video", "audio", "document") and (
+        if req.message_type in ("image", "video", "audio", "document", "sticker") and (
             effective_b64 or resolved_media_url or stored_file_obj or clean_filename
         ):
             clean_filename = ensure_filename_with_extension(
@@ -4843,6 +4862,11 @@ async def create_group_message(
         ext_id,
         clean_album_id,
     )
+    if req.direction == "outbound" and req.message_type == "sticker" and sender_user_id is not None:
+        used_sf_id = stored_file_obj.id if stored_file_obj else req.stored_file_id
+        if used_sf_id is not None:
+            await _record_user_sticker_usage(session, workspace_id, sender_user_id, used_sf_id)
+
     await session.commit()
     await session.refresh(msg)
     await _finalize_message_storage_enrichment(
@@ -7148,6 +7172,1091 @@ async def list_favorite_folder_contacts(
 
     items.sort(key=_sort_key, reverse=True)
     return items
+
+
+# =========================================================================
+# 11. Pacotes de Figurinhas, Preferências e Reações (`conversa_stickers`)
+# =========================================================================
+
+
+def _storage_file_download_url(workspace_id: uuid.UUID, stored_file_id: uuid.UUID) -> str:
+    return f"/api/v1/workspaces/{workspace_id}/storage/files/{stored_file_id}/download"
+
+
+def _normalize_sticker_emojis(raw: Sequence[str] | None) -> list[str]:
+    if not raw:
+        return []
+    seen: set[str] = set()
+    cleaned: list[str] = []
+    for item in raw:
+        token = str(item or "").strip()[:16]
+        if token and token not in seen:
+            seen.add(token)
+            cleaned.append(token)
+            if len(cleaned) >= 16:
+                break
+    return cleaned
+
+
+def _infer_stored_file_is_animated(sf: Any, explicit: bool | None = None) -> bool:
+    if explicit is not None:
+        return bool(explicit)
+    meta = getattr(sf, "metadata_json", None)
+    if isinstance(meta, dict) and isinstance(meta.get("is_animated"), bool):
+        return bool(meta["is_animated"])
+    return False
+
+
+async def _record_user_sticker_usage(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    user_id: uuid.UUID,
+    stored_file_id: uuid.UUID,
+) -> None:
+    now = datetime.now(UTC)
+    stmt = select(ConversaUserStickerPref).where(
+        ConversaUserStickerPref.workspace_id == workspace_id,
+        ConversaUserStickerPref.user_id == user_id,
+        ConversaUserStickerPref.stored_file_id == stored_file_id,
+    )
+    pref = (await session.execute(stmt)).scalar_one_or_none()
+    if pref is None:
+        sticker_id = (
+            await session.execute(
+                select(ConversaSticker.id)
+                .where(
+                    ConversaSticker.workspace_id == workspace_id,
+                    ConversaSticker.stored_file_id == stored_file_id,
+                )
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        pref = ConversaUserStickerPref(
+            workspace_id=workspace_id,
+            user_id=user_id,
+            stored_file_id=stored_file_id,
+            sticker_id=sticker_id,
+            is_favorite=False,
+            use_count=1,
+            last_used_at=now,
+        )
+        session.add(pref)
+    else:
+        pref.use_count = int(pref.use_count or 0) + 1
+        pref.last_used_at = now
+        session.add(pref)
+
+
+async def _load_stored_files_map(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    file_ids: Sequence[uuid.UUID],
+) -> dict[uuid.UUID, Any]:
+    from src.slices.storage.models import StoredFile
+
+    unique_ids = list({fid for fid in file_ids if fid is not None})
+    if not unique_ids:
+        return {}
+    rows = (
+        (
+            await session.execute(
+                select(StoredFile).where(
+                    StoredFile.workspace_id == workspace_id,
+                    StoredFile.id.in_(unique_ids),
+                    StoredFile.is_trashed.is_(False),
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return {r.id: r for r in rows}
+
+
+def _serialize_sticker_pack(
+    pack: ConversaStickerPack,
+    workspace_id: uuid.UUID,
+    files_map: dict[uuid.UUID, Any],
+    prefs_map: dict[uuid.UUID, ConversaUserStickerPref],
+) -> ConversaStickerPackResponse:
+    items: list[ConversaStickerItemResponse] = []
+    for st in sorted(
+        pack.stickers or [],
+        key=lambda x: (x.sort_order, _ensure_utc(x.created_at) or datetime.min.replace(tzinfo=UTC)),
+    ):
+        sf = files_map.get(st.stored_file_id)
+        if sf is None:
+            continue
+        pref = prefs_map.get(st.stored_file_id)
+        items.append(
+            ConversaStickerItemResponse(
+                id=st.id,
+                pack_id=st.pack_id,
+                stored_file_id=st.stored_file_id,
+                media_url=_storage_file_download_url(workspace_id, st.stored_file_id),
+                filename=sf.filename,
+                label=st.label,
+                emojis=list(st.emojis_json or []),
+                keywords=st.keywords,
+                is_animated=_infer_stored_file_is_animated(sf, st.is_animated),
+                is_favorite=bool(pref.is_favorite) if pref is not None else False,
+                use_count=int(pref.use_count) if pref is not None else 0,
+                last_used_at=pref.last_used_at if pref is not None else None,
+                sort_order=st.sort_order,
+                created_at=st.created_at,
+            )
+        )
+
+    cover_id = pack.cover_stored_file_id
+    if cover_id and cover_id not in files_map:
+        cover_id = None
+    if cover_id is None and items:
+        cover_id = items[0].stored_file_id
+
+    return ConversaStickerPackResponse(
+        id=pack.id,
+        workspace_id=pack.workspace_id,
+        name=pack.name,
+        slug=pack.slug,
+        description=pack.description,
+        cover_stored_file_id=cover_id,
+        cover_media_url=_storage_file_download_url(workspace_id, cover_id) if cover_id else None,
+        sort_order=pack.sort_order,
+        stickers_count=len(items),
+        stickers=items,
+        created_at=pack.created_at,
+        updated_at=pack.updated_at,
+    )
+
+
+async def list_sticker_packs(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    user_id: uuid.UUID | None = None,
+) -> list[ConversaStickerPackResponse]:
+    packs = (
+        (
+            await session.execute(
+                select(ConversaStickerPack)
+                .options(selectinload(ConversaStickerPack.stickers))
+                .where(ConversaStickerPack.workspace_id == workspace_id)
+                .order_by(ConversaStickerPack.sort_order.asc(), ConversaStickerPack.created_at.asc())
+            )
+        )
+        .scalars()
+        .all()
+    )
+    file_ids: list[uuid.UUID] = []
+    for p in packs:
+        if p.cover_stored_file_id:
+            file_ids.append(p.cover_stored_file_id)
+        for st in p.stickers or []:
+            file_ids.append(st.stored_file_id)
+    files_map = await _load_stored_files_map(session, workspace_id, file_ids)
+
+    prefs_map: dict[uuid.UUID, ConversaUserStickerPref] = {}
+    if user_id is not None:
+        prefs = (
+            (
+                await session.execute(
+                    select(ConversaUserStickerPref).where(
+                        ConversaUserStickerPref.workspace_id == workspace_id,
+                        ConversaUserStickerPref.user_id == user_id,
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        prefs_map = {pr.stored_file_id: pr for pr in prefs}
+
+    return [_serialize_sticker_pack(p, workspace_id, files_map, prefs_map) for p in packs]
+
+
+async def create_sticker_pack(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    req: ConversaStickerPackCreate,
+    user_id: uuid.UUID | None = None,
+) -> ConversaStickerPackResponse:
+    clean_name = req.name.strip()
+    if not clean_name:
+        raise AppException(message="Informe o nome do pacote de figurinhas.", status_code=400)
+    slug = await generate_unique_slug(
+        session,
+        ConversaStickerPack,
+        raw_value=clean_name,
+        scope_filters=[ConversaStickerPack.workspace_id == workspace_id],
+        fallback="pacote",
+        max_length=140,
+    )
+    pack = ConversaStickerPack(
+        workspace_id=workspace_id,
+        name=clean_name,
+        slug=slug,
+        description=req.description.strip() if req.description and req.description.strip() else None,
+        sort_order=req.sort_order,
+        created_by_user_id=user_id,
+    )
+    session.add(pack)
+    await session.commit()
+    await session.refresh(pack)
+    return ConversaStickerPackResponse(
+        id=pack.id,
+        workspace_id=pack.workspace_id,
+        name=pack.name,
+        slug=pack.slug,
+        description=pack.description,
+        cover_stored_file_id=pack.cover_stored_file_id,
+        cover_media_url=None,
+        sort_order=pack.sort_order,
+        stickers_count=0,
+        stickers=[],
+        created_at=pack.created_at,
+        updated_at=pack.updated_at,
+    )
+
+
+async def update_sticker_pack(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    pack_id: uuid.UUID,
+    req: ConversaStickerPackUpdate,
+    user_id: uuid.UUID | None = None,
+) -> ConversaStickerPackResponse:
+    pack = (
+        await session.execute(
+            select(ConversaStickerPack)
+            .options(selectinload(ConversaStickerPack.stickers))
+            .where(
+                ConversaStickerPack.workspace_id == workspace_id,
+                ConversaStickerPack.id == pack_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if pack is None:
+        raise NotFoundException(message="Pacote de figurinhas não encontrado.")
+
+    if req.name is not None:
+        clean_name = req.name.strip()
+        if not clean_name:
+            raise AppException(message="Nome do pacote não pode ficar vazio.", status_code=400)
+        pack.name = clean_name
+    if req.description is not None:
+        pack.description = req.description.strip() or None
+    if req.cover_stored_file_id is not None:
+        files_map = await _load_stored_files_map(session, workspace_id, [req.cover_stored_file_id])
+        if req.cover_stored_file_id not in files_map:
+            raise NotFoundException(message="Arquivo de capa não encontrado neste workspace.")
+        pack.cover_stored_file_id = req.cover_stored_file_id
+    if req.sort_order is not None:
+        pack.sort_order = req.sort_order
+
+    session.add(pack)
+    await session.commit()
+    packs = await list_sticker_packs(session, workspace_id, user_id=user_id)
+    for item in packs:
+        if item.id == pack_id:
+            return item
+    raise NotFoundException(message="Pacote de figurinhas não encontrado.")
+
+
+async def delete_sticker_pack(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    pack_id: uuid.UUID,
+) -> None:
+    pack = (
+        await session.execute(
+            select(ConversaStickerPack).where(
+                ConversaStickerPack.workspace_id == workspace_id,
+                ConversaStickerPack.id == pack_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if pack is None:
+        raise NotFoundException(message="Pacote de figurinhas não encontrado.")
+    await session.delete(pack)
+    await session.commit()
+
+
+async def upload_stickers_to_pack(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    pack_id: uuid.UUID,
+    uploads: Sequence[tuple[str | None, str | None, bytes]],
+    *,
+    label: str | None = None,
+    keywords: str | None = None,
+    emojis: Sequence[str] | None = None,
+    user_id: uuid.UUID | None = None,
+) -> list[ConversaStickerItemResponse]:
+    from src.slices.conversa.sticker_media import prepare_sticker_webp
+    from src.slices.storage.module_hub import ingest_or_link_module_file
+
+    pack = (
+        await session.execute(
+            select(ConversaStickerPack).where(
+                ConversaStickerPack.workspace_id == workspace_id,
+                ConversaStickerPack.id == pack_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if pack is None:
+        raise NotFoundException(message="Pacote de figurinhas não encontrado.")
+    if not uploads:
+        raise AppException(message="Envie ao menos uma imagem para o pacote.", status_code=400)
+
+    max_order = (
+        await session.execute(
+            select(func.coalesce(func.max(ConversaSticker.sort_order), -1)).where(
+                ConversaSticker.workspace_id == workspace_id,
+                ConversaSticker.pack_id == pack.id,
+            )
+        )
+    ).scalar_one()
+    next_order = int(max_order or 0) + 1
+    norm_emojis = _normalize_sticker_emojis(emojis)
+    clean_keywords = keywords.strip()[:300] if keywords and keywords.strip() else None
+    clean_label = label.strip()[:120] if label and label.strip() else None
+
+    created_stickers: list[tuple[ConversaSticker, Any]] = []
+    for idx, (orig_fname, orig_ct, raw_bytes) in enumerate(uploads):
+        webp_bytes, webp_fname, is_anim = prepare_sticker_webp(raw_bytes, orig_fname, orig_ct)
+        sf = await ingest_or_link_module_file(
+            session=session,
+            workspace_id=workspace_id,
+            filename=webp_fname,
+            content_type="image/webp",
+            data=webp_bytes,
+            module_key="conversa",
+            context_group="stickers",
+            context_id=str(pack.id),
+            context_label=pack.name,
+            target_route="/crm/grupos",
+            user_id=user_id,
+            tags=["conversa", "sticker"],
+            metadata_json={"is_animated": is_anim, "pack_id": str(pack.id)},
+            commit=False,
+        )
+        existing = (
+            await session.execute(
+                select(ConversaSticker).where(
+                    ConversaSticker.pack_id == pack.id,
+                    ConversaSticker.stored_file_id == sf.id,
+                )
+            )
+        ).scalar_one_or_none()
+        if existing is None:
+            fallback_label = clean_label or (
+                (orig_fname or "").rsplit(".", 1)[0].replace("_", " ").replace("-", " ").strip()[:120]
+                or None
+            )
+            st = ConversaSticker(
+                workspace_id=workspace_id,
+                pack_id=pack.id,
+                stored_file_id=sf.id,
+                label=fallback_label,
+                emojis_json=norm_emojis,
+                keywords=clean_keywords,
+                is_animated=is_anim,
+                sort_order=next_order + idx,
+                created_by_user_id=user_id,
+            )
+            session.add(st)
+            await session.flush()
+            created_stickers.append((st, sf))
+        else:
+            if clean_label:
+                existing.label = clean_label
+            if norm_emojis:
+                existing.emojis_json = norm_emojis
+            if clean_keywords:
+                existing.keywords = clean_keywords
+            existing.is_animated = is_anim
+            session.add(existing)
+            created_stickers.append((existing, sf))
+
+        if pack.cover_stored_file_id is None:
+            pack.cover_stored_file_id = sf.id
+            session.add(pack)
+
+    await session.commit()
+    return [
+        ConversaStickerItemResponse(
+            id=st.id,
+            pack_id=st.pack_id,
+            stored_file_id=st.stored_file_id,
+            media_url=_storage_file_download_url(workspace_id, st.stored_file_id),
+            filename=sf.filename,
+            label=st.label,
+            emojis=list(st.emojis_json or []),
+            keywords=st.keywords,
+            is_animated=bool(st.is_animated),
+            is_favorite=False,
+            use_count=0,
+            last_used_at=None,
+            sort_order=st.sort_order,
+            created_at=st.created_at,
+        )
+        for st, sf in created_stickers
+    ]
+
+
+async def add_stored_file_to_sticker_pack(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    pack_id: uuid.UUID,
+    req: ConversaStickerFromFileCreate,
+    user_id: uuid.UUID | None = None,
+) -> ConversaStickerItemResponse:
+    pack = (
+        await session.execute(
+            select(ConversaStickerPack).where(
+                ConversaStickerPack.workspace_id == workspace_id,
+                ConversaStickerPack.id == pack_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if pack is None:
+        raise NotFoundException(message="Pacote de figurinhas não encontrado.")
+
+    files_map = await _load_stored_files_map(session, workspace_id, [req.stored_file_id])
+    sf = files_map.get(req.stored_file_id)
+    if sf is None:
+        raise NotFoundException(message="Arquivo de figurinha não encontrado neste workspace.")
+
+    existing = (
+        await session.execute(
+            select(ConversaSticker).where(
+                ConversaSticker.pack_id == pack.id,
+                ConversaSticker.stored_file_id == sf.id,
+            )
+        )
+    ).scalar_one_or_none()
+
+    norm_emojis = _normalize_sticker_emojis(req.emojis)
+    clean_label = req.label.strip()[:120] if req.label and req.label.strip() else None
+    clean_keywords = req.keywords.strip()[:300] if req.keywords and req.keywords.strip() else None
+    is_anim = _infer_stored_file_is_animated(sf)
+
+    if existing is None:
+        max_order = (
+            await session.execute(
+                select(func.coalesce(func.max(ConversaSticker.sort_order), -1)).where(
+                    ConversaSticker.workspace_id == workspace_id,
+                    ConversaSticker.pack_id == pack.id,
+                )
+            )
+        ).scalar_one()
+        st = ConversaSticker(
+            workspace_id=workspace_id,
+            pack_id=pack.id,
+            stored_file_id=sf.id,
+            label=clean_label,
+            emojis_json=norm_emojis,
+            keywords=clean_keywords,
+            is_animated=is_anim,
+            sort_order=int(max_order or 0) + 1,
+            created_by_user_id=user_id,
+        )
+        session.add(st)
+    else:
+        st = existing
+        if clean_label is not None:
+            st.label = clean_label
+        if norm_emojis:
+            st.emojis_json = norm_emojis
+        if clean_keywords is not None:
+            st.keywords = clean_keywords
+        session.add(st)
+
+    if pack.cover_stored_file_id is None:
+        pack.cover_stored_file_id = sf.id
+        session.add(pack)
+
+    await session.commit()
+    await session.refresh(st)
+    return ConversaStickerItemResponse(
+        id=st.id,
+        pack_id=st.pack_id,
+        stored_file_id=st.stored_file_id,
+        media_url=_storage_file_download_url(workspace_id, st.stored_file_id),
+        filename=sf.filename,
+        label=st.label,
+        emojis=list(st.emojis_json or []),
+        keywords=st.keywords,
+        is_animated=bool(st.is_animated),
+        is_favorite=False,
+        use_count=0,
+        last_used_at=None,
+        sort_order=st.sort_order,
+        created_at=st.created_at,
+    )
+
+
+async def update_sticker(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    sticker_id: uuid.UUID,
+    req: ConversaStickerUpdate,
+) -> ConversaStickerItemResponse:
+    st = (
+        await session.execute(
+            select(ConversaSticker).where(
+                ConversaSticker.workspace_id == workspace_id,
+                ConversaSticker.id == sticker_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if st is None:
+        raise NotFoundException(message="Figurinha não encontrada.")
+
+    if req.label is not None:
+        st.label = req.label.strip()[:120] or None
+    if req.emojis is not None:
+        st.emojis_json = _normalize_sticker_emojis(req.emojis)
+    if req.keywords is not None:
+        st.keywords = req.keywords.strip()[:300] or None
+    if req.sort_order is not None:
+        st.sort_order = req.sort_order
+
+    session.add(st)
+    await session.commit()
+    await session.refresh(st)
+    files_map = await _load_stored_files_map(session, workspace_id, [st.stored_file_id])
+    sf = files_map.get(st.stored_file_id)
+    return ConversaStickerItemResponse(
+        id=st.id,
+        pack_id=st.pack_id,
+        stored_file_id=st.stored_file_id,
+        media_url=_storage_file_download_url(workspace_id, st.stored_file_id),
+        filename=sf.filename if sf else "figurinha.webp",
+        label=st.label,
+        emojis=list(st.emojis_json or []),
+        keywords=st.keywords,
+        is_animated=bool(st.is_animated),
+        is_favorite=False,
+        use_count=0,
+        last_used_at=None,
+        sort_order=st.sort_order,
+        created_at=st.created_at,
+    )
+
+
+async def delete_sticker(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    sticker_id: uuid.UUID,
+) -> None:
+    st = (
+        await session.execute(
+            select(ConversaSticker).where(
+                ConversaSticker.workspace_id == workspace_id,
+                ConversaSticker.id == sticker_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if st is None:
+        raise NotFoundException(message="Figurinha não encontrada.")
+    await session.delete(st)
+    await session.commit()
+
+
+async def set_sticker_favorite(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    user_id: uuid.UUID,
+    stored_file_id: uuid.UUID,
+    is_favorite: bool,
+) -> ConversaStickerFavoriteStateResponse:
+    files_map = await _load_stored_files_map(session, workspace_id, [stored_file_id])
+    if stored_file_id not in files_map:
+        raise NotFoundException(message="Arquivo de figurinha não encontrado neste workspace.")
+
+    pref = (
+        await session.execute(
+            select(ConversaUserStickerPref).where(
+                ConversaUserStickerPref.workspace_id == workspace_id,
+                ConversaUserStickerPref.user_id == user_id,
+                ConversaUserStickerPref.stored_file_id == stored_file_id,
+            )
+        )
+    ).scalar_one_or_none()
+
+    if pref is None:
+        sticker_id = (
+            await session.execute(
+                select(ConversaSticker.id)
+                .where(
+                    ConversaSticker.workspace_id == workspace_id,
+                    ConversaSticker.stored_file_id == stored_file_id,
+                )
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        pref = ConversaUserStickerPref(
+            workspace_id=workspace_id,
+            user_id=user_id,
+            stored_file_id=stored_file_id,
+            sticker_id=sticker_id,
+            is_favorite=is_favorite,
+            use_count=0,
+            last_used_at=None,
+        )
+    else:
+        pref.is_favorite = is_favorite
+
+    session.add(pref)
+    await session.commit()
+    return ConversaStickerFavoriteStateResponse(
+        stored_file_id=stored_file_id,
+        is_favorite=is_favorite,
+    )
+
+
+async def get_sticker_library(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    user_id: uuid.UUID,
+) -> ConversaStickerLibraryResponse:
+    from src.slices.storage.models import StorageFileModuleLink, StoredFile
+
+    packs = (
+        (
+            await session.execute(
+                select(ConversaStickerPack)
+                .options(selectinload(ConversaStickerPack.stickers))
+                .where(ConversaStickerPack.workspace_id == workspace_id)
+                .order_by(ConversaStickerPack.sort_order.asc(), ConversaStickerPack.created_at.asc())
+            )
+        )
+        .scalars()
+        .all()
+    )
+    prefs = (
+        (
+            await session.execute(
+                select(ConversaUserStickerPref).where(
+                    ConversaUserStickerPref.workspace_id == workspace_id,
+                    ConversaUserStickerPref.user_id == user_id,
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    prefs_map: dict[uuid.UUID, ConversaUserStickerPref] = {pr.stored_file_id: pr for pr in prefs}
+
+    # Figurinhas recebidas no histórico do WhatsApp / Conversa (tag "sticker" ou link de sticker)
+    candidate_links = (
+        await session.execute(
+            select(StorageFileModuleLink.file_id)
+            .where(
+                StorageFileModuleLink.workspace_id == workspace_id,
+                StorageFileModuleLink.module_key == "conversa",
+                StorageFileModuleLink.context_group.in_(("groups", "direct")),
+            )
+            .order_by(StorageFileModuleLink.created_at.desc())
+            .limit(250)
+        )
+    ).scalars().all()
+
+    recent_sticker_files_rows = (
+        (
+            await session.execute(
+                select(StoredFile)
+                .where(
+                    StoredFile.workspace_id == workspace_id,
+                    StoredFile.is_trashed.is_(False),
+                    StoredFile.content_type == "image/webp",
+                )
+                .order_by(StoredFile.created_at.desc())
+                .limit(200)
+            )
+        )
+        .scalars()
+        .all()
+    )
+
+    sticker_file_ids_from_msgs: set[uuid.UUID] = set()
+    grp_sticker_urls = (
+        await session.execute(
+            select(ConversaWhatsAppGroupMessage.media_url)
+            .where(
+                ConversaWhatsAppGroupMessage.workspace_id == workspace_id,
+                ConversaWhatsAppGroupMessage.message_type == "sticker",
+                ConversaWhatsAppGroupMessage.media_url.is_not(None),
+            )
+            .order_by(ConversaWhatsAppGroupMessage.created_at.desc())
+            .limit(120)
+        )
+    ).scalars().all()
+    thr_sticker_urls = (
+        await session.execute(
+            select(ConversaThreadMessage.media_url)
+            .where(
+                ConversaThreadMessage.workspace_id == workspace_id,
+                ConversaThreadMessage.message_type == "sticker",
+                ConversaThreadMessage.media_url.is_not(None),
+            )
+            .order_by(ConversaThreadMessage.created_at.desc())
+            .limit(120)
+        )
+    ).scalars().all()
+    for m_url in (*grp_sticker_urls, *thr_sticker_urls):
+        if not m_url:
+            continue
+        m_match = re.search(r"/storage/files/([0-9a-fA-F-]{36})/download", m_url)
+        if m_match:
+            parsed = try_parse_uuid(m_match.group(1))
+            if parsed is not None:
+                sticker_file_ids_from_msgs.add(parsed)
+
+    all_file_ids: list[uuid.UUID] = []
+    sticker_by_file: dict[uuid.UUID, tuple[ConversaSticker, ConversaStickerPack]] = {}
+    for p in packs:
+        if p.cover_stored_file_id:
+            all_file_ids.append(p.cover_stored_file_id)
+        for st in p.stickers or []:
+            all_file_ids.append(st.stored_file_id)
+            if st.stored_file_id not in sticker_by_file:
+                sticker_by_file[st.stored_file_id] = (st, p)
+    for pr in prefs:
+        all_file_ids.append(pr.stored_file_id)
+    all_file_ids.extend(candidate_links)
+    all_file_ids.extend(sticker_file_ids_from_msgs)
+
+    files_map = await _load_stored_files_map(session, workspace_id, all_file_ids)
+    for sf in recent_sticker_files_rows:
+        files_map.setdefault(sf.id, sf)
+
+    serialized_packs = [
+        _serialize_sticker_pack(p, workspace_id, files_map, prefs_map) for p in packs
+    ]
+
+    def _to_standalone(sf_id: uuid.UUID) -> ConversaStickerStandaloneItem | None:
+        sf = files_map.get(sf_id)
+        if sf is None:
+            return None
+        pr = prefs_map.get(sf_id)
+        st_pack = sticker_by_file.get(sf_id)
+        st_obj = st_pack[0] if st_pack else None
+        pack_obj = st_pack[1] if st_pack else None
+        return ConversaStickerStandaloneItem(
+            stored_file_id=sf_id,
+            sticker_id=st_obj.id if st_obj else None,
+            pack_id=pack_obj.id if pack_obj else None,
+            pack_name=pack_obj.name if pack_obj else None,
+            media_url=_storage_file_download_url(workspace_id, sf_id),
+            filename=sf.filename,
+            label=st_obj.label if st_obj else None,
+            emojis=list(st_obj.emojis_json or []) if st_obj else [],
+            keywords=st_obj.keywords if st_obj else None,
+            is_animated=_infer_stored_file_is_animated(
+                sf, st_obj.is_animated if st_obj else None
+            ),
+            is_favorite=bool(pr.is_favorite) if pr is not None else False,
+            use_count=int(pr.use_count) if pr is not None else 0,
+            last_used_at=pr.last_used_at if pr is not None else None,
+            created_at=sf.created_at,
+        )
+
+    favorites_list: list[ConversaStickerStandaloneItem] = []
+    recents_prefs: list[ConversaUserStickerPref] = []
+    for pr in prefs:
+        if pr.is_favorite:
+            item = _to_standalone(pr.stored_file_id)
+            if item is not None:
+                favorites_list.append(item)
+        if (pr.use_count or 0) > 0 and pr.last_used_at is not None:
+            recents_prefs.append(pr)
+
+    recents_prefs.sort(
+        key=lambda x: _ensure_utc(x.last_used_at) or datetime.min.replace(tzinfo=UTC),
+        reverse=True,
+    )
+    recents_list: list[ConversaStickerStandaloneItem] = []
+    for pr in recents_prefs[:40]:
+        item = _to_standalone(pr.stored_file_id)
+        if item is not None:
+            recents_list.append(item)
+
+    received_candidates: list[Any] = []
+    seen_received: set[uuid.UUID] = set()
+    link_set = set(candidate_links)
+
+    for sf in sorted(
+        files_map.values(),
+        key=lambda f: _ensure_utc(f.created_at) or datetime.min.replace(tzinfo=UTC),
+        reverse=True,
+    ):
+        if sf.id in seen_received:
+            continue
+        tags_lower = {str(t).strip().lower() for t in (sf.tags or []) if t}
+        meta = sf.metadata_json if isinstance(sf.metadata_json, dict) else {}
+        is_chat_sticker = (
+            sf.id in sticker_file_ids_from_msgs
+            or ("sticker" in tags_lower and ("whatsapp" in tags_lower or sf.id in link_set or meta.get("origin_kind") in ("group", "thread")))
+        )
+        if is_chat_sticker:
+            seen_received.add(sf.id)
+            received_candidates.append(sf)
+            if len(received_candidates) >= 80:
+                break
+
+    received_list: list[ConversaStickerStandaloneItem] = []
+    for sf in received_candidates:
+        item = _to_standalone(sf.id)
+        if item is not None:
+            received_list.append(item)
+
+    return ConversaStickerLibraryResponse(
+        packs=serialized_packs,
+        favorites=favorites_list,
+        recents=recents_list,
+        received=received_list,
+    )
+
+
+async def _dispatch_reaction_via_whatsapp_gateway(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    *,
+    to_target: str,
+    message_external_id: str,
+    sender_jid: str,
+    emoji: str,
+    preferred_instance_name: str | None = None,
+) -> None:
+    chosen = await _resolve_connected_whatsapp_instance(
+        session,
+        workspace_id,
+        preferred_instance_name=preferred_instance_name,
+    )
+    if chosen is None:
+        return
+
+    payload = {
+        "to": to_target.strip(),
+        "message_id": message_external_id.strip(),
+        "sender_jid": sender_jid.strip(),
+        "emoji": emoji,
+    }
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            resp = await client.post(
+                f"{settings.WHATSAPP_GATEWAY_URL}/api/sessions/{chosen.id}/reactions",
+                json=payload,
+            )
+            if resp.status_code >= 400:
+                raise AppException(
+                    message=f"Erro ao enviar reação para o WhatsApp (HTTP {resp.status_code}).",
+                    status_code=502,
+                    code="WHATSAPP_REACTION_ERROR",
+                )
+    except AppException:
+        raise
+    except Exception as exc:
+        logger.warning(f"[Conversa->WhatsApp] Falha ao enviar reação para {to_target}: {exc}")
+
+
+async def _sync_whatsapp_message_reaction(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    external_id: str,
+    emoji: str,
+    operator_name: str,
+) -> None:
+    _ = operator_name
+    try:
+        from src.slices.whatsapp.models import WhatsAppMessage
+
+        wa_rows = (
+            (
+                await session.execute(
+                    select(WhatsAppMessage).where(
+                        WhatsAppMessage.workspace_id == workspace_id,
+                        WhatsAppMessage.external_id == external_id,
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        for w_row in wa_rows:
+            r_copy = dict(w_row.reactions_json or {})
+            if emoji:
+                r_copy["me"] = emoji
+            else:
+                r_copy.pop("me", None)
+            w_row.reactions_json = r_copy
+            session.add(w_row)
+    except ImportError:
+        pass
+
+
+async def react_to_group_message(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    group_id: uuid.UUID,
+    message_id: uuid.UUID,
+    emoji: str,
+    sender_user_id: uuid.UUID | None = None,
+) -> ConversaMessageReactionResponse:
+    group = (
+        await session.execute(
+            select(ConversaWhatsAppGroup).where(
+                ConversaWhatsAppGroup.workspace_id == workspace_id,
+                ConversaWhatsAppGroup.id == group_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if group is None:
+        raise NotFoundException(message="Grupo de WhatsApp não encontrado.")
+
+    msg = (
+        await session.execute(
+            select(ConversaWhatsAppGroupMessage).where(
+                ConversaWhatsAppGroupMessage.workspace_id == workspace_id,
+                ConversaWhatsAppGroupMessage.group_id == group.id,
+                ConversaWhatsAppGroupMessage.id == message_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if msg is None:
+        raise NotFoundException(message="Mensagem não encontrada neste grupo.")
+
+    ext_id = (msg.external_id or "").strip()
+    if not ext_id or _is_synthetic_message_external_id(ext_id):
+        raise AppException(
+            message="Esta mensagem ainda não possui identificador do WhatsApp para reação.",
+            status_code=400,
+            code="REACTION_TARGET_UNAVAILABLE",
+        )
+
+    clean_emoji = emoji.strip()[:32]
+    operator_name = await _resolve_operator_sender_name(session, workspace_id, sender_user_id, None)
+    sender_jid = "" if msg.direction == "outbound" else (msg.sender_jid or "")
+
+    await _dispatch_reaction_via_whatsapp_gateway(
+        session,
+        workspace_id,
+        to_target=group.group_jid,
+        message_external_id=ext_id,
+        sender_jid=sender_jid,
+        emoji=clean_emoji,
+        preferred_instance_name=group.instance_name,
+    )
+
+    reactions_copy = dict(msg.reactions_json or {})
+    if clean_emoji:
+        reactions_copy["me"] = {
+            "emoji": clean_emoji,
+            "sender_name": operator_name,
+            "is_from_me": True,
+            "updated_at": datetime.now(UTC).isoformat(),
+        }
+    else:
+        reactions_copy.pop("me", None)
+    msg.reactions_json = reactions_copy
+    session.add(msg)
+
+    await _sync_whatsapp_message_reaction(session, workspace_id, ext_id, clean_emoji, operator_name)
+    await session.commit()
+    await session.refresh(msg)
+
+    return ConversaMessageReactionResponse(
+        message_id=msg.id,
+        external_id=msg.external_id,
+        emoji=clean_emoji,
+        reactions_json=dict(msg.reactions_json or {}),
+    )
+
+
+async def react_to_thread_message(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    thread_id: uuid.UUID,
+    message_id: uuid.UUID,
+    emoji: str,
+    sender_user_id: uuid.UUID | None = None,
+) -> ConversaMessageReactionResponse:
+    thread = (
+        await session.execute(
+            select(ConversaThread).where(
+                ConversaThread.workspace_id == workspace_id,
+                ConversaThread.id == thread_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if thread is None:
+        raise NotFoundException(message="Conversa não encontrada.")
+
+    msg = (
+        await session.execute(
+            select(ConversaThreadMessage).where(
+                ConversaThreadMessage.workspace_id == workspace_id,
+                ConversaThreadMessage.thread_id == thread.id,
+                ConversaThreadMessage.id == message_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if msg is None:
+        raise NotFoundException(message="Mensagem não encontrada nesta conversa.")
+
+    ext_id = (msg.external_id or "").strip()
+    if not ext_id or _is_synthetic_message_external_id(ext_id):
+        raise AppException(
+            message="Esta mensagem ainda não possui identificador do WhatsApp para reação.",
+            status_code=400,
+            code="REACTION_TARGET_UNAVAILABLE",
+        )
+
+    clean_emoji = emoji.strip()[:32]
+    operator_name = await _resolve_operator_sender_name(session, workspace_id, sender_user_id, None)
+
+    contact = thread.contact or await session.get(ConversaContact, thread.contact_id)
+    target_phone = (contact.phone or contact.wa_identity) if contact else None
+    if thread.channel == "whatsapp" and not thread.is_test and target_phone:
+        sender_jid = (
+            ""
+            if msg.direction == "outbound"
+            else ((contact.wa_identity if contact else None) or target_phone)
+        )
+        await _dispatch_reaction_via_whatsapp_gateway(
+            session,
+            workspace_id,
+            to_target=target_phone,
+            message_external_id=ext_id,
+            sender_jid=sender_jid,
+            emoji=clean_emoji,
+        )
+
+    reactions_copy = dict(msg.reactions_json or {})
+    if clean_emoji:
+        reactions_copy["me"] = {
+            "emoji": clean_emoji,
+            "sender_name": operator_name,
+            "is_from_me": True,
+            "updated_at": datetime.now(UTC).isoformat(),
+        }
+    else:
+        reactions_copy.pop("me", None)
+    msg.reactions_json = reactions_copy
+    session.add(msg)
+
+    await _sync_whatsapp_message_reaction(session, workspace_id, ext_id, clean_emoji, operator_name)
+    await session.commit()
+    await session.refresh(msg)
+
+    return ConversaMessageReactionResponse(
+        message_id=msg.id,
+        external_id=msg.external_id,
+        emoji=clean_emoji,
+        reactions_json=dict(msg.reactions_json or {}),
+    )
+
 
 
 

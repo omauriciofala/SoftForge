@@ -111,6 +111,21 @@ import {
   downloadChatMediaFile,
   matchesLastMessageSearch,
 } from "@/features/conversa_inbox/components/chatMediaPresentation";
+import { ChatEmojiStickerPopover } from "@/features/conversa_inbox/components/ChatEmojiStickerPopover";
+import {
+  ChatMessageReactionsBar,
+  countMessageReactions,
+  normalizeMessageReactions,
+} from "@/features/conversa_inbox/components/ChatMessageReactions";
+import {
+  ChatStickerSaveToPackModal,
+  type ChatStickerSaveToPackTarget,
+} from "@/features/conversa_inbox/components/ChatStickerSaveToPackModal";
+import {
+  conversaStickersKeys,
+  reactToThreadMessage,
+  setStickerFavorite,
+} from "@/features/conversa_inbox/conversaStickersApi";
 import { useExclusiveMediaPlayback } from "@/features/conversa_inbox/components/exclusiveMediaPlayback";
 import {
   subscribeConversaAgentConfigUpdated,
@@ -222,6 +237,7 @@ interface ConversaThreadMessageItem {
   quoted_sender_name?: string | null;
   quoted_text?: string | null;
   external_id?: string | null;
+  reactions_json?: Record<string, unknown> | null;
   metadata_json?: Record<string, unknown> | null;
   template_name?: string | null;
   status: string;
@@ -378,14 +394,18 @@ function buildMessagesSignature(items: ConversaThreadMessageItem[]): string {
   const readCount = items.filter((m) => m.status === "read").length;
   const playedCount = items.filter((m) => m.status === "played").length;
   const failedCount = items.filter((m) => m.status === "failed").length;
+  const reactionsTotal = items.reduce(
+    (acc, m) => acc + countMessageReactions(m.reactions_json),
+    0
+  );
   const tail = items
     .slice(-20)
     .map(
       (m) =>
-        `${m.id}:${m.status}:${m.delivered_at || ""}:${m.read_at || ""}:${m.played_at || ""}:${m.media_deleted ? 1 : 0}:${m.stored_file_code || ""}:${m.media_url || ""}:${m.media_thumbnail_url || ""}:${m.media_page_count ?? ""}:${m.quoted_message_id || ""}:${m.body.slice(0, 64)}:${Object.keys(m.metadata_json || {}).length}:${m.transcription_status || ""}:${(m.transcription_text || "").slice(0, 32)}`
+        `${m.id}:${m.status}:${m.delivered_at || ""}:${m.read_at || ""}:${m.played_at || ""}:${countMessageReactions(m.reactions_json)}:${JSON.stringify(m.reactions_json || {})}:${m.media_deleted ? 1 : 0}:${m.stored_file_code || ""}:${m.media_url || ""}:${m.media_thumbnail_url || ""}:${m.media_page_count ?? ""}:${m.quoted_message_id || ""}:${m.body.slice(0, 64)}:${Object.keys(m.metadata_json || {}).length}:${m.transcription_status || ""}:${(m.transcription_text || "").slice(0, 32)}`
     )
     .join(",");
-  return `${items.length}|${transcribedCount}|${deliveredCount}:${readCount}:${playedCount}:${failedCount}|${first.id}|${last.id}|${tail}`;
+  return `${items.length}|${transcribedCount}|${reactionsTotal}|${deliveredCount}:${readCount}:${playedCount}:${failedCount}|${first.id}|${last.id}|${tail}`;
 }
 
 interface InboxThreadListItemsProps {
@@ -606,6 +626,12 @@ interface InboxMessageTimelineProps {
   transcriptionErrorsById: Record<string, string>;
   onTranscribeMessage: (messageId: string, force?: boolean) => void;
   onConfigureProviders: () => void;
+  canMutateStickersAndReactions: boolean;
+  favoriteStickerIds: Set<string>;
+  onReactMessage: (msg: ConversaThreadMessageItem, emoji: string) => void;
+  onOpenReactionPicker: (msg: ConversaThreadMessageItem) => void;
+  onToggleStickerFavorite: (storedFileId: string, nextFavorite: boolean) => void;
+  onSaveStickerToPack: (msg: ConversaThreadMessageItem) => void;
 }
 
 const InboxMessageTimeline: React.FC<InboxMessageTimelineProps> = React.memo(
@@ -631,6 +657,12 @@ const InboxMessageTimeline: React.FC<InboxMessageTimelineProps> = React.memo(
     transcriptionErrorsById,
     onTranscribeMessage,
     onConfigureProviders,
+    canMutateStickersAndReactions,
+    favoriteStickerIds,
+    onReactMessage,
+    onOpenReactionPicker,
+    onToggleStickerFavorite,
+    onSaveStickerToPack,
   }) => {
     const audioHandlesRef = useRef<Map<string, ChatAudioPlaybackHandle>>(new Map());
     const registerAudioHandle = useCallback(
@@ -874,6 +906,8 @@ const InboxMessageTimeline: React.FC<InboxMessageTimelineProps> = React.memo(
           const m = entry.message;
           const isOutbound = m.direction === "outbound";
           const isDoc = m.message_type === "document";
+          const isSticker =
+            m.message_type === "sticker" && Boolean(m.media_url) && !m.media_deleted;
           const docMeta = isDoc
             ? resolveChatDocumentMeta(
                 m.body,
@@ -890,7 +924,9 @@ const InboxMessageTimeline: React.FC<InboxMessageTimelineProps> = React.memo(
             : null;
           const shouldRenderBodyText = isDoc
             ? Boolean(docMeta?.caption)
-            : Boolean(singleMediaCaption);
+            : m.message_type === "sticker"
+              ? false
+              : Boolean(singleMediaCaption);
           const bodyTextForContacts = shouldRenderBodyText
             ? ((isDoc ? docMeta?.caption : singleMediaCaption) || "")
             : "";
@@ -908,6 +944,14 @@ const InboxMessageTimeline: React.FC<InboxMessageTimelineProps> = React.memo(
                 Boolean(docMeta) &&
                 isPdfDocument(docMeta?.ext, m.media_mime_type) &&
                 Boolean(m.media_thumbnail_url)));
+          const canReactThisMessage =
+            canMutateStickersAndReactions &&
+            Boolean(m.external_id && !/^(out|in|grp|sim)_/.test(m.external_id));
+          const myReactionEmoji =
+            normalizeMessageReactions(m.reactions_json).find((r) => r.isFromMe)?.emoji || null;
+          const isStickerFav = Boolean(
+            m.stored_file_id && favoriteStickerIds.has(m.stored_file_id)
+          );
 
           return (
             <React.Fragment key={m.id}>
@@ -921,19 +965,47 @@ const InboxMessageTimeline: React.FC<InboxMessageTimelineProps> = React.memo(
                     "ring-2 ring-primary bg-primary/10 p-1.5 -m-1.5"
                 )}
               >
+              <div className={cn("flex flex-col max-w-[82%] lg:max-w-[68%]", isOutbound ? "items-end" : "items-start")}>
               <div
                 className={cn(
-                  "group/bubble relative max-w-[82%] lg:max-w-[68%] rounded-2xl px-4 py-2.5 text-xs space-y-1.5 shadow-2xs",
-                  getChatBubbleSurfaceClass(isOutbound)
+                  "group/bubble relative w-full rounded-2xl text-xs space-y-1.5 shadow-2xs",
+                  isSticker
+                    ? "px-3 py-2 bg-card/90 text-foreground border border-border/60"
+                    : cn("px-4 py-2.5", getChatBubbleSurfaceClass(isOutbound))
                 )}
               >
                 <ChatBubbleHoverMenu
                   onReply={() => onReplyMessage(m)}
                   onForward={!m.media_deleted ? () => onForwardMessage([m]) : undefined}
+                  onReactEmoji={
+                    canReactThisMessage ? (emoji) => onReactMessage(m, emoji) : undefined
+                  }
+                  activeMyReaction={myReactionEmoji}
+                  onOpenReactionPicker={
+                    canReactThisMessage ? () => onOpenReactionPicker(m) : undefined
+                  }
+                  onToggleStickerFavorite={
+                    canMutateStickersAndReactions &&
+                    m.message_type === "sticker" &&
+                    m.stored_file_id &&
+                    !m.media_deleted
+                      ? () => onToggleStickerFavorite(m.stored_file_id!, !isStickerFav)
+                      : undefined
+                  }
+                  isStickerFavorite={isStickerFav}
+                  onSaveStickerToPack={
+                    canMutateStickersAndReactions &&
+                    m.message_type === "sticker" &&
+                    m.stored_file_id &&
+                    m.media_url &&
+                    !m.media_deleted
+                      ? () => onSaveStickerToPack(m)
+                      : undefined
+                  }
                   onDownload={
                     m.media_url &&
                     !m.media_deleted &&
-                    ["audio", "image", "video", "document"].includes(m.message_type)
+                    ["audio", "image", "video", "document", "sticker"].includes(m.message_type)
                       ? () => {
                           void downloadChatMediaFile(
                             m.media_url!,
@@ -1040,6 +1112,17 @@ const InboxMessageTimeline: React.FC<InboxMessageTimelineProps> = React.memo(
                         />
                       </button>
                     )}
+                    {m.media_url && m.message_type === "sticker" && (
+                      <div className="my-1 flex justify-center">
+                        <img
+                          src={withAuthMediaUrl(m.media_url)}
+                          alt="Figurinha"
+                          loading="lazy"
+                          data-testid={`chat-sticker-img-${m.id}`}
+                          className="h-36 w-36 sm:h-40 sm:w-40 object-contain select-none"
+                        />
+                      </div>
+                    )}
                     {m.media_url && m.message_type === "video" && (
                       <video
                         controls
@@ -1126,6 +1209,15 @@ const InboxMessageTimeline: React.FC<InboxMessageTimelineProps> = React.memo(
                       : undefined
                   }
                 />
+              </div>
+              <ChatMessageReactionsBar
+                reactionsJson={m.reactions_json}
+                isOutbound={isOutbound}
+                fallbackPeerName={contactName || "Contato"}
+                onToggleMyReaction={
+                  canReactThisMessage ? (emoji) => onReactMessage(m, emoji) : undefined
+                }
+              />
               </div>
               </div>
             </React.Fragment>
@@ -1342,6 +1434,11 @@ export const ConversaInboxView: React.FC<ConversaInboxViewProps> = ({
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
   const [highlightedMsgId, setHighlightedMsgId] = useState<string | null>(null);
   const highlightTimeoutRef = useRef<number | null>(null);
+  const [reactionPickerTarget, setReactionPickerTarget] =
+    useState<ConversaThreadMessageItem | null>(null);
+  const [saveStickerTarget, setSaveStickerTarget] =
+    useState<ChatStickerSaveToPackTarget | null>(null);
+  const [favoriteStickerIds, setFavoriteStickerIds] = useState<Set<string>>(() => new Set());
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const messagesContainerRef = useRef<HTMLDivElement>(null);
@@ -2112,6 +2209,75 @@ export const ConversaInboxView: React.FC<ConversaInboxViewProps> = ({
       setForwardPayload(built);
     }
   }, []);
+
+  const handleReactMessage = useCallback(
+    async (msg: ConversaThreadMessageItem, emoji: string) => {
+      if (!activeWorkspace || !selectedThreadIdRef.current) return;
+      const threadId = selectedThreadIdRef.current;
+      const prevReactions = msg.reactions_json || {};
+      const nextReactions: Record<string, unknown> = { ...prevReactions };
+      if (emoji) {
+        nextReactions.me = {
+          emoji,
+          sender_name: "Você",
+          is_from_me: true,
+          updated_at: new Date().toISOString(),
+        };
+      } else {
+        delete nextReactions.me;
+      }
+
+      setMessages((prev) =>
+        prev.map((item) =>
+          item.id === msg.id ? { ...item, reactions_json: nextReactions } : item
+        )
+      );
+
+      try {
+        const res = await reactToThreadMessage(activeWorkspace.id, threadId, msg.id, emoji);
+        setMessages((prev) =>
+          prev.map((item) =>
+            item.id === msg.id ? { ...item, reactions_json: res.reactions_json } : item
+          )
+        );
+      } catch {
+        setMessages((prev) =>
+          prev.map((item) =>
+            item.id === msg.id ? { ...item, reactions_json: prevReactions } : item
+          )
+        );
+      }
+    },
+    [activeWorkspace]
+  );
+
+  const handleToggleTimelineStickerFavorite = useCallback(
+    async (storedFileId: string, nextFavorite: boolean) => {
+      if (!activeWorkspace) return;
+      setFavoriteStickerIds((prev) => {
+        const next = new Set(prev);
+        if (nextFavorite) next.add(storedFileId);
+        else next.delete(storedFileId);
+        return next;
+      });
+      try {
+        await setStickerFavorite(activeWorkspace.id, storedFileId, nextFavorite);
+        if (queryClient) {
+          void queryClient.invalidateQueries({
+            queryKey: conversaStickersKeys.library(activeWorkspace.id),
+          });
+        }
+      } catch {
+        setFavoriteStickerIds((prev) => {
+          const next = new Set(prev);
+          if (nextFavorite) next.delete(storedFileId);
+          else next.add(storedFileId);
+          return next;
+        });
+      }
+    },
+    [activeWorkspace, queryClient]
+  );
 
   const handleOpenForwardByMessageId = useCallback(
     (messageId: string) => {
@@ -3112,6 +3278,21 @@ export const ConversaInboxView: React.FC<ConversaInboxViewProps> = ({
                   transcriptionErrorsById={transcriptionErrorsById}
                   onTranscribeMessage={handleTranscribeMessage}
                   onConfigureProviders={handleConfigureProviders}
+                  canMutateStickersAndReactions={canEditFavorites}
+                  favoriteStickerIds={favoriteStickerIds}
+                  onReactMessage={(msg, emoji) => void handleReactMessage(msg, emoji)}
+                  onOpenReactionPicker={(msg) => setReactionPickerTarget(msg)}
+                  onToggleStickerFavorite={(sfId, nextFav) =>
+                    void handleToggleTimelineStickerFavorite(sfId, nextFav)
+                  }
+                  onSaveStickerToPack={(msg) => {
+                    if (msg.stored_file_id && msg.media_url) {
+                      setSaveStickerTarget({
+                        storedFileId: msg.stored_file_id,
+                        mediaUrl: msg.media_url,
+                      });
+                    }
+                  }}
                 />
                 <div ref={messagesEndRef} />
               </div>
@@ -3141,6 +3322,7 @@ export const ConversaInboxView: React.FC<ConversaInboxViewProps> = ({
                     : undefined
                 }
                 replyTarget={replyTarget}
+                canManageStickers={canEditFavorites}
                 onCancelReply={() => setReplyTarget(null)}
                 onOptimisticSendStart={({ tempId, body, createdAt }) => {
                   const tid = selectedThreadIdRef.current;
@@ -4012,6 +4194,39 @@ export const ConversaInboxView: React.FC<ConversaInboxViewProps> = ({
               </div>
             )}
           </div>
+        </Modal>
+      )}
+
+      {activeWorkspace && (
+        <ChatStickerSaveToPackModal
+          open={Boolean(saveStickerTarget)}
+          onClose={() => setSaveStickerTarget(null)}
+          workspaceId={activeWorkspace.id}
+          target={saveStickerTarget}
+        />
+      )}
+
+      {activeWorkspace && (
+        <Modal
+          open={Boolean(reactionPickerTarget)}
+          onClose={() => setReactionPickerTarget(null)}
+          title="Reagir à mensagem"
+          size="sm"
+        >
+          <ChatEmojiStickerPopover
+            open={Boolean(reactionPickerTarget)}
+            onClose={() => setReactionPickerTarget(null)}
+            workspaceId={activeWorkspace.id}
+            mode="emoji-only"
+            recentScopeKey={activeWorkspace.id}
+            onSelectEmoji={(emoji) => {
+              if (reactionPickerTarget) {
+                void handleReactMessage(reactionPickerTarget, emoji);
+              }
+              setReactionPickerTarget(null);
+            }}
+            className="static w-full border-0 shadow-none mb-0"
+          />
         </Modal>
       )}
     </div>

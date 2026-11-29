@@ -1,7 +1,7 @@
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Path, Query, status
+from fastapi import APIRouter, Depends, File, Form, Path, Query, UploadFile, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.database import get_db
@@ -48,6 +48,8 @@ from src.slices.conversa.schemas import (
     ConversaLeadStageMoveRequest,
     ConversaLeadUpdate,
     ConversaMessageDetailsUpdate,
+    ConversaMessageReactionRequest,
+    ConversaMessageReactionResponse,
     ConversaMetaDiscoverRequest,
     ConversaResultsSummaryResponse,
     ConversaSidebarSummaryResponse,
@@ -57,6 +59,14 @@ from src.slices.conversa.schemas import (
     ConversaSocialPostResponse,
     ConversaSocialReplyRequest,
     ConversaSocialStatusUpdate,
+    ConversaStickerFavoriteStateResponse,
+    ConversaStickerFromFileCreate,
+    ConversaStickerItemResponse,
+    ConversaStickerLibraryResponse,
+    ConversaStickerPackCreate,
+    ConversaStickerPackResponse,
+    ConversaStickerPackUpdate,
+    ConversaStickerUpdate,
     ConversaTemplateCreate,
     ConversaTemplateResponse,
     ConversaTemplateUpdate,
@@ -71,6 +81,7 @@ from src.slices.conversa.schemas import (
 )
 from src.slices.conversa.service import (
     add_group_participants,
+    add_stored_file_to_sticker_pack,
     assign_item_to_favorite_folder,
     auto_resolve_inactive_conversations,
     check_whatsapp_numbers,
@@ -86,6 +97,7 @@ from src.slices.conversa.service import (
     create_or_get_thread,
     create_social_interaction,
     create_social_post,
+    create_sticker_pack,
     create_template,
     create_whatsapp_group,
     delete_booking,
@@ -93,6 +105,8 @@ from src.slices.conversa.service import (
     delete_contact,
     delete_favorite_folder,
     delete_lead,
+    delete_sticker,
+    delete_sticker_pack,
     delete_template,
     discover_meta_channels,
     forward_conversa_messages,
@@ -100,6 +114,7 @@ from src.slices.conversa.service import (
     get_conversa_sidebar_summary,
     get_or_create_agent_config,
     get_results_summary,
+    get_sticker_library,
     get_thread_by_ref,
     ingest_inbound_message,
     list_bookings,
@@ -116,16 +131,20 @@ from src.slices.conversa.service import (
     list_leads,
     list_social_interactions,
     list_social_posts,
+    list_sticker_packs,
     list_templates,
     list_thread_messages,
     list_threads,
     move_lead_stage,
     open_direct_chat_from_group,
     patch_contact_ficha,
+    react_to_group_message,
+    react_to_thread_message,
     remove_item_from_favorite_folder,
     reply_to_social_interaction,
     run_lab_simulation,
     send_thread_message,
+    set_sticker_favorite,
     sync_channel_connection,
     transcribe_group_audio_message,
     transcribe_thread_audio_message,
@@ -138,9 +157,12 @@ from src.slices.conversa.service import (
     update_group_message_details,
     update_lead,
     update_social_interaction_status,
+    update_sticker,
+    update_sticker_pack,
     update_template,
     update_thread,
     update_thread_message_details,
+    upload_stickers_to_pack,
 )
 from src.slices.workspaces.dependencies import require_workspace_role
 from src.slices.workspaces.models import WorkspaceMember, WorkspaceRole
@@ -1416,6 +1438,254 @@ async def remove_item_from_favorite_folder_endpoint(
 ) -> None:
     _ = membership
     await remove_item_from_favorite_folder(session, workspace_id, folder_id, item_id)
+
+
+# =========================================================================
+# 9. Pacotes de Figurinhas, Favoritas/Recentes e Reações com Emoji
+# =========================================================================
+
+
+@router.get(
+    "/workspaces/{workspace_id}/conversa/stickers/library",
+    response_model=ConversaStickerLibraryResponse,
+    summary="Listar biblioteca consolidada de figurinhas (pacotes, favoritas, recentes e recebidas)",
+)
+async def get_sticker_library_endpoint(
+    workspace_id: uuid.UUID,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.VIEWER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> ConversaStickerLibraryResponse:
+    return await get_sticker_library(session, workspace_id, membership.user_id)
+
+
+@router.get(
+    "/workspaces/{workspace_id}/conversa/sticker-packs",
+    response_model=list[ConversaStickerPackResponse],
+    summary="Listar pacotes compartilhados de figurinhas do Workspace",
+)
+async def list_sticker_packs_endpoint(
+    workspace_id: uuid.UUID,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.VIEWER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> list[ConversaStickerPackResponse]:
+    return await list_sticker_packs(session, workspace_id, user_id=membership.user_id)
+
+
+@router.post(
+    "/workspaces/{workspace_id}/conversa/sticker-packs",
+    response_model=ConversaStickerPackResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Criar pacote compartilhado de figurinhas no Workspace",
+)
+async def create_sticker_pack_endpoint(
+    workspace_id: uuid.UUID,
+    req: ConversaStickerPackCreate,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> ConversaStickerPackResponse:
+    return await create_sticker_pack(session, workspace_id, req, user_id=membership.user_id)
+
+
+@router.patch(
+    "/workspaces/{workspace_id}/conversa/sticker-packs/{pack_id}",
+    response_model=ConversaStickerPackResponse,
+    summary="Atualizar pacote de figurinhas",
+)
+async def update_sticker_pack_endpoint(
+    workspace_id: uuid.UUID,
+    pack_id: uuid.UUID,
+    req: ConversaStickerPackUpdate,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> ConversaStickerPackResponse:
+    return await update_sticker_pack(session, workspace_id, pack_id, req, user_id=membership.user_id)
+
+
+@router.delete(
+    "/workspaces/{workspace_id}/conversa/sticker-packs/{pack_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Excluir pacote de figurinhas do Workspace",
+)
+async def delete_sticker_pack_endpoint(
+    workspace_id: uuid.UUID,
+    pack_id: uuid.UUID,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> None:
+    _ = membership
+    await delete_sticker_pack(session, workspace_id, pack_id)
+
+
+@router.post(
+    "/workspaces/{workspace_id}/conversa/sticker-packs/{pack_id}/stickers",
+    response_model=list[ConversaStickerItemResponse],
+    status_code=status.HTTP_201_CREATED,
+    summary="Enviar imagens/GIFs em lote convertendo para figurinhas WebP 512x512",
+)
+async def upload_stickers_to_pack_endpoint(
+    workspace_id: uuid.UUID,
+    pack_id: uuid.UUID,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+    files: list[UploadFile] = File(...),
+    label: str | None = Form(default=None),
+    keywords: str | None = Form(default=None),
+    emojis: str | None = Form(default=None),
+) -> list[ConversaStickerItemResponse]:
+    uploads: list[tuple[str | None, str | None, bytes]] = []
+    for f in files:
+        raw = await f.read()
+        uploads.append((f.filename, f.content_type, raw))
+    parsed_emojis = [part.strip() for part in (emojis or "").replace(",", " ").split() if part.strip()]
+    return await upload_stickers_to_pack(
+        session,
+        workspace_id,
+        pack_id,
+        uploads,
+        label=label,
+        keywords=keywords,
+        emojis=parsed_emojis,
+        user_id=membership.user_id,
+    )
+
+
+@router.post(
+    "/workspaces/{workspace_id}/conversa/sticker-packs/{pack_id}/stickers/from-file",
+    response_model=ConversaStickerItemResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Salvar figurinha já existente no Storage (ex.: recebida no chat) em um pacote",
+)
+async def add_stored_file_to_sticker_pack_endpoint(
+    workspace_id: uuid.UUID,
+    pack_id: uuid.UUID,
+    req: ConversaStickerFromFileCreate,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> ConversaStickerItemResponse:
+    return await add_stored_file_to_sticker_pack(
+        session,
+        workspace_id,
+        pack_id,
+        req,
+        user_id=membership.user_id,
+    )
+
+
+@router.patch(
+    "/workspaces/{workspace_id}/conversa/stickers/{sticker_id}",
+    response_model=ConversaStickerItemResponse,
+    summary="Atualizar rótulo, palavras-chave e emojis associados a uma figurinha",
+)
+async def update_sticker_endpoint(
+    workspace_id: uuid.UUID,
+    sticker_id: uuid.UUID,
+    req: ConversaStickerUpdate,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> ConversaStickerItemResponse:
+    _ = membership
+    return await update_sticker(session, workspace_id, sticker_id, req)
+
+
+@router.delete(
+    "/workspaces/{workspace_id}/conversa/stickers/{sticker_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Remover figurinha do pacote",
+)
+async def delete_sticker_endpoint(
+    workspace_id: uuid.UUID,
+    sticker_id: uuid.UUID,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> None:
+    _ = membership
+    await delete_sticker(session, workspace_id, sticker_id)
+
+
+@router.post(
+    "/workspaces/{workspace_id}/conversa/stickers/favorites/{stored_file_id}",
+    response_model=ConversaStickerFavoriteStateResponse,
+    summary="Favoritar figurinha individualmente para o usuário autenticado",
+)
+async def favorite_sticker_endpoint(
+    workspace_id: uuid.UUID,
+    stored_file_id: uuid.UUID,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> ConversaStickerFavoriteStateResponse:
+    return await set_sticker_favorite(
+        session,
+        workspace_id,
+        membership.user_id,
+        stored_file_id,
+        True,
+    )
+
+
+@router.delete(
+    "/workspaces/{workspace_id}/conversa/stickers/favorites/{stored_file_id}",
+    response_model=ConversaStickerFavoriteStateResponse,
+    summary="Remover figurinha dos favoritos individuais do usuário autenticado",
+)
+async def unfavorite_sticker_endpoint(
+    workspace_id: uuid.UUID,
+    stored_file_id: uuid.UUID,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> ConversaStickerFavoriteStateResponse:
+    return await set_sticker_favorite(
+        session,
+        workspace_id,
+        membership.user_id,
+        stored_file_id,
+        False,
+    )
+
+
+@router.post(
+    "/workspaces/{workspace_id}/conversa/groups/{group_id}/messages/{message_id}/reactions",
+    response_model=ConversaMessageReactionResponse,
+    summary="Enviar ou remover reação com emoji em mensagem de grupo WhatsApp",
+)
+async def react_to_group_message_endpoint(
+    workspace_id: uuid.UUID,
+    group_id: uuid.UUID,
+    message_id: uuid.UUID,
+    req: ConversaMessageReactionRequest,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> ConversaMessageReactionResponse:
+    return await react_to_group_message(
+        session,
+        workspace_id,
+        group_id,
+        message_id,
+        req.emoji,
+        sender_user_id=membership.user_id,
+    )
+
+
+@router.post(
+    "/workspaces/{workspace_id}/conversa/threads/{thread_id}/messages/{message_id}/reactions",
+    response_model=ConversaMessageReactionResponse,
+    summary="Enviar ou remover reação com emoji em mensagem de conversa 1:1 (Inbox)",
+)
+async def react_to_thread_message_endpoint(
+    workspace_id: uuid.UUID,
+    thread_id: uuid.UUID,
+    message_id: uuid.UUID,
+    req: ConversaMessageReactionRequest,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> ConversaMessageReactionResponse:
+    return await react_to_thread_message(
+        session,
+        workspace_id,
+        thread_id,
+        message_id,
+        req.emoji,
+        sender_user_id=membership.user_id,
+    )
 
 
 

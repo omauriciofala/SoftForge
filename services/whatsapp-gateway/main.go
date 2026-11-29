@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -36,6 +37,30 @@ import (
 	"google.golang.org/protobuf/proto"
 	_ "modernc.org/sqlite"
 )
+
+// isAnimatedWebP detecta chunks ANIM/ANMF dentro de um contêiner RIFF/WEBP.
+func isAnimatedWebP(data []byte) bool {
+	if len(data) < 16 {
+		return false
+	}
+	if string(data[:4]) != "RIFF" || string(data[8:12]) != "WEBP" {
+		return false
+	}
+	pos := 12
+	total := len(data)
+	for pos+8 <= total {
+		chunkID := string(data[pos : pos+4])
+		chunkSize := int(binary.LittleEndian.Uint32(data[pos+4 : pos+8]))
+		if chunkID == "ANIM" || chunkID == "ANMF" {
+			return true
+		}
+		if chunkSize < 0 {
+			break
+		}
+		pos += 8 + chunkSize + (chunkSize & 1)
+	}
+	return false
+}
 
 // Config guarda as configurações do Gateway
 type Config struct {
@@ -776,6 +801,7 @@ func (s *GatewayServer) handleSendMessage(w http.ResponseWriter, r *http.Request
 
 		switch req.MediaType {
 		case "sticker":
+			isAnim := isAnimatedWebP(mediaBytes)
 			msg = &waE2E.Message{
 				StickerMessage: &waE2E.StickerMessage{
 					URL:           proto.String(uploaded.URL),
@@ -785,6 +811,9 @@ func (s *GatewayServer) handleSendMessage(w http.ResponseWriter, r *http.Request
 					FileEncSHA256: uploaded.FileEncSHA256,
 					FileSHA256:    uploaded.FileSHA256,
 					FileLength:    proto.Uint64(uploaded.FileLength),
+					Width:         proto.Uint32(512),
+					Height:        proto.Uint32(512),
+					IsAnimated:    proto.Bool(isAnim),
 					ContextInfo:   ctxInfo,
 				},
 			}
