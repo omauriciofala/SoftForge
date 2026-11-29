@@ -35,6 +35,16 @@ import {
   type SelectedGroupMention,
 } from "@/features/conversa_inbox/components/chatReplyAndMentionUtils";
 import { ContactStampPickerModal } from "@/features/conversa_inbox/components/ContactStampPickerModal";
+import {
+  ChatStickerSaveToPackModal,
+  type ChatStickerSaveToPackTarget,
+} from "@/features/conversa_inbox/components/ChatStickerSaveToPackModal";
+import { StickerPackManagerModal } from "@/features/conversa_inbox/components/StickerPackManagerModal";
+import {
+  conversaStickersKeys,
+  type ConversaStickerStandaloneItem,
+} from "@/features/conversa_inbox/conversaStickersApi";
+import { useOptionalQueryClient } from "@/features/conversa_favorites/conversaFavoritesApi";
 import { StorageFilePickerModal } from "@/features/storage/StorageFilePickerModal";
 
 export interface ChatConversationComposerHandle {
@@ -68,6 +78,8 @@ export interface ChatConversationComposerProps {
   onOptimisticSendEnd?: (tempId: string) => void;
   /** Callback executado após envio bem-sucedido (ou envio parcial em lotes de anexos) */
   onMessageSent?: () => Promise<void> | void;
+  /** Permite gerenciar pacotes de figurinhas (ocultado para VIEWER) */
+  canManageStickers?: boolean;
 }
 
 function extractApiErrorMessage(err: unknown, fallback: string): string {
@@ -118,15 +130,21 @@ export const ChatConversationComposer = forwardRef<
       onOptimisticSendStart,
       onOptimisticSendEnd,
       onMessageSent,
+      canManageStickers = true,
     },
     ref
   ) => {
+    const queryClient = useOptionalQueryClient();
     const [sending, setSending] = useState(false);
     const [composerError, setComposerError] = useState<string | null>(null);
     const [queuedAttachments, setQueuedAttachments] = useState<QueuedChatAttachment[]>([]);
     const [activeAttachmentIdx, setActiveAttachmentIdx] = useState<number>(0);
     const [pickerOpen, setPickerOpen] = useState(false);
     const [contactStampOpen, setContactStampOpen] = useState(false);
+    const [stickerManagerOpen, setStickerManagerOpen] = useState(false);
+    const [saveStickerTarget, setSaveStickerTarget] = useState<ChatStickerSaveToPackTarget | null>(
+      null
+    );
     const [isRecordingVoice, setIsRecordingVoice] = useState(false);
     const [recordingSeconds, setRecordingSeconds] = useState(0);
 
@@ -188,6 +206,8 @@ export const ChatConversationComposer = forwardRef<
       setComposerError(null);
       setPickerOpen(false);
       setContactStampOpen(false);
+      setStickerManagerOpen(false);
+      setSaveStickerTarget(null);
     }, [entityKey, stopRecordingCleanup]);
 
     useEffect(() => {
@@ -521,6 +541,50 @@ export const ChatConversationComposer = forwardRef<
       [enrichPayloadWithReplyAndMentions]
     );
 
+    const handleSendSticker = useCallback(
+      async (sticker: { storedFileId: string; mediaUrl: string }) => {
+        const staticTargetUrl = postMessagesUrlRef.current;
+        const activeResolver = resolvePostMessagesUrlRef.current;
+        const activeSender = senderNameRef.current?.trim();
+        if (!staticTargetUrl && !activeResolver) return;
+        setSending(true);
+        setComposerError(null);
+        try {
+          const targetUrl = activeResolver
+            ? await activeResolver()
+            : staticTargetUrl;
+          if (!targetUrl) {
+            setComposerError("Não foi possível iniciar ou localizar a conversa.");
+            return;
+          }
+          const payload: Record<string, unknown> = {
+            body: "",
+            message_type: "sticker",
+            stored_file_id: sticker.storedFileId,
+          };
+          if (activeSender) {
+            payload.sender_name = activeSender;
+          }
+          enrichPayloadWithReplyAndMentions(payload, "", true);
+          await AXIOS_INSTANCE.post(targetUrl, payload);
+          onCancelReplyRef.current?.();
+          await onMessageSentRef.current?.();
+          if (queryClient && workspaceId) {
+            void queryClient.invalidateQueries({
+              queryKey: conversaStickersKeys.library(workspaceId),
+            });
+          }
+        } catch (err: unknown) {
+          setComposerError(
+            extractApiErrorMessage(err, "Não foi possível enviar a figurinha.")
+          );
+        } finally {
+          setSending(false);
+        }
+      },
+      [enrichPayloadWithReplyAndMentions, queryClient, workspaceId]
+    );
+
     const handleSendQueuedAttachments = useCallback(async () => {
       const targetKey = entityKeyRef.current;
       const staticTargetUrl = postMessagesUrlRef.current;
@@ -716,6 +780,16 @@ export const ChatConversationComposer = forwardRef<
                   onOpenStoragePicker={handleOpenStoragePicker}
                   onOpenContactStampPicker={handleOpenContactStampPicker}
                   onStartVoiceRecording={handleStartVoiceRecording}
+                  onSelectSticker={(sticker) => void handleSendSticker(sticker)}
+                  onOpenStickerPackManager={() => setStickerManagerOpen(true)}
+                  onSaveReceivedSticker={(item: ConversaStickerStandaloneItem) =>
+                    setSaveStickerTarget({
+                      storedFileId: item.stored_file_id,
+                      mediaUrl: item.media_url,
+                      label: item.label,
+                    })
+                  }
+                  canManageStickers={canManageStickers}
                   onPasteFiles={handlePasteComposerFiles}
                 />
               </>
@@ -804,6 +878,19 @@ export const ChatConversationComposer = forwardRef<
               setContactStampOpen(false);
             }
           }}
+        />
+
+        <StickerPackManagerModal
+          open={stickerManagerOpen}
+          onClose={() => setStickerManagerOpen(false)}
+          workspaceId={workspaceId}
+        />
+
+        <ChatStickerSaveToPackModal
+          open={Boolean(saveStickerTarget)}
+          onClose={() => setSaveStickerTarget(null)}
+          workspaceId={workspaceId}
+          target={saveStickerTarget}
         />
       </>
     );

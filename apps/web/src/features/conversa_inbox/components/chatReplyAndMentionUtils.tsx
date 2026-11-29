@@ -5,6 +5,9 @@ import {
   IconDownload,
   IconFolders,
   IconInfoCircle,
+  IconStar,
+  IconStarFilled,
+  IconSticker,
   IconUserPlus,
   IconX,
 } from "@tabler/icons-react";
@@ -13,6 +16,7 @@ import { ChevronActionMenu } from "@/components/ui/chevron-action-menu";
 import { ContactAvatar } from "@/components/ui/contact-avatar";
 import { resolveChatMediaCaption } from "@/components/ui/chat-media-mosaic";
 import { type DetectedMessageContact } from "@/features/conversa_inbox/components/chatContactCards";
+import { ChatQuickReactionRow } from "@/features/conversa_inbox/components/ChatMessageReactions";
 import { cn } from "@/lib/utils";
 
 export interface GroupMentionParticipant {
@@ -695,6 +699,12 @@ export interface ChatBubbleHoverMenuProps {
   onDownload?: () => void;
   onOpenStorageStudio?: () => void;
   onShowMessageInfo?: () => void;
+  onReactEmoji?: (emoji: string) => void;
+  activeMyReaction?: string | null;
+  onOpenReactionPicker?: () => void;
+  onToggleStickerFavorite?: () => void;
+  isStickerFavorite?: boolean;
+  onSaveStickerToPack?: () => void;
   unregisteredContacts?: DetectedMessageContact[];
   onInsertContact?: (contact: DetectedMessageContact) => void;
   isOutbound: boolean;
@@ -707,6 +717,12 @@ export const ChatBubbleHoverMenu: React.FC<ChatBubbleHoverMenuProps> = ({
   onDownload,
   onOpenStorageStudio,
   onShowMessageInfo,
+  onReactEmoji,
+  activeMyReaction,
+  onOpenReactionPicker,
+  onToggleStickerFavorite,
+  isStickerFavorite = false,
+  onSaveStickerToPack,
   unregisteredContacts,
   onInsertContact,
   isOutbound,
@@ -721,6 +737,9 @@ export const ChatBubbleHoverMenu: React.FC<ChatBubbleHoverMenuProps> = ({
     !onDownload &&
     !onOpenStorageStudio &&
     !onShowMessageInfo &&
+    !onReactEmoji &&
+    !onToggleStickerFavorite &&
+    !onSaveStickerToPack &&
     !hasInsertContacts
   ) {
     return null;
@@ -737,12 +756,41 @@ export const ChatBubbleHoverMenu: React.FC<ChatBubbleHoverMenuProps> = ({
       tone={isOutbound ? "outbound" : "default"}
       triggerTestId="chat-bubble-menu-btn"
     >
+      {onReactEmoji && (
+        <ChatQuickReactionRow
+          onSelectEmoji={onReactEmoji}
+          onOpenMore={onOpenReactionPicker}
+          activeMyEmoji={activeMyReaction}
+        />
+      )}
       {onReply && (
         <ActionMenuItem
           icon={<IconArrowBackUp size={14} className="text-primary" />}
           label="Responder"
           onClick={onReply}
           data-testid="chat-bubble-reply-action"
+        />
+      )}
+      {onToggleStickerFavorite && (
+        <ActionMenuItem
+          icon={
+            isStickerFavorite ? (
+              <IconStarFilled size={14} className="text-amber-500" />
+            ) : (
+              <IconStar size={14} className="text-primary" />
+            )
+          }
+          label={isStickerFavorite ? "Remover favorita" : "Favoritar figurinha"}
+          onClick={onToggleStickerFavorite}
+          data-testid="chat-bubble-sticker-favorite-action"
+        />
+      )}
+      {onSaveStickerToPack && (
+        <ActionMenuItem
+          icon={<IconSticker size={14} className="text-primary" />}
+          label="Adicionar ao pacote"
+          onClick={onSaveStickerToPack}
+          data-testid="chat-bubble-sticker-save-pack-action"
         />
       )}
       {onForward && (

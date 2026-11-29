@@ -1,7 +1,9 @@
 import React, { useEffect, useState } from "react";
-import { IconRobot } from "@tabler/icons-react";
+import { IconRobot, IconSticker } from "@tabler/icons-react";
+import { Button } from "@/components/ui/button";
 import { ChatFontAccessibilityControl } from "@/components/ui/chat-feed";
 import { Switch } from "@/components/ui/switch";
+import { StickerPackManagerModal } from "@/features/conversa_inbox/components/StickerPackManagerModal";
 import type {
   SliceSettingsContribution,
   SliceSettingsRenderContext,
@@ -204,12 +206,62 @@ const ConversaGroupSenderStampSection: React.FC<{ ctx: SliceSettingsRenderContex
   );
 };
 
+const ConversaStickerPacksSettingsSection: React.FC<{ ctx: SliceSettingsRenderContext }> = ({
+  ctx,
+}) => {
+  const [managerOpen, setManagerOpen] = useState(false);
+
+  return (
+    <div className="space-y-2" data-testid="drawer-sticker-packs-section">
+      <div className="font-bold uppercase tracking-wider text-[10px] text-muted-foreground flex items-center gap-1.5 px-0.5">
+        <IconSticker size={13} className="text-primary" />
+        <span>Figurinhas do Workspace</span>
+      </div>
+
+      <div className="rounded-lg border border-border bg-background p-3 space-y-2.5 shadow-2xs">
+        <div className="space-y-0.5">
+          <div className="font-semibold text-foreground">Pacotes de Figurinhas</div>
+          <p className="text-[11px] text-muted-foreground leading-relaxed">
+            Crie pacotes compartilhados para a equipe enviar figurinhas nos Grupos e Inbox.
+          </p>
+        </div>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={() => setManagerOpen(true)}
+          data-testid="drawer-open-sticker-packs-btn"
+          className="w-full h-8 text-xs gap-1.5"
+        >
+          <IconSticker size={14} />
+          <span>Gerenciar pacotes</span>
+        </Button>
+      </div>
+
+      <StickerPackManagerModal
+        open={managerOpen}
+        onClose={() => setManagerOpen(false)}
+        workspaceId={ctx.workspaceId}
+      />
+    </div>
+  );
+};
+
 export const SLICE_SETTINGS: SliceSettingsContribution[] = [
   {
     sliceIds: ["conversa_inbox", "conversa_groups"],
     renderTopBlocks: () => (
       <ChatFontAccessibilityControl description="Preferência pessoal para mensagens em Inbox e Grupos." />
     ),
+  },
+  {
+    sliceIds: ["conversa_inbox", "conversa_groups"],
+    renderTopBlocks: (ctx) => {
+      if (ctx.userRole === "viewer") {
+        return null;
+      }
+      return <ConversaStickerPacksSettingsSection ctx={ctx} />;
+    },
   },
   {
     sliceIds: ["conversa_inbox"],

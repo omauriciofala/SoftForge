@@ -12,6 +12,7 @@ import {
   IconAddressBook,
   IconFolders,
   IconMicrophone,
+  IconMoodSmile,
   IconPaperclip,
   IconPlus,
   IconSend,
@@ -19,6 +20,8 @@ import {
 } from "@tabler/icons-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import type { ConversaStickerStandaloneItem } from "@/features/conversa_inbox/conversaStickersApi";
+import { ChatEmojiStickerPopover } from "@/features/conversa_inbox/components/ChatEmojiStickerPopover";
 import {
   ChatMentionAutocompletePopover,
   detectActiveMentionQuery,
@@ -31,6 +34,7 @@ import {
 export interface ChatMessageComposerHandle {
   focus: () => void;
   insertText: (snippet: string) => void;
+  insertInlineText: (snippet: string) => void;
 }
 
 export interface ChatMessageComposerProps {
@@ -48,6 +52,10 @@ export interface ChatMessageComposerProps {
   onOpenStoragePicker: () => void;
   onOpenContactStampPicker?: () => void;
   onStartVoiceRecording?: () => void;
+  onSelectSticker?: (sticker: { storedFileId: string; mediaUrl: string }) => void;
+  onOpenStickerPackManager?: () => void;
+  onSaveReceivedSticker?: (item: ConversaStickerStandaloneItem) => void;
+  canManageStickers?: boolean;
   /** Colar imagem/arquivo da área de transferência (Ctrl+V / PrintScreen) estilo WhatsApp Web */
   onPasteFiles?: (files: File[], currentDraft: string) => void;
 }
@@ -131,6 +139,10 @@ export const ChatMessageComposer = React.memo(
         onOpenStoragePicker,
         onOpenContactStampPicker,
         onStartVoiceRecording,
+        onSelectSticker,
+        onOpenStickerPackManager,
+        onSaveReceivedSticker,
+        canManageStickers = true,
         onPasteFiles,
       },
       ref
@@ -138,6 +150,7 @@ export const ChatMessageComposer = React.memo(
       const prevKeyRef = useRef<string>(entityKey);
       const textareaRef = useRef<HTMLTextAreaElement | null>(null);
       const moreMenuContainerRef = useRef<HTMLDivElement | null>(null);
+      const emojiButtonRef = useRef<HTMLButtonElement | null>(null);
 
       const [text, setText] = useState<string>(
         () => sessionDraftsMap.get(entityKey) || ""
@@ -146,6 +159,7 @@ export const ChatMessageComposer = React.memo(
       const [mentionIdx, setMentionIdx] = useState<number>(0);
       const [dismissedMentionStart, setDismissedMentionStart] = useState<number | null>(null);
       const [moreMenuOpen, setMoreMenuOpen] = useState<boolean>(false);
+      const [emojiPopoverOpen, setEmojiPopoverOpen] = useState<boolean>(false);
 
       const textRef = useRef<string>(text);
       textRef.current = text;
@@ -176,6 +190,7 @@ export const ChatMessageComposer = React.memo(
         setMentionIdx(0);
         setDismissedMentionStart(null);
         setMoreMenuOpen(false);
+        setEmojiPopoverOpen(false);
       }, [entityKey]);
 
       useEffect(() => {
@@ -264,6 +279,24 @@ export const ChatMessageComposer = React.memo(
               nextText = `${before}${prefixSep}${cleanSnippet}${suffixSep}${after}`;
               nextCaret = before.length + prefixSep.length + cleanSnippet.length;
             }
+            updateText(nextText);
+            caretPosRef.current = nextCaret;
+            setCaretPos(nextCaret);
+            setDismissedMentionStart(null);
+            requestAnimationFrame(() => {
+              const el = textareaRef.current;
+              if (el) {
+                el.focus();
+                el.setSelectionRange(nextCaret, nextCaret);
+              }
+            });
+          },
+          insertInlineText: (snippet: string) => {
+            if (!snippet) return;
+            const curr = textRef.current;
+            const pos = Math.max(0, Math.min(caretPosRef.current, curr.length));
+            const nextText = `${curr.slice(0, pos)}${snippet}${curr.slice(pos)}`;
+            const nextCaret = pos + snippet.length;
             updateText(nextText);
             caretPosRef.current = nextCaret;
             setCaretPos(nextCaret);
@@ -526,6 +559,56 @@ export const ChatMessageComposer = React.memo(
                 moreMenuOpen && "rotate-45"
               )}
             />
+          </Button>
+        </div>
+
+        <div className="relative shrink-0">
+          <ChatEmojiStickerPopover
+            open={emojiPopoverOpen}
+            onClose={() => setEmojiPopoverOpen(false)}
+            workspaceId={workspaceId || ""}
+            mode={onSelectSticker ? "both" : "emoji-only"}
+            recentScopeKey={workspaceId || "global"}
+            ignoreOutsideRef={emojiButtonRef}
+            canManagePacks={canManageStickers}
+            onSelectEmoji={(emoji) => {
+              const curr = textRef.current;
+              const pos = Math.max(0, Math.min(caretPosRef.current, curr.length));
+              const nextText = `${curr.slice(0, pos)}${emoji}${curr.slice(pos)}`;
+              const nextCaret = pos + emoji.length;
+              updateText(nextText);
+              caretPosRef.current = nextCaret;
+              setCaretPos(nextCaret);
+              setDismissedMentionStart(null);
+              requestAnimationFrame(() => {
+                const el = textareaRef.current;
+                if (el) {
+                  el.focus();
+                  el.setSelectionRange(nextCaret, nextCaret);
+                }
+              });
+            }}
+            onSelectSticker={onSelectSticker}
+            onOpenPackManager={onOpenStickerPackManager}
+            onSaveReceivedSticker={onSaveReceivedSticker}
+          />
+          <Button
+            ref={emojiButtonRef}
+            type="button"
+            variant={emojiPopoverOpen ? "default" : "outline"}
+            size="sm"
+            onClick={() => {
+              setMoreMenuOpen(false);
+              setEmojiPopoverOpen((prev) => !prev);
+            }}
+            disabled={sending}
+            title="Emojis e figurinhas"
+            aria-label="Emojis e figurinhas"
+            aria-expanded={emojiPopoverOpen}
+            data-testid="composer-emoji-sticker-btn"
+            className="h-9 w-9 p-0 shrink-0"
+          >
+            <IconMoodSmile size={16} />
           </Button>
         </div>
 
