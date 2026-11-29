@@ -1684,6 +1684,34 @@ export const PersonFormModal: React.FC<PersonFormModalProps> = ({
                         className="w-full rounded-md border border-input bg-background px-3 py-2 text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-primary/30"
                       />
                     </div>
+
+                    {person?.organization_contacts && person.organization_contacts.length > 0 && (
+                      <div
+                        data-testid="person-organization-contacts-section"
+                        className="md:col-span-12 rounded-lg border border-border bg-muted/20 p-3 space-y-2"
+                      >
+                        <div className="text-xs font-semibold text-foreground">
+                          Contatos vinculados a esta Organização (Conversa)
+                        </div>
+                        <div className="divide-y divide-border rounded-md border border-border bg-background">
+                          {person.organization_contacts.map((oc) => (
+                            <div
+                              key={oc.id}
+                              className="flex items-center justify-between gap-2 px-3 py-2 text-xs"
+                            >
+                              <div className="min-w-0">
+                                <div className="font-medium text-foreground truncate">
+                                  {oc.name}
+                                </div>
+                                <div className="text-[11px] font-mono text-muted-foreground truncate">
+                                  {oc.phone || oc.wa_identity} · {oc.channel}
+                                </div>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
                   </div>
                 </div>
               )}

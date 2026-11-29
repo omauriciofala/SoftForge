@@ -124,7 +124,7 @@ async def test_pessoas_bootstrap_crud_and_groups_endpoints(client: AsyncClient) 
     assert invite_resp.status_code == 200
     invite_data = invite_resp.json()
     invite_token = invite_data["token"]
-    assert invite_data["registration_path"] == f"/auto-cadastro/{invite_token}"
+    assert invite_data["registration_path"] == f"/c/{invite_token}"
 
     # Public GET without auth header
     pub_info_resp = await client.get(f"/api/v1/pessoas/auto-cadastro/{invite_token}")

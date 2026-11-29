@@ -13,7 +13,7 @@ const SAMPLE_PENDING: PessoasInviteRead = {
   invite_mode: "basic_person",
   status: "pending",
   expires_at: "2026-12-01T12:00:00Z",
-  registration_path: "/auto-cadastro/tok-pend-1",
+  registration_path: "/c/tok-pend-1",
   conversa_contact_id: "ct-1",
   conversa_contact_name: "Ana Contato",
   person_id: null,
@@ -77,7 +77,7 @@ describe("4JZ-R3K — AutoCadastroInviteModal", () => {
 
     const urlBox = await screen.findByTestId("generated-invite-box");
     expect(urlBox).toBeInTheDocument();
-    expect(screen.getByDisplayValue(/\/auto-cadastro\/tok-pend-1$/)).toBeInTheDocument();
+    expect(screen.getByDisplayValue(/\/c\/tok-pend-1$/)).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Copiar" }));
     expect(await screen.findByRole("button", { name: "Copiado!" })).toBeInTheDocument();
@@ -85,7 +85,7 @@ describe("4JZ-R3K — AutoCadastroInviteModal", () => {
     await user.click(screen.getByRole("button", { name: "Enviar no chat" }));
     await waitFor(() => {
       expect(onSendToChat).toHaveBeenCalledWith(
-        expect.stringContaining("/auto-cadastro/tok-pend-1")
+        expect.stringContaining("/c/tok-pend-1")
       );
     });
     expect(await screen.findByRole("button", { name: "Enviado no chat" })).toBeInTheDocument();
