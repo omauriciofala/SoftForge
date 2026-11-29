@@ -398,6 +398,20 @@ class PessoasService:
             ):
                 person.ct_whatsapp_phone = eff_phone
 
+        try:
+            from src.slices.conversa.service import (
+                _sync_city_between_contact_and_person,
+            )
+
+            _sync_city_between_contact_and_person(
+                target_contact,
+                person,
+                allow_contact_to_person=True,
+                allow_person_to_contact=True,
+            )
+        except ModuleNotFoundError:  # pragma: no cover
+            pass
+
     async def _sync_person_integrations(
         self,
         db: AsyncSession,
@@ -500,6 +514,19 @@ class PessoasService:
                 if eff_profile and linked_contact.name != eff_profile:
                     linked_contact.name = eff_profile
                     linked_contact.name_source = "manual"
+                try:
+                    from src.slices.conversa.service import (
+                        _sync_city_between_contact_and_person,
+                    )
+
+                    _sync_city_between_contact_and_person(
+                        linked_contact,
+                        person,
+                        allow_contact_to_person=True,
+                        allow_person_to_contact=True,
+                    )
+                except ModuleNotFoundError:  # pragma: no cover
+                    pass
 
     async def _serialize_persons(
         self,

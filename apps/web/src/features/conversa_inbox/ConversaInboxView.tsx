@@ -69,6 +69,7 @@ import {
   type ChatConversationComposerHandle,
 } from "@/features/conversa_inbox/components/ChatConversationComposer";
 import { ContactFinancialModal } from "@/features/conversa_inbox/components/ContactFinancialModal";
+import { ContactQualifiedCityField } from "@/features/conversa_inbox/components/ContactQualifiedCityField";
 import { ConversaThreadAuditModal } from "@/features/conversa_conversas/ConversaThreadAuditModal";
 import {
   buildFirstMessageIdByDayMap,
@@ -3565,32 +3566,70 @@ export const ConversaInboxView: React.FC<ConversaInboxViewProps> = ({
                   )}
                 </div>
 
-                {/* Lista de Atributos Qualificados (Somente Leitura quando existentes) */}
-                {Object.keys(activeContact.ficha || {}).length > 0 && (
-                  <div className="space-y-2">
-                    <div className="text-xs font-semibold text-foreground flex items-center justify-between">
-                      <span>Campos Qualificados</span>
-                      <span className="font-mono text-[11px] text-muted-foreground">
-                        ({Object.keys(activeContact.ficha).length})
-                      </span>
-                    </div>
-                    <div className="divide-y divide-border/60 rounded-lg border border-border/60 bg-card">
-                      {Object.entries(activeContact.ficha).map(([k, v]) => (
-                        <div
-                          key={k}
-                          className="flex items-center justify-between px-3 py-2 text-xs gap-2"
-                        >
-                          <div className="min-w-0">
-                            <span className="font-semibold text-foreground">{k}:</span>{" "}
-                            <span className="text-muted-foreground break-words">
-                              {String(v)}
-                            </span>
+                {/* Campos Qualificados (Cidade sempre visível e editável inline) */}
+                {(() => {
+                  const otherFichaEntries = Object.entries(activeContact.ficha || {}).filter(
+                    ([k]) => k.toLowerCase() !== "cidade"
+                  );
+                  const totalFichaCount =
+                    otherFichaEntries.length +
+                    (String(activeContact.ficha?.cidade || "").trim() ? 1 : 0);
+                  return (
+                    <div className="space-y-2" data-testid="contact-ficha-qualified-section">
+                      <div className="text-xs font-semibold text-foreground flex items-center justify-between">
+                        <span>Campos Qualificados</span>
+                        {totalFichaCount > 0 && (
+                          <span className="font-mono text-[11px] text-muted-foreground">
+                            ({totalFichaCount})
+                          </span>
+                        )}
+                      </div>
+                      <div className="divide-y divide-border/60 rounded-lg border border-border/60 bg-card">
+                        <ContactQualifiedCityField
+                          workspaceId={activeWorkspace.id}
+                          contactId={activeContact.id}
+                          ficha={activeContact.ficha}
+                          phone={activeContact.phone || activeContact.wa_identity}
+                          canEdit={canEditFavorites}
+                          onSaved={(updated) => {
+                            setActiveContact(updated);
+                            upsertSavedContact(updated);
+                            setThreads((prev) =>
+                              prev.map((t) =>
+                                t.contact_id === updated.id
+                                  ? {
+                                      ...t,
+                                      contact_name: updated.name,
+                                      contact_phone: updated.phone ?? t.contact_phone,
+                                      contact_person_id: updated.person_id ?? null,
+                                      contact_person_name: updated.person_name ?? null,
+                                      contact_organization_person_id:
+                                        updated.organization_person_id ?? null,
+                                      contact_organization_person_name:
+                                        updated.organization_person_name ?? null,
+                                    }
+                                  : t
+                              )
+                            );
+                          }}
+                        />
+                        {otherFichaEntries.map(([k, v]) => (
+                          <div
+                            key={k}
+                            className="flex items-center justify-between px-3 py-2 text-xs gap-2"
+                          >
+                            <div className="min-w-0">
+                              <span className="font-semibold text-foreground">{k}:</span>{" "}
+                              <span className="text-muted-foreground break-words">
+                                {String(v)}
+                              </span>
+                            </div>
                           </div>
-                        </div>
-                      ))}
+                        ))}
+                      </div>
                     </div>
-                  </div>
-                )}
+                  );
+                })()}
               </>
             )}
           </div>
