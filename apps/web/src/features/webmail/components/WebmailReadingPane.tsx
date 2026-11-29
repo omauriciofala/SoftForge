@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   IconAlertOctagon,
   IconArchive,
@@ -7,6 +8,7 @@ import {
   IconCheck,
   IconChevronDown,
   IconChevronRight,
+  IconChevronUp,
   IconDownload,
   IconFolderPlus,
   IconLayoutSidebarLeftCollapse,
@@ -21,6 +23,11 @@ import {
   IconUserCheck,
   IconUserPlus,
 } from "@tabler/icons-react";
+import {
+  ActionMenuContext,
+  ActionMenuItem,
+  useActionMenuPortal,
+} from "@/components/ui/action-menu";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import type {
@@ -144,20 +151,34 @@ export const WebmailReadingPane: React.FC<WebmailReadingPaneProps> = ({
   onOpenPersonModal,
   onNavigate,
 }) => {
-  const [expandedMessageId, setExpandedMessageId] = useState<string | null>(null);
+  const [activeMessageId, setActiveMessageId] = useState<string | null>(null);
+  const [addressesExpanded, setAddressesExpanded] = useState(false);
   const [savingAttKey, setSavingAttKey] = useState<string | null>(null);
   const [savedStorageMap, setSavedStorageMap] = useState<
     Record<string, WebmailSaveAttachmentResult>
   >({});
 
+  const {
+    open: replyMenuOpen,
+    updateOpen: updateReplyMenuOpen,
+    coords: replyMenuCoords,
+    triggerRef: replyTriggerRef,
+    menuRef: replyMenuRef,
+  } = useActionMenuPortal({
+    align: "left",
+    side: "bottom",
+  });
+
   useEffect(() => {
+    setAddressesExpanded(false);
+    updateReplyMenuOpen(false);
     if (!thread?.messages?.length) {
-      setExpandedMessageId(null);
+      setActiveMessageId(null);
       return;
     }
     const lastId = thread.messages[thread.messages.length - 1].id;
-    setExpandedMessageId(lastId);
-  }, [thread?.thread_id, thread?.account_id, thread?.messages]);
+    setActiveMessageId(lastId);
+  }, [thread?.thread_id, thread?.account_id, thread?.messages, updateReplyMenuOpen]);
 
   if (loading) {
     return (
@@ -186,6 +207,10 @@ export const WebmailReadingPane: React.FC<WebmailReadingPaneProps> = ({
 
   const allEmailIds = thread.messages.map((m) => m.id);
   const latestMessage = thread.messages[thread.messages.length - 1];
+  const activeMessage =
+    thread.messages.find((m) => m.id === activeMessageId) || latestMessage;
+  const canReplyAll =
+    activeMessage.cc_addresses.length > 0 || activeMessage.to_addresses.length > 1;
   const anyUnread = thread.messages.some((m) => m.is_unread);
   const anyStarred = thread.messages.some((m) => m.is_starred);
   const spamSenderEmails = isSpamFolder
@@ -198,8 +223,10 @@ export const WebmailReadingPane: React.FC<WebmailReadingPaneProps> = ({
       )
     : [];
 
-  const toggleExpand = (id: string) => {
-    setExpandedMessageId((prev) => (prev === id ? null : id));
+  const selectActiveMessage = (id: string) => {
+    setActiveMessageId(id);
+    setAddressesExpanded(false);
+    updateReplyMenuOpen(false);
   };
 
   const handleSaveStorage = async (
@@ -260,20 +287,72 @@ export const WebmailReadingPane: React.FC<WebmailReadingPaneProps> = ({
         </div>
 
         <div className="flex items-center gap-1 flex-wrap shrink-0">
-          <Button
-            size="sm"
-            variant="outline"
-            className="h-8 gap-1.5 text-xs"
-            onClick={() => onReplyAction("reply", latestMessage)}
-          >
-            <IconArrowBackUp size={14} />
-            <span>Responder</span>
-          </Button>
+          <ActionMenuContext.Provider value={{ closeMenu: () => updateReplyMenuOpen(false) }}>
+            <div className="relative inline-flex shrink-0">
+              <Button
+                ref={replyTriggerRef}
+                size="sm"
+                variant="outline"
+                data-testid="webmail-reply-dropdown-trigger"
+                aria-haspopup="menu"
+                aria-expanded={replyMenuOpen}
+                className="h-8 gap-1.5 text-xs"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  updateReplyMenuOpen(!replyMenuOpen);
+                }}
+              >
+                <IconArrowBackUp size={14} />
+                <span>Responder</span>
+                <IconChevronDown size={13} className="opacity-70" />
+              </Button>
+
+              {replyMenuOpen &&
+                typeof document !== "undefined" &&
+                createPortal(
+                  <div
+                    ref={replyMenuRef}
+                    role="menu"
+                    data-testid="webmail-reply-dropdown-menu"
+                    style={replyMenuCoords}
+                    onClick={(e) => e.stopPropagation()}
+                    className="fixed z-[100] w-max min-w-44 max-w-[calc(100vw-16px)] rounded-md border border-border bg-card p-1 text-card-foreground shadow-xl animate-in fade-in-0 zoom-in-95 duration-100"
+                  >
+                    <ActionMenuItem
+                      role="menuitem"
+                      icon={<IconArrowBackUp size={14} />}
+                      label="Responder"
+                      onClick={() => onReplyAction("reply", activeMessage)}
+                    />
+                    <ActionMenuItem
+                      role="menuitem"
+                      icon={<IconArrowBackUp size={14} />}
+                      label="Responder a todos"
+                      disabled={!canReplyAll}
+                      title={
+                        canReplyAll
+                          ? "Responder a todos os destinatários e em cópia (Cc)"
+                          : "Disponível apenas quando há múltiplos destinatários ou cópia (Cc)"
+                      }
+                      className={
+                        !canReplyAll ? "opacity-50 cursor-not-allowed" : undefined
+                      }
+                      onClick={() => {
+                        if (canReplyAll) {
+                          onReplyAction("reply_all", activeMessage);
+                        }
+                      }}
+                    />
+                  </div>,
+                  document.body
+                )}
+            </div>
+          </ActionMenuContext.Provider>
           <Button
             size="sm"
             variant="outline"
             className="h-8 gap-1 text-xs"
-            onClick={() => onReplyAction("forward", latestMessage)}
+            onClick={() => onReplyAction("forward", activeMessage)}
           >
             <IconArrowForwardUp size={14} />
             <span>Encaminhar</span>
@@ -352,7 +431,7 @@ export const WebmailReadingPane: React.FC<WebmailReadingPaneProps> = ({
       {/* Lista de mensagens da thread */}
       <div className="flex-1 min-h-0 overflow-y-auto px-5 py-4 flex flex-col gap-3">
         {thread.messages.map((msg) => {
-          const isOpen = expandedMessageId === msg.id;
+          const isOpen = activeMessage.id === msg.id;
           const visibleAttachments = msg.attachments.filter((att) => !att.is_inline);
           const primaryFrom = msg.from_addresses[0] || {
             name: msg.account_email,
@@ -360,86 +439,33 @@ export const WebmailReadingPane: React.FC<WebmailReadingPaneProps> = ({
           };
           const senderDisplay = primaryFrom.name || primaryFrom.email;
 
-          return (
-            <div
-              key={msg.id}
-              data-testid={`webmail-message-card-${msg.id}`}
-              className={cn(
-                "rounded-lg border border-border bg-card overflow-hidden shadow-2xs",
-                isOpen ? "flex-1 min-h-[420px] flex flex-col" : "shrink-0"
-              )}
-            >
+          if (!isOpen) {
+            return (
               <div
+                key={msg.id}
+                data-testid={`webmail-message-card-${msg.id}`}
                 role="button"
                 tabIndex={0}
-                onClick={() => toggleExpand(msg.id)}
+                onClick={() => selectActiveMessage(msg.id)}
                 onKeyDown={(e) => {
                   if (e.key === "Enter" || e.key === " ") {
                     e.preventDefault();
-                    toggleExpand(msg.id);
+                    selectActiveMessage(msg.id);
                   }
                 }}
-                className="shrink-0 flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 cursor-pointer hover:bg-muted/30 transition-colors"
+                className="shrink-0 rounded-lg border border-border bg-card px-4 py-2.5 shadow-2xs flex items-center justify-between gap-2 cursor-pointer hover:bg-muted/30 transition-colors"
               >
                 <div className="flex items-center gap-2.5 min-w-0">
-                  <span className="text-muted-foreground">
-                    {isOpen ? <IconChevronDown size={15} /> : <IconChevronRight size={15} />}
+                  <span className="text-muted-foreground shrink-0">
+                    <IconChevronRight size={15} />
                   </span>
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span className="text-sm font-semibold text-foreground truncate">
-                        {senderDisplay}
-                      </span>
-                      <span className="text-xs text-muted-foreground truncate">
-                        &lt;{primaryFrom.email}&gt;
-                      </span>
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onOpenPersonModal({
-                            personId: msg.sender_person_id,
-                            email: primaryFrom.email,
-                            name: primaryFrom.name || "",
-                          });
-                        }}
-                        className={cn(
-                          "inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] font-medium border transition-colors",
-                          msg.sender_person_id
-                            ? "border-primary/30 bg-primary/10 text-primary hover:bg-primary/20"
-                            : "border-border bg-muted/50 text-muted-foreground hover:text-foreground"
-                        )}
-                      >
-                        {msg.sender_person_id ? (
-                          <>
-                            <IconUserCheck size={12} />
-                            <span>{msg.sender_person_name || "Pessoa vinculada"}</span>
-                          </>
-                        ) : (
-                          <>
-                            <IconUserPlus size={12} />
-                            <span>+ Pessoa</span>
-                          </>
-                        )}
-                      </button>
-                    </div>
-                    {isOpen && (
-                      <div className="mt-1 text-[11px] text-muted-foreground space-y-0.5">
-                        <div>
-                          <span className="font-medium">Para:</span>{" "}
-                          {formatAddressList(msg.to_addresses)}
-                        </div>
-                        {msg.cc_addresses.length > 0 && (
-                          <div>
-                            <span className="font-medium">Cc:</span>{" "}
-                            {formatAddressList(msg.cc_addresses)}
-                          </div>
-                        )}
-                      </div>
-                    )}
-                  </div>
+                  <span className="text-sm font-semibold text-foreground truncate">
+                    {senderDisplay}
+                  </span>
+                  <span className="text-xs text-muted-foreground truncate">
+                    &lt;{primaryFrom.email}&gt;
+                  </span>
                 </div>
-
                 <div className="flex items-center gap-2 text-xs text-muted-foreground shrink-0">
                   {visibleAttachments.length > 0 && (
                     <span className="inline-flex items-center gap-1">
@@ -450,114 +476,209 @@ export const WebmailReadingPane: React.FC<WebmailReadingPaneProps> = ({
                   <span>{formatDateTime(msg.received_at || msg.sent_at)}</span>
                 </div>
               </div>
+            );
+          }
 
-              {isOpen && (
-                <div className="flex-1 min-h-0 flex flex-col border-t border-border px-4 py-3 gap-3 bg-background">
-                  <iframe
-                    title={`Conteúdo do e-mail ${msg.subject || msg.id}`}
-                    sandbox="allow-popups allow-popups-to-escape-sandbox"
-                    srcDoc={buildEmailSrcDoc(msg.html_body, msg.text_body)}
-                    className="w-full flex-1 min-h-[320px] rounded border border-border bg-white"
-                  />
+          return (
+            <div
+              key={msg.id}
+              data-testid={`webmail-message-card-${msg.id}`}
+              className="flex-1 min-h-[420px] flex flex-col gap-3"
+            >
+              {/* Seção 1: Endereços (colapsável de forma independente do corpo) */}
+              <div
+                data-testid="webmail-addresses-section"
+                className="shrink-0 rounded-lg border border-border bg-card px-4 py-2.5 shadow-2xs space-y-1.5"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0 flex-wrap">
+                    <span className="text-xs font-medium text-muted-foreground">De:</span>
+                    <span className="text-sm font-semibold text-foreground truncate">
+                      {senderDisplay}
+                    </span>
+                    <span className="text-xs text-muted-foreground truncate">
+                      &lt;{primaryFrom.email}&gt;
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onOpenPersonModal({
+                          personId: msg.sender_person_id,
+                          email: primaryFrom.email,
+                          name: primaryFrom.name || "",
+                        })
+                      }
+                      className={cn(
+                        "inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] font-medium border transition-colors",
+                        msg.sender_person_id
+                          ? "border-primary/30 bg-primary/10 text-primary hover:bg-primary/20"
+                          : "border-border bg-muted/50 text-muted-foreground hover:text-foreground"
+                      )}
+                    >
+                      {msg.sender_person_id ? (
+                        <>
+                          <IconUserCheck size={12} />
+                          <span>{msg.sender_person_name || "Pessoa vinculada"}</span>
+                        </>
+                      ) : (
+                        <>
+                          <IconUserPlus size={12} />
+                          <span>+ Pessoa</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
 
-                  {visibleAttachments.length > 0 && (
-                    <div className="shrink-0 space-y-1.5 pt-2 border-t border-border">
-                      <div className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
+                  <div className="flex items-center gap-2 text-xs text-muted-foreground shrink-0">
+                    {visibleAttachments.length > 0 && (
+                      <span className="inline-flex items-center gap-1">
                         <IconPaperclip size={13} />
-                        <span>Anexos ({visibleAttachments.length})</span>
-                      </div>
-                      <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-                        {visibleAttachments.map((att) => {
-                          const key = `${msg.id}:${att.blob_id}`;
-                          const saved = savedStorageMap[key];
-                          const isSaving = savingAttKey === key;
+                        <span>{visibleAttachments.length}</span>
+                      </span>
+                    )}
+                    <span>{formatDateTime(msg.received_at || msg.sent_at)}</span>
+                    <button
+                      type="button"
+                      data-testid="webmail-toggle-addresses-btn"
+                      aria-expanded={addressesExpanded}
+                      aria-label={
+                        addressesExpanded
+                          ? "Recolher detalhes dos endereços"
+                          : "Expandir detalhes dos endereços"
+                      }
+                      title={
+                        addressesExpanded ? "Recolher endereços" : "Expandir endereços"
+                      }
+                      onClick={() => setAddressesExpanded((prev) => !prev)}
+                      className="inline-flex h-6 w-6 items-center justify-center rounded border border-border/70 hover:bg-muted text-muted-foreground hover:text-foreground transition-colors"
+                    >
+                      {addressesExpanded ? (
+                        <IconChevronUp size={14} />
+                      ) : (
+                        <IconChevronDown size={14} />
+                      )}
+                    </button>
+                  </div>
+                </div>
 
-                          return (
-                            <div
-                              key={key}
-                              className="flex items-center justify-between gap-2 rounded-md border border-border bg-card px-3 py-2 text-xs"
-                            >
-                              <div className="min-w-0">
-                                <div className="font-medium text-foreground truncate">
-                                  {att.name}
-                                </div>
-                                <div className="text-[11px] text-muted-foreground">
-                                  {formatBytes(att.size)} • {att.content_type}
-                                </div>
-                              </div>
-
-                              <div className="flex items-center gap-1 shrink-0">
-                                <Button
-                                  size="sm"
-                                  variant="outline"
-                                  className="h-7 px-2 text-[11px] gap-1"
-                                  onClick={() => onDownloadAttachment(msg.id, att)}
-                                >
-                                  <IconDownload size={13} />
-                                  <span>Baixar</span>
-                                </Button>
-                                {saved ? (
-                                  <button
-                                    type="button"
-                                    onClick={() => onNavigate?.("/arq/modulos?module=email")}
-                                    className="inline-flex items-center gap-1 rounded border border-emerald-500/30 bg-emerald-500/10 px-2 py-1 text-[11px] font-medium text-emerald-700 hover:bg-emerald-500/20"
-                                    title="Abrir no Hub Arquivos"
-                                  >
-                                    <IconCheck size={12} />
-                                    <span>{saved.code || "Arquivos"}</span>
-                                  </button>
-                                ) : (
-                                  <Button
-                                    size="sm"
-                                    variant="secondary"
-                                    disabled={isSaving}
-                                    className="h-7 px-2 text-[11px] gap-1"
-                                    onClick={() => void handleSaveStorage(msg, att)}
-                                  >
-                                    <IconFolderPlus size={13} />
-                                    <span>
-                                      {isSaving ? "Guardando..." : "Guardar em Arquivos"}
-                                    </span>
-                                  </Button>
-                                )}
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
+                {!addressesExpanded ? (
+                  <div
+                    data-testid="webmail-addresses-summary"
+                    className="text-[11px] text-muted-foreground truncate"
+                  >
+                    <span className="font-medium text-foreground/80">Para:</span>{" "}
+                    {formatAddressList(msg.to_addresses)}
+                  </div>
+                ) : (
+                  <div
+                    data-testid="webmail-addresses-details"
+                    className="pt-1.5 border-t border-border/60 text-[11px] text-muted-foreground space-y-1"
+                  >
+                    <div>
+                      <span className="font-medium text-foreground/80">De:</span>{" "}
+                      {formatAddressList(msg.from_addresses)}
                     </div>
-                  )}
+                    <div>
+                      <span className="font-medium text-foreground/80">Para:</span>{" "}
+                      {formatAddressList(msg.to_addresses)}
+                    </div>
+                    {msg.cc_addresses.length > 0 && (
+                      <div>
+                        <span className="font-medium text-foreground/80">Cc:</span>{" "}
+                        {formatAddressList(msg.cc_addresses)}
+                      </div>
+                    )}
+                    {msg.bcc_addresses.length > 0 && (
+                      <div>
+                        <span className="font-medium text-foreground/80">Cco:</span>{" "}
+                        {formatAddressList(msg.bcc_addresses)}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
 
-                  <div className="shrink-0 flex items-center gap-2 pt-1">
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      className="h-7 text-xs gap-1"
-                      onClick={() => onReplyAction("reply", msg)}
-                    >
-                      <IconArrowBackUp size={13} />
-                      <span>Responder</span>
-                    </Button>
-                    {msg.cc_addresses.length > 0 || msg.to_addresses.length > 1 ? (
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        className="h-7 text-xs gap-1"
-                        onClick={() => onReplyAction("reply_all", msg)}
-                      >
-                        <IconArrowBackUp size={13} />
-                        <span>Responder a todos</span>
-                      </Button>
-                    ) : null}
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      className="h-7 text-xs gap-1"
-                      onClick={() => onReplyAction("forward", msg)}
-                    >
-                      <IconArrowForwardUp size={13} />
-                      <span>Encaminhar</span>
-                    </Button>
+              {/* Seção 2: Corpo do e-mail (sempre visível e independente dos endereços) */}
+              <div
+                data-testid="webmail-body-section"
+                className="flex-1 min-h-[320px] flex flex-col rounded-lg border border-border bg-card overflow-hidden shadow-2xs"
+              >
+                <iframe
+                  title={`Conteúdo do e-mail ${msg.subject || msg.id}`}
+                  sandbox="allow-popups allow-popups-to-escape-sandbox"
+                  srcDoc={buildEmailSrcDoc(msg.html_body, msg.text_body)}
+                  className="w-full flex-1 min-h-[320px] border-0 bg-white"
+                />
+              </div>
+
+              {/* Seção 3: Anexos (independente abaixo do corpo) */}
+              {visibleAttachments.length > 0 && (
+                <div
+                  data-testid="webmail-attachments-section"
+                  className="shrink-0 rounded-lg border border-border bg-card px-4 py-3 shadow-2xs space-y-2"
+                >
+                  <div className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
+                    <IconPaperclip size={13} />
+                    <span>Anexos ({visibleAttachments.length})</span>
+                  </div>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                    {visibleAttachments.map((att) => {
+                      const key = `${msg.id}:${att.blob_id}`;
+                      const saved = savedStorageMap[key];
+                      const isSaving = savingAttKey === key;
+
+                      return (
+                        <div
+                          key={key}
+                          className="flex items-center justify-between gap-2 rounded-md border border-border bg-background px-3 py-2 text-xs"
+                        >
+                          <div className="min-w-0">
+                            <div className="font-medium text-foreground truncate">
+                              {att.name}
+                            </div>
+                            <div className="text-[11px] text-muted-foreground">
+                              {formatBytes(att.size)} • {att.content_type}
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-1 shrink-0">
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              className="h-7 px-2 text-[11px] gap-1"
+                              onClick={() => onDownloadAttachment(msg.id, att)}
+                            >
+                              <IconDownload size={13} />
+                              <span>Baixar</span>
+                            </Button>
+                            {saved ? (
+                              <button
+                                type="button"
+                                onClick={() => onNavigate?.("/arq/modulos?module=email")}
+                                className="inline-flex items-center gap-1 rounded border border-emerald-500/30 bg-emerald-500/10 px-2 py-1 text-[11px] font-medium text-emerald-700 hover:bg-emerald-500/20"
+                                title="Abrir no Hub Arquivos"
+                              >
+                                <IconCheck size={12} />
+                                <span>{saved.code || "Arquivos"}</span>
+                              </button>
+                            ) : (
+                              <Button
+                                size="sm"
+                                variant="secondary"
+                                disabled={isSaving}
+                                className="h-7 px-2 text-[11px] gap-1"
+                                onClick={() => void handleSaveStorage(msg, att)}
+                              >
+                                <IconFolderPlus size={13} />
+                                <span>
+                                  {isSaving ? "Guardando..." : "Guardar em Arquivos"}
+                                </span>
+                              </Button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
                   </div>
                 </div>
               )}

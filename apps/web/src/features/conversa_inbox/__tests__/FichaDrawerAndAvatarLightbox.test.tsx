@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { AvatarLightboxModal } from "@/components/ui/avatar-lightbox-modal";
@@ -6,7 +6,9 @@ import { ConversaGroupsView } from "@/features/conversa_groups/ConversaGroupsVie
 import { ConversaInboxView } from "@/features/conversa_inbox/ConversaInboxView";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
 
-const mockWs = {
+let currentMockRole: "owner" | "admin" | "member" | "viewer" = "owner";
+
+const mockWsOwner = {
   id: "ws-conversa-1",
   name: "Workspace Conversa",
   slug: "ws-conversa",
@@ -15,14 +17,23 @@ const mockWs = {
   created_at: "2026-11-01T00:00:00Z",
 };
 
+const mockWsViewer = {
+  ...mockWsOwner,
+  role: "viewer" as const,
+};
+
+const mockWorkspacesOwner = [mockWsOwner];
+const mockWorkspacesViewer = [mockWsViewer];
+const mockWs = mockWsOwner;
+
 vi.mock("@/features/workspaces/WorkspaceContext", () => ({
   useWorkspaces: () => ({
-    activeWorkspace: mockWs,
-    workspaces: [mockWs],
+    activeWorkspace: currentMockRole === "viewer" ? mockWsViewer : mockWsOwner,
+    workspaces: currentMockRole === "viewer" ? mockWorkspacesViewer : mockWorkspacesOwner,
   }),
   useOptionalWorkspaces: () => ({
-    activeWorkspace: mockWs,
-    workspaces: [mockWs],
+    activeWorkspace: currentMockRole === "viewer" ? mockWsViewer : mockWsOwner,
+    workspaces: currentMockRole === "viewer" ? mockWorkspacesViewer : mockWorkspacesOwner,
   }),
 }));
 
@@ -36,6 +47,7 @@ vi.mock("@/core/router", () => ({
 
 describe("Drawer Ficha Estilo WhatsApp Web + Avatar Lightbox HD", () => {
   beforeEach(() => {
+    currentMockRole = "owner";
     vi.restoreAllMocks();
   });
 
@@ -257,5 +269,146 @@ describe("Drawer Ficha Estilo WhatsApp Web + Avatar Lightbox HD", () => {
 
     await user.click(mainImg);
     expect(screen.getByText("200%")).toBeTruthy();
+  });
+
+  it("exibe sempre Cidade em Campos Qualificados, carrega municípios da BrasilAPI por UF/DDD, salva via PATCH e bloqueia edição para viewer", async () => {
+    const user = userEvent.setup();
+    let contactFicha: Record<string, unknown> = { ddd: "99" };
+
+    const getSpy = vi.spyOn(AXIOS_INSTANCE, "get").mockImplementation(async (url: string) => {
+      if (url.includes("/conversa/threads") && !url.includes("/messages")) {
+        return {
+          data: [
+            {
+              id: "th-city-1",
+              workspace_id: mockWs.id,
+              contact_id: "ct-city-1",
+              contact_name: "Carlos Sem Cidade",
+              contact_wa_identity: "5599991234567@s.whatsapp.net",
+              contact_phone: "5599991234567",
+              channel: "whatsapp",
+              status: "open",
+              unread_count: 0,
+              is_test: false,
+              ai_paused: false,
+              window_open: true,
+              started_at: "2026-11-17T10:00:00Z",
+              closed_at: null,
+            },
+          ],
+        };
+      }
+      if (url.includes("/conversa/contacts/ct-city-1")) {
+        return {
+          data: {
+            id: "ct-city-1",
+            name: "Carlos Sem Cidade",
+            name_source: "manual",
+            phone: "5599991234567",
+            wa_identity: "5599991234567@s.whatsapp.net",
+            channel: "whatsapp",
+            ficha: contactFicha,
+          },
+        };
+      }
+      if (url.includes("/brasilapi/ibge/municipios/MA")) {
+        return {
+          data: [
+            { nome: "Imperatriz", codigo_ibge: "2105302" },
+            { nome: "Açailândia", codigo_ibge: "2100055" },
+          ],
+        };
+      }
+      if (url.includes("/brasilapi/ibge/municipios/PA")) {
+        return {
+          data: [
+            { nome: "Parauapebas", codigo_ibge: "1505536" },
+            { nome: "Marabá", codigo_ibge: "1504208" },
+          ],
+        };
+      }
+      return { data: [] };
+    });
+
+    const patchSpy = vi
+      .spyOn(AXIOS_INSTANCE, "patch")
+      .mockImplementation(async (_url: string, body: any) => {
+        contactFicha = body.ficha;
+        return {
+          data: {
+            id: "ct-city-1",
+            name: "Carlos Sem Cidade",
+            name_source: "manual",
+            phone: "5599991234567",
+            wa_identity: "5599991234567@s.whatsapp.net",
+            channel: "whatsapp",
+            ficha: contactFicha,
+          },
+        };
+      });
+
+    const { unmount } = render(<ConversaInboxView />);
+
+    await user.click(
+      await screen.findByRole("button", { name: "Abrir Ficha de Carlos Sem Cidade" })
+    );
+
+    const section = await screen.findByTestId("contact-ficha-qualified-section");
+    expect(within(section).getByText("Campos Qualificados")).toBeTruthy();
+    const cityRow = within(section).getByTestId("ficha-city-row");
+    expect(cityRow.textContent).toContain("Não informada");
+
+    await user.click(within(cityRow).getByTestId("edit-ficha-city-btn"));
+
+    // UF inicial deve vir do DDD 99 -> MA
+    await waitFor(() => {
+      expect(getSpy).toHaveBeenCalledWith(
+        "/api/v1/brasilapi/ibge/municipios/MA"
+      );
+    });
+
+    // Troca UF para PA -> Pará e seleciona Parauapebas
+    const ufWrapper = screen.getByTestId("city-uf-select");
+    await user.click(within(ufWrapper).getByRole("combobox"));
+    await user.click(within(ufWrapper).getByRole("button", { name: /PA — Pará/i }));
+
+    await waitFor(() => {
+      expect(getSpy).toHaveBeenCalledWith(
+        "/api/v1/brasilapi/ibge/municipios/PA"
+      );
+    });
+
+    const municipioWrapper = screen.getByTestId("city-municipio-select");
+    await user.click(within(municipioWrapper).getByRole("combobox"));
+    await user.click(await within(municipioWrapper).findByRole("button", { name: /Parauapebas/i }));
+
+    await user.click(within(screen.getByTestId("ficha-city-row")).getByRole("button", { name: /^Salvar$/i }));
+
+    await waitFor(() => {
+      expect(patchSpy).toHaveBeenCalledWith(
+        `/api/v1/workspaces/${mockWs.id}/conversa/contacts/ct-city-1`,
+        {
+          ficha: {
+            ddd: "99",
+            cidade: "Parauapebas",
+            uf: "PA",
+            estado: "Pará",
+          },
+        }
+      );
+    });
+
+    expect((await screen.findByTestId("ficha-city-row")).textContent).toContain("Parauapebas - PA");
+    unmount();
+
+    // Papel viewer: Campos Qualificados exibe Cidade somente leitura (sem botão de edição)
+    currentMockRole = "viewer";
+    render(<ConversaInboxView />);
+    await user.click(
+      await screen.findByRole("button", { name: "Abrir Ficha de Carlos Sem Cidade" })
+    );
+    const viewerCityRow = await screen.findByTestId("ficha-city-row");
+    expect(viewerCityRow.textContent).toContain("Parauapebas - PA");
+    expect(within(viewerCityRow).queryByTestId("edit-ficha-city-btn")).toBeNull();
   });
 });

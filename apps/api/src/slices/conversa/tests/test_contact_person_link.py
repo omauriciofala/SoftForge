@@ -146,3 +146,316 @@ async def test_unlinked_contacts_never_enter_pessoas_and_quick_create_requires_v
     assert pes_after.status_code == 200
     docs = {row["doc_num"] for row in pes_after.json() if row.get("doc_num")}
     assert docs == {"52998224725", "11222333000181"}
+
+
+@pytest.mark.asyncio
+async def test_org_n1_channel_whatsapp_phone_and_anti_duplication(
+    client: AsyncClient,
+) -> None:
+    """Valida vínculo Organização N:1 + 1:1, regra canal WhatsApp em ct_whatsapp_phone, 409/inbound e dedupe."""
+    from sqlalchemy import select
+
+    import src.core.database as core_db
+    from src.slices.conversa.dedupe import dedupe_workspace_contacts
+    from src.slices.conversa.models import ConversaContact
+
+    ws_id, headers = await _setup_workspace(client, "g3x")
+
+    # 1. Criar Organização PJ e Pessoa PF com telefone diferente
+    pj_res = await client.post(
+        f"/api/v1/workspaces/{ws_id}/pessoas/items",
+        json={
+            "name": "GIGA PLUS TELECOM LTDA",
+            "profile_name": "Giga+",
+            "person_type": "PJ",
+            "doc_num": "27.865.757/0001-02",
+        },
+        headers=headers,
+    )
+    assert pj_res.status_code in (200, 201), pj_res.text
+    pj_id = pj_res.json()["id"]
+
+    pf_diff_res = await client.post(
+        f"/api/v1/workspaces/{ws_id}/pessoas/items",
+        json={
+            "name": "Carlos Diferente",
+            "person_type": "PF",
+            "doc_num": "52998224725",
+            "ct_whatsapp_phone": "5511977776666",
+        },
+        headers=headers,
+    )
+    assert pf_diff_res.status_code in (200, 201), pf_diff_res.text
+    pf_diff_id = pf_diff_res.json()["id"]
+
+    pf_empty_res = await client.post(
+        f"/api/v1/workspaces/{ws_id}/pessoas/items",
+        json={
+            "name": "Marina Instagram",
+            "person_type": "PF",
+            "doc_num": "39053344705",
+        },
+        headers=headers,
+    )
+    assert pf_empty_res.status_code in (200, 201), pf_empty_res.text
+    pf_empty_id = pf_empty_res.json()["id"]
+
+    # 2. Canal WhatsApp vinculando a PF que já tem outro número: preserva ct_whatsapp_phone existente;
+    # vincula simultaneamente à Organização PJ sem sujar profile_name nem whatsapp_contact_id da PJ.
+    ct_wa = await client.post(
+        f"/api/v1/workspaces/{ws_id}/conversa/contacts",
+        json={
+            "channel": "whatsapp",
+            "name": "Analista Giga",
+            "phone": "5599992089842",
+            "wa_identity": "5599992089842@s.whatsapp.net",
+        },
+        headers=headers,
+    )
+    assert ct_wa.status_code == 201, ct_wa.text
+    ct_wa_id = ct_wa.json()["id"]
+    assert ct_wa.json()["canonical_phone"] == "5599992089842"
+
+    link_both = await client.patch(
+        f"/api/v1/workspaces/{ws_id}/conversa/contacts/{ct_wa_id}",
+        json={
+            "person_id": pf_diff_id,
+            "organization_person_id": pj_id,
+        },
+        headers=headers,
+    )
+    assert link_both.status_code == 200, link_both.text
+    assert link_both.json()["person_id"] == pf_diff_id
+    assert link_both.json()["organization_person_id"] == pj_id
+    assert link_both.json()["organization_person_name"] == "GIGA PLUS TELECOM LTDA"
+
+    pf_after = (await client.get(f"/api/v1/workspaces/{ws_id}/pessoas/items/{pf_diff_id}", headers=headers)).json()
+    assert pf_after["ct_whatsapp_phone"] == "5511977776666"
+
+    pj_after = (await client.get(f"/api/v1/workspaces/{ws_id}/pessoas/items/{pj_id}", headers=headers)).json()
+    assert pj_after["profile_name"] == "Giga+"
+    assert pj_after["whatsapp_contact_id"] is None
+    assert len(pj_after["organization_contacts"]) == 1
+    assert pj_after["organization_contacts"][0]["id"] == ct_wa_id
+
+    # 3. Canal não-WhatsApp (instagram) NUNCA preenche ct_whatsapp_phone
+    ct_ig = await client.post(
+        f"/api/v1/workspaces/{ws_id}/conversa/contacts",
+        json={
+            "channel": "instagram",
+            "name": "Marina IG",
+            "wa_identity": "ig_user_998877",
+        },
+        headers=headers,
+    )
+    assert ct_ig.status_code == 201
+    ct_ig_id = ct_ig.json()["id"]
+    link_ig = await client.patch(
+        f"/api/v1/workspaces/{ws_id}/conversa/contacts/{ct_ig_id}",
+        json={"person_id": pf_empty_id, "organization_person_id": pj_id},
+        headers=headers,
+    )
+    assert link_ig.status_code == 200
+    pf_ig_after = (await client.get(f"/api/v1/workspaces/{ws_id}/pessoas/items/{pf_empty_id}", headers=headers)).json()
+    assert pf_ig_after["ct_whatsapp_phone"] is None
+
+    # 4. Anti-duplicação 409 para telefone BR equivalente (sem 55 e sem 9º dígito) e reaproveitamento no inbound
+    dup_phone = await client.post(
+        f"/api/v1/workspaces/{ws_id}/conversa/contacts",
+        json={
+            "channel": "whatsapp",
+            "name": "Duplicado BR",
+            "phone": "9992089842",
+            "wa_identity": "9992089842@s.whatsapp.net",
+        },
+        headers=headers,
+    )
+    assert dup_phone.status_code == 409
+    assert dup_phone.json()["error"] == "CONTACT_PHONE_CONFLICT"
+
+    inbound_resp = await client.post(
+        f"/api/v1/workspaces/{ws_id}/conversa/inbound",
+        json={
+            "channel": "whatsapp",
+            "wa_identity": "99992089842@s.whatsapp.net",
+            "phone": "9992089842",
+            "profile_name": "Outro Nome",
+            "body": "Mensagem via variacao BR",
+        },
+        headers=headers,
+    )
+    assert inbound_resp.status_code == 201, inbound_resp.text
+    contacts_list = (await client.get(f"/api/v1/workspaces/{ws_id}/conversa/contacts", headers=headers)).json()
+    assert len([c for c in contacts_list if "92089842" in (c.get("phone") or "")]) == 1
+
+    # 5. Saneamento idempotente com --dry-run e --apply em duplicados pré-existentes
+    async with core_db.AsyncSessionLocal() as db:
+        dup_contact = ConversaContact(
+            workspace_id=uuid.UUID(ws_id),
+            channel="whatsapp",
+            wa_identity="559992089842@s.whatsapp.net",
+            phone="559992089842",
+            name="Duplicado Legado",
+            slug=f"dup-legado-{uuid.uuid4().hex[:6]}",
+            name_source="perfil",
+            source="organico",
+            notes="Nota legada",
+            ficha={"origem": "legado"},
+        )
+        db.add(dup_contact)
+        await db.commit()
+
+        dry = await dedupe_workspace_contacts(db, uuid.UUID(ws_id), apply=False)
+        assert dry["duplicate_groups"] == 1
+        assert dry["merged_contacts"] == 1
+
+        applied = await dedupe_workspace_contacts(db, uuid.UUID(ws_id), apply=True)
+        assert applied["duplicate_groups"] == 1
+        assert applied["merged_contacts"] == 1
+
+        remaining = list(
+            (
+                await db.scalars(
+                    select(ConversaContact).where(ConversaContact.workspace_id == uuid.UUID(ws_id))
+                )
+            ).all()
+        )
+        assert len([c for c in remaining if c.id == uuid.UUID(ct_wa_id)]) == 1
+        assert len([c for c in remaining if "92089842" in (c.phone or "")]) == 1
+
+        # Segunda execução é idempotente (0 duplicados)
+        second = await dedupe_workspace_contacts(db, uuid.UUID(ws_id), apply=True)
+        assert second["duplicate_groups"] == 0
+
+
+@pytest.mark.asyncio
+async def test_ficha_city_safe_sync_and_contacts_search(client: AsyncClient) -> None:
+    """Valida sync 1:1 de ficha.cidade <-> PessoasPerson.addr_city sem sobrescrever nem tocar N:1 e busca por cidade."""
+    ws_id, headers = await _setup_workspace(client, "citysync")
+
+    # 1. Organização PJ com addr_city diferente (N:1 nunca deve ser alterada pelo contato)
+    org_res = await client.post(
+        f"/api/v1/workspaces/{ws_id}/pessoas/items",
+        json={
+            "name": "MATRIZ PARAUAPEBAS LTDA",
+            "person_type": "PJ",
+            "doc_num": "27.865.757/0001-02",
+            "addr_city": "Parauapebas",
+            "addr_state": "PA",
+        },
+        headers=headers,
+    )
+    assert org_res.status_code in (200, 201), org_res.text
+    org_id = org_res.json()["id"]
+
+    # 2. PF sem addr_city + PF com addr_city já cadastrado
+    pf_empty_res = await client.post(
+        f"/api/v1/workspaces/{ws_id}/pessoas/items",
+        json={
+            "name": "Alice Sem Cidade",
+            "person_type": "PF",
+            "doc_num": "52998224725",
+        },
+        headers=headers,
+    )
+    assert pf_empty_res.status_code in (200, 201)
+    pf_empty_id = pf_empty_res.json()["id"]
+
+    pf_with_city_res = await client.post(
+        f"/api/v1/workspaces/{ws_id}/pessoas/items",
+        json={
+            "name": "Bruno Com Cidade",
+            "person_type": "PF",
+            "doc_num": "39053344705",
+            "addr_city": "São Luís",
+            "addr_state": "MA",
+        },
+        headers=headers,
+    )
+    assert pf_with_city_res.status_code in (200, 201)
+    pf_with_city_id = pf_with_city_res.json()["id"]
+
+    # 3. Contato A ligado à PF sem endereço + Organização PJ -> editar ficha.cidade preenche apenas PF 1:1
+    ct_a = await client.post(
+        f"/api/v1/workspaces/{ws_id}/conversa/contacts",
+        json={
+            "name": "Alice Atendimento",
+            "phone": "5599991112233",
+            "wa_identity": "5599991112233@s.whatsapp.net",
+        },
+        headers=headers,
+    )
+    assert ct_a.status_code == 201
+    ct_a_id = ct_a.json()["id"]
+
+    link_a = await client.patch(
+        f"/api/v1/workspaces/{ws_id}/conversa/contacts/{ct_a_id}",
+        json={
+            "person_id": pf_empty_id,
+            "organization_person_id": org_id,
+            "ficha": {"ddd": "99", "cidade": "Imperatriz", "uf": "MA"},
+        },
+        headers=headers,
+    )
+    assert link_a.status_code == 200
+    assert link_a.json()["ficha"]["cidade"] == "Imperatriz"
+    assert link_a.json()["ficha"]["uf"] == "MA"
+    assert link_a.json()["ficha"]["ddd"] == "99"
+
+    pf_empty_after = (
+        await client.get(f"/api/v1/workspaces/{ws_id}/pessoas/items/{pf_empty_id}", headers=headers)
+    ).json()
+    assert pf_empty_after["addr_city"] == "Imperatriz"
+    assert pf_empty_after["addr_state"] == "MA"
+
+    org_after = (
+        await client.get(f"/api/v1/workspaces/{ws_id}/pessoas/items/{org_id}", headers=headers)
+    ).json()
+    assert org_after["addr_city"] == "Parauapebas"
+    assert org_after["addr_state"] == "PA"
+
+    # 4. Contato B sem cidade na ficha vincula à PF que já tem São Luís -> herda para ficha.cidade;
+    # editar cidade do contato depois NÃO sobrescreve São Luís na Pessoa.
+    ct_b = await client.post(
+        f"/api/v1/workspaces/{ws_id}/conversa/contacts",
+        json={
+            "name": "Bruno Atendimento",
+            "phone": "5599994445566",
+            "wa_identity": "5599994445566@s.whatsapp.net",
+        },
+        headers=headers,
+    )
+    assert ct_b.status_code == 201
+    ct_b_id = ct_b.json()["id"]
+
+    link_b = await client.patch(
+        f"/api/v1/workspaces/{ws_id}/conversa/contacts/{ct_b_id}",
+        json={"person_id": pf_with_city_id},
+        headers=headers,
+    )
+    assert link_b.status_code == 200
+    assert link_b.json()["ficha"]["cidade"] == "São Luís"
+    assert link_b.json()["ficha"]["uf"] == "MA"
+
+    upd_b = await client.patch(
+        f"/api/v1/workspaces/{ws_id}/conversa/contacts/{ct_b_id}",
+        json={"ficha": {"cidade": "Açailândia", "uf": "MA"}},
+        headers=headers,
+    )
+    assert upd_b.status_code == 200
+    assert upd_b.json()["ficha"]["cidade"] == "Açailândia"
+
+    pf_with_city_after = (
+        await client.get(
+            f"/api/v1/workspaces/{ws_id}/pessoas/items/{pf_with_city_id}", headers=headers
+        )
+    ).json()
+    assert pf_with_city_after["addr_city"] == "São Luís"
+
+    # 5. Busca de contatos por ?q=Imperatriz retorna Contato A
+    search_resp = await client.get(
+        f"/api/v1/workspaces/{ws_id}/conversa/contacts?q=Imperatriz",
+        headers=headers,
+    )
+    assert search_resp.status_code == 200
+    assert [row["id"] for row in search_resp.json()] == [ct_a_id]

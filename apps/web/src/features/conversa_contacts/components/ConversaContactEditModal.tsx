@@ -1,11 +1,15 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   IconAddressBook,
+  IconBuilding,
   IconCheck,
+  IconCopy,
+  IconLink,
   IconLinkOff,
   IconPlus,
   IconRefresh,
   IconSearch,
+  IconSend,
 } from "@tabler/icons-react";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
 import { Button } from "@/components/ui/button";
@@ -13,6 +17,9 @@ import { ClearableInput } from "@/components/ui/clearable-input";
 import { Modal } from "@/components/ui/modal";
 import { SearchableSelect, type SearchableOption } from "@/components/ui/searchable-select";
 import {
+  INVITE_ROLE_DEFINITIONS,
+  type PessoasInviteRead,
+  createRegistrationInvite,
   formatCpfCnpj,
   isValidCnpj,
   isValidCpfCnpj,
@@ -36,6 +43,10 @@ export interface ConversaContactItem {
   person_name?: string | null;
   person_code?: number | null;
   person_doc_num?: string | null;
+  organization_person_id?: string | null;
+  organization_person_name?: string | null;
+  organization_person_code?: number | null;
+  organization_person_doc_num?: string | null;
   favorite_folder_id?: string | null;
   favorite_folder_name?: string | null;
   favorite_folder_slug?: string | null;
@@ -86,6 +97,7 @@ export interface ConversaContactEditModalProps {
   contact: ConversaContactItem | null;
   onClose: () => void;
   onSaved: (updatedContact: ConversaContactItem) => void | Promise<void>;
+  onSendToChat?: (messageText: string) => void | Promise<void>;
 }
 
 /**
@@ -98,11 +110,24 @@ export const ConversaContactEditModal: React.FC<ConversaContactEditModalProps> =
   contact,
   onClose,
   onSaved,
+  onSendToChat,
 }) => {
   const [editName, setEditName] = useState("");
   const [editPhone, setEditPhone] = useState("");
   const [selectedPersonId, setSelectedPersonId] = useState<string | null>(null);
   const [personSearch, setPersonSearch] = useState("");
+  const [selectedOrganizationId, setSelectedOrganizationId] = useState<string | null>(null);
+  const [orgSearch, setOrgSearch] = useState("");
+  const [orgPjOnly, setOrgPjOnly] = useState(true);
+
+  const [inviteRoles, setInviteRoles] = useState<string[]>(["contact", "customer"]);
+  const [inviteHours, setInviteHours] = useState<24 | 48 | 168>(24);
+  const [generatingInvite, setGeneratingInvite] = useState(false);
+  const [generatedInvite, setGeneratedInvite] = useState<PessoasInviteRead | null>(null);
+  const [copiedInvite, setCopiedInvite] = useState(false);
+  const [sendingInvite, setSendingInvite] = useState(false);
+  const [sentInvite, setSentInvite] = useState(false);
+  const [inviteError, setInviteError] = useState<string | null>(null);
 
   const [inlineCreateOpen, setInlineCreateOpen] = useState(false);
   const [quickPersonName, setQuickPersonName] = useState("");
@@ -140,6 +165,17 @@ export const ConversaContactEditModal: React.FC<ConversaContactEditModalProps> =
     setEditPhone(contact.phone || "");
     setSelectedPersonId(contact.person_id || null);
     setPersonSearch("");
+    setSelectedOrganizationId(contact.organization_person_id || null);
+    setOrgSearch("");
+    setOrgPjOnly(true);
+    setInviteRoles(["contact", "customer"]);
+    setInviteHours(24);
+    setGeneratingInvite(false);
+    setGeneratedInvite(null);
+    setCopiedInvite(false);
+    setSendingInvite(false);
+    setSentInvite(false);
+    setInviteError(null);
     setInlineCreateOpen(false);
     setQuickPersonName(isRawPhoneOrPlaceholderName(contact.name) ? "" : contact.name);
     setQuickPersonType("PF");
@@ -201,6 +237,121 @@ export const ConversaContactEditModal: React.FC<ConversaContactEditModalProps> =
     }
     return null;
   }, [personsCatalog, selectedPersonId, contact]);
+
+  const selectedOrganizationPerson = useMemo(() => {
+    if (!selectedOrganizationId) return null;
+    const found = personsCatalog.find((p) => p.id === selectedOrganizationId);
+    if (found) return found;
+    if (
+      contact?.organization_person_id &&
+      contact.organization_person_id === selectedOrganizationId &&
+      contact.organization_person_name
+    ) {
+      return {
+        id: contact.organization_person_id,
+        code: contact.organization_person_code ?? 0,
+        name: contact.organization_person_name,
+        profile_name: null,
+        doc_num: contact.organization_person_doc_num ?? null,
+        person_type: "PJ" as const,
+      };
+    }
+    return null;
+  }, [personsCatalog, selectedOrganizationId, contact]);
+
+  const filteredOrgCatalog = useMemo(() => {
+    const qText = normalizeSearchText(orgSearch);
+    const orgDigits = onlyDigits(orgSearch);
+    const list = personsCatalog.filter((p) => {
+      if (orgPjOnly && p.person_type !== "PJ") return false;
+      if (!qText && !orgDigits) return true;
+      const hay = normalizeSearchText(`${p.name} ${p.profile_name || ""} ${p.code} #${p.code}`);
+      if (qText && hay.includes(qText)) return true;
+      if (orgDigits.length > 0 && onlyDigits(p.doc_num).includes(orgDigits)) return true;
+      if (orgDigits.length > 0 && String(p.code).includes(orgDigits)) return true;
+      return false;
+    });
+    return list.slice(0, 6);
+  }, [personsCatalog, orgSearch, orgPjOnly]);
+
+  const generatedInviteUrl = useMemo(() => {
+    if (!generatedInvite) return "";
+    const origin = typeof window !== "undefined" ? window.location.origin : "";
+    return `${origin}${generatedInvite.registration_path}`;
+  }, [generatedInvite]);
+
+  const toggleInviteRole = (roleValue: string) => {
+    setInviteRoles((prev) =>
+      prev.includes(roleValue)
+        ? prev.length > 1
+          ? prev.filter((r) => r !== roleValue)
+          : prev
+        : [...prev, roleValue]
+    );
+  };
+
+  const handleGenerateInlineInvite = async () => {
+    if (!workspaceId || !contact || inviteRoles.length === 0) return;
+    setGeneratingInvite(true);
+    setInviteError(null);
+    setCopiedInvite(false);
+    setSentInvite(false);
+    try {
+      // Se o contato tinha Pessoa 1:1 no banco e o operador clicou em Desvincular, persiste antes de gerar
+      if (contact.person_id && selectedPersonId === null) {
+        const unlinkPayload: Record<string, unknown> = { person_id: null };
+        if (selectedOrganizationId !== (contact.organization_person_id || null)) {
+          unlinkPayload.organization_person_id = selectedOrganizationId;
+        }
+        await AXIOS_INSTANCE.patch<ConversaContactItem>(
+          `/api/v1/workspaces/${workspaceId}/conversa/contacts/${contact.id}`,
+          unlinkPayload
+        );
+      }
+      const created = await createRegistrationInvite(workspaceId, {
+        roles: inviteRoles,
+        expires_in_hours: inviteHours,
+        conversa_contact_id: contact.id,
+        invite_mode: "basic_person",
+      });
+      setGeneratedInvite(created);
+    } catch (err: any) {
+      setInviteError(
+        err?.response?.data?.detail ||
+          err?.response?.data?.message ||
+          "Erro ao gerar link de auto-cadastro."
+      );
+    } finally {
+      setGeneratingInvite(false);
+    }
+  };
+
+  const handleCopyInlineInvite = async () => {
+    if (!generatedInviteUrl) return;
+    try {
+      await navigator.clipboard.writeText(generatedInviteUrl);
+      setCopiedInvite(true);
+      setTimeout(() => setCopiedInvite(false), 2000);
+    } catch {
+      // Ignora erro de clipboard
+    }
+  };
+
+  const handleSendInlineInviteToChat = async () => {
+    if (!generatedInviteUrl || !onSendToChat) return;
+    setSendingInvite(true);
+    setInviteError(null);
+    try {
+      await onSendToChat(
+        `Olá! Para completar ou atualizar seu cadastro, acesse o link: ${generatedInviteUrl}`
+      );
+      setSentInvite(true);
+    } catch {
+      setInviteError("Não foi possível enviar o link no chat.");
+    } finally {
+      setSendingInvite(false);
+    }
+  };
 
   const searchDigits = useMemo(() => onlyDigits(personSearch), [personSearch]);
   const hasSearchLetters = useMemo(() => /[a-zA-ZÀ-ÿ]/.test(personSearch), [personSearch]);
@@ -316,6 +467,10 @@ export const ConversaContactEditModal: React.FC<ConversaContactEditModalProps> =
         };
       } else {
         payload.person_id = selectedPersonId;
+      }
+
+      if (selectedOrganizationId !== (contact.organization_person_id || null)) {
+        payload.organization_person_id = selectedOrganizationId;
       }
 
       const res = await AXIOS_INSTANCE.patch<ConversaContactItem>(
@@ -657,6 +812,208 @@ export const ConversaContactEditModal: React.FC<ConversaContactEditModalProps> =
               )}
             </div>
           )}
+        </div>
+
+        {/* Auto-Cadastro inline quando contato está sem Pessoa 1:1 (inclusive após Desvincular) */}
+        {!selectedPersonId && !inlineCreateOpen ? (
+          <div
+            data-testid="inline-auto-cadastro-section"
+            className="rounded-lg border border-border bg-muted/20 p-3.5 space-y-2.5"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div className="text-xs font-semibold text-foreground flex items-center gap-1.5">
+                  <IconLink size={14} className="text-primary" />
+                  <span>Auto-Cadastro pelo Cliente</span>
+                </div>
+                <p className="text-[11px] text-muted-foreground">
+                  Gere um link curto (/c/...) para o contato preencher seus dados e vincular automaticamente.
+                </p>
+              </div>
+              <select
+                aria-label="Validade do link"
+                value={inviteHours}
+                onChange={(e) => setInviteHours(Number(e.target.value) as 24 | 48 | 168)}
+                className="h-7 rounded-md border border-input bg-background px-2 text-[11px]"
+              >
+                <option value={24}>24 horas</option>
+                <option value={48}>48 horas</option>
+                <option value={168}>7 dias</option>
+              </select>
+            </div>
+
+            <div className="flex flex-wrap gap-1.5">
+              {INVITE_ROLE_DEFINITIONS.slice(0, 5).map((r) => {
+                const active = inviteRoles.includes(r.value);
+                return (
+                  <button
+                    key={r.value}
+                    type="button"
+                    onClick={() => toggleInviteRole(r.value)}
+                    className={`rounded-md border px-2 py-1 text-[11px] font-medium transition-colors ${
+                      active
+                        ? "border-primary bg-primary/10 text-primary"
+                        : "border-border bg-background text-muted-foreground hover:text-foreground"
+                    }`}
+                  >
+                    {r.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            {inviteError ? (
+              <div className="text-[11px] text-destructive">{inviteError}</div>
+            ) : null}
+
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={generatingInvite}
+                onClick={() => void handleGenerateInlineInvite()}
+                className="h-7 px-2.5 text-xs gap-1.5"
+              >
+                <IconLink size={13} />
+                <span>{generatingInvite ? "Gerando..." : "Gerar Link"}</span>
+              </Button>
+
+              {generatedInviteUrl ? (
+                <>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => void handleCopyInlineInvite()}
+                    className="h-7 px-2.5 text-xs gap-1"
+                  >
+                    {copiedInvite ? <IconCheck size={13} /> : <IconCopy size={13} />}
+                    <span>{copiedInvite ? "Copiado" : "Copiar"}</span>
+                  </Button>
+                  {onSendToChat ? (
+                    <Button
+                      type="button"
+                      size="sm"
+                      disabled={sendingInvite}
+                      onClick={() => void handleSendInlineInviteToChat()}
+                      className="h-7 px-2.5 text-xs gap-1"
+                    >
+                      <IconSend size={13} />
+                      <span>
+                        {sentInvite
+                          ? "Enviado"
+                          : sendingInvite
+                            ? "Enviando..."
+                            : "Enviar no chat"}
+                      </span>
+                    </Button>
+                  ) : null}
+                </>
+              ) : null}
+            </div>
+
+            {generatedInviteUrl ? (
+              <div
+                data-testid="inline-auto-cadastro-url"
+                className="rounded-md border border-border bg-background px-2.5 py-1.5 font-mono text-[11px] text-foreground break-all"
+              >
+                {generatedInviteUrl}
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+
+        {/* Bloco independente de Vínculo com Organização N:1 (PJ por padrão) */}
+        <div
+          data-testid="organization-link-section"
+          className="rounded-lg border border-border bg-muted/20 p-3.5 space-y-2.5"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div className="text-xs font-semibold text-foreground flex items-center gap-1.5">
+                <IconBuilding size={14} className="text-primary" />
+                <span>Organização / Empresa (N:1)</span>
+              </div>
+              <p className="text-[11px] text-muted-foreground">
+                Associe múltiplos contatos à mesma empresa sem alterar o nome do contato.
+              </p>
+            </div>
+            <label className="inline-flex items-center gap-1.5 text-[11px] text-muted-foreground cursor-pointer">
+              <input
+                type="checkbox"
+                checked={orgPjOnly}
+                onChange={(e) => setOrgPjOnly(e.target.checked)}
+              />
+              <span>Somente PJ</span>
+            </label>
+          </div>
+
+          {selectedOrganizationPerson ? (
+            <div
+              data-testid="linked-organization-card"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-primary/30 bg-background px-3 py-2"
+            >
+              <div className="min-w-0">
+                <div className="text-xs font-semibold text-foreground truncate">
+                  {selectedOrganizationPerson.code ? `#${selectedOrganizationPerson.code} — ` : ""}
+                  {selectedOrganizationPerson.name}
+                  {selectedOrganizationPerson.doc_num
+                    ? ` · ${formatCpfCnpj(selectedOrganizationPerson.doc_num)}`
+                    : ""}
+                </div>
+              </div>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setSelectedOrganizationId(null)}
+                className="h-7 px-2 text-xs gap-1 shrink-0"
+              >
+                <IconLinkOff size={13} />
+                <span>Desvincular</span>
+              </Button>
+            </div>
+          ) : null}
+
+          <ClearableInput
+            aria-label="Buscar Organização (PJ)"
+            placeholder="Buscar empresa por nome, código ou CNPJ..."
+            leftIcon={<IconSearch size={14} />}
+            value={orgSearch}
+            onChange={(e) => setOrgSearch(e.target.value)}
+            onClear={() => setOrgSearch("")}
+          />
+
+          <div className="divide-y divide-border rounded-md border border-border bg-background">
+            {filteredOrgCatalog.length === 0 ? (
+              <div className="px-3 py-2 text-xs text-muted-foreground">
+                Nenhuma Organização encontrada.
+              </div>
+            ) : (
+              filteredOrgCatalog.map((org) => {
+                const isSelected = org.id === selectedOrganizationId;
+                return (
+                  <button
+                    key={org.id}
+                    type="button"
+                    onClick={() => setSelectedOrganizationId(org.id)}
+                    className={`flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-xs transition-colors hover:bg-muted/50 ${
+                      isSelected ? "bg-primary/5 font-semibold text-primary" : "text-foreground"
+                    }`}
+                  >
+                    <span className="min-w-0 truncate">
+                      #{org.code} — {org.name}
+                      {org.doc_num ? ` · ${formatCpfCnpj(org.doc_num)}` : ""}
+                    </span>
+                    <span className="shrink-0 text-[11px] font-medium text-primary">
+                      {isSelected ? "Vinculada" : "Vincular"}
+                    </span>
+                  </button>
+                );
+              })
+            )}
+          </div>
         </div>
       </form>
     </Modal>

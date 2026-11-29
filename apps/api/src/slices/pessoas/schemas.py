@@ -60,6 +60,16 @@ class PessoasGroupSummary(BaseModel):
     color: str = "#206bc4"
 
 
+class PessoasOrganizationContactRef(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: uuid.UUID
+    name: str
+    phone: str | None = None
+    channel: str
+    wa_identity: str
+    person_id: uuid.UUID | None = None
+
+
 class PessoasGroupCreate(BaseModel):
     name: str = Field(..., min_length=1, max_length=160)
     description: str | None = Field(default=None, max_length=255)
@@ -276,6 +286,7 @@ class PessoasPersonRead(BaseModel):
     financas_party_id: uuid.UUID | None = None
     whatsapp_contact_id: uuid.UUID | None = None
     whatsapp_contact_name: str | None = None
+    organization_contacts: list[PessoasOrganizationContactRef] = Field(default_factory=list)
     financial_entries_count: int = 0
     documents_count: int = 0
     groups: list[PessoasGroupSummary] = Field(default_factory=list)

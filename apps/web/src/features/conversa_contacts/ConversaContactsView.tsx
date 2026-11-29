@@ -253,7 +253,7 @@ export const ConversaContactsView: React.FC = () => {
       <ListingFilters
         search={searchQuery}
         onSearchChange={setSearchQuery}
-        searchPlaceholder="Buscar por nome, Pessoa vinculada, CPF/CNPJ ou telefone..."
+        searchPlaceholder="Buscar por nome, Pessoa, cidade, CPF/CNPJ ou telefone..."
         tableKey="conversa-contacts-grid"
         rightSlot={
           <div className="w-full sm:w-56">
@@ -314,9 +314,19 @@ export const ConversaContactsView: React.FC = () => {
                         </p>
                         <p className="text-[11px] text-muted-foreground truncate">
                           {c.person_name
-                            ? `Pessoa: ${c.person_name}`
-                            : `${c.channel}${fichaCount > 0 ? ` • ${fichaCount} atributo(s)` : ""}`}
+                            ? `Pessoa: ${c.person_name}${c.organization_person_name ? ` · Org: ${c.organization_person_name}` : ""}`
+                            : c.organization_person_name
+                              ? `Org: ${c.organization_person_name}`
+                              : `${c.channel}${fichaCount > 0 ? ` • ${fichaCount} atributo(s)` : ""}`}
                         </p>
+                        {c.ficha?.cidade ? (
+                          <p className="text-[11px] text-muted-foreground/90 truncate">
+                            Cidade:{" "}
+                            {c.ficha.uf
+                              ? `${String(c.ficha.cidade)} - ${String(c.ficha.uf)}`
+                              : String(c.ficha.cidade)}
+                          </p>
+                        ) : null}
                       </div>
                     </button>
                     <ActionMenu align="right" title={`Ações de ${c.name}`}>
@@ -471,6 +481,11 @@ export const ConversaContactsView: React.FC = () => {
                                 </div>
                               )
                             ) : null}
+                            {c.organization_person_name ? (
+                              <div className="text-[11px] text-muted-foreground truncate max-w-xs">
+                                Org: {c.organization_person_name}
+                              </div>
+                            ) : null}
                             {c.notes ? (
                               <div className="text-[10px] text-muted-foreground/80 truncate max-w-xs">
                                 {c.notes}
@@ -499,10 +514,15 @@ export const ConversaContactsView: React.FC = () => {
                         <div>
                           {fichaCount > 0 ? `${fichaCount} atributo(s)` : "Vazia"}
                         </div>
-                        {c.ficha?.uf || c.ficha?.razao_social ? (
-                          <div className="text-[10px] font-mono text-primary truncate max-w-[180px]">
+                        {c.ficha?.cidade || c.ficha?.uf || c.ficha?.razao_social ? (
+                          <div className="text-[10px] font-mono text-primary truncate max-w-[200px]">
                             {[
-                              c.ficha?.uf
+                              c.ficha?.cidade
+                                ? c.ficha?.uf
+                                  ? `${c.ficha.cidade} - ${c.ficha.uf}`
+                                  : String(c.ficha.cidade)
+                                : null,
+                              c.ficha?.uf && !c.ficha?.cidade
                                 ? `${c.ficha.uf} (DDD ${c.ficha.ddd || ""})`
                                 : null,
                               c.ficha?.razao_social,

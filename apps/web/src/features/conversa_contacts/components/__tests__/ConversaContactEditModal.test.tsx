@@ -194,4 +194,98 @@ describe("TNG-FK7 — ConversaContactEditModal & validadores CPF/CNPJ", () => {
       );
     });
   });
+
+  it("permite vínculo N:1 com Organização PJ e exibe Auto-Cadastro curto (/c/) após Desvincular", async () => {
+    const user = userEvent.setup();
+    const linkedContact: ConversaContactItem = {
+      ...BASE_CONTACT,
+      name: "Maria Clara",
+      person_id: "pes-2",
+      person_name: "MARIA CLARA PEREIRA",
+      person_code: 102,
+      person_doc_num: "52998224725",
+    };
+
+    vi.spyOn(AXIOS_INSTANCE, "get").mockResolvedValue({
+      data: PERSONS_CATALOG,
+    } as never);
+    const patchSpy = vi.spyOn(AXIOS_INSTANCE, "patch").mockResolvedValue({
+      data: {
+        ...linkedContact,
+        person_id: null,
+        person_name: null,
+        organization_person_id: "pes-1",
+        organization_person_name: "JOÃO DA SILVA CONSTRUÇÕES LTDA",
+      },
+    } as never);
+    const postSpy = vi.spyOn(AXIOS_INSTANCE, "post").mockResolvedValue({
+      data: {
+        id: "inv-1",
+        token: "Ab12Cd34Ef",
+        default_role: "contact",
+        roles: ["contact", "customer"],
+        invite_mode: "basic_person",
+        status: "pending",
+        expires_at: "2026-11-30T00:00:00Z",
+        registration_path: "/c/Ab12Cd34Ef",
+        created_by_name: "Operador",
+        created_at: "2026-11-28T22:00:00Z",
+      },
+    } as never);
+    const onSendToChat = vi.fn().mockResolvedValue(undefined);
+
+    render(
+      <ConversaContactEditModal
+        open={true}
+        workspaceId="ws-link-1"
+        contact={linkedContact}
+        onClose={vi.fn()}
+        onSaved={vi.fn()}
+        onSendToChat={onSendToChat}
+      />
+    );
+
+    // 1. Organização N:1 filtra PJ por padrão
+    const orgSection = await screen.findByTestId("organization-link-section");
+    expect(within(orgSection).getByText(/JOÃO DA SILVA CONSTRUÇÕES LTDA/)).toBeInTheDocument();
+    expect(within(orgSection).queryByText(/MARIA CLARA PEREIRA/)).toBeNull();
+    await user.click(within(orgSection).getByRole("button", { name: /Vincular/ }));
+    expect(await screen.findByTestId("linked-organization-card")).toHaveTextContent(
+      /JOÃO DA SILVA CONSTRUÇÕES LTDA/
+    );
+
+    // 2. Com Pessoa vinculada, seção inline de Auto-Cadastro fica oculta; ao Desvincular, aparece imediatamente
+    expect(screen.queryByTestId("inline-auto-cadastro-section")).toBeNull();
+    const linkedCard = screen.getByTestId("linked-person-card");
+    await user.click(within(linkedCard).getByRole("button", { name: "Desvincular" }));
+
+    const autoSection = await screen.findByTestId("inline-auto-cadastro-section");
+    await user.click(within(autoSection).getByRole("button", { name: "Gerar Link" }));
+
+    await waitFor(() => {
+      expect(patchSpy).toHaveBeenCalledWith(
+        "/api/v1/workspaces/ws-link-1/conversa/contacts/ct-link-1",
+        {
+          person_id: null,
+          organization_person_id: "pes-1",
+        }
+      );
+      expect(postSpy).toHaveBeenCalledWith(
+        "/api/v1/workspaces/ws-link-1/pessoas/invites",
+        expect.objectContaining({
+          conversa_contact_id: "ct-link-1",
+          invite_mode: "basic_person",
+        })
+      );
+    });
+
+    expect(await screen.findByTestId("inline-auto-cadastro-url")).toHaveTextContent(
+      /\/c\/Ab12Cd34Ef$/
+    );
+
+    await user.click(within(autoSection).getByRole("button", { name: "Enviar no chat" }));
+    await waitFor(() => {
+      expect(onSendToChat).toHaveBeenCalledWith(expect.stringContaining("/c/Ab12Cd34Ef"));
+    });
+  });
 });

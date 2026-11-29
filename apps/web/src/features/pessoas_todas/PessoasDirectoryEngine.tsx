@@ -668,6 +668,11 @@ export const PessoasDirectoryEngine: React.FC<PessoasDirectoryEngineProps> = ({
                             Conversa: {p.whatsapp_contact_name}
                           </div>
                         )}
+                        {p.organization_contacts && p.organization_contacts.length > 0 && (
+                          <div className="text-[10px] text-muted-foreground">
+                            {p.organization_contacts.length} contato(s) na Organização
+                          </div>
+                        )}
                       </div>
                     </td>
 

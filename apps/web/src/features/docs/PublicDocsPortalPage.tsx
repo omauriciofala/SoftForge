@@ -339,7 +339,11 @@ export const PublicDocsPortalPage: React.FC = () => {
                   type="button"
                   variant="ghost"
                   size="sm"
-                  onClick={() => void logout()}
+                  onClick={() => {
+                    void logout().finally(() => {
+                      void loadRouteData();
+                    });
+                  }}
                   className="h-8 gap-1 text-xs"
                   title="Sair"
                 >

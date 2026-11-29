@@ -62,7 +62,8 @@ async def test_auto_cadastro_multi_roles_revoke_409_conversa_link_and_isolation(
     assert inv["status"] == "pending"
     assert inv["invite_mode"] == "basic_person"
     assert inv["conversa_contact_id"] == contact_id
-    assert inv["registration_path"] == f"/auto-cadastro/{inv['token']}"
+    assert inv["registration_path"] == f"/c/{inv['token']}"
+    assert len(inv["token"]) == 10
 
     # 2. Listagem mostra convite em ws1 e mantém isolamento em ws2
     list_ws1 = await client.get(f"/api/v1/workspaces/{ws1_id}/pessoas/invites", headers=h1)
@@ -197,3 +198,96 @@ async def test_auto_cadastro_multi_roles_revoke_409_conversa_link_and_isolation(
 
     pub_revoked = await client.get(f"/api/v1/pessoas/auto-cadastro/{inv2['token']}")
     assert pub_revoked.status_code == 410
+
+
+@pytest.mark.asyncio
+async def test_auto_link_by_br_phone_on_person_save_and_public_registration_without_stealing(
+    client: AsyncClient,
+) -> None:
+    """Auto-vincula contato livre por equivalência BR (55 + 9º dígito) sem roubar vínculo existente."""
+    ws_id, headers = await _setup_workspace(client, "autolink")
+
+    # 1. Contato livre com formato 9992089842 (sem 55 e sem 9º dígito)
+    free_ct = await client.post(
+        f"/api/v1/workspaces/{ws_id}/conversa/contacts",
+        json={
+            "name": "559992089842",
+            "phone": "9992089842",
+            "wa_identity": "9992089842@s.whatsapp.net",
+        },
+        headers=headers,
+    )
+    assert free_ct.status_code == 201
+    free_ct_id = free_ct.json()["id"]
+
+    # Criar Pessoa com telefone equivalente 5599992089842 -> auto-vincula 1:1 e normaliza ct_whatsapp_phone
+    p1_res = await client.post(
+        f"/api/v1/workspaces/{ws_id}/pessoas/items",
+        json={
+            "name": "Joana Auto Link",
+            "person_type": "PF",
+            "doc_num": "52998224725",
+            "ct_whatsapp_phone": "5599992089842",
+        },
+        headers=headers,
+    )
+    assert p1_res.status_code in (200, 201), p1_res.text
+    p1 = p1_res.json()
+    assert p1["whatsapp_contact_id"] == free_ct_id
+    assert p1["is_contact"] is True
+
+    # 2. Tentar cadastrar outra Pessoa com telefone equivalente NÃO rouba o contato já vinculado
+    p2_res = await client.post(
+        f"/api/v1/workspaces/{ws_id}/pessoas/items",
+        json={
+            "name": "Segunda Pessoa Nao Rouba",
+            "person_type": "PF",
+            "doc_num": "39053344705",
+            "ct_whatsapp_phone": "99992089842",
+        },
+        headers=headers,
+    )
+    assert p2_res.status_code in (200, 201), p2_res.text
+    assert p2_res.json()["whatsapp_contact_id"] is None
+
+    # 3. Outro contato livre ligado via Auto-Cadastro sem conversa_contact_id (match por telefone BR)
+    free_ct2 = await client.post(
+        f"/api/v1/workspaces/{ws_id}/conversa/contacts",
+        json={
+            "name": "Contato Sem Vinculo 2",
+            "phone": "5531988881234",
+            "wa_identity": "5531988881234@s.whatsapp.net",
+        },
+        headers=headers,
+    )
+    assert free_ct2.status_code == 201
+    free_ct2_id = free_ct2.json()["id"]
+
+    inv_gen = await client.post(
+        f"/api/v1/workspaces/{ws_id}/pessoas/invites",
+        json={"roles": ["customer"], "expires_in_hours": 24},
+        headers=headers,
+    )
+    assert inv_gen.status_code == 200
+    tok = inv_gen.json()["token"]
+    assert len(tok) == 10
+    assert inv_gen.json()["registration_path"] == f"/c/{tok}"
+
+    pub_submit = await client.post(
+        f"/api/v1/pessoas/auto-cadastro/{tok}",
+        json={
+            "name": "Lucas Auto Cadastro Telefone",
+            "doc_num": "11222333000181",
+            "person_type": "PJ",
+            "ct_main_email": "lucas@empresa.com.br",
+            "ct_whatsapp_phone": "3188881234",
+        },
+    )
+    assert pub_submit.status_code in (200, 201), pub_submit.text
+    p_pub = (
+        await client.get(
+            f"/api/v1/workspaces/{ws_id}/pessoas/items/{pub_submit.json()['person_id']}",
+            headers=headers,
+        )
+    ).json()
+    assert p_pub["whatsapp_contact_id"] == free_ct2_id

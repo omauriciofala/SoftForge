@@ -8,9 +8,7 @@ import {
   IconFolderPlus,
   IconFolderShare,
   IconFolders,
-  IconLayoutGrid,
   IconLink,
-  IconList,
   IconLock,
   IconPhoto,
   IconRefresh,
@@ -30,6 +28,7 @@ import { ClearableInput } from "@/components/ui/clearable-input";
 import { ColumnSelector } from "@/components/ui/column-selector";
 import { ListingHeader } from "@/components/ui/page-header";
 import { SearchableSelect } from "@/components/ui/searchable-select";
+import { ViewModeToggle } from "@/components/ui/view-mode-toggle";
 import { useRouter } from "@/core/router";
 import { parseAppRouteSegments } from "@/features/registry";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
@@ -2541,35 +2540,15 @@ export const StorageView: React.FC = () => {
                     </Button>
 
                     {activeSection !== "links" && (
-                      <div className="flex rounded-md border border-border overflow-hidden">
-                        <button
-                          type="button"
-                          onClick={() => setViewMode("grid")}
-                          className={`p-1.5 ${
-                            viewMode === "grid"
-                              ? "bg-primary text-primary-foreground"
-                              : "bg-background text-muted-foreground hover:text-foreground"
-                          }`}
-                          title="Visualização em Grade"
-                        >
-                          <IconLayoutGrid size={15} />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setViewMode("table")}
-                          className={`p-1.5 ${
-                            viewMode === "table"
-                              ? "bg-primary text-primary-foreground"
-                              : "bg-background text-muted-foreground hover:text-foreground"
-                          }`}
-                          title="Visualização em Lista"
-                        >
-                          <IconList size={15} />
-                        </button>
-                      </div>
+                      <ViewModeToggle
+                        value={viewMode === "table" ? "list" : "grid"}
+                        onChange={(next) => setViewMode(next === "list" ? "table" : "grid")}
+                      />
                     )}
 
-                    <ColumnSelector />
+                    {(activeSection === "links" || viewMode === "table") && (
+                      <ColumnSelector />
+                    )}
                   </div>
                 </div>
               </CardContent>

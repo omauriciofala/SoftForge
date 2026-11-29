@@ -159,6 +159,7 @@ class ConversaContactCreate(BaseModel):
     notes: str | None = None
     ficha: dict[str, Any] = Field(default_factory=dict)
     avatar_url: str | None = Field(default=None, max_length=500)
+    organization_person_id: uuid.UUID | None = None
 
 
 class ConversaQuickPersonCreate(BaseModel):
@@ -188,6 +189,7 @@ class ConversaContactUpdate(BaseModel):
     ficha: dict[str, Any] | None = None
     avatar_url: str | None = Field(default=None, max_length=500)
     person_id: uuid.UUID | None = None
+    organization_person_id: uuid.UUID | None = None
     create_person: ConversaQuickPersonCreate | None = None
     favorite_folder_id: uuid.UUID | None = None
 
@@ -206,6 +208,7 @@ class ConversaContactResponse(BaseModel):
     channel: str
     wa_identity: str
     phone: str | None = None
+    canonical_phone: str | None = None
     wa_user_id: str | None = None
     name: str
     slug: str = ""
@@ -219,6 +222,10 @@ class ConversaContactResponse(BaseModel):
     person_name: str | None = None
     person_code: int | None = None
     person_doc_num: str | None = None
+    organization_person_id: uuid.UUID | None = None
+    organization_person_name: str | None = None
+    organization_person_code: int | None = None
+    organization_person_doc_num: str | None = None
     favorite_folder_id: uuid.UUID | None = None
     favorite_folder_name: str | None = None
     favorite_folder_slug: str | None = None
@@ -255,6 +262,9 @@ class ConversaThreadResponse(BaseModel):
     contact_person_id: uuid.UUID | None = None
     contact_person_name: str | None = None
     contact_person_code: int | None = None
+    contact_organization_person_id: uuid.UUID | None = None
+    contact_organization_person_name: str | None = None
+    contact_organization_person_code: int | None = None
     contact_wa_identity: str
     contact_phone: str | None = None
     contact_ficha: dict[str, Any] = Field(default_factory=dict)
@@ -596,6 +606,9 @@ class ConversaFavoriteContactItemResponse(BaseModel):
     contact_person_id: uuid.UUID | None = None
     contact_person_name: str | None = None
     contact_person_code: int | None = None
+    contact_organization_person_id: uuid.UUID | None = None
+    contact_organization_person_name: str | None = None
+    contact_organization_person_code: int | None = None
     contact_wa_identity: str
     contact_phone: str | None = None
     contact_ficha: dict[str, Any] = Field(default_factory=dict)

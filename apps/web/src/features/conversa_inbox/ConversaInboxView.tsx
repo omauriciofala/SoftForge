@@ -69,6 +69,7 @@ import {
   type ChatConversationComposerHandle,
 } from "@/features/conversa_inbox/components/ChatConversationComposer";
 import { ContactFinancialModal } from "@/features/conversa_inbox/components/ContactFinancialModal";
+import { ContactQualifiedCityField } from "@/features/conversa_inbox/components/ContactQualifiedCityField";
 import { ConversaThreadAuditModal } from "@/features/conversa_conversas/ConversaThreadAuditModal";
 import {
   buildFirstMessageIdByDayMap,
@@ -155,6 +156,8 @@ interface ConversaThreadItem {
   contact_phone?: string | null;
   contact_person_id?: string | null;
   contact_person_name?: string | null;
+  contact_organization_person_id?: string | null;
+  contact_organization_person_name?: string | null;
   channel: string;
   status: string;
   unread_count: number;
@@ -331,6 +334,8 @@ function mapFavoriteContactToThreadItem(
     contact_phone: item.contact_phone ?? null,
     contact_person_id: item.contact_person_id ?? null,
     contact_person_name: item.contact_person_name ?? null,
+    contact_organization_person_id: item.contact_organization_person_id ?? null,
+    contact_organization_person_name: item.contact_organization_person_name ?? null,
     channel: item.channel,
     status: item.status,
     unread_count: item.unread_count,
@@ -357,7 +362,7 @@ function buildThreadsSignature(items: ConversaThreadItem[]): string {
   return items
     .map(
       (t) =>
-        `${t.id}:${t.unread_count}:${t.last_message_at || ""}:${t.last_message_preview || ""}:${t.last_message_direction || ""}:${t.last_message_status || ""}:${t.contact_name}:${t.contact_person_name || ""}:${t.ai_paused ? 1 : 0}:${t.window_open ? 1 : 0}:${t.status}:${t.closed_at || ""}:${t.has_thread === false ? 0 : 1}:${t.contact_favorite_folder_id || ""}`
+        `${t.id}:${t.unread_count}:${t.last_message_at || ""}:${t.last_message_preview || ""}:${t.last_message_direction || ""}:${t.last_message_status || ""}:${t.contact_name}:${t.contact_person_name || ""}:${t.contact_organization_person_name || ""}:${t.ai_paused ? 1 : 0}:${t.window_open ? 1 : 0}:${t.status}:${t.closed_at || ""}:${t.has_thread === false ? 0 : 1}:${t.contact_favorite_folder_id || ""}`
     )
     .join("|");
 }
@@ -1870,6 +1875,8 @@ export const ConversaInboxView: React.FC<ConversaInboxViewProps> = ({
         codeLower.includes(q) ||
         t.contact_name.toLowerCase().includes(q) ||
         (t.contact_person_name && t.contact_person_name.toLowerCase().includes(q)) ||
+        (t.contact_organization_person_name &&
+          t.contact_organization_person_name.toLowerCase().includes(q)) ||
         (t.contact_phone && t.contact_phone.toLowerCase().includes(q)) ||
         matchesLastMessageSearch(t.last_message_preview, q) ||
         (t.id === selectedThreadId && activeLoadedTranscriptionMatch) ||
@@ -1941,6 +1948,18 @@ export const ConversaInboxView: React.FC<ConversaInboxViewProps> = ({
       : null) ||
     activeThread?.contact_person_name ||
     null;
+
+  const linkedOrgName =
+    (activeContact && activeContact.id === activeThread?.contact_id
+      ? activeContact.organization_person_name
+      : null) ||
+    activeThread?.contact_organization_person_name ||
+    null;
+
+  const headerSecondLine =
+    linkedPersonName && linkedOrgName
+      ? `${linkedPersonName} · ${linkedOrgName}`
+      : linkedPersonName || linkedOrgName || null;
 
   useEffect(() => {
     if (!isFichaOpen || !linkedPersonId || !activeWorkspace?.id) {
@@ -2876,12 +2895,12 @@ export const ConversaInboxView: React.FC<ConversaInboxViewProps> = ({
                         {activeThread.contact_name}
                       </h2>
                     </div>
-                    {linkedPersonName ? (
+                    {headerSecondLine ? (
                       <p
                         className="text-[11px] text-muted-foreground/85 truncate leading-tight"
                         data-testid="inbox-header-person-name"
                       >
-                        {linkedPersonName}
+                        {headerSecondLine}
                       </p>
                     ) : null}
                     <p className="text-[11px] text-muted-foreground truncate">
@@ -3319,6 +3338,14 @@ export const ConversaInboxView: React.FC<ConversaInboxViewProps> = ({
                       </p>
                     )
                   ) : null}
+                  {linkedOrgName ? (
+                    <p
+                      className="mt-0.5 text-xs text-muted-foreground break-words max-w-full"
+                      data-testid="inbox-ficha-org-name"
+                    >
+                      Org: {linkedOrgName}
+                    </p>
+                  ) : null}
                   <p className="mt-0.5 text-xs font-mono text-muted-foreground break-all">
                     {activeContact.phone || activeContact.wa_identity}
                   </p>
@@ -3539,32 +3566,70 @@ export const ConversaInboxView: React.FC<ConversaInboxViewProps> = ({
                   )}
                 </div>
 
-                {/* Lista de Atributos Qualificados (Somente Leitura quando existentes) */}
-                {Object.keys(activeContact.ficha || {}).length > 0 && (
-                  <div className="space-y-2">
-                    <div className="text-xs font-semibold text-foreground flex items-center justify-between">
-                      <span>Campos Qualificados</span>
-                      <span className="font-mono text-[11px] text-muted-foreground">
-                        ({Object.keys(activeContact.ficha).length})
-                      </span>
-                    </div>
-                    <div className="divide-y divide-border/60 rounded-lg border border-border/60 bg-card">
-                      {Object.entries(activeContact.ficha).map(([k, v]) => (
-                        <div
-                          key={k}
-                          className="flex items-center justify-between px-3 py-2 text-xs gap-2"
-                        >
-                          <div className="min-w-0">
-                            <span className="font-semibold text-foreground">{k}:</span>{" "}
-                            <span className="text-muted-foreground break-words">
-                              {String(v)}
-                            </span>
+                {/* Campos Qualificados (Cidade sempre visível e editável inline) */}
+                {(() => {
+                  const otherFichaEntries = Object.entries(activeContact.ficha || {}).filter(
+                    ([k]) => k.toLowerCase() !== "cidade"
+                  );
+                  const totalFichaCount =
+                    otherFichaEntries.length +
+                    (String(activeContact.ficha?.cidade || "").trim() ? 1 : 0);
+                  return (
+                    <div className="space-y-2" data-testid="contact-ficha-qualified-section">
+                      <div className="text-xs font-semibold text-foreground flex items-center justify-between">
+                        <span>Campos Qualificados</span>
+                        {totalFichaCount > 0 && (
+                          <span className="font-mono text-[11px] text-muted-foreground">
+                            ({totalFichaCount})
+                          </span>
+                        )}
+                      </div>
+                      <div className="divide-y divide-border/60 rounded-lg border border-border/60 bg-card">
+                        <ContactQualifiedCityField
+                          workspaceId={activeWorkspace.id}
+                          contactId={activeContact.id}
+                          ficha={activeContact.ficha}
+                          phone={activeContact.phone || activeContact.wa_identity}
+                          canEdit={canEditFavorites}
+                          onSaved={(updated) => {
+                            setActiveContact(updated);
+                            upsertSavedContact(updated);
+                            setThreads((prev) =>
+                              prev.map((t) =>
+                                t.contact_id === updated.id
+                                  ? {
+                                      ...t,
+                                      contact_name: updated.name,
+                                      contact_phone: updated.phone ?? t.contact_phone,
+                                      contact_person_id: updated.person_id ?? null,
+                                      contact_person_name: updated.person_name ?? null,
+                                      contact_organization_person_id:
+                                        updated.organization_person_id ?? null,
+                                      contact_organization_person_name:
+                                        updated.organization_person_name ?? null,
+                                    }
+                                  : t
+                              )
+                            );
+                          }}
+                        />
+                        {otherFichaEntries.map(([k, v]) => (
+                          <div
+                            key={k}
+                            className="flex items-center justify-between px-3 py-2 text-xs gap-2"
+                          >
+                            <div className="min-w-0">
+                              <span className="font-semibold text-foreground">{k}:</span>{" "}
+                              <span className="text-muted-foreground break-words">
+                                {String(v)}
+                              </span>
+                            </div>
                           </div>
-                        </div>
-                      ))}
+                        ))}
+                      </div>
                     </div>
-                  </div>
-                )}
+                  );
+                })()}
               </>
             )}
           </div>
@@ -3595,6 +3660,19 @@ export const ConversaInboxView: React.FC<ConversaInboxViewProps> = ({
         workspaceId={activeWorkspace.id}
         contact={activeContact}
         onClose={() => setIsEditContactOpen(false)}
+        onSendToChat={async (messageText) => {
+          const targetThreadId = await ensureActiveOpenThreadId();
+          if (!targetThreadId) return;
+          await AXIOS_INSTANCE.post(
+            `/api/v1/workspaces/${activeWorkspace.id}/conversa/threads/${targetThreadId}/messages`,
+            {
+              body: messageText,
+              message_type: "text",
+            }
+          );
+          await fetchThreadMessages(targetThreadId, { silent: true, force: true });
+          await fetchThreads({ silent: true, force: true });
+        }}
         onSaved={async (updated) => {
           setActiveContact(updated);
           upsertSavedContact(updated);
@@ -3607,6 +3685,9 @@ export const ConversaInboxView: React.FC<ConversaInboxViewProps> = ({
                     contact_phone: updated.phone ?? t.contact_phone,
                     contact_person_id: updated.person_id ?? null,
                     contact_person_name: updated.person_name ?? null,
+                    contact_organization_person_id: updated.organization_person_id ?? null,
+                    contact_organization_person_name:
+                      updated.organization_person_name ?? null,
                   }
                 : t
             )
