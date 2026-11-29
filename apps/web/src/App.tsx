@@ -50,7 +50,7 @@ const LazyPublicDocsPortalPage = React.lazy(async (): Promise<{ default: React.C
 
 const AUTH_SLUGS = new Set(["login", "entrar", "registro", "register", "criar-conta"]);
 const DOCS_SLUGS = new Set(["docs", "manual"]);
-const PUBLIC_AUTO_CADASTRO_SLUGS = new Set(["auto-cadastro", "cadastro-pessoa"]);
+const PUBLIC_AUTO_CADASTRO_SLUGS = new Set(["c", "auto-cadastro", "cadastro-pessoa"]);
 const PUBLIC_SKILLS_SLUGS = new Set(["catalogo-skills"]);
 const PUBLIC_DOCS_PREVIEW_SLUGS = new Set(["portal-docs"]);
 

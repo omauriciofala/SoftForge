@@ -19,6 +19,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.config import settings
 from src.core.errors import AppException, NotFoundException
 from src.core.logging import logger
+from src.core.phone_utils import (
+    br_phone_lookup_keys as _br_phone_lookup_keys,
+)
+from src.core.phone_utils import (
+    extract_contact_canonical_phone,
+    is_whatsapp_lid,
+    normalize_br_phone_canonical,
+    phones_are_equivalent,
+)
 from src.core.slugs import generate_unique_slug, try_parse_uuid
 from src.slices.conversa.models import (
     ConversaAgentConfig,
@@ -219,6 +228,9 @@ def serialize_thread(
         contact_person_id=contact.person_id if contact else None,
         contact_person_name=contact.person_name if contact else None,
         contact_person_code=contact.person_code if contact else None,
+        contact_organization_person_id=contact.organization_person_id if contact else None,
+        contact_organization_person_name=contact.organization_person_name if contact else None,
+        contact_organization_person_code=contact.organization_person_code if contact else None,
         contact_wa_identity=contact.wa_identity if contact else "",
         contact_phone=contact.phone if contact else None,
         contact_ficha=dict(contact.ficha or {}) if contact else {},
@@ -751,7 +763,7 @@ async def _attach_person_metadata_to_contacts(
     workspace_id: uuid.UUID,
     contacts: Sequence[ConversaContact],
 ) -> None:
-    """Enriquece em lote (O(1) query) `person_id`, `person_name`, `person_code` e `person_doc_num`."""
+    """Enriquece em lote (O(1) query) Pessoa (1:1) e Organização (N:1) nos contatos."""
     if not contacts:
         return
 
@@ -760,6 +772,9 @@ async def _attach_person_metadata_to_contacts(
         c.person_profile_name = None
         c.person_code = None
         c.person_doc_num = None
+        c.organization_person_name = None
+        c.organization_person_code = None
+        c.organization_person_doc_num = None
 
     try:
         from sqlalchemy import or_
@@ -769,11 +784,13 @@ async def _attach_person_metadata_to_contacts(
         return
 
     contact_ids = [c.id for c in contacts]
-    explicit_pids = [c.person_id for c in contacts if c.person_id is not None]
+    explicit_pids = {c.person_id for c in contacts if c.person_id is not None}
+    org_pids = {c.organization_person_id for c in contacts if c.organization_person_id is not None}
+    all_pids = list(explicit_pids | org_pids)
 
     conds = [PessoasPerson.whatsapp_contact_id.in_(contact_ids)]
-    if explicit_pids:
-        conds.append(PessoasPerson.id.in_(explicit_pids))
+    if all_pids:
+        conds.append(PessoasPerson.id.in_(all_pids))
 
     p_rows = (
         await session.scalars(
@@ -802,6 +819,56 @@ async def _attach_person_metadata_to_contacts(
             c.person_id = None
             c.person_name = None
             c.person_profile_name = None
+
+        if c.organization_person_id is not None:
+            matched_org = by_pid.get(c.organization_person_id)
+            if matched_org is not None:
+                c.organization_person_name = matched_org.name
+                c.organization_person_code = matched_org.code
+                c.organization_person_doc_num = matched_org.doc_num
+            else:
+                c.organization_person_id = None
+
+
+async def _find_contact_by_equivalent_phone(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    raw_phone: str | None,
+    *,
+    exclude_contact_id: uuid.UUID | None = None,
+) -> ConversaContact | None:
+    """Localiza contato existente no workspace por equivalência de telefone BR (55 + 9º dígito)."""
+    canonical = normalize_br_phone_canonical(raw_phone)
+    exact_keys, _ = _br_phone_lookup_keys(raw_phone)
+    if not canonical and not exact_keys:
+        return None
+
+    stmt = select(ConversaContact).where(ConversaContact.workspace_id == workspace_id)
+    if exclude_contact_id is not None:
+        stmt = stmt.where(ConversaContact.id != exclude_contact_id)
+    candidates = list((await session.scalars(stmt.order_by(ConversaContact.created_at.asc()))).all())
+    for cand in candidates:
+        for val in (cand.canonical_phone, cand.phone, cand.wa_identity, cand.wa_user_id):
+            if val and not is_whatsapp_lid(val) and phones_are_equivalent(raw_phone, val):
+                return cand
+    return None
+
+
+def _sync_contact_whatsapp_phone_to_person(
+    contact: ConversaContact,
+    person: Any,
+) -> None:
+    """Sincroniza `ct_whatsapp_phone` apenas para canais WhatsApp quando vazio ou equivalente."""
+    if (contact.channel or "").strip().lower() not in ("whatsapp", "whatsapp_cloud"):
+        return
+    eff_phone = extract_contact_canonical_phone(
+        contact.phone, contact.wa_identity, contact.wa_user_id
+    )
+    if not eff_phone:
+        return
+    current = (getattr(person, "ct_whatsapp_phone", None) or "").strip()
+    if not current or phones_are_equivalent(current, eff_phone):
+        person.ct_whatsapp_phone = eff_phone
 
 
 async def _attach_favorite_folder_names(
@@ -888,12 +955,16 @@ async def list_contacts(
         for c in items:
             p_name = (c.person_name or "").lower()
             p_doc = c.person_doc_num or ""
+            org_name = (c.organization_person_name or "").lower()
+            org_doc = c.organization_person_doc_num or ""
             if (
                 needle in c.name.lower()
                 or needle in c.wa_identity.lower()
                 or (c.phone and needle in c.phone.lower())
                 or (p_name and needle in p_name)
+                or (org_name and needle in org_name)
                 or (needle_digits and p_doc and needle_digits in p_doc)
+                or (needle_digits and org_doc and needle_digits in org_doc)
             ):
                 filtered.append(c)
         items = filtered
@@ -917,6 +988,31 @@ async def create_contact(
             status_code=400,
             code="CONTACT_IDENTITY_EXISTS",
         )
+
+    canonical_phone = extract_contact_canonical_phone(req.phone, clean_identity, req.wa_user_id)
+    if canonical_phone:
+        phone_dup = await _find_contact_by_equivalent_phone(
+            session, workspace_id, req.phone or canonical_phone
+        )
+        if phone_dup is not None:
+            raise AppException(
+                message=f"Já existe um contato com telefone equivalente ({phone_dup.name}).",
+                status_code=409,
+                code="CONTACT_PHONE_CONFLICT",
+            )
+
+    if req.organization_person_id is not None:
+        from src.slices.pessoas.models import PessoasPerson
+
+        org_p = await session.scalar(
+            select(PessoasPerson).where(
+                PessoasPerson.id == req.organization_person_id,
+                PessoasPerson.workspace_id == workspace_id,
+                PessoasPerson.is_trashed.is_(False),
+            )
+        )
+        if org_p is None:
+            raise NotFoundException(message="Organização selecionada não encontrada.")
 
     initial_ficha = dict(req.ficha or {})
     try:
@@ -945,6 +1041,7 @@ async def create_contact(
         channel=req.channel,
         wa_identity=clean_identity,
         phone=req.phone.strip() if req.phone else None,
+        canonical_phone=canonical_phone,
         wa_user_id=req.wa_user_id,
         name=clean_contact_name,
         slug=contact_slug,
@@ -953,6 +1050,7 @@ async def create_contact(
         notes=req.notes,
         ficha=initial_ficha,
         avatar_url=req.avatar_url,
+        organization_person_id=req.organization_person_id,
     )
     session.add(item)
     await session.commit()
@@ -996,6 +1094,23 @@ async def update_contact(
         item.name_source = "manual"
     if req.phone is not None:
         item.phone = req.phone.strip() or None
+        item.canonical_phone = extract_contact_canonical_phone(
+            item.phone, item.wa_identity, item.wa_user_id
+        )
+        if item.phone:
+            phone_dup = await _find_contact_by_equivalent_phone(
+                session, workspace_id, item.phone, exclude_contact_id=item.id
+            )
+            if phone_dup is not None:
+                raise AppException(
+                    message=f"Já existe outro contato com telefone equivalente ({phone_dup.name}).",
+                    status_code=409,
+                    code="CONTACT_PHONE_CONFLICT",
+                )
+    elif not item.canonical_phone:
+        item.canonical_phone = extract_contact_canonical_phone(
+            item.phone, item.wa_identity, item.wa_user_id
+        )
     if req.source is not None:
         item.source = req.source
     if req.notes is not None:
@@ -1068,9 +1183,10 @@ async def update_contact(
             if _is_raw_phone_or_placeholder_name(chosen_profile):
                 chosen_profile = req.create_person.name.strip()
 
-            eff_phone = item.phone
-            if not eff_phone and item.wa_identity and item.wa_identity.split("@")[0].isdigit():
-                eff_phone = item.wa_identity.split("@")[0]
+            is_wa_channel = (item.channel or "").strip().lower() in ("whatsapp", "whatsapp_cloud")
+            eff_phone = extract_contact_canonical_phone(
+                item.phone, item.wa_identity, item.wa_user_id
+            )
 
             await _unlink_previous_person()
 
@@ -1095,7 +1211,7 @@ async def update_contact(
                 register_date=dt_date.today(),
                 ct_main_email=(req.create_person.email or "").strip()[:255] or None,
                 ct_mobile_phone=eff_phone,
-                ct_whatsapp_phone=eff_phone,
+                ct_whatsapp_phone=eff_phone if is_wa_channel else None,
                 is_contact=True,
                 whatsapp_contact_id=item.id,
             )
@@ -1154,8 +1270,7 @@ async def update_contact(
                 target_p.whatsapp_contact_id = item.id
                 target_p.is_contact = True
                 target_p.profile_name = chosen_profile[:255]
-                if not target_p.ct_whatsapp_phone and item.phone:
-                    target_p.ct_whatsapp_phone = item.phone
+                _sync_contact_whatsapp_phone_to_person(item, target_p)
 
         elif explicit_name is not None:
             # Contato já vinculado sendo renomeado -> propaga para profile_name da Pessoa
@@ -1174,6 +1289,21 @@ async def update_contact(
                 linked_p.is_contact = True
                 linked_p.whatsapp_contact_id = item.id
                 item.person_id = linked_p.id
+
+        if "organization_person_id" in req.model_fields_set:
+            if req.organization_person_id is None:
+                item.organization_person_id = None
+            else:
+                org_p = await session.scalar(
+                    select(PessoasPerson).where(
+                        PessoasPerson.id == req.organization_person_id,
+                        PessoasPerson.workspace_id == workspace_id,
+                        PessoasPerson.is_trashed.is_(False),
+                    )
+                )
+                if org_p is None:
+                    raise NotFoundException(message="Organização selecionada não encontrada.")
+                item.organization_person_id = org_p.id
 
     if "favorite_folder_id" in req.model_fields_set:
         if req.favorite_folder_id is not None:
@@ -2696,6 +2826,11 @@ async def ingest_inbound_message(
     c_res = await session.execute(c_stmt)
     contact = c_res.scalar_one_or_none()
 
+    if not contact and (req.phone or not is_whatsapp_lid(clean_identity)):
+        contact = await _find_contact_by_equivalent_phone(
+            session, workspace_id, req.phone or clean_identity
+        )
+
     if not contact:
         inbound_name = (req.profile_name or clean_identity).strip()
         c_raw, c_fb = _contact_slug_inputs(inbound_name, req.phone, clean_identity)
@@ -2712,6 +2847,7 @@ async def ingest_inbound_message(
             channel=req.channel,
             wa_identity=clean_identity,
             phone=req.phone.strip() if req.phone else None,
+            canonical_phone=extract_contact_canonical_phone(req.phone, clean_identity),
             name=inbound_name,
             slug=c_slug,
             name_source="perfil",
@@ -2727,6 +2863,10 @@ async def ingest_inbound_message(
             contact.name = req.profile_name.strip()
         if req.phone and not contact.phone:
             contact.phone = req.phone.strip()
+        if not contact.canonical_phone:
+            contact.canonical_phone = extract_contact_canonical_phone(
+                contact.phone, contact.wa_identity, contact.wa_user_id
+            )
         if (contact.name or "").strip() != old_inbound_name or not (contact.slug or "").strip():
             c_raw, c_fb = _contact_slug_inputs(contact.name, contact.phone, contact.wa_identity)
             contact.slug = await generate_unique_slug(
@@ -3552,38 +3692,6 @@ def _clean_friendly_name(raw: str | None, fallback_digits: str = "") -> str | No
     return clean
 
 
-def _br_phone_lookup_keys(raw_digits: str | None) -> tuple[list[str], list[str]]:
-    """Gera chaves exatas (com variações BR de DDI 55 e 9º dígito) e sufixos (>=8 dígitos)."""
-    digits = re.sub(r"\D+", "", str(raw_digits or ""))
-    if len(digits) < 8:
-        return [], []
-
-    exact: list[str] = [digits]
-
-    def _add_br_9th_variants(num_digits: str, with_ddi: bool) -> None:
-        prefix = "55" if with_ddi else ""
-        if len(num_digits) == 10:
-            exact.append(f"{prefix}{num_digits}")
-            exact.append(f"{prefix}{num_digits[:2]}9{num_digits[2:]}")
-        elif len(num_digits) == 11 and num_digits[2] == "9":
-            exact.append(f"{prefix}{num_digits}")
-            exact.append(f"{prefix}{num_digits[:2]}{num_digits[3:]}")
-        else:
-            exact.append(f"{prefix}{num_digits}")
-
-    if len(digits) in (10, 11):
-        _add_br_9th_variants(digits, with_ddi=False)
-        _add_br_9th_variants(digits, with_ddi=True)
-    elif digits.startswith("55") and len(digits) in (12, 13):
-        local = digits[2:]
-        _add_br_9th_variants(local, with_ddi=True)
-        _add_br_9th_variants(local, with_ddi=False)
-
-    exact_unique = list(dict.fromkeys(exact))
-    suffix_unique = list(dict.fromkeys([digits[-10:], digits[-8:]]))
-    return exact_unique, suffix_unique
-
-
 def _register_unique_person_phone_key(
     target: dict[str, Any | None],
     key: str,
@@ -4157,6 +4265,7 @@ async def open_direct_chat_from_group(
             channel="whatsapp",
             wa_identity=phone_digits,
             phone=phone_digits,
+            canonical_phone=extract_contact_canonical_phone(phone_digits),
             wa_user_id=clean_jid if (is_lid and jid_user_tok) else None,
             name=contact_name[:160],
             slug=c_slug,
@@ -5862,6 +5971,12 @@ async def _resolve_contact_for_person_forward(
             )
         ).scalars().all()
         for cand in ws_contacts:
+            for val in (cand.canonical_phone, cand.phone, cand.wa_identity):
+                if val and not is_whatsapp_lid(val) and phones_are_equivalent(digits, val):
+                    existing = cand
+                    break
+            if existing is not None:
+                break
             cand_digits = _normalize_forward_phone_digits(
                 cand.phone or cand.wa_identity.split("@")[0].split(":")[0]
             )
@@ -5892,6 +6007,7 @@ async def _resolve_contact_for_person_forward(
         channel="whatsapp",
         wa_identity=digits,
         phone=digits,
+        canonical_phone=extract_contact_canonical_phone(digits),
         name=forward_name,
         slug=c_slug,
         name_source="manual",

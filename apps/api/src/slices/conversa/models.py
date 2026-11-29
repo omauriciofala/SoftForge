@@ -130,6 +130,7 @@ class ConversaContact(Base):
     )  # whatsapp | whatsapp_cloud | instagram | messenger | gbp
     wa_identity: Mapped[str] = mapped_column(String(140), index=True, nullable=False)
     phone: Mapped[str | None] = mapped_column(String(40), index=True, nullable=True)
+    canonical_phone: Mapped[str | None] = mapped_column(String(32), index=True, nullable=True)
     wa_user_id: Mapped[str | None] = mapped_column(String(120), nullable=True)
     name: Mapped[str] = mapped_column(String(160), nullable=False)
     slug: Mapped[str] = mapped_column(
@@ -158,6 +159,11 @@ class ConversaContact(Base):
         index=True,
         nullable=True,
     )
+    organization_person_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        index=True,
+        nullable=True,
+    )
     favorite_folder_id: Mapped[uuid.UUID | None] = mapped_column(
         Uuid(as_uuid=True),
         ForeignKey("conversa_favorite_folders.id", ondelete="SET NULL"),
@@ -170,6 +176,9 @@ class ConversaContact(Base):
     person_profile_name: str | None = None
     person_code: int | None = None
     person_doc_num: str | None = None
+    organization_person_name: str | None = None
+    organization_person_code: int | None = None
+    organization_person_doc_num: str | None = None
     favorite_folder_name: str | None = None
     favorite_folder_slug: str | None = None
 

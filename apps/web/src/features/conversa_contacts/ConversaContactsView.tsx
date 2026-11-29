@@ -314,8 +314,10 @@ export const ConversaContactsView: React.FC = () => {
                         </p>
                         <p className="text-[11px] text-muted-foreground truncate">
                           {c.person_name
-                            ? `Pessoa: ${c.person_name}`
-                            : `${c.channel}${fichaCount > 0 ? ` • ${fichaCount} atributo(s)` : ""}`}
+                            ? `Pessoa: ${c.person_name}${c.organization_person_name ? ` · Org: ${c.organization_person_name}` : ""}`
+                            : c.organization_person_name
+                              ? `Org: ${c.organization_person_name}`
+                              : `${c.channel}${fichaCount > 0 ? ` • ${fichaCount} atributo(s)` : ""}`}
                         </p>
                       </div>
                     </button>
@@ -470,6 +472,11 @@ export const ConversaContactsView: React.FC = () => {
                                   {c.person_name}
                                 </div>
                               )
+                            ) : null}
+                            {c.organization_person_name ? (
+                              <div className="text-[11px] text-muted-foreground truncate max-w-xs">
+                                Org: {c.organization_person_name}
+                              </div>
                             ) : null}
                             {c.notes ? (
                               <div className="text-[10px] text-muted-foreground/80 truncate max-w-xs">

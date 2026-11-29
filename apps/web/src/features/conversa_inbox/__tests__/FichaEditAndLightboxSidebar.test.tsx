@@ -147,7 +147,10 @@ describe("Tarefas #147 & #148 — Modal Editar Contato na Ficha + Sidebar de Leg
     ).toBeTruthy();
 
     // Seleciona a Pessoa existente (#99 — CONSTRUTORA PARAU LTDA) direto na lista inteligente; como o nome era numérico, adota "Carlos Campo"
-    await user.click(await within(modal).findByText(/#99 — CONSTRUTORA PARAU LTDA/i));
+    const matchingPersons = await within(modal).findAllByText(
+      /#99 — CONSTRUTORA PARAU LTDA/i
+    );
+    await user.click(matchingPersons[0]);
 
     const saveBtn = within(modal).getByRole("button", { name: /^Salvar$/i });
     await user.click(saveBtn);

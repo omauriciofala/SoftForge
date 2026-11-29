@@ -21,6 +21,15 @@ export interface PessoasGroup {
   updated_at: string;
 }
 
+export interface PessoasOrganizationContactRef {
+  id: string;
+  name: string;
+  phone?: string | null;
+  channel: string;
+  wa_identity: string;
+  person_id?: string | null;
+}
+
 export interface PessoasPerson {
   id: string;
   workspace_id: string;
@@ -90,6 +99,7 @@ export interface PessoasPerson {
   financas_party_id: string | null;
   whatsapp_contact_id: string | null;
   whatsapp_contact_name: string | null;
+  organization_contacts?: PessoasOrganizationContactRef[];
   financial_entries_count: number;
   documents_count?: number;
   groups: PessoasGroupSummary[];

@@ -31,6 +31,8 @@ export interface ConversaFavoriteContactItem {
   contact_phone?: string | null;
   contact_person_id?: string | null;
   contact_person_name?: string | null;
+  contact_organization_person_id?: string | null;
+  contact_organization_person_name?: string | null;
   channel: string;
   thread_id?: string | null;
   thread_code?: string | null;
