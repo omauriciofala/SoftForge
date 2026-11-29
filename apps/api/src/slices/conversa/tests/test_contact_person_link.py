@@ -326,3 +326,136 @@ async def test_org_n1_channel_whatsapp_phone_and_anti_duplication(
         # Segunda execução é idempotente (0 duplicados)
         second = await dedupe_workspace_contacts(db, uuid.UUID(ws_id), apply=True)
         assert second["duplicate_groups"] == 0
+
+
+@pytest.mark.asyncio
+async def test_ficha_city_safe_sync_and_contacts_search(client: AsyncClient) -> None:
+    """Valida sync 1:1 de ficha.cidade <-> PessoasPerson.addr_city sem sobrescrever nem tocar N:1 e busca por cidade."""
+    ws_id, headers = await _setup_workspace(client, "citysync")
+
+    # 1. Organização PJ com addr_city diferente (N:1 nunca deve ser alterada pelo contato)
+    org_res = await client.post(
+        f"/api/v1/workspaces/{ws_id}/pessoas/items",
+        json={
+            "name": "MATRIZ PARAUAPEBAS LTDA",
+            "person_type": "PJ",
+            "doc_num": "27.865.757/0001-02",
+            "addr_city": "Parauapebas",
+            "addr_state": "PA",
+        },
+        headers=headers,
+    )
+    assert org_res.status_code in (200, 201), org_res.text
+    org_id = org_res.json()["id"]
+
+    # 2. PF sem addr_city + PF com addr_city já cadastrado
+    pf_empty_res = await client.post(
+        f"/api/v1/workspaces/{ws_id}/pessoas/items",
+        json={
+            "name": "Alice Sem Cidade",
+            "person_type": "PF",
+            "doc_num": "52998224725",
+        },
+        headers=headers,
+    )
+    assert pf_empty_res.status_code in (200, 201)
+    pf_empty_id = pf_empty_res.json()["id"]
+
+    pf_with_city_res = await client.post(
+        f"/api/v1/workspaces/{ws_id}/pessoas/items",
+        json={
+            "name": "Bruno Com Cidade",
+            "person_type": "PF",
+            "doc_num": "39053344705",
+            "addr_city": "São Luís",
+            "addr_state": "MA",
+        },
+        headers=headers,
+    )
+    assert pf_with_city_res.status_code in (200, 201)
+    pf_with_city_id = pf_with_city_res.json()["id"]
+
+    # 3. Contato A ligado à PF sem endereço + Organização PJ -> editar ficha.cidade preenche apenas PF 1:1
+    ct_a = await client.post(
+        f"/api/v1/workspaces/{ws_id}/conversa/contacts",
+        json={
+            "name": "Alice Atendimento",
+            "phone": "5599991112233",
+            "wa_identity": "5599991112233@s.whatsapp.net",
+        },
+        headers=headers,
+    )
+    assert ct_a.status_code == 201
+    ct_a_id = ct_a.json()["id"]
+
+    link_a = await client.patch(
+        f"/api/v1/workspaces/{ws_id}/conversa/contacts/{ct_a_id}",
+        json={
+            "person_id": pf_empty_id,
+            "organization_person_id": org_id,
+            "ficha": {"ddd": "99", "cidade": "Imperatriz", "uf": "MA"},
+        },
+        headers=headers,
+    )
+    assert link_a.status_code == 200
+    assert link_a.json()["ficha"]["cidade"] == "Imperatriz"
+    assert link_a.json()["ficha"]["uf"] == "MA"
+    assert link_a.json()["ficha"]["ddd"] == "99"
+
+    pf_empty_after = (
+        await client.get(f"/api/v1/workspaces/{ws_id}/pessoas/items/{pf_empty_id}", headers=headers)
+    ).json()
+    assert pf_empty_after["addr_city"] == "Imperatriz"
+    assert pf_empty_after["addr_state"] == "MA"
+
+    org_after = (
+        await client.get(f"/api/v1/workspaces/{ws_id}/pessoas/items/{org_id}", headers=headers)
+    ).json()
+    assert org_after["addr_city"] == "Parauapebas"
+    assert org_after["addr_state"] == "PA"
+
+    # 4. Contato B sem cidade na ficha vincula à PF que já tem São Luís -> herda para ficha.cidade;
+    # editar cidade do contato depois NÃO sobrescreve São Luís na Pessoa.
+    ct_b = await client.post(
+        f"/api/v1/workspaces/{ws_id}/conversa/contacts",
+        json={
+            "name": "Bruno Atendimento",
+            "phone": "5599994445566",
+            "wa_identity": "5599994445566@s.whatsapp.net",
+        },
+        headers=headers,
+    )
+    assert ct_b.status_code == 201
+    ct_b_id = ct_b.json()["id"]
+
+    link_b = await client.patch(
+        f"/api/v1/workspaces/{ws_id}/conversa/contacts/{ct_b_id}",
+        json={"person_id": pf_with_city_id},
+        headers=headers,
+    )
+    assert link_b.status_code == 200
+    assert link_b.json()["ficha"]["cidade"] == "São Luís"
+    assert link_b.json()["ficha"]["uf"] == "MA"
+
+    upd_b = await client.patch(
+        f"/api/v1/workspaces/{ws_id}/conversa/contacts/{ct_b_id}",
+        json={"ficha": {"cidade": "Açailândia", "uf": "MA"}},
+        headers=headers,
+    )
+    assert upd_b.status_code == 200
+    assert upd_b.json()["ficha"]["cidade"] == "Açailândia"
+
+    pf_with_city_after = (
+        await client.get(
+            f"/api/v1/workspaces/{ws_id}/pessoas/items/{pf_with_city_id}", headers=headers
+        )
+    ).json()
+    assert pf_with_city_after["addr_city"] == "São Luís"
+
+    # 5. Busca de contatos por ?q=Imperatriz retorna Contato A
+    search_resp = await client.get(
+        f"/api/v1/workspaces/{ws_id}/conversa/contacts?q=Imperatriz",
+        headers=headers,
+    )
+    assert search_resp.status_code == 200
+    assert [row["id"] for row in search_resp.json()] == [ct_a_id]

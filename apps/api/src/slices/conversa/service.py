@@ -814,6 +814,9 @@ async def _attach_person_metadata_to_contacts(
             c.person_profile_name = (matched_p.profile_name or "").strip() or None
             c.person_code = matched_p.code
             c.person_doc_num = matched_p.doc_num
+            _sync_city_between_contact_and_person(
+                c, matched_p, allow_contact_to_person=False
+            )
         elif c.person_id is not None:
             # Pessoa foi movida para a lixeira ou removida -> limpa referência obsoleta
             c.person_id = None
@@ -869,6 +872,33 @@ def _sync_contact_whatsapp_phone_to_person(
     current = (getattr(person, "ct_whatsapp_phone", None) or "").strip()
     if not current or phones_are_equivalent(current, eff_phone):
         person.ct_whatsapp_phone = eff_phone
+
+
+def _sync_city_between_contact_and_person(
+    contact: ConversaContact,
+    person: Any,
+    *,
+    allow_contact_to_person: bool = True,
+    allow_person_to_contact: bool = True,
+) -> None:
+    """Sincroniza cidade/UF em vínculo 1:1 sem sobrescrever endereço existente na Pessoa."""
+    if contact is None or person is None:
+        return
+    ficha = dict(getattr(contact, "ficha", None) or {})
+    f_city = str(ficha.get("cidade") or "").strip()
+    f_uf = str(ficha.get("uf") or "").strip().upper()[:2]
+    p_city = (getattr(person, "addr_city", None) or "").strip()
+    p_uf = (getattr(person, "addr_state", None) or "").strip().upper()[:2]
+
+    if allow_person_to_contact and not f_city and p_city:
+        ficha["cidade"] = p_city[:120]
+        if p_uf and not f_uf:
+            ficha["uf"] = p_uf
+        contact.ficha = ficha
+    elif allow_contact_to_person and f_city and not p_city:
+        person.addr_city = f_city[:120]
+        if f_uf and not p_uf:
+            person.addr_state = f_uf
 
 
 async def _attach_favorite_folder_names(
@@ -957,12 +987,17 @@ async def list_contacts(
             p_doc = c.person_doc_num or ""
             org_name = (c.organization_person_name or "").lower()
             org_doc = c.organization_person_doc_num or ""
+            ficha_map = c.ficha or {}
+            f_city = str(ficha_map.get("cidade") or "").lower()
+            f_uf = str(ficha_map.get("uf") or "").lower()
+            f_city_uf = f"{f_city} - {f_uf}" if f_city and f_uf else f_city
             if (
                 needle in c.name.lower()
                 or needle in c.wa_identity.lower()
                 or (c.phone and needle in c.phone.lower())
                 or (p_name and needle in p_name)
                 or (org_name and needle in org_name)
+                or (f_city and (needle in f_city or needle in f_city_uf))
                 or (needle_digits and p_doc and needle_digits in p_doc)
                 or (needle_digits and org_doc and needle_digits in org_doc)
             ):
@@ -1212,6 +1247,8 @@ async def update_contact(
                 ct_main_email=(req.create_person.email or "").strip()[:255] or None,
                 ct_mobile_phone=eff_phone,
                 ct_whatsapp_phone=eff_phone if is_wa_channel else None,
+                addr_city=str((item.ficha or {}).get("cidade") or "").strip()[:120] or None,
+                addr_state=str((item.ficha or {}).get("uf") or "").strip().upper()[:2] or None,
                 is_contact=True,
                 whatsapp_contact_id=item.id,
             )
@@ -1271,9 +1308,15 @@ async def update_contact(
                 target_p.is_contact = True
                 target_p.profile_name = chosen_profile[:255]
                 _sync_contact_whatsapp_phone_to_person(item, target_p)
+                _sync_city_between_contact_and_person(
+                    item,
+                    target_p,
+                    allow_contact_to_person=True,
+                    allow_person_to_contact=(req.ficha is None),
+                )
 
-        elif explicit_name is not None:
-            # Contato já vinculado sendo renomeado -> propaga para profile_name da Pessoa
+        elif explicit_name is not None or req.ficha is not None:
+            # Contato já vinculado -> propaga profile_name e/ou cidade 1:1 sem tocar Organização N:1
             conds = [PessoasPerson.whatsapp_contact_id == item.id]
             if item.person_id is not None:
                 conds.append(PessoasPerson.id == item.person_id)
@@ -1285,10 +1328,18 @@ async def update_contact(
                 )
             )
             if linked_p is not None:
-                linked_p.profile_name = explicit_name[:255]
+                if explicit_name is not None:
+                    linked_p.profile_name = explicit_name[:255]
                 linked_p.is_contact = True
                 linked_p.whatsapp_contact_id = item.id
                 item.person_id = linked_p.id
+                if req.ficha is not None:
+                    _sync_city_between_contact_and_person(
+                        item,
+                        linked_p,
+                        allow_contact_to_person=True,
+                        allow_person_to_contact=False,
+                    )
 
         if "organization_person_id" in req.model_fields_set:
             if req.organization_person_id is None:
@@ -1357,6 +1408,26 @@ async def patch_contact_ficha(
         else:
             merged[k] = v
     item.ficha = merged
+    if item.person_id is not None:
+        try:
+            from src.slices.pessoas.models import PessoasPerson
+        except ModuleNotFoundError:  # pragma: no cover
+            PessoasPerson = None  # type: ignore[assignment,misc]
+        if PessoasPerson is not None:
+            linked_p = await session.scalar(
+                select(PessoasPerson).where(
+                    PessoasPerson.id == item.person_id,
+                    PessoasPerson.workspace_id == workspace_id,
+                    PessoasPerson.is_trashed.is_(False),
+                )
+            )
+            if linked_p is not None:
+                _sync_city_between_contact_and_person(
+                    item,
+                    linked_p,
+                    allow_contact_to_person=True,
+                    allow_person_to_contact=False,
+                )
     session.add(item)
     await session.commit()
     await session.refresh(item)
