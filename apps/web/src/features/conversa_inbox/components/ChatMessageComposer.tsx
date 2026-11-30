@@ -19,6 +19,7 @@ import {
   IconX,
 } from "@tabler/icons-react";
 import { Button } from "@/components/ui/button";
+import { useIsMobile } from "@/core/mobile/useIsMobile";
 import { cn } from "@/lib/utils";
 import type { ConversaStickerStandaloneItem } from "@/features/conversa_inbox/conversaStickersApi";
 import { ChatEmojiStickerPopover } from "@/features/conversa_inbox/components/ChatEmojiStickerPopover";
@@ -100,18 +101,23 @@ export function restoreComposerDraft(
 }
 
 /**
- * Calcula a altura ideal de uma <textarea> auto-expansível sem barra/setinhas de rolagem,
- * crescendo livremente até ~42% da janela para nunca ocultar o botão Enviar.
+ * Calcula a altura ideal de uma <textarea> auto-expansível sem barra/setinhas de rolagem.
+ * No mobile (< 768px), limita a ~5 linhas (120px) para preservar visibilidade acima do teclado virtual.
  */
-export function applySeamlessAutoGrow(el: HTMLTextAreaElement | null): void {
+export function applySeamlessAutoGrow(
+  el: HTMLTextAreaElement | null,
+  isMobile = false
+): void {
   if (!el) return;
   el.style.height = "auto";
-  const maxPx =
-    typeof window !== "undefined" && window.innerHeight > 0
+  const minPx = isMobile ? 24 : 36;
+  const maxPx = isMobile
+    ? 120
+    : typeof window !== "undefined" && window.innerHeight > 0
       ? Math.max(180, Math.round(window.innerHeight * 0.42))
       : 280;
   const rawScroll = el.scrollHeight;
-  const nextHeight = Math.min(Math.max(rawScroll, 36), maxPx);
+  const nextHeight = Math.min(Math.max(rawScroll, minPx), maxPx);
   el.style.height = `${nextHeight}px`;
   el.style.overflowY = rawScroll > maxPx ? "auto" : "hidden";
 }
@@ -148,6 +154,9 @@ export const ChatMessageComposer = React.memo(
       ref
     ) => {
       const prevKeyRef = useRef<string>(entityKey);
+      const isMobile = useIsMobile();
+      const isMobileRef = useRef<boolean>(isMobile);
+      isMobileRef.current = isMobile;
       const textareaRef = useRef<HTMLTextAreaElement | null>(null);
       const moreMenuContainerRef = useRef<HTMLDivElement | null>(null);
       const emojiButtonRef = useRef<HTMLButtonElement | null>(null);
@@ -218,11 +227,11 @@ export const ChatMessageComposer = React.memo(
       }, [moreMenuOpen]);
 
       useLayoutEffect(() => {
-        applySeamlessAutoGrow(textareaRef.current);
-      }, [text, entityKey]);
+        applySeamlessAutoGrow(textareaRef.current, isMobile);
+      }, [text, entityKey, isMobile]);
 
       useEffect(() => {
-        const onResize = () => applySeamlessAutoGrow(textareaRef.current);
+        const onResize = () => applySeamlessAutoGrow(textareaRef.current, isMobileRef.current);
         window.addEventListener("resize", onResize);
         return () => window.removeEventListener("resize", onResize);
       }, []);
@@ -431,6 +440,7 @@ export const ChatMessageComposer = React.memo(
         }
 
         if (
+          !isMobile &&
           e.key === "Enter" &&
           !e.shiftKey &&
           !e.nativeEvent.isComposing
@@ -465,7 +475,269 @@ export const ChatMessageComposer = React.memo(
       }
     };
 
-    const canSend = (Boolean(text.trim()) || hasPendingAttachment) && !sending;
+    const hasDraftOrAttachment = Boolean(text.trim()) || hasPendingAttachment;
+    const canSend = hasDraftOrAttachment && !sending;
+    const showMobileSendAction = hasDraftOrAttachment || !onStartVoiceRecording;
+
+    const handleInsertEmoji = (emoji: string) => {
+      const curr = textRef.current;
+      const pos = Math.max(0, Math.min(caretPosRef.current, curr.length));
+      const nextText = `${curr.slice(0, pos)}${emoji}${curr.slice(pos)}`;
+      const nextCaret = pos + emoji.length;
+      updateText(nextText);
+      caretPosRef.current = nextCaret;
+      setCaretPos(nextCaret);
+      setDismissedMentionStart(null);
+      requestAnimationFrame(() => {
+        const el = textareaRef.current;
+        if (el) {
+          el.focus();
+          el.setSelectionRange(nextCaret, nextCaret);
+        }
+      });
+    };
+
+    const handleTextareaChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
+      const nextVal = e.target.value;
+      const nextCaret = e.target.selectionStart ?? nextVal.length;
+      setDismissedMentionStart(null);
+      setCaretPos(nextCaret);
+      updateText(nextVal);
+    };
+
+    const handleTextareaClick = (e: React.MouseEvent<HTMLTextAreaElement>) => {
+      const el = e.currentTarget;
+      setCaretPos(el.selectionStart ?? el.value.length);
+    };
+
+    const handleTextareaKeyUp = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+      if (
+        e.key === "ArrowUp" ||
+        e.key === "ArrowDown" ||
+        e.key === "Enter" ||
+        e.key === "Tab" ||
+        e.key === "Escape"
+      ) {
+        return;
+      }
+      const el = e.currentTarget;
+      setCaretPos(el.selectionStart ?? el.value.length);
+    };
+
+    const moreOptionsToolbar = moreMenuOpen ? (
+      <div
+        role="toolbar"
+        aria-label="Opções de anexo e compartilhamento"
+        data-testid="composer-more-options-bar"
+        className={cn(
+          "absolute bottom-full mb-2 z-30 flex items-center gap-1.5 border border-border bg-card shadow-lg animate-in fade-in zoom-in-95 duration-150",
+          isMobile
+            ? "inset-x-0 w-full flex-wrap justify-around rounded-2xl p-2"
+            : "left-0 flex-wrap sm:flex-nowrap rounded-xl p-1.5"
+        )}
+      >
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          onClick={() => {
+            setMoreMenuOpen(false);
+            onOpenLocalFilePicker();
+          }}
+          disabled={sending}
+          title="Anexar foto, vídeo, áudio ou documento do computador"
+          aria-label="Anexar arquivo"
+          className="h-8 px-2.5 text-xs gap-1.5 whitespace-nowrap"
+        >
+          <IconPaperclip size={15} className="text-primary shrink-0" />
+          <span>Anexar</span>
+        </Button>
+
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          onClick={() => {
+            setMoreMenuOpen(false);
+            onOpenStoragePicker();
+          }}
+          disabled={sending}
+          title="Escolher arquivo já existente no App Arquivos (ARQ-XXXX)"
+          aria-label="Escolher de Arquivos"
+          className="h-8 px-2.5 text-xs gap-1.5 whitespace-nowrap"
+        >
+          <IconFolders size={15} className="text-primary shrink-0" />
+          <span>Arquivos</span>
+        </Button>
+
+        {onOpenContactStampPicker ? (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={() => {
+              setMoreMenuOpen(false);
+              onOpenContactStampPicker();
+            }}
+            disabled={sending}
+            title="Compartilhar contato (Carimbo)"
+            aria-label="Compartilhar contato"
+            data-testid="composer-share-contact-btn"
+            className="h-8 px-2.5 text-xs gap-1.5 whitespace-nowrap"
+          >
+            <IconAddressBook size={15} className="text-primary shrink-0" />
+            <span>Contato</span>
+          </Button>
+        ) : null}
+      </div>
+    ) : null;
+
+    const emojiStickerPopover = (
+      <ChatEmojiStickerPopover
+        open={emojiPopoverOpen}
+        onClose={() => setEmojiPopoverOpen(false)}
+        workspaceId={workspaceId || ""}
+        mode={onSelectSticker ? "both" : "emoji-only"}
+        recentScopeKey={workspaceId || "global"}
+        ignoreOutsideRef={emojiButtonRef}
+        fullWidthMobile={isMobile}
+        canManagePacks={canManageStickers}
+        onSelectEmoji={handleInsertEmoji}
+        onSelectSticker={onSelectSticker}
+        onOpenPackManager={onOpenStickerPackManager}
+        onSaveReceivedSticker={onSaveReceivedSticker}
+      />
+    );
+
+    const mentionPopover = showMentionPopover ? (
+      <ChatMentionAutocompletePopover
+        workspaceId={workspaceId}
+        participants={filteredMentions}
+        activeIndex={Math.min(mentionIdx, filteredMentions.length - 1)}
+        onSelect={handleSelectMention}
+        onHoverIndex={setMentionIdx}
+      />
+    ) : null;
+
+    if (isMobile) {
+      return (
+        <div ref={moreMenuContainerRef} className="relative">
+          {mentionPopover}
+          {moreOptionsToolbar}
+          {emojiStickerPopover}
+          <form
+            onSubmit={handleFormSubmit}
+            data-testid="mobile-chat-composer-form"
+            className="flex flex-nowrap items-end gap-2"
+          >
+            <div
+              data-testid="mobile-chat-composer-pill"
+              className="flex flex-1 min-w-0 items-end gap-1 rounded-[24px] border border-input bg-background px-1.5 py-1 shadow-2xs transition-colors focus-within:ring-1 focus-within:ring-ring"
+            >
+              <button
+                ref={emojiButtonRef}
+                type="button"
+                onClick={() => {
+                  setMoreMenuOpen(false);
+                  setEmojiPopoverOpen((prev) => !prev);
+                }}
+                disabled={sending}
+                title="Emojis e figurinhas"
+                aria-label="Emojis e figurinhas"
+                aria-expanded={emojiPopoverOpen}
+                data-testid="composer-emoji-sticker-btn"
+                className={cn(
+                  "flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-colors",
+                  emojiPopoverOpen
+                    ? "bg-primary text-primary-foreground"
+                    : "text-muted-foreground hover:bg-muted hover:text-foreground"
+                )}
+              >
+                <IconMoodSmile size={20} stroke={1.75} />
+              </button>
+
+              <textarea
+                ref={textareaRef}
+                rows={1}
+                value={text}
+                onChange={handleTextareaChange}
+                onClick={handleTextareaClick}
+                onKeyUp={handleTextareaKeyUp}
+                onKeyDown={handleKeyDown}
+                onPaste={handlePaste}
+                disabled={sending}
+                placeholder="Mensagem"
+                aria-label="Mensagem"
+                className="flex min-h-[24px] max-h-[120px] w-full flex-1 resize-none overflow-hidden [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden border-0 bg-transparent px-1 py-1.5 text-base leading-6 placeholder:text-muted-foreground focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
+              />
+
+              <button
+                type="button"
+                onClick={() => {
+                  setEmojiPopoverOpen(false);
+                  setMoreMenuOpen((prev) => !prev);
+                }}
+                disabled={sending}
+                title={
+                  moreMenuOpen
+                    ? "Fechar opções"
+                    : "Mais opções (Anexar, Arquivos, Contato)"
+                }
+                aria-label="Mais opções"
+                aria-expanded={moreMenuOpen}
+                data-testid="composer-more-options-btn"
+                className={cn(
+                  "flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-colors",
+                  moreMenuOpen
+                    ? "bg-primary text-primary-foreground"
+                    : "text-muted-foreground hover:bg-muted hover:text-foreground"
+                )}
+              >
+                <IconPlus
+                  size={20}
+                  stroke={1.75}
+                  className={cn(
+                    "transition-transform duration-150",
+                    moreMenuOpen && "rotate-45"
+                  )}
+                />
+              </button>
+            </div>
+
+            {showMobileSendAction ? (
+              <Button
+                type="submit"
+                size="sm"
+                disabled={!canSend}
+                aria-label="Enviar mensagem"
+                title="Enviar mensagem"
+                data-testid="mobile-chat-composer-action-btn"
+                className="h-11 w-11 rounded-full p-0 shrink-0 shadow-sm"
+              >
+                <IconSend size={20} stroke={1.75} />
+              </Button>
+            ) : (
+              <Button
+                type="button"
+                size="sm"
+                disabled={sending}
+                onClick={() => {
+                  setMoreMenuOpen(false);
+                  setEmojiPopoverOpen(false);
+                  onStartVoiceRecording?.();
+                }}
+                aria-label="Gravar nota de voz"
+                title="Gravar nota de voz (PTT)"
+                data-testid="mobile-chat-composer-action-btn"
+                className="h-11 w-11 rounded-full p-0 shrink-0 shadow-sm"
+              >
+                <IconMicrophone size={20} stroke={1.75} />
+              </Button>
+            )}
+          </form>
+        </div>
+      );
+    }
 
     return (
       <form
@@ -473,68 +745,7 @@ export const ChatMessageComposer = React.memo(
         className="flex flex-wrap md:flex-nowrap items-end gap-1.5"
       >
         <div ref={moreMenuContainerRef} className="relative shrink-0">
-          {moreMenuOpen && (
-            <div
-              role="toolbar"
-              aria-label="Opções de anexo e compartilhamento"
-              data-testid="composer-more-options-bar"
-              className="absolute bottom-full left-0 mb-2 z-30 flex flex-wrap sm:flex-nowrap items-center gap-1.5 rounded-xl border border-border bg-card p-1.5 shadow-lg animate-in fade-in zoom-in-95 duration-150"
-            >
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={() => {
-                  setMoreMenuOpen(false);
-                  onOpenLocalFilePicker();
-                }}
-                disabled={sending}
-                title="Anexar foto, vídeo, áudio ou documento do computador"
-                aria-label="Anexar arquivo"
-                className="h-8 px-2.5 text-xs gap-1.5 whitespace-nowrap"
-              >
-                <IconPaperclip size={15} className="text-primary shrink-0" />
-                <span>Anexar</span>
-              </Button>
-
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={() => {
-                  setMoreMenuOpen(false);
-                  onOpenStoragePicker();
-                }}
-                disabled={sending}
-                title="Escolher arquivo já existente no App Arquivos (ARQ-XXXX)"
-                aria-label="Escolher de Arquivos"
-                className="h-8 px-2.5 text-xs gap-1.5 whitespace-nowrap"
-              >
-                <IconFolders size={15} className="text-primary shrink-0" />
-                <span>Arquivos</span>
-              </Button>
-
-              {onOpenContactStampPicker ? (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => {
-                    setMoreMenuOpen(false);
-                    onOpenContactStampPicker();
-                  }}
-                  disabled={sending}
-                  title="Compartilhar contato (Carimbo)"
-                  aria-label="Compartilhar contato"
-                  data-testid="composer-share-contact-btn"
-                  className="h-8 px-2.5 text-xs gap-1.5 whitespace-nowrap"
-                >
-                  <IconAddressBook size={15} className="text-primary shrink-0" />
-                  <span>Contato</span>
-                </Button>
-              ) : null}
-            </div>
-          )}
+          {moreOptionsToolbar}
 
           <Button
             type="button"
@@ -563,35 +774,7 @@ export const ChatMessageComposer = React.memo(
         </div>
 
         <div className="relative shrink-0">
-          <ChatEmojiStickerPopover
-            open={emojiPopoverOpen}
-            onClose={() => setEmojiPopoverOpen(false)}
-            workspaceId={workspaceId || ""}
-            mode={onSelectSticker ? "both" : "emoji-only"}
-            recentScopeKey={workspaceId || "global"}
-            ignoreOutsideRef={emojiButtonRef}
-            canManagePacks={canManageStickers}
-            onSelectEmoji={(emoji) => {
-              const curr = textRef.current;
-              const pos = Math.max(0, Math.min(caretPosRef.current, curr.length));
-              const nextText = `${curr.slice(0, pos)}${emoji}${curr.slice(pos)}`;
-              const nextCaret = pos + emoji.length;
-              updateText(nextText);
-              caretPosRef.current = nextCaret;
-              setCaretPos(nextCaret);
-              setDismissedMentionStart(null);
-              requestAnimationFrame(() => {
-                const el = textareaRef.current;
-                if (el) {
-                  el.focus();
-                  el.setSelectionRange(nextCaret, nextCaret);
-                }
-              });
-            }}
-            onSelectSticker={onSelectSticker}
-            onOpenPackManager={onOpenStickerPackManager}
-            onSaveReceivedSticker={onSaveReceivedSticker}
-          />
+          {emojiStickerPopover}
           <Button
             ref={emojiButtonRef}
             type="button"
@@ -631,37 +814,14 @@ export const ChatMessageComposer = React.memo(
         ) : null}
 
         <div className="relative flex-1 min-w-0 flex items-center">
-          {showMentionPopover && (
-            <ChatMentionAutocompletePopover
-              workspaceId={workspaceId}
-              participants={filteredMentions}
-              activeIndex={Math.min(mentionIdx, filteredMentions.length - 1)}
-              onSelect={handleSelectMention}
-              onHoverIndex={setMentionIdx}
-            />
-          )}
+          {mentionPopover}
           <textarea
             ref={textareaRef}
             rows={1}
             value={text}
-            onChange={(e) => {
-              const nextVal = e.target.value;
-              const nextCaret = e.target.selectionStart ?? nextVal.length;
-              setDismissedMentionStart(null);
-              setCaretPos(nextCaret);
-              updateText(nextVal);
-            }}
-            onClick={(e) => {
-              const el = e.currentTarget;
-              setCaretPos(el.selectionStart ?? el.value.length);
-            }}
-            onKeyUp={(e) => {
-              if (e.key === "ArrowUp" || e.key === "ArrowDown" || e.key === "Enter" || e.key === "Tab" || e.key === "Escape") {
-                return;
-              }
-              const el = e.currentTarget;
-              setCaretPos(el.selectionStart ?? el.value.length);
-            }}
+            onChange={handleTextareaChange}
+            onClick={handleTextareaClick}
+            onKeyUp={handleTextareaKeyUp}
             onKeyDown={handleKeyDown}
             onPaste={handlePaste}
             disabled={sending}
