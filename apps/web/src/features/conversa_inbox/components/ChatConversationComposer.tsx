@@ -9,11 +9,13 @@ import React, {
 import {
   IconAlertTriangle,
   IconPlayerStopFilled,
+  IconSend,
   IconTrash,
   IconX,
 } from "@tabler/icons-react";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
 import { Button } from "@/components/ui/button";
+import { useIsMobile } from "@/core/mobile/useIsMobile";
 import {
   ChatAttachmentPreviewStage,
   type QueuedChatAttachment,
@@ -135,6 +137,7 @@ export const ChatConversationComposer = forwardRef<
     ref
   ) => {
     const queryClient = useOptionalQueryClient();
+    const isMobile = useIsMobile();
     const [sending, setSending] = useState(false);
     const [composerError, setComposerError] = useState<string | null>(null);
     const [queuedAttachments, setQueuedAttachments] = useState<QueuedChatAttachment[]>([]);
@@ -685,6 +688,10 @@ export const ChatConversationComposer = forwardRef<
       if (externalError) onClearExternalError?.();
     };
 
+    const formattedRecordingTime = `${String(Math.floor(recordingSeconds / 60)).padStart(2, "0")}:${String(
+      recordingSeconds % 60
+    ).padStart(2, "0")}`;
+
     return (
       <>
         <input
@@ -697,7 +704,7 @@ export const ChatConversationComposer = forwardRef<
         />
 
         {queuedAttachments.length === 0 && (
-          <div className="p-3 border-t border-border bg-card/60 space-y-2.5 shrink-0">
+          <div className="px-2 py-2 md:p-3 border-t border-border bg-card/60 space-y-2 md:space-y-2.5 shrink-0">
             {activeError && (
               <div
                 role="alert"
@@ -725,41 +732,74 @@ export const ChatConversationComposer = forwardRef<
                 {replyTarget && onCancelReply ? (
                   <ChatReplyComposerBanner reply={replyTarget} onCancel={onCancelReply} />
                 ) : null}
-                <div className="flex items-center justify-between gap-2 rounded-lg border border-destructive/40 bg-destructive/5 px-3 py-2">
-                  <div className="flex items-center gap-2 text-xs font-medium text-destructive">
-                    <span className="h-2.5 w-2.5 rounded-full bg-destructive animate-pulse" />
-                    <span>
-                      Gravando nota de voz (PTT)...{" "}
-                      <span className="font-mono">
-                        {String(Math.floor(recordingSeconds / 60)).padStart(2, "0")}:
-                        {String(recordingSeconds % 60).padStart(2, "0")}
-                      </span>
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      onClick={handleCancelVoiceRecording}
-                      disabled={sending}
-                      className="h-8 px-2.5 text-xs gap-1"
-                    >
-                      <IconTrash size={14} />
-                      <span>Cancelar</span>
-                    </Button>
+                {isMobile ? (
+                  <div
+                    data-testid="mobile-voice-recording-bar"
+                    className="flex flex-nowrap items-center gap-2"
+                  >
+                    <div className="flex flex-1 min-w-0 items-center justify-between gap-2 rounded-[24px] border border-destructive/40 bg-destructive/5 px-2 py-1.5">
+                      <button
+                        type="button"
+                        onClick={handleCancelVoiceRecording}
+                        disabled={sending}
+                        aria-label="Cancelar gravação"
+                        title="Cancelar gravação"
+                        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-destructive hover:bg-destructive/10 transition-colors disabled:opacity-50"
+                      >
+                        <IconTrash size={18} stroke={1.75} />
+                      </button>
+                      <div className="flex items-center gap-2 text-sm font-medium text-destructive">
+                        <span className="h-2.5 w-2.5 rounded-full bg-destructive animate-pulse" />
+                        <span className="font-mono tabular-nums">{formattedRecordingTime}</span>
+                      </div>
+                      <span className="w-2 shrink-0" />
+                    </div>
                     <Button
                       type="button"
                       size="sm"
                       onClick={() => void handleFinishAndSendVoice()}
                       disabled={sending}
-                      className="h-8 px-3 text-xs gap-1.5"
+                      aria-label="Enviar áudio"
+                      title="Enviar áudio"
+                      className="h-11 w-11 rounded-full p-0 shrink-0 shadow-sm"
                     >
-                      <IconPlayerStopFilled size={13} />
-                      <span>Enviar Áudio</span>
+                      <IconSend size={20} stroke={1.75} />
                     </Button>
                   </div>
-                </div>
+                ) : (
+                  <div className="flex items-center justify-between gap-2 rounded-lg border border-destructive/40 bg-destructive/5 px-3 py-2">
+                    <div className="flex items-center gap-2 text-xs font-medium text-destructive">
+                      <span className="h-2.5 w-2.5 rounded-full bg-destructive animate-pulse" />
+                      <span>
+                        Gravando nota de voz (PTT)...{" "}
+                        <span className="font-mono">{formattedRecordingTime}</span>
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={handleCancelVoiceRecording}
+                        disabled={sending}
+                        className="h-8 px-2.5 text-xs gap-1"
+                      >
+                        <IconTrash size={14} />
+                        <span>Cancelar</span>
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        onClick={() => void handleFinishAndSendVoice()}
+                        disabled={sending}
+                        className="h-8 px-3 text-xs gap-1.5"
+                      >
+                        <IconPlayerStopFilled size={13} />
+                        <span>Enviar Áudio</span>
+                      </Button>
+                    </div>
+                  </div>
+                )}
               </>
             ) : (
               <>
