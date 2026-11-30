@@ -14,6 +14,7 @@ import {
   IconFileTypePdf,
   IconFileZip,
   IconFolders,
+  IconMoodSmile,
   IconMusic,
   IconPlus,
   IconSend,
@@ -22,6 +23,7 @@ import {
 } from "@tabler/icons-react";
 import { Button } from "@/components/ui/button";
 import { ChatAudioPlayer } from "@/features/conversa_inbox/components/ChatAudioPlayer";
+import { ChatEmojiStickerPopover } from "@/features/conversa_inbox/components/ChatEmojiStickerPopover";
 import { applySeamlessAutoGrow } from "@/features/conversa_inbox/components/ChatMessageComposer";
 import {
   ChatMentionAutocompletePopover,
@@ -334,10 +336,12 @@ export const ChatAttachmentPreviewStage: React.FC<ChatAttachmentPreviewStageProp
       const safeIndex = Math.min(Math.max(activeIndex, 0), Math.max(items.length - 1, 0));
       const activeItem = items[safeIndex] || null;
       const captionRef = useRef<HTMLTextAreaElement | null>(null);
+      const captionEmojiBtnRef = useRef<HTMLButtonElement | null>(null);
       const [imgDims, setImgDims] = useState<Record<string, string>>({});
       const [caretPos, setCaretPos] = useState<number>(0);
       const [mentionIdx, setMentionIdx] = useState<number>(0);
       const [dismissedMentionStart, setDismissedMentionStart] = useState<number | null>(null);
+      const [captionEmojiOpen, setCaptionEmojiOpen] = useState<boolean>(false);
 
       useLayoutEffect(() => {
         applySeamlessAutoGrow(captionRef.current);
@@ -348,6 +352,7 @@ export const ChatAttachmentPreviewStage: React.FC<ChatAttachmentPreviewStageProp
         setCaretPos((activeItem?.caption || "").length);
         setMentionIdx(0);
         setDismissedMentionStart(null);
+        setCaptionEmojiOpen(false);
       }, [activeItem?.id]);
 
       const activeCaptionText = activeItem?.caption || "";
@@ -616,10 +621,57 @@ export const ChatAttachmentPreviewStage: React.FC<ChatAttachmentPreviewStageProp
               </div>
             ) : null}
             <div className="max-w-3xl mx-auto flex items-end gap-2">
+              <div className="relative shrink-0">
+                <ChatEmojiStickerPopover
+                  open={captionEmojiOpen}
+                  onClose={() => setCaptionEmojiOpen(false)}
+                  workspaceId={workspaceId || ""}
+                  mode="emoji-only"
+                  recentScopeKey={workspaceId || "global"}
+                  ignoreOutsideRef={captionEmojiBtnRef}
+                  onSelectEmoji={(emoji) => {
+                    if (!activeItem) return;
+                    const curr = activeItem.caption || "";
+                    const pos = Math.max(0, Math.min(caretPos, curr.length));
+                    const nextCaption = `${curr.slice(0, pos)}${emoji}${curr.slice(pos)}`;
+                    const nextCaret = pos + emoji.length;
+                    const prevMentions = activeItem.captionMentions || [];
+                    const nextMentions = pruneSelectedGroupMentions(nextCaption, prevMentions);
+                    if (nextMentions.length > 0 || prevMentions.length > 0) {
+                      onUpdateCaption(activeItem.id, nextCaption, nextMentions);
+                    } else {
+                      onUpdateCaption(activeItem.id, nextCaption);
+                    }
+                    setCaretPos(nextCaret);
+                    setDismissedMentionStart(null);
+                    requestAnimationFrame(() => {
+                      const el = captionRef.current;
+                      if (el) {
+                        el.focus();
+                        el.setSelectionRange(nextCaret, nextCaret);
+                      }
+                    });
+                  }}
+                />
+                <Button
+                  ref={captionEmojiBtnRef}
+                  type="button"
+                  variant={captionEmojiOpen ? "default" : "outline"}
+                  size="sm"
+                  onClick={() => setCaptionEmojiOpen((prev) => !prev)}
+                  disabled={sending}
+                  title="Inserir emoji na legenda"
+                  aria-label="Inserir emoji na legenda"
+                  data-testid="attachment-caption-emoji-btn"
+                  className="h-9 w-9 p-0 shrink-0"
+                >
+                  <IconMoodSmile size={16} />
+                </Button>
+              </div>
               <div className="relative flex-1 min-w-0 flex items-center">
                 {showMentionPopover && (
                   <ChatMentionAutocompletePopover
-                    workspaceId={workspaceId}
+                    workspaceId={workspaceId || ""}
                     participants={filteredMentions}
                     activeIndex={Math.min(mentionIdx, filteredMentions.length - 1)}
                     onSelect={handleSelectCaptionMention}

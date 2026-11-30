@@ -335,6 +335,12 @@ class ConversaThreadMessage(Base):
         DateTime(timezone=True),
         nullable=True,
     )
+    reactions_json: Mapped[dict[str, Any]] = mapped_column(
+        JSON,
+        default=dict,
+        server_default="{}",
+        nullable=False,
+    )
 
     thread: Mapped[ConversaThread] = relationship(
         "ConversaThread",
@@ -462,6 +468,12 @@ class ConversaWhatsAppGroupMessage(Base):
     transcribed_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True),
         nullable=True,
+    )
+    reactions_json: Mapped[dict[str, Any]] = mapped_column(
+        JSON,
+        default=dict,
+        server_default="{}",
+        nullable=False,
     )
 
     group: Mapped[ConversaWhatsAppGroup] = relationship(
@@ -803,4 +815,163 @@ class ConversaCapiEvent(Base):
         nullable=False,
     )  # sent | queued | failed
     payload_summary: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
+
+
+# =========================================================================
+# 11. Pacotes de Figurinhas e Preferências por Usuário (`conversa_stickers`)
+# =========================================================================
+
+
+class ConversaStickerPack(Base):
+    """Pacote compartilhado de figurinhas (stickers WebP) do Workspace no App Conversa."""
+
+    __tablename__ = "conversa_sticker_packs"
+    __table_args__ = (
+        UniqueConstraint("workspace_id", "slug", name="uq_conversa_sticker_pack_ws_slug"),
+    )
+
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    slug: Mapped[str] = mapped_column(
+        String(140),
+        index=True,
+        nullable=False,
+        default=lambda: generate_fallback_slug("pacote", max_length=140),
+    )
+    description: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    cover_stored_file_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("stored_files.id", ondelete="SET NULL"),
+        index=True,
+        nullable=True,
+    )
+    sort_order: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    created_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        index=True,
+        nullable=True,
+    )
+
+    stickers: Mapped[list["ConversaSticker"]] = relationship(
+        "ConversaSticker",
+        back_populates="pack",
+        cascade="all, delete-orphan",
+        order_by="ConversaSticker.sort_order, ConversaSticker.created_at",
+    )
+
+
+class ConversaSticker(Base):
+    """Figurinha individual vinculada a um pacote do Workspace e a um StoredFile WebP."""
+
+    __tablename__ = "conversa_stickers"
+    __table_args__ = (
+        UniqueConstraint("pack_id", "stored_file_id", name="uq_conversa_sticker_pack_file"),
+    )
+
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    pack_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("conversa_sticker_packs.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    stored_file_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("stored_files.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    label: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    emojis_json: Mapped[list[str]] = mapped_column(
+        JSON,
+        default=list,
+        server_default="[]",
+        nullable=False,
+    )
+    keywords: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    is_animated: Mapped[bool] = mapped_column(
+        Boolean,
+        default=False,
+        server_default="false",
+        nullable=False,
+    )
+    sort_order: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    created_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        index=True,
+        nullable=True,
+    )
+
+    pack: Mapped[ConversaStickerPack] = relationship(
+        "ConversaStickerPack",
+        back_populates="stickers",
+    )
+
+
+class ConversaUserStickerPref(Base):
+    """Favoritas e recentes individuais por usuário para figurinhas do App Conversa."""
+
+    __tablename__ = "conversa_user_sticker_prefs"
+    __table_args__ = (
+        UniqueConstraint(
+            "workspace_id",
+            "user_id",
+            "stored_file_id",
+            name="uq_conversa_user_sticker_pref",
+        ),
+    )
+
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    stored_file_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("stored_files.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    sticker_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("conversa_stickers.id", ondelete="SET NULL"),
+        index=True,
+        nullable=True,
+    )
+    is_favorite: Mapped[bool] = mapped_column(
+        Boolean,
+        default=False,
+        server_default="false",
+        index=True,
+        nullable=False,
+    )
+    use_count: Mapped[int] = mapped_column(
+        Integer,
+        default=0,
+        server_default="0",
+        nullable=False,
+    )
+    last_used_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
 

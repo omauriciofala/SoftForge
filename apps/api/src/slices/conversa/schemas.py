@@ -46,7 +46,7 @@ ContactSourceLiteral = Literal["anuncio", "organico", "referido", "conocido", "o
 ThreadStatusLiteral = Literal["open", "resolved", "closed", "snoozed"]
 MessageDirectionLiteral = Literal["inbound", "outbound"]
 MessageSenderLiteral = Literal["contact", "operator", "ai", "system"]
-MessageTypeLiteral = Literal["text", "template", "image", "audio", "video", "document"]
+MessageTypeLiteral = Literal["text", "template", "image", "audio", "video", "document", "sticker"]
 TemplateCategoryLiteral = Literal["UTILITY", "MARKETING", "AUTHENTICATION"]
 TemplateStatusLiteral = Literal["APPROVED", "PENDING", "REJECTED"]
 SocialPlatformLiteral = Literal["instagram", "facebook", "gbp"]
@@ -362,6 +362,7 @@ class ConversaThreadMessageResponse(BaseModel):
     transcription_model: str | None = None
     transcription_error: str | None = None
     transcribed_at: datetime | None = None
+    reactions_json: dict[str, Any] = Field(default_factory=dict)
     created_at: datetime
 
 
@@ -549,6 +550,7 @@ class ConversaGroupMessageResponse(BaseModel):
     transcription_model: str | None = None
     transcription_error: str | None = None
     transcribed_at: datetime | None = None
+    reactions_json: dict[str, Any] = Field(default_factory=dict)
     created_at: datetime
 
 
@@ -993,5 +995,109 @@ class ConversaForwardMessagesResponse(BaseModel):
     succeeded_count: int
     failed_count: int
     results: list[ConversaForwardTargetResult]
+
+
+# =========================================================================
+# 9. Pacotes de Figurinhas, Preferências e Reações (`conversa_stickers`)
+# =========================================================================
+
+
+class ConversaStickerPackCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    description: str | None = Field(default=None, max_length=300)
+    sort_order: int = 0
+
+
+class ConversaStickerPackUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=120)
+    description: str | None = Field(default=None, max_length=300)
+    cover_stored_file_id: uuid.UUID | None = None
+    sort_order: int | None = None
+
+
+class ConversaStickerFromFileCreate(BaseModel):
+    stored_file_id: uuid.UUID
+    label: str | None = Field(default=None, max_length=120)
+    emojis: list[str] = Field(default_factory=list, max_length=16)
+    keywords: str | None = Field(default=None, max_length=300)
+
+
+class ConversaStickerUpdate(BaseModel):
+    label: str | None = Field(default=None, max_length=120)
+    emojis: list[str] | None = Field(default=None, max_length=16)
+    keywords: str | None = Field(default=None, max_length=300)
+    sort_order: int | None = None
+
+
+class ConversaStickerItemResponse(BaseModel):
+    id: uuid.UUID
+    pack_id: uuid.UUID
+    stored_file_id: uuid.UUID
+    media_url: str
+    filename: str
+    label: str | None = None
+    emojis: list[str] = Field(default_factory=list)
+    keywords: str | None = None
+    is_animated: bool = False
+    is_favorite: bool = False
+    use_count: int = 0
+    last_used_at: datetime | None = None
+    sort_order: int = 0
+    created_at: datetime
+
+
+class ConversaStickerPackResponse(BaseModel):
+    id: uuid.UUID
+    workspace_id: uuid.UUID
+    name: str
+    slug: str
+    description: str | None = None
+    cover_stored_file_id: uuid.UUID | None = None
+    cover_media_url: str | None = None
+    sort_order: int = 0
+    stickers_count: int = 0
+    stickers: list[ConversaStickerItemResponse] = Field(default_factory=list)
+    created_at: datetime
+    updated_at: datetime
+
+
+class ConversaStickerStandaloneItem(BaseModel):
+    stored_file_id: uuid.UUID
+    sticker_id: uuid.UUID | None = None
+    pack_id: uuid.UUID | None = None
+    pack_name: str | None = None
+    media_url: str
+    filename: str
+    label: str | None = None
+    emojis: list[str] = Field(default_factory=list)
+    keywords: str | None = None
+    is_animated: bool = False
+    is_favorite: bool = False
+    use_count: int = 0
+    last_used_at: datetime | None = None
+    created_at: datetime | None = None
+
+
+class ConversaStickerLibraryResponse(BaseModel):
+    packs: list[ConversaStickerPackResponse] = Field(default_factory=list)
+    favorites: list[ConversaStickerStandaloneItem] = Field(default_factory=list)
+    recents: list[ConversaStickerStandaloneItem] = Field(default_factory=list)
+    received: list[ConversaStickerStandaloneItem] = Field(default_factory=list)
+
+
+class ConversaStickerFavoriteStateResponse(BaseModel):
+    stored_file_id: uuid.UUID
+    is_favorite: bool
+
+
+class ConversaMessageReactionRequest(BaseModel):
+    emoji: str = Field(default="", max_length=32)
+
+
+class ConversaMessageReactionResponse(BaseModel):
+    message_id: uuid.UUID
+    external_id: str | None = None
+    emoji: str
+    reactions_json: dict[str, Any] = Field(default_factory=dict)
 
 

@@ -109,6 +109,21 @@ import {
   downloadChatMediaFile,
   matchesLastMessageSearch,
 } from "@/features/conversa_inbox/components/chatMediaPresentation";
+import { ChatEmojiStickerPopover } from "@/features/conversa_inbox/components/ChatEmojiStickerPopover";
+import {
+  ChatMessageReactionsBar,
+  countMessageReactions,
+  normalizeMessageReactions,
+} from "@/features/conversa_inbox/components/ChatMessageReactions";
+import {
+  ChatStickerSaveToPackModal,
+  type ChatStickerSaveToPackTarget,
+} from "@/features/conversa_inbox/components/ChatStickerSaveToPackModal";
+import {
+  conversaStickersKeys,
+  reactToGroupMessage,
+  setStickerFavorite,
+} from "@/features/conversa_inbox/conversaStickersApi";
 import { useExclusiveMediaPlayback } from "@/features/conversa_inbox/components/exclusiveMediaPlayback";
 import {
   getChatBubbleSurfaceClass,
@@ -196,6 +211,7 @@ interface ConversaGroupMessageItem {
   read_at?: string | null;
   played_at?: string | null;
   receipts_json?: Record<string, GroupReceiptParticipantEntry> | null;
+  reactions_json?: Record<string, unknown> | null;
   metadata_json?: Record<string, unknown> | null;
   transcription_text?: string | null;
   transcription_status?: string | null;
@@ -247,6 +263,10 @@ function buildGroupMessagesSignature(items: ConversaGroupMessageItem[]): string 
     (acc, m) => acc + Object.keys(m.receipts_json || {}).length,
     0
   );
+  const reactionsTotal = items.reduce(
+    (acc, m) => acc + countMessageReactions(m.reactions_json),
+    0
+  );
   const statusDigest = items.reduce(
     (acc, m) => {
       if (m.status === "delivered") acc.d += 1;
@@ -261,10 +281,10 @@ function buildGroupMessagesSignature(items: ConversaGroupMessageItem[]): string 
     .slice(-20)
     .map(
       (m) =>
-        `${m.id}:${m.status || "sent"}:${m.delivered_at || ""}:${m.read_at || ""}:${m.played_at || ""}:${Object.keys(m.receipts_json || {}).length}:${m.media_deleted ? 1 : 0}:${m.stored_file_code || ""}:${m.media_url || ""}:${m.media_thumbnail_url || ""}:${m.media_page_count ?? ""}:${m.quoted_message_id || ""}:${m.body.slice(0, 64)}:${Object.keys(m.metadata_json || {}).length}:${m.transcription_status || ""}:${(m.transcription_text || "").slice(0, 32)}`
+        `${m.id}:${m.status || "sent"}:${m.delivered_at || ""}:${m.read_at || ""}:${m.played_at || ""}:${Object.keys(m.receipts_json || {}).length}:${countMessageReactions(m.reactions_json)}:${JSON.stringify(m.reactions_json || {})}:${m.media_deleted ? 1 : 0}:${m.stored_file_code || ""}:${m.media_url || ""}:${m.media_thumbnail_url || ""}:${m.media_page_count ?? ""}:${m.quoted_message_id || ""}:${m.body.slice(0, 64)}:${Object.keys(m.metadata_json || {}).length}:${m.transcription_status || ""}:${(m.transcription_text || "").slice(0, 32)}`
     )
     .join(",");
-  return `${items.length}|${transcribedCount}|${receiptsTotal}|${statusDigest.d}:${statusDigest.r}:${statusDigest.p}:${statusDigest.f}|${first.id}|${last.id}|${tail}`;
+  return `${items.length}|${transcribedCount}|${receiptsTotal}|${reactionsTotal}|${statusDigest.d}:${statusDigest.r}:${statusDigest.p}:${statusDigest.f}|${first.id}|${last.id}|${tail}`;
 }
 
 interface GroupListItemsProps {
@@ -457,6 +477,12 @@ interface GroupMessageTimelineProps {
   canStartDirectChat: boolean;
   openingDirectChatKey: string | null;
   onOpenSenderDirectChat: (target: ClickableGroupSenderTarget) => void;
+  canMutateStickersAndReactions: boolean;
+  favoriteStickerIds: Set<string>;
+  onReactMessage: (msg: ConversaGroupMessageItem, emoji: string) => void;
+  onOpenReactionPicker: (msg: ConversaGroupMessageItem) => void;
+  onToggleStickerFavorite: (storedFileId: string, nextFavorite: boolean) => void;
+  onSaveStickerToPack: (msg: ConversaGroupMessageItem) => void;
 }
 
 const GroupMessageTimeline: React.FC<GroupMessageTimelineProps> = React.memo(
@@ -487,6 +513,12 @@ const GroupMessageTimeline: React.FC<GroupMessageTimelineProps> = React.memo(
     canStartDirectChat,
     openingDirectChatKey,
     onOpenSenderDirectChat,
+    canMutateStickersAndReactions,
+    favoriteStickerIds,
+    onReactMessage,
+    onOpenReactionPicker,
+    onToggleStickerFavorite,
+    onSaveStickerToPack,
   }) => {
     const audioHandlesRef = useRef<Map<string, ChatAudioPlaybackHandle>>(new Map());
     const registerAudioHandle = useCallback(
@@ -772,6 +804,8 @@ const GroupMessageTimeline: React.FC<GroupMessageTimelineProps> = React.memo(
           const m = entry.message;
           const isOutbound = m.direction === "outbound";
           const isDoc = m.message_type === "document";
+          const isSticker =
+            m.message_type === "sticker" && Boolean(m.media_url) && !m.media_deleted;
           const docMeta = isDoc
             ? resolveChatDocumentMeta(
                 m.body,
@@ -788,7 +822,9 @@ const GroupMessageTimeline: React.FC<GroupMessageTimelineProps> = React.memo(
             : null;
           const shouldRenderBodyText = isDoc
             ? Boolean(docMeta?.caption)
-            : Boolean(singleMediaCaption);
+            : m.message_type === "sticker"
+              ? false
+              : Boolean(singleMediaCaption);
           const bodyTextForContacts = shouldRenderBodyText
             ? ((isDoc ? docMeta?.caption : singleMediaCaption) || "")
             : "";
@@ -806,6 +842,14 @@ const GroupMessageTimeline: React.FC<GroupMessageTimelineProps> = React.memo(
                 Boolean(docMeta) &&
                 isPdfDocument(docMeta?.ext, m.media_mime_type) &&
                 Boolean(m.media_thumbnail_url)));
+          const canReactThisMessage =
+            canMutateStickersAndReactions &&
+            Boolean(m.external_id && !m.external_id.startsWith("grp_"));
+          const myReactionEmoji =
+            normalizeMessageReactions(m.reactions_json).find((r) => r.isFromMe)?.emoji || null;
+          const isStickerFav = Boolean(
+            m.stored_file_id && favoriteStickerIds.has(m.stored_file_id)
+          );
 
           return (
             <React.Fragment key={m.id}>
@@ -819,19 +863,47 @@ const GroupMessageTimeline: React.FC<GroupMessageTimelineProps> = React.memo(
                     "ring-2 ring-primary bg-primary/10 p-1.5 -m-1.5"
                 )}
               >
+              <div className={cn("flex flex-col max-w-[82%] lg:max-w-[68%]", isOutbound ? "items-end" : "items-start")}>
               <div
                 className={cn(
-                  "group/bubble relative max-w-[82%] lg:max-w-[68%] rounded-2xl px-4 py-2.5 text-xs space-y-1.5 shadow-2xs",
-                  getChatBubbleSurfaceClass(isOutbound)
+                  "group/bubble relative w-full rounded-2xl text-xs space-y-1.5 shadow-2xs",
+                  isSticker
+                    ? "px-3 py-2 bg-card/90 text-foreground border border-border/60"
+                    : cn("px-4 py-2.5", getChatBubbleSurfaceClass(isOutbound))
                 )}
               >
                 <ChatBubbleHoverMenu
                   onReply={() => onReplyMessage(m)}
                   onForward={!m.media_deleted ? () => onForwardMessage([m]) : undefined}
+                  onReactEmoji={
+                    canReactThisMessage ? (emoji) => onReactMessage(m, emoji) : undefined
+                  }
+                  activeMyReaction={myReactionEmoji}
+                  onOpenReactionPicker={
+                    canReactThisMessage ? () => onOpenReactionPicker(m) : undefined
+                  }
+                  onToggleStickerFavorite={
+                    canMutateStickersAndReactions &&
+                    m.message_type === "sticker" &&
+                    m.stored_file_id &&
+                    !m.media_deleted
+                      ? () => onToggleStickerFavorite(m.stored_file_id!, !isStickerFav)
+                      : undefined
+                  }
+                  isStickerFavorite={isStickerFav}
+                  onSaveStickerToPack={
+                    canMutateStickersAndReactions &&
+                    m.message_type === "sticker" &&
+                    m.stored_file_id &&
+                    m.media_url &&
+                    !m.media_deleted
+                      ? () => onSaveStickerToPack(m)
+                      : undefined
+                  }
                   onDownload={
                     m.media_url &&
                     !m.media_deleted &&
-                    ["audio", "image", "video", "document"].includes(m.message_type)
+                    ["audio", "image", "video", "document", "sticker"].includes(m.message_type)
                       ? () => {
                           void downloadChatMediaFile(
                             m.media_url!,
@@ -962,6 +1034,17 @@ const GroupMessageTimeline: React.FC<GroupMessageTimelineProps> = React.memo(
                         />
                       </button>
                     )}
+                    {m.media_url && m.message_type === "sticker" && (
+                      <div className="my-1 flex justify-center">
+                        <img
+                          src={withAuthMediaUrl(m.media_url)}
+                          alt="Figurinha"
+                          loading="lazy"
+                          data-testid={`chat-sticker-img-${m.id}`}
+                          className="h-36 w-36 sm:h-40 sm:w-40 object-contain select-none"
+                        />
+                      </div>
+                    )}
                     {m.media_url && m.message_type === "video" && (
                       <video
                         controls
@@ -1056,6 +1139,16 @@ const GroupMessageTimeline: React.FC<GroupMessageTimelineProps> = React.memo(
                       : undefined
                   }
                 />
+              </div>
+              <ChatMessageReactionsBar
+                reactionsJson={m.reactions_json}
+                isOutbound={isOutbound}
+                participantLookup={participantLookup}
+                fallbackPeerName={resolveGroupMessageSenderDisplayName(m, participantLookup)}
+                onToggleMyReaction={
+                  canReactThisMessage ? (emoji) => onReactMessage(m, emoji) : undefined
+                }
+              />
               </div>
               </div>
             </React.Fragment>
@@ -1274,6 +1367,11 @@ export const ConversaGroupsView: React.FC<ConversaGroupsViewProps> = ({
   const highlightTimeoutRef = useRef<number | null>(null);
   const [openingDirectChatKey, setOpeningDirectChatKey] = useState<string | null>(null);
   const [directChatError, setDirectChatError] = useState<string | null>(null);
+  const [reactionPickerTarget, setReactionPickerTarget] =
+    useState<ConversaGroupMessageItem | null>(null);
+  const [saveStickerTarget, setSaveStickerTarget] =
+    useState<ChatStickerSaveToPackTarget | null>(null);
+  const [favoriteStickerIds, setFavoriteStickerIds] = useState<Set<string>>(() => new Set());
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const messagesContainerRef = useRef<HTMLDivElement>(null);
@@ -1967,6 +2065,75 @@ export const ConversaGroupsView: React.FC<ConversaGroupsViewProps> = ({
       setForwardPayload(built);
     }
   }, []);
+
+  const handleReactMessage = useCallback(
+    async (msg: ConversaGroupMessageItem, emoji: string) => {
+      if (!activeWorkspace || !selectedGroupIdRef.current) return;
+      const groupId = selectedGroupIdRef.current;
+      const prevReactions = msg.reactions_json || {};
+      const nextReactions: Record<string, unknown> = { ...prevReactions };
+      if (emoji) {
+        nextReactions.me = {
+          emoji,
+          sender_name: operatorName || "Você",
+          is_from_me: true,
+          updated_at: new Date().toISOString(),
+        };
+      } else {
+        delete nextReactions.me;
+      }
+
+      setMessages((prev) =>
+        prev.map((item) =>
+          item.id === msg.id ? { ...item, reactions_json: nextReactions } : item
+        )
+      );
+
+      try {
+        const res = await reactToGroupMessage(activeWorkspace.id, groupId, msg.id, emoji);
+        setMessages((prev) =>
+          prev.map((item) =>
+            item.id === msg.id ? { ...item, reactions_json: res.reactions_json } : item
+          )
+        );
+      } catch {
+        setMessages((prev) =>
+          prev.map((item) =>
+            item.id === msg.id ? { ...item, reactions_json: prevReactions } : item
+          )
+        );
+      }
+    },
+    [activeWorkspace, operatorName]
+  );
+
+  const handleToggleTimelineStickerFavorite = useCallback(
+    async (storedFileId: string, nextFavorite: boolean) => {
+      if (!activeWorkspace) return;
+      setFavoriteStickerIds((prev) => {
+        const next = new Set(prev);
+        if (nextFavorite) next.add(storedFileId);
+        else next.delete(storedFileId);
+        return next;
+      });
+      try {
+        await setStickerFavorite(activeWorkspace.id, storedFileId, nextFavorite);
+        if (queryClient) {
+          void queryClient.invalidateQueries({
+            queryKey: conversaStickersKeys.library(activeWorkspace.id),
+          });
+        }
+      } catch {
+        setFavoriteStickerIds((prev) => {
+          const next = new Set(prev);
+          if (nextFavorite) next.delete(storedFileId);
+          else next.add(storedFileId);
+          return next;
+        });
+      }
+    },
+    [activeWorkspace, queryClient]
+  );
 
   const handleOpenForwardByMessageId = useCallback(
     (messageId: string) => {
@@ -2802,6 +2969,21 @@ export const ConversaGroupsView: React.FC<ConversaGroupsViewProps> = ({
                   canStartDirectChat={canStartDirectChat}
                   openingDirectChatKey={openingDirectChatKey}
                   onOpenSenderDirectChat={(target) => void handleOpenSenderDirectChat(target)}
+                  canMutateStickersAndReactions={canEditFavorites}
+                  favoriteStickerIds={favoriteStickerIds}
+                  onReactMessage={(msg, emoji) => void handleReactMessage(msg, emoji)}
+                  onOpenReactionPicker={(msg) => setReactionPickerTarget(msg)}
+                  onToggleStickerFavorite={(sfId, nextFav) =>
+                    void handleToggleTimelineStickerFavorite(sfId, nextFav)
+                  }
+                  onSaveStickerToPack={(msg) => {
+                    if (msg.stored_file_id && msg.media_url) {
+                      setSaveStickerTarget({
+                        storedFileId: msg.stored_file_id,
+                        mediaUrl: msg.media_url,
+                      });
+                    }
+                  }}
                 />
                 <div ref={messagesEndRef} />
               </div>
@@ -2831,6 +3013,7 @@ export const ConversaGroupsView: React.FC<ConversaGroupsViewProps> = ({
                   postMessagesUrl={`/api/v1/workspaces/${activeWorkspace.id}/conversa/groups/${activeGroup.id}/messages`}
                   mentionParticipants={participants}
                   replyTarget={replyTarget}
+                  canManageStickers={canEditFavorites}
                   onCancelReply={() => setReplyTarget(null)}
                   onOptimisticSendStart={({ tempId, body, createdAt }) => {
                     const gid = selectedGroupIdRef.current;
@@ -3627,6 +3810,39 @@ export const ConversaGroupsView: React.FC<ConversaGroupsViewProps> = ({
               </div>
             )}
           </div>
+        </Modal>
+      )}
+
+      {activeWorkspace && (
+        <ChatStickerSaveToPackModal
+          open={Boolean(saveStickerTarget)}
+          onClose={() => setSaveStickerTarget(null)}
+          workspaceId={activeWorkspace.id}
+          target={saveStickerTarget}
+        />
+      )}
+
+      {activeWorkspace && (
+        <Modal
+          open={Boolean(reactionPickerTarget)}
+          onClose={() => setReactionPickerTarget(null)}
+          title="Reagir à mensagem"
+          size="sm"
+        >
+          <ChatEmojiStickerPopover
+            open={Boolean(reactionPickerTarget)}
+            onClose={() => setReactionPickerTarget(null)}
+            workspaceId={activeWorkspace.id}
+            mode="emoji-only"
+            recentScopeKey={activeWorkspace.id}
+            onSelectEmoji={(emoji) => {
+              if (reactionPickerTarget) {
+                void handleReactMessage(reactionPickerTarget, emoji);
+              }
+              setReactionPickerTarget(null);
+            }}
+            className="static w-full border-0 shadow-none mb-0"
+          />
         </Modal>
       )}
     </div>

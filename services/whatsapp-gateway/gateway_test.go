@@ -743,3 +743,19 @@ func TestDownloadRawMediaRequestAndMediaRetryWaiterDispatch(t *testing.T) {
 	gw.dispatchMediaRetryEvent(nil)
 }
 
+func TestIsAnimatedWebP(t *testing.T) {
+	staticWebP := []byte("RIFF\x1a\x00\x00\x00WEBPVP8 \x0e\x00\x00\x000\x01\x00\x9d\x01*\x01\x00\x01\x00\x02\x004%\xa4\x00")
+	if isAnimatedWebP(staticWebP) {
+		t.Fatal("WebP estático não deve ser detectado como animado")
+	}
+
+	animWebP := []byte("RIFF\x20\x00\x00\x00WEBPVP8X\x0a\x00\x00\x00\x02\x00\x00\x00\x00\x00\x00\x00\x00\x00ANIM\x06\x00\x00\x00\x00\x00\x00\x00\x00\x00")
+	if !isAnimatedWebP(animWebP) {
+		t.Fatal("WebP com chunk ANIM deveria ser detectado como animado")
+	}
+
+	if isAnimatedWebP([]byte("not-a-webp")) {
+		t.Fatal("Buffer inválido não deve ser detectado como WebP animado")
+	}
+}
+

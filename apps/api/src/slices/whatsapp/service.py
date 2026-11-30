@@ -3942,8 +3942,24 @@ async def handle_webhook_event(
 
     elif event_type == "whatsapp.message.reaction":
         target_id = str(data.get("target_message_id") or "").strip()
-        emoji = str(data.get("emoji") or "")
-        sender_key = str(data.get("sender_phone") or data.get("sender_jid") or "peer").strip()
+        emoji = str(data.get("emoji") or "").strip()
+        is_from_me = bool(data.get("is_from_me"))
+        is_group = bool(data.get("is_group"))
+        sender_jid = str(data.get("sender_jid") or "").strip()
+        sender_phone = str(data.get("sender_phone") or "").strip()
+        sender_key = "me" if is_from_me else (sender_phone or sender_jid or "peer")
+        reaction_ts = str(data.get("timestamp") or datetime.now(UTC).isoformat())
+        reaction_entry = (
+            {
+                "emoji": emoji,
+                "sender_jid": sender_jid,
+                "sender_phone": sender_phone,
+                "is_from_me": is_from_me,
+                "updated_at": reaction_ts,
+            }
+            if emoji
+            else None
+        )
         if target_id:
             r_stmt = select(WhatsAppMessage).where(
                 WhatsAppMessage.workspace_id == instance.workspace_id,
@@ -3958,6 +3974,33 @@ async def handle_webhook_event(
                     reactions_copy.pop(sender_key, None)
                 m_row.reactions_json = reactions_copy
                 session.add(m_row)
+
+            try:
+                from src.slices.conversa.models import (
+                    ConversaThreadMessage,
+                    ConversaWhatsAppGroupMessage,
+                )
+
+                target_models: tuple[Any, ...] = (
+                    (ConversaWhatsAppGroupMessage,)
+                    if is_group
+                    else (ConversaThreadMessage, ConversaWhatsAppGroupMessage)
+                )
+                for conv_model in target_models:
+                    c_stmt = select(conv_model).where(
+                        conv_model.workspace_id == instance.workspace_id,
+                        conv_model.external_id == target_id,
+                    )
+                    for c_row in (await session.execute(c_stmt)).scalars().all():
+                        c_copy = dict(c_row.reactions_json or {})
+                        if reaction_entry is not None:
+                            c_copy[sender_key] = reaction_entry
+                        else:
+                            c_copy.pop(sender_key, None)
+                        c_row.reactions_json = c_copy
+                        session.add(c_row)
+            except ImportError:
+                pass
             await session.flush()
 
         await fanout_instance_event(session, instance, event_type, data)
