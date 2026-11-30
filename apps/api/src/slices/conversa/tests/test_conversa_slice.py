@@ -731,31 +731,6 @@ async def test_conversa_agent_lab_and_results_capi_isolation(client: AsyncClient
 
 
 @pytest.mark.asyncio
-async def test_conversa_etl_uuidv5_determinism(client: AsyncClient) -> None:
-    """Valida determinismo UUIDv5 de legacy_to_uuid no script staging/conversa/etl_migrate.py."""
-    import importlib.util
-    from pathlib import Path
-
-    etl_path = None
-    for parent in Path(__file__).resolve().parents:
-        cand = parent / "staging" / "conversa" / "etl_migrate.py"
-        if cand.exists():
-            etl_path = cand
-            break
-    assert etl_path is not None and etl_path.exists()
-    spec = importlib.util.spec_from_file_location("conversa_etl", etl_path)
-    assert spec and spec.loader
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-
-    u1 = mod.legacy_to_uuid("contact", "cuid_legacy_001")
-    u2 = mod.legacy_to_uuid("contact", "cuid_legacy_001")
-    u3 = mod.legacy_to_uuid("lead", "cuid_legacy_001")
-    assert u1 == u2
-    assert u1 != u3
-
-
-@pytest.mark.asyncio
 async def test_conversa_close_thread_timestamps_and_independent_sessions_history(
     client: AsyncClient,
 ) -> None:

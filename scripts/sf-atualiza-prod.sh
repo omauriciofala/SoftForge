@@ -260,6 +260,15 @@ rsync -avcn --delete \
   --exclude='data/' \
   --exclude='uploads/' \
   --exclude='docker-compose.agy1.yml' \
+  --exclude='.mypy_cache/' \
+  --exclude='.ruff_cache/' \
+  --exclude='.pytest_cache/' \
+  --exclude='.vite/' \
+  --exclude='.locks/' \
+  --exclude='node_modules/.vite/' \
+  --exclude='staging/docs-release/' \
+  --exclude='packages/sf-accel/target/' \
+  --exclude='tools/sf-cli/target/debug/' \
   "${DEV_DIR}/" "${PROD_DIR}/"
 
 if [[ "$DRY_RUN" -eq 1 ]]; then
@@ -282,6 +291,15 @@ rsync -avc --delete \
   --exclude='data/' \
   --exclude='uploads/' \
   --exclude='docker-compose.agy1.yml' \
+  --exclude='.mypy_cache/' \
+  --exclude='.ruff_cache/' \
+  --exclude='.pytest_cache/' \
+  --exclude='.vite/' \
+  --exclude='.locks/' \
+  --exclude='node_modules/.vite/' \
+  --exclude='staging/docs-release/' \
+  --exclude='packages/sf-accel/target/' \
+  --exclude='tools/sf-cli/target/debug/' \
   "${DEV_DIR}/" "${PROD_DIR}/"
 
 if [[ -n "$(git -C "${PROD_DIR}" status --porcelain)" ]]; then

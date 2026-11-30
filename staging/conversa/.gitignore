@@ -1,5 +1,0 @@
-# Isolamento estrito de quarentena
-*
-!.gitignore
-!EXTRACTION_SPEC.md
-!etl_migrate.py
