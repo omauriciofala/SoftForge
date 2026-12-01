@@ -49,6 +49,8 @@ export interface ChatEmojiStickerPopoverProps {
   canManagePacks?: boolean;
   /** Elemento externo (ex.: botão gatilho) que não deve disparar click-outside */
   ignoreOutsideRef?: React.RefObject<HTMLElement | null>;
+  /** Ocupa 100% da largura útil do container pai no mobile (< 768px) */
+  fullWidthMobile?: boolean;
   className?: string;
 }
 
@@ -97,6 +99,7 @@ export const ChatEmojiStickerPopover: React.FC<ChatEmojiStickerPopoverProps> = (
   onSaveReceivedSticker,
   canManagePacks = true,
   ignoreOutsideRef,
+  fullWidthMobile = false,
   className,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -259,6 +262,7 @@ export const ChatEmojiStickerPopover: React.FC<ChatEmojiStickerPopoverProps> = (
       className={cn(
         "absolute bottom-full mb-2 z-40 w-[320px] sm:w-[360px] rounded-xl border border-border bg-card shadow-xl overflow-hidden flex flex-col animate-in fade-in zoom-in-95 duration-150",
         align === "right" ? "right-0" : "left-0",
+        fullWidthMobile && "max-md:left-0 max-md:right-0 max-md:w-full",
         className
       )}
     >

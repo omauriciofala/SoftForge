@@ -49,7 +49,6 @@ lerna-debug.log*
 apps/web/dist/
 !apps/web/src/lib/
 !apps/web/src/lib/**
-!docs/dist/
 dist-ssr/
 *.local
 docker-compose.agy1.yml
@@ -76,8 +75,6 @@ Thumbs.db
 
 # Generated Specs & Local artifacts
 apps/api/openapi.json
-docs/.vitepress/cache
-docs/.vitepress/preview-dist/
 uploads/
 apps/api/uploads/
 services/whatsapp-gateway/media/
@@ -88,10 +85,6 @@ staging/*
 !staging/.gitkeep
 !staging/README.md
 !staging/TEMPLATE_EXTRACTION.md
-!staging/conversa/
-!staging/conversa/.gitignore
-!staging/conversa/EXTRACTION_SPEC.md
-!staging/conversa/etl_migrate.py
 
 # Rust Surgical Tooling & Native Accelerator (ADR-0005)
 target/
