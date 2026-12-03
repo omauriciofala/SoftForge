@@ -23,6 +23,7 @@ import {
   type VerifiedGroupParticipant,
 } from "./components/GroupParticipantPicker";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
+import { ActionMenu, ActionMenuItem, ActionMenuSeparator } from "@/components/ui/action-menu";
 import { FichaAvatarHero } from "@/components/ui/avatar-lightbox-modal";
 import { Button } from "@/components/ui/button";
 import { ChatDocumentCard, isPdfDocument } from "@/components/ui/chat-document-card";
@@ -2812,8 +2813,9 @@ export const ConversaGroupsView: React.FC<ConversaGroupsViewProps> = ({
           </div>
         ) : (
           <>
-            <header className="h-14 border-b border-border bg-card/60 px-4 flex items-center justify-between gap-3 shrink-0">
-              <div className="flex items-center gap-2.5 min-w-0">
+            <header className="max-md:pt-safe border-b border-border bg-card/60 shrink-0">
+              <div className="min-h-14 py-1.5 px-2.5 md:px-4 flex items-center justify-between gap-2 md:gap-3">
+              <div className="flex flex-1 items-center gap-2 md:gap-2.5 min-w-0">
                 <button
                   type="button"
                   onClick={() => {
@@ -2831,7 +2833,7 @@ export const ConversaGroupsView: React.FC<ConversaGroupsViewProps> = ({
                   onClick={() => setIsFichaOpen(true)}
                   title="Clique para abrir a Ficha do Grupo"
                   aria-label={`Abrir Ficha do grupo ${activeGroup.subject}`}
-                  className="flex items-center gap-2.5 min-w-0 text-left rounded-md py-1 pr-2 -ml-1 pl-1 hover:bg-muted/60 transition-colors cursor-pointer"
+                  className="flex flex-1 items-center gap-2 md:gap-2.5 min-w-0 text-left rounded-md py-1 pr-1.5 md:pr-2 -ml-1 pl-1 hover:bg-muted/60 transition-colors cursor-pointer"
                 >
                   <ContactAvatar
                     workspaceId={activeWorkspace.id}
@@ -2860,7 +2862,7 @@ export const ConversaGroupsView: React.FC<ConversaGroupsViewProps> = ({
                 </button>
               </div>
 
-              <div className="flex items-center gap-2 shrink-0">
+              <div className="hidden md:flex items-center gap-2 shrink-0">
                 {!isFavoriteMode && !activeGroup.favorite_folder_id && (
                   <Button
                     variant="outline"
@@ -2920,6 +2922,47 @@ export const ConversaGroupsView: React.FC<ConversaGroupsViewProps> = ({
                 >
                   <IconSettings size={16} stroke={1.8} />
                 </button>
+              </div>
+
+              {/* Menu Mobile Estilo WhatsApp: ações condensadas em [⋮] liberando largura para o nome do grupo */}
+              <div
+                data-testid="groups-mobile-header-menu"
+                className="flex md:hidden items-center shrink-0"
+              >
+                <ActionMenu align="right" title="Ações do grupo">
+                  <ActionMenuItem
+                    icon={
+                      isFichaOpen ? (
+                        <IconLayoutSidebarRightCollapse className="h-4 w-4" />
+                      ) : (
+                        <IconLayoutSidebarRightExpand className="h-4 w-4" />
+                      )
+                    }
+                    onClick={toggleFichaPanel}
+                  >
+                    {isFichaOpen ? "Ocultar Ficha" : "Ver Ficha"}
+                  </ActionMenuItem>
+                  {!isFavoriteMode && !activeGroup.favorite_folder_id && (
+                    <ActionMenuItem
+                      icon={<IconCheck className="h-4 w-4" />}
+                      onClick={() =>
+                        activeGroup.is_monitored
+                          ? void handleCloseGroup(activeGroup)
+                          : void handleReopenGroup(activeGroup)
+                      }
+                    >
+                      {activeGroup.is_monitored ? "Encerrar grupo" : "Reabrir grupo"}
+                    </ActionMenuItem>
+                  )}
+                  <ActionMenuSeparator />
+                  <ActionMenuItem
+                    icon={<IconSettings className="h-4 w-4" />}
+                    onClick={() => setIsSliceDrawerOpen(true)}
+                  >
+                    Configurações
+                  </ActionMenuItem>
+                </ActionMenu>
+              </div>
               </div>
             </header>
 

@@ -179,7 +179,7 @@ describe("Tarefas #147 & #148 — Modal Editar Contato na Ficha + Sidebar de Leg
     ).toBeTruthy();
   });
 
-  it("abre a sidebar direita no Lightbox ao clicar em uma imagem, herda a legenda da mensagem e salva edição + atributos via PATCH", async () => {
+  it("abre o Lightbox com painel lateral oculto por padrão, abre Detalhes sob demanda, herda a legenda e salva edição + atributos via PATCH", async () => {
     const user = userEvent.setup();
 
     let messageState = {
@@ -261,6 +261,15 @@ describe("Tarefas #147 & #148 — Modal Editar Contato na Ficha + Sidebar de Leg
 
     const thumbBtn = await screen.findByTitle("Ampliar imagem na Galeria (Lightbox)");
     await user.click(thumbBtn);
+
+    // Por padrão o Lightbox abre limpo, com o painel lateral de detalhes oculto
+    expect(screen.queryByTestId("lightbox-details-sidebar")).toBeNull();
+
+    // Abrir painel de detalhes sob demanda pelo botão do cabeçalho
+    const toggleDetailsBtn = await screen.findByRole("button", {
+      name: "Alternar painel lateral de detalhes",
+    });
+    await user.click(toggleDetailsBtn);
 
     const sidebar = await screen.findByTestId("lightbox-details-sidebar");
     expect(within(sidebar).getByText("ARQ-1111")).toBeTruthy();
