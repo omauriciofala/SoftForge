@@ -5,7 +5,11 @@ import { SearchableSelect } from "@/components/ui/searchable-select";
 import { useTheme } from "@/core/theme";
 import { useColorMode } from "@/core/theme/colorMode";
 import { useAuth } from "@/features/auth/AuthContext";
-import { getMobileReadyApps, type RegisteredApp } from "@/features/registry";
+import {
+  getMobileAppDefaultPath,
+  getMobileReadyApps,
+  type RegisteredApp,
+} from "@/features/registry";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
 
 export interface MobileHomeScreenProps {
@@ -27,8 +31,12 @@ export const MobileHomeScreen: React.FC<MobileHomeScreenProps> = ({
   return (
     <div data-testid="mobile-home-view" className="min-h-dvh flex flex-col bg-background">
       {/* Cabeçalho enxuto com Workspace Switcher, Tema, Perfil e Sair */}
-      <header className="pt-safe border-b border-border bg-card px-4 py-3 space-y-3 shrink-0">
-        <div className="flex items-center justify-between gap-2">
+      <header
+        data-testid="mobile-home-header"
+        className="pt-safe border-b border-border bg-card shrink-0"
+      >
+        <div className="px-4 py-2 space-y-2.5">
+          <div className="min-h-14 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2.5 min-w-0">
             {activeTheme?.custom_logo_url ? (
               <div className="h-9 w-9 rounded-lg border border-border bg-background p-1 flex items-center justify-center shrink-0">
@@ -103,6 +111,7 @@ export const MobileHomeScreen: React.FC<MobileHomeScreenProps> = ({
             />
           </div>
         ) : null}
+        </div>
       </header>
 
       {/* Grade de Ícones Estilo App Nativo (exclusivamente apps mobileReady) */}
@@ -117,7 +126,7 @@ export const MobileHomeScreen: React.FC<MobileHomeScreenProps> = ({
               <button
                 key={app.id}
                 type="button"
-                onClick={() => onNavigate(app.defaultPath)}
+                onClick={() => onNavigate(getMobileAppDefaultPath(app))}
                 data-testid={`mobile-home-app-${app.id}`}
                 className="flex flex-col items-center justify-center gap-2 rounded-2xl border border-border bg-card p-3.5 min-h-[96px] shadow-2xs active:scale-[0.98] transition-transform hover:border-primary/40"
               >

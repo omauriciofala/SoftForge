@@ -61,6 +61,7 @@ export interface EmbeddedTerminalPaneProps {
   pid?: number | null;
   cwd?: string | null;
   isAlive?: boolean;
+  fontSize?: number;
   onChangeAgent?: () => void;
   changeAgentLabel?: string;
   onStatusChange?: (status: EmbeddedTerminalWsStatus) => void;
@@ -95,6 +96,7 @@ export const EmbeddedTerminalPane = forwardRef<
       pid,
       cwd,
       isAlive = true,
+      fontSize = 13.5,
       onChangeAgent,
       changeAgentLabel = "Trocar Agente",
       onStatusChange,
@@ -296,7 +298,7 @@ export const EmbeddedTerminalPane = forwardRef<
         cursorStyle: "block",
         fontFamily:
           "'JetBrains Mono', 'Fira Code', 'Cascadia Code', 'Menlo', 'Consolas', monospace",
-        fontSize: 13.5,
+        fontSize,
         lineHeight: 1.22,
         scrollback: 10000,
         minimumContrastRatio: 1.2,
@@ -732,6 +734,19 @@ export const EmbeddedTerminalPane = forwardRef<
       });
       return () => window.cancelAnimationFrame(raf);
     }, [active, sessionId]);
+
+    useEffect(() => {
+      const term = xtermRef.current;
+      if (!term) return;
+      if (term.options.fontSize !== fontSize) {
+        term.options.fontSize = fontSize;
+        try {
+          fitAddonRef.current?.fit();
+        } catch {
+          // Ignora
+        }
+      }
+    }, [fontSize]);
 
     const resolvedAgentLabel = agentLabel || getProfileLabel(profile);
     const statusDotClass = !isAlive

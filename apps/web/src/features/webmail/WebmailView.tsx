@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  IconArrowLeft,
   IconMail,
   IconMailPlus,
   IconPaperclip,
@@ -12,8 +13,10 @@ import { Button } from "@/components/ui/button";
 import { ClearableInput } from "@/components/ui/clearable-input";
 import { Modal } from "@/components/ui/modal";
 import { SliceSettingsDrawer } from "@/components/ui/slice-settings-drawer";
+import { useIsMobile } from "@/core/mobile/useIsMobile";
 import { useRouter } from "@/core/router";
 import { useAuth } from "@/features/auth/AuthContext";
+import { useMobileViewport } from "@/features/dashboard/MobileShell";
 import { PersonFormModal } from "@/features/pessoas_todas/components/PersonFormModal";
 import { parseAppRouteSegments } from "@/features/registry";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
@@ -98,6 +101,8 @@ export const WebmailView: React.FC = () => {
   const { user } = useAuth();
   const { segments, navigate } = useRouter();
   const queryClient = useQueryClient();
+  const isMobile = useIsMobile();
+  const { setMobileFullscreen } = useMobileViewport();
 
   const workspaceId = activeWorkspace?.id || "";
   const isWorkspaceAdmin =
@@ -757,6 +762,35 @@ export const WebmailView: React.FC = () => {
   const selectedCount = Object.keys(checkedEmails).length;
   const hideListOnDesktop = isListCollapsed && Boolean(selectedThreadRef);
 
+  useEffect(() => {
+    const active = Boolean(isMobile && (selectedThreadRef || composerOpen || isConfigRoute));
+    setMobileFullscreen(active);
+    return () => setMobileFullscreen(false);
+  }, [isMobile, selectedThreadRef, composerOpen, isConfigRoute, setMobileFullscreen]);
+
+  const mobileFolderSelectValue = useMemo(() => {
+    if (isConfigRoute) return "__config__";
+    if (isFolderRoute && routeCustomFolderRef) {
+      return `folder:${routeAccountRef}:${routeCustomFolderRef}`;
+    }
+    return currentSlug;
+  }, [currentSlug, isConfigRoute, isFolderRoute, routeAccountRef, routeCustomFolderRef]);
+
+  const handleMobileFolderChange = (nextVal: string) => {
+    if (nextVal === "__config__") {
+      navigate(isWorkspaceAdmin ? "/mail/config/contas" : "/mail/config/smtp");
+      return;
+    }
+    if (nextVal.startsWith("folder:")) {
+      const [, accRef, folderRef] = nextVal.split(":");
+      if (accRef && folderRef) {
+        navigate(`/mail/pasta/${encodeURIComponent(accRef)}/${encodeURIComponent(folderRef)}`);
+      }
+      return;
+    }
+    navigate(`/mail/${nextVal}`);
+  };
+
   return (
     <div
       data-testid="webmail-root"
@@ -776,16 +810,33 @@ export const WebmailView: React.FC = () => {
       )}
 
       {isConfigRoute ? (
-        <WebmailConfigSection
-          workspaceId={workspaceId}
-          isWorkspaceAdmin={isWorkspaceAdmin}
-          activeTab={activeConfigTab}
-          accounts={accounts}
-          onTabChange={(tab) => navigate(`/mail/config/${tab}`)}
-          onBackToInbox={() => navigate("/mail/inbox")}
-          onDataChanged={invalidateAllWebmail}
-          onNotify={notify}
-        />
+        <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+          <div className="md:hidden pt-safe border-b border-border bg-card shrink-0">
+            <div className="min-h-14 px-3 flex items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() => navigate("/mail/inbox")}
+                className="inline-flex h-10 items-center gap-1.5 rounded-md px-2 text-xs font-semibold text-primary hover:bg-muted"
+              >
+                <IconArrowLeft size={18} />
+                <span>Voltar para Entrada</span>
+              </button>
+              <span className="text-xs font-semibold text-muted-foreground truncate">
+                Configurações
+              </span>
+            </div>
+          </div>
+          <WebmailConfigSection
+            workspaceId={workspaceId}
+            isWorkspaceAdmin={isWorkspaceAdmin}
+            activeTab={activeConfigTab}
+            accounts={accounts}
+            onTabChange={(tab) => navigate(`/mail/config/${tab}`)}
+            onBackToInbox={() => navigate("/mail/inbox")}
+            onDataChanged={invalidateAllWebmail}
+            onNotify={notify}
+          />
+        </div>
       ) : (
         <div className="flex-1 min-h-0 flex overflow-hidden">
           {/* COLUNA 1 (Split-Pane): Lista de Conversas */}
@@ -807,7 +858,7 @@ export const WebmailView: React.FC = () => {
                   <Button
                     size="sm"
                     onClick={openBlankComposer}
-                    className="h-8 gap-1.5 text-xs font-semibold"
+                    className="h-8 max-md:h-10 gap-1.5 text-xs font-semibold"
                   >
                     <IconMailPlus size={14} />
                     <span>Escrever</span>
@@ -817,7 +868,7 @@ export const WebmailView: React.FC = () => {
                     onClick={invalidateAllWebmail}
                     title="Sincronizar caixa agora"
                     aria-label="Sincronizar caixa agora"
-                    className="h-8 w-8 shrink-0 inline-flex items-center justify-center rounded-md border border-border hover:bg-muted text-muted-foreground hover:text-foreground"
+                    className="h-8 w-8 max-md:h-10 max-md:w-10 shrink-0 inline-flex items-center justify-center rounded-md border border-border hover:bg-muted text-muted-foreground hover:text-foreground"
                   >
                     <IconRefresh
                       size={14}
@@ -835,11 +886,70 @@ export const WebmailView: React.FC = () => {
                     }}
                     title="Configurações de E-mail"
                     aria-label="Configurações de E-mail"
-                    className="h-8 w-8 shrink-0 inline-flex items-center justify-center rounded-md border border-border hover:bg-muted text-muted-foreground hover:text-foreground"
+                    className="h-8 w-8 max-md:h-10 max-md:w-10 shrink-0 inline-flex items-center justify-center rounded-md border border-border hover:bg-muted text-muted-foreground hover:text-foreground"
                   >
                     <IconSettings size={14} />
                   </button>
                 </div>
+              </div>
+
+              {/* Barra móvel para pastas extras (Favoritos, Arquivo, Spam, Lixeira, Custom, Config) e troca de conta */}
+              <div
+                data-testid="webmail-mobile-folders-bar"
+                className="flex md:hidden items-center gap-2"
+              >
+                <select
+                  aria-label="Selecionar pasta de e-mail"
+                  value={mobileFolderSelectValue}
+                  onChange={(e) => handleMobileFolderChange(e.target.value)}
+                  className="flex-1 min-w-0 h-10 rounded-lg border border-input bg-background px-2.5 text-sm font-medium text-foreground focus:outline-none focus:border-primary"
+                >
+                  <option value="inbox">Caixa de Entrada</option>
+                  <option value="compartilhado">Compartilhado</option>
+                  <option value="enviados">Enviados</option>
+                  <option value="rascunhos">Rascunhos</option>
+                  <option value="favoritos">Favoritos</option>
+                  <option value="arquivo">Arquivo</option>
+                  <option value="spam">Spam</option>
+                  <option value="lixeira">Lixeira</option>
+                  {customMailboxes.map((mb) => {
+                    const accRef = mb.account_slug || mb.account_id || "all";
+                    const folderRef = getMailboxRouteRef(mb);
+                    return (
+                      <option key={mb.id} value={`folder:${accRef}:${folderRef}`}>
+                        Pasta: {mb.name}
+                      </option>
+                    );
+                  })}
+                  <option value="__config__">Configurações</option>
+                </select>
+
+                {scopedAccounts.length > 1 && (
+                  <select
+                    aria-label="Selecionar conta de e-mail"
+                    value={routeAccountRef}
+                    onChange={(e) => {
+                      const nextRef = e.target.value;
+                      const base = isSharedRoute ? "compartilhado" : "inbox";
+                      navigate(
+                        nextRef === "all"
+                          ? `/mail/${base}`
+                          : `/mail/${base}/${encodeURIComponent(nextRef)}`
+                      );
+                    }}
+                    className="max-w-[44%] h-10 rounded-lg border border-input bg-background px-2 text-xs font-medium text-foreground focus:outline-none focus:border-primary"
+                  >
+                    <option value="all">Todas as contas</option>
+                    {scopedAccounts.map((acc) => {
+                      const ref = getAccountRouteRef(acc);
+                      return (
+                        <option key={acc.id} value={ref}>
+                          {acc.display_name || acc.email_address}
+                        </option>
+                      );
+                    })}
+                  </select>
+                )}
               </div>
 
               {/* Abas rápidas de pasta exclusivamente em Compartilhado */}
@@ -880,7 +990,7 @@ export const WebmailView: React.FC = () => {
                 onChange={(e) => setSearchQuery(e.target.value)}
                 onClear={() => setSearchQuery("")}
                 placeholder="Buscar assunto, remetente ou texto..."
-                className="h-8 text-xs"
+                className="h-8 max-md:h-10 text-xs max-md:text-base"
               />
 
               <div className="flex items-center justify-between gap-2 text-[11px]">
@@ -1098,14 +1208,18 @@ export const WebmailView: React.FC = () => {
             )}
           >
             {selectedThreadRef && (
-              <div className="md:hidden border-b border-border px-3 py-2 bg-card">
-                <button
-                  type="button"
-                  onClick={() => setSelectedThreadRef(null)}
-                  className="text-xs font-medium text-primary hover:underline"
-                >
-                  ← Voltar para lista
-                </button>
+              <div className="md:hidden pt-safe border-b border-border bg-card shrink-0">
+                <div className="min-h-14 px-3 flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedThreadRef(null)}
+                    className="inline-flex h-10 items-center gap-1.5 rounded-md px-2 text-xs font-semibold text-primary hover:bg-muted"
+                    aria-label="Voltar para lista de e-mails"
+                  >
+                    <IconArrowLeft size={18} />
+                    <span>Voltar para lista</span>
+                  </button>
+                </div>
               </div>
             )}
             <WebmailReadingPane

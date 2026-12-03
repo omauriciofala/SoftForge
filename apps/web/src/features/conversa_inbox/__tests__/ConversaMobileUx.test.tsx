@@ -169,9 +169,15 @@ describe("39Z-J7U — App Conversa Mobile-First (4 Abas, Chat 100dvh, Favoritos 
         screen.getByRole("button", { name: "Voltar para a lista de conversas" })
       ).toBeInTheDocument();
     });
+    expect(screen.getByTestId("inbox-mobile-header-menu")).toBeInTheDocument();
     expect(
       screen.queryByRole("navigation", { name: "Navegação mobile" })
     ).not.toBeInTheDocument();
+
+    // Abre menu [⋮] estilo WhatsApp do cabeçalho mobile
+    fireEvent.click(screen.getByRole("button", { name: "Ações da conversa" }));
+    expect(await screen.findByText("Ver Ficha")).toBeInTheDocument();
+    expect(screen.getByText("Encerrar conversa")).toBeInTheDocument();
 
     // Abrir Ficha de Qualificação em overlay fullscreen mobile
     fireEvent.click(
@@ -245,9 +251,14 @@ describe("39Z-J7U — App Conversa Mobile-First (4 Abas, Chat 100dvh, Favoritos 
         screen.getByRole("button", { name: "Voltar para a lista de grupos" })
       ).toBeInTheDocument();
     });
+    expect(screen.getByTestId("groups-mobile-header-menu")).toBeInTheDocument();
     expect(
       screen.queryByRole("navigation", { name: "Navegação mobile" })
     ).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Ações do grupo" }));
+    expect(await screen.findByText("Ver Ficha")).toBeInTheDocument();
+    expect(screen.getByText("Encerrar grupo")).toBeInTheDocument();
 
     fireEvent.click(
       screen.getByRole("button", { name: "Abrir Ficha do grupo Grupo Comercial Mobile" })

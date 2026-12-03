@@ -292,7 +292,11 @@ describe("Tarefa #152 — Separação Nome × Legenda de Anexos e Ladrilho Whats
     });
     fireEvent.click(secondTile);
 
-    // Lightbox abre mostrando a foto #2 e a sidebar direita com legenda
+    // Lightbox abre limpo por padrão (sidebar lateral oculta), exibindo Detalhes ao clicar no botão
+    expect(screen.queryByTestId("lightbox-details-sidebar")).toBeNull();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Alternar painel lateral de detalhes" })
+    );
     expect(await screen.findByDisplayValue("Vistoria cobertura")).toBeTruthy();
   });
 

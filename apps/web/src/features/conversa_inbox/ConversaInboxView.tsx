@@ -32,6 +32,7 @@ import {
   IconX,
 } from "@tabler/icons-react";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
+import { ActionMenu, ActionMenuItem, ActionMenuSeparator } from "@/components/ui/action-menu";
 import { FichaAvatarHero } from "@/components/ui/avatar-lightbox-modal";
 import { Button } from "@/components/ui/button";
 import { ChatDocumentCard, isPdfDocument } from "@/components/ui/chat-document-card";
@@ -3018,8 +3019,9 @@ export const ConversaInboxView: React.FC<ConversaInboxViewProps> = ({
         ) : (
           <>
             {/* Header da Conversa Ativa */}
-            <header className="min-h-14 py-1.5 border-b border-border bg-card/60 px-4 flex items-center justify-between gap-3 shrink-0">
-              <div className="flex items-center gap-2.5 min-w-0">
+            <header className="max-md:pt-safe border-b border-border bg-card/60 shrink-0">
+              <div className="min-h-14 py-1.5 px-2.5 md:px-4 flex items-center justify-between gap-2 md:gap-3">
+              <div className="flex flex-1 items-center gap-2 md:gap-2.5 min-w-0">
                 <button
                   type="button"
                   onClick={() => {
@@ -3037,7 +3039,7 @@ export const ConversaInboxView: React.FC<ConversaInboxViewProps> = ({
                   onClick={() => setIsFichaOpen(true)}
                   title="Clique para abrir a Ficha do Contato"
                   aria-label={`Abrir Ficha de ${activeThread.contact_name}`}
-                  className="flex items-center gap-2.5 min-w-0 text-left rounded-md py-1 pr-2 -ml-1 pl-1 hover:bg-muted/60 transition-colors cursor-pointer"
+                  className="flex flex-1 items-center gap-2 md:gap-2.5 min-w-0 text-left rounded-md py-1 pr-1.5 md:pr-2 -ml-1 pl-1 hover:bg-muted/60 transition-colors cursor-pointer"
                 >
                   <ContactAvatar
                     workspaceId={activeWorkspace.id}
@@ -3134,7 +3136,7 @@ export const ConversaInboxView: React.FC<ConversaInboxViewProps> = ({
                 </button>
               </div>
 
-              <div className="flex items-center gap-2.5 shrink-0">
+              <div className="hidden md:flex items-center gap-2.5 shrink-0">
                 {(() => {
                   const isViewerRole = activeWorkspace?.role === "viewer";
                   return (
@@ -3233,6 +3235,54 @@ export const ConversaInboxView: React.FC<ConversaInboxViewProps> = ({
                 >
                   <IconSettings size={16} stroke={1.8} />
                 </button>
+              </div>
+
+              {/* Menu Mobile Estilo WhatsApp: todas as ações em [⋮] liberando espaço para o nome */}
+              <div
+                data-testid="inbox-mobile-header-menu"
+                className="flex md:hidden items-center shrink-0"
+              >
+                <ActionMenu align="right" title="Ações da conversa">
+                  <ActionMenuItem
+                    icon={
+                      isFichaOpen ? (
+                        <IconLayoutSidebarRightCollapse className="h-4 w-4" />
+                      ) : (
+                        <IconLayoutSidebarRightExpand className="h-4 w-4" />
+                      )
+                    }
+                    onClick={toggleFichaPanel}
+                  >
+                    {isFichaOpen ? "Ocultar Ficha" : "Ver Ficha"}
+                  </ActionMenuItem>
+                  {globalAiEnabled &&
+                    isOpenRealThread &&
+                    activeWorkspace?.role !== "viewer" && (
+                      <ActionMenuItem
+                        icon={<IconRobot className="h-4 w-4" />}
+                        disabled={togglingAi}
+                        onClick={() => void handleToggleThreadAi(Boolean(activeThread.ai_paused))}
+                      >
+                        {activeThread.ai_paused ? "Ativar IA na conversa" : "Desativar IA na conversa"}
+                      </ActionMenuItem>
+                    )}
+                  {!isFavoriteMode && (
+                    <ActionMenuItem
+                      icon={<IconCheck className="h-4 w-4" />}
+                      onClick={handleCloseThread}
+                    >
+                      Encerrar conversa
+                    </ActionMenuItem>
+                  )}
+                  <ActionMenuSeparator />
+                  <ActionMenuItem
+                    icon={<IconSettings className="h-4 w-4" />}
+                    onClick={() => setIsSliceDrawerOpen(true)}
+                  >
+                    Configurações
+                  </ActionMenuItem>
+                </ActionMenu>
+              </div>
               </div>
             </header>
 

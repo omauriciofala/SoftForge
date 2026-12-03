@@ -248,7 +248,7 @@ export const WebmailReadingPane: React.FC<WebmailReadingPaneProps> = ({
   return (
     <div className="flex-1 min-w-0 flex flex-col h-full bg-background overflow-hidden">
       {/* Cabeçalho da conversa */}
-      <div className="shrink-0 border-b border-border bg-card px-5 py-3 flex flex-wrap items-center justify-between gap-3">
+      <div className="shrink-0 border-b border-border bg-card px-3 md:px-5 py-2.5 md:py-3 flex flex-wrap items-center justify-between gap-2.5 md:gap-3">
         <div className="flex items-center gap-2 min-w-0 flex-1">
           {onToggleListCollapsed && (
             <button
@@ -286,7 +286,7 @@ export const WebmailReadingPane: React.FC<WebmailReadingPaneProps> = ({
           </div>
         </div>
 
-        <div className="flex items-center gap-1 flex-wrap shrink-0">
+        <div className="flex items-center gap-1 flex-wrap shrink-0 max-md:w-full">
           <ActionMenuContext.Provider value={{ closeMenu: () => updateReplyMenuOpen(false) }}>
             <div className="relative inline-flex shrink-0">
               <Button
@@ -296,7 +296,7 @@ export const WebmailReadingPane: React.FC<WebmailReadingPaneProps> = ({
                 data-testid="webmail-reply-dropdown-trigger"
                 aria-haspopup="menu"
                 aria-expanded={replyMenuOpen}
-                className="h-8 gap-1.5 text-xs"
+                className="h-8 max-md:h-10 gap-1.5 text-xs"
                 onClick={(e) => {
                   e.stopPropagation();
                   updateReplyMenuOpen(!replyMenuOpen);
@@ -351,7 +351,7 @@ export const WebmailReadingPane: React.FC<WebmailReadingPaneProps> = ({
           <Button
             size="sm"
             variant="outline"
-            className="h-8 gap-1 text-xs"
+            className="h-8 max-md:h-10 gap-1 text-xs"
             onClick={() => onReplyAction("forward", activeMessage)}
           >
             <IconArrowForwardUp size={14} />
@@ -361,7 +361,7 @@ export const WebmailReadingPane: React.FC<WebmailReadingPaneProps> = ({
             type="button"
             onClick={() => onMessageAction(anyStarred ? "unstar" : "star", allEmailIds)}
             title={anyStarred ? "Remover estrela" : "Marcar com estrela"}
-            className="h-8 w-8 inline-flex items-center justify-center rounded-md border border-border hover:bg-muted text-muted-foreground"
+            className="h-8 w-8 max-md:h-10 max-md:w-10 inline-flex items-center justify-center rounded-md border border-border hover:bg-muted text-muted-foreground"
           >
             {anyStarred ? (
               <IconStarFilled size={15} className="text-amber-500" />
@@ -375,7 +375,7 @@ export const WebmailReadingPane: React.FC<WebmailReadingPaneProps> = ({
               onMessageAction(anyUnread ? "mark_read" : "mark_unread", allEmailIds)
             }
             title={anyUnread ? "Marcar como lido" : "Marcar como não lido"}
-            className="h-8 w-8 inline-flex items-center justify-center rounded-md border border-border hover:bg-muted text-muted-foreground"
+            className="h-8 w-8 max-md:h-10 max-md:w-10 inline-flex items-center justify-center rounded-md border border-border hover:bg-muted text-muted-foreground"
           >
             {anyUnread ? <IconMailOpened size={15} /> : <IconMail size={15} />}
           </button>
@@ -383,7 +383,7 @@ export const WebmailReadingPane: React.FC<WebmailReadingPaneProps> = ({
             type="button"
             onClick={() => onMessageAction("archive", allEmailIds)}
             title="Arquivar conversa"
-            className="h-8 w-8 inline-flex items-center justify-center rounded-md border border-border hover:bg-muted text-muted-foreground"
+            className="h-8 w-8 max-md:h-10 max-md:w-10 inline-flex items-center justify-center rounded-md border border-border hover:bg-muted text-muted-foreground"
           >
             <IconArchive size={15} />
           </button>
@@ -391,7 +391,7 @@ export const WebmailReadingPane: React.FC<WebmailReadingPaneProps> = ({
             type="button"
             onClick={() => onMessageAction("spam", allEmailIds)}
             title="Mover para Spam"
-            className="h-8 w-8 inline-flex items-center justify-center rounded-md border border-border hover:bg-muted text-muted-foreground"
+            className="h-8 w-8 max-md:h-10 max-md:w-10 inline-flex items-center justify-center rounded-md border border-border hover:bg-muted text-muted-foreground"
           >
             <IconAlertOctagon size={15} />
           </button>
@@ -399,7 +399,7 @@ export const WebmailReadingPane: React.FC<WebmailReadingPaneProps> = ({
             type="button"
             onClick={() => onMessageAction("trash", allEmailIds)}
             title="Mover para Lixeira"
-            className="h-8 w-8 inline-flex items-center justify-center rounded-md border border-border hover:bg-destructive/10 text-muted-foreground hover:text-destructive"
+            className="h-8 w-8 max-md:h-10 max-md:w-10 inline-flex items-center justify-center rounded-md border border-border hover:bg-destructive/10 text-muted-foreground hover:text-destructive"
           >
             <IconTrash size={15} />
           </button>
@@ -429,7 +429,7 @@ export const WebmailReadingPane: React.FC<WebmailReadingPaneProps> = ({
       )}
 
       {/* Lista de mensagens da thread */}
-      <div className="flex-1 min-h-0 overflow-y-auto px-5 py-4 flex flex-col gap-3">
+      <div className="flex-1 min-h-0 overflow-y-auto px-3 md:px-5 py-3 md:py-4 flex flex-col gap-3">
         {thread.messages.map((msg) => {
           const isOpen = activeMessage.id === msg.id;
           const visibleAttachments = msg.attachments.filter((att) => !att.is_inline);

@@ -357,9 +357,10 @@ export const AuthForms: React.FC<AuthFormsProps> = ({ onOpenDocs }) => {
         {/* Topo enxuto App-First visível exclusivamente no mobile (< lg) */}
         <header
           data-testid="auth-mobile-header"
-          className="flex lg:hidden items-center justify-between gap-3 px-4 py-3 pt-safe border-b border-border bg-card shrink-0"
+          className="lg:hidden pt-safe border-b border-border bg-card shrink-0"
           style={{ borderTop: `3px solid ${primaryColor}` }}
         >
+          <div className="min-h-14 flex items-center justify-between gap-3 px-4 py-2">
           <div className="flex items-center gap-2.5 min-w-0">
             {branding.logo_url ? (
               <div className="h-9 w-9 rounded-lg border border-border bg-background p-1 flex items-center justify-center shrink-0">
@@ -400,6 +401,7 @@ export const AuthForms: React.FC<AuthFormsProps> = ({ onOpenDocs }) => {
           >
             {isDark ? <IconSun size={18} /> : <IconMoon size={18} />}
           </Button>
+          </div>
         </header>
 
         <div className="w-full max-w-sm mx-auto my-auto p-6 sm:p-8 lg:p-0 pb-safe space-y-6">

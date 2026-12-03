@@ -1,7 +1,8 @@
-import { render, screen } from "@testing-library/react";
+import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  getMobileAppDefaultPath,
   getMobileNavFeaturesForApp,
   getMobileReadyApps,
   getRegisteredApps,
@@ -60,12 +61,12 @@ describe("DP2-AST — Governança mobileReady, MobileHomeView e MobileShell", ()
     document.documentElement.classList.remove("dark");
   });
 
-  it("expõe mobileReady apenas para Conversa e Conta/Perfil no registry, mantendo 4 abas mobile do Conversa", () => {
+  it("expõe mobileReady para Conversa, E-mail, Agêntico e Conta/Perfil no registry com abas dedicadas e guarda Desktop", () => {
     const features = getRegisteredFeatures();
     const apps = getRegisteredApps(features);
     const mobileApps = getMobileReadyApps(apps);
 
-    expect(mobileApps.map((a) => a.id)).toEqual(["conversa"]);
+    expect(mobileApps.map((a) => a.id)).toEqual(["conversa", "email", "agentico"]);
     expect(apps.find((a) => a.id === "conta")?.mobileReady).toBe(true);
     expect(apps.find((a) => a.id === "financas")?.mobileReady).not.toBe(true);
 
@@ -76,9 +77,29 @@ describe("DP2-AST — Governança mobileReady, MobileHomeView e MobileShell", ()
       "conversa_favorites",
       "conversa_contacts",
     ]);
+
+    const emailTabs = getMobileNavFeaturesForApp("email", features);
+    expect(emailTabs.map((t) => t.id)).toEqual([
+      "webmail",
+      "webmail_shared",
+      "webmail_sent",
+      "webmail_drafts",
+    ]);
+
+    const agenticoTabs = getMobileNavFeaturesForApp("agentico", features);
+    expect(agenticoTabs.map((t) => t.id)).toEqual([
+      "dev_tasks",
+      "terminal_agy",
+      "terminal",
+    ]);
+
+    const agenticoApp = apps.find((a) => a.id === "agentico")!;
+    expect(getMobileAppDefaultPath(agenticoApp, features)).toBe("/ia/tarefas/todas");
+    expect(features.find((f) => f.id === "projects")?.mobileReady).not.toBe(true);
+    expect(features.find((f) => f.id === "terminal_claude")?.mobileReady).toBe(true);
   });
 
-  it("renderiza MobileHomeView com grade contendo apenas Apps mobileReady e cabeçalho com perfil/tema", async () => {
+  it("renderiza MobileHomeView com grade contendo Apps mobileReady, header pt-safe sem py-3 e navegação para /ia/tarefas/todas no Agêntico", async () => {
     const user = userEvent.setup();
     const navigate = vi.fn();
     const apps = getRegisteredApps();
@@ -86,19 +107,30 @@ describe("DP2-AST — Governança mobileReady, MobileHomeView e MobileShell", ()
     render(<MobileHomeScreen registeredApps={apps} onNavigate={navigate} />);
 
     expect(screen.getByTestId("mobile-home-view")).toBeInTheDocument();
+    const homeHeader = screen.getByTestId("mobile-home-header");
+    expect(homeHeader.className).toContain("pt-safe");
+    expect(homeHeader.className).not.toContain("py-3");
+
     expect(screen.getByTestId("mobile-home-app-conversa")).toBeInTheDocument();
+    expect(screen.getByTestId("mobile-home-app-email")).toBeInTheDocument();
+    expect(screen.getByTestId("mobile-home-app-agentico")).toBeInTheDocument();
     expect(screen.queryByTestId("mobile-home-app-financas")).toBeNull();
     expect(screen.queryByTestId("mobile-home-app-pessoas")).toBeNull();
-    expect(screen.queryByTestId("mobile-home-app-agentico")).toBeNull();
 
     await user.click(screen.getByTestId("mobile-home-app-conversa"));
     expect(navigate).toHaveBeenCalledWith("/crm/inbox");
+
+    await user.click(screen.getByTestId("mobile-home-app-email"));
+    expect(navigate).toHaveBeenCalledWith("/mail/inbox");
+
+    await user.click(screen.getByTestId("mobile-home-app-agentico"));
+    expect(navigate).toHaveBeenCalledWith("/ia/tarefas/todas");
 
     await user.click(screen.getByRole("button", { name: "Minha Conta e Perfil" }));
     expect(navigate).toHaveBeenCalledWith("/conta/perfil");
   });
 
-  it("renderiza MobileShell com 4 abas do Conversa, fullscreen 100dvh ocultando chrome e guarda Disponível no Desktop para rotas não adaptadas", async () => {
+  it("renderiza MobileShell com 4 abas do Conversa, fullscreen 100dvh ocultando chrome, aba Agentes ativa em Claude e guarda Disponível no Desktop", async () => {
     const user = userEvent.setup();
     const navigate = vi.fn();
     const features = getRegisteredFeatures();
@@ -107,7 +139,7 @@ describe("DP2-AST — Governança mobileReady, MobileHomeView e MobileShell", ()
     const conversaApp = apps.find((a) => a.id === "conversa")!;
     const inboxFeat = features.find((f) => f.id === "conversa_inbox")!;
 
-    const { rerender } = render(
+    render(
       <MobileShell
         activeAppId="conversa"
         activeAppMeta={conversaApp}
@@ -120,7 +152,9 @@ describe("DP2-AST — Governança mobileReady, MobileHomeView e MobileShell", ()
       </MobileShell>
     );
 
-    expect(screen.getByTestId("mobile-shell-header")).toBeInTheDocument();
+    const shellHeader = screen.getByTestId("mobile-shell-header");
+    expect(shellHeader).toBeInTheDocument();
+    expect(shellHeader.className).toContain("pt-safe");
     const bottomNav = screen.getByTestId("mobile-bottom-nav");
     expect(bottomNav).toHaveTextContent("Conversas");
     expect(bottomNav).toHaveTextContent("Grupos");
@@ -131,10 +165,44 @@ describe("DP2-AST — Governança mobileReady, MobileHomeView e MobileShell", ()
     expect(screen.queryByTestId("mobile-shell-header")).toBeNull();
     expect(screen.queryByTestId("mobile-bottom-nav")).toBeNull();
 
+    // Agêntico em `/ia/claude` (instância sem fullscreen) destaca a aba Agentes e `/ia/projetos` exibe guarda desktop-only
+    cleanup();
+    const agenticoApp = apps.find((a) => a.id === "agentico")!;
+    const claudeFeat = features.find((f) => f.id === "terminal_claude")!;
+    const agentView = render(
+      <MobileShell
+        activeAppId="agentico"
+        activeAppMeta={agenticoApp}
+        activeFeature={claudeFeat}
+        registeredApps={apps}
+        accessibleFeatures={features}
+        navigate={navigate}
+      >
+        <div>Claude Session</div>
+      </MobileShell>
+    );
+    const agentTabBtn = screen.getByRole("button", { name: "Agentes" });
+    expect(agentTabBtn).toHaveAttribute("aria-current", "page");
+
+    const projectsFeat = features.find((f) => f.id === "projects")!;
+    agentView.rerender(
+      <MobileShell
+        activeAppId="agentico"
+        activeAppMeta={agenticoApp}
+        activeFeature={projectsFeat}
+        registeredApps={apps}
+        accessibleFeatures={features}
+        navigate={navigate}
+      >
+        <div>Projetos Desktop</div>
+      </MobileShell>
+    );
+    expect(screen.getByTestId("mobile-desktop-only-guard")).toBeInTheDocument();
+
     // Rota desktop-only (ex.: finanças) exibe guarda limpa + Voltar para Início
     const financasApp = apps.find((a) => a.id === "financas")!;
     const finFeat = features.find((f) => f.appId === "financas");
-    rerender(
+    agentView.rerender(
       <MobileShell
         activeAppId="financas"
         activeAppMeta={financasApp}
