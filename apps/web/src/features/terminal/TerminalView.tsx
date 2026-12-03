@@ -29,7 +29,9 @@ import {
   SliceSettingsDrawer,
   type WorkspaceSliceSettingsData,
 } from "@/components/ui/slice-settings-drawer";
+import { useIsMobile } from "@/core/mobile/useIsMobile";
 import { useRouter } from "@/core/router";
+import { useMobileViewport } from "@/features/dashboard/MobileShell";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
 import {
   type InterviewTerminalAgentProfile,
@@ -87,6 +89,8 @@ export const TerminalView: React.FC = () => {
   const { activeWorkspace } = useWorkspaces();
   const workspaceId = activeWorkspace?.id;
   const { segments, pathname = "/", search = "", navigate } = useRouter();
+  const isMobile = useIsMobile();
+  const { setMobileFullscreen } = useMobileViewport();
 
   const requestedSessionId = useMemo(() => {
     if (!search) return null;
@@ -128,7 +132,15 @@ export const TerminalView: React.FC = () => {
   const [pastedFeedback, setPastedFeedback] = useState<boolean>(false);
   const [copiedSnippetId, setCopiedSnippetId] = useState<string | null>(null);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
+  const [terminalFontSize, setTerminalFontSize] = useState<number>(() =>
+    isMobile ? 12 : 13.5
+  );
   const [isSliceDrawerOpen, setIsSliceDrawerOpen] = useState<boolean>(false);
+
+  useEffect(() => {
+    setMobileFullscreen(Boolean(isMobile && isEmulatorSlice && isFullscreen));
+    return () => setMobileFullscreen(false);
+  }, [isMobile, isEmulatorSlice, isFullscreen, setMobileFullscreen]);
   const [sliceDefaultCwds, setSliceDefaultCwds] = useState<Record<string, string>>({});
   const [agySkipPermissions, setAgySkipPermissions] = useState<boolean>(true);
   const [claudeSkipPermissions, setClaudeSkipPermissions] = useState<boolean>(true);
@@ -1422,17 +1434,67 @@ export const TerminalView: React.FC = () => {
               ? "app/terminal/opencode"
               : "app/terminal/console";
 
+  const isAgentSwitcherSlice =
+    activeSlice === "agy" ||
+    activeSlice === "claude" ||
+    activeSlice === "codex" ||
+    activeSlice === "opencode" ||
+    activeSlice === "hermes";
+
+  const MOBILE_AGENT_CHIPS = [
+    { key: "agy", label: "Gemini", route: "/ia/agy" },
+    { key: "claude", label: "Claude", route: "/ia/claude" },
+    { key: "codex", label: "Codex", route: "/ia/codex" },
+    { key: "opencode", label: "OpenCode", route: "/ia/opencode" },
+    { key: "hermes", label: "Hermes", route: "/ia/hermes" },
+  ] as const;
+
   return (
     <div
       className={cn(
         "flex flex-col overflow-hidden bg-background text-foreground",
         isFullscreen
-          ? "fixed inset-0 z-50 h-screen w-screen"
+          ? "fixed inset-0 z-50 h-dvh w-screen"
           : "h-full min-h-0 flex-1 w-full"
       )}
     >
+      {/* Seletor Rápido entre Agentes CLI exclusivo para mobile (< md) */}
+      {isAgentSwitcherSlice && (
+        <div
+          data-testid="terminal-mobile-agent-switcher"
+          className={cn(
+            "md:hidden flex shrink-0 items-center gap-1.5 overflow-x-auto border-b border-border bg-card/80 px-2.5 py-1.5",
+            isFullscreen && "pt-safe"
+          )}
+        >
+          {MOBILE_AGENT_CHIPS.map((chip) => {
+            const activeChip = activeSlice === chip.key;
+            return (
+              <button
+                key={chip.key}
+                type="button"
+                onClick={() => navigate(chip.route)}
+                className={cn(
+                  "shrink-0 rounded-full border px-3 min-h-9 text-xs font-medium transition-colors",
+                  activeChip
+                    ? "border-primary bg-primary text-primary-foreground"
+                    : "border-border bg-background text-foreground hover:bg-muted"
+                )}
+              >
+                {chip.label}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
       {/* Barra Superior de Abas de Sessão PTY e Controles */}
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border bg-card px-3 py-2">
+      <div
+        className={cn(
+          "flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border bg-card px-3 py-2",
+          isFullscreen && !isAgentSwitcherSlice && "max-md:pt-safe"
+        )}
+      >
         <div className="flex items-center gap-1.5 overflow-x-auto">
           <div className="mr-2 flex items-center gap-2 border-r border-border pr-3">
             <div className="flex h-7 w-7 items-center justify-center rounded-md bg-primary/15 text-primary">
@@ -1778,12 +1840,90 @@ export const TerminalView: React.FC = () => {
                 sessionId={activeSession.id}
                 profile={activeSession.profile}
                 active={isEmulatorSlice}
+                fontSize={terminalFontSize}
                 onStatusChange={setWsStatus}
                 onActivityChange={handlePaneActivityChange}
                 onSessionMeta={handlePaneSessionMeta}
                 onExit={handlePaneExit}
                 containerClassName="overflow-hidden rounded-lg border border-border bg-card shadow-inner"
               />
+            </div>
+
+            {/* Barra Mobile de Teclas Auxiliares Touch & Zoom de Fonte (< md) */}
+            <div
+              data-testid="terminal-mobile-helper-keys"
+              className={cn(
+                "md:hidden flex shrink-0 items-center gap-1.5 overflow-x-auto rounded-lg border border-border bg-card px-2 py-1.5",
+                isFullscreen && "pb-safe"
+              )}
+            >
+              <button
+                type="button"
+                onClick={() => sendRawInput("\x1b")}
+                className="shrink-0 min-h-9 px-2.5 rounded-md border border-border bg-background font-mono text-xs font-semibold text-foreground active:bg-muted"
+              >
+                Esc
+              </button>
+              <button
+                type="button"
+                onClick={() => sendRawInput("\t")}
+                className="shrink-0 min-h-9 px-2.5 rounded-md border border-border bg-background font-mono text-xs font-semibold text-foreground active:bg-muted"
+              >
+                Tab
+              </button>
+              <button
+                type="button"
+                onClick={() => sendRawInput("\x03")}
+                className="shrink-0 min-h-9 px-2.5 rounded-md border border-border bg-background font-mono text-xs font-semibold text-destructive active:bg-destructive/10"
+              >
+                Ctrl+C
+              </button>
+              <button
+                type="button"
+                aria-label="Seta para cima"
+                onClick={() => sendRawInput("\x1b[A")}
+                className="shrink-0 min-h-9 px-2.5 rounded-md border border-border bg-background font-mono text-xs font-semibold text-foreground active:bg-muted"
+              >
+                ↑
+              </button>
+              <button
+                type="button"
+                aria-label="Seta para baixo"
+                onClick={() => sendRawInput("\x1b[B")}
+                className="shrink-0 min-h-9 px-2.5 rounded-md border border-border bg-background font-mono text-xs font-semibold text-foreground active:bg-muted"
+              >
+                ↓
+              </button>
+              <button
+                type="button"
+                onClick={() => sendRawInput("\r")}
+                className="shrink-0 min-h-9 px-2.5 rounded-md border border-border bg-background font-mono text-xs font-semibold text-foreground active:bg-muted"
+              >
+                Enter
+              </button>
+              <button
+                type="button"
+                onClick={() => void handlePasteClipboard()}
+                className="shrink-0 min-h-9 px-2.5 rounded-md border border-border bg-background text-xs font-semibold text-foreground active:bg-muted"
+              >
+                Colar
+              </button>
+              <button
+                type="button"
+                aria-label="Diminuir fonte do terminal"
+                onClick={() => setTerminalFontSize((s) => Math.max(10, s - 1))}
+                className="shrink-0 min-h-9 px-2.5 rounded-md border border-border bg-background font-mono text-xs font-semibold text-muted-foreground active:bg-muted"
+              >
+                A-
+              </button>
+              <button
+                type="button"
+                aria-label="Aumentar fonte do terminal"
+                onClick={() => setTerminalFontSize((s) => Math.min(18, s + 1))}
+                className="shrink-0 min-h-9 px-2.5 rounded-md border border-border bg-background font-mono text-xs font-semibold text-muted-foreground active:bg-muted"
+              >
+                A+
+              </button>
             </div>
           </div>
         ) : (

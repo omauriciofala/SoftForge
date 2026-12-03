@@ -27,6 +27,14 @@ export function useMobileViewport(): MobileViewportContextValue {
   return useContext(MobileViewportContext);
 }
 
+export const AGENT_CLI_FEATURE_IDS = new Set<string>([
+  "terminal_agy",
+  "terminal_claude",
+  "terminal_codex",
+  "terminal_opencode",
+  "terminal_hermes",
+]);
+
 export interface MobileShellProps {
   activeAppId: string;
   activeAppMeta: AppMetadata;
@@ -119,9 +127,9 @@ export const MobileShell: React.FC<MobileShellProps> = ({
         {!isMobileFullscreen && (
           <header
             data-testid="mobile-shell-header"
-            className="pt-safe border-b border-border bg-card px-3 shrink-0"
+            className="pt-safe border-b border-border bg-card shrink-0"
           >
-            <div className="h-12 flex items-center justify-between gap-2">
+            <div className="min-h-14 px-3 flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 min-w-0">
                 <Button
                   type="button"
@@ -179,7 +187,10 @@ export const MobileShell: React.FC<MobileShellProps> = ({
             >
               {mobileNavFeatures.map((feat) => {
                 const Icon = feat.icon;
-                const isActive = activeFeature?.id === feat.id;
+                const isActive =
+                  activeFeature?.id === feat.id ||
+                  (feat.id === "terminal_agy" &&
+                    Boolean(activeFeature?.id && AGENT_CLI_FEATURE_IDS.has(activeFeature.id)));
                 const label = feat.mobileNav?.label || feat.label;
                 return (
                   <button

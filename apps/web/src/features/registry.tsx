@@ -217,6 +217,7 @@ export const APP_CATALOG: Record<string, AppMetadata> = {
     description: "Webmail corporativo nativo com múltiplas contas pessoais/equipe, JMAP direto, DKIM e vínculos com Pessoas e Arquivos.",
     icon: IconMail,
     order: 3,
+    mobileReady: true,
   },
   financas: {
     id: "financas",
@@ -288,6 +289,7 @@ export const APP_CATALOG: Record<string, AppMetadata> = {
     description: "Central Agêntica de Projetos de Código & Produto, Tarefas Autônomas de IA, Agentes TUI (Hermes, Gemini/Agy, Claude, Codex & OpenCode), Consoles POSIX PTY, Comandos Rápidos e Perfis de Execução.",
     icon: IconRobot,
     order: 9,
+    mobileReady: true,
   },
   conta: {
     id: "conta",
@@ -368,6 +370,8 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     order: 5,
     showInSidebar: true,
     sidebarSection: "Orquestração",
+    mobileReady: true,
+    mobileNav: { order: 1, label: "Tarefas" },
   },
   ai_providers: {
     id: "ai_providers",
@@ -460,6 +464,8 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     showInSidebar: true,
     sidebarSection: "Agentes",
     customShellLayout: true,
+    mobileReady: true,
+    mobileNav: { order: 2, label: "Agentes" },
   },
   terminal_claude: {
     id: "terminal_claude",
@@ -474,6 +480,7 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     showInSidebar: true,
     sidebarSection: "Agentes",
     customShellLayout: true,
+    mobileReady: true,
   },
   terminal_codex: {
     id: "terminal_codex",
@@ -488,6 +495,7 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     showInSidebar: true,
     sidebarSection: "Agentes",
     customShellLayout: true,
+    mobileReady: true,
   },
   terminal_opencode: {
     id: "terminal_opencode",
@@ -502,6 +510,7 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     showInSidebar: true,
     sidebarSection: "Agentes",
     customShellLayout: true,
+    mobileReady: true,
   },
   terminal_hermes: {
     id: "terminal_hermes",
@@ -516,6 +525,7 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     showInSidebar: true,
     sidebarSection: "Agentes Autônomos",
     customShellLayout: true,
+    mobileReady: true,
   },
   terminal: {
     id: "terminal",
@@ -542,6 +552,8 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     showInSidebar: true,
     sidebarSection: "Operação",
     customShellLayout: true,
+    mobileReady: true,
+    mobileNav: { order: 3, label: "Console" },
   },
   terminal_comandos: {
     id: "terminal_comandos",
@@ -1032,6 +1044,8 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     showInSidebar: true,
     sidebarSection: "Caixas",
     customShellLayout: true,
+    mobileReady: true,
+    mobileNav: { order: 1, label: "Entrada" },
   },
   webmail_shared: {
     id: "webmail_shared",
@@ -1046,6 +1060,8 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     showInSidebar: true,
     sidebarSection: "Caixas",
     customShellLayout: true,
+    mobileReady: true,
+    mobileNav: { order: 2, label: "Compartilhado" },
   },
   webmail_starred: {
     id: "webmail_starred",
@@ -1060,6 +1076,7 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     showInSidebar: true,
     sidebarSection: "Caixas",
     customShellLayout: true,
+    mobileReady: true,
   },
   webmail_sent: {
     id: "webmail_sent",
@@ -1074,6 +1091,8 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     showInSidebar: true,
     sidebarSection: "Caixas",
     customShellLayout: true,
+    mobileReady: true,
+    mobileNav: { order: 3, label: "Enviados" },
   },
   webmail_drafts: {
     id: "webmail_drafts",
@@ -1088,6 +1107,8 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     showInSidebar: true,
     sidebarSection: "Caixas",
     customShellLayout: true,
+    mobileReady: true,
+    mobileNav: { order: 4, label: "Rascunhos" },
   },
   webmail_archive: {
     id: "webmail_archive",
@@ -1102,6 +1123,7 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     showInSidebar: true,
     sidebarSection: "Organização",
     customShellLayout: true,
+    mobileReady: true,
   },
   webmail_spam: {
     id: "webmail_spam",
@@ -1116,6 +1138,7 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     showInSidebar: true,
     sidebarSection: "Organização",
     customShellLayout: true,
+    mobileReady: true,
   },
   webmail_trash: {
     id: "webmail_trash",
@@ -1130,6 +1153,7 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     showInSidebar: true,
     sidebarSection: "Organização",
     customShellLayout: true,
+    mobileReady: true,
   },
   webmail_folder: {
     id: "webmail_folder",
@@ -1144,6 +1168,7 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     showInSidebar: false,
     sidebarSection: "Pastas",
     customShellLayout: true,
+    mobileReady: true,
   },
   webmail_config: {
     id: "webmail_config",
@@ -1158,6 +1183,7 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     showInSidebar: false,
     sidebarSection: "Organização",
     customShellLayout: true,
+    mobileReady: true,
   },
 
   // =========================================================================
@@ -2108,5 +2134,26 @@ export function getMobileNavFeaturesForApp(
   return list
     .filter((f) => f.appId === appId && f.mobileReady === true && Boolean(f.mobileNav))
     .sort((a, b) => (a.mobileNav?.order ?? 99) - (b.mobileNav?.order ?? 99));
+}
+
+/**
+ * Resolve a rota de entrada padrão de um App no Mobile, priorizando a primeira
+ * fatia `mobileReady: true` (ex.: `/ia/tarefas` no Agêntico em vez de `/ia/projetos`).
+ */
+export function getMobileAppDefaultPath(
+  app: RegisteredApp,
+  features?: RegisteredFeature[]
+): string {
+  const list = (features ?? app.features ?? getRegisteredFeatures()).filter(
+    (f) => f.appId === app.id && f.mobileReady === true
+  );
+  if (list.length === 0) return app.defaultPath;
+  const navFirst = list
+    .filter((f) => Boolean(f.mobileNav))
+    .sort((a, b) => (a.mobileNav?.order ?? 99) - (b.mobileNav?.order ?? 99));
+  const target = navFirst[0] || [...list].sort((a, b) => a.order - b.order)[0];
+  if (!target) return app.defaultPath;
+  const firstDefaultSub = target.subNav?.[0]?.items?.[0]?.id;
+  return getFeatureBasePath(target, firstDefaultSub);
 }
 

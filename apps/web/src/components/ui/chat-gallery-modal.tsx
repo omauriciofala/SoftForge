@@ -1036,7 +1036,7 @@ export const ChatMediaLightbox: React.FC<{
   onOpenStoredFileStudio,
 }) => {
   const [zoom, setZoom] = useState(1);
-  const [isSidebarOpen, setIsSidebarOpen] = useState(true);
+  const [isSidebarOpen, setIsSidebarOpen] = useState(false);
   const [draftCaption, setDraftCaption] = useState("");
   const [draftMetadata, setDraftMetadata] = useState<Record<string, string>>({});
   const [newAttrKey, setNewAttrKey] = useState("");
@@ -1146,6 +1146,12 @@ export const ChatMediaLightbox: React.FC<{
   }, [activeIndex]);
 
   useEffect(() => {
+    if (isOpen) {
+      setIsSidebarOpen(false);
+    }
+  }, [isOpen]);
+
+  useEffect(() => {
     if (!isOpen) return;
     const container = stripRef.current;
     if (!container || activeIndex === null) return;
@@ -1214,7 +1220,8 @@ export const ChatMediaLightbox: React.FC<{
       className="fixed inset-0 m-0 z-50 flex flex-col bg-background/95 backdrop-blur-md text-foreground select-none"
     >
       {/* Barra superior */}
-      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-card px-4 py-2.5">
+      <header className="max-md:pt-safe border-b border-border bg-card shrink-0">
+        <div className="flex flex-wrap items-center justify-between gap-2 md:gap-3 px-3 md:px-4 py-2.5">
         <div className="flex min-w-0 items-center gap-2.5">
           <div className="min-w-0">
             <div className="flex items-center gap-2">
@@ -1355,6 +1362,7 @@ export const ChatMediaLightbox: React.FC<{
             <IconX className="h-4 w-4" />
           </button>
         </div>
+        </div>
       </header>
 
       {/* Corpo principal: Palco à esquerda + Sidebar de Legenda/Metadados à direita */}
@@ -1447,10 +1455,10 @@ export const ChatMediaLightbox: React.FC<{
           <aside
             data-testid="lightbox-details-sidebar"
             aria-label="Atributos e legenda da mídia"
-            className="w-80 shrink-0 border-l border-border bg-card flex flex-col overflow-y-auto p-4 space-y-4 select-text max-md:fixed max-md:right-0 max-md:top-14 max-md:bottom-0 max-md:z-20 max-md:shadow-2xl"
+            className="w-80 shrink-0 border-l border-border bg-card flex flex-col overflow-y-auto p-4 space-y-4 select-text max-md:fixed max-md:inset-0 max-md:w-full max-md:border-l-0 max-md:z-30 max-md:pt-safe max-md:pb-safe max-md:shadow-2xl"
           >
-            <div className="flex items-center justify-between border-b border-border pb-2.5">
-              <div>
+            <div className="flex items-center justify-between border-b border-border pb-2.5 gap-2">
+              <div className="min-w-0">
                 <h3 className="text-xs font-bold text-foreground">
                   Detalhes &amp; Legenda
                 </h3>
@@ -1458,12 +1466,23 @@ export const ChatMediaLightbox: React.FC<{
                   Herdada da mensagem e servida na API (/api/wa)
                 </p>
               </div>
-              {saveFeedback && (
-                <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">
-                  <IconCheck className="h-3.5 w-3.5" />
-                  <span>{saveFeedback}</span>
-                </span>
-              )}
+              <div className="flex items-center gap-2 shrink-0">
+                {saveFeedback && (
+                  <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">
+                    <IconCheck className="h-3.5 w-3.5" />
+                    <span>{saveFeedback}</span>
+                  </span>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setIsSidebarOpen(false)}
+                  title="Fechar detalhes"
+                  aria-label="Fechar detalhes da mídia"
+                  className="md:hidden inline-flex h-8 w-8 items-center justify-center rounded-md border border-border bg-background text-muted-foreground hover:bg-muted hover:text-foreground"
+                >
+                  <IconX className="h-4 w-4" />
+                </button>
+              </div>
             </div>
 
             {saveError && (

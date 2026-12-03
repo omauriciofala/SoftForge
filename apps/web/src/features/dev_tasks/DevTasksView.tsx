@@ -21,6 +21,7 @@ import {
   IconX,
 } from "@tabler/icons-react";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
+import { useIsMobile } from "@/core/mobile/useIsMobile";
 import { useRouter } from "@/core/router";
 import { ActionMenu, ActionMenuItem, ActionMenuSeparator } from "@/components/ui/action-menu";
 import { Button } from "@/components/ui/button";
@@ -285,6 +286,7 @@ function normalizeStatusKey(status: string): string {
 export const DevTasksView: React.FC = () => {
   const { activeWorkspace } = useWorkspaces();
   const { pathname, segments, search, navigate } = useRouter();
+  const isMobile = useIsMobile();
   const [tasks, setTasks] = useState<DevTask[]>([]);
   const [projectsList, setProjectsList] = useState<
     Array<{ id: string; name: string; slug: string; domain?: string | null }>
@@ -662,6 +664,43 @@ export const DevTasksView: React.FC = () => {
     () => tasks.filter((t) => normalizeStatusKey(t.status) === "draft").length,
     [tasks]
   );
+
+  const stageCounts = useMemo(() => {
+    const counts: Record<StatusFilterKey, number> = {
+      all: periodAndAttributeFilteredTasks.length,
+      new: 0,
+      draft: 0,
+      interview: 0,
+      planned: 0,
+      in_progress: 0,
+      review: 0,
+      completed: 0,
+      blocked: 0,
+    };
+    for (const t of periodAndAttributeFilteredTasks) {
+      const st = normalizeStatusKey(t.status);
+      if (st === "new" || st === "draft") {
+        counts.new += 1;
+        if (st === "draft") counts.draft += 1;
+      } else if (st === "interview") counts.interview += 1;
+      else if (st === "planned") counts.planned += 1;
+      else if (st === "in_progress") counts.in_progress += 1;
+      else if (st === "review") counts.review += 1;
+      else if (st === "completed") counts.completed += 1;
+      else if (st === "blocked" || st === "failed") counts.blocked += 1;
+    }
+    return counts;
+  }, [periodAndAttributeFilteredTasks]);
+
+  const mobileStageChips: Array<{ slug: string; key: StatusFilterKey; label: string }> = [
+    { slug: "abertas", key: "new", label: "Abertas" },
+    { slug: "entrevista", key: "interview", label: "Entrevista" },
+    { slug: "plano", key: "planned", label: "Plano" },
+    { slug: "execucao", key: "in_progress", label: "Execução" },
+    { slug: "homologacao", key: "review", label: "Homologação" },
+    { slug: "concluidas", key: "completed", label: "Concluídas" },
+    { slug: "todas", key: "all", label: "Todas" },
+  ];
 
   useEffect(() => {
     setPage(1);
@@ -1336,7 +1375,175 @@ export const DevTasksView: React.FC = () => {
         </div>
       )}
 
-      <DataTableCard
+      {/* Barra rolável de estágios exclusiva para mobile (< md) */}
+      {isMobile && (
+        <div
+          data-testid="dev-tasks-mobile-stage-chips"
+          className="md:hidden flex items-center gap-1.5 overflow-x-auto pb-1"
+        >
+          {mobileStageChips.map((chip) => {
+            const isActive = statusTab === chip.key;
+            const count = stageCounts[chip.key] ?? 0;
+            return (
+              <button
+                key={chip.slug}
+                type="button"
+                onClick={() => navigate(`/ia/tarefas/${chip.slug}`)}
+                className={`shrink-0 inline-flex items-center gap-1.5 rounded-full border px-3 min-h-9 text-xs font-medium transition-colors ${
+                  isActive
+                    ? "border-primary bg-primary text-primary-foreground"
+                    : "border-border bg-card text-foreground hover:bg-muted"
+                }`}
+              >
+                <span>{chip.label}</span>
+                <span
+                  className={`font-mono text-[11px] ${
+                    isActive ? "text-primary-foreground/90" : "text-muted-foreground"
+                  }`}
+                >
+                  {count}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Cards empilhados exclusivos para mobile (< md) vs DataTableCard no Desktop */}
+      {isMobile ? (
+        <div data-testid="dev-tasks-mobile-cards" className="md:hidden space-y-2.5">
+          {filteredTasks.length === 0 && !loading ? (
+            (() => {
+              const hasFilters = Boolean(
+                projectFilter ||
+                  sliceFilter ||
+                  typeFilter ||
+                  priorityFilter ||
+                  searchQuery ||
+                  (statusTab === "all" && periodFilter !== "all")
+              );
+              const canCreateDraftHere =
+                !hasFilters &&
+                (statusTab === "all" || statusTab === "new" || statusTab === "draft");
+              return (
+                <div className="rounded-xl border border-border bg-card p-2">
+                  <EmptyState
+                    title="Nenhuma tarefa encontrada"
+                    description={
+                      (statusTab === "draft" || statusTab === "new") && !hasFilters
+                        ? "Nenhuma tarefa nesta etapa de entrada. Clique em Nova Tarefa para redigir o prompt."
+                        : "Crie uma tarefa via Nova Tarefa ou avance tarefas pelos agentes."
+                    }
+                    actionLabel={
+                      canCreateDraftHere
+                        ? "Nova Tarefa"
+                        : hasFilters || statusTab !== "all"
+                          ? "Limpar"
+                          : undefined
+                    }
+                    onAction={
+                      canCreateDraftHere
+                        ? openCreateDraftModal
+                        : hasFilters || statusTab !== "all"
+                          ? resetFilters
+                          : undefined
+                    }
+                  />
+                </div>
+              );
+            })()
+          ) : (
+            paginatedTasks.map((task) => {
+              const isSelected = selectedTaskId === task.id;
+              const numFormatted = formatTaskNumber(task);
+              const instructionText = getTaskInstruction(task);
+              const priorityInfo = PRIORITY_META[task.priority] || PRIORITY_META.medium;
+              const statusInfo = STATUS_META[task.status] || STATUS_META.planned;
+              return (
+                <div
+                  key={task.id}
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => setSelectedTaskId(isSelected ? null : task.id)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      setSelectedTaskId(isSelected ? null : task.id);
+                    }
+                  }}
+                  className={`rounded-xl border p-3.5 shadow-2xs transition-colors cursor-pointer space-y-2 ${
+                    isSelected
+                      ? "border-primary bg-primary/5"
+                      : "border-border bg-card active:bg-muted/40"
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="font-mono text-xs font-bold text-primary shrink-0">
+                        {numFormatted}
+                      </span>
+                      <span className="inline-flex items-center gap-1 text-[11px] truncate">
+                        <span className={`h-2 w-2 rounded-full shrink-0 ${statusInfo.dotClass}`} />
+                        <span className={statusInfo.textClass}>{statusInfo.label}</span>
+                      </span>
+                    </div>
+                    <span className={`text-[11px] shrink-0 ${priorityInfo.className}`}>
+                      {priorityInfo.label}
+                    </span>
+                  </div>
+
+                  <div className="text-sm font-semibold text-foreground leading-snug break-words">
+                    {task.title}
+                  </div>
+
+                  {instructionText && (
+                    <p className="text-xs text-muted-foreground line-clamp-2 leading-relaxed">
+                      {instructionText}
+                    </p>
+                  )}
+
+                  <div className="flex items-center justify-between gap-2 pt-1 text-[11px] text-muted-foreground border-t border-border/50">
+                    <span className="font-mono truncate">
+                      {task.slice_name || "core"}
+                      {task.project_name ? ` · ${task.project_name}` : ""}
+                    </span>
+                    <span className="font-mono shrink-0">{formatDateBrShort(task.created_at)}</span>
+                  </div>
+                </div>
+              );
+            })
+          )}
+
+          {filteredTasks.length > pageSize && (
+            <div className="flex items-center justify-between gap-2 pt-1">
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={page <= 1}
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+                className="h-10 text-xs"
+              >
+                Anterior
+              </Button>
+              <span className="text-xs text-muted-foreground font-mono">
+                Página {page} de {Math.max(1, Math.ceil(filteredTasks.length / pageSize))}
+              </span>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={page >= Math.ceil(filteredTasks.length / pageSize)}
+                onClick={() => setPage((p) => p + 1)}
+                className="h-10 text-xs"
+              >
+                Próxima
+              </Button>
+            </div>
+          )}
+        </div>
+      ) : (
+        <DataTableCard
         tableKey={DEV_TASKS_TABLE_KEY}
         pagination={{
           page,
@@ -1605,6 +1812,7 @@ export const DevTasksView: React.FC = () => {
           );
         })()}
       </DataTableCard>
+      )}
 
       {selectedTask && (
         <div
@@ -1618,7 +1826,7 @@ export const DevTasksView: React.FC = () => {
             onClick={() => setSelectedTaskId(null)}
           />
 
-          <aside className="relative z-10 w-full max-w-2xl h-full bg-card text-card-foreground border-l border-border shadow-2xl flex flex-col animate-in slide-in-from-right duration-200">
+          <aside className="relative z-10 w-full max-w-2xl max-md:max-w-none max-md:border-l-0 max-md:pt-safe max-md:pb-safe h-full bg-card text-card-foreground border-l border-border shadow-2xl flex flex-col animate-in slide-in-from-right duration-200">
             <div className="p-4 border-b border-border bg-muted/20 shrink-0 space-y-2.5">
               <div className="flex items-center justify-between gap-2 flex-wrap">
                 <div className="flex items-center gap-2 flex-wrap text-xs">

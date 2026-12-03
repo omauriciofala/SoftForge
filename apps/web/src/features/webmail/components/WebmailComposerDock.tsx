@@ -162,7 +162,7 @@ const RecipientChipField: React.FC<RecipientFieldProps> = ({
           }}
           onChange={(e) => setInputValue(e.target.value)}
           onKeyDown={handleKeyDown}
-          className="flex-1 min-w-[140px] bg-transparent py-0.5 text-xs text-foreground outline-none placeholder:text-muted-foreground"
+          className="flex-1 min-w-[140px] bg-transparent py-0.5 text-xs max-md:text-base text-foreground outline-none placeholder:text-muted-foreground"
         />
       </div>
 
@@ -434,6 +434,7 @@ export const WebmailComposerDock: React.FC<WebmailComposerDockProps> = ({
   return (
     <>
       <div
+        data-testid="webmail-composer-dock"
         onKeyDown={(e) => {
           if ((e.ctrlKey || e.metaKey) && e.key === "Enter" && !minimized) {
             e.preventDefault();
@@ -442,6 +443,7 @@ export const WebmailComposerDock: React.FC<WebmailComposerDockProps> = ({
         }}
         className={cn(
           "fixed bottom-0 right-4 z-40 flex flex-col rounded-t-xl border border-border bg-card shadow-2xl transition-all",
+          "max-md:inset-0 max-md:right-0 max-md:bottom-0 max-md:w-full max-md:max-w-none max-md:h-dvh max-md:rounded-none max-md:border-0 max-md:z-50",
           minimized
             ? "w-80 h-11"
             : expanded
@@ -454,8 +456,9 @@ export const WebmailComposerDock: React.FC<WebmailComposerDockProps> = ({
           onClick={() => {
             if (minimized) setMinimized(false);
           }}
-          className="shrink-0 flex items-center justify-between gap-2 rounded-t-xl bg-foreground text-background px-3.5 py-2.5 cursor-pointer"
+          className="shrink-0 max-md:pt-safe rounded-t-xl max-md:rounded-none bg-foreground text-background cursor-pointer"
         >
+          <div className="flex items-center justify-between gap-2 px-3.5 py-2.5 max-md:min-h-14">
           <div className="min-w-0 flex items-center gap-2">
             <IconFilePencil size={15} />
             <span className="text-xs font-semibold truncate">
@@ -470,7 +473,7 @@ export const WebmailComposerDock: React.FC<WebmailComposerDockProps> = ({
               type="button"
               onClick={() => setMinimized((v) => !v)}
               title={minimized ? "Restaurar" : "Minimizar"}
-              className="h-6 w-6 inline-flex items-center justify-center rounded hover:bg-background/15"
+              className="hidden md:inline-flex h-6 w-6 items-center justify-center rounded hover:bg-background/15"
             >
               <IconMinus size={14} />
             </button>
@@ -479,7 +482,7 @@ export const WebmailComposerDock: React.FC<WebmailComposerDockProps> = ({
                 type="button"
                 onClick={() => setExpanded((v) => !v)}
                 title={expanded ? "Tamanho padrão" : "Expandir"}
-                className="h-6 w-6 inline-flex items-center justify-center rounded hover:bg-background/15"
+                className="hidden md:inline-flex h-6 w-6 items-center justify-center rounded hover:bg-background/15"
               >
                 {expanded ? <IconMinimize size={14} /> : <IconMaximize size={14} />}
               </button>
@@ -488,10 +491,12 @@ export const WebmailComposerDock: React.FC<WebmailComposerDockProps> = ({
               type="button"
               onClick={onClose}
               title="Fechar compositor"
-              className="h-6 w-6 inline-flex items-center justify-center rounded hover:bg-background/15"
+              aria-label="Fechar compositor"
+              className="h-6 w-6 max-md:h-10 max-md:w-10 inline-flex items-center justify-center rounded hover:bg-background/15"
             >
               <IconX size={14} />
             </button>
+          </div>
           </div>
         </div>
 
@@ -649,7 +654,7 @@ export const WebmailComposerDock: React.FC<WebmailComposerDockProps> = ({
                   onChange={(e) => setSubject(e.target.value)}
                   onClear={() => setSubject("")}
                   placeholder="Assunto do e-mail"
-                  className="h-7 border-0 shadow-none px-1 text-xs"
+                  className="h-7 max-md:h-9 border-0 shadow-none px-1 text-xs max-md:text-base"
                 />
               </div>
             </div>
@@ -728,13 +733,13 @@ export const WebmailComposerDock: React.FC<WebmailComposerDockProps> = ({
             </div>
 
             {/* Rodapé de envio */}
-            <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-t border-border bg-muted/20 px-3 py-2">
+            <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-t border-border bg-muted/20 px-3 py-2 max-md:pb-safe">
               <div className="flex items-center gap-1.5">
                 <Button
                   size="sm"
                   disabled={sending || uploading || isPersonalBlocked}
                   onClick={() => void handleSend()}
-                  className="h-8 gap-1.5 text-xs"
+                  className="h-8 max-md:h-10 gap-1.5 text-xs"
                 >
                   <IconSend size={14} />
                   <span>{sending ? "Enviando..." : "Enviar"}</span>
@@ -744,7 +749,7 @@ export const WebmailComposerDock: React.FC<WebmailComposerDockProps> = ({
                   variant="outline"
                   disabled={savingDraft || sending || !activeAccount}
                   onClick={() => void handleSaveDraft()}
-                  className="h-8 gap-1 text-xs"
+                  className="h-8 max-md:h-10 gap-1 text-xs"
                 >
                   <IconCheck size={14} />
                   <span>{savingDraft ? "Gravando..." : "Rascunho"}</span>
