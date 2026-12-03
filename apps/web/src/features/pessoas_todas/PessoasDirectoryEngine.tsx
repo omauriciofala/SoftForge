@@ -4,6 +4,7 @@ import {
   IconBrandWhatsapp,
   IconBriefcase,
   IconBuildingStore,
+  IconCopy,
   IconEdit,
   IconPaperclip,
   IconRefresh,
@@ -33,9 +34,12 @@ import {
   PessoasOverviewKPIs,
   PessoasPerson,
   buildWhatsAppUrl,
+  copyTextToClipboard,
   formatCpfCnpj,
+  formatPersonCredentialsCopyText,
   formatPhoneBr,
   isoToBrDate,
+  normalizePersonNameUppercase,
   onlyDigits,
 } from "./pessoasApi";
 import { AutoCadastroInviteModal } from "./components/AutoCadastroInviteModal";
@@ -225,6 +229,27 @@ export const PessoasDirectoryEngine: React.FC<PessoasDirectoryEngineProps> = ({
     setEditingPerson(person);
     setModalInitialTab(tab);
     setModalOpen(true);
+  };
+
+  const canCopyCredentials = presetRole === "employee" || presetRole === "contact";
+  const copyVariant = presetRole === "employee" ? "employee" : "contact";
+
+  const handleCopyCredentials = async (person: PessoasPerson) => {
+    const formatted = formatPersonCredentialsCopyText(person, copyVariant);
+    const ok = await copyTextToClipboard(formatted);
+    if (ok) {
+      const displayName =
+        presetRole === "contact" ? normalizePersonNameUppercase(person.name) : person.name;
+      setFeedback({
+        type: "success",
+        text: `Dados de "${displayName}" copiados para a área de transferência.`,
+      });
+    } else {
+      setFeedback({
+        type: "error",
+        text: "Não foi possível copiar os dados para a área de transferência.",
+      });
+    }
   };
 
   const handleDeleteOrTrash = async (person: PessoasPerson, permanent = false) => {
@@ -562,6 +587,14 @@ export const PessoasDirectoryEngine: React.FC<PessoasDirectoryEngineProps> = ({
                             >
                               Editar Cadastro
                             </ActionMenuItem>
+                            {canCopyCredentials && (
+                              <ActionMenuItem
+                                icon={<IconCopy className="h-4 w-4" />}
+                                onClick={() => void handleCopyCredentials(p)}
+                              >
+                                Copiar Dados
+                              </ActionMenuItem>
+                            )}
                             <ActionMenuItem
                               icon={
                                 p.user_id ? (
@@ -606,9 +639,15 @@ export const PessoasDirectoryEngine: React.FC<PessoasDirectoryEngineProps> = ({
                     </td>
 
                     <td className="px-4 py-3">
-                      <div className="font-semibold text-foreground text-xs">{p.name}</div>
+                      <div className="font-semibold text-foreground text-xs">
+                        {presetRole === "contact" ? normalizePersonNameUppercase(p.name) : p.name}
+                      </div>
                       {p.profile_name && p.profile_name !== p.name && (
-                        <div className="text-[11px] text-muted-foreground">{p.profile_name}</div>
+                        <div className="text-[11px] text-muted-foreground">
+                          {presetRole === "contact"
+                            ? normalizePersonNameUppercase(p.profile_name)
+                            : p.profile_name}
+                        </div>
                       )}
                       {p.groups.length > 0 && (
                         <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[10px] text-muted-foreground">

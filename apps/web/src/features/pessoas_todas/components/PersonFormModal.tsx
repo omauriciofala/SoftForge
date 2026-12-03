@@ -45,9 +45,12 @@ import {
   type PessoasInviteRead,
   type PessoasPerson,
   brToIsoDate,
+  copyTextToClipboard,
   formatCpfCnpj,
+  formatPersonCredentialsCopyText,
   formatPhoneBr,
   isoToBrDate,
+  normalizePersonNameUppercase,
   onlyDigits,
 } from "../pessoasApi";
 import {
@@ -311,6 +314,7 @@ export const PersonFormModal: React.FC<PersonFormModalProps> = ({
   const [inviteModalOpen, setInviteModalOpen] = useState(false);
   const [inviteResult, setInviteResult] = useState<PessoasInviteRead | null>(null);
   const [inviteCopied, setInviteCopied] = useState(false);
+  const [copiedCredentials, setCopiedCredentials] = useState(false);
 
   // Modal secundário de Credenciais / RBAC
   const [userAccessPerson, setUserAccessPerson] = useState<PessoasPerson | null>(null);
@@ -367,6 +371,7 @@ export const PersonFormModal: React.FC<PersonFormModalProps> = ({
       setPersonAttachmentModalOpen(false);
       setActivePersonDocFile(null);
       setInviteModalOpen(false);
+      setCopiedCredentials(false);
       return;
     }
 
@@ -614,9 +619,17 @@ export const PersonFormModal: React.FC<PersonFormModalProps> = ({
     setSaving(true);
     setLocalFeedback(null);
 
+    const normalizedName =
+      presetRole === "contact" ? normalizePersonNameUppercase(form.name) : form.name.trim();
+    const normalizedProfileName = form.profile_name.trim()
+      ? presetRole === "contact"
+        ? normalizePersonNameUppercase(form.profile_name)
+        : form.profile_name.trim()
+      : null;
+
     const payload = {
-      name: form.name.trim(),
-      profile_name: form.profile_name.trim() || null,
+      name: normalizedName,
+      profile_name: normalizedProfileName,
       doc_num: onlyDigits(form.doc_num) || null,
       person_type: form.person_type,
       status: form.status,
@@ -673,7 +686,7 @@ export const PersonFormModal: React.FC<PersonFormModalProps> = ({
         saved = res.data;
         fb = {
           type: "success",
-          text: `Cadastro de "${form.name.trim()}" atualizado e sincronizado com Finanças e Conversa!`,
+          text: `Cadastro de "${normalizedName}" atualizado e sincronizado com Finanças e Conversa!`,
         };
       } else {
         const res = await AXIOS_INSTANCE.post<PessoasPerson>(
@@ -683,7 +696,7 @@ export const PersonFormModal: React.FC<PersonFormModalProps> = ({
         saved = res.data;
         fb = {
           type: "success",
-          text: `Cadastro de "${form.name.trim()}" criado com sucesso!`,
+          text: `Cadastro de "${normalizedName}" criado com sucesso!`,
         };
       }
 
@@ -700,6 +713,38 @@ export const PersonFormModal: React.FC<PersonFormModalProps> = ({
       onFeedback?.({ type: "error", text: msg });
     } finally {
       setSaving(false);
+    }
+  };
+
+  const canCopyCredentials = isEditMode && (presetRole === "employee" || presetRole === "contact");
+
+  const handleCopyFormCredentials = async () => {
+    const variant = presetRole === "employee" ? "employee" : "contact";
+    const text = formatPersonCredentialsCopyText(
+      {
+        name: form.name || loadedPerson?.name || "",
+        ct_whatsapp_phone: form.ct_whatsapp_phone || loadedPerson?.ct_whatsapp_phone || null,
+        ct_mobile_phone: form.ct_mobile_phone || loadedPerson?.ct_mobile_phone || null,
+        ct_landline_phone: form.ct_landline_phone || loadedPerson?.ct_landline_phone || null,
+        doc_num: form.doc_num || loadedPerson?.doc_num || null,
+        pf_rg: form.pf_rg || loadedPerson?.pf_rg || null,
+        mother_name: form.mother_name || loadedPerson?.mother_name || null,
+      },
+      variant
+    );
+    const ok = await copyTextToClipboard(text);
+    if (ok) {
+      setCopiedCredentials(true);
+      setLocalFeedback({
+        type: "success",
+        text: "Dados copiados para a área de transferência.",
+      });
+      window.setTimeout(() => setCopiedCredentials(false), 2000);
+    } else {
+      setLocalFeedback({
+        type: "error",
+        text: "Não foi possível copiar os dados para a área de transferência.",
+      });
     }
   };
 
@@ -818,6 +863,22 @@ export const PersonFormModal: React.FC<PersonFormModalProps> = ({
               )}
             </div>
             <div className="flex items-center gap-2">
+              {canCopyCredentials && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => void handleCopyFormCredentials()}
+                  disabled={loadingPerson}
+                >
+                  {copiedCredentials ? (
+                    <IconCheck size={14} className="mr-1.5 text-emerald-500" />
+                  ) : (
+                    <IconCopy size={14} className="mr-1.5" />
+                  )}
+                  {copiedCredentials ? "Copiado!" : "Copiar Dados"}
+                </Button>
+              )}
               <Button type="button" variant="outline" size="sm" onClick={onClose}>
                 Cancelar
               </Button>
