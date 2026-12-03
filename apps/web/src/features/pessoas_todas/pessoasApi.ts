@@ -373,6 +373,80 @@ export function formatPhoneBr(raw: string | null | undefined): string {
   return raw || "";
 }
 
+export function normalizePersonNameUppercase(value: string | null | undefined): string {
+  return (value || "").trim().toLocaleUpperCase("pt-BR");
+}
+
+export type PersonCredentialsCopyVariant = "employee" | "contact";
+
+export function formatPersonCredentialsCopyText(
+  person: Pick<
+    PessoasPerson,
+    | "name"
+    | "ct_whatsapp_phone"
+    | "ct_mobile_phone"
+    | "ct_landline_phone"
+    | "doc_num"
+    | "pf_rg"
+    | "mother_name"
+  >,
+  variant: PersonCredentialsCopyVariant
+): string {
+  const header = variant === "employee" ? "*DADOS DO COLABORADOR:*" : "*DADOS DO CONTATO:*";
+  const nameVal = normalizePersonNameUppercase(person.name);
+  const rawPhone = (
+    person.ct_whatsapp_phone ||
+    person.ct_mobile_phone ||
+    person.ct_landline_phone ||
+    ""
+  ).trim();
+  const phoneVal = rawPhone ? formatPhoneBr(rawPhone) : "";
+  const rawDoc = (person.doc_num || "").trim();
+  // formatCpfCnpj retorna "—" quando vazio; manter vazio para credenciais
+  const cpfVal = rawDoc ? formatCpfCnpj(rawDoc) : "";
+  const rgVal = (person.pf_rg || "").trim();
+  const motherVal = normalizePersonNameUppercase(person.mother_name);
+
+  const formatLine = (label: string, val: string): string => (val ? `${label} ${val}` : label);
+
+  return [
+    header,
+    formatLine("NOME:", nameVal),
+    formatLine("TEL.:", phoneVal),
+    formatLine("CPF:", cpfVal),
+    formatLine("RG:", rgVal),
+    formatLine("MÃE:", motherVal),
+  ].join("\n");
+}
+
+export async function copyTextToClipboard(text: string): Promise<boolean> {
+  if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // Fallback para ambientes sem permissão direta de clipboard
+    }
+  }
+  if (typeof document === "undefined") return false;
+  try {
+    const textarea = document.createElement("textarea");
+    textarea.value = text;
+    textarea.setAttribute("readonly", "");
+    textarea.style.position = "fixed";
+    textarea.style.opacity = "0";
+    textarea.style.pointerEvents = "none";
+    document.body.appendChild(textarea);
+    textarea.focus();
+    textarea.select();
+    const ok = document.execCommand("copy");
+    document.body.removeChild(textarea);
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
 export function buildWhatsAppUrl(raw: string | null | undefined): string | null {
   const d = onlyDigits(raw);
   if (d.length < 10) return null;

@@ -24,6 +24,7 @@ import {
   isValidCnpj,
   isValidCpfCnpj,
   isoToBrDate,
+  normalizePersonNameUppercase,
   onlyDigits,
 } from "./pessoasApi";
 
@@ -286,11 +287,19 @@ export const PessoasPublicAutoCadastroPage: React.FC<{ token: string }> = ({ tok
       return;
     }
 
+    const isContactInvite =
+      (inviteInfo?.roles && inviteInfo.roles.includes("contact")) ||
+      inviteInfo?.default_role === "contact";
+
     setSubmitting(true);
     try {
       const payload = {
-        name: name.trim(),
-        profile_name: profileName.trim() || null,
+        name: isContactInvite ? normalizePersonNameUppercase(name) : name.trim(),
+        profile_name: profileName.trim()
+          ? isContactInvite
+            ? normalizePersonNameUppercase(profileName)
+            : profileName.trim()
+          : null,
         doc_num: docDigits,
         person_type: detectedType,
         ct_main_email: cleanEmail,
