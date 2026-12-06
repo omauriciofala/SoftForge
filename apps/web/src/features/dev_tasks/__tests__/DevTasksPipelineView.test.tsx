@@ -2,8 +2,10 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { RouterProvider } from "@/core/router";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
-import { DEV_TASKS_SUB_NAV, type DevTask, DevTasksView } from "../DevTasksView";
+import { DEV_TASKS_SUB_NAV, type DevTask, DevTasksView, canDeleteDevTask } from "../DevTasksView";
 import { ExecuteTaskModal } from "../ExecuteTaskModal";
+
+let mockWorkspaceRole: "owner" | "admin" | "member" | "viewer" = "owner";
 
 vi.mock("@/features/workspaces/WorkspaceContext", () => ({
   useWorkspaces: () => ({
@@ -12,7 +14,7 @@ vi.mock("@/features/workspaces/WorkspaceContext", () => ({
       name: "SoftForge",
       slug: "softforge",
       owner_id: "u-1",
-      role: "owner",
+      role: mockWorkspaceRole,
       created_at: "2026-11-20T00:00:00Z",
     },
     workspaces: [],
@@ -28,6 +30,7 @@ vi.mock("@/features/storage/EntityAttachments", () => ({
 
 describe("DevTasksView — Pipeline de 6 Estágios, Subtarefas e Homologação", () => {
   beforeEach(() => {
+    mockWorkspaceRole = "owner";
     vi.restoreAllMocks();
   });
 
@@ -1326,6 +1329,229 @@ describe("DevTasksView — Pipeline de 6 Estágios, Subtarefas e Homologação",
     expect(screen.queryByRole("columnheader", { name: "Slice" })).toBeNull();
     fireEvent.click(within(dialog).getByRole("button", { name: "Mostrar todas" }));
     expect(screen.getByRole("columnheader", { name: "Slice" })).toBeInTheDocument();
+  });
+
+  it("DLL-SYN — canDeleteDevTask respeita RBAC por papel e estágio", () => {
+    const mk = (status: DevTask["status"]) => ({ status }) as DevTask;
+    for (const role of ["owner", "admin"] as const) {
+      expect(canDeleteDevTask(mk("draft"), role)).toBe(true);
+      expect(canDeleteDevTask(mk("new"), role)).toBe(true);
+      expect(canDeleteDevTask(mk("interview"), role)).toBe(true);
+      expect(canDeleteDevTask(mk("planned"), role)).toBe(true);
+      expect(canDeleteDevTask(mk("in_progress"), role)).toBe(false);
+      expect(canDeleteDevTask(mk("review"), role)).toBe(false);
+      expect(canDeleteDevTask(mk("completed"), role)).toBe(false);
+      expect(canDeleteDevTask(mk("blocked"), role)).toBe(false);
+      expect(canDeleteDevTask(mk("failed"), role)).toBe(false);
+      expect(canDeleteDevTask(mk("cancelled"), role)).toBe(false);
+    }
+
+    expect(canDeleteDevTask(mk("draft"), "member")).toBe(true);
+    expect(canDeleteDevTask(mk("new"), "member")).toBe(true);
+    expect(canDeleteDevTask(mk("interview"), "member")).toBe(false);
+    expect(canDeleteDevTask(mk("planned"), "member")).toBe(false);
+    expect(canDeleteDevTask(mk("in_progress"), "member")).toBe(false);
+
+    expect(canDeleteDevTask(mk("draft"), "viewer")).toBe(false);
+    expect(canDeleteDevTask(mk("new"), "viewer")).toBe(false);
+  });
+
+  it("DLL-SYN — permite excluir em Aberta, Entrevista e Plano via ActionMenu e Drawer em /ia/tarefas/todas e oculta nos estágios avançados", async () => {
+    const buildTask = (id: string, code: string, status: DevTask["status"], title: string): DevTask => ({
+      id,
+      task_number: 330,
+      code,
+      formatted_number: code,
+      slice_name: "dev_tasks",
+      workspace_id: "ws-1",
+      project_id: null,
+      title,
+      instruction: `Instrucao ${code}`,
+      description: `Instrucao ${code}`,
+      plan_markdown: "## Plano",
+      domain_target: "softforge.redepronta.com",
+      task_type: "feature",
+      priority: "medium",
+      status,
+      target_files: ["a.tsx"],
+      acceptance_criteria: ["OK"],
+      verification_command: "npm test",
+      verification_output: null,
+      git_branch: "dev",
+      assigned_agent: "antigravity",
+      created_by_id: null,
+      created_at: "2026-12-03T10:00:00Z",
+      updated_at: "2026-12-03T10:00:00Z",
+      subtasks_total: 0,
+      subtasks_completed: 0,
+      subtasks: [],
+      notes: [],
+    });
+
+    let tasksDb = [
+      buildTask("t-new", "NEW-101", "new", "Tarefa Aberta"),
+      buildTask("t-int", "INT-102", "interview", "Tarefa Entrevista"),
+      buildTask("t-pln", "PLN-103", "planned", "Tarefa Plano"),
+      buildTask("t-run", "RUN-104", "in_progress", "Tarefa Execucao"),
+      buildTask("t-rev", "REV-105", "review", "Tarefa Homologacao"),
+      buildTask("t-cmp", "CMP-106", "completed", "Tarefa Concluida"),
+    ];
+
+    vi.spyOn(AXIOS_INSTANCE, "get").mockImplementation(async (url: string) => {
+      const matched = tasksDb.find((t) => url.endsWith(`/dev-tasks/${t.id}`));
+      if (matched) return { data: matched } as never;
+      if (url.includes("/dev-tasks")) {
+        return { data: { items: tasksDb, total: tasksDb.length } } as never;
+      }
+      return { data: [] } as never;
+    });
+
+    const deleteSpy = vi.spyOn(AXIOS_INSTANCE, "delete").mockImplementation(async (url: string) => {
+      const id = url.split("/").pop();
+      tasksDb = tasksDb.filter((t) => t.id !== id);
+      return { data: {} } as never;
+    });
+
+    window.history.replaceState(null, "", "/ia/tarefas/todas");
+
+    render(
+      <RouterProvider>
+        <DashboardLayoutSafeWrapper />
+      </RouterProvider>
+    );
+
+    expect(await screen.findByText("NEW-101")).toBeInTheDocument();
+
+    // 1. Excluir tarefa em 2. Entrevista via ActionMenu ([⋮])
+    fireEvent.click(screen.getByTitle("Ações da tarefa INT-102"));
+    fireEvent.click(
+      within(screen.getByTestId("action-menu-content")).getByRole("button", { name: "Excluir" })
+    );
+    expect(await screen.findByText(/estágio 2\. Entrevista/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Confirmar Exclusão" }));
+
+    await waitFor(() => {
+      expect(deleteSpy).toHaveBeenCalledWith("/api/v1/workspaces/ws-1/dev-tasks/t-int");
+    });
+    await waitFor(() => {
+      expect(screen.queryByText("INT-102")).toBeNull();
+    });
+
+    // 2. Excluir tarefa em 3. Plano via Drawer de detalhes
+    fireEvent.click(screen.getByText("Tarefa Plano"));
+    const drawerDeleteBtn = await screen.findByTestId("drawer-delete-task-btn");
+    fireEvent.click(drawerDeleteBtn);
+    expect(await screen.findByText(/estágio 3\. Plano/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Confirmar Exclusão" }));
+
+    await waitFor(() => {
+      expect(deleteSpy).toHaveBeenCalledWith("/api/v1/workspaces/ws-1/dev-tasks/t-pln");
+    });
+    await waitFor(() => {
+      expect(screen.queryByText("PLN-103")).toBeNull();
+    });
+
+    // 3. Tarefa em 1. Aberta exibe Excluir no ActionMenu
+    fireEvent.click(screen.getByTitle("Ações da tarefa NEW-101"));
+    expect(
+      within(screen.getByTestId("action-menu-content")).getByRole("button", { name: "Excluir" })
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByTitle("Ações da tarefa NEW-101"));
+
+    // 4. Tarefas em Em Execução, Homologação e Concluída NÃO exibem Excluir no ActionMenu nem no Drawer
+    for (const [code, title] of [
+      ["RUN-104", "Tarefa Execucao"],
+      ["REV-105", "Tarefa Homologacao"],
+      ["CMP-106", "Tarefa Concluida"],
+    ]) {
+      fireEvent.click(screen.getByTitle(`Ações da tarefa ${code}`));
+      expect(
+        within(screen.getByTestId("action-menu-content")).queryByRole("button", { name: "Excluir" })
+      ).toBeNull();
+      fireEvent.click(screen.getByTitle(`Ações da tarefa ${code}`));
+      fireEvent.click(screen.getByText(title));
+      expect(screen.queryByTestId("drawer-delete-task-btn")).toBeNull();
+    }
+  });
+
+  it("DLL-SYN — oculta exclusão em Entrevista e Plano para role member mantendo em Aberta/Rascunho", async () => {
+    mockWorkspaceRole = "member";
+    const mk = (id: string, code: string, status: DevTask["status"], title: string): DevTask => ({
+      id,
+      task_number: 331,
+      code,
+      formatted_number: code,
+      slice_name: "dev_tasks",
+      workspace_id: "ws-1",
+      project_id: null,
+      title,
+      instruction: `Instrucao ${code}`,
+      description: `Instrucao ${code}`,
+      plan_markdown: "## Plano",
+      domain_target: "softforge.redepronta.com",
+      task_type: "feature",
+      priority: "medium",
+      status,
+      target_files: ["a.tsx"],
+      acceptance_criteria: ["OK"],
+      verification_command: "npm test",
+      verification_output: null,
+      git_branch: "dev",
+      assigned_agent: "antigravity",
+      created_by_id: null,
+      created_at: "2026-12-03T10:00:00Z",
+      updated_at: "2026-12-03T10:00:00Z",
+      subtasks_total: 0,
+      subtasks_completed: 0,
+      subtasks: [],
+      notes: [],
+    });
+
+    const tasksDb = [
+      mk("t-m-new", "MNW-1", "new", "Member Aberta"),
+      mk("t-m-int", "MIN-2", "interview", "Member Entrevista"),
+      mk("t-m-pln", "MPL-3", "planned", "Member Plano"),
+    ];
+
+    vi.spyOn(AXIOS_INSTANCE, "get").mockImplementation(async (url: string) => {
+      const matched = tasksDb.find((t) => url.endsWith(`/dev-tasks/${t.id}`));
+      if (matched) return { data: matched } as never;
+      if (url.includes("/dev-tasks")) {
+        return { data: { items: tasksDb, total: tasksDb.length } } as never;
+      }
+      return { data: [] } as never;
+    });
+
+    window.history.replaceState(null, "", "/ia/tarefas/todas");
+    render(
+      <RouterProvider>
+        <DashboardLayoutSafeWrapper />
+      </RouterProvider>
+    );
+
+    expect(await screen.findByText("MNW-1")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTitle("Ações da tarefa MNW-1"));
+    expect(
+      within(screen.getByTestId("action-menu-content")).getByRole("button", { name: "Excluir" })
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByTitle("Ações da tarefa MNW-1"));
+
+    fireEvent.click(screen.getByTitle("Ações da tarefa MIN-2"));
+    expect(
+      within(screen.getByTestId("action-menu-content")).queryByRole("button", { name: "Excluir" })
+    ).toBeNull();
+    fireEvent.click(screen.getByTitle("Ações da tarefa MIN-2"));
+    fireEvent.click(screen.getByText("Member Entrevista"));
+    expect(screen.queryByTestId("drawer-delete-task-btn")).toBeNull();
+
+    fireEvent.click(screen.getByTitle("Ações da tarefa MPL-3"));
+    expect(
+      within(screen.getByTestId("action-menu-content")).queryByRole("button", { name: "Excluir" })
+    ).toBeNull();
+    fireEvent.click(screen.getByTitle("Ações da tarefa MPL-3"));
+    fireEvent.click(screen.getByText("Member Plano"));
+    expect(screen.queryByTestId("drawer-delete-task-btn")).toBeNull();
   });
 });
 
