@@ -228,7 +228,7 @@ export const PeriodListingFilters: React.FC<PeriodListingFiltersProps> = ({
     <div
       data-testid="period-listing-filters"
       className={cn(
-        "bg-card border border-border rounded-xl shadow-xs p-4 space-y-4",
+        "sf-period-listing-filters bg-card border border-border rounded-xl shadow-xs p-4 space-y-4",
         className
       )}
     >
@@ -474,7 +474,7 @@ export const PeriodListingFilters: React.FC<PeriodListingFiltersProps> = ({
         {/* 5. Seletor de Colunas Canônico */}
         {showColumnSelector && (
           <div className="flex items-center lg:h-9 lg:ml-auto lg:self-end">
-            <ColumnSelector tableKey={tableKey} />
+            <ColumnSelector tableKey={tableKey} className="h-9 w-9" />
           </div>
         )}
       </div>

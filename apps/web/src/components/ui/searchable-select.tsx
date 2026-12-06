@@ -18,6 +18,7 @@ export interface SearchableSelectProps {
   clearable?: boolean;
   disabled?: boolean;
   className?: string;
+  triggerClassName?: string;
 }
 
 export const SearchableSelect: React.FC<SearchableSelectProps> = ({
@@ -30,6 +31,7 @@ export const SearchableSelect: React.FC<SearchableSelectProps> = ({
   clearable = true,
   disabled = false,
   className,
+  triggerClassName,
 }) => {
   const [open, setOpen] = React.useState(false);
   const [query, setQuery] = React.useState("");
@@ -74,6 +76,7 @@ export const SearchableSelect: React.FC<SearchableSelectProps> = ({
     <div ref={containerRef} className={cn("relative w-full", className)}>
       <div
         role="combobox"
+        data-sf-filter-control="searchable-select"
         aria-expanded={open}
         tabIndex={disabled ? -1 : 0}
         onClick={() => !disabled && setOpen((prev) => !prev)}
@@ -89,7 +92,8 @@ export const SearchableSelect: React.FC<SearchableSelectProps> = ({
         className={cn(
           "flex h-9 w-full cursor-pointer items-center justify-between rounded-md border border-input bg-background px-3 py-1 text-xs shadow-2xs transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
           disabled && "cursor-not-allowed opacity-50",
-          open && "ring-1 ring-ring border-primary"
+          open && "ring-1 ring-ring border-primary",
+          triggerClassName
         )}
       >
         <div className="flex items-center gap-2 truncate pr-2">

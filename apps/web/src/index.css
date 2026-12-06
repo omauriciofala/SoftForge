@@ -133,6 +133,27 @@
   }
 }
 
+@layer components {
+  /* Uniformização estrita de altura (32px / h-8) para todos os controles em <ListingFilters /> */
+  .sf-listing-filters [data-sf-filter-control="searchable-select"] {
+    height: 2rem;
+  }
+  .sf-listing-filters select,
+  .sf-listing-filters input:not([type="checkbox"]):not([type="radio"]) {
+    height: 2rem;
+  }
+  .sf-listing-filters [data-sf-action-menu-trigger="true"],
+  .sf-listing-filters [data-sf-column-selector-trigger="true"] {
+    height: 2rem;
+    width: 2rem;
+  }
+  /* Uniformização de altura (36px / h-9) para ColumnSelector em <PeriodListingFilters /> */
+  .sf-period-listing-filters [data-sf-column-selector-trigger="true"] {
+    height: 2.25rem;
+    width: 2.25rem;
+  }
+}
+
 /* Escalonamento dinâmico universal para classes tipográficas arbitrárias da Matriz Oficial (--sf-font-scale) */
 .text-\[9px\] {
   font-size: calc(9px * var(--sf-font-scale, 1)) !important;

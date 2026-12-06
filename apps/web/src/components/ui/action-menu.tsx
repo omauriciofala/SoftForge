@@ -186,6 +186,7 @@ export const ActionMenu: React.FC<ActionMenuProps> = ({
         <button
           ref={triggerRef}
           type="button"
+          data-sf-action-menu-trigger="true"
           title={title}
           aria-label={title}
           aria-expanded={open}
