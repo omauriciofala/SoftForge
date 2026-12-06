@@ -1297,6 +1297,9 @@ async def test_quick_share_file_and_text_and_short_s_route(client: AsyncClient) 
     assert "<script>alert(1)</script>" not in pub_md.text
     assert "&lt;script&gt;alert(1)&lt;/script&gt;" in pub_md.text
     assert "Copiar Texto" in pub_md.text
+    assert "::-webkit-scrollbar-thumb" in pub_md.text
+    assert "--scrollbar-thumb" in pub_md.text
+    assert "softforge_color_mode_v1" in pub_md.text
 
     pub_raw = await client.get(f"/s/{md_token}/raw")
     assert pub_raw.status_code == 200

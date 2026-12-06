@@ -447,14 +447,47 @@ def _render_public_html_shell(
       color-scheme: light dark;
       --bg: #f8fafc; --card: #ffffff; --fg: #0f172a; --muted: #64748b;
       --border: #e2e8f0; --primary: #2563eb; --code-bg: #f1f5f9;
+      --scrollbar-thumb: rgba(100, 116, 139, 0.3);
+      --scrollbar-thumb-hover: rgba(100, 116, 139, 0.55);
+      --scrollbar-thumb-active: rgba(100, 116, 139, 0.72);
+    }}
+    :root.light {{
+      color-scheme: light;
+    }}
+    :root.dark {{
+      color-scheme: dark;
+      --bg: #0b1120; --card: #111827; --fg: #f8fafc; --muted: #94a3b8;
+      --border: #1e293b; --primary: #3b82f6; --code-bg: #0f172a;
+      --scrollbar-thumb: rgba(148, 163, 184, 0.34);
+      --scrollbar-thumb-hover: rgba(148, 163, 184, 0.56);
+      --scrollbar-thumb-active: rgba(148, 163, 184, 0.72);
     }}
     @media (prefers-color-scheme: dark) {{
-      :root {{
+      :root:not(.light) {{
+        color-scheme: dark;
         --bg: #0b1120; --card: #111827; --fg: #f8fafc; --muted: #94a3b8;
         --border: #1e293b; --primary: #3b82f6; --code-bg: #0f172a;
+        --scrollbar-thumb: rgba(148, 163, 184, 0.34);
+        --scrollbar-thumb-hover: rgba(148, 163, 184, 0.56);
+        --scrollbar-thumb-active: rgba(148, 163, 184, 0.72);
       }}
     }}
     * {{ box-sizing: border-box; }}
+    *::-webkit-scrollbar {{ width: 8px; height: 8px; }}
+    *::-webkit-scrollbar-track {{ background: transparent; }}
+    *::-webkit-scrollbar-thumb {{
+      background-color: var(--scrollbar-thumb);
+      border-radius: 9999px;
+      border: 2px solid transparent;
+      background-clip: content-box;
+    }}
+    *::-webkit-scrollbar-thumb:hover {{ background-color: var(--scrollbar-thumb-hover); }}
+    *::-webkit-scrollbar-thumb:active {{ background-color: var(--scrollbar-thumb-active); }}
+    *::-webkit-scrollbar-corner {{ background: transparent; }}
+    *::-webkit-scrollbar-button {{ display: none; width: 0; height: 0; }}
+    @supports not selector(::-webkit-scrollbar) {{
+      * {{ scrollbar-width: thin; scrollbar-color: var(--scrollbar-thumb) transparent; }}
+    }}
     body {{
       margin: 0; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
       background: var(--bg); color: var(--fg); line-height: 1.6;
@@ -503,6 +536,9 @@ def _render_public_html_shell(
     }}
     .err {{ color: #dc2626; font-size: 13px; font-weight: 600; margin-bottom: 10px; }}
   </style>
+  <script>
+    (function(){{try{{var p=localStorage.getItem("softforge_color_mode_v1");var d=document.documentElement;if(p==="dark"){{d.classList.add("dark");d.style.colorScheme="dark";}}else if(p==="light"){{d.classList.add("light");d.style.colorScheme="light";}}}}catch(e){{}}}})();
+  </script>
 </head>
 <body>
   <div class="wrap">{body_html}</div>
