@@ -20,6 +20,7 @@
           var isDark = pref === "dark" || (pref === "system" && prefersDark);
           root.classList.toggle("dark", isDark);
           root.setAttribute("data-color-mode", pref);
+          root.style.colorScheme = isDark ? "dark" : "light";
 
           var raw = localStorage.getItem("softforge_public_branding_cache_v1");
           var primaryColor = "#334155";
