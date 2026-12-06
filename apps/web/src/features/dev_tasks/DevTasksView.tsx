@@ -283,6 +283,49 @@ function normalizeStatusKey(status: string): string {
   return status;
 }
 
+export function canDeleteDevTask(task: DevTask, workspaceRole?: string | null): boolean {
+  const status = normalizeStatusKey(task.status);
+  const role = (workspaceRole || "").trim().toLowerCase();
+  if (!role || role === "viewer") return false;
+  if (status === "draft" || status === "new") {
+    return role === "owner" || role === "admin" || role === "member";
+  }
+  if (status === "interview" || status === "planned") {
+    return role === "owner" || role === "admin";
+  }
+  return false;
+}
+
+function getDeleteModalMeta(task: DevTask | null): { title: string; description: string } {
+  const status = task ? normalizeStatusKey(task.status) : "draft";
+  if (status === "draft") {
+    return {
+      title: "Excluir Rascunho",
+      description:
+        "Deseja realmente excluir permanentemente este rascunho da fila de tarefas? Esta ação não pode ser desfeita.",
+    };
+  }
+  if (status === "interview") {
+    return {
+      title: "Excluir Tarefa",
+      description:
+        "Deseja realmente excluir permanentemente esta tarefa no estágio 2. Entrevista? O histórico de entrevista vinculado também será removido e esta ação não pode ser desfeita.",
+    };
+  }
+  if (status === "planned") {
+    return {
+      title: "Excluir Tarefa",
+      description:
+        "Deseja realmente excluir permanentemente esta tarefa no estágio 3. Plano? O plano vinculado na fila será removido permanentemente e esta ação não pode ser desfeita.",
+    };
+  }
+  return {
+    title: "Excluir Tarefa",
+    description:
+      "Deseja realmente excluir permanentemente esta tarefa no estágio 1. Aberta da fila? Esta ação não pode ser desfeita.",
+  };
+}
+
 export const DevTasksView: React.FC = () => {
   const { activeWorkspace } = useWorkspaces();
   const { pathname, segments, search, navigate } = useRouter();
@@ -878,7 +921,7 @@ export const DevTasksView: React.FC = () => {
         (err as { response?: { data?: { message?: string; detail?: string } } })?.response?.data
           ?.message ||
         (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail ||
-        "Não foi possível excluir o rascunho.";
+        "Não foi possível excluir a tarefa.";
       setActionError(detail);
       setErrorMsg(detail);
       setDeletingDraftTask(null);
@@ -1631,13 +1674,6 @@ export const DevTasksView: React.FC = () => {
                             label="Copiar Prompt"
                             onClick={() => handleCopyDraftPrompt(task)}
                           />
-                          <ActionMenuSeparator />
-                          <ActionMenuItem
-                            variant="danger"
-                            icon={<IconTrash size={14} />}
-                            label="Excluir"
-                            onClick={() => setDeletingDraftTask(task)}
-                          />
                         </>
                       )}
                       {normalizedStatus === "interview" && (
@@ -1683,6 +1719,17 @@ export const DevTasksView: React.FC = () => {
                                 : "Retomar conversa"
                             }
                             onClick={() => void handleResumeConversation(task)}
+                          />
+                        </>
+                      )}
+                      {canDeleteDevTask(task, activeWorkspace?.role) && (
+                        <>
+                          <ActionMenuSeparator />
+                          <ActionMenuItem
+                            variant="danger"
+                            icon={<IconTrash size={14} />}
+                            label="Excluir"
+                            onClick={() => setDeletingDraftTask(task)}
                           />
                         </>
                       )}
@@ -1933,17 +1980,6 @@ export const DevTasksView: React.FC = () => {
                           </>
                         )}
                       </Button>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        onClick={() => setDeletingDraftTask(selectedTask)}
-                        title="Excluir tarefa"
-                        className="h-7 px-2.5 text-[11px] gap-1 text-destructive hover:text-destructive"
-                      >
-                        <IconTrash size={13} />
-                        <span>Excluir</span>
-                      </Button>
                     </>
                   )}
                   {normalizeStatusKey(selectedTask.status) === "interview" && (
@@ -2004,6 +2040,20 @@ export const DevTasksView: React.FC = () => {
                         )}
                       </Button>
                     </>
+                  )}
+                  {canDeleteDevTask(selectedTask, activeWorkspace?.role) && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => setDeletingDraftTask(selectedTask)}
+                      title="Excluir tarefa"
+                      data-testid="drawer-delete-task-btn"
+                      className="h-7 px-2.5 text-[11px] gap-1 text-destructive hover:text-destructive"
+                    >
+                      <IconTrash size={13} />
+                      <span>Excluir</span>
+                    </Button>
                   )}
                   {normalizeStatusKey(selectedTask.status) === "in_progress" &&
                     selectedTask.terminal_session_id && (
@@ -2687,11 +2737,7 @@ export const DevTasksView: React.FC = () => {
             }}
             size="sm"
             icon={<IconTrash size={17} />}
-            title={
-              deletingDraftTask && normalizeStatusKey(deletingDraftTask.status) === "draft"
-                ? "Excluir Rascunho"
-                : "Excluir Tarefa"
-            }
+            title={getDeleteModalMeta(deletingDraftTask).title}
             subtitle={
               deletingDraftTask
                 ? `${formatTaskNumber(deletingDraftTask)} — ${deletingDraftTask.title}`
@@ -2728,7 +2774,7 @@ export const DevTasksView: React.FC = () => {
             }
           >
             <p className="text-xs text-muted-foreground leading-relaxed">
-              Deseja realmente excluir permanentemente este rascunho da fila de tarefas? Esta ação não pode ser desfeita.
+              {getDeleteModalMeta(deletingDraftTask).description}
             </p>
           </Modal>
         </>
