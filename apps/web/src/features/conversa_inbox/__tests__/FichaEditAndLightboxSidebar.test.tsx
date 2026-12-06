@@ -88,7 +88,7 @@ describe("Tarefas #147 & #148 — Modal Editar Contato na Ficha + Sidebar de Leg
       if (url.includes("/conversa/contacts/ct-edit-1")) {
         return { data: contactState };
       }
-      if (url.includes("/pessoas/list")) {
+      if (url.includes("/conversa/contacts/person-lookup") || url.includes("/pessoas/list")) {
         return {
           data: [
             {
@@ -146,7 +146,11 @@ describe("Tarefas #147 & #148 — Modal Editar Contato na Ficha + Sidebar de Leg
       within(modal).getByText("Editar Contato & Vínculo com Pessoa")
     ).toBeTruthy();
 
-    // Seleciona a Pessoa existente (#99 — CONSTRUTORA PARAU LTDA) direto na lista inteligente; como o nome era numérico, adota "Carlos Campo"
+    // Digita 3+ caracteres no campo de busca e seleciona a Pessoa existente (#99 — CONSTRUTORA PARAU LTDA); como o nome era numérico, adota "Carlos Campo"
+    const personSearchInput = within(modal).getByRole("textbox", {
+      name: "Buscar Pessoa por nome, perfil, código ou CPF/CNPJ",
+    });
+    await user.type(personSearchInput, "CON");
     const matchingPersons = await within(modal).findAllByText(
       /#99 — CONSTRUTORA PARAU LTDA/i
     );

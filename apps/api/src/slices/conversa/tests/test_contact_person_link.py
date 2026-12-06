@@ -459,3 +459,86 @@ async def test_ficha_city_safe_sync_and_contacts_search(client: AsyncClient) -> 
     )
     assert search_resp.status_code == 200
     assert [row["id"] for row in search_resp.json()] == [ct_a_id]
+
+
+@pytest.mark.asyncio
+async def test_person_lookup_requires_min_3_chars_and_isolates_workspace(
+    client: AsyncClient,
+) -> None:
+    """Valida gate estrito len(q) >= 3, filtro person_type=PJ e isolamento multi-tenant no person-lookup."""
+    ws_id, headers = await _setup_workspace(client, "lookup1")
+    other_ws_id, other_headers = await _setup_workspace(client, "lookup2")
+
+    pf_res = await client.post(
+        f"/api/v1/workspaces/{ws_id}/pessoas/items",
+        json={
+            "name": "Mariana Costa Silva",
+            "profile_name": "Mari Costa",
+            "person_type": "PF",
+            "doc_num": "52998224725",
+            "ct_main_email": "mariana@exemplo.com",
+        },
+        headers=headers,
+    )
+    assert pf_res.status_code in (200, 201), pf_res.text
+
+    pj_res = await client.post(
+        f"/api/v1/workspaces/{ws_id}/pessoas/items",
+        json={
+            "name": "Mariana Engenharia Ltda",
+            "person_type": "PJ",
+            "doc_num": "11222333000181",
+        },
+        headers=headers,
+    )
+    assert pj_res.status_code in (200, 201), pj_res.text
+
+    # Outro workspace não pode vazar
+    other_res = await client.post(
+        f"/api/v1/workspaces/{other_ws_id}/pessoas/items",
+        json={
+            "name": "Mariana Outro Workspace",
+            "person_type": "PF",
+            "doc_num": "39053344705",
+        },
+        headers=other_headers,
+    )
+    assert other_res.status_code in (200, 201), other_res.text
+
+    # 1. Abaixo de 3 caracteres (vazio, espaços, 1 ou 2 chars) -> sempre vazio []
+    for short_q in ["", "  ", "M", "Ma", "  ma  "]:
+        resp = await client.get(
+            f"/api/v1/workspaces/{ws_id}/conversa/contacts/person-lookup",
+            params={"q": short_q},
+            headers=headers,
+        )
+        assert resp.status_code == 200, resp.text
+        assert resp.json() == []
+
+    # 2. >= 3 caracteres retorna apenas do workspace atual
+    resp_all = await client.get(
+        f"/api/v1/workspaces/{ws_id}/conversa/contacts/person-lookup",
+        params={"q": "Mar"},
+        headers=headers,
+    )
+    assert resp_all.status_code == 200, resp_all.text
+    names_all = [row["name"] for row in resp_all.json()]
+    assert names_all == ["Mariana Costa Silva", "Mariana Engenharia Ltda"]
+
+    # 3. Filtro person_type=PJ retorna somente PJ
+    resp_pj = await client.get(
+        f"/api/v1/workspaces/{ws_id}/conversa/contacts/person-lookup",
+        params={"q": "Mar", "person_type": "PJ"},
+        headers=headers,
+    )
+    assert resp_pj.status_code == 200
+    assert [row["name"] for row in resp_pj.json()] == ["Mariana Engenharia Ltda"]
+
+    # 4. Busca por documento (3+ dígitos)
+    resp_doc = await client.get(
+        f"/api/v1/workspaces/{ws_id}/conversa/contacts/person-lookup",
+        params={"q": "529982"},
+        headers=headers,
+    )
+    assert resp_doc.status_code == 200
+    assert [row["name"] for row in resp_doc.json()] == ["Mariana Costa Silva"]

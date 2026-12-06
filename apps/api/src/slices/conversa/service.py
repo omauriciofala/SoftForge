@@ -90,6 +90,7 @@ from src.slices.conversa.schemas import (
     ConversaLeadUpdate,
     ConversaMessageDetailsUpdate,
     ConversaMessageReactionResponse,
+    ConversaPersonLookupItem,
     ConversaResultsSummaryResponse,
     ConversaSidebarSummaryResponse,
     ConversaSocialInteractionCreate,
@@ -973,6 +974,54 @@ async def _validate_favorite_folder_for_target(
             code="FAVORITE_FOLDER_TYPE_MISMATCH",
         )
     return folder
+
+
+async def search_persons_for_contact_link(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    *,
+    q: str = "",
+    person_type: str | None = None,
+    limit: int = 20,
+) -> list[ConversaPersonLookupItem]:
+    """Busca sob demanda em Pessoas (/pes) exigindo pelo menos 3 caracteres para exibir lista."""
+    term = (q or "").strip()
+    if len(term) < 3:
+        return []
+    try:
+        from src.slices.pessoas.models import PessoasPerson
+    except ImportError:
+        return []
+
+    safe_limit = max(1, min(limit, 50))
+    like_pattern = f"%{term}%"
+    term_digits = re.sub(r"\D+", "", term)
+    search_conds: list[Any] = [
+        PessoasPerson.name.ilike(like_pattern),
+        PessoasPerson.profile_name.ilike(like_pattern),
+        PessoasPerson.ct_main_email.ilike(like_pattern),
+        PessoasPerson.ct_mobile_phone.ilike(like_pattern),
+    ]
+    if term_digits:
+        search_conds.append(PessoasPerson.doc_num.ilike(f"%{term_digits}%"))
+        if len(term_digits) <= 9 and term_digits.isdigit():
+            search_conds.append(PessoasPerson.code == int(term_digits))
+
+    stmt = (
+        select(PessoasPerson)
+        .where(
+            PessoasPerson.workspace_id == workspace_id,
+            PessoasPerson.is_trashed.is_(False),
+            or_(*search_conds),
+        )
+        .order_by(PessoasPerson.name.asc())
+        .limit(safe_limit)
+    )
+    if person_type and person_type.strip().upper() in ("PF", "PJ", "ND"):
+        stmt = stmt.where(PessoasPerson.person_type == person_type.strip().upper())
+
+    rows = list((await session.scalars(stmt)).all())
+    return [ConversaPersonLookupItem.model_validate(row) for row in rows]
 
 
 async def list_contacts(

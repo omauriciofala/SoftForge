@@ -21,6 +21,7 @@ type ResizeCallback = (entries: Array<{ contentRect: { width: number } }>) => vo
 
 describe("JK5-FMQ — <ChatPdfViewerModal /> contínuo com pdfjs-dist", () => {
   let resizeCallback: ResizeCallback | null = null;
+  let observedWidth = 832;
   let mockDestroy: ReturnType<typeof vi.fn>;
   let mockRender: ReturnType<typeof vi.fn>;
 
@@ -28,6 +29,7 @@ describe("JK5-FMQ — <ChatPdfViewerModal /> contínuo com pdfjs-dist", () => {
     mockGetDocument.mockReset();
     mockGlobalWorkerOptions.workerSrc = "";
     resizeCallback = null;
+    observedWidth = 832;
     mockDestroy = vi.fn().mockResolvedValue(undefined);
     mockRender = vi.fn().mockReturnValue({
       promise: Promise.resolve(),
@@ -51,7 +53,7 @@ describe("JK5-FMQ — <ChatPdfViewerModal /> contínuo com pdfjs-dist", () => {
           resizeCallback = cb;
         }
         observe() {
-          this.cb([{ contentRect: { width: 832 } }]);
+          this.cb([{ contentRect: { width: observedWidth } }]);
         }
         disconnect() {}
         unobserve() {}
@@ -126,6 +128,7 @@ describe("JK5-FMQ — <ChatPdfViewerModal /> contínuo com pdfjs-dist", () => {
     expect(mockGlobalWorkerOptions.workerSrc).toBe("/assets/pdf.worker.mock.mjs");
 
     // Recalcula proporcionalmente quando ResizeObserver dispara mudança de largura (ex.: Tela Cheia)
+    observedWidth = 1232;
     act(() => {
       resizeCallback?.([{ contentRect: { width: 1232 } }]);
     });
