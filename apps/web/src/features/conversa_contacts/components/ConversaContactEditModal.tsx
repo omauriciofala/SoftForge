@@ -68,6 +68,9 @@ interface BrasilApiCnpjResponse {
   email?: string | null;
 }
 
+const MIN_SEARCH_CHARS = 3;
+const SEARCH_DEBOUNCE_MS = 300;
+
 const PERSON_TYPE_OPTIONS: SearchableOption[] = [
   { value: "PF", label: "Pessoa Física (PF)" },
   { value: "PJ", label: "Pessoa Jurídica (PJ)" },
@@ -81,14 +84,6 @@ function isRawPhoneOrPlaceholderName(raw: string): boolean {
   }
   const stripped = clean.replace(/@(s\.whatsapp\.net|lid|c\.us)$/i, "");
   return !/[a-zA-ZÀ-ÿ]/.test(stripped);
-}
-
-function normalizeSearchText(raw: string | null | undefined): string {
-  return (raw || "")
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .toLowerCase()
-    .trim();
 }
 
 export interface ConversaContactEditModalProps {
@@ -114,11 +109,22 @@ export const ConversaContactEditModal: React.FC<ConversaContactEditModalProps> =
 }) => {
   const [editName, setEditName] = useState("");
   const [editPhone, setEditPhone] = useState("");
+
   const [selectedPersonId, setSelectedPersonId] = useState<string | null>(null);
+  const [selectedPersonSnapshot, setSelectedPersonSnapshot] = useState<PersonLookupItem | null>(
+    null
+  );
   const [personSearch, setPersonSearch] = useState("");
+  const [personResults, setPersonResults] = useState<PersonLookupItem[]>([]);
+  const [loadingPersonSearch, setLoadingPersonSearch] = useState(false);
+  const [personQueryCompleted, setPersonQueryCompleted] = useState("");
+
   const [selectedOrganizationId, setSelectedOrganizationId] = useState<string | null>(null);
+  const [selectedOrgSnapshot, setSelectedOrgSnapshot] = useState<PersonLookupItem | null>(null);
   const [orgSearch, setOrgSearch] = useState("");
   const [orgPjOnly, setOrgPjOnly] = useState(true);
+  const [orgResults, setOrgResults] = useState<PersonLookupItem[]>([]);
+  const [loadingOrgSearch, setLoadingOrgSearch] = useState(false);
 
   const [inviteRoles, setInviteRoles] = useState<string[]>(["contact", "customer"]);
   const [inviteHours, setInviteHours] = useState<24 | 48 | 168>(24);
@@ -134,40 +140,57 @@ export const ConversaContactEditModal: React.FC<ConversaContactEditModalProps> =
   const [quickPersonType, setQuickPersonType] = useState<"PF" | "PJ" | "ND">("PF");
   const [quickPersonDoc, setQuickPersonDoc] = useState("");
   const [quickPersonEmail, setQuickPersonEmail] = useState("");
+  const [quickCreating, setQuickCreating] = useState(false);
+  const [quickCreatedNote, setQuickCreatedNote] = useState<string | null>(null);
   const [cnpjLookupLoading, setCnpjLookupLoading] = useState(false);
   const [cnpjLookupNote, setCnpjLookupNote] = useState<string | null>(null);
   const lastCnpjQueriedRef = useRef<string | null>(null);
 
-  const [personsCatalog, setPersonsCatalog] = useState<PersonLookupItem[]>([]);
-  const [loadingPersons, setLoadingPersons] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [modalError, setModalError] = useState<string | null>(null);
-
-  const loadPersonsCatalog = useCallback(async () => {
-    if (!workspaceId) return;
-    setLoadingPersons(true);
-    try {
-      const res = await AXIOS_INSTANCE.get<PersonLookupItem[]>(
-        `/api/v1/workspaces/${workspaceId}/pessoas/list`
-      );
-      setPersonsCatalog(res.data || []);
-    } catch (err) {
-      console.error("Erro ao carregar catálogo de Pessoas:", err);
-    } finally {
-      setLoadingPersons(false);
-    }
-  }, [workspaceId]);
 
   useEffect(() => {
     if (!open || !contact) return;
     setModalError(null);
     setEditName(contact.name);
     setEditPhone(contact.phone || "");
+
     setSelectedPersonId(contact.person_id || null);
+    setSelectedPersonSnapshot(
+      contact.person_id && contact.person_name
+        ? {
+            id: contact.person_id,
+            code: contact.person_code ?? 0,
+            name: contact.person_name,
+            profile_name: null,
+            doc_num: contact.person_doc_num ?? null,
+            person_type: "ND",
+          }
+        : null
+    );
     setPersonSearch("");
+    setPersonResults([]);
+    setLoadingPersonSearch(false);
+    setPersonQueryCompleted("");
+
     setSelectedOrganizationId(contact.organization_person_id || null);
+    setSelectedOrgSnapshot(
+      contact.organization_person_id && contact.organization_person_name
+        ? {
+            id: contact.organization_person_id,
+            code: contact.organization_person_code ?? 0,
+            name: contact.organization_person_name,
+            profile_name: null,
+            doc_num: contact.organization_person_doc_num ?? null,
+            person_type: "PJ",
+          }
+        : null
+    );
     setOrgSearch("");
     setOrgPjOnly(true);
+    setOrgResults([]);
+    setLoadingOrgSearch(false);
+
     setInviteRoles(["contact", "customer"]);
     setInviteHours(24);
     setGeneratingInvite(false);
@@ -176,103 +199,126 @@ export const ConversaContactEditModal: React.FC<ConversaContactEditModalProps> =
     setSendingInvite(false);
     setSentInvite(false);
     setInviteError(null);
+
     setInlineCreateOpen(false);
     setQuickPersonName(isRawPhoneOrPlaceholderName(contact.name) ? "" : contact.name);
     setQuickPersonType("PF");
     setQuickPersonDoc("");
     setQuickPersonEmail("");
+    setQuickCreating(false);
+    setQuickCreatedNote(null);
     setCnpjLookupLoading(false);
     setCnpjLookupNote(null);
     lastCnpjQueriedRef.current = null;
-    void loadPersonsCatalog();
-  }, [open, contact, loadPersonsCatalog]);
+  }, [open, contact]);
 
-  const lookupBrasilApiCnpj = useCallback(
-    async (cnpjDigits: string, force = false) => {
-      if (!isValidCnpj(cnpjDigits)) return;
-      if (!force && lastCnpjQueriedRef.current === cnpjDigits) return;
-      lastCnpjQueriedRef.current = cnpjDigits;
-      setCnpjLookupLoading(true);
-      setCnpjLookupNote(null);
+  // Busca sob demanda de Pessoa (/pes) com gate estrito de 3 caracteres + debounce ~300ms
+  useEffect(() => {
+    if (!open || !workspaceId) return;
+    const trimmed = personSearch.trim();
+    if (trimmed.length < MIN_SEARCH_CHARS) {
+      setPersonResults([]);
+      setLoadingPersonSearch(false);
+      setPersonQueryCompleted("");
+      return;
+    }
+
+    let cancelled = false;
+    setLoadingPersonSearch(true);
+    const timer = window.setTimeout(async () => {
       try {
-        const res = await AXIOS_INSTANCE.get<BrasilApiCnpjResponse>(
-          `/api/v1/brasilapi/cnpj/${cnpjDigits}`
+        const res = await AXIOS_INSTANCE.get<PersonLookupItem[]>(
+          `/api/v1/workspaces/${workspaceId}/conversa/contacts/person-lookup`,
+          { params: { q: trimmed, limit: 8 } }
         );
-        const d = res.data;
-        if (d?.razao_social) {
-          setQuickPersonName((prev) => prev.trim() || d.razao_social || "");
+        if (cancelled) return;
+        setPersonResults(res.data || []);
+        setPersonQueryCompleted(trimmed);
+      } catch (err) {
+        if (!cancelled) {
+          console.error("Erro ao buscar pessoas:", err);
+          setPersonResults([]);
+          setPersonQueryCompleted(trimmed);
         }
-        if (d?.email) {
-          setQuickPersonEmail((prev) => prev.trim() || d.email || "");
-        }
-        const preferredContact = (d?.nome_fantasia || d?.razao_social || "").trim();
-        if (preferredContact) {
-          setEditName((prev) => (isRawPhoneOrPlaceholderName(prev) ? preferredContact : prev));
-        }
-        if (d?.razao_social) {
-          setCnpjLookupNote(`CNPJ consultado via BrasilAPI: ${d.razao_social}`);
-        }
-      } catch {
-        setCnpjLookupNote("Não foi possível consultar o CNPJ na BrasilAPI. Preencha manualmente.");
       } finally {
-        setCnpjLookupLoading(false);
+        if (!cancelled) setLoadingPersonSearch(false);
       }
-    },
-    []
-  );
+    }, SEARCH_DEBOUNCE_MS);
 
-  const selectedExistingPerson = useMemo(() => {
-    if (!selectedPersonId) return null;
-    const found = personsCatalog.find((p) => p.id === selectedPersonId);
-    if (found) return found;
-    if (contact?.person_id && contact.person_id === selectedPersonId && contact.person_name) {
-      return {
-        id: contact.person_id,
-        code: contact.person_code ?? 0,
-        name: contact.person_name,
-        profile_name: null,
-        doc_num: contact.person_doc_num ?? null,
-        person_type: "ND" as const,
-      };
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [open, workspaceId, personSearch]);
+
+  // Busca sob demanda de Organização (N:1) com gate estrito de 3 caracteres + debounce ~300ms
+  useEffect(() => {
+    if (!open || !workspaceId) return;
+    const trimmed = orgSearch.trim();
+    if (trimmed.length < MIN_SEARCH_CHARS) {
+      setOrgResults([]);
+      setLoadingOrgSearch(false);
+      return;
     }
-    return null;
-  }, [personsCatalog, selectedPersonId, contact]);
 
-  const selectedOrganizationPerson = useMemo(() => {
-    if (!selectedOrganizationId) return null;
-    const found = personsCatalog.find((p) => p.id === selectedOrganizationId);
-    if (found) return found;
-    if (
-      contact?.organization_person_id &&
-      contact.organization_person_id === selectedOrganizationId &&
-      contact.organization_person_name
-    ) {
-      return {
-        id: contact.organization_person_id,
-        code: contact.organization_person_code ?? 0,
-        name: contact.organization_person_name,
-        profile_name: null,
-        doc_num: contact.organization_person_doc_num ?? null,
-        person_type: "PJ" as const,
-      };
+    let cancelled = false;
+    setLoadingOrgSearch(true);
+    const timer = window.setTimeout(async () => {
+      try {
+        const params: Record<string, string | number> = { q: trimmed, limit: 6 };
+        if (orgPjOnly) params.person_type = "PJ";
+        const res = await AXIOS_INSTANCE.get<PersonLookupItem[]>(
+          `/api/v1/workspaces/${workspaceId}/conversa/contacts/person-lookup`,
+          { params }
+        );
+        if (cancelled) return;
+        setOrgResults(res.data || []);
+      } catch (err) {
+        if (!cancelled) {
+          console.error("Erro ao buscar organizações:", err);
+          setOrgResults([]);
+        }
+      } finally {
+        if (!cancelled) setLoadingOrgSearch(false);
+      }
+    }, SEARCH_DEBOUNCE_MS);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [open, workspaceId, orgSearch, orgPjOnly]);
+
+  const lookupBrasilApiCnpj = useCallback(async (cnpjDigits: string, force = false) => {
+    if (!isValidCnpj(cnpjDigits)) return;
+    if (!force && lastCnpjQueriedRef.current === cnpjDigits) return;
+    lastCnpjQueriedRef.current = cnpjDigits;
+    setCnpjLookupLoading(true);
+    setCnpjLookupNote(null);
+    try {
+      const res = await AXIOS_INSTANCE.get<BrasilApiCnpjResponse>(
+        `/api/v1/brasilapi/cnpj/${cnpjDigits}`
+      );
+      const d = res.data;
+      if (d?.razao_social) {
+        setQuickPersonName((prev) => prev.trim() || d.razao_social || "");
+      }
+      if (d?.email) {
+        setQuickPersonEmail((prev) => prev.trim() || d.email || "");
+      }
+      const preferredContact = (d?.nome_fantasia || d?.razao_social || "").trim();
+      if (preferredContact) {
+        setEditName((prev) => (isRawPhoneOrPlaceholderName(prev) ? preferredContact : prev));
+      }
+      if (d?.razao_social) {
+        setCnpjLookupNote(`CNPJ consultado: ${d.razao_social}`);
+      }
+    } catch {
+      setCnpjLookupNote("Não foi possível consultar o CNPJ na BrasilAPI. Preencha manualmente.");
+    } finally {
+      setCnpjLookupLoading(false);
     }
-    return null;
-  }, [personsCatalog, selectedOrganizationId, contact]);
-
-  const filteredOrgCatalog = useMemo(() => {
-    const qText = normalizeSearchText(orgSearch);
-    const orgDigits = onlyDigits(orgSearch);
-    const list = personsCatalog.filter((p) => {
-      if (orgPjOnly && p.person_type !== "PJ") return false;
-      if (!qText && !orgDigits) return true;
-      const hay = normalizeSearchText(`${p.name} ${p.profile_name || ""} ${p.code} #${p.code}`);
-      if (qText && hay.includes(qText)) return true;
-      if (orgDigits.length > 0 && onlyDigits(p.doc_num).includes(orgDigits)) return true;
-      if (orgDigits.length > 0 && String(p.code).includes(orgDigits)) return true;
-      return false;
-    });
-    return list.slice(0, 6);
-  }, [personsCatalog, orgSearch, orgPjOnly]);
+  }, []);
 
   const generatedInviteUrl = useMemo(() => {
     if (!generatedInvite) return "";
@@ -297,7 +343,6 @@ export const ConversaContactEditModal: React.FC<ConversaContactEditModalProps> =
     setCopiedInvite(false);
     setSentInvite(false);
     try {
-      // Se o contato tinha Pessoa 1:1 no banco e o operador clicou em Desvincular, persiste antes de gerar
       if (contact.person_id && selectedPersonId === null) {
         const unlinkPayload: Record<string, unknown> = { person_id: null };
         if (selectedOrganizationId !== (contact.organization_person_id || null)) {
@@ -353,6 +398,8 @@ export const ConversaContactEditModal: React.FC<ConversaContactEditModalProps> =
     }
   };
 
+  const trimmedPersonSearch = personSearch.trim();
+  const trimmedOrgSearch = orgSearch.trim();
   const searchDigits = useMemo(() => onlyDigits(personSearch), [personSearch]);
   const hasSearchLetters = useMemo(() => /[a-zA-ZÀ-ÿ]/.test(personSearch), [personSearch]);
   const isCandidateDocLength =
@@ -360,8 +407,8 @@ export const ConversaContactEditModal: React.FC<ConversaContactEditModalProps> =
 
   const exactDocMatch = useMemo(() => {
     if (!isCandidateDocLength) return null;
-    return personsCatalog.find((p) => onlyDigits(p.doc_num) === searchDigits) || null;
-  }, [isCandidateDocLength, personsCatalog, searchDigits]);
+    return personResults.find((p) => onlyDigits(p.doc_num) === searchDigits) || null;
+  }, [isCandidateDocLength, personResults, searchDigits]);
 
   const isDocInvalid = useMemo(() => {
     if (!isCandidateDocLength) return false;
@@ -369,45 +416,57 @@ export const ConversaContactEditModal: React.FC<ConversaContactEditModalProps> =
   }, [isCandidateDocLength, searchDigits]);
 
   const isNewValidDoc = useMemo(() => {
-    if (!isCandidateDocLength || exactDocMatch) return false;
+    if (!isCandidateDocLength || exactDocMatch || loadingPersonSearch) return false;
+    if (personQueryCompleted !== trimmedPersonSearch) return false;
     return isValidCpfCnpj(searchDigits);
-  }, [isCandidateDocLength, exactDocMatch, searchDigits]);
-
-  const filteredCatalog = useMemo(() => {
-    const qText = normalizeSearchText(personSearch);
-    const list = personsCatalog.filter((p) => {
-      if (!qText && !searchDigits) return true;
-      const hay = normalizeSearchText(`${p.name} ${p.profile_name || ""} ${p.code} #${p.code}`);
-      if (qText && hay.includes(qText)) return true;
-      if (searchDigits.length > 0 && onlyDigits(p.doc_num).includes(searchDigits)) return true;
-      if (searchDigits.length > 0 && String(p.code).includes(searchDigits)) return true;
-      return false;
-    });
-    return list.slice(0, 8);
-  }, [personsCatalog, personSearch, searchDigits]);
+  }, [
+    isCandidateDocLength,
+    exactDocMatch,
+    loadingPersonSearch,
+    personQueryCompleted,
+    trimmedPersonSearch,
+    searchDigits,
+  ]);
 
   const handleSelectPerson = (person: PersonLookupItem) => {
     setSelectedPersonId(person.id);
+    setSelectedPersonSnapshot(person);
     setInlineCreateOpen(false);
+    setQuickCreatedNote(null);
     setModalError(null);
     if (isRawPhoneOrPlaceholderName(editName)) {
       setEditName((person.profile_name || person.name).trim());
     }
   };
 
-  const handleOpenInlineCreateFromSearch = () => {
-    if (!isNewValidDoc) return;
-    const isPj = searchDigits.length === 14;
+  const handleUnlinkPerson = () => {
     setSelectedPersonId(null);
+    setSelectedPersonSnapshot(null);
+    setQuickCreatedNote(null);
+  };
+
+  const handleSelectOrg = (org: PersonLookupItem) => {
+    setSelectedOrganizationId(org.id);
+    setSelectedOrgSnapshot(org);
+  };
+
+  const handleUnlinkOrg = () => {
+    setSelectedOrganizationId(null);
+    setSelectedOrgSnapshot(null);
+  };
+
+  const openQuickCreate = (prefillDocDigits = "") => {
+    const isPj = prefillDocDigits.length === 14;
     setInlineCreateOpen(true);
-    setQuickPersonDoc(formatCpfCnpj(searchDigits));
+    setQuickCreatedNote(null);
+    setQuickPersonDoc(prefillDocDigits ? formatCpfCnpj(prefillDocDigits) : "");
     setQuickPersonType(isPj ? "PJ" : "PF");
     setQuickPersonName(isRawPhoneOrPlaceholderName(editName) ? "" : editName.trim());
     setQuickPersonEmail("");
     setCnpjLookupNote(null);
     setModalError(null);
     if (isPj) {
-      void lookupBrasilApiCnpj(searchDigits);
+      void lookupBrasilApiCnpj(prefillDocDigits);
     }
   };
 
@@ -430,24 +489,79 @@ export const ConversaContactEditModal: React.FC<ConversaContactEditModalProps> =
   const quickDocDigits = onlyDigits(quickPersonDoc);
   const quickDocIsValid = isValidCpfCnpj(quickDocDigits);
 
+  const validateQuickPersonFields = (): boolean => {
+    if (!quickPersonName.trim()) {
+      setModalError("Informe o Nome Completo ou Razão Social da nova Pessoa.");
+      return false;
+    }
+    if (!quickDocIsValid) {
+      setModalError("Informe um CPF (11 dígitos) ou CNPJ (14 dígitos) válido para cadastrar.");
+      return false;
+    }
+    return true;
+  };
+
+  // Cadastro rápido inline sem sair do modal: cria a Pessoa e vincula automaticamente ao Contato
+  const handleQuickCreateAndLink = async () => {
+    if (!workspaceId || !contact || !editName.trim()) {
+      setModalError("Informe o Nome do Contato antes de cadastrar a Pessoa.");
+      return;
+    }
+    if (!validateQuickPersonFields()) return;
+
+    setQuickCreating(true);
+    setModalError(null);
+    try {
+      const payload: Record<string, unknown> = {
+        name: editName.trim(),
+        phone: editPhone.trim() || null,
+        create_person: {
+          name: quickPersonName.trim(),
+          person_type: quickPersonType,
+          doc_num: quickDocDigits,
+          email: quickPersonEmail.trim() || null,
+        },
+      };
+      if (selectedOrganizationId !== (contact.organization_person_id || null)) {
+        payload.organization_person_id = selectedOrganizationId;
+      }
+
+      const res = await AXIOS_INSTANCE.patch<ConversaContactItem>(
+        `/api/v1/workspaces/${workspaceId}/conversa/contacts/${contact.id}`,
+        payload
+      );
+      const updated = res.data;
+      setSelectedPersonId(updated.person_id || null);
+      if (updated.person_id) {
+        setSelectedPersonSnapshot({
+          id: updated.person_id,
+          code: updated.person_code ?? 0,
+          name: updated.person_name || quickPersonName.trim(),
+          profile_name: updated.name,
+          doc_num: updated.person_doc_num || quickDocDigits,
+          person_type: quickPersonType,
+        });
+      }
+      setEditName(updated.name);
+      setInlineCreateOpen(false);
+      setQuickCreatedNote("Pessoa cadastrada e vinculada ao contato.");
+    } catch (err: any) {
+      setModalError(
+        err?.response?.data?.message ||
+          err?.response?.data?.detail ||
+          "Erro ao cadastrar Pessoa e vincular ao contato."
+      );
+    } finally {
+      setQuickCreating(false);
+    }
+  };
+
   const handleSaveEdit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!workspaceId || !contact || !editName.trim()) return;
 
-    if (inlineCreateOpen) {
-      if (!quickPersonName.trim()) {
-        setModalError("Informe o Nome Completo ou Razão Social da nova Pessoa.");
-        return;
-      }
-      if (!quickDocIsValid) {
-        setModalError("Informe um CPF (11 dígitos) ou CNPJ (14 dígitos) válido para cadastrar.");
-        return;
-      }
-      const conflict = personsCatalog.find((p) => onlyDigits(p.doc_num) === quickDocDigits);
-      if (conflict) {
-        setModalError(`Já existe Pessoa cadastrada com este documento (${conflict.name}).`);
-        return;
-      }
+    if (inlineCreateOpen && !validateQuickPersonFields()) {
+      return;
     }
 
     setSubmitting(true);
@@ -499,7 +613,7 @@ export const ConversaContactEditModal: React.FC<ConversaContactEditModalProps> =
       size="md"
       icon={<IconAddressBook size={18} />}
       title="Editar Contato & Vínculo com Pessoa"
-      subtitle="O nome do Contato sincroniza 1:1 com o Nome de Perfil da Pessoa."
+      subtitle="Gerencie os dados do contato, vínculo com Pessoa (/pes) e Organização."
       footer={
         <div className="flex w-full items-center justify-end gap-2">
           <Button
@@ -516,7 +630,7 @@ export const ConversaContactEditModal: React.FC<ConversaContactEditModalProps> =
             type="submit"
             form="edit-conversa-contact-form"
             size="sm"
-            disabled={submitting || !editName.trim()}
+            disabled={submitting || quickCreating || !editName.trim()}
           >
             {submitting ? "Salvando..." : "Salvar"}
           </Button>
@@ -531,141 +645,102 @@ export const ConversaContactEditModal: React.FC<ConversaContactEditModalProps> =
         {modalError ? (
           <div
             role="alert"
-            className="rounded-md border border-destructive/20 bg-destructive/10 p-2 text-xs text-destructive"
+            className="rounded-md border border-destructive/20 bg-destructive/10 p-2.5 text-xs text-destructive"
           >
             {modalError}
           </div>
         ) : null}
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <div className="space-y-1">
-            <label className="text-xs font-normal text-muted-foreground">
-              Nome do Contato (Nome de Perfil) *
-            </label>
-            <ClearableInput
-              placeholder="Nome exibido no Conversa"
-              value={editName}
-              onChange={(e) => setEditName(e.target.value)}
-              onClear={() => setEditName("")}
-              required
-            />
+        {/* 1. Dados do Contato */}
+        <section data-testid="contact-data-section" className="space-y-2.5">
+          <div className="text-xs font-semibold text-foreground">
+            1. Dados do Contato
           </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="space-y-1">
+              <label className="text-xs font-normal text-muted-foreground">
+                Nome do Contato *
+              </label>
+              <ClearableInput
+                placeholder="Nome exibido no Conversa"
+                value={editName}
+                onChange={(e) => setEditName(e.target.value)}
+                onClear={() => setEditName("")}
+                required
+              />
+            </div>
 
-          <div className="space-y-1">
-            <label className="text-xs font-normal text-muted-foreground">
-              Telefone
-            </label>
-            <ClearableInput
-              placeholder="Ex: 5511999998888"
-              value={editPhone}
-              onChange={(e) => setEditPhone(e.target.value)}
-              onClear={() => setEditPhone("")}
-            />
+            <div className="space-y-1">
+              <label className="text-xs font-normal text-muted-foreground">
+                Telefone
+              </label>
+              <ClearableInput
+                placeholder="Ex: 5511999998888"
+                value={editPhone}
+                onChange={(e) => setEditPhone(e.target.value)}
+                onClear={() => setEditPhone("")}
+              />
+            </div>
           </div>
-        </div>
+        </section>
 
-        {/* Bloco único inteligente de Vínculo com Pessoa (/pes) */}
-        <div className="rounded-lg border border-border bg-muted/20 p-3.5 space-y-3">
-          <div>
+        {/* 2. Vínculo com Pessoa (/pes) */}
+        <section
+          data-testid="person-link-section"
+          className="rounded-lg border border-border bg-muted/15 p-3 space-y-2.5"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="text-xs font-semibold text-foreground">
-              Vínculo com Pessoa (/pes)
+              2. Vínculo com Pessoa (/pes)
             </div>
-            <p className="text-[11px] text-muted-foreground">
-              Busque por nome, perfil, código ou CPF/CNPJ. Contatos sem vínculo permanecem apenas no Conversa.
-            </p>
-          </div>
-
-          {selectedExistingPerson && !inlineCreateOpen ? (
-            <div
-              data-testid="linked-person-card"
-              className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-primary/30 bg-background px-3 py-2.5"
-            >
-              <div className="min-w-0 space-y-0.5">
-                <div className="text-xs font-semibold text-foreground truncate">
-                  {selectedExistingPerson.code ? `#${selectedExistingPerson.code} — ` : ""}
-                  {selectedExistingPerson.name}
-                  {selectedExistingPerson.doc_num
-                    ? ` · ${formatCpfCnpj(selectedExistingPerson.doc_num)}`
-                    : ""}
-                </div>
-                <div className="text-[11px] text-muted-foreground">
-                  Segunda linha exibida:{" "}
-                  <strong className="text-foreground">{selectedExistingPerson.name}</strong>
-                  {selectedExistingPerson.code ? ` (#${selectedExistingPerson.code})` : ""}
-                </div>
-              </div>
+            {!inlineCreateOpen ? (
               <Button
                 type="button"
                 variant="outline"
                 size="sm"
-                onClick={() => setSelectedPersonId(null)}
-                title="Desvincular Pessoa deste Contato"
-                className="h-8 px-2.5 text-xs gap-1 shrink-0"
-              >
-                <IconLinkOff size={14} />
-                <span>Desvincular</span>
-              </Button>
-            </div>
-          ) : null}
-
-          <ClearableInput
-            aria-label="Buscar Pessoa por nome, perfil, código ou CPF/CNPJ"
-            placeholder={
-              loadingPersons
-                ? "Carregando Pessoas..."
-                : "Buscar por nome, perfil, código ou CPF/CNPJ..."
-            }
-            leftIcon={<IconSearch size={14} />}
-            value={personSearch}
-            onChange={(e) => setPersonSearch(e.target.value)}
-            onClear={() => setPersonSearch("")}
-          />
-
-          {isDocInvalid ? (
-            <div
-              role="alert"
-              className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive"
-            >
-              CPF ou CNPJ inválido. Verifique os dígitos verificadores para cadastrar.
-            </div>
-          ) : null}
-
-          {exactDocMatch ? (
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs">
-              <div className="min-w-0">
-                <span className="font-semibold text-foreground">
-                  #{exactDocMatch.code} — {exactDocMatch.name}
-                </span>
-                <span className="ml-2 text-muted-foreground">
-                  {formatCpfCnpj(exactDocMatch.doc_num)}
-                </span>
-              </div>
-              <Button
-                type="button"
-                size="sm"
-                onClick={() => handleSelectPerson(exactDocMatch)}
-                className="h-7 px-2.5 text-xs gap-1"
-              >
-                <IconCheck size={13} />
-                <span>Vincular Pessoa</span>
-              </Button>
-            </div>
-          ) : null}
-
-          {isNewValidDoc && !inlineCreateOpen ? (
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-primary/30 bg-primary/5 px-3 py-2 text-xs">
-              <span className="text-foreground">
-                Documento válido ({formatCpfCnpj(searchDigits)}) ainda não cadastrado.
-              </span>
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                onClick={handleOpenInlineCreateFromSearch}
-                className="h-7 px-2.5 text-xs gap-1"
+                data-testid="open-quick-person-btn"
+                onClick={() => openQuickCreate()}
+                className="h-7 px-2 text-[11px] gap-1"
               >
                 <IconPlus size={13} />
-                <span>Cadastrar nova Pessoa com este CPF/CNPJ</span>
+                <span>Cadastrar nova pessoa</span>
+              </Button>
+            ) : null}
+          </div>
+
+          {quickCreatedNote ? (
+            <div
+              data-testid="quick-person-created-note"
+              className="rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1.5 text-[11px] text-emerald-700 dark:text-emerald-300"
+            >
+              {quickCreatedNote}
+            </div>
+          ) : null}
+
+          {selectedPersonSnapshot && !inlineCreateOpen ? (
+            <div
+              data-testid="linked-person-card"
+              className="flex items-center justify-between gap-2 rounded-md border border-primary/30 bg-background px-3 py-2"
+            >
+              <div className="min-w-0">
+                <div className="text-xs font-semibold text-foreground truncate">
+                  {selectedPersonSnapshot.code ? `#${selectedPersonSnapshot.code} — ` : ""}
+                  {selectedPersonSnapshot.name}
+                  {selectedPersonSnapshot.doc_num
+                    ? ` · ${formatCpfCnpj(selectedPersonSnapshot.doc_num)}`
+                    : ""}
+                </div>
+              </div>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={handleUnlinkPerson}
+                title="Desvincular Pessoa deste Contato"
+                className="h-7 px-2 text-xs gap-1 shrink-0"
+              >
+                <IconLinkOff size={13} />
+                <span>Desvincular</span>
               </Button>
             </div>
           ) : null}
@@ -677,9 +752,9 @@ export const ConversaContactEditModal: React.FC<ConversaContactEditModalProps> =
             >
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-semibold text-foreground">
-                  Cadastro rápido de Pessoa (vínculo automático)
+                  Cadastro rápido de Pessoa
                 </span>
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-1.5">
                   {quickDocDigits.length === 14 && isValidCnpj(quickDocDigits) ? (
                     <Button
                       type="button"
@@ -703,7 +778,7 @@ export const ConversaContactEditModal: React.FC<ConversaContactEditModalProps> =
                     onClick={() => setInlineCreateOpen(false)}
                     className="h-7 px-2 text-[11px]"
                   >
-                    Fechar cadastro rápido
+                    Cancelar
                   </Button>
                 </div>
               </div>
@@ -718,7 +793,7 @@ export const ConversaContactEditModal: React.FC<ConversaContactEditModalProps> =
 
               <div className="space-y-1">
                 <label className="text-xs font-normal text-muted-foreground">
-                  Nome Completo / Razão Social da Nova Pessoa *
+                  Nome Completo / Razão Social *
                 </label>
                 <ClearableInput
                   placeholder="Ex: Maria Aparecida Souza ou Empresa S.A."
@@ -753,191 +828,266 @@ export const ConversaContactEditModal: React.FC<ConversaContactEditModalProps> =
                   <SearchableSelect
                     options={PERSON_TYPE_OPTIONS}
                     value={quickPersonType}
-                    onChange={(v) =>
-                      setQuickPersonType((v as "PF" | "PJ" | "ND") || "PF")
-                    }
+                    onChange={(v) => setQuickPersonType((v as "PF" | "PJ" | "ND") || "PF")}
                     placeholder="Tipo"
                   />
                 </div>
               </div>
 
-              <div className="space-y-1">
-                <label className="text-xs font-normal text-muted-foreground">
-                  E-mail Principal (Opcional)
-                </label>
-                <ClearableInput
-                  type="email"
-                  placeholder="contato@empresa.com"
-                  value={quickPersonEmail}
-                  onChange={(e) => setQuickPersonEmail(e.target.value)}
-                  onClear={() => setQuickPersonEmail("")}
-                />
+              <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto] items-end gap-2">
+                <div className="space-y-1">
+                  <label className="text-xs font-normal text-muted-foreground">
+                    E-mail Principal (Opcional)
+                  </label>
+                  <ClearableInput
+                    type="email"
+                    placeholder="contato@empresa.com"
+                    value={quickPersonEmail}
+                    onChange={(e) => setQuickPersonEmail(e.target.value)}
+                    onClear={() => setQuickPersonEmail("")}
+                  />
+                </div>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={quickCreating || submitting}
+                  data-testid="quick-person-submit-btn"
+                  onClick={() => void handleQuickCreateAndLink()}
+                  className="h-9 px-3 text-xs gap-1.5"
+                >
+                  <IconCheck size={14} />
+                  <span>{quickCreating ? "Vinculando..." : "Cadastrar e vincular"}</span>
+                </Button>
               </div>
             </div>
           ) : (
-            <div className="max-h-44 overflow-y-auto divide-y divide-border rounded-md border border-border bg-background">
-              {filteredCatalog.length === 0 ? (
-                <div className="px-3 py-2.5 text-xs text-muted-foreground">
-                  {loadingPersons
-                    ? "Carregando catálogo..."
-                    : isNewValidDoc
-                      ? "Nenhuma Pessoa encontrada. Use o botão acima para cadastrar."
-                      : "Nenhuma Pessoa encontrada para a busca."}
+            <>
+              <ClearableInput
+                aria-label="Buscar Pessoa por nome, perfil, código ou CPF/CNPJ"
+                placeholder="Digite 3+ caracteres (nome, código ou CPF/CNPJ)..."
+                leftIcon={<IconSearch size={14} />}
+                value={personSearch}
+                onChange={(e) => setPersonSearch(e.target.value)}
+                onClear={() => setPersonSearch("")}
+              />
+
+              {isDocInvalid ? (
+                <div
+                  role="alert"
+                  className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+                >
+                  CPF ou CNPJ inválido. Verifique os dígitos verificadores para cadastrar.
                 </div>
-              ) : (
-                filteredCatalog.map((p) => {
-                  const isSelected = p.id === selectedPersonId;
-                  return (
-                    <button
-                      key={p.id}
-                      type="button"
-                      onClick={() => handleSelectPerson(p)}
-                      className={`flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-xs transition-colors hover:bg-muted/50 ${
-                        isSelected ? "bg-primary/5 font-semibold text-primary" : "text-foreground"
-                      }`}
-                    >
-                      <span className="min-w-0 truncate">
-                        #{p.code} — {p.name}
-                        {p.profile_name && p.profile_name !== p.name
-                          ? ` (${p.profile_name})`
-                          : ""}
-                        {p.doc_num ? ` · ${formatCpfCnpj(p.doc_num)}` : ""}
-                      </span>
-                      <span className="shrink-0 text-[11px] font-medium text-primary">
-                        {isSelected ? "Vinculada" : "Vincular"}
-                      </span>
-                    </button>
-                  );
-                })
-              )}
-            </div>
-          )}
-        </div>
+              ) : null}
 
-        {/* Auto-Cadastro inline quando contato está sem Pessoa 1:1 (inclusive após Desvincular) */}
-        {!selectedPersonId && !inlineCreateOpen ? (
-          <div
-            data-testid="inline-auto-cadastro-section"
-            className="rounded-lg border border-border bg-muted/20 p-3.5 space-y-2.5"
-          >
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <div className="text-xs font-semibold text-foreground flex items-center gap-1.5">
-                  <IconLink size={14} className="text-primary" />
-                  <span>Auto-Cadastro pelo Cliente</span>
-                </div>
-                <p className="text-[11px] text-muted-foreground">
-                  Gere um link curto (/c/...) para o contato preencher seus dados e vincular automaticamente.
-                </p>
-              </div>
-              <select
-                aria-label="Validade do link"
-                value={inviteHours}
-                onChange={(e) => setInviteHours(Number(e.target.value) as 24 | 48 | 168)}
-                className="h-7 rounded-md border border-input bg-background px-2 text-[11px]"
-              >
-                <option value={24}>24 horas</option>
-                <option value={48}>48 horas</option>
-                <option value={168}>7 dias</option>
-              </select>
-            </div>
-
-            <div className="flex flex-wrap gap-1.5">
-              {INVITE_ROLE_DEFINITIONS.slice(0, 5).map((r) => {
-                const active = inviteRoles.includes(r.value);
-                return (
-                  <button
-                    key={r.value}
-                    type="button"
-                    onClick={() => toggleInviteRole(r.value)}
-                    className={`rounded-md border px-2 py-1 text-[11px] font-medium transition-colors ${
-                      active
-                        ? "border-primary bg-primary/10 text-primary"
-                        : "border-border bg-background text-muted-foreground hover:text-foreground"
-                    }`}
-                  >
-                    {r.label}
-                  </button>
-                );
-              })}
-            </div>
-
-            {inviteError ? (
-              <div className="text-[11px] text-destructive">{inviteError}</div>
-            ) : null}
-
-            <div className="flex flex-wrap items-center gap-2">
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={generatingInvite}
-                onClick={() => void handleGenerateInlineInvite()}
-                className="h-7 px-2.5 text-xs gap-1.5"
-              >
-                <IconLink size={13} />
-                <span>{generatingInvite ? "Gerando..." : "Gerar Link"}</span>
-              </Button>
-
-              {generatedInviteUrl ? (
-                <>
+              {exactDocMatch ? (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs">
+                  <div className="min-w-0">
+                    <span className="font-semibold text-foreground">
+                      #{exactDocMatch.code} — {exactDocMatch.name}
+                    </span>
+                    <span className="ml-2 text-muted-foreground">
+                      {formatCpfCnpj(exactDocMatch.doc_num)}
+                    </span>
+                  </div>
                   <Button
                     type="button"
-                    variant="outline"
                     size="sm"
-                    onClick={() => void handleCopyInlineInvite()}
+                    onClick={() => handleSelectPerson(exactDocMatch)}
                     className="h-7 px-2.5 text-xs gap-1"
                   >
-                    {copiedInvite ? <IconCheck size={13} /> : <IconCopy size={13} />}
-                    <span>{copiedInvite ? "Copiado" : "Copiar"}</span>
+                    <IconCheck size={13} />
+                    <span>Vincular Pessoa</span>
                   </Button>
-                  {onSendToChat ? (
+                </div>
+              ) : null}
+
+              {isNewValidDoc ? (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-primary/30 bg-primary/5 px-3 py-2 text-xs">
+                  <span className="text-foreground">
+                    Documento válido ({formatCpfCnpj(searchDigits)}) ainda não cadastrado.
+                  </span>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => openQuickCreate(searchDigits)}
+                    className="h-7 px-2.5 text-xs gap-1"
+                  >
+                    <IconPlus size={13} />
+                    <span>Cadastrar nova Pessoa com este CPF/CNPJ</span>
+                  </Button>
+                </div>
+              ) : null}
+
+              {trimmedPersonSearch.length < MIN_SEARCH_CHARS ? (
+                <p
+                  data-testid="person-search-min-chars-hint"
+                  className="text-[11px] text-muted-foreground"
+                >
+                  Digite ao menos 3 caracteres para buscar pessoas.
+                </p>
+              ) : (
+                <div
+                  data-testid="person-search-results"
+                  className="divide-y divide-border rounded-md border border-border bg-background"
+                >
+                  {loadingPersonSearch ? (
+                    <div className="px-3 py-2 text-xs text-muted-foreground">
+                      Buscando pessoas...
+                    </div>
+                  ) : personResults.length === 0 ? (
+                    <div className="px-3 py-2 text-xs text-muted-foreground">
+                      {isNewValidDoc
+                        ? "Nenhuma Pessoa encontrada. Use o botão acima para cadastrar."
+                        : "Nenhuma Pessoa encontrada para a busca."}
+                    </div>
+                  ) : (
+                    personResults.map((p) => {
+                      const isSelected = p.id === selectedPersonId;
+                      return (
+                        <button
+                          key={p.id}
+                          type="button"
+                          onClick={() => handleSelectPerson(p)}
+                          className={`flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-xs transition-colors hover:bg-muted/50 ${
+                            isSelected ? "bg-primary/5 font-semibold text-primary" : "text-foreground"
+                          }`}
+                        >
+                          <span className="min-w-0 truncate">
+                            #{p.code} — {p.name}
+                            {p.profile_name && p.profile_name !== p.name
+                              ? ` (${p.profile_name})`
+                              : ""}
+                            {p.doc_num ? ` · ${formatCpfCnpj(p.doc_num)}` : ""}
+                          </span>
+                          <span className="shrink-0 text-[11px] font-medium text-primary">
+                            {isSelected ? "Vinculada" : "Vincular"}
+                          </span>
+                        </button>
+                      );
+                    })
+                  )}
+                </div>
+              )}
+            </>
+          )}
+
+          {!selectedPersonId && !inlineCreateOpen ? (
+            <div
+              data-testid="inline-auto-cadastro-section"
+              className="border-t border-border/70 pt-2.5 space-y-2"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="text-[11px] font-medium text-muted-foreground flex items-center gap-1.5">
+                  <IconLink size={13} className="text-primary" />
+                  <span>Auto-cadastro (/c/...)</span>
+                </div>
+                <select
+                  aria-label="Validade do link"
+                  value={inviteHours}
+                  onChange={(e) => setInviteHours(Number(e.target.value) as 24 | 48 | 168)}
+                  className="h-7 rounded-md border border-input bg-background px-2 text-[11px]"
+                >
+                  <option value={24}>24 horas</option>
+                  <option value={48}>48 horas</option>
+                  <option value={168}>7 dias</option>
+                </select>
+              </div>
+
+              <div className="flex flex-wrap gap-1.5">
+                {INVITE_ROLE_DEFINITIONS.slice(0, 5).map((r) => {
+                  const active = inviteRoles.includes(r.value);
+                  return (
+                    <button
+                      key={r.value}
+                      type="button"
+                      onClick={() => toggleInviteRole(r.value)}
+                      className={`rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors ${
+                        active
+                          ? "border-primary bg-primary/10 text-primary"
+                          : "border-border bg-background text-muted-foreground hover:text-foreground"
+                      }`}
+                    >
+                      {r.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {inviteError ? (
+                <div className="text-[11px] text-destructive">{inviteError}</div>
+              ) : null}
+
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={generatingInvite}
+                  onClick={() => void handleGenerateInlineInvite()}
+                  className="h-7 px-2.5 text-xs gap-1.5"
+                >
+                  <IconLink size={13} />
+                  <span>{generatingInvite ? "Gerando..." : "Gerar Link"}</span>
+                </Button>
+
+                {generatedInviteUrl ? (
+                  <>
                     <Button
                       type="button"
+                      variant="outline"
                       size="sm"
-                      disabled={sendingInvite}
-                      onClick={() => void handleSendInlineInviteToChat()}
+                      onClick={() => void handleCopyInlineInvite()}
                       className="h-7 px-2.5 text-xs gap-1"
                     >
-                      <IconSend size={13} />
-                      <span>
-                        {sentInvite
-                          ? "Enviado"
-                          : sendingInvite
-                            ? "Enviando..."
-                            : "Enviar no chat"}
-                      </span>
+                      {copiedInvite ? <IconCheck size={13} /> : <IconCopy size={13} />}
+                      <span>{copiedInvite ? "Copiado" : "Copiar"}</span>
                     </Button>
-                  ) : null}
-                </>
+                    {onSendToChat ? (
+                      <Button
+                        type="button"
+                        size="sm"
+                        disabled={sendingInvite}
+                        onClick={() => void handleSendInlineInviteToChat()}
+                        className="h-7 px-2.5 text-xs gap-1"
+                      >
+                        <IconSend size={13} />
+                        <span>
+                          {sentInvite
+                            ? "Enviado"
+                            : sendingInvite
+                              ? "Enviando..."
+                              : "Enviar no chat"}
+                        </span>
+                      </Button>
+                    ) : null}
+                  </>
+                ) : null}
+              </div>
+
+              {generatedInviteUrl ? (
+                <div
+                  data-testid="inline-auto-cadastro-url"
+                  className="rounded-md border border-border bg-background px-2.5 py-1.5 font-mono text-[11px] text-foreground break-all"
+                >
+                  {generatedInviteUrl}
+                </div>
               ) : null}
             </div>
+          ) : null}
+        </section>
 
-            {generatedInviteUrl ? (
-              <div
-                data-testid="inline-auto-cadastro-url"
-                className="rounded-md border border-border bg-background px-2.5 py-1.5 font-mono text-[11px] text-foreground break-all"
-              >
-                {generatedInviteUrl}
-              </div>
-            ) : null}
-          </div>
-        ) : null}
-
-        {/* Bloco independente de Vínculo com Organização N:1 (PJ por padrão) */}
-        <div
+        {/* 3. Organização / Empresa (N:1) */}
+        <section
           data-testid="organization-link-section"
-          className="rounded-lg border border-border bg-muted/20 p-3.5 space-y-2.5"
+          className="rounded-lg border border-border bg-muted/15 p-3 space-y-2.5"
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <div className="text-xs font-semibold text-foreground flex items-center gap-1.5">
-                <IconBuilding size={14} className="text-primary" />
-                <span>Organização / Empresa (N:1)</span>
-              </div>
-              <p className="text-[11px] text-muted-foreground">
-                Associe múltiplos contatos à mesma empresa sem alterar o nome do contato.
-              </p>
+            <div className="text-xs font-semibold text-foreground flex items-center gap-1.5">
+              <IconBuilding size={14} className="text-primary" />
+              <span>3. Organização / Empresa (N:1)</span>
             </div>
             <label className="inline-flex items-center gap-1.5 text-[11px] text-muted-foreground cursor-pointer">
               <input
@@ -949,17 +1099,17 @@ export const ConversaContactEditModal: React.FC<ConversaContactEditModalProps> =
             </label>
           </div>
 
-          {selectedOrganizationPerson ? (
+          {selectedOrgSnapshot ? (
             <div
               data-testid="linked-organization-card"
-              className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-primary/30 bg-background px-3 py-2"
+              className="flex items-center justify-between gap-2 rounded-md border border-primary/30 bg-background px-3 py-2"
             >
               <div className="min-w-0">
                 <div className="text-xs font-semibold text-foreground truncate">
-                  {selectedOrganizationPerson.code ? `#${selectedOrganizationPerson.code} — ` : ""}
-                  {selectedOrganizationPerson.name}
-                  {selectedOrganizationPerson.doc_num
-                    ? ` · ${formatCpfCnpj(selectedOrganizationPerson.doc_num)}`
+                  {selectedOrgSnapshot.code ? `#${selectedOrgSnapshot.code} — ` : ""}
+                  {selectedOrgSnapshot.name}
+                  {selectedOrgSnapshot.doc_num
+                    ? ` · ${formatCpfCnpj(selectedOrgSnapshot.doc_num)}`
                     : ""}
                 </div>
               </div>
@@ -967,7 +1117,7 @@ export const ConversaContactEditModal: React.FC<ConversaContactEditModalProps> =
                 type="button"
                 variant="outline"
                 size="sm"
-                onClick={() => setSelectedOrganizationId(null)}
+                onClick={handleUnlinkOrg}
                 className="h-7 px-2 text-xs gap-1 shrink-0"
               >
                 <IconLinkOff size={13} />
@@ -978,43 +1128,59 @@ export const ConversaContactEditModal: React.FC<ConversaContactEditModalProps> =
 
           <ClearableInput
             aria-label="Buscar Organização (PJ)"
-            placeholder="Buscar empresa por nome, código ou CNPJ..."
+            placeholder="Digite 3+ caracteres (empresa, código ou CNPJ)..."
             leftIcon={<IconSearch size={14} />}
             value={orgSearch}
             onChange={(e) => setOrgSearch(e.target.value)}
             onClear={() => setOrgSearch("")}
           />
 
-          <div className="divide-y divide-border rounded-md border border-border bg-background">
-            {filteredOrgCatalog.length === 0 ? (
-              <div className="px-3 py-2 text-xs text-muted-foreground">
-                Nenhuma Organização encontrada.
-              </div>
-            ) : (
-              filteredOrgCatalog.map((org) => {
-                const isSelected = org.id === selectedOrganizationId;
-                return (
-                  <button
-                    key={org.id}
-                    type="button"
-                    onClick={() => setSelectedOrganizationId(org.id)}
-                    className={`flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-xs transition-colors hover:bg-muted/50 ${
-                      isSelected ? "bg-primary/5 font-semibold text-primary" : "text-foreground"
-                    }`}
-                  >
-                    <span className="min-w-0 truncate">
-                      #{org.code} — {org.name}
-                      {org.doc_num ? ` · ${formatCpfCnpj(org.doc_num)}` : ""}
-                    </span>
-                    <span className="shrink-0 text-[11px] font-medium text-primary">
-                      {isSelected ? "Vinculada" : "Vincular"}
-                    </span>
-                  </button>
-                );
-              })
-            )}
-          </div>
-        </div>
+          {trimmedOrgSearch.length < MIN_SEARCH_CHARS ? (
+            <p
+              data-testid="org-search-min-chars-hint"
+              className="text-[11px] text-muted-foreground"
+            >
+              Digite ao menos 3 caracteres para buscar empresas.
+            </p>
+          ) : (
+            <div
+              data-testid="org-search-results"
+              className="divide-y divide-border rounded-md border border-border bg-background"
+            >
+              {loadingOrgSearch ? (
+                <div className="px-3 py-2 text-xs text-muted-foreground">
+                  Buscando empresas...
+                </div>
+              ) : orgResults.length === 0 ? (
+                <div className="px-3 py-2 text-xs text-muted-foreground">
+                  Nenhuma Organização encontrada.
+                </div>
+              ) : (
+                orgResults.map((org) => {
+                  const isSelected = org.id === selectedOrganizationId;
+                  return (
+                    <button
+                      key={org.id}
+                      type="button"
+                      onClick={() => handleSelectOrg(org)}
+                      className={`flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-xs transition-colors hover:bg-muted/50 ${
+                        isSelected ? "bg-primary/5 font-semibold text-primary" : "text-foreground"
+                      }`}
+                    >
+                      <span className="min-w-0 truncate">
+                        #{org.code} — {org.name}
+                        {org.doc_num ? ` · ${formatCpfCnpj(org.doc_num)}` : ""}
+                      </span>
+                      <span className="shrink-0 text-[11px] font-medium text-primary">
+                        {isSelected ? "Vinculada" : "Vincular"}
+                      </span>
+                    </button>
+                  );
+                })
+              )}
+            </div>
+          )}
+        </section>
       </form>
     </Modal>
   );

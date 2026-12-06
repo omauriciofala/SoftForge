@@ -43,7 +43,24 @@ const PERSONS_CATALOG = [
   },
 ];
 
-describe("TNG-FK7 — ConversaContactEditModal & validadores CPF/CNPJ", () => {
+function mockPersonLookup(url: string, config?: { params?: Record<string, unknown> }) {
+  if (!url.includes("/conversa/contacts/person-lookup")) return null;
+  const q = String(config?.params?.q ?? "").trim().toLowerCase();
+  const personType = config?.params?.person_type ? String(config.params.person_type) : null;
+  if (q.length < 3) return { data: [] };
+  const matches = PERSONS_CATALOG.filter((p) => {
+    if (personType && p.person_type !== personType) return false;
+    return (
+      p.name.toLowerCase().includes(q) ||
+      (p.profile_name || "").toLowerCase().includes(q) ||
+      (p.doc_num || "").includes(q.replace(/\D+/g, "")) ||
+      String(p.code).includes(q)
+    );
+  });
+  return { data: matches };
+}
+
+describe("PZZ-NU9 — ConversaContactEditModal minimalista, gate 3 chars e cadastro rápido", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
   });
@@ -62,11 +79,15 @@ describe("TNG-FK7 — ConversaContactEditModal & validadores CPF/CNPJ", () => {
     expect(isValidCpfCnpj("123456")).toBe(false);
   });
 
-  it("usa campo único inteligente: vincula Pessoa existente por nome/CPF, destaca duplicado e bloqueia DV inválido", async () => {
+  it("exige 3+ caracteres com debounce para buscar Pessoa e vincula por CPF ou nome", async () => {
     const user = userEvent.setup();
-    vi.spyOn(AXIOS_INSTANCE, "get").mockResolvedValue({
-      data: PERSONS_CATALOG,
-    } as never);
+    const getSpy = vi
+      .spyOn(AXIOS_INSTANCE, "get")
+      .mockImplementation(async (url: string, config?: unknown) => {
+        const res = mockPersonLookup(url, config as { params?: Record<string, unknown> });
+        if (res) return res as never;
+        return { data: [] } as never;
+      });
     const patchSpy = vi.spyOn(AXIOS_INSTANCE, "patch").mockResolvedValue({
       data: {
         ...BASE_CONTACT,
@@ -87,20 +108,42 @@ describe("TNG-FK7 — ConversaContactEditModal & validadores CPF/CNPJ", () => {
       />
     );
 
+    // 3 seções claras e nenhuma carga antecipada de /pessoas/list
+    expect(screen.getByTestId("contact-data-section")).toBeInTheDocument();
+    expect(screen.getByTestId("person-link-section")).toBeInTheDocument();
+    expect(screen.getByTestId("organization-link-section")).toBeInTheDocument();
+    expect(getSpy).not.toHaveBeenCalled();
+
     const searchInput = await screen.findByRole("textbox", {
       name: "Buscar Pessoa por nome, perfil, código ou CPF/CNPJ",
     });
-    expect(screen.queryByRole("tablist")).toBeNull();
 
-    // 1. Digitar CPF com DV inválido -> alerta inline e não habilita criação
+    // 1. Menos de 3 caracteres -> exibe dica e não chama API nem exibe lista
+    await user.type(searchInput, "Ma");
+    expect(screen.getByTestId("person-search-min-chars-hint")).toBeInTheDocument();
+    expect(screen.queryByTestId("person-search-results")).toBeNull();
+    await new Promise((r) => setTimeout(r, 380));
+    expect(getSpy).not.toHaveBeenCalled();
+
+    // 2. 3+ caracteres ("Mar") -> busca sob demanda após debounce e exibe resultado
+    await user.type(searchInput, "r");
+    await waitFor(() => {
+      expect(getSpy).toHaveBeenCalledWith(
+        "/api/v1/workspaces/ws-link-1/conversa/contacts/person-lookup",
+        { params: { q: "Mar", limit: 8 } }
+      );
+    });
+    expect(await screen.findByText(/MARIA CLARA PEREIRA/)).toBeInTheDocument();
+
+    // 3. Digitar CPF com DV inválido -> alerta inline e não habilita criação
+    await user.clear(searchInput);
     await user.type(searchInput, "12345678900");
     expect(await screen.findByRole("alert")).toHaveTextContent(/CPF ou CNPJ inválido/i);
-    expect(screen.queryByRole("button", { name: /Cadastrar nova Pessoa/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Cadastrar nova Pessoa com este/i })).toBeNull();
 
-    // 2. Digitar CPF já existente (52998224725) -> destaca correspondência exata sem permitir criação duplicada
+    // 4. Digitar CPF já existente (52998224725) -> match exato vincula e salva
     await user.clear(searchInput);
     await user.type(searchInput, "52998224725");
-    expect(screen.queryByRole("button", { name: /Cadastrar nova Pessoa/i })).toBeNull();
     const linkBtn = await screen.findByRole("button", { name: "Vincular Pessoa" });
     await user.click(linkBtn);
 
@@ -121,81 +164,93 @@ describe("TNG-FK7 — ConversaContactEditModal & validadores CPF/CNPJ", () => {
     expect(onSaved).toHaveBeenCalledTimes(1);
   });
 
-  it("permite cadastro rápido inline ao digitar CNPJ válido inédito com auto-consulta BrasilAPI", async () => {
+  it("permite cadastro rápido inline direto pelo botão (+ Cadastrar nova pessoa) sem sair do modal e por CNPJ inédito", async () => {
     const user = userEvent.setup();
-    const getSpy = vi.spyOn(AXIOS_INSTANCE, "get").mockImplementation(async (url: string) => {
-      if (url.includes("/pessoas/list")) {
-        return { data: PERSONS_CATALOG } as never;
-      }
-      if (url.includes("/brasilapi/cnpj/27865757000102")) {
-        return {
-          data: {
-            razao_social: "GLOBO COMUNICACAO E PARTICIPACOES S/A",
-            nome_fantasia: "TV Globo",
-            email: "contato@tvglobo.com.br",
-          },
-        } as never;
-      }
-      return { data: [] } as never;
-    });
+    const getSpy = vi
+      .spyOn(AXIOS_INSTANCE, "get")
+      .mockImplementation(async (url: string, config?: unknown) => {
+        const lookup = mockPersonLookup(url, config as { params?: Record<string, unknown> });
+        if (lookup) return lookup as never;
+        if (url.includes("/brasilapi/cnpj/27865757000102")) {
+          return {
+            data: {
+              razao_social: "GLOBO COMUNICACAO E PARTICIPACOES S/A",
+              nome_fantasia: "TV Globo",
+              email: "contato@tvglobo.com.br",
+            },
+          } as never;
+        }
+        return { data: [] } as never;
+      });
     const patchSpy = vi.spyOn(AXIOS_INSTANCE, "patch").mockResolvedValue({
       data: {
         ...BASE_CONTACT,
-        name: "TV Globo",
+        name: "Ana Teste",
         person_id: "pes-new-1",
+        person_name: "Ana Teste Completa",
+        person_code: 109,
+        person_doc_num: "52998224725",
       },
     } as never);
+    const onSaved = vi.fn();
 
     render(
       <ConversaContactEditModal
         open={true}
         workspaceId="ws-link-1"
-        contact={BASE_CONTACT}
+        contact={{ ...BASE_CONTACT, name: "Ana Teste" }}
         onClose={vi.fn()}
-        onSaved={vi.fn()}
+        onSaved={onSaved}
       />
     );
 
+    // 1. Abrir cadastro rápido diretamente pelo botão na seção 2 e cadastrar sem fechar o modal
+    await user.click(screen.getByTestId("open-quick-person-btn"));
+    const inlineForm = await screen.findByTestId("inline-quick-person-form");
+    await user.clear(within(inlineForm).getByPlaceholderText(/Ex: Maria Aparecida/i));
+    await user.type(
+      within(inlineForm).getByPlaceholderText(/Ex: Maria Aparecida/i),
+      "Ana Teste Completa"
+    );
+    await user.type(within(inlineForm).getByPlaceholderText(/CPF \(11\) ou CNPJ/i), "52998224725");
+    await user.click(screen.getByTestId("quick-person-submit-btn"));
+
+    await waitFor(() => {
+      expect(patchSpy).toHaveBeenCalledWith(
+        "/api/v1/workspaces/ws-link-1/conversa/contacts/ct-link-1",
+        expect.objectContaining({
+          create_person: {
+            name: "Ana Teste Completa",
+            person_type: "PF",
+            doc_num: "52998224725",
+            email: null,
+          },
+        })
+      );
+    });
+    expect(await screen.findByTestId("quick-person-created-note")).toBeInTheDocument();
+    expect(screen.getByTestId("linked-person-card")).toHaveTextContent(/#109 — Ana Teste Completa/);
+    expect(onSaved).not.toHaveBeenCalled();
+
+    // 2. Desvincular e testar CNPJ válido inédito com auto-consulta BrasilAPI
+    await user.click(within(screen.getByTestId("linked-person-card")).getByRole("button", { name: "Desvincular" }));
     const searchInput = await screen.findByRole("textbox", {
       name: "Buscar Pessoa por nome, perfil, código ou CPF/CNPJ",
     });
-
-    // CNPJ válido inédito: 27865757000102
     await user.type(searchInput, "27865757000102");
     const createBtn = await screen.findByRole("button", {
       name: /Cadastrar nova Pessoa com este CPF\/CNPJ/i,
     });
     await user.click(createBtn);
 
-    const inlineForm = await screen.findByTestId("inline-quick-person-form");
+    const inlineForm2 = await screen.findByTestId("inline-quick-person-form");
     await waitFor(() => {
       expect(getSpy).toHaveBeenCalledWith("/api/v1/brasilapi/cnpj/27865757000102");
     });
-
-    expect(
-      within(inlineForm).getByDisplayValue("GLOBO COMUNICACAO E PARTICIPACOES S/A")
-    ).toBeInTheDocument();
-    expect(within(inlineForm).getByDisplayValue("contato@tvglobo.com.br")).toBeInTheDocument();
-
-    await user.click(screen.getByRole("button", { name: "Salvar" }));
-    await waitFor(() => {
-      expect(patchSpy).toHaveBeenCalledWith(
-        "/api/v1/workspaces/ws-link-1/conversa/contacts/ct-link-1",
-        {
-          name: "TV Globo",
-          phone: "5531999990001",
-          create_person: {
-            name: "GLOBO COMUNICACAO E PARTICIPACOES S/A",
-            person_type: "PJ",
-            doc_num: "27865757000102",
-            email: "contato@tvglobo.com.br",
-          },
-        }
-      );
-    });
+    expect(within(inlineForm2).getByDisplayValue("contato@tvglobo.com.br")).toBeInTheDocument();
   });
 
-  it("permite vínculo N:1 com Organização PJ e exibe Auto-Cadastro curto (/c/) após Desvincular", async () => {
+  it("exige 3+ caracteres em Organização N:1 mantendo empresa vinculada visível e exibe Auto-Cadastro ao desvincular Pessoa", async () => {
     const user = userEvent.setup();
     const linkedContact: ConversaContactItem = {
       ...BASE_CONTACT,
@@ -206,9 +261,13 @@ describe("TNG-FK7 — ConversaContactEditModal & validadores CPF/CNPJ", () => {
       person_doc_num: "52998224725",
     };
 
-    vi.spyOn(AXIOS_INSTANCE, "get").mockResolvedValue({
-      data: PERSONS_CATALOG,
-    } as never);
+    const getSpy = vi
+      .spyOn(AXIOS_INSTANCE, "get")
+      .mockImplementation(async (url: string, config?: unknown) => {
+        const res = mockPersonLookup(url, config as { params?: Record<string, unknown> });
+        if (res) return res as never;
+        return { data: [] } as never;
+      });
     const patchSpy = vi.spyOn(AXIOS_INSTANCE, "patch").mockResolvedValue({
       data: {
         ...linkedContact,
@@ -245,16 +304,38 @@ describe("TNG-FK7 — ConversaContactEditModal & validadores CPF/CNPJ", () => {
       />
     );
 
-    // 1. Organização N:1 filtra PJ por padrão
     const orgSection = await screen.findByTestId("organization-link-section");
-    expect(within(orgSection).getByText(/JOÃO DA SILVA CONSTRUÇÕES LTDA/)).toBeInTheDocument();
+    expect(within(orgSection).getByTestId("org-search-min-chars-hint")).toBeInTheDocument();
+    expect(within(orgSection).queryByTestId("org-search-results")).toBeNull();
+
+    const orgInput = within(orgSection).getByRole("textbox", {
+      name: "Buscar Organização (PJ)",
+    });
+    await user.type(orgInput, "Jo");
+    await new Promise((r) => setTimeout(r, 380));
+    expect(getSpy).not.toHaveBeenCalled();
+
+    await user.type(orgInput, "ã");
+    await waitFor(() => {
+      expect(getSpy).toHaveBeenCalledWith(
+        "/api/v1/workspaces/ws-link-1/conversa/contacts/person-lookup",
+        { params: { q: "Joã", limit: 6, person_type: "PJ" } }
+      );
+    });
+    expect(
+      await within(orgSection).findByText(/JOÃO DA SILVA CONSTRUÇÕES LTDA/)
+    ).toBeInTheDocument();
     expect(within(orgSection).queryByText(/MARIA CLARA PEREIRA/)).toBeNull();
     await user.click(within(orgSection).getByRole("button", { name: /Vincular/ }));
+
+    // Limpar busca de empresa (< 3 chars) oculta a lista, mas mantém card da empresa vinculada visível
+    await user.clear(orgInput);
+    expect(within(orgSection).queryByTestId("org-search-results")).toBeNull();
     expect(await screen.findByTestId("linked-organization-card")).toHaveTextContent(
       /JOÃO DA SILVA CONSTRUÇÕES LTDA/
     );
 
-    // 2. Com Pessoa vinculada, seção inline de Auto-Cadastro fica oculta; ao Desvincular, aparece imediatamente
+    // Com Pessoa vinculada, seção inline de Auto-Cadastro fica oculta; ao Desvincular, aparece
     expect(screen.queryByTestId("inline-auto-cadastro-section")).toBeNull();
     const linkedCard = screen.getByTestId("linked-person-card");
     await user.click(within(linkedCard).getByRole("button", { name: "Desvincular" }));

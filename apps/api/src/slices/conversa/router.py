@@ -51,6 +51,7 @@ from src.slices.conversa.schemas import (
     ConversaMessageReactionRequest,
     ConversaMessageReactionResponse,
     ConversaMetaDiscoverRequest,
+    ConversaPersonLookupItem,
     ConversaResultsSummaryResponse,
     ConversaSidebarSummaryResponse,
     ConversaSocialInteractionCreate,
@@ -143,6 +144,7 @@ from src.slices.conversa.service import (
     remove_item_from_favorite_folder,
     reply_to_social_interaction,
     run_lab_simulation,
+    search_persons_for_contact_link,
     send_thread_message,
     set_sticker_favorite,
     sync_channel_connection,
@@ -383,6 +385,25 @@ async def create_contact_endpoint(
     _ = membership
     item = await create_contact(session, workspace_id, req)
     return ConversaContactResponse.model_validate(item)
+
+
+@router.get(
+    "/workspaces/{workspace_id}/conversa/contacts/person-lookup",
+    response_model=list[ConversaPersonLookupItem],
+    summary="Buscar pessoas e organizações (/pes) sob demanda para vínculo com contato (mínimo 3 caracteres)",
+)
+async def search_persons_for_contact_link_endpoint(
+    workspace_id: uuid.UUID,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.VIEWER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+    q: str = Query(default=""),
+    person_type: str | None = Query(default=None),
+    limit: int = Query(default=20, ge=1, le=50),
+) -> list[ConversaPersonLookupItem]:
+    _ = membership
+    return await search_persons_for_contact_link(
+        session, workspace_id, q=q, person_type=person_type, limit=limit
+    )
 
 
 @router.get(
