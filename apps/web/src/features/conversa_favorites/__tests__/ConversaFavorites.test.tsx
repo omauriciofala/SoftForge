@@ -426,13 +426,14 @@ describe("LX6-28B — Favoritos na sidebar do CRM (Grupos e Contatos)", () => {
       })
     ).toBeNull();
 
-    // Clica em + Adicionar na sub-sidebar e vincula Grupo Suporte Geral
+    // Clica em + Adicionar na sub-sidebar: oculta grp-1 (já na pasta) e mantém modal aberto após vincular grp-2
     await user.click(screen.getByTestId("conversa-favorites-add-group-btn"));
     await waitFor(() => {
       expect(
         screen.getByTestId("favorite-picker-add-group-grp-2")
       ).toBeInTheDocument();
     });
+    expect(screen.queryByTestId("favorite-picker-add-group-grp-1")).toBeNull();
     await user.click(screen.getByTestId("favorite-picker-add-group-grp-2"));
 
     await waitFor(() => {
@@ -440,6 +441,14 @@ describe("LX6-28B — Favoritos na sidebar do CRM (Grupos e Contatos)", () => {
         `/api/v1/workspaces/${mockWs.id}/conversa/favorites/folders/${folderGroup.id}/items`,
         { item_id: "grp-2" }
       );
+      expect(screen.queryByTestId("favorite-picker-add-group-grp-2")).toBeNull();
+    });
+    expect(screen.getByTestId("favorite-picker-added-groups-count")).toHaveTextContent(
+      "1 grupo adicionado"
+    );
+    await user.click(screen.getByRole("button", { name: "Concluir" }));
+    await waitFor(() => {
+      expect(screen.queryByText("Adicionar Grupo à Pasta")).toBeNull();
     });
 
     favRender.unmount();
@@ -862,6 +871,310 @@ describe("LX6-28B — Favoritos na sidebar do CRM (Grupos e Contatos)", () => {
     await waitFor(() => {
       expect(window.location.pathname).toBe("/crm/inbox");
       expect(window.location.search).toBe("?thread=CNV-0401");
+    });
+  });
+
+  it("oculta grupos já na pasta ao abrir e permite adicionar múltiplos grupos em sequência mantendo o modal aberto", async () => {
+    const user = userEvent.setup();
+    const folderGroup: ConversaFavoriteFolder = {
+      id: "folder-grp-multi",
+      workspace_id: mockWs.id,
+      name: "Chamados Giga",
+      slug: "chamados-giga",
+      target_type: "group",
+      sort_order: 0,
+      items_count: 1,
+      unread_count: 0,
+      created_at: "2026-12-07T10:00:00Z",
+      updated_at: "2026-12-07T10:00:00Z",
+    };
+
+    const allGroups = [
+      {
+        id: "grp-1",
+        workspace_id: mockWs.id,
+        group_jid: "120363000111@g.us",
+        instance_name: "NOC",
+        subject: "Grupo Já Vinculado",
+        description: null,
+        participant_count: 4,
+        is_monitored: false,
+        unread_count: 0,
+        last_message_at: "2026-12-07T10:00:00Z",
+        last_message_preview: "Ativo",
+        favorite_folder_id: folderGroup.id as string | null,
+        favorite_folder_name: folderGroup.name as string | null,
+      },
+      {
+        id: "grp-2",
+        workspace_id: mockWs.id,
+        group_jid: "120363000222@g.us",
+        instance_name: "NOC",
+        subject: "Grupo Fibra Norte",
+        description: null,
+        participant_count: 8,
+        is_monitored: true,
+        unread_count: 0,
+        last_message_at: "2026-12-07T11:00:00Z",
+        last_message_preview: "Link OK",
+        favorite_folder_id: null as string | null,
+        favorite_folder_name: null as string | null,
+      },
+      {
+        id: "grp-3",
+        workspace_id: mockWs.id,
+        group_jid: "120363000333@g.us",
+        instance_name: "Comercial",
+        subject: "Grupo Fibra Sul",
+        description: null,
+        participant_count: 6,
+        is_monitored: true,
+        unread_count: 0,
+        last_message_at: "2026-12-07T11:30:00Z",
+        last_message_preview: "Chamado aberto",
+        favorite_folder_id: "other-folder" as string | null,
+        favorite_folder_name: "Outra Pasta" as string | null,
+      },
+    ];
+
+    vi.spyOn(AXIOS_INSTANCE, "get").mockImplementation(async (url: string) => {
+      if (url.includes("/conversa/favorites/folders")) {
+        return { data: [folderGroup] } as never;
+      }
+      if (url.includes("/conversa/groups?") && url.includes("include_favorites=true")) {
+        return { data: allGroups.map((g) => ({ ...g })) } as never;
+      }
+      if (
+        url.includes("/conversa/groups?") &&
+        url.includes(`favorite_folder_id=${folderGroup.id}`)
+      ) {
+        return {
+          data: allGroups.filter((g) => g.favorite_folder_id === folderGroup.id),
+        } as never;
+      }
+      if (url.includes("/messages") || url.includes("/participants")) {
+        return { data: [] } as never;
+      }
+      return { data: [] } as never;
+    });
+
+    const assignSpy = vi
+      .spyOn(AXIOS_INSTANCE, "post")
+      .mockImplementation(async (url: string, payload?: unknown) => {
+        if (url.includes(`/conversa/favorites/folders/${folderGroup.id}/items`)) {
+          const itemId = (payload as { item_id: string }).item_id;
+          const target = allGroups.find((g) => g.id === itemId);
+          if (target) {
+            target.favorite_folder_id = folderGroup.id;
+            target.favorite_folder_name = folderGroup.name;
+          }
+          return { data: folderGroup } as never;
+        }
+        return { data: {} } as never;
+      });
+
+    window.history.replaceState(null, "", `/crm/favoritos/${folderGroup.slug}`);
+    renderWithQuery(
+      <RouterProvider>
+        <ConversaGroupsView favoriteFolder={folderGroup} />
+      </RouterProvider>
+    );
+
+    await user.click(await screen.findByTestId("conversa-favorites-add-group-btn"));
+
+    const dialog = await screen.findByRole("dialog");
+    await waitFor(() => {
+      expect(within(dialog).getByTestId("favorite-picker-add-group-grp-2")).toBeInTheDocument();
+      expect(within(dialog).getByTestId("favorite-picker-add-group-grp-3")).toBeInTheDocument();
+    });
+    expect(within(dialog).queryByTestId("favorite-picker-add-group-grp-1")).toBeNull();
+    expect(within(dialog).queryByText("Grupo Já Vinculado")).toBeNull();
+
+    // 1º grupo adicionado -> desaparece imediatamente e modal segue aberto
+    await user.click(screen.getByTestId("favorite-picker-add-group-grp-2"));
+    await waitFor(() => {
+      expect(screen.queryByTestId("favorite-picker-add-group-grp-2")).toBeNull();
+    });
+    expect(screen.getByText("Adicionar Grupo à Pasta")).toBeInTheDocument();
+    expect(screen.getByTestId("favorite-picker-add-group-grp-3")).toBeInTheDocument();
+    expect(screen.getByTestId("favorite-picker-added-groups-count")).toHaveTextContent(
+      "1 grupo adicionado"
+    );
+
+    // 2º grupo adicionado em sequência -> desaparece e exibe estado vazio + contador 2
+    await user.click(screen.getByTestId("favorite-picker-add-group-grp-3"));
+    await waitFor(() => {
+      expect(screen.queryByTestId("favorite-picker-add-group-grp-3")).toBeNull();
+    });
+    expect(assignSpy).toHaveBeenCalledTimes(2);
+    expect(screen.getByTestId("favorite-picker-added-groups-count")).toHaveTextContent(
+      "2 grupos adicionados"
+    );
+    expect(
+      screen.getByText("Todos os grupos disponíveis já estão nesta pasta.")
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Concluir" }));
+    await waitFor(() => {
+      expect(screen.queryByText("Adicionar Grupo à Pasta")).toBeNull();
+    });
+  });
+
+  it("oculta contatos já na pasta ao abrir e permite adicionar múltiplos contatos em sequência no modal Adicionar Contato à Pasta", async () => {
+    const user = userEvent.setup();
+    const folderContact: ConversaFavoriteFolder = {
+      id: "folder-cnt-multi",
+      workspace_id: mockWs.id,
+      name: "Operadoras Parceiras",
+      slug: "operadoras-parceiras",
+      target_type: "contact",
+      sort_order: 0,
+      items_count: 1,
+      unread_count: 0,
+      created_at: "2026-12-07T10:00:00Z",
+      updated_at: "2026-12-07T10:00:00Z",
+    };
+
+    const allContacts = [
+      {
+        id: "cnt-1",
+        workspace_id: mockWs.id,
+        name: "Contato Já Na Pasta",
+        name_source: "manual",
+        phone: "5511999990001",
+        wa_identity: "5511999990001@s.whatsapp.net",
+        channel: "whatsapp",
+        ficha: {},
+        favorite_folder_id: folderContact.id as string | null,
+        favorite_folder_name: folderContact.name as string | null,
+      },
+      {
+        id: "cnt-2",
+        workspace_id: mockWs.id,
+        name: "Contato NOC Giga",
+        name_source: "manual",
+        phone: "5511999990002",
+        wa_identity: "5511999990002@s.whatsapp.net",
+        channel: "whatsapp",
+        ficha: {},
+        favorite_folder_id: null as string | null,
+        favorite_folder_name: null as string | null,
+      },
+      {
+        id: "cnt-3",
+        workspace_id: mockWs.id,
+        name: "Contato Engenharia Giga",
+        name_source: "manual",
+        phone: "5511999990003",
+        wa_identity: "5511999990003@s.whatsapp.net",
+        channel: "whatsapp",
+        ficha: {},
+        favorite_folder_id: "other-cnt-folder" as string | null,
+        favorite_folder_name: "Outra Pasta" as string | null,
+      },
+    ];
+
+    vi.spyOn(AXIOS_INSTANCE, "get").mockImplementation(async (url: string) => {
+      if (url.includes(`/conversa/favorites/folders/${folderContact.id}/contacts`)) {
+        return {
+          data: allContacts
+            .filter((c) => c.favorite_folder_id === folderContact.id)
+            .map((c) => ({
+              contact_id: c.id,
+              contact_name: c.name,
+              contact_wa_identity: c.wa_identity,
+              contact_phone: c.phone,
+              contact_person_id: null,
+              contact_person_name: null,
+              channel: c.channel,
+              thread_id: `thr-${c.id}`,
+              thread_code: "CNV-0201",
+              status: "open",
+              unread_count: 0,
+              ai_paused: false,
+              window_open: true,
+              last_inbound_at: "2026-12-07T09:00:00Z",
+              last_message_at: "2026-12-07T09:05:00Z",
+              last_message_preview: "Olá",
+              last_message_direction: "inbound",
+              last_message_status: "delivered",
+              started_at: "2026-12-07T08:00:00Z",
+              closed_at: null,
+              messages_count: 1,
+              contact_favorite_folder_id: folderContact.id,
+              contact_favorite_folder_name: folderContact.name,
+            })),
+        } as never;
+      }
+      if (url.includes("/conversa/favorites/folders")) {
+        return { data: [folderContact] } as never;
+      }
+      if (url.endsWith("/conversa/contacts") || url.includes("/conversa/contacts?")) {
+        return { data: allContacts.map((c) => ({ ...c })) } as never;
+      }
+      if (url.includes("/conversa/agent/config")) {
+        return { data: { is_enabled: true } } as never;
+      }
+      return { data: [] } as never;
+    });
+
+    const assignSpy = vi
+      .spyOn(AXIOS_INSTANCE, "post")
+      .mockImplementation(async (url: string, payload?: unknown) => {
+        if (url.includes(`/conversa/favorites/folders/${folderContact.id}/items`)) {
+          const itemId = (payload as { item_id: string }).item_id;
+          const target = allContacts.find((c) => c.id === itemId);
+          if (target) {
+            target.favorite_folder_id = folderContact.id;
+            target.favorite_folder_name = folderContact.name;
+          }
+          return { data: folderContact } as never;
+        }
+        return { data: {} } as never;
+      });
+
+    window.history.replaceState(null, "", `/crm/favoritos/${folderContact.slug}`);
+    renderWithQuery(
+      <RouterProvider>
+        <ConversaInboxView favoriteFolder={folderContact} />
+      </RouterProvider>
+    );
+
+    await user.click(await screen.findByTestId("conversa-favorites-add-contact-btn"));
+
+    await waitFor(() => {
+      expect(screen.getByTestId("favorite-picker-add-contact-cnt-2")).toBeInTheDocument();
+      expect(screen.getByTestId("favorite-picker-add-contact-cnt-3")).toBeInTheDocument();
+    });
+    expect(screen.queryByTestId("favorite-picker-add-contact-cnt-1")).toBeNull();
+
+    // 1º contato adicionado -> desaparece imediatamente e modal permanece aberto
+    await user.click(screen.getByTestId("favorite-picker-add-contact-cnt-2"));
+    await waitFor(() => {
+      expect(screen.queryByTestId("favorite-picker-add-contact-cnt-2")).toBeNull();
+    });
+    expect(screen.getByText("Adicionar Contato à Pasta")).toBeInTheDocument();
+    expect(screen.getByTestId("favorite-picker-add-contact-cnt-3")).toBeInTheDocument();
+    expect(screen.getByTestId("favorite-picker-added-contacts-count")).toHaveTextContent(
+      "1 contato adicionado"
+    );
+
+    // 2º contato adicionado em sequência
+    await user.click(screen.getByTestId("favorite-picker-add-contact-cnt-3"));
+    await waitFor(() => {
+      expect(screen.queryByTestId("favorite-picker-add-contact-cnt-3")).toBeNull();
+    });
+    expect(assignSpy).toHaveBeenCalledTimes(2);
+    expect(screen.getByTestId("favorite-picker-added-contacts-count")).toHaveTextContent(
+      "2 contatos adicionados"
+    );
+    expect(
+      screen.getByText("Todos os contatos disponíveis já estão nesta pasta.")
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Concluir" }));
+    await waitFor(() => {
+      expect(screen.queryByText("Adicionar Contato à Pasta")).toBeNull();
     });
   });
 });

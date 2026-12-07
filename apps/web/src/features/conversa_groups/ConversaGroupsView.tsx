@@ -1331,7 +1331,8 @@ export const ConversaGroupsView: React.FC<ConversaGroupsViewProps> = ({
   const [pickerGroups, setPickerGroups] = useState<ConversaGroupItem[]>([]);
   const [loadingPickerGroups, setLoadingPickerGroups] = useState(false);
   const [pickerSearch, setPickerSearch] = useState("");
-  const [assigningPickerGroupId, setAssigningPickerGroupId] = useState<string | null>(null);
+  const [assigningPickerGroupIds, setAssigningPickerGroupIds] = useState<string[]>([]);
+  const [addedPickerGroupsCount, setAddedPickerGroupsCount] = useState(0);
   const [pickerError, setPickerError] = useState<string | null>(null);
 
   // Right Ficha do Grupo Panel (Retrátil — inicia fechado como no WhatsApp Web)
@@ -2489,6 +2490,8 @@ export const ConversaGroupsView: React.FC<ConversaGroupsViewProps> = ({
     if (!activeWorkspace || !favoriteFolderId || !canEditFavorites) return;
     setPickerSearch("");
     setPickerError(null);
+    setAssigningPickerGroupIds([]);
+    setAddedPickerGroupsCount(0);
     setIsAddToFolderOpen(true);
     setLoadingPickerGroups(true);
     try {
@@ -2507,8 +2510,10 @@ export const ConversaGroupsView: React.FC<ConversaGroupsViewProps> = ({
   }, [activeWorkspace, favoriteFolderId, canEditFavorites]);
 
   const handleAssignPickerGroup = async (groupId: string) => {
-    if (!activeWorkspace || !favoriteFolderId || assigningPickerGroupId) return;
-    setAssigningPickerGroupId(groupId);
+    if (!activeWorkspace || !favoriteFolderId || assigningPickerGroupIds.includes(groupId)) {
+      return;
+    }
+    setAssigningPickerGroupIds((prev) => (prev.includes(groupId) ? prev : [...prev, groupId]));
     setPickerError(null);
     try {
       await conversaFavoritesApi.assignItem(
@@ -2516,32 +2521,46 @@ export const ConversaGroupsView: React.FC<ConversaGroupsViewProps> = ({
         favoriteFolderId,
         groupId
       );
+      setPickerGroups((prev) =>
+        prev.map((g) =>
+          g.id === groupId
+            ? {
+                ...g,
+                favorite_folder_id: favoriteFolderId,
+                favorite_folder_name: favoriteFolder?.name ?? g.favorite_folder_name,
+              }
+            : g
+        )
+      );
+      setAddedPickerGroupsCount((prev) => prev + 1);
       notifyConversaFavoritesChanged(activeWorkspace.id);
       void queryClient?.invalidateQueries({
         queryKey: conversaFavoritesKeys.workspace(activeWorkspace.id),
       });
-      await fetchGroups({ force: true });
-      setSelectedGroupId(groupId);
-      setIsAddToFolderOpen(false);
+      await fetchGroups({ silent: true, force: true });
+      setSelectedGroupId((curr) => curr || groupId);
     } catch (err) {
       setPickerError(
         extractApiError(err, "Não foi possível adicionar o grupo à pasta.")
       );
     } finally {
-      setAssigningPickerGroupId(null);
+      setAssigningPickerGroupIds((prev) => prev.filter((id) => id !== groupId));
     }
   };
 
   const filteredPickerGroups = useMemo(() => {
+    const available = pickerGroups.filter(
+      (g) => g.favorite_folder_id !== favoriteFolderId
+    );
     const q = pickerSearch.trim().toLowerCase();
-    if (!q) return pickerGroups;
-    return pickerGroups.filter(
+    if (!q) return available;
+    return available.filter(
       (g) =>
         g.subject.toLowerCase().includes(q) ||
         g.group_jid.toLowerCase().includes(q) ||
         g.instance_name.toLowerCase().includes(q)
     );
-  }, [pickerGroups, pickerSearch]);
+  }, [pickerGroups, pickerSearch, favoriteFolderId]);
 
   const handleAfterGroupMessageSent = useCallback(async () => {
     const gid = selectedGroupIdRef.current;
@@ -3758,12 +3777,12 @@ export const ConversaGroupsView: React.FC<ConversaGroupsViewProps> = ({
         <Modal
           open={isAddToFolderOpen}
           onClose={() => {
-            if (!assigningPickerGroupId) setIsAddToFolderOpen(false);
+            if (assigningPickerGroupIds.length === 0) setIsAddToFolderOpen(false);
           }}
           title="Adicionar Grupo à Pasta"
           subtitle={
             favoriteFolder
-              ? `Vincular grupo em ${favoriteFolder.name}.`
+              ? `Vincular grupos em ${favoriteFolder.name}.`
               : undefined
           }
           size="md"
@@ -3778,15 +3797,25 @@ export const ConversaGroupsView: React.FC<ConversaGroupsViewProps> = ({
             />
           }
           footer={
-            <div className="flex w-full items-center justify-end">
+            <div className="flex w-full items-center justify-between gap-3">
+              <span
+                className="text-xs text-muted-foreground"
+                data-testid="favorite-picker-added-groups-count"
+              >
+                {addedPickerGroupsCount > 0
+                  ? addedPickerGroupsCount === 1
+                    ? "1 grupo adicionado"
+                    : `${addedPickerGroupsCount} grupos adicionados`
+                  : ""}
+              </span>
               <Button
                 type="button"
-                variant="outline"
+                variant={addedPickerGroupsCount > 0 ? "default" : "outline"}
                 size="sm"
                 onClick={() => setIsAddToFolderOpen(false)}
-                disabled={Boolean(assigningPickerGroupId)}
+                disabled={assigningPickerGroupIds.length > 0}
               >
-                Fechar
+                {addedPickerGroupsCount > 0 ? "Concluir" : "Fechar"}
               </Button>
             </div>
           }
@@ -3806,13 +3835,14 @@ export const ConversaGroupsView: React.FC<ConversaGroupsViewProps> = ({
               </div>
             ) : filteredPickerGroups.length === 0 ? (
               <div className="py-8 text-center text-xs text-muted-foreground">
-                Nenhum grupo encontrado.
+                {pickerSearch.trim()
+                  ? "Nenhum grupo encontrado."
+                  : "Todos os grupos disponíveis já estão nesta pasta."}
               </div>
             ) : (
               <div className="divide-y divide-border/60 rounded-lg border border-border/60">
                 {filteredPickerGroups.map((g) => {
-                  const isInCurrentFolder =
-                    g.favorite_folder_id === favoriteFolderId;
+                  const isAssigning = assigningPickerGroupIds.includes(g.id);
                   return (
                     <div
                       key={g.id}
@@ -3825,7 +3855,7 @@ export const ConversaGroupsView: React.FC<ConversaGroupsViewProps> = ({
                         <div className="text-[11px] text-muted-foreground truncate">
                           <span className="font-mono">{g.group_jid}</span> ·{" "}
                           {g.instance_name}
-                          {g.favorite_folder_name && !isInCurrentFolder
+                          {g.favorite_folder_name
                             ? ` · Em: ${g.favorite_folder_name}`
                             : ""}
                         </div>
@@ -3833,19 +3863,13 @@ export const ConversaGroupsView: React.FC<ConversaGroupsViewProps> = ({
                       <Button
                         type="button"
                         size="sm"
-                        variant={isInCurrentFolder ? "outline" : "default"}
-                        disabled={
-                          isInCurrentFolder || Boolean(assigningPickerGroupId)
-                        }
+                        variant="default"
+                        disabled={isAssigning}
                         data-testid={`favorite-picker-add-group-${g.id}`}
                         onClick={() => void handleAssignPickerGroup(g.id)}
                         className="h-7 px-2.5 text-xs shrink-0"
                       >
-                        {isInCurrentFolder
-                          ? "Nesta pasta"
-                          : assigningPickerGroupId === g.id
-                            ? "Adicionando..."
-                            : "Adicionar"}
+                        {isAssigning ? "Adicionando..." : "Adicionar"}
                       </Button>
                     </div>
                   );

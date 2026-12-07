@@ -1351,7 +1351,8 @@ export const ConversaInboxView: React.FC<ConversaInboxViewProps> = ({
   const [pickerContacts, setPickerContacts] = useState<ConversaContactItem[]>([]);
   const [loadingPickerContacts, setLoadingPickerContacts] = useState(false);
   const [pickerSearch, setPickerSearch] = useState("");
-  const [assigningPickerContactId, setAssigningPickerContactId] = useState<string | null>(null);
+  const [assigningPickerContactIds, setAssigningPickerContactIds] = useState<string[]>([]);
+  const [addedPickerContactIds, setAddedPickerContactIds] = useState<string[]>([]);
   const [pickerError, setPickerError] = useState<string | null>(null);
 
   const [globalAiEnabled, setGlobalAiEnabled] = useState(true);
@@ -2632,6 +2633,8 @@ export const ConversaInboxView: React.FC<ConversaInboxViewProps> = ({
     if (!activeWorkspace || !favoriteFolderId || !canEditFavorites) return;
     setPickerSearch("");
     setPickerError(null);
+    setAssigningPickerContactIds([]);
+    setAddedPickerContactIds([]);
     setIsAddToFolderOpen(true);
   }, [activeWorkspace, favoriteFolderId, canEditFavorites]);
 
@@ -2674,8 +2677,12 @@ export const ConversaInboxView: React.FC<ConversaInboxViewProps> = ({
   }, [isFavoriteMode, isAddToFolderOpen, activeWorkspace, pickerSearch]);
 
   const handleAssignPickerContact = async (contactId: string) => {
-    if (!activeWorkspace || !favoriteFolderId || assigningPickerContactId) return;
-    setAssigningPickerContactId(contactId);
+    if (!activeWorkspace || !favoriteFolderId || assigningPickerContactIds.includes(contactId)) {
+      return;
+    }
+    setAssigningPickerContactIds((prev) =>
+      prev.includes(contactId) ? prev : [...prev, contactId]
+    );
     setPickerError(null);
     try {
       await conversaFavoritesApi.assignItem(
@@ -2683,31 +2690,49 @@ export const ConversaInboxView: React.FC<ConversaInboxViewProps> = ({
         favoriteFolderId,
         contactId
       );
-      selectedContactIdRef.current = contactId;
+      selectedContactIdRef.current = selectedContactIdRef.current || contactId;
+      setPickerContacts((prev) =>
+        prev.map((c) =>
+          c.id === contactId
+            ? {
+                ...c,
+                favorite_folder_id: favoriteFolderId,
+                favorite_folder_name: favoriteFolder?.name ?? c.favorite_folder_name,
+              }
+            : c
+        )
+      );
+      setAddedPickerContactIds((prev) =>
+        prev.includes(contactId) ? prev : [...prev, contactId]
+      );
       notifyConversaFavoritesChanged(activeWorkspace.id);
       void queryClient?.invalidateQueries({
         queryKey: conversaFavoritesKeys.workspace(activeWorkspace.id),
       });
-      await fetchThreads({ force: true });
-      setIsAddToFolderOpen(false);
+      await fetchThreads({ silent: true, force: true });
     } catch {
       setPickerError("Não foi possível adicionar o contato à pasta.");
     } finally {
-      setAssigningPickerContactId(null);
+      setAssigningPickerContactIds((prev) => prev.filter((id) => id !== contactId));
     }
   };
 
   const filteredPickerContacts = useMemo(() => {
+    const available = pickerContacts.filter(
+      (c) =>
+        c.favorite_folder_id !== favoriteFolderId &&
+        !addedPickerContactIds.includes(c.id)
+    );
     const q = pickerSearch.trim().toLowerCase();
-    if (!q) return pickerContacts;
-    return pickerContacts.filter(
+    if (!q) return available;
+    return available.filter(
       (c) =>
         c.name.toLowerCase().includes(q) ||
         (c.phone && c.phone.toLowerCase().includes(q)) ||
         c.wa_identity.toLowerCase().includes(q) ||
         (c.person_name && c.person_name.toLowerCase().includes(q))
     );
-  }, [pickerContacts, pickerSearch]);
+  }, [pickerContacts, pickerSearch, favoriteFolderId, addedPickerContactIds]);
 
   const copyThreadRef = useCallback((value: string, kind: "code" | "link") => {
     if (typeof navigator !== "undefined" && navigator.clipboard) {
@@ -4147,12 +4172,12 @@ export const ConversaInboxView: React.FC<ConversaInboxViewProps> = ({
         <Modal
           open={isAddToFolderOpen}
           onClose={() => {
-            if (!assigningPickerContactId) setIsAddToFolderOpen(false);
+            if (assigningPickerContactIds.length === 0) setIsAddToFolderOpen(false);
           }}
           title="Adicionar Contato à Pasta"
           subtitle={
             favoriteFolder
-              ? `Vincular contato em ${favoriteFolder.name}.`
+              ? `Vincular contatos em ${favoriteFolder.name}.`
               : undefined
           }
           size="md"
@@ -4167,15 +4192,25 @@ export const ConversaInboxView: React.FC<ConversaInboxViewProps> = ({
             />
           }
           footer={
-            <div className="flex w-full items-center justify-end">
+            <div className="flex w-full items-center justify-between gap-3">
+              <span
+                className="text-xs text-muted-foreground"
+                data-testid="favorite-picker-added-contacts-count"
+              >
+                {addedPickerContactIds.length > 0
+                  ? addedPickerContactIds.length === 1
+                    ? "1 contato adicionado"
+                    : `${addedPickerContactIds.length} contatos adicionados`
+                  : ""}
+              </span>
               <Button
                 type="button"
-                variant="outline"
+                variant={addedPickerContactIds.length > 0 ? "default" : "outline"}
                 size="sm"
                 onClick={() => setIsAddToFolderOpen(false)}
-                disabled={Boolean(assigningPickerContactId)}
+                disabled={assigningPickerContactIds.length > 0}
               >
-                Fechar
+                {addedPickerContactIds.length > 0 ? "Concluir" : "Fechar"}
               </Button>
             </div>
           }
@@ -4195,13 +4230,14 @@ export const ConversaInboxView: React.FC<ConversaInboxViewProps> = ({
               </div>
             ) : filteredPickerContacts.length === 0 ? (
               <div className="py-8 text-center text-xs text-muted-foreground">
-                Nenhum contato encontrado.
+                {pickerSearch.trim()
+                  ? "Nenhum contato encontrado."
+                  : "Todos os contatos disponíveis já estão nesta pasta."}
               </div>
             ) : (
               <div className="divide-y divide-border/60 rounded-lg border border-border/60">
                 {filteredPickerContacts.map((c) => {
-                  const isInCurrentFolder =
-                    c.favorite_folder_id === favoriteFolderId;
+                  const isAssigning = assigningPickerContactIds.includes(c.id);
                   return (
                     <div
                       key={c.id}
@@ -4216,7 +4252,7 @@ export const ConversaInboxView: React.FC<ConversaInboxViewProps> = ({
                             {c.phone || c.wa_identity}
                           </span>{" "}
                           · {formatChannelLabel(c.channel)}
-                          {c.favorite_folder_name && !isInCurrentFolder
+                          {c.favorite_folder_name
                             ? ` · Em: ${c.favorite_folder_name}`
                             : ""}
                         </div>
@@ -4224,19 +4260,13 @@ export const ConversaInboxView: React.FC<ConversaInboxViewProps> = ({
                       <Button
                         type="button"
                         size="sm"
-                        variant={isInCurrentFolder ? "outline" : "default"}
-                        disabled={
-                          isInCurrentFolder || Boolean(assigningPickerContactId)
-                        }
+                        variant="default"
+                        disabled={isAssigning}
                         data-testid={`favorite-picker-add-contact-${c.id}`}
                         onClick={() => void handleAssignPickerContact(c.id)}
                         className="h-7 px-2.5 text-xs shrink-0"
                       >
-                        {isInCurrentFolder
-                          ? "Nesta pasta"
-                          : assigningPickerContactId === c.id
-                            ? "Adicionando..."
-                            : "Adicionar"}
+                        {isAssigning ? "Adicionando..." : "Adicionar"}
                       </Button>
                     </div>
                   );
