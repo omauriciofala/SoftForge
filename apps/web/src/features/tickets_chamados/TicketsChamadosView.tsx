@@ -124,6 +124,7 @@ export function TicketsChamadosView() {
       return (
         item.protocol.toLowerCase().includes(q) ||
         item.title.toLowerCase().includes(q) ||
+        (item.requester_name || "").toLowerCase().includes(q) ||
         (item.customer_name || "").toLowerCase().includes(q) ||
         (item.city || "").toLowerCase().includes(q) ||
         (item.equipment_label || "").toLowerCase().includes(q)
@@ -133,8 +134,8 @@ export function TicketsChamadosView() {
 
   const requesterOptions = useMemo(() => {
     const persons = data?.persons || [];
-    const customers = persons.filter((p) => p.is_customer);
-    const list = [...customers];
+    const requesters = persons.filter((p) => p.is_requester);
+    const list = [...requesters];
     if (requesterPersonId && !list.some((p) => p.id === requesterPersonId)) {
       const fallbackPerson = persons.find((p) => p.id === requesterPersonId);
       if (fallbackPerson) {
@@ -153,21 +154,21 @@ export function TicketsChamadosView() {
     if (!requesterPersonId) {
       return { availableDepots: allDepots, isDepotsFilteredByRequester: false };
     }
-    const matched = allDepots.filter((d) => d.requester_person_id === requesterPersonId);
-    if (matched.length > 0) {
-      return { availableDepots: matched, isDepotsFilteredByRequester: true };
-    }
-    return { availableDepots: allDepots, isDepotsFilteredByRequester: false };
+    const allowed = allDepots.filter(
+      (d) => d.requester_person_id === requesterPersonId || !d.requester_person_id
+    );
+    return { availableDepots: allowed, isDepotsFilteredByRequester: true };
   }, [data?.depots, requesterPersonId]);
 
   const handleRequesterChange = (nextRequesterId: string) => {
     setRequesterPersonId(nextRequesterId);
     setFormError(null);
     const allDepots = data?.depots || [];
-    const matched = nextRequesterId
-      ? allDepots.filter((d) => d.requester_person_id === nextRequesterId)
-      : [];
-    const nextValidDepots = matched.length > 0 ? matched : allDepots;
+    const nextValidDepots = nextRequesterId
+      ? allDepots.filter(
+          (d) => d.requester_person_id === nextRequesterId || !d.requester_person_id
+        )
+      : allDepots;
     const validIds = new Set(nextValidDepots.map((d) => d.id));
     if (popADepotId && !validIds.has(popADepotId)) {
       setPopADepotId("");
@@ -437,7 +438,7 @@ export function TicketsChamadosView() {
           <div className="flex flex-wrap items-center gap-2 flex-1">
             <div className="w-full sm:w-72">
               <ClearableInput
-                placeholder="Buscar protocolo, título, cliente, cidade..."
+                placeholder="Buscar protocolo, título, solicitante, cliente, cidade..."
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 onClear={() => setSearch("")}
@@ -493,7 +494,7 @@ export function TicketsChamadosView() {
                 <th className="px-3 py-2.5">Protocolo</th>
                 <th className="px-3 py-2.5">Chamado & Facilidade</th>
                 <th className="px-3 py-2.5">Segmento / Canal</th>
-                <th className="px-3 py-2.5">Cliente & Localidade</th>
+                <th className="px-3 py-2.5">Solicitante / Cliente & Localidade</th>
                 <th className="px-3 py-2.5">Prioridade</th>
                 <th className="px-3 py-2.5">Status</th>
                 <th className="px-3 py-2.5">Vínculos 360°</th>
@@ -583,9 +584,16 @@ export function TicketsChamadosView() {
                       </div>
                     </td>
                     <td className="px-3 py-2.5">
-                      <div className="font-medium text-foreground truncate max-w-[180px]">
-                        {item.customer_name || item.assigned_name || "Rede Interna"}
+                      <div className="font-medium text-foreground truncate max-w-[190px]">
+                        {item.requester_name || item.customer_name || item.assigned_name || "Rede Interna"}
                       </div>
+                      {item.requester_name &&
+                        item.customer_name &&
+                        item.customer_name !== item.requester_name && (
+                          <div className="text-[11px] text-muted-foreground truncate max-w-[190px]">
+                            Cliente: {item.customer_name}
+                          </div>
+                        )}
                       <div className="text-[11px] text-muted-foreground">
                         {[item.city, item.state].filter(Boolean).join("/") || "—"}
                       </div>
@@ -704,6 +712,7 @@ export function TicketsChamadosView() {
                 <div className="grid">
                   <div
                     aria-hidden={activeTab !== "GERAL"}
+                    {...(activeTab !== "GERAL" ? ({ inert: "" } as Record<string, unknown>) : {})}
                     className={`col-start-1 row-start-1 space-y-4 ${
                       activeTab === "GERAL" ? "" : "invisible pointer-events-none select-none"
                     }`}
@@ -848,6 +857,7 @@ export function TicketsChamadosView() {
 
                   <div
                     aria-hidden={activeTab !== "CLIENTE"}
+                    {...(activeTab !== "CLIENTE" ? ({ inert: "" } as Record<string, unknown>) : {})}
                     className={`col-start-1 row-start-1 space-y-4 ${
                       activeTab === "CLIENTE" ? "" : "invisible pointer-events-none select-none"
                     }`}
@@ -927,13 +937,14 @@ export function TicketsChamadosView() {
 
                   <div
                     aria-hidden={activeTab !== "FACILIDADES"}
+                    {...(activeTab !== "FACILIDADES" ? ({ inert: "" } as Record<string, unknown>) : {})}
                     className={`col-start-1 row-start-1 space-y-4 ${
                       activeTab === "FACILIDADES" ? "" : "invisible pointer-events-none select-none"
                     }`}
                   >
                     {isDepotsFilteredByRequester && (
                       <div className="text-[11px] text-muted-foreground rounded-md border border-border/70 bg-muted/20 px-3 py-1.5">
-                        Depósitos/POPs filtrados automaticamente pelo Solicitante selecionado.
+                        Exibindo depósitos/POPs vinculados ao Solicitante selecionado e depósitos globais.
                       </div>
                     )}
 
@@ -1020,6 +1031,7 @@ export function TicketsChamadosView() {
 
                   <div
                     aria-hidden={activeTab !== "EXTERNO"}
+                    {...(activeTab !== "EXTERNO" ? ({ inert: "" } as Record<string, unknown>) : {})}
                     className={`col-start-1 row-start-1 space-y-4 ${
                       activeTab === "EXTERNO" ? "" : "invisible pointer-events-none select-none"
                     }`}
