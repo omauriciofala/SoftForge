@@ -156,6 +156,7 @@ SLICE_WEB_FEATURES: dict[str, tuple[str, ...]] = {
     "tickets": (
         "tickets_acionamentos",
         "tickets_canais_sla",
+        "tickets_categorias",
         "tickets_chamados",
         "tickets_segmentos",
         "tickets_status",
@@ -204,6 +205,7 @@ MIGRATION_SLICE_MAP: dict[str, str] = {
     "0071_add_dev_task_agent_conversation": "dev_tasks",
     "0073_add_webmail_smtp_from_email": "webmail",
     "0074_add_conversa_group_sender_stamp": "whatsapp",
+    "0078_add_tickets_categories": "tickets",
 }
 
 # Skills exclusivas da instância-mãe softforge.redepronta.com (removidas ao gerar fork derivado)

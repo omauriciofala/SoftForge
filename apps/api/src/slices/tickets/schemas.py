@@ -7,6 +7,32 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, Field
 
 
+class TicketsCategoryBase(BaseModel):
+    code: str
+    name: str
+    is_active: bool = True
+    description: str | None = None
+
+
+class TicketsCategoryCreate(TicketsCategoryBase):
+    pass
+
+
+class TicketsCategoryUpdate(BaseModel):
+    code: str | None = None
+    name: str | None = None
+    is_active: bool | None = None
+    description: str | None = None
+
+
+class TicketsCategoryRead(TicketsCategoryBase):
+    model_config = ConfigDict(from_attributes=True)
+    id: uuid.UUID
+    workspace_id: uuid.UUID
+    created_at: datetime
+    updated_at: datetime
+
+
 class TicketsSegmentBase(BaseModel):
     code: str = "SEG-01"
     name: str
@@ -410,6 +436,7 @@ class TicketsRefOption(BaseModel):
 
 class TicketsBootstrapResponse(BaseModel):
     kpis: TicketsKpisSummary
+    categories: list[TicketsCategoryRead] = Field(default_factory=list)
     segments: list[TicketsSegmentRead]
     channels: list[TicketsChannelRead]
     status_configs: list[TicketsStatusConfigRead]
