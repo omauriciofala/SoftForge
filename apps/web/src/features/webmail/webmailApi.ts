@@ -4,6 +4,7 @@ export type WebmailAccountType = "personal" | "shared";
 export type WebmailSmtpSecurity = "starttls" | "ssl" | "none";
 export type WebmailSendMode = "personal_smtp" | "shared_account";
 export type WebmailThreadScope = "personal" | "shared" | "all";
+export type WebmailContactDirection = "all" | "received" | "sent";
 
 export type WebmailActionType =
   | "mark_read"
@@ -202,14 +203,37 @@ export interface WebmailThreadSummary {
   has_attachment: boolean;
   message_count: number;
   mailbox_ids: string[];
+  folder_roles?: string[];
   sender_person_id: string | null;
   sender_person_name: string | null;
+  sender_person_slug?: string | null;
 }
 
 export interface WebmailThreadListResponse {
   items: WebmailThreadSummary[];
   total: number;
   has_more: boolean;
+}
+
+export interface WebmailContactItem {
+  id: string;
+  slug: string;
+  name: string;
+  profile_name: string | null;
+  person_type: string;
+  email: string;
+  mobile_phone: string | null;
+  whatsapp_phone: string | null;
+  city: string | null;
+  state: string | null;
+  status: string;
+}
+
+export interface WebmailContactListResponse {
+  items: WebmailContactItem[];
+  total: number;
+  limit: number;
+  offset: number;
 }
 
 export interface WebmailMessageDetail {
@@ -236,6 +260,7 @@ export interface WebmailMessageDetail {
   references: string[];
   sender_person_id: string | null;
   sender_person_name: string | null;
+  sender_person_slug?: string | null;
 }
 
 export interface WebmailThreadDetailResponse {
@@ -450,6 +475,24 @@ export const webmailKeys = {
     }
   ) => ["webmail", workspaceId, "threads", params] as const,
   smtpConfig: (workspaceId: string) => ["webmail", workspaceId, "smtp-config"] as const,
+  contacts: (
+    workspaceId: string,
+    params: { q?: string; personType?: string; limit?: number; offset?: number }
+  ) => ["webmail", workspaceId, "contacts", params] as const,
+  contact: (workspaceId: string, contactRef: string) =>
+    ["webmail", workspaceId, "contact", contactRef] as const,
+  contactThreads: (
+    workspaceId: string,
+    contactRef: string,
+    params: {
+      direction?: WebmailContactDirection;
+      accountId?: string;
+      q?: string;
+      hasAttachment?: boolean;
+      limit?: number;
+      offset?: number;
+    }
+  ) => ["webmail", workspaceId, "contact-threads", contactRef, params] as const,
   thread: (workspaceId: string, accountId: string, threadId: string) =>
     ["webmail", workspaceId, "thread", accountId, threadId] as const,
   signatures: (workspaceId: string) => ["webmail", workspaceId, "signatures"] as const,
@@ -877,6 +920,62 @@ export const webmailApi = {
     const res = await AXIOS_INSTANCE.put<WebmailAccountSummary>(
       `${base(workspaceId)}/admin/accounts/${accountId}/members`,
       { members }
+    );
+    return res.data;
+  },
+
+  listContacts: async (
+    workspaceId: string,
+    params: { q?: string; personType?: string; limit?: number; offset?: number } = {}
+  ): Promise<WebmailContactListResponse> => {
+    const res = await AXIOS_INSTANCE.get<WebmailContactListResponse>(
+      `${base(workspaceId)}/contacts`,
+      {
+        params: {
+          q: params.q || undefined,
+          person_type: params.personType || undefined,
+          limit: params.limit ?? 25,
+          offset: params.offset ?? 0,
+        },
+      }
+    );
+    return res.data;
+  },
+
+  getContact: async (
+    workspaceId: string,
+    contactRef: string
+  ): Promise<WebmailContactItem> => {
+    const res = await AXIOS_INSTANCE.get<WebmailContactItem>(
+      `${base(workspaceId)}/contacts/${encodeURIComponent(contactRef)}`
+    );
+    return res.data;
+  },
+
+  listContactThreads: async (
+    workspaceId: string,
+    contactRef: string,
+    params: {
+      direction?: WebmailContactDirection;
+      accountId?: string;
+      q?: string;
+      hasAttachment?: boolean;
+      limit?: number;
+      offset?: number;
+    } = {}
+  ): Promise<WebmailThreadListResponse> => {
+    const res = await AXIOS_INSTANCE.get<WebmailThreadListResponse>(
+      `${base(workspaceId)}/contacts/${encodeURIComponent(contactRef)}/threads`,
+      {
+        params: {
+          direction: params.direction ?? "all",
+          account_id: params.accountId ?? "all",
+          q: params.q || undefined,
+          has_attachment: params.hasAttachment ?? false,
+          limit: params.limit ?? 35,
+          offset: params.offset ?? 0,
+        },
+      }
     );
     return res.data;
   },

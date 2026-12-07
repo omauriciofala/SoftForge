@@ -44,6 +44,9 @@ from src.slices.webmail.schemas import (
     WebmailAdminAccountCreate,
     WebmailAdminAccountUpdate,
     WebmailAttachmentItem,
+    WebmailContactDirection,
+    WebmailContactItem,
+    WebmailContactListResponse,
     WebmailDnsRecordItem,
     WebmailDomainCreate,
     WebmailDomainRead,
@@ -469,21 +472,26 @@ async def _resolve_pessoas_by_emails(
     session: AsyncSession,
     workspace_id: uuid.UUID,
     emails: set[str],
-) -> dict[str, tuple[uuid.UUID, str]]:
+) -> dict[str, tuple[uuid.UUID, str, str]]:
     if not emails or PessoasPerson is None:
         return {}
     lowered = [e.strip().lower() for e in emails if e.strip()]
     if not lowered:
         return {}
-    stmt = select(PessoasPerson.id, PessoasPerson.name, PessoasPerson.ct_main_email).where(
+    stmt = select(
+        PessoasPerson.id,
+        PessoasPerson.name,
+        PessoasPerson.slug,
+        PessoasPerson.ct_main_email,
+    ).where(
         PessoasPerson.workspace_id == workspace_id,
         PessoasPerson.is_trashed.is_(False),
         func.lower(PessoasPerson.ct_main_email).in_(lowered),
     )
     rows = (await session.execute(stmt)).all()
     return {
-        str(email_val).strip().lower(): (pid, str(pname))
-        for pid, pname, email_val in rows
+        str(email_val).strip().lower(): (pid, str(pname), str(pslug or ""))
+        for pid, pname, pslug, email_val in rows
         if email_val
     }
 
@@ -1180,6 +1188,120 @@ def _build_jmap_filter_for_folder(
     return {"operator": "AND", "conditions": conditions}
 
 
+async def _collect_and_build_thread_list(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    accessible: list[tuple[WebmailAccount, bool, bool]],
+    query_fn: Callable[[WebmailAccount, list[dict[str, Any]]], dict[str, Any] | None],
+    *,
+    limit: int,
+    offset: int,
+) -> WebmailThreadListResponse:
+    if not accessible:
+        return WebmailThreadListResponse(items=[], total=0, has_more=False)
+
+    client = get_stalwart_client()
+    per_account_limit = min(limit + offset, 150) if len(accessible) > 1 else limit
+    per_account_pos = 0 if len(accessible) > 1 else offset
+
+    async def _query_one(
+        acc: WebmailAccount,
+    ) -> tuple[WebmailAccount, int, list[dict[str, Any]], dict[str, int], dict[str, str]]:
+        mboxes = await client.list_mailboxes(acc.email_address, acc.stalwart_account_id)
+        role_by_id = {
+            str(mb.get("id") or ""): str(mb.get("role") or "").lower()
+            for mb in mboxes
+            if mb.get("id") and mb.get("role")
+        }
+        flt = query_fn(acc, mboxes)
+        if flt is None:
+            return acc, 0, [], {}, role_by_id
+        res = await client.query_threads(
+            acc.email_address,
+            acc.stalwart_account_id,
+            flt,
+            limit=per_account_limit,
+            position=per_account_pos,
+        )
+        return acc, int(res["total"]), list(res["emails"]), dict(res["thread_counts"]), role_by_id
+
+    results = await asyncio.gather(*(_query_one(acc) for acc, _, _ in accessible), return_exceptions=True)
+
+    total_all = 0
+    raw_summaries: list[tuple[WebmailAccount, dict[str, Any], int, dict[str, str]]] = []
+    first_app_err: AppException | None = None
+    success_count = 0
+
+    for item in results:
+        if isinstance(item, BaseException):
+            if isinstance(item, AppException) and first_app_err is None:
+                first_app_err = item
+            logger.warning(f"[Webmail] Falha ao consultar threads: {item}")
+            continue
+        success_count += 1
+        acc, acc_total, emails, thread_counts, role_by_id = item
+        total_all += acc_total
+        for em in emails:
+            tid = str(em.get("threadId") or em.get("id") or "")
+            raw_summaries.append((acc, em, thread_counts.get(tid, 1), role_by_id))
+
+    if success_count == 0 and first_app_err is not None:
+        raise first_app_err
+
+    raw_summaries.sort(
+        key=lambda row: _parse_iso_dt(row[1].get("receivedAt") or row[1].get("sentAt"))
+        or datetime.min.replace(tzinfo=UTC),
+        reverse=True,
+    )
+    sliced = raw_summaries[offset : offset + limit] if len(accessible) > 1 else raw_summaries
+
+    sender_emails: set[str] = set()
+    for _, em, _, _ in sliced:
+        for addr in _parse_addresses(em.get("from")):
+            sender_emails.add(addr.email.lower())
+    pessoas_map = await _resolve_pessoas_by_emails(session, workspace_id, sender_emails)
+
+    summaries: list[WebmailThreadSummary] = []
+    for acc, em, msg_count, role_by_id in sliced:
+        from_list = _parse_addresses(em.get("from"))
+        to_list = _parse_addresses(em.get("to"))
+        keywords = em.get("keywords") or {}
+        primary_sender = from_list[0].email.lower() if from_list else ""
+        person_match = pessoas_map.get(primary_sender)
+        mb_ids = list((em.get("mailboxIds") or {}).keys())
+        folder_roles = list(dict.fromkeys(role_by_id[mid] for mid in mb_ids if role_by_id.get(mid)))
+        summaries.append(
+            WebmailThreadSummary(
+                thread_id=str(em.get("threadId") or em.get("id") or ""),
+                latest_email_id=str(em.get("id") or ""),
+                account_id=acc.id,
+                account_email=acc.email_address,
+                account_display_name=acc.display_name,
+                subject=str(em.get("subject") or "(Sem assunto)"),
+                preview=str(em.get("preview") or ""),
+                from_addresses=from_list,
+                to_addresses=to_list,
+                received_at=_parse_iso_dt(em.get("receivedAt")),
+                sent_at=_parse_iso_dt(em.get("sentAt")),
+                is_unread=not bool(keywords.get("$seen")),
+                is_starred=bool(keywords.get("$flagged")),
+                has_attachment=bool(em.get("hasAttachment")),
+                message_count=msg_count,
+                mailbox_ids=mb_ids,
+                folder_roles=folder_roles,
+                sender_person_id=person_match[0] if person_match else None,
+                sender_person_name=person_match[1] if person_match else None,
+                sender_person_slug=(person_match[2] or None) if person_match else None,
+            )
+        )
+
+    return WebmailThreadListResponse(
+        items=summaries,
+        total=total_all,
+        has_more=(offset + len(summaries)) < total_all,
+    )
+
+
 async def list_threads(
     session: AsyncSession,
     workspace_id: uuid.UUID,
@@ -1204,97 +1326,14 @@ async def list_threads(
             accessible = [pair for pair in accessible if pair[0].account_type == "personal"]
         elif scope == "shared":
             accessible = [pair for pair in accessible if pair[0].account_type == "shared"]
-    if not accessible:
-        return WebmailThreadListResponse(items=[], total=0, has_more=False)
 
-    client = get_stalwart_client()
-    per_account_limit = min(limit + offset, 150) if len(accessible) > 1 else limit
-    per_account_pos = 0 if len(accessible) > 1 else offset
-
-    async def _query_one(acc: WebmailAccount) -> tuple[WebmailAccount, int, list[dict[str, Any]], dict[str, int]]:
-        mboxes = await client.list_mailboxes(acc.email_address, acc.stalwart_account_id)
-        flt = _build_jmap_filter_for_folder(mboxes, folder, q, unread_only, has_attachment)
-        if flt is None:
-            return acc, 0, [], {}
-        res = await client.query_threads(
-            acc.email_address,
-            acc.stalwart_account_id,
-            flt,
-            limit=per_account_limit,
-            position=per_account_pos,
-        )
-        return acc, int(res["total"]), list(res["emails"]), dict(res["thread_counts"])
-
-    results = await asyncio.gather(*(_query_one(acc) for acc, _, _ in accessible), return_exceptions=True)
-
-    total_all = 0
-    raw_summaries: list[tuple[WebmailAccount, dict[str, Any], int]] = []
-    first_app_err: AppException | None = None
-    success_count = 0
-
-    for item in results:
-        if isinstance(item, BaseException):
-            if isinstance(item, AppException) and first_app_err is None:
-                first_app_err = item
-            logger.warning(f"[Webmail] Falha ao consultar threads: {item}")
-            continue
-        success_count += 1
-        acc, acc_total, emails, thread_counts = item
-        total_all += acc_total
-        for em in emails:
-            tid = str(em.get("threadId") or em.get("id") or "")
-            raw_summaries.append((acc, em, thread_counts.get(tid, 1)))
-
-    if success_count == 0 and first_app_err is not None:
-        raise first_app_err
-
-    raw_summaries.sort(
-        key=lambda row: _parse_iso_dt(row[1].get("receivedAt") or row[1].get("sentAt"))
-        or datetime.min.replace(tzinfo=UTC),
-        reverse=True,
-    )
-    sliced = raw_summaries[offset : offset + limit] if len(accessible) > 1 else raw_summaries
-
-    sender_emails: set[str] = set()
-    for _, em, _ in sliced:
-        for addr in _parse_addresses(em.get("from")):
-            sender_emails.add(addr.email.lower())
-    pessoas_map = await _resolve_pessoas_by_emails(session, workspace_id, sender_emails)
-
-    summaries: list[WebmailThreadSummary] = []
-    for acc, em, msg_count in sliced:
-        from_list = _parse_addresses(em.get("from"))
-        to_list = _parse_addresses(em.get("to"))
-        keywords = em.get("keywords") or {}
-        primary_sender = from_list[0].email.lower() if from_list else ""
-        person_match = pessoas_map.get(primary_sender)
-        summaries.append(
-            WebmailThreadSummary(
-                thread_id=str(em.get("threadId") or em.get("id") or ""),
-                latest_email_id=str(em.get("id") or ""),
-                account_id=acc.id,
-                account_email=acc.email_address,
-                account_display_name=acc.display_name,
-                subject=str(em.get("subject") or "(Sem assunto)"),
-                preview=str(em.get("preview") or ""),
-                from_addresses=from_list,
-                to_addresses=to_list,
-                received_at=_parse_iso_dt(em.get("receivedAt")),
-                sent_at=_parse_iso_dt(em.get("sentAt")),
-                is_unread=not bool(keywords.get("$seen")),
-                is_starred=bool(keywords.get("$flagged")),
-                has_attachment=bool(em.get("hasAttachment")),
-                message_count=msg_count,
-                mailbox_ids=list((em.get("mailboxIds") or {}).keys()),
-                sender_person_id=person_match[0] if person_match else None,
-                sender_person_name=person_match[1] if person_match else None,
-            )
-        )
-
-    return WebmailThreadListResponse(
-        items=summaries,
-        total=total_all,
-        has_more=(offset + len(summaries)) < total_all,
+    return await _collect_and_build_thread_list(
+        session,
+        workspace_id,
+        accessible,
+        lambda _acc, mboxes: _build_jmap_filter_for_folder(mboxes, folder, q, unread_only, has_attachment),
+        limit=limit,
+        offset=offset,
     )
 
 
@@ -1629,6 +1668,7 @@ async def get_thread_detail(
                 references=list(em.get("references") or []),
                 sender_person_id=person_match[0] if person_match else None,
                 sender_person_name=person_match[1] if person_match else None,
+                sender_person_slug=(person_match[2] or None) if person_match else None,
             )
         )
 
@@ -2405,6 +2445,180 @@ async def autocomplete_recipients(
                 )
             )
     return suggestions[:limit]
+
+
+def _person_to_webmail_contact(person: Any) -> WebmailContactItem:
+    return WebmailContactItem(
+        id=person.id,
+        slug=person.slug,
+        name=person.name,
+        profile_name=person.profile_name,
+        person_type=person.person_type,
+        email=(person.ct_main_email or "").strip(),
+        mobile_phone=person.ct_mobile_phone,
+        whatsapp_phone=person.ct_whatsapp_phone,
+        city=person.addr_city,
+        state=person.addr_state,
+        status=person.status,
+    )
+
+
+async def _resolve_webmail_contact_person(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    contact_ref: str,
+) -> Any:
+    if PessoasPerson is None:
+        raise NotFoundException(message="Módulo Pessoas não disponível.")
+    clean_ref = (contact_ref or "").strip()
+    if not clean_ref:
+        raise NotFoundException(message="Contato de e-mail não encontrado.")
+    parsed_id = try_parse_uuid(clean_ref)
+    if parsed_id is not None:
+        match_expr = or_(PessoasPerson.id == parsed_id, PessoasPerson.slug == clean_ref)
+    else:
+        match_expr = PessoasPerson.slug == clean_ref
+    person = (
+        await session.scalars(
+            select(PessoasPerson).where(
+                PessoasPerson.workspace_id == workspace_id,
+                PessoasPerson.is_trashed.is_(False),
+                match_expr,
+            )
+        )
+    ).first()
+    if person is None or not (person.ct_main_email or "").strip():
+        raise NotFoundException(message="Contato de e-mail não encontrado.")
+    return person
+
+
+def _build_contact_jmap_filter(
+    contact_email: str,
+    direction: WebmailContactDirection,
+    q: str | None,
+    has_attachment: bool,
+) -> dict[str, Any]:
+    if direction == "received":
+        dir_filter: dict[str, Any] = {"from": contact_email}
+    elif direction == "sent":
+        dir_filter = {
+            "operator": "OR",
+            "conditions": [{"to": contact_email}, {"cc": contact_email}, {"bcc": contact_email}],
+        }
+    else:
+        dir_filter = {
+            "operator": "OR",
+            "conditions": [
+                {"from": contact_email},
+                {"to": contact_email},
+                {"cc": contact_email},
+                {"bcc": contact_email},
+            ],
+        }
+
+    conditions: list[dict[str, Any]] = [dir_filter]
+    if has_attachment:
+        conditions.append({"hasAttachment": True})
+    if q and q.strip():
+        conditions.append({"text": q.strip()})
+
+    if len(conditions) == 1:
+        return conditions[0]
+    return {"operator": "AND", "conditions": conditions}
+
+
+async def list_webmail_contacts(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    q: str | None = None,
+    person_type: str | None = None,
+    limit: int = 25,
+    offset: int = 0,
+) -> WebmailContactListResponse:
+    if PessoasPerson is None:
+        return WebmailContactListResponse(items=[], total=0, limit=limit, offset=offset)
+
+    filters: list[Any] = [
+        PessoasPerson.workspace_id == workspace_id,
+        PessoasPerson.is_trashed.is_(False),
+        PessoasPerson.ct_main_email.is_not(None),
+        func.trim(PessoasPerson.ct_main_email) != "",
+    ]
+    clean_type = (person_type or "").strip().upper()
+    if clean_type in ("PF", "PJ", "ND"):
+        filters.append(PessoasPerson.person_type == clean_type)
+    if q and q.strip():
+        pattern = f"%{q.strip()}%"
+        filters.append(
+            or_(
+                PessoasPerson.name.ilike(pattern),
+                PessoasPerson.profile_name.ilike(pattern),
+                PessoasPerson.ct_main_email.ilike(pattern),
+                PessoasPerson.ct_mobile_phone.ilike(pattern),
+                PessoasPerson.ct_whatsapp_phone.ilike(pattern),
+            )
+        )
+
+    total = int(
+        (await session.scalar(select(func.count(PessoasPerson.id)).where(*filters))) or 0
+    )
+    rows = (
+        await session.scalars(
+            select(PessoasPerson)
+            .where(*filters)
+            .order_by(PessoasPerson.name.asc())
+            .offset(offset)
+            .limit(limit)
+        )
+    ).all()
+    return WebmailContactListResponse(
+        items=[_person_to_webmail_contact(person) for person in rows],
+        total=total,
+        limit=limit,
+        offset=offset,
+    )
+
+
+async def get_webmail_contact(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    contact_ref: str,
+) -> WebmailContactItem:
+    person = await _resolve_webmail_contact_person(session, workspace_id, contact_ref)
+    return _person_to_webmail_contact(person)
+
+
+async def list_contact_threads(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    contact_ref: str,
+    user: User,
+    membership: WorkspaceMember,
+    direction: WebmailContactDirection = "all",
+    account_id: str = "all",
+    q: str | None = None,
+    has_attachment: bool = False,
+    limit: int = 35,
+    offset: int = 0,
+) -> WebmailThreadListResponse:
+    person = await _resolve_webmail_contact_person(session, workspace_id, contact_ref)
+    contact_email = (person.ct_main_email or "").strip().lower()
+
+    accessible = await _load_accessible_accounts(session, workspace_id, user, membership)
+    if account_id and account_id != "all":
+        accessible = _match_accessible_account(accessible, account_id)
+        if not accessible:
+            raise ForbiddenException(message="Você não possui acesso à caixa de e-mail informada.")
+
+    jmap_filter = _build_contact_jmap_filter(contact_email, direction, q, has_attachment)
+    return await _collect_and_build_thread_list(
+        session,
+        workspace_id,
+        accessible,
+        lambda _acc, _mboxes: jmap_filter,
+        limit=limit,
+        offset=offset,
+    )
 
 
 # ----------------------------------------------------------------------
