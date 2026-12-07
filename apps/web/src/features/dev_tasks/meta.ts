@@ -35,7 +35,7 @@ export const FEATURE_META: Partial<FeatureMetadata> = {
   label: "Tarefas de IA",
   icon: IconListCheck,
   category: "addon",
-  order: 5,
+  order: 2,
   showInSidebar: true,
   sidebarSection: "Orquestração",
   subNavSearchPlaceholder: "Filtrar estágio...",
