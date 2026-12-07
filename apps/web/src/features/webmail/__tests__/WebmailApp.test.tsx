@@ -343,6 +343,11 @@ describe("App E-mail (`email` / `/mail/*`)", () => {
 
     fireEvent.click(screen.getByText("Contrato Novo Cliente"));
     await waitFor(() => {
+      expect(screen.getByText("Anexos (1)")).toBeInTheDocument();
+    });
+    expect(screen.queryByText("contrato.pdf")).toBeNull();
+    fireEvent.click(screen.getByTestId("webmail-toggle-attachments-btn"));
+    await waitFor(() => {
       expect(screen.getByText("contrato.pdf")).toBeInTheDocument();
       expect(screen.getByText("Guardar em Arquivos")).toBeInTheDocument();
     });
@@ -638,9 +643,22 @@ describe("App E-mail (`email` / `/mail/*`)", () => {
       expect(screen.getByText("Anexos (1)")).toBeInTheDocument();
     });
 
-    // Imagem inline ocultada dos anexos; apenas anexo real aparece
+    // Anexos iniciam recolhidos por padrão
+    const toggleAttBtn1 = screen.getByTestId("webmail-toggle-attachments-btn");
+    expect(toggleAttBtn1).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByTestId("webmail-attachments-list")).toBeNull();
+    expect(screen.queryByText("contrato-assinado.pdf")).toBeNull();
+
+    // Expandir revela apenas anexo real (imagem inline continua ocultada)
+    fireEvent.click(toggleAttBtn1);
+    expect(toggleAttBtn1).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByTestId("webmail-attachments-list")).toBeInTheDocument();
     expect(screen.getByText("contrato-assinado.pdf")).toBeInTheDocument();
     expect(screen.queryByText("assinatura.png")).toBeNull();
+
+    // Clicar novamente recolhe os anexos
+    fireEvent.click(toggleAttBtn1);
+    expect(screen.queryByTestId("webmail-attachments-list")).toBeNull();
 
     // Iframe usa flex-1 (sem altura fixa h-[360px])
     const iframesInitial = container.querySelectorAll("iframe");
@@ -1295,9 +1313,11 @@ describe("App E-mail (`email` / `/mail/*`)", () => {
               references: ["<m1@cliente.com>"],
               sender_person_id: "pes-1",
               sender_person_name: "Bruno Cliente",
+              sender_person_slug: "bruno-cliente",
             },
           ],
         }}
+        onNavigate={vi.fn()}
       />
     );
 
@@ -1312,8 +1332,18 @@ describe("App E-mail (`email` / `/mail/*`)", () => {
     const attSection = screen.getByTestId("webmail-attachments-section");
     expect(addrSection).toBeInTheDocument();
     expect(bodySection.querySelector("iframe")).toBeInTheDocument();
+    const toggleAttBtn = within(attSection).getByTestId("webmail-toggle-attachments-btn");
+    expect(toggleAttBtn).toHaveAttribute("aria-expanded", "false");
     expect(within(attSection).getByText("Anexos (1)")).toBeInTheDocument();
+    expect(within(attSection).queryByTestId("webmail-attachments-list")).toBeNull();
+    fireEvent.click(toggleAttBtn);
+    expect(toggleAttBtn).toHaveAttribute("aria-expanded", "true");
     expect(within(attSection).getByText("minuta.pdf")).toBeInTheDocument();
+    fireEvent.click(toggleAttBtn);
+    expect(within(attSection).queryByTestId("webmail-attachments-list")).toBeNull();
+
+    // Atalho discreto ao lado da Pessoa vinculada
+    expect(screen.getByTestId("webmail-contact-history-btn")).toBeInTheDocument();
 
     // Recolhido por padrão: exibe Para: resumido e NÃO exibe Cc:
     expect(within(addrSection).getByTestId("webmail-addresses-summary")).toHaveTextContent(
@@ -1361,5 +1391,318 @@ describe("App E-mail (`email` / `/mail/*`)", () => {
       "reply",
       expect.objectContaining({ id: "msg-single" })
     );
+  });
+
+  it("exibe atalho de histórico ao lado da Pessoa vinculada e navega para /mail/contatos/<slug>", () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const onNavigate = vi.fn();
+    render(
+      <QueryClientProvider client={qc}>
+        <WebmailReadingPane
+          loading={false}
+          onReplyAction={vi.fn()}
+          onMessageAction={vi.fn()}
+          onDownloadAttachment={vi.fn()}
+          onSaveAttachmentToStorage={vi.fn(async () => null)}
+          onOpenPersonModal={vi.fn()}
+          onNavigate={onNavigate}
+          thread={{
+            thread_id: "th-hist",
+            account_id: "acc-pessoal",
+            account_email: "mauricio@redepronta.com",
+            subject: "Proposta",
+            messages: [
+              {
+                id: "m-hist",
+                thread_id: "th-hist",
+                account_id: "acc-pessoal",
+                account_email: "mauricio@redepronta.com",
+                subject: "Proposta",
+                from_addresses: [{ name: "Joana", email: "joana@empresa.com" }],
+                to_addresses: [{ name: "Mauricio", email: "mauricio@redepronta.com" }],
+                cc_addresses: [],
+                bcc_addresses: [],
+                reply_to_addresses: [],
+                received_at: "2026-11-20T18:00:00Z",
+                sent_at: "2026-11-20T18:00:00Z",
+                is_unread: false,
+                is_starred: false,
+                is_draft: false,
+                mailbox_ids: ["mb-inbox"],
+                html_body: "<p>Corpo</p>",
+                text_body: "Corpo",
+                attachments: [],
+                message_id_header: [],
+                references: [],
+                sender_person_id: "pes-joana",
+                sender_person_name: "Joana Silva",
+                sender_person_slug: "joana-silva",
+              },
+            ],
+          }}
+        />
+      </QueryClientProvider>
+    );
+
+    const historyBtn = screen.getByTestId("webmail-contact-history-btn");
+    fireEvent.click(historyBtn);
+    expect(onNavigate).toHaveBeenCalledWith("/mail/contatos/joana-silva");
+  });
+
+  it("registra webmail_contacts no App E-mail e renderiza /mail/contatos e /mail/contatos/<slug>", async () => {
+    const emailFeatures = getRegisteredFeatures();
+    const contactsFeat = emailFeatures.find((f) => f.id === "webmail_contacts");
+    expect(contactsFeat).toBeDefined();
+    expect(contactsFeat?.slug).toBe("contatos");
+    expect(contactsFeat?.sidebarSection).toBe("Organização");
+
+    const requestedUrls: string[] = [];
+    vi.spyOn(AXIOS_INSTANCE, "get").mockImplementation(async (url: string, config?: unknown) => {
+      requestedUrls.push(
+        `${url}${config && typeof config === "object" && "params" in config ? `?${JSON.stringify((config as { params: unknown }).params)}` : ""}`
+      );
+      if (url.endsWith("/webmail/state")) {
+        return {
+          data: {
+            configured: true,
+            total_unread: 0,
+            personal_accounts: [
+              {
+                id: "acc-pessoal",
+                workspace_id: "ws-mail-1",
+                domain_id: null,
+                email_address: "mauricio@redepronta.com",
+                display_name: "Mauricio",
+                stalwart_account_id: "p1",
+                account_type: "personal",
+                owner_user_id: "u-owner",
+                person_id: null,
+                aliases: [],
+                quota_bytes: 0,
+                used_quota_bytes: 0,
+                is_active: true,
+                can_send: true,
+                can_manage: true,
+                unread_count: 0,
+                session_state: null,
+                effective_signature: null,
+                members: [],
+              },
+            ],
+            shared_accounts: [
+              {
+                id: "acc-shared",
+                workspace_id: "ws-mail-1",
+                domain_id: null,
+                email_address: "comercial@redepronta.com",
+                display_name: "Comercial",
+                stalwart_account_id: "s1",
+                account_type: "shared",
+                owner_user_id: null,
+                person_id: null,
+                aliases: [],
+                quota_bytes: 0,
+                used_quota_bytes: 0,
+                is_active: true,
+                can_send: true,
+                can_manage: true,
+                unread_count: 0,
+                session_state: null,
+                effective_signature: null,
+                members: [],
+              },
+            ],
+            accounts: [
+              {
+                id: "acc-pessoal",
+                workspace_id: "ws-mail-1",
+                domain_id: null,
+                email_address: "mauricio@redepronta.com",
+                display_name: "Mauricio",
+                stalwart_account_id: "p1",
+                account_type: "personal",
+                owner_user_id: "u-owner",
+                person_id: null,
+                aliases: [],
+                quota_bytes: 0,
+                used_quota_bytes: 0,
+                is_active: true,
+                can_send: true,
+                can_manage: true,
+                unread_count: 0,
+                session_state: null,
+                effective_signature: null,
+                members: [],
+              },
+              {
+                id: "acc-shared",
+                workspace_id: "ws-mail-1",
+                domain_id: null,
+                email_address: "comercial@redepronta.com",
+                display_name: "Comercial",
+                stalwart_account_id: "s1",
+                account_type: "shared",
+                owner_user_id: null,
+                person_id: null,
+                aliases: [],
+                quota_bytes: 0,
+                used_quota_bytes: 0,
+                is_active: true,
+                can_send: true,
+                can_manage: true,
+                unread_count: 0,
+                session_state: null,
+                effective_signature: null,
+                members: [],
+              },
+            ],
+            custom_mailboxes: [],
+          },
+        };
+      }
+      if (url.endsWith("/webmail/contacts")) {
+        return {
+          data: {
+            items: [
+              {
+                id: "pes-joana",
+                slug: "joana-silva",
+                name: "Joana Silva",
+                profile_name: "Joana",
+                person_type: "PF",
+                email: "joana@empresa.com",
+                mobile_phone: "34999990001",
+                whatsapp_phone: null,
+                city: "Uberlândia",
+                state: "MG",
+                status: "active",
+              },
+            ],
+            total: 1,
+            limit: 25,
+            offset: 0,
+          },
+        };
+      }
+      if (url.endsWith("/webmail/contacts/joana-silva")) {
+        return {
+          data: {
+            id: "pes-joana",
+            slug: "joana-silva",
+            name: "Joana Silva",
+            profile_name: "Joana",
+            person_type: "PF",
+            email: "joana@empresa.com",
+            mobile_phone: "34999990001",
+            whatsapp_phone: null,
+            city: "Uberlândia",
+            state: "MG",
+            status: "active",
+          },
+        };
+      }
+      if (url.endsWith("/webmail/contacts/joana-silva/threads")) {
+        return {
+          data: {
+            items: [
+              {
+                thread_id: "th-spam-1",
+                latest_email_id: "em-spam-1",
+                account_id: "acc-shared",
+                account_email: "comercial@redepronta.com",
+                account_display_name: "Comercial",
+                subject: "Mensagem no Spam",
+                preview: "Conteúdo no spam",
+                from_addresses: [{ name: "Joana", email: "joana@empresa.com" }],
+                to_addresses: [{ name: "Comercial", email: "comercial@redepronta.com" }],
+                received_at: "2026-11-20T18:00:00Z",
+                sent_at: "2026-11-20T18:00:00Z",
+                is_unread: false,
+                is_starred: false,
+                has_attachment: false,
+                message_count: 1,
+                mailbox_ids: ["mb-spam"],
+                folder_roles: ["junk"],
+                sender_person_id: "pes-joana",
+                sender_person_name: "Joana Silva",
+                sender_person_slug: "joana-silva",
+              },
+            ],
+            total: 1,
+            has_more: false,
+          },
+        };
+      }
+      if (url.includes("/webmail/threads/acc-shared/th-spam-1")) {
+        return {
+          data: {
+            thread_id: "th-spam-1",
+            account_id: "acc-shared",
+            account_email: "comercial@redepronta.com",
+            subject: "Mensagem no Spam",
+            messages: [
+              {
+                id: "em-spam-1",
+                thread_id: "th-spam-1",
+                account_id: "acc-shared",
+                account_email: "comercial@redepronta.com",
+                subject: "Mensagem no Spam",
+                from_addresses: [{ name: "Joana", email: "joana@empresa.com" }],
+                to_addresses: [{ name: "Comercial", email: "comercial@redepronta.com" }],
+                cc_addresses: [],
+                bcc_addresses: [],
+                reply_to_addresses: [],
+                received_at: "2026-11-20T18:00:00Z",
+                sent_at: "2026-11-20T18:00:00Z",
+                is_unread: false,
+                is_starred: false,
+                is_draft: false,
+                mailbox_ids: ["mb-spam"],
+                html_body: "<p>Corpo no spam</p>",
+                text_body: "Corpo no spam",
+                attachments: [],
+                message_id_header: [],
+                references: [],
+                sender_person_id: "pes-joana",
+                sender_person_name: "Joana Silva",
+                sender_person_slug: "joana-silva",
+              },
+            ],
+          },
+        };
+      }
+      return { data: {} };
+    });
+
+    window.history.replaceState(null, "", "/mail/contatos");
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <RouterProvider>
+          <WebmailView />
+        </RouterProvider>
+      </QueryClientProvider>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("webmail-contacts-section")).toBeInTheDocument();
+      expect(screen.getByText("Joana Silva")).toBeInTheDocument();
+      expect(screen.getByText("joana@empresa.com")).toBeInTheDocument();
+    });
+
+    // Clicar no contato navega para /mail/contatos/joana-silva
+    fireEvent.click(screen.getByText("Joana Silva"));
+
+    await waitFor(() => {
+      expect(screen.getByTestId("webmail-contact-history-root")).toBeInTheDocument();
+      expect(screen.getByText("Mensagem no Spam")).toBeInTheDocument();
+      expect(screen.getByText("Spam")).toBeInTheDocument();
+    });
+
+    // Abas Todos / Recebidos / Enviados disparam direction na API
+    fireEvent.click(screen.getByTestId("contact-history-tab-sent"));
+    await waitFor(() => {
+      expect(requestedUrls.some((u) => u.includes('"direction":"sent"'))).toBe(true);
+    });
   });
 });

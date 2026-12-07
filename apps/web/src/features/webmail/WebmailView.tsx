@@ -29,6 +29,8 @@ import {
   WebmailConfigSection,
   type WebmailConfigTab,
 } from "./components/WebmailConfigSection";
+import { WebmailContactHistorySection } from "./components/WebmailContactHistorySection";
+import { WebmailContactsSection } from "./components/WebmailContactsSection";
 import {
   type ComposeIntentMode,
   WebmailReadingPane,
@@ -113,8 +115,15 @@ export const WebmailView: React.FC = () => {
   const restSegs = parsedRoute.restSegments || [];
 
   const isConfigRoute = currentSlug === "config";
+  const isContactsRoute = currentSlug === "contatos";
   const isSharedRoute = currentSlug === "compartilhado";
   const isFolderRoute = currentSlug === "pasta";
+  const contactSlugRef = useMemo(() => {
+    if (isContactsRoute && restSegs[0]) {
+      return safeDecodeUriSegment(restSegs[0]) || null;
+    }
+    return null;
+  }, [isContactsRoute, restSegs]);
 
   const configSubSlug = (parsedRoute.subSegment || "").toLowerCase();
   const activeConfigTab: WebmailConfigTab =
@@ -332,6 +341,7 @@ export const WebmailView: React.FC = () => {
   const shouldFetchThreads =
     Boolean(workspaceId) &&
     !isConfigRoute &&
+    !isContactsRoute &&
     (routeAccountRef === "all"
       ? scopedAccounts.length > 0
       : Boolean(stateQuery.data) || !stateQuery.isLoading);
@@ -373,6 +383,7 @@ export const WebmailView: React.FC = () => {
     enabled:
       Boolean(workspaceId) &&
       !isConfigRoute &&
+      !isContactsRoute &&
       Boolean(selectedThreadRef?.accountId && selectedThreadRef?.threadId),
   });
 
@@ -489,6 +500,30 @@ export const WebmailView: React.FC = () => {
       accountId: defaultAcc?.id || "",
       sendMode: isSharedRoute ? "shared_account" : "personal_smtp",
       to: [],
+      cc: [],
+      bcc: [],
+      subject: "",
+      htmlBody: "",
+      textBody: "",
+      inReplyTo: [],
+      references: [],
+      attachments: [],
+    });
+    setComposerOpen(true);
+  };
+
+  const handleComposeToRecipient = (recipient: {
+    name?: string | null;
+    email: string;
+  }) => {
+    const defaultAcc =
+      personalAccounts.find((a) => a.can_send) ||
+      accounts.find((a) => a.can_send) ||
+      accounts[0];
+    setComposerDraft({
+      accountId: defaultAcc?.id || "",
+      sendMode: defaultAcc?.account_type === "shared" ? "shared_account" : "personal_smtp",
+      to: [{ name: recipient.name || undefined, email: recipient.email }],
       cc: [],
       bcc: [],
       subject: "",
@@ -642,12 +677,15 @@ export const WebmailView: React.FC = () => {
     }
   };
 
-  const handleDownloadAttachment = async (messageId: string, att: WebmailAttachmentItem) => {
-    if (!selectedThreadRef) return;
+  const handleDownloadAttachmentForAccount = async (
+    accountId: string,
+    messageId: string,
+    att: WebmailAttachmentItem
+  ) => {
     try {
       const blob = await webmailApi.downloadAttachment(
         workspaceId,
-        selectedThreadRef.accountId,
+        accountId,
         messageId,
         att.blob_id,
         att.name,
@@ -664,6 +702,11 @@ export const WebmailView: React.FC = () => {
     } catch {
       notify({ type: "error", text: "Erro ao baixar o anexo do Stalwart." });
     }
+  };
+
+  const handleDownloadAttachment = async (messageId: string, att: WebmailAttachmentItem) => {
+    if (!selectedThreadRef) return;
+    await handleDownloadAttachmentForAccount(selectedThreadRef.accountId, messageId, att);
   };
 
   const handleSaveAttachmentToStorage = async (
@@ -837,6 +880,57 @@ export const WebmailView: React.FC = () => {
             onNotify={notify}
           />
         </div>
+      ) : isContactsRoute ? (
+        contactSlugRef ? (
+          <WebmailContactHistorySection
+            workspaceId={workspaceId}
+            contactRef={contactSlugRef}
+            accounts={accounts}
+            isListCollapsed={isListCollapsed}
+            onToggleListCollapsed={toggleListCollapsed}
+            onNavigate={navigate}
+            onComposeTo={handleComposeToRecipient}
+            onReplyAction={handleReplyAction}
+            onMessageAction={(action, accountId, emailIds, senderEmails) =>
+              void handleApplyAction(action, accountId, emailIds, senderEmails)
+            }
+            onDownloadAttachment={(accountId, messageId, att) =>
+              void handleDownloadAttachmentForAccount(accountId, messageId, att)
+            }
+            onSaveAttachmentToStorage={handleSaveAttachmentToStorage}
+            onOpenPersonModal={(opts) =>
+              setPersonModalState({
+                open: true,
+                personId: opts.personId,
+                email: opts.email,
+                name: opts.name,
+              })
+            }
+            onMarkThreadRead={(item) => {
+              void webmailApi
+                .applyActions(workspaceId, {
+                  action: "mark_read",
+                  targets: [{ account_id: item.account_id, email_ids: [item.latest_email_id] }],
+                })
+                .then(() => invalidateAllWebmail())
+                .catch(() => undefined);
+            }}
+          />
+        ) : (
+          <WebmailContactsSection
+            workspaceId={workspaceId}
+            onNavigate={navigate}
+            onComposeTo={handleComposeToRecipient}
+            onOpenPersonModal={(opts) =>
+              setPersonModalState({
+                open: true,
+                personId: opts.personId,
+                email: opts.email,
+                name: opts.name,
+              })
+            }
+          />
+        )
       ) : (
         <div className="flex-1 min-h-0 flex overflow-hidden">
           {/* COLUNA 1 (Split-Pane): Lista de Conversas */}

@@ -18,6 +18,9 @@ from src.slices.webmail.schemas import (
     WebmailAdminAccountCreate,
     WebmailAdminAccountUpdate,
     WebmailAttachFromStorageRequest,
+    WebmailContactDirection,
+    WebmailContactItem,
+    WebmailContactListResponse,
     WebmailDomainCatchAllUpdate,
     WebmailDomainCreate,
     WebmailDomainRead,
@@ -351,6 +354,65 @@ async def autocomplete_recipients(
     q: str = Query(default=""),
 ) -> list[WebmailRecipientSuggestion]:
     return await service.autocomplete_recipients(db, workspace_id, q)
+
+
+@router.get("/contacts", response_model=WebmailContactListResponse)
+async def list_contacts(
+    workspace_id: uuid.UUID,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    _membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.VIEWER))],
+    q: str | None = Query(default=None),
+    person_type: str | None = Query(default=None),
+    limit: int = Query(default=25, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+) -> WebmailContactListResponse:
+    return await service.list_webmail_contacts(
+        db,
+        workspace_id,
+        q=q,
+        person_type=person_type,
+        limit=limit,
+        offset=offset,
+    )
+
+
+@router.get("/contacts/{contact_ref}", response_model=WebmailContactItem)
+async def get_contact(
+    workspace_id: uuid.UUID,
+    contact_ref: str,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    _membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.VIEWER))],
+) -> WebmailContactItem:
+    return await service.get_webmail_contact(db, workspace_id, contact_ref)
+
+
+@router.get("/contacts/{contact_ref}/threads", response_model=WebmailThreadListResponse)
+async def list_contact_threads(
+    workspace_id: uuid.UUID,
+    contact_ref: str,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    current_user: Annotated[User, Depends(get_current_user)],
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.VIEWER))],
+    direction: WebmailContactDirection = Query(default="all"),
+    account_id: str = Query(default="all"),
+    q: str | None = Query(default=None),
+    has_attachment: bool = Query(default=False),
+    limit: int = Query(default=35, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+) -> WebmailThreadListResponse:
+    return await service.list_contact_threads(
+        db,
+        workspace_id,
+        contact_ref,
+        current_user,
+        membership,
+        direction=direction,
+        account_id=account_id,
+        q=q,
+        has_attachment=has_attachment,
+        limit=limit,
+        offset=offset,
+    )
 
 
 @router.get("/signatures", response_model=list[WebmailSignatureRead])

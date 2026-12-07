@@ -30,12 +30,34 @@ export const useWebmailSidebarContribution: AppSidebarHook = ({
   pathname,
   navigate,
 }) => {
+  const segments = useMemo(
+    () =>
+      pathname
+        .split("/")
+        .map((s) => s.trim())
+        .filter(Boolean),
+    [pathname]
+  );
+  const mailIdx = segments[0]?.toLowerCase() === "mail" ? 0 : -1;
+  const sliceSeg = mailIdx >= 0 ? segments[mailIdx + 1]?.toLowerCase() : "";
+  const arg1 = mailIdx >= 0 ? segments[mailIdx + 2] : undefined;
+  const arg2 = mailIdx >= 0 ? segments[mailIdx + 3] : undefined;
+  const decodedContactRef =
+    sliceSeg === "contatos" && arg1 ? safeDecodeUriSegment(arg1) : "";
+
   const stateQuery = useQuery({
     queryKey: webmailKeys.state(workspaceId || ""),
     queryFn: () => webmailApi.getState(workspaceId!),
     enabled: Boolean(workspaceId),
     refetchInterval: 12000,
     staleTime: 5000,
+  });
+
+  const contactQuery = useQuery({
+    queryKey: webmailKeys.contact(workspaceId || "", decodedContactRef),
+    queryFn: () => webmailApi.getContact(workspaceId!, decodedContactRef),
+    enabled: Boolean(workspaceId && decodedContactRef),
+    staleTime: 30000,
   });
 
   useEffect(() => {
@@ -128,15 +150,6 @@ export const useWebmailSidebarContribution: AppSidebarHook = ({
       };
     });
 
-    const segments = pathname
-      .split("/")
-      .map((s) => s.trim())
-      .filter(Boolean);
-    const mailIdx = segments[0]?.toLowerCase() === "mail" ? 0 : -1;
-    const sliceSeg = mailIdx >= 0 ? segments[mailIdx + 1]?.toLowerCase() : "";
-    const arg1 = mailIdx >= 0 ? segments[mailIdx + 2] : undefined;
-    const arg2 = mailIdx >= 0 ? segments[mailIdx + 3] : undefined;
-
     let breadcrumbSuffix: string | null = null;
     if (sliceSeg === "inbox" && arg1) {
       const acc =
@@ -162,6 +175,8 @@ export const useWebmailSidebarContribution: AppSidebarHook = ({
             (m.account_slug || "").toLowerCase() === decodedAccArg)
       );
       if (mb) breadcrumbSuffix = mb.name;
+    } else if (sliceSeg === "contatos" && arg1) {
+      breadcrumbSuffix = contactQuery.data?.name || decodedContactRef;
     } else if (sliceSeg === "config" && arg1) {
       breadcrumbSuffix = CONFIG_TAB_LABELS[arg1.toLowerCase()] || arg1;
     }
@@ -219,7 +234,15 @@ export const useWebmailSidebarContribution: AppSidebarHook = ({
       ],
       breadcrumbSuffix,
     };
-  }, [navigate, pathname, stateQuery.data]);
+  }, [
+    arg1,
+    arg2,
+    contactQuery.data?.name,
+    decodedContactRef,
+    navigate,
+    sliceSeg,
+    stateQuery.data,
+  ]);
 };
 
 export const APP_SIDEBAR_PLUGIN: RegisteredAppSidebarPlugin = {

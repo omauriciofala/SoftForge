@@ -10,6 +10,7 @@ WebmailAccountType = Literal["personal", "shared"]
 WebmailSmtpSecurity = Literal["starttls", "ssl", "none"]
 WebmailSendMode = Literal["personal_smtp", "shared_account"]
 WebmailThreadScope = Literal["personal", "shared", "all"]
+WebmailContactDirection = Literal["all", "received", "sent"]
 WebmailActionType = Literal[
     "mark_read",
     "mark_unread",
@@ -219,8 +220,10 @@ class WebmailThreadSummary(BaseModel):
     has_attachment: bool = False
     message_count: int = 1
     mailbox_ids: list[str] = Field(default_factory=list)
+    folder_roles: list[str] = Field(default_factory=list)
     sender_person_id: uuid.UUID | None = None
     sender_person_name: str | None = None
+    sender_person_slug: str | None = None
 
 
 class WebmailThreadListResponse(BaseModel):
@@ -253,6 +256,7 @@ class WebmailMessageDetail(BaseModel):
     references: list[str] = Field(default_factory=list)
     sender_person_id: uuid.UUID | None = None
     sender_person_name: str | None = None
+    sender_person_slug: str | None = None
 
 
 class WebmailThreadDetailResponse(BaseModel):
@@ -453,3 +457,24 @@ class WebmailSyncResponse(BaseModel):
     accounts_synced: int
     domains: list[WebmailDomainRead] = Field(default_factory=list)
     accounts: list[WebmailAccountSummary] = Field(default_factory=list)
+
+
+class WebmailContactItem(BaseModel):
+    id: uuid.UUID
+    slug: str
+    name: str
+    profile_name: str | None = None
+    person_type: str = "PF"
+    email: str
+    mobile_phone: str | None = None
+    whatsapp_phone: str | None = None
+    city: str | None = None
+    state: str | None = None
+    status: str = "active"
+
+
+class WebmailContactListResponse(BaseModel):
+    items: list[WebmailContactItem] = Field(default_factory=list)
+    total: int = 0
+    limit: int = 25
+    offset: int = 0
