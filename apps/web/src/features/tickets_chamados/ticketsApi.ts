@@ -1,5 +1,16 @@
 import { AXIOS_INSTANCE } from "@/lib/api-client";
 
+export interface TicketsCategory {
+  id: string;
+  workspace_id: string;
+  code: string;
+  name: string;
+  is_active: boolean;
+  description: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface TicketsSegment {
   id: string;
   workspace_id: string;
@@ -194,6 +205,7 @@ export interface TicketsKpisSummary {
 
 export interface TicketsBootstrapResponse {
   kpis: TicketsKpisSummary;
+  categories: TicketsCategory[];
   segments: TicketsSegment[];
   channels: TicketsChannel[];
   status_configs: TicketsStatusConfig[];
@@ -383,6 +395,32 @@ export const ticketsApi = {
 
   async deleteOccur(workspaceId: string, occurId: string): Promise<void> {
     await AXIOS_INSTANCE.delete(`/api/v1/workspaces/${workspaceId}/tickets/occurs/${occurId}`);
+  },
+
+  async createCategory(workspaceId: string, payload: Record<string, any>): Promise<TicketsCategory> {
+    const res = await AXIOS_INSTANCE.post<TicketsCategory>(
+      `/api/v1/workspaces/${workspaceId}/tickets/categories`,
+      payload
+    );
+    return res.data;
+  },
+
+  async updateCategory(
+    workspaceId: string,
+    categoryId: string,
+    payload: Record<string, any>
+  ): Promise<TicketsCategory> {
+    const res = await AXIOS_INSTANCE.put<TicketsCategory>(
+      `/api/v1/workspaces/${workspaceId}/tickets/categories/${categoryId}`,
+      payload
+    );
+    return res.data;
+  },
+
+  async deleteCategory(workspaceId: string, categoryId: string): Promise<void> {
+    await AXIOS_INSTANCE.delete(
+      `/api/v1/workspaces/${workspaceId}/tickets/categories/${categoryId}`
+    );
   },
 
   async createSegment(workspaceId: string, payload: Record<string, any>): Promise<TicketsSegment> {

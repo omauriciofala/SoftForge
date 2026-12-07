@@ -1,6 +1,7 @@
 import {
   IconCategory,
   IconClipboardList,
+  IconListDetails,
   IconPlugConnected,
   IconShieldCheck,
 } from "@tabler/icons-react";
@@ -12,9 +13,16 @@ import type {
 const TICKETS_AUXILIARY_ROUTES: AuxiliaryPageRouteLink[] = [
   {
     id: "tickets_segmentos",
-    title: "Segmentos & Categorias",
-    description: "Segmentos B2B, B2C, Backbone, FTTH, POP e metas de SLA",
+    title: "Segmentos",
+    description: "Segmentos operacionais e metas de SLA",
     href: "/tkt/seg",
+    icon: IconListDetails,
+  },
+  {
+    id: "tickets_categorias",
+    title: "Categorias / Tipos de Rede",
+    description: "Tipos de rede (B2B, B2C, Backbone, FTTH, POP, P2P) vinculados aos segmentos",
+    href: "/tkt/cat",
     icon: IconCategory,
   },
   {

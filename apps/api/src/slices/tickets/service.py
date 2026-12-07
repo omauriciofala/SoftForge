@@ -5,7 +5,7 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.slices.pessoas.models import PessoasPerson
@@ -16,6 +16,7 @@ from src.slices.suprimentos.models import (
 )
 from src.slices.tickets.models import (
     TicketsBackofficeTask,
+    TicketsCategory,
     TicketsChannel,
     TicketsFieldOccur,
     TicketsItem,
@@ -29,6 +30,9 @@ from src.slices.tickets.schemas import (
     TicketsBackofficeTaskRead,
     TicketsBackofficeTaskUpdate,
     TicketsBootstrapResponse,
+    TicketsCategoryCreate,
+    TicketsCategoryRead,
+    TicketsCategoryUpdate,
     TicketsChannelCreate,
     TicketsChannelRead,
     TicketsChannelUpdate,
@@ -59,6 +63,15 @@ from src.slices.tickets.schemas import (
 def _utcnow() -> datetime:
     return datetime.now(UTC)
 
+
+DEFAULT_CATEGORIES = [
+    ("BACKBONE", "Backbone / Transporte DWDM", "Enlaces troncais ópticos entre POPs e rotas intermunicipais"),
+    ("B2B", "B2B Corporativo / Dedicado", "Clientes corporativos com SLA prioritário"),
+    ("B2C", "Residencial / PME B2C", "Atendimento de assinantes banda larga e voz"),
+    ("FTTH", "FTTH / GPON / CTO", "Rede óptica de acesso, caixas CTO/CDO e splitters"),
+    ("POP", "Infraestrutura de POP & Energia", "Retificadoras, bancos de baterias, climatização e geradores"),
+    ("P2P", "Enlace Ponto-a-Ponto / Rádio", "Enlaces dedicados L2 e rádios digitais licenciados"),
+]
 
 DEFAULT_SEGMENTS = [
     ("SEG-B2B", "Corporativo B2B / Link Dedicado", "B2B", 4, "Clientes corporativos com SLA prioritário de 4h"),
@@ -138,8 +151,49 @@ DEFAULT_TASK_TEMPLATES = [
 
 
 async def ensure_tickets_seed(db: AsyncSession, workspace_id: uuid.UUID) -> None:
-    """Garante apenas os cadastros auxiliares básicos (Segmentos, Canais, Status e Templates) para o Workspace."""
+    """Garante apenas os cadastros auxiliares básicos (Categorias, Segmentos, Canais, Status e Templates) para o Workspace."""
     changed = False
+
+    cat_existing = (
+        await db.execute(
+            select(TicketsCategory).where(TicketsCategory.workspace_id == workspace_id).limit(1)
+        )
+    ).scalar_one_or_none()
+
+    if not cat_existing:
+        seeded_codes: set[str] = set()
+        for code, name, desc in DEFAULT_CATEGORIES:
+            norm = code.strip().upper()
+            db.add(
+                TicketsCategory(
+                    workspace_id=workspace_id,
+                    code=norm,
+                    name=name,
+                    description=desc,
+                    is_active=True,
+                )
+            )
+            seeded_codes.add(norm)
+
+        existing_seg_cats = (
+            await db.execute(
+                select(TicketsSegment.category_type).where(TicketsSegment.workspace_id == workspace_id)
+            )
+        ).scalars().all()
+        for raw_cat in existing_seg_cats:
+            norm = (raw_cat or "").strip().upper()
+            if norm and norm not in seeded_codes:
+                db.add(
+                    TicketsCategory(
+                        workspace_id=workspace_id,
+                        code=norm,
+                        name=norm,
+                        description="Categoria migrada de segmento existente",
+                        is_active=True,
+                    )
+                )
+                seeded_codes.add(norm)
+        changed = True
 
     seg_existing = (
         await db.execute(
@@ -232,6 +286,14 @@ async def get_tickets_bootstrap(
     db: AsyncSession, workspace_id: uuid.UUID
 ) -> TicketsBootstrapResponse:
     await ensure_tickets_seed(db, workspace_id)
+
+    categories = (
+        await db.execute(
+            select(TicketsCategory)
+            .where(TicketsCategory.workspace_id == workspace_id)
+            .order_by(TicketsCategory.code)
+        )
+    ).scalars().all()
 
     segments = (
         await db.execute(
@@ -476,6 +538,7 @@ async def get_tickets_bootstrap(
 
     return TicketsBootstrapResponse(
         kpis=kpis,
+        categories=[TicketsCategoryRead.model_validate(cat) for cat in categories],
         segments=[TicketsSegmentRead.model_validate(s) for s in segments],
         channels=[TicketsChannelRead.model_validate(c) for c in channels],
         status_configs=[TicketsStatusConfigRead.model_validate(st) for st in status_configs],
@@ -945,8 +1008,139 @@ async def delete_field_occur(
 
 
 # =============================================================================
-# CADASTROS AUXILIARES (SEGMENTOS, CANAIS, STATUS, TEMPLATES E IMPORTAÇÃO OFS)
+# CADASTROS AUXILIARES (CATEGORIAS, SEGMENTOS, CANAIS, STATUS, TEMPLATES E IMPORTAÇÃO OFS)
 # =============================================================================
+async def create_category(
+    db: AsyncSession, workspace_id: uuid.UUID, payload: TicketsCategoryCreate
+) -> TicketsCategory:
+    code = payload.code.strip().upper()
+    name = payload.name.strip()
+    if not code or not name:
+        raise HTTPException(
+            status_code=422, detail="Código e nome da categoria são obrigatórios."
+        )
+
+    existing = (
+        await db.execute(
+            select(TicketsCategory).where(
+                TicketsCategory.workspace_id == workspace_id,
+                func.upper(TicketsCategory.code) == code,
+            )
+        )
+    ).scalar_one_or_none()
+    if existing:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Já existe uma categoria cadastrada com o código '{code}'.",
+        )
+
+    cat = TicketsCategory(
+        workspace_id=workspace_id,
+        code=code,
+        name=name,
+        description=payload.description.strip() if payload.description else None,
+        is_active=payload.is_active,
+    )
+    db.add(cat)
+    await db.commit()
+    await db.refresh(cat)
+    return cat
+
+
+async def update_category(
+    db: AsyncSession,
+    workspace_id: uuid.UUID,
+    category_id: uuid.UUID,
+    payload: TicketsCategoryUpdate,
+) -> TicketsCategory:
+    cat = await db.get(TicketsCategory, category_id)
+    if not cat or cat.workspace_id != workspace_id:
+        raise HTTPException(status_code=404, detail="Categoria não encontrada.")
+
+    old_code = cat.code
+    data = payload.model_dump(exclude_unset=True)
+
+    if "code" in data and data["code"] is not None:
+        new_code = data["code"].strip().upper()
+        if not new_code:
+            raise HTTPException(
+                status_code=422, detail="O código da categoria não pode ser vazio."
+            )
+        if new_code != old_code.upper():
+            duplicate = (
+                await db.execute(
+                    select(TicketsCategory).where(
+                        TicketsCategory.workspace_id == workspace_id,
+                        func.upper(TicketsCategory.code) == new_code,
+                        TicketsCategory.id != cat.id,
+                    )
+                )
+            ).scalar_one_or_none()
+            if duplicate:
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"Já existe outra categoria cadastrada com o código '{new_code}'.",
+                )
+        data["code"] = new_code
+
+    if "name" in data and data["name"] is not None:
+        clean_name = data["name"].strip()
+        if not clean_name:
+            raise HTTPException(
+                status_code=422, detail="O nome da categoria não pode ser vazio."
+            )
+        data["name"] = clean_name
+
+    if "description" in data and data["description"] is not None:
+        data["description"] = data["description"].strip() or None
+
+    for k, v in data.items():
+        setattr(cat, k, v)
+
+    if cat.code != old_code:
+        await db.execute(
+            update(TicketsSegment)
+            .where(
+                TicketsSegment.workspace_id == workspace_id,
+                func.upper(TicketsSegment.category_type) == old_code.upper(),
+            )
+            .values(category_type=cat.code)
+        )
+
+    await db.commit()
+    await db.refresh(cat)
+    return cat
+
+
+async def delete_category(
+    db: AsyncSession, workspace_id: uuid.UUID, category_id: uuid.UUID
+) -> None:
+    cat = await db.get(TicketsCategory, category_id)
+    if not cat or cat.workspace_id != workspace_id:
+        raise HTTPException(status_code=404, detail="Categoria não encontrada.")
+
+    linked_count = (
+        await db.execute(
+            select(func.count(TicketsSegment.id)).where(
+                TicketsSegment.workspace_id == workspace_id,
+                func.upper(TicketsSegment.category_type) == cat.code.upper(),
+            )
+        )
+    ).scalar_one()
+
+    if linked_count > 0:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"Não é possível excluir a categoria '{cat.code}' porque {linked_count} "
+                "segmento(s) ainda estão vinculados a ela. Inative a categoria ou reatribua os segmentos antes de excluir."
+            ),
+        )
+
+    await db.delete(cat)
+    await db.commit()
+
+
 async def create_segment(
     db: AsyncSession, workspace_id: uuid.UUID, payload: TicketsSegmentCreate
 ) -> TicketsSegment:

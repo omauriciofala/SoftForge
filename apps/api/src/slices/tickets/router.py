@@ -15,6 +15,9 @@ from src.slices.tickets.schemas import (
     TicketsBackofficeTaskRead,
     TicketsBackofficeTaskUpdate,
     TicketsBootstrapResponse,
+    TicketsCategoryCreate,
+    TicketsCategoryRead,
+    TicketsCategoryUpdate,
     TicketsChannelCreate,
     TicketsChannelRead,
     TicketsChannelUpdate,
@@ -258,7 +261,52 @@ async def delete_field_occur_endpoint(
     await tickets_service.delete_field_occur(db, workspace_id, occur_id)
 
 
-# 4. Cadastros Auxiliares: Segmentos & Categorias
+# 4. Cadastros Auxiliares: Categorias / Tipos de Rede & Segmentos
+@router.post("/categories", response_model=TicketsCategoryRead)
+async def create_category_endpoint(
+    workspace_id: uuid.UUID,
+    payload: TicketsCategoryCreate,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    membership: Annotated[
+        WorkspaceMember,
+        Depends(require_workspace_role(WorkspaceRole.MEMBER)),
+    ],
+) -> TicketsCategoryRead:
+    _ = membership
+    cat = await tickets_service.create_category(db, workspace_id, payload)
+    return TicketsCategoryRead.model_validate(cat)
+
+
+@router.put("/categories/{category_id}", response_model=TicketsCategoryRead)
+async def update_category_endpoint(
+    workspace_id: uuid.UUID,
+    category_id: uuid.UUID,
+    payload: TicketsCategoryUpdate,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    membership: Annotated[
+        WorkspaceMember,
+        Depends(require_workspace_role(WorkspaceRole.MEMBER)),
+    ],
+) -> TicketsCategoryRead:
+    _ = membership
+    cat = await tickets_service.update_category(db, workspace_id, category_id, payload)
+    return TicketsCategoryRead.model_validate(cat)
+
+
+@router.delete("/categories/{category_id}", status_code=204)
+async def delete_category_endpoint(
+    workspace_id: uuid.UUID,
+    category_id: uuid.UUID,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    membership: Annotated[
+        WorkspaceMember,
+        Depends(require_workspace_role(WorkspaceRole.MEMBER)),
+    ],
+) -> None:
+    _ = membership
+    await tickets_service.delete_category(db, workspace_id, category_id)
+
+
 @router.post("/segments", response_model=TicketsSegmentRead)
 async def create_segment_endpoint(
     workspace_id: uuid.UUID,
