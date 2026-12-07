@@ -200,6 +200,25 @@ class ConversaContactFichaPatch(BaseModel):
     ficha: dict[str, Any]
 
 
+class ConversaPersonLookupItem(BaseModel):
+    """Resultado enxuto de busca sob demanda em /pes para vínculo com contato."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    code: int
+    name: str
+    profile_name: str | None = None
+    doc_num: str | None = None
+    person_type: str
+    status: str
+    slug: str
+    ct_main_email: str | None = None
+    ct_mobile_phone: str | None = None
+    ct_whatsapp_phone: str | None = None
+    whatsapp_contact_id: uuid.UUID | None = None
+
+
 class ConversaContactResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 

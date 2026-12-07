@@ -11,6 +11,7 @@ import {
   IconChevronUp,
   IconDownload,
   IconFolderPlus,
+  IconHistory,
   IconLayoutSidebarLeftCollapse,
   IconLayoutSidebarLeftExpand,
   IconMail,
@@ -153,6 +154,7 @@ export const WebmailReadingPane: React.FC<WebmailReadingPaneProps> = ({
 }) => {
   const [activeMessageId, setActiveMessageId] = useState<string | null>(null);
   const [addressesExpanded, setAddressesExpanded] = useState(false);
+  const [attachmentsExpanded, setAttachmentsExpanded] = useState(false);
   const [savingAttKey, setSavingAttKey] = useState<string | null>(null);
   const [savedStorageMap, setSavedStorageMap] = useState<
     Record<string, WebmailSaveAttachmentResult>
@@ -171,6 +173,7 @@ export const WebmailReadingPane: React.FC<WebmailReadingPaneProps> = ({
 
   useEffect(() => {
     setAddressesExpanded(false);
+    setAttachmentsExpanded(false);
     updateReplyMenuOpen(false);
     if (!thread?.messages?.length) {
       setActiveMessageId(null);
@@ -226,6 +229,7 @@ export const WebmailReadingPane: React.FC<WebmailReadingPaneProps> = ({
   const selectActiveMessage = (id: string) => {
     setActiveMessageId(id);
     setAddressesExpanded(false);
+    setAttachmentsExpanded(false);
     updateReplyMenuOpen(false);
   };
 
@@ -527,6 +531,24 @@ export const WebmailReadingPane: React.FC<WebmailReadingPaneProps> = ({
                         </>
                       )}
                     </button>
+                    {msg.sender_person_id && onNavigate && (
+                      <button
+                        type="button"
+                        data-testid="webmail-contact-history-btn"
+                        title="Ver e-mails do contato"
+                        aria-label="Ver e-mails do contato"
+                        onClick={() =>
+                          onNavigate(
+                            `/mail/contatos/${encodeURIComponent(
+                              msg.sender_person_slug || msg.sender_person_id || ""
+                            )}`
+                          )
+                        }
+                        className="inline-flex h-6 w-6 items-center justify-center rounded border border-border/70 hover:bg-muted text-muted-foreground hover:text-primary transition-colors"
+                      >
+                        <IconHistory size={13} />
+                      </button>
+                    )}
                   </div>
 
                   <div className="flex items-center gap-2 text-xs text-muted-foreground shrink-0">
@@ -611,75 +633,96 @@ export const WebmailReadingPane: React.FC<WebmailReadingPaneProps> = ({
                 />
               </div>
 
-              {/* Seção 3: Anexos (independente abaixo do corpo) */}
+              {/* Seção 3: Anexos (independente abaixo do corpo, colapsada por padrão) */}
               {visibleAttachments.length > 0 && (
                 <div
                   data-testid="webmail-attachments-section"
-                  className="shrink-0 rounded-lg border border-border bg-card px-4 py-3 shadow-2xs space-y-2"
+                  className="shrink-0 rounded-lg border border-border bg-card px-4 py-2.5 shadow-2xs"
                 >
-                  <div className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
-                    <IconPaperclip size={13} />
-                    <span>Anexos ({visibleAttachments.length})</span>
-                  </div>
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-                    {visibleAttachments.map((att) => {
-                      const key = `${msg.id}:${att.blob_id}`;
-                      const saved = savedStorageMap[key];
-                      const isSaving = savingAttKey === key;
+                  <button
+                    type="button"
+                    data-testid="webmail-toggle-attachments-btn"
+                    aria-expanded={attachmentsExpanded}
+                    onClick={() => setAttachmentsExpanded((prev) => !prev)}
+                    className="w-full flex items-center justify-between gap-2 text-left text-[11px] font-semibold uppercase tracking-wider text-muted-foreground hover:text-foreground transition-colors"
+                  >
+                    <span className="inline-flex items-center gap-1.5">
+                      <IconPaperclip size={13} />
+                      <span>Anexos ({visibleAttachments.length})</span>
+                    </span>
+                    <span className="inline-flex items-center gap-1 text-[11px] font-medium normal-case">
+                      <span>{attachmentsExpanded ? "Recolher" : "Expandir"}</span>
+                      {attachmentsExpanded ? (
+                        <IconChevronUp size={14} />
+                      ) : (
+                        <IconChevronDown size={14} />
+                      )}
+                    </span>
+                  </button>
+                  {attachmentsExpanded && (
+                    <div
+                      data-testid="webmail-attachments-list"
+                      className="grid grid-cols-1 md:grid-cols-2 gap-2 pt-2.5"
+                    >
+                      {visibleAttachments.map((att) => {
+                        const key = `${msg.id}:${att.blob_id}`;
+                        const saved = savedStorageMap[key];
+                        const isSaving = savingAttKey === key;
 
-                      return (
-                        <div
-                          key={key}
-                          className="flex items-center justify-between gap-2 rounded-md border border-border bg-background px-3 py-2 text-xs"
-                        >
-                          <div className="min-w-0">
-                            <div className="font-medium text-foreground truncate">
-                              {att.name}
+                        return (
+                          <div
+                            key={key}
+                            className="flex items-center justify-between gap-2 rounded-md border border-border bg-background px-3 py-2 text-xs"
+                          >
+                            <div className="min-w-0">
+                              <div className="font-medium text-foreground truncate">
+                                {att.name}
+                              </div>
+                              <div className="text-[11px] text-muted-foreground">
+                                {formatBytes(att.size)} • {att.content_type}
+                              </div>
                             </div>
-                            <div className="text-[11px] text-muted-foreground">
-                              {formatBytes(att.size)} • {att.content_type}
-                            </div>
-                          </div>
 
-                          <div className="flex items-center gap-1 shrink-0">
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              className="h-7 px-2 text-[11px] gap-1"
-                              onClick={() => onDownloadAttachment(msg.id, att)}
-                            >
-                              <IconDownload size={13} />
-                              <span>Baixar</span>
-                            </Button>
-                            {saved ? (
-                              <button
-                                type="button"
-                                onClick={() => onNavigate?.("/arq/modulos?module=email")}
-                                className="inline-flex items-center gap-1 rounded border border-emerald-500/30 bg-emerald-500/10 px-2 py-1 text-[11px] font-medium text-emerald-700 hover:bg-emerald-500/20"
-                                title="Abrir no Hub Arquivos"
-                              >
-                                <IconCheck size={12} />
-                                <span>{saved.code || "Arquivos"}</span>
-                              </button>
-                            ) : (
+                            <div className="flex items-center gap-1 shrink-0">
                               <Button
                                 size="sm"
-                                variant="secondary"
-                                disabled={isSaving}
+                                variant="outline"
                                 className="h-7 px-2 text-[11px] gap-1"
-                                onClick={() => void handleSaveStorage(msg, att)}
+                                onClick={() => onDownloadAttachment(msg.id, att)}
                               >
-                                <IconFolderPlus size={13} />
-                                <span>
-                                  {isSaving ? "Guardando..." : "Guardar em Arquivos"}
-                                </span>
+                                <IconDownload size={13} />
+                                <span>Baixar</span>
                               </Button>
-                            )}
+                              {saved ? (
+                                <button
+                                  type="button"
+                                  onClick={() => onNavigate?.("/arq/modulos?module=email")}
+                                  className="inline-flex items-center gap-1 rounded border border-emerald-500/30 bg-emerald-500/10 px-2 py-1 text-[11px] font-medium text-emerald-700 hover:bg-emerald-500/20"
+                                  title="Abrir no Hub Arquivos"
+                                >
+                                  <IconCheck size={12} />
+                                  <span>{saved.code || "Arquivos"}</span>
+                                </button>
+                              ) : (
+                                <Button
+                                  size="sm"
+                                  variant="secondary"
+                                  disabled={isSaving}
+                                  className="h-7 px-2 text-[11px] gap-1"
+                                  onClick={() => void handleSaveStorage(msg, att)}
+                                >
+                                  <IconFolderPlus size={13} />
+                                  <span>
+                                    {isSaving ? "Guardando..." : "Guardar em Arquivos"}
+                                  </span>
+                                </Button>
+                              )}
+                            </div>
                           </div>
-                        </div>
-                      );
-                    })}
-                  </div>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
               )}
             </div>

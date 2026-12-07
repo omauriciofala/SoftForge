@@ -68,15 +68,42 @@ describe("74S-AN4 — Fundação PWA, colorMode unificado, useIsMobile e Login M
     setColorModePreference("dark", "#2563eb");
     expect(window.localStorage.getItem(COLOR_MODE_STORAGE_KEY)).toBe("dark");
     expect(document.documentElement.classList.contains("dark")).toBe(true);
+    expect(document.documentElement.style.colorScheme).toBe("dark");
     expect(document.querySelector('meta[name="theme-color"]')?.getAttribute("content")).toBe(
       "#182330"
     );
 
     applyColorModeToDom("light", "#2563eb");
     expect(document.documentElement.classList.contains("dark")).toBe(false);
+    expect(document.documentElement.style.colorScheme).toBe("light");
     expect(document.querySelector('meta[name="theme-color"]')?.getAttribute("content")).toBe(
       "#2563eb"
     );
+  });
+
+  it("declara color-scheme nativo e scrollbar fina adaptativa nos tokens de tema em index.css (@layer base)", async () => {
+    const fsSpecifier = "node:fs";
+    const pathSpecifier = "node:path";
+    const { existsSync, readFileSync } = (await import(
+      /* @vite-ignore */ fsSpecifier
+    )) as typeof import("node:fs");
+    const { resolve } = (await import(
+      /* @vite-ignore */ pathSpecifier
+    )) as typeof import("node:path");
+    const directPath = resolve(process.cwd(), "src/index.css");
+    const cssPath = existsSync(directPath)
+      ? directPath
+      : resolve(process.cwd(), "apps/web/src/index.css");
+    const css = readFileSync(cssPath, "utf-8");
+    expect(css).toContain("color-scheme: light;");
+    expect(css).toContain("color-scheme: dark;");
+    expect(css).toContain("--scrollbar-thumb:");
+    expect(css).toContain("--scrollbar-thumb-hover:");
+    expect(css).toContain("*::-webkit-scrollbar");
+    expect(css).toContain("*::-webkit-scrollbar-thumb");
+    expect(css).toContain("*::-webkit-scrollbar-button");
+    expect(css).toContain("@supports not selector(::-webkit-scrollbar)");
+    expect(css).toContain("scrollbar-color: var(--scrollbar-thumb) transparent;");
   });
 
   it("detecta viewport < 768px reativamente via useIsMobile sem afetar desktop", () => {

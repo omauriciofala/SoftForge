@@ -624,6 +624,7 @@ export const ColumnSelector: React.FC<ColumnSelectorProps> = ({
       <button
         ref={triggerRef}
         type="button"
+        data-sf-column-selector-trigger="true"
         onClick={(e) => {
           e.stopPropagation();
           updateOpen(!open);

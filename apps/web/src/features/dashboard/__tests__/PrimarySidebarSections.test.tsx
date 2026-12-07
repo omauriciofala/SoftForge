@@ -95,7 +95,7 @@ describe("PrimarySidebarSections — Seções semânticas por objetivos (ZONA 1.
       },
       {
         label: "Organização",
-        ids: ["webmail_archive", "webmail_spam", "webmail_trash"],
+        ids: ["webmail_archive", "webmail_spam", "webmail_trash", "webmail_contacts"],
       },
     ]);
 

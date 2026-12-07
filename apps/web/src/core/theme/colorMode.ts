@@ -56,6 +56,7 @@ export function applyColorModeToDom(
     const root = document.documentElement;
     root.classList.toggle("dark", resolved === "dark");
     root.setAttribute("data-color-mode", pref);
+    root.style.colorScheme = resolved;
   }
   syncThemeColorMeta(resolved, primaryColor);
   if (typeof window !== "undefined") {

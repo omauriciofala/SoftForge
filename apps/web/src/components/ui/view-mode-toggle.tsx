@@ -80,7 +80,7 @@ export const ViewModeToggle: React.FC<ViewModeToggleProps> = ({
         title={gridLabel}
         aria-pressed={value === "grid"}
         className={cn(
-          "inline-flex h-7 w-7 items-center justify-center rounded transition-colors",
+          "inline-flex h-full w-7 items-center justify-center rounded transition-colors",
           value === "grid"
             ? "border border-border bg-background text-primary shadow-2xs"
             : "border border-transparent text-muted-foreground hover:text-foreground"
@@ -95,7 +95,7 @@ export const ViewModeToggle: React.FC<ViewModeToggleProps> = ({
         title={listLabel}
         aria-pressed={value === "list"}
         className={cn(
-          "inline-flex h-7 w-7 items-center justify-center rounded transition-colors",
+          "inline-flex h-full w-7 items-center justify-center rounded transition-colors",
           value === "list"
             ? "border border-border bg-background text-primary shadow-2xs"
             : "border border-transparent text-muted-foreground hover:text-foreground"

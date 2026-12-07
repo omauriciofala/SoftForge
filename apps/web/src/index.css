@@ -30,9 +30,17 @@
     --sf-font-family-menu: var(--sf-font-family);
     --sf-font-family-heading: var(--sf-font-family);
     --sf-font-family-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    color-scheme: light;
+    --scrollbar-thumb: hsl(var(--muted-foreground) / 0.28);
+    --scrollbar-thumb-hover: hsl(var(--muted-foreground) / 0.5);
+    --scrollbar-thumb-active: hsl(var(--muted-foreground) / 0.65);
   }
 
   .dark {
+    color-scheme: dark;
+    --scrollbar-thumb: hsl(var(--muted-foreground) / 0.34);
+    --scrollbar-thumb-hover: hsl(var(--muted-foreground) / 0.56);
+    --scrollbar-thumb-active: hsl(var(--muted-foreground) / 0.72);
     --background: 213 36% 15%;
     --foreground: 210 40% 98%;
     --card: 212 33% 18%;
@@ -87,6 +95,62 @@
   }
   label {
     @apply text-xs font-normal text-muted-foreground;
+  }
+
+  /* Scrollbar fina adaptativa ao tema (em @layer base para preservar utilitários que ocultam scrollbar explicitamente) */
+  *::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+  *::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  *::-webkit-scrollbar-thumb {
+    background-color: var(--scrollbar-thumb);
+    border-radius: 9999px;
+    border: 2px solid transparent;
+    background-clip: content-box;
+  }
+  *::-webkit-scrollbar-thumb:hover {
+    background-color: var(--scrollbar-thumb-hover);
+  }
+  *::-webkit-scrollbar-thumb:active {
+    background-color: var(--scrollbar-thumb-active);
+  }
+  *::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+  *::-webkit-scrollbar-button {
+    display: none;
+    width: 0;
+    height: 0;
+  }
+  @supports not selector(::-webkit-scrollbar) {
+    * {
+      scrollbar-width: thin;
+      scrollbar-color: var(--scrollbar-thumb) transparent;
+    }
+  }
+}
+
+@layer components {
+  /* Uniformização estrita de altura (32px / h-8) para todos os controles em <ListingFilters /> */
+  .sf-listing-filters [data-sf-filter-control="searchable-select"] {
+    height: 2rem;
+  }
+  .sf-listing-filters select,
+  .sf-listing-filters input:not([type="checkbox"]):not([type="radio"]) {
+    height: 2rem;
+  }
+  .sf-listing-filters [data-sf-action-menu-trigger="true"],
+  .sf-listing-filters [data-sf-column-selector-trigger="true"] {
+    height: 2rem;
+    width: 2rem;
+  }
+  /* Uniformização de altura (36px / h-9) para ColumnSelector em <PeriodListingFilters /> */
+  .sf-period-listing-filters [data-sf-column-selector-trigger="true"] {
+    height: 2.25rem;
+    width: 2.25rem;
   }
 }
 

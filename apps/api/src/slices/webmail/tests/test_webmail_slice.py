@@ -377,29 +377,45 @@ class FakeStalwartClient:
         matching = [
             em for key, em in self.emails.items() if key.startswith(f"{stalwart_account_id}:")
         ]
-        conds = filter_obj.get("conditions") if "conditions" in filter_obj else [filter_obj]
-        filtered: list[dict[str, Any]] = []
-        for em in matching:
-            ok = True
-            for cond in conds or []:
-                if "inMailbox" in cond and cond["inMailbox"] not in em.get("mailboxIds", {}):
-                    ok = False
-                if "notInMailbox" in cond and cond["notInMailbox"] in em.get("mailboxIds", {}):
-                    ok = False
-                if "hasKeyword" in cond and not em.get("keywords", {}).get(cond["hasKeyword"]):
-                    ok = False
-                if "notKeyword" in cond and em.get("keywords", {}).get(cond["notKeyword"]):
-                    ok = False
-                if "hasAttachment" in cond and not em.get("hasAttachment"):
-                    ok = False
-                if (
-                    "text" in cond
-                    and cond["text"].lower()
-                    not in (em.get("subject", "") + " " + em.get("preview", "")).lower()
-                ):
-                    ok = False
-            if ok:
-                filtered.append(em)
+
+        def _has_addr(em: dict[str, Any], field: str, target: str) -> bool:
+            needle = target.strip().lower()
+            return any(
+                str(entry.get("email") or "").strip().lower() == needle
+                for entry in (em.get(field) or [])
+            )
+
+        def _matches(em: dict[str, Any], cond: dict[str, Any]) -> bool:
+            if not cond:
+                return True
+            if "operator" in cond:
+                op = str(cond["operator"]).upper()
+                sub = cond.get("conditions") or []
+                if op == "OR":
+                    return any(_matches(em, child) for child in sub)
+                return all(_matches(em, child) for child in sub)
+            if "inMailbox" in cond and cond["inMailbox"] not in em.get("mailboxIds", {}):
+                return False
+            if "notInMailbox" in cond and cond["notInMailbox"] in em.get("mailboxIds", {}):
+                return False
+            if "hasKeyword" in cond and not em.get("keywords", {}).get(cond["hasKeyword"]):
+                return False
+            if "notKeyword" in cond and em.get("keywords", {}).get(cond["notKeyword"]):
+                return False
+            if "hasAttachment" in cond and bool(em.get("hasAttachment")) is not bool(cond["hasAttachment"]):
+                return False
+            if (
+                "text" in cond
+                and cond["text"].lower()
+                not in (em.get("subject", "") + " " + em.get("preview", "")).lower()
+            ):
+                return False
+            for addr_field in ("from", "to", "cc", "bcc"):
+                if addr_field in cond and not _has_addr(em, addr_field, cond[addr_field]):
+                    return False
+            return True
+
+        filtered = [em for em in matching if _matches(em, filter_obj)]
         return {
             "total": len(filtered),
             "emails": filtered[position : position + limit],
@@ -1751,3 +1767,246 @@ async def test_webmail_personal_smtp_allowed_from_emails_preset_and_anti_spoofin
     assert ok_send.json()["from_email"] == "mauricio@uai21.com"
     assert smtp_sent_calls[-1]["from_email"] == "mauricio@uai21.com"
     assert fake_stalwart.stored_sent_calls[-1]["mailbox_email"] == "mauricio@uai21.com"
+
+
+async def test_webmail_contacts_listing_and_cross_account_history(
+    client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Lista contatos de Pessoas com e-mail e consulta histórico cruzado entre contas e pastas (E3L-EKP)."""
+    fake_stalwart = FakeStalwartClient()
+    monkeypatch.setattr(webmail_service, "get_stalwart_client", lambda: fake_stalwart)
+
+    owner_headers = await _register_and_login(client, "owner_ct@uai21.com", "Owner Contatos")
+    dev_headers = await _register_and_login(client, "devuser@uai21.com", "Dev Contatos")
+
+    ws = (
+        await client.post("/api/v1/workspaces", json={"name": "WS Webmail Contatos"}, headers=owner_headers)
+    ).json()
+    ws_id = ws["id"]
+
+    inv = await client.post(
+        f"/api/v1/workspaces/{ws_id}/invites",
+        json={"email": "devuser@uai21.com", "role": "member"},
+        headers=owner_headers,
+    )
+    assert inv.status_code == 201
+    assert (
+        await client.post(
+            "/api/v1/workspaces/invites/accept",
+            json={"token": inv.json()["token"]},
+            headers=dev_headers,
+        )
+    ).status_code == 200
+
+    # Sync para criar a conta compartilhada contato@uai21.com e a conta pessoal devuser@uai21.com
+    sync_res = await client.post(f"/api/v1/workspaces/{ws_id}/webmail/admin/sync", headers=owner_headers)
+    assert sync_res.status_code == 200
+    accounts = sync_res.json()["accounts"]
+    contato_acc = next(a for a in accounts if a["email_address"] == "contato@uai21.com")
+    dev_acc = next(a for a in accounts if a["email_address"] == "devuser@uai21.com")
+
+    # Cria 3 pessoas: 1 PF com e-mail (cliente@empresa.com), 1 PJ com e-mail, 1 PF sem e-mail
+    p_joana = await client.post(
+        f"/api/v1/workspaces/{ws_id}/pessoas/items",
+        json={
+            "name": "Joana Silva",
+            "person_type": "PF",
+            "ct_main_email": "cliente@empresa.com",
+            "ct_mobile_phone": "34999990001",
+            "addr_city": "Uberlândia",
+            "addr_state": "MG",
+        },
+        headers=owner_headers,
+    )
+    assert p_joana.status_code in (200, 201), p_joana.text
+    joana_slug = p_joana.json()["slug"]
+
+    p_acme = await client.post(
+        f"/api/v1/workspaces/{ws_id}/pessoas/items",
+        json={
+            "name": "Acme Corp",
+            "person_type": "PJ",
+            "ct_main_email": "contato@acme.com",
+        },
+        headers=owner_headers,
+    )
+    assert p_acme.status_code in (200, 201), p_acme.text
+
+    p_no_email = await client.post(
+        f"/api/v1/workspaces/{ws_id}/pessoas/items",
+        json={
+            "name": "Sem Email",
+            "person_type": "PF",
+            "ct_main_email": "",
+        },
+        headers=owner_headers,
+    )
+    assert p_no_email.status_code in (200, 201), p_no_email.text
+    no_email_slug = p_no_email.json()["slug"]
+
+    # Adiciona e-mails adicionais em FakeStalwartClient across accounts & folders (sent, junk, trash)
+    fake_stalwart.mailboxes["c"].append({"id": "mb-spam-c", "name": "Junk Mail", "role": "junk"})
+    fake_stalwart.emails["c:em-spam-joana"] = {
+        "id": "em-spam-joana",
+        "threadId": "th-spam-joana",
+        "mailboxIds": {"mb-spam-c": True},
+        "keywords": {},
+        "from": [{"name": "Joana", "email": "cliente@empresa.com"}],
+        "to": [{"name": "Contato", "email": "contato@uai21.com"}],
+        "cc": [],
+        "bcc": [],
+        "replyTo": [],
+        "subject": "Cupom suspeito",
+        "preview": "Spam vindo da Joana",
+        "receivedAt": "2026-11-20T18:30:00Z",
+        "sentAt": "2026-11-20T18:30:00Z",
+        "hasAttachment": False,
+        "messageId": ["<spam-j@empresa.com>"],
+        "references": [],
+        "htmlBody": [],
+        "textBody": [{"partId": "1", "type": "text/plain"}],
+        "attachments": [],
+        "bodyValues": {"1": {"value": "Conteúdo spam"}},
+    }
+    fake_stalwart.emails["c:em-cc-joana"] = {
+        "id": "em-cc-joana",
+        "threadId": "th-cc-joana",
+        "mailboxIds": {"mb-sent-c": True},
+        "keywords": {"$seen": True},
+        "from": [{"name": "Contato", "email": "contato@uai21.com"}],
+        "to": [{"name": "Diretor", "email": "diretor@parceiro.com"}],
+        "cc": [{"name": "Joana", "email": "cliente@empresa.com"}],
+        "bcc": [],
+        "replyTo": [],
+        "subject": "Contrato aprovado CC",
+        "preview": "Copiando Joana",
+        "receivedAt": "2026-11-20T18:45:00Z",
+        "sentAt": "2026-11-20T18:45:00Z",
+        "hasAttachment": False,
+        "messageId": ["<cc-j@uai21.com>"],
+        "references": [],
+        "htmlBody": [],
+        "textBody": [{"partId": "1", "type": "text/plain"}],
+        "attachments": [],
+        "bodyValues": {"1": {"value": "Copiado"}},
+    }
+    fake_stalwart.mailboxes["d"].append({"id": "mb-trash-d", "name": "Deleted Items", "role": "trash"})
+    fake_stalwart.emails["d:em-dev-to-joana"] = {
+        "id": "em-dev-to-joana",
+        "threadId": "th-dev-to-joana",
+        "mailboxIds": {"mb-trash-d": True},
+        "keywords": {"$seen": True},
+        "from": [{"name": "Dev User", "email": "devuser@uai21.com"}],
+        "to": [{"name": "Joana", "email": "cliente@empresa.com"}],
+        "cc": [],
+        "bcc": [],
+        "replyTo": [],
+        "subject": "Anexo pessoal enviado",
+        "preview": "Arquivo enviado pela conta pessoal",
+        "receivedAt": "2026-11-20T19:00:00Z",
+        "sentAt": "2026-11-20T19:00:00Z",
+        "hasAttachment": True,
+        "messageId": ["<dev-j@uai21.com>"],
+        "references": [],
+        "htmlBody": [],
+        "textBody": [{"partId": "1", "type": "text/plain"}],
+        "attachments": [],
+        "bodyValues": {"1": {"value": "Segue anexo"}},
+    }
+
+    # 1. Listagem de contatos filtra apenas pessoas com ct_main_email preenchido (exclui Sem Email)
+    ct_list = await client.get(f"/api/v1/workspaces/{ws_id}/webmail/contacts", headers=dev_headers)
+    assert ct_list.status_code == 200, ct_list.text
+    ct_body = ct_list.json()
+    slugs = [item["slug"] for item in ct_body["items"]]
+    assert ct_body["total"] == len(ct_body["items"]) >= 2
+    assert p_acme.json()["slug"] in slugs
+    assert joana_slug in slugs
+    assert no_email_slug not in slugs
+    assert slugs == sorted(slugs) or [item["name"] for item in ct_body["items"]] == sorted(
+        item["name"] for item in ct_body["items"]
+    )
+
+    pj_only = await client.get(
+        f"/api/v1/workspaces/{ws_id}/webmail/contacts?person_type=PJ&q=acme",
+        headers=dev_headers,
+    )
+    assert pj_only.status_code == 200
+    assert pj_only.json()["total"] == 1
+    assert pj_only.json()["items"][0]["email"] == "contato@acme.com"
+
+    # 2. Contato individual por slug + 404 para pessoa sem e-mail
+    ct_joana = await client.get(
+        f"/api/v1/workspaces/{ws_id}/webmail/contacts/{joana_slug}",
+        headers=dev_headers,
+    )
+    assert ct_joana.status_code == 200
+    assert ct_joana.json()["email"] == "cliente@empresa.com"
+
+    ct_missing = await client.get(
+        f"/api/v1/workspaces/{ws_id}/webmail/contacts/{no_email_slug}",
+        headers=dev_headers,
+    )
+    assert ct_missing.status_code == 404
+
+    # 3. Histórico completo (direction=all): cruza contato@ + devuser@, incluindo Spam e Lixeira
+    hist_all = await client.get(
+        f"/api/v1/workspaces/{ws_id}/webmail/contacts/{joana_slug}/threads",
+        headers=dev_headers,
+    )
+    assert hist_all.status_code == 200, hist_all.text
+    all_items = hist_all.json()["items"]
+    assert {item["thread_id"] for item in all_items} == {
+        "th-1",
+        "th-spam-joana",
+        "th-cc-joana",
+        "th-dev-to-joana",
+    }
+    spam_item = next(item for item in all_items if item["thread_id"] == "th-spam-joana")
+    assert spam_item["folder_roles"] == ["junk"]
+    assert spam_item["sender_person_slug"] == joana_slug
+    trash_item = next(item for item in all_items if item["thread_id"] == "th-dev-to-joana")
+    assert trash_item["folder_roles"] == ["trash"]
+    assert trash_item["account_email"] == "devuser@uai21.com"
+
+    # 4. Direção received vs sent (inclui CC)
+    hist_rec = await client.get(
+        f"/api/v1/workspaces/{ws_id}/webmail/contacts/{joana_slug}/threads?direction=received",
+        headers=dev_headers,
+    )
+    assert hist_rec.status_code == 200
+    assert {item["thread_id"] for item in hist_rec.json()["items"]} == {"th-1", "th-spam-joana"}
+
+    hist_sent = await client.get(
+        f"/api/v1/workspaces/{ws_id}/webmail/contacts/{joana_slug}/threads?direction=sent",
+        headers=dev_headers,
+    )
+    assert hist_sent.status_code == 200
+    assert {item["thread_id"] for item in hist_sent.json()["items"]} == {"th-cc-joana", "th-dev-to-joana"}
+
+    # 5. Filtro por account_id, has_attachment e q
+    hist_dev_att = await client.get(
+        f"/api/v1/workspaces/{ws_id}/webmail/contacts/{joana_slug}/threads"
+        f"?account_id={dev_acc['id']}&has_attachment=true&q=pessoal",
+        headers=dev_headers,
+    )
+    assert hist_dev_att.status_code == 200
+    assert [item["thread_id"] for item in hist_dev_att.json()["items"]] == ["th-dev-to-joana"]
+
+    # 6. GET /webmail/threads e detalhe também expõem sender_person_slug e folder_roles
+    inbox_threads = await client.get(
+        f"/api/v1/workspaces/{ws_id}/webmail/threads?account_id={contato_acc['id']}&folder=inbox",
+        headers=dev_headers,
+    )
+    assert inbox_threads.status_code == 200
+    th1 = next(item for item in inbox_threads.json()["items"] if item["thread_id"] == "th-1")
+    assert th1["sender_person_slug"] == joana_slug
+    assert th1["folder_roles"] == ["inbox"]
+
+    th1_detail = await client.get(
+        f"/api/v1/workspaces/{ws_id}/webmail/threads/{contato_acc['id']}/th-1",
+        headers=dev_headers,
+    )
+    assert th1_detail.status_code == 200
+    assert th1_detail.json()["messages"][0]["sender_person_slug"] == joana_slug

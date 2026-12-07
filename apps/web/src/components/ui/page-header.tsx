@@ -220,13 +220,13 @@ export const ListingFilters: React.FC<ListingFiltersProps> = ({
   return (
     <div
       className={cn(
-        "flex flex-col lg:flex-row lg:items-center justify-between gap-3 rounded-lg border border-border bg-card px-3.5 py-2 shadow-2xs",
+        "sf-listing-filters flex flex-col lg:flex-row lg:items-center justify-between gap-3 rounded-lg border border-border bg-card px-3.5 py-2 shadow-2xs",
         className
       )}
     >
       {/* Lado Esquerdo: Abas Segmentadas com Contadores ou Slot Contextual */}
       {tabs.length > 0 ? (
-        <div className="flex items-center flex-wrap gap-1 rounded-md bg-muted/50 p-1 border border-border/60">
+        <div className="inline-flex h-8 items-center gap-0.5 rounded-md bg-muted/50 p-0.5 border border-border/60">
           {tabs.map((tab) => {
             const isActive = tab.id === activeTab;
             return (
@@ -235,7 +235,7 @@ export const ListingFilters: React.FC<ListingFiltersProps> = ({
                 type="button"
                 onClick={() => onTabChange?.(tab.id)}
                 className={cn(
-                  "inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-semibold transition-all",
+                  "h-full inline-flex items-center gap-1.5 rounded px-2.5 text-xs font-semibold transition-all",
                   isActive
                     ? "bg-background text-primary shadow-2xs border border-border"
                     : "text-muted-foreground hover:text-foreground"
