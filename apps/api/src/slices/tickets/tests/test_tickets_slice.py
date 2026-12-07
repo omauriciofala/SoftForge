@@ -201,3 +201,70 @@ async def test_tickets_categories_crud_sync_and_delete_protection(client: AsyncC
     )
     assert ok_del.status_code == 204
 
+
+@pytest.mark.asyncio
+async def test_tickets_bootstrap_exposes_customer_profile_name_and_depot_requester_link(
+    client: AsyncClient,
+) -> None:
+    workspace_id, headers = await _setup_workspace(client)
+
+    # 1. Cria Solicitante (is_customer=True, profile_name preenchido) e Colaborador (is_customer=False)
+    req_resp = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/pessoas/items",
+        headers=headers,
+        json={
+            "name": "DB3 SERVICOS DE TELECOMUNICACOES S.A",
+            "profile_name": "ALLOHA FIBRA",
+            "person_type": "PJ",
+            "is_customer": True,
+        },
+    )
+    assert req_resp.status_code in (200, 201)
+    requester_id = req_resp.json()["id"]
+
+    emp_resp = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/pessoas/items",
+        headers=headers,
+        json={
+            "name": "Tecnico Campo Interno",
+            "person_type": "PF",
+            "is_customer": False,
+            "is_employee": True,
+        },
+    )
+    assert emp_resp.status_code in (200, 201)
+    employee_id = emp_resp.json()["id"]
+
+    # 2. Cria depósito vinculado ao Solicitante
+    depot_resp = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/suprimentos/depots",
+        headers=headers,
+        json={
+            "code": "DEP-ALLOHA-01",
+            "name": "POP Belem Central",
+            "position_level": 3,
+            "requester_person_id": requester_id,
+        },
+    )
+    assert depot_resp.status_code in (200, 201)
+    depot_id = depot_resp.json()["id"]
+
+    # 3. Bootstrap deve retornar is_customer correto, profile_name prioritário e requester_person_id no depósito
+    boot_resp = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/tickets/bootstrap",
+        headers=headers,
+    )
+    assert boot_resp.status_code == 200
+    boot = boot_resp.json()
+
+    req_opt = next(p for p in boot["persons"] if p["id"] == requester_id)
+    assert req_opt["is_customer"] is True
+    assert req_opt["name"] == "ALLOHA FIBRA"
+    assert req_opt["subtitle"] == "DB3 SERVICOS DE TELECOMUNICACOES S.A"
+
+    emp_opt = next(p for p in boot["persons"] if p["id"] == employee_id)
+    assert emp_opt["is_customer"] is False
+
+    dep_opt = next(d for d in boot["depots"] if d["id"] == depot_id)
+    assert dep_opt["requester_person_id"] == requester_id
+
