@@ -337,7 +337,7 @@ async def get_tickets_bootstrap(
             .order_by(PessoasPerson.name)
         )
     ).scalars().all()
-    person_map = {p.id: p.name for p in persons}
+    person_map = {p.id: ((p.profile_name or "").strip() or p.name) for p in persons}
 
     depots = (
         await db.execute(
@@ -546,9 +546,27 @@ async def get_tickets_bootstrap(
         tickets=tickets_out,
         tasks=tasks_out,
         field_occurs=occurs_out,
-        persons=[TicketsRefOption(id=p.id, name=p.name, subtitle=p.doc_num) for p in persons],
+        persons=[
+            TicketsRefOption(
+                id=p.id,
+                name=(p.profile_name or "").strip() or p.name,
+                subtitle=(
+                    p.name
+                    if ((p.profile_name or "").strip() and (p.profile_name or "").strip() != p.name)
+                    else p.doc_num
+                ),
+                is_customer=bool(p.is_customer),
+            )
+            for p in persons
+        ],
         depots=[
-            TicketsRefOption(id=d.id, name=f"{d.code} — {d.name}", subtitle=d.city) for d in depots
+            TicketsRefOption(
+                id=d.id,
+                name=f"{d.code} — {d.name}" if d.code else d.name,
+                subtitle=d.city,
+                requester_person_id=d.requester_person_id,
+            )
+            for d in depots
         ],
         materials=[
             TicketsRefOption(id=m.id, name=f"{m.code} — {m.name}", subtitle=m.short_name)
