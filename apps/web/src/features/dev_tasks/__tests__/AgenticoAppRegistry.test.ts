@@ -22,7 +22,7 @@ describe("App Agêntico — Catálogo, Slugs Curtos e Compatibilidade de Rotas L
     expect(legacy).toEqual(canonical);
   });
 
-  it("posiciona Projetos como 1ª tela padrão do App Agêntico (/ia/projetos) acima de Tarefas e remove projects/dev_tasks do Core", () => {
+  it("posiciona Tarefas de IA como 1ª tela padrão do App Agêntico (/ia/tarefas/todas) acima de Projetos e remove projects/dev_tasks do Core", () => {
     const features = getRegisteredFeatures();
     const apps = getRegisteredApps(features);
 
@@ -33,15 +33,15 @@ describe("App Agêntico — Catálogo, Slugs Curtos e Compatibilidade de Rotas L
     expect(agenticoByShortSlug).toBeDefined();
     expect(agenticoByLegacySlug?.id).toBe("agentico");
     expect(agenticoByLegacyAlias?.id).toBe("agentico");
-    expect(agenticoByShortSlug?.defaultPath).toBe("/ia/projetos");
+    expect(agenticoByShortSlug?.defaultPath).toBe("/ia/tarefas/todas");
 
     const sidebarIds = (agenticoByShortSlug?.features || [])
       .filter((f) => f.showInSidebar !== false)
       .map((f) => f.id);
 
     expect(sidebarIds).toEqual([
-      "projects",
       "dev_tasks",
+      "projects",
       "ai_providers",
       "ai_assistants",
       "ai_prompts",

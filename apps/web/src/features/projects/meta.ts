@@ -10,7 +10,7 @@ export const FEATURE_META: Partial<FeatureMetadata> = {
   icon: IconFolders,
   exportName: "ProjectsView",
   category: "addon",
-  order: 2,
+  order: 5,
   showInSidebar: true,
   sidebarSection: "Orquestração",
 };
