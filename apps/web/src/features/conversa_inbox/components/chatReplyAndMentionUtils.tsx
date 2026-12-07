@@ -26,8 +26,11 @@ export interface GroupMentionParticipant {
   lid_token?: string | null;
   phone?: string | null;
   display_name: string;
+  person_id?: string | null;
   person_name?: string | null;
   person_profile_name?: string | null;
+  organization_person_id?: string | null;
+  organization_person_name?: string | null;
   is_admin?: boolean;
   is_super_admin?: boolean;
   is_me?: boolean;

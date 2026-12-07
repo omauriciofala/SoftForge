@@ -4076,6 +4076,29 @@ async def list_group_participants(
     except Exception as exc:
         logger.debug(f"[Conversa->WhatsApp] Fallback ao listar participantes do grupo {group.group_jid}: {exc}")
 
+    def _resolve_participant_links(
+        matched_contact: ConversaContact | None,
+        direct_person: Any | None,
+    ) -> tuple[uuid.UUID | None, uuid.UUID | None, str | None]:
+        resolved_person_id = (
+            direct_person.id
+            if direct_person is not None
+            else (matched_contact.person_id if matched_contact is not None else None)
+        )
+        resolved_org_id = (
+            matched_contact.organization_person_id if matched_contact is not None else None
+        )
+        resolved_org_name = (
+            getattr(matched_contact, "organization_person_name", None)
+            if matched_contact is not None
+            else None
+        )
+        if resolved_org_id and not resolved_org_name:
+            org_person = person_by_id.get(resolved_org_id)
+            if org_person is not None:
+                resolved_org_name = str(getattr(org_person, "name", None) or "").strip() or None
+        return resolved_person_id, resolved_org_id, resolved_org_name
+
     results: list[ConversaGroupParticipantResponse] = []
     seen_tokens: set[str] = set()
 
@@ -4139,6 +4162,10 @@ async def list_group_participants(
                 raw_phone=raw_phone,
                 mention_token=mention_token,
             )
+            p_person_id, p_org_id, p_org_name = _resolve_participant_links(
+                matched_contact=matched_contact,
+                direct_person=direct_person,
+            )
             results.append(
                 ConversaGroupParticipantResponse(
                     jid=jid or f"{mention_token}@s.whatsapp.net",
@@ -4147,8 +4174,11 @@ async def list_group_participants(
                     lid_token=lid_token,
                     phone=raw_phone,
                     display_name=display_name,
+                    person_id=p_person_id,
                     person_name=person_name,
                     person_profile_name=person_profile_name,
+                    organization_person_id=p_org_id,
+                    organization_person_name=p_org_name,
                     is_admin=bool(gp.get("is_admin", False)),
                     is_super_admin=bool(gp.get("is_super_admin", False)),
                     is_me=is_me,
@@ -4205,6 +4235,10 @@ async def list_group_participants(
             raw_phone=eff_phone,
             mention_token=s_tok,
         )
+        p_person_id, p_org_id, p_org_name = _resolve_participant_links(
+            matched_contact=matched_contact,
+            direct_person=direct_person,
+        )
         results.append(
             ConversaGroupParticipantResponse(
                 jid=s_jid,
@@ -4213,8 +4247,11 @@ async def list_group_participants(
                 lid_token=lid_tok,
                 phone=eff_phone,
                 display_name=display_name,
+                person_id=p_person_id,
                 person_name=person_name,
                 person_profile_name=person_profile_name,
+                organization_person_id=p_org_id,
+                organization_person_name=p_org_name,
                 is_admin=False,
                 is_super_admin=False,
                 is_me=False,

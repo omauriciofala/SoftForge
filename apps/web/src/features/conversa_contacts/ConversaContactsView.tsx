@@ -30,6 +30,10 @@ import {
   ConversaContactEditModal,
   type ConversaContactItem,
 } from "./components/ConversaContactEditModal";
+import {
+  ContactPersonLinkIcon,
+  getContactPersonAvatarRingClass,
+} from "@/features/conversa_inbox/components/ContactPersonLinkIndicator";
 import { ContactHistoryPage } from "./ContactHistoryPage";
 import { AutoCadastroInviteModal } from "@/features/pessoas_todas/components/AutoCadastroInviteModal";
 import { PersonFormModal } from "@/features/pessoas_todas/components/PersonFormModal";
@@ -302,13 +306,28 @@ export const ConversaContactsView: React.FC = () => {
                           avatarUrl={c.avatar_url}
                           size="md"
                           shape="circle"
+                          className={getContactPersonAvatarRingClass({
+                            personId: c.person_id,
+                            personName: c.person_name,
+                            organizationPersonId: c.organization_person_id,
+                            organizationPersonName: c.organization_person_name,
+                          })}
                         />
                         <div className="absolute -bottom-0.5 -right-0.5 h-4 w-4 rounded-full bg-card border border-border flex items-center justify-center shadow-2xs">
                           {renderContactChannelIcon(c.channel)}
                         </div>
                       </div>
                       <div className="min-w-0 flex-1">
-                        <p className="text-sm font-semibold text-foreground truncate">{c.name}</p>
+                        <div className="flex items-center gap-1 min-w-0">
+                          <p className="text-sm font-semibold text-foreground truncate">{c.name}</p>
+                          <ContactPersonLinkIcon
+                            size={14}
+                            personId={c.person_id}
+                            personName={c.person_name}
+                            organizationPersonId={c.organization_person_id}
+                            organizationPersonName={c.organization_person_name}
+                          />
+                        </div>
                         <p className="text-xs font-mono text-muted-foreground truncate">
                           {c.phone || c.wa_identity || "Sem telefone/identidade"}
                         </p>
@@ -452,14 +471,29 @@ export const ConversaContactsView: React.FC = () => {
                               avatarUrl={c.avatar_url}
                               size="md"
                               shape="circle"
+                              className={getContactPersonAvatarRingClass({
+                                personId: c.person_id,
+                                personName: c.person_name,
+                                organizationPersonId: c.organization_person_id,
+                                organizationPersonName: c.organization_person_name,
+                              })}
                             />
                             <div className="absolute -bottom-0.5 -right-0.5 h-4 w-4 rounded-full bg-card border border-border flex items-center justify-center shadow-2xs">
                               {renderContactChannelIcon(c.channel)}
                             </div>
                           </div>
                           <div className="min-w-0">
-                            <div className="font-semibold text-foreground truncate">
-                              {c.name}
+                            <div className="flex items-center gap-1 min-w-0">
+                              <span className="font-semibold text-foreground truncate">
+                                {c.name}
+                              </span>
+                              <ContactPersonLinkIcon
+                                size={14}
+                                personId={c.person_id}
+                                personName={c.person_name}
+                                organizationPersonId={c.organization_person_id}
+                                organizationPersonName={c.organization_person_name}
+                              />
                             </div>
                             {c.person_name ? (
                               c.person_id ? (
