@@ -39,6 +39,7 @@ async def test_tickets_bootstrap_seed_and_360_dispatch_flow(client: AsyncClient)
     )
     assert boot_resp.status_code == 200
     boot = boot_resp.json()
+    assert len(boot["categories"]) >= 6
     assert len(boot["segments"]) >= 5
     assert len(boot["channels"]) >= 5
     assert len(boot["status_configs"]) >= 10
@@ -107,3 +108,96 @@ async def test_tickets_bootstrap_seed_and_360_dispatch_flow(client: AsyncClient)
         )
     ).json()
     assert any(r["work_order_ref"] == occur["protocol"] for r in sup_boot["rfo_checks"])
+
+
+@pytest.mark.asyncio
+async def test_tickets_categories_crud_sync_and_delete_protection(client: AsyncClient) -> None:
+    workspace_id, headers = await _setup_workspace(client)
+    other_workspace_id, other_headers = await _setup_workspace(client)
+
+    # 1. Create custom category (code normalized to uppercase)
+    create_cat = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/tickets/categories",
+        headers=headers,
+        json={
+            "code": "iot",
+            "name": "Rede IoT / LoRaWAN",
+            "description": "Sensores de campo e telemetria",
+            "is_active": True,
+        },
+    )
+    assert create_cat.status_code == 200
+    cat = create_cat.json()
+    assert cat["code"] == "IOT"
+    cat_id = cat["id"]
+
+    # 2. Multi-tenant isolation: another workspace/user cannot update or delete this category
+    cross_upd = await client.put(
+        f"/api/v1/workspaces/{other_workspace_id}/tickets/categories/{cat_id}",
+        headers=other_headers,
+        json={"name": "Invasão"},
+    )
+    assert cross_upd.status_code in (403, 404)
+
+    cross_user_upd = await client.put(
+        f"/api/v1/workspaces/{workspace_id}/tickets/categories/{cat_id}",
+        headers=other_headers,
+        json={"name": "Invasão"},
+    )
+    assert cross_user_upd.status_code in (403, 404)
+
+    # 3. Create segment referencing custom category "IOT"
+    create_seg = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/tickets/segments",
+        headers=headers,
+        json={
+            "code": "SEG-IOT",
+            "name": "Segmento IoT Campo",
+            "category_type": "IOT",
+            "sla_hours": 12,
+            "is_active": True,
+        },
+    )
+    assert create_seg.status_code == 200
+    seg_id = create_seg.json()["id"]
+
+    # 4. Update category code -> automatically propagates to linked segments
+    upd_cat = await client.put(
+        f"/api/v1/workspaces/{workspace_id}/tickets/categories/{cat_id}",
+        headers=headers,
+        json={"code": "IOT-LPWAN", "name": "IoT / LPWAN"},
+    )
+    assert upd_cat.status_code == 200
+    assert upd_cat.json()["code"] == "IOT-LPWAN"
+
+    boot_after_upd = (
+        await client.get(
+            f"/api/v1/workspaces/{workspace_id}/tickets/bootstrap",
+            headers=headers,
+        )
+    ).json()
+    updated_seg = next(s for s in boot_after_upd["segments"] if s["id"] == seg_id)
+    assert updated_seg["category_type"] == "IOT-LPWAN"
+
+    # 5. Blocking delete with HTTP 409 while segment is linked
+    blocked_del = await client.delete(
+        f"/api/v1/workspaces/{workspace_id}/tickets/categories/{cat_id}",
+        headers=headers,
+    )
+    assert blocked_del.status_code == 409
+    assert "segmento" in blocked_del.json()["detail"].lower()
+
+    # 6. Reassign segment to B2B, then delete succeeds cleanly
+    re_seg = await client.put(
+        f"/api/v1/workspaces/{workspace_id}/tickets/segments/{seg_id}",
+        headers=headers,
+        json={"category_type": "B2B"},
+    )
+    assert re_seg.status_code == 200
+
+    ok_del = await client.delete(
+        f"/api/v1/workspaces/{workspace_id}/tickets/categories/{cat_id}",
+        headers=headers,
+    )
+    assert ok_del.status_code == 204
+

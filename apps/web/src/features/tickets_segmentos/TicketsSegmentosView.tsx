@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { IconEdit, IconPlus, IconRefresh, IconTrash, IconX } from "@tabler/icons-react";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
 import { ListingHeader } from "@/components/ui/listing-header";
@@ -9,12 +9,13 @@ import { SearchableSelect } from "@/components/ui/searchable-select";
 import { ActionMenu, ActionMenuDivider, ActionMenuItem } from "@/components/ui/action-menu";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
-import { ticketsApi, TicketsSegment } from "../tickets_chamados/ticketsApi";
+import { ticketsApi, TicketsCategory, TicketsSegment } from "../tickets_chamados/ticketsApi";
 
 export function TicketsSegmentosView() {
   const { activeWorkspace } = useWorkspaces();
   const workspaceId = activeWorkspace?.id;
 
+  const [categories, setCategories] = useState<TicketsCategory[]>([]);
   const [segments, setSegments] = useState<TicketsSegment[]>([]);
   const [loading, setLoading] = useState(false);
 
@@ -33,7 +34,8 @@ export function TicketsSegmentosView() {
     setLoading(true);
     try {
       const res = await ticketsApi.getBootstrap(workspaceId);
-      setSegments(res.segments);
+      setCategories(res.categories || []);
+      setSegments(res.segments || []);
     } finally {
       setLoading(false);
     }
@@ -43,11 +45,40 @@ export function TicketsSegmentosView() {
     void loadData();
   }, [loadData]);
 
+  const categoryMap = useMemo(() => {
+    const map = new Map<string, TicketsCategory>();
+    for (const c of categories) {
+      map.set(c.code.toUpperCase(), c);
+    }
+    return map;
+  }, [categories]);
+
+  const categoryOptions = useMemo(() => {
+    const active = categories.filter((c) => c.is_active);
+    const options = active.map((c) => ({
+      value: c.code,
+      label: `${c.code} — ${c.name}`,
+    }));
+    if (
+      categoryType &&
+      !options.some((o) => o.value.toUpperCase() === categoryType.toUpperCase())
+    ) {
+      const existing = categoryMap.get(categoryType.toUpperCase());
+      options.push({
+        value: existing ? existing.code : categoryType,
+        label: existing ? `${existing.code} — ${existing.name} (Inativa)` : categoryType,
+      });
+    }
+    return options;
+  }, [categories, categoryType, categoryMap]);
+
   const openCreate = () => {
+    const defaultCategory =
+      categories.find((c) => c.is_active)?.code || categories[0]?.code || "B2B";
     setEditing(null);
     setCode(`SEG-0${segments.length + 1}`);
     setName("");
-    setCategoryType("B2B");
+    setCategoryType(defaultCategory);
     setSlaHours("8");
     setDescription("");
     setIsActive(true);
@@ -99,8 +130,8 @@ export function TicketsSegmentosView() {
   return (
     <div className="space-y-6">
       <ListingHeader
-        title="Segmentos & Categorias Operacionais"
-        subtitle="Cadastro de segmentos (Backbone, B2B, FTTH, POP) e metas SLA."
+        title="Segmentos Operacionais"
+        subtitle="Segmentos operacionais, tipo de rede e metas de SLA."
         actions={
           <div className="flex items-center gap-2">
             <Button
@@ -159,7 +190,14 @@ export function TicketsSegmentosView() {
                     <div className="font-semibold text-foreground">{s.name}</div>
                     <div className="text-[11px] text-muted-foreground">{s.description || "—"}</div>
                   </td>
-                  <td className="px-3 py-2.5 font-mono text-foreground">{s.category_type}</td>
+                  <td className="px-3 py-2.5 text-foreground">
+                    <span className="font-mono font-semibold">{s.category_type}</span>
+                    {categoryMap.get(s.category_type.toUpperCase()) && (
+                      <div className="text-[11px] text-muted-foreground">
+                        {categoryMap.get(s.category_type.toUpperCase())?.name}
+                      </div>
+                    )}
+                  </td>
                   <td className="px-3 py-2.5 font-mono font-semibold text-foreground">
                     {s.sla_hours}h
                   </td>
@@ -247,14 +285,12 @@ export function TicketsSegmentosView() {
                 </label>
                 <SearchableSelect
                   value={categoryType}
-                  onChange={(v) => setCategoryType(v || "B2B")}
-                  options={[
-                    { value: "BACKBONE", label: "Backbone / Transporte DWDM" },
-                    { value: "B2B", label: "B2B Corporativo / Dedicado" },
-                    { value: "FTTH", label: "FTTH / GPON / CTO" },
-                    { value: "POP", label: "Infraestrutura de POP & Energia" },
-                    { value: "P2P", label: "Enlace Ponto-a-Ponto / Rádio" },
-                  ]}
+                  onChange={(v) =>
+                    setCategoryType(
+                      v || categories.find((c) => c.is_active)?.code || categories[0]?.code || "B2B"
+                    )
+                  }
+                  options={categoryOptions}
                 />
               </div>
               <div>

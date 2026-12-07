@@ -25,6 +25,26 @@ def _utcnow() -> datetime:
     return datetime.now(UTC)
 
 
+class TicketsCategory(Base):
+    """Categoria / Tipo de Rede de Chamados e Segmentos (BACKBONE, B2B, FTTH, POP, P2P)."""
+
+    __tablename__ = "tickets_categories"
+    __table_args__ = (Index("ix_tickets_categories_workspace_id", "workspace_id"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False
+    )
+    code: Mapped[str] = mapped_column(String(40), nullable=False)
+    name: Mapped[str] = mapped_column(String(140), nullable=False)
+    description: Mapped[str | None] = mapped_column(String(280), nullable=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, onupdate=_utcnow
+    )
+
+
 class TicketsSegment(Base):
     """Segmento / Categoria Operacional de Chamado (B2B, B2C, Backbone, FTTH, POP, P2P)."""
 
