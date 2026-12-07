@@ -542,3 +542,131 @@ async def test_person_lookup_requires_min_3_chars_and_isolates_workspace(
     )
     assert resp_doc.status_code == 200
     assert [row["name"] for row in resp_doc.json()] == ["Mariana Costa Silva"]
+
+
+@pytest.mark.asyncio
+async def test_group_participants_expose_person_and_organization_links(
+    client: AsyncClient,
+) -> None:
+    """Valida que participantes do grupo expõem person_id, organization_person_id e organization_person_name."""
+    ws_id, headers = await _setup_workspace(client, "grplink")
+
+    person_res = await client.post(
+        f"/api/v1/workspaces/{ws_id}/pessoas/items",
+        json={
+            "name": "Fernanda Pessoa Direta",
+            "person_type": "PF",
+            "doc_num": "52998224725",
+        },
+        headers=headers,
+    )
+    assert person_res.status_code in (200, 201), person_res.text
+    person_id = person_res.json()["id"]
+
+    org_res = await client.post(
+        f"/api/v1/workspaces/{ws_id}/pessoas/items",
+        json={
+            "name": "Construtora Alfa Ltda",
+            "person_type": "PJ",
+            "doc_num": "11222333000181",
+        },
+        headers=headers,
+    )
+    assert org_res.status_code in (200, 201), org_res.text
+    org_id = org_res.json()["id"]
+
+    # 1. Contato com vínculo direto a Pessoa (via PATCH após criação)
+    ct_person = await client.post(
+        f"/api/v1/workspaces/{ws_id}/conversa/contacts",
+        json={
+            "name": "Fernanda WA",
+            "phone": "5511977771111",
+            "wa_identity": "5511977771111@s.whatsapp.net",
+        },
+        headers=headers,
+    )
+    assert ct_person.status_code == 201, ct_person.text
+    ct_person_patch = await client.patch(
+        f"/api/v1/workspaces/{ws_id}/conversa/contacts/{ct_person.json()['id']}",
+        json={"person_id": person_id},
+        headers=headers,
+    )
+    assert ct_person_patch.status_code == 200, ct_person_patch.text
+    assert ct_person_patch.json()["person_id"] == person_id
+
+    # 2. Contato apenas com vínculo de Organização
+    ct_org = await client.post(
+        f"/api/v1/workspaces/{ws_id}/conversa/contacts",
+        json={
+            "name": "Roberto Obras",
+            "phone": "5511977772222",
+            "wa_identity": "5511977772222@s.whatsapp.net",
+            "organization_person_id": org_id,
+        },
+        headers=headers,
+    )
+    assert ct_org.status_code == 201, ct_org.text
+
+    # 3. Contato sem vínculo algum
+    ct_plain = await client.post(
+        f"/api/v1/workspaces/{ws_id}/conversa/contacts",
+        json={
+            "name": "Visitante Sem Cadastro",
+            "phone": "5511977773333",
+            "wa_identity": "5511977773333@s.whatsapp.net",
+        },
+        headers=headers,
+    )
+    assert ct_plain.status_code == 201, ct_plain.text
+
+    # Criar grupo e registrar mensagens inbound dos 3 remetentes
+    grp_resp = await client.post(
+        f"/api/v1/workspaces/{ws_id}/conversa/groups",
+        json={
+            "group_jid": "12036309998877@g.us",
+            "instance_name": "inst-grplink",
+            "subject": "Grupo Vínculos",
+            "participant_count": 3,
+            "is_monitored": True,
+        },
+        headers=headers,
+    )
+    assert grp_resp.status_code == 201, grp_resp.text
+    group_id = grp_resp.json()["id"]
+
+    for sender_name, sender_phone in (
+        ("Fernanda WA", "5511977771111"),
+        ("Roberto Obras", "5511977772222"),
+        ("Visitante Sem Cadastro", "5511977773333"),
+    ):
+        msg_resp = await client.post(
+            f"/api/v1/workspaces/{ws_id}/conversa/groups/{group_id}/messages",
+            json={
+                "sender_jid": f"{sender_phone}@s.whatsapp.net",
+                "sender_name": sender_name,
+                "sender_phone": sender_phone,
+                "body": f"Oi de {sender_name}",
+                "direction": "inbound",
+            },
+            headers=headers,
+        )
+        assert msg_resp.status_code == 201, msg_resp.text
+
+    parts_resp = await client.get(
+        f"/api/v1/workspaces/{ws_id}/conversa/groups/{group_id}/participants",
+        headers=headers,
+    )
+    assert parts_resp.status_code == 200, parts_resp.text
+    by_phone = {p["phone"]: p for p in parts_resp.json()}
+
+    assert by_phone["5511977771111"]["person_id"] == person_id
+    assert by_phone["5511977771111"]["person_name"] == "Fernanda Pessoa Direta"
+    assert by_phone["5511977771111"]["organization_person_id"] is None
+
+    assert by_phone["5511977772222"]["person_id"] is None
+    assert by_phone["5511977772222"]["organization_person_id"] == org_id
+    assert by_phone["5511977772222"]["organization_person_name"] == "Construtora Alfa Ltda"
+
+    assert by_phone["5511977773333"]["person_id"] is None
+    assert by_phone["5511977773333"]["organization_person_id"] is None
+    assert by_phone["5511977773333"]["organization_person_name"] is None

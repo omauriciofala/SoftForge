@@ -50,6 +50,10 @@ import {
 } from "@/components/ui/chat-media-mosaic";
 import { ClearableInput } from "@/components/ui/clearable-input";
 import { ContactAvatar } from "@/components/ui/contact-avatar";
+import {
+  ContactPersonLinkIcon,
+  getContactPersonAvatarRingClass,
+} from "@/features/conversa_inbox/components/ContactPersonLinkIndicator";
 import { EmptyState } from "@/components/ui/data-table-card";
 import { Modal } from "@/components/ui/modal";
 import { SearchableSelect } from "@/components/ui/searchable-select";
@@ -3453,10 +3457,25 @@ export const ConversaGroupsView: React.FC<ConversaGroupsViewProps> = ({
                               seed={p.jid || p.mention_token}
                               avatarTarget={p.phone || p.jid}
                               size="sm"
+                              className={getContactPersonAvatarRingClass({
+                                personId: p.person_id,
+                                personName: p.person_name,
+                                organizationPersonId: p.organization_person_id,
+                                organizationPersonName: p.organization_person_name,
+                              })}
                             />
                             <div className="min-w-0">
-                              <div className="text-xs font-medium text-foreground truncate">
-                                {p.display_name}
+                              <div className="flex items-center gap-1 min-w-0">
+                                <span className="text-xs font-medium text-foreground truncate">
+                                  {p.display_name}
+                                </span>
+                                <ContactPersonLinkIcon
+                                  size={13}
+                                  personId={p.person_id}
+                                  personName={p.person_name}
+                                  organizationPersonId={p.organization_person_id}
+                                  organizationPersonName={p.organization_person_name}
+                                />
                               </div>
                               {participantMeta ? (
                                 <div className="text-[10px] font-mono text-muted-foreground truncate">

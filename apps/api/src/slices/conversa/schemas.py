@@ -451,8 +451,11 @@ class ConversaGroupParticipantResponse(BaseModel):
     lid_token: str | None = None
     phone: str | None = None
     display_name: str
+    person_id: uuid.UUID | None = None
     person_name: str | None = None
     person_profile_name: str | None = None
+    organization_person_id: uuid.UUID | None = None
+    organization_person_name: str | None = None
     is_admin: bool = False
     is_super_admin: bool = False
     is_me: bool = False
