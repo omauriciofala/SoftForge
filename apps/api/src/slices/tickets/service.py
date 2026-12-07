@@ -347,6 +347,17 @@ async def get_tickets_bootstrap(
         )
     ).scalars().all()
     depot_map = {d.id: f"{d.code} — {d.name}" for d in depots}
+    depot_by_id = {d.id: d for d in depots}
+
+    def _resolve_depot_requester_id(depot: SuprimentosDepot) -> uuid.UUID | None:
+        visited: set[uuid.UUID] = set()
+        curr: SuprimentosDepot | None = depot
+        while curr is not None and curr.id not in visited:
+            visited.add(curr.id)
+            if curr.requester_person_id is not None:
+                return curr.requester_person_id
+            curr = depot_by_id.get(curr.parent_id) if curr.parent_id else None
+        return None
 
     materials = (
         await db.execute(
@@ -556,6 +567,7 @@ async def get_tickets_bootstrap(
                     else p.doc_num
                 ),
                 is_customer=bool(p.is_customer),
+                is_requester=bool(p.is_requester),
             )
             for p in persons
         ],
@@ -564,7 +576,7 @@ async def get_tickets_bootstrap(
                 id=d.id,
                 name=f"{d.code} — {d.name}" if d.code else d.name,
                 subtitle=d.city,
-                requester_person_id=d.requester_person_id,
+                requester_person_id=_resolve_depot_requester_id(d),
             )
             for d in depots
         ],
