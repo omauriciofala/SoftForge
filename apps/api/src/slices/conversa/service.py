@@ -2605,7 +2605,29 @@ async def _dispatch_via_whatsapp_gateway(
                 data = resp.json()
                 norm_url, _ = _normalize_and_extract_media_filename(data.get("media_url"))
                 return data.get("message_id"), "sent", norm_url
+            if resp.status_code == 403 and to_target.strip().lower().endswith("@g.us"):
+                err_code = "admins_only"
+                err_msg = "Somente administradores podem enviar mensagens neste grupo."
+                try:
+                    err_body = resp.json() if resp.content else {}
+                    if isinstance(err_body, dict):
+                        if err_body.get("code") in ("admins_only", "not_participant"):
+                            err_code = str(err_body["code"])
+                        if isinstance(err_body.get("error"), str) and err_body["error"].strip():
+                            err_msg = err_body["error"].strip()
+                        elif isinstance(err_body.get("message"), str) and err_body["message"].strip():
+                            err_msg = err_body["message"].strip()
+                except Exception:
+                    pass
+                raise AppException(
+                    message=err_msg,
+                    status_code=403,
+                    code="GROUP_SEND_RESTRICTED",
+                    details={"reason": err_code},
+                )
             logger.warning(f"[Conversa->WhatsApp] Erro HTTP {resp.status_code} ao enviar para {to_target}: {resp.text}")
+    except AppException:
+        raise
     except Exception as exc:
         logger.warning(f"[Conversa->WhatsApp] Falha ao despachar mensagem via gateway para {to_target}: {exc}")
 
@@ -3602,6 +3624,9 @@ async def create_whatsapp_group(
             description=description,
             participant_count=participant_count,
             is_monitored=True,
+            is_announce=False,
+            me_is_admin=True,
+            is_participant=True,
             unread_count=0,
             last_message_at=datetime.now(UTC),
         )
@@ -4120,6 +4145,7 @@ async def list_group_participants(
             hist_by_token[s_phone] = hist_by_token[s_tok]
 
     live_participants: list[dict[str, Any]] | None = None
+    gw_meta_payload: dict[str, Any] | None = None
     try:
         chosen = await _resolve_connected_whatsapp_instance(
             session,
@@ -4134,6 +4160,8 @@ async def list_group_participants(
                 )
                 if gw_resp.status_code == 200:
                     gw_payload = gw_resp.json()
+                    if isinstance(gw_payload, dict):
+                        gw_meta_payload = gw_payload
                     raw_parts = gw_payload.get("participants")
                     if isinstance(raw_parts, list):
                         live_participants = raw_parts
@@ -4167,10 +4195,66 @@ async def list_group_participants(
     seen_tokens: set[str] = set()
 
     if live_participants is not None:
+        group_changed = False
         if len(live_participants) > 0 and group.participant_count != len(live_participants):
             group.participant_count = len(live_participants)
+            group_changed = True
+
+        if isinstance(gw_meta_payload, dict):
+            if "is_announce" in gw_meta_payload and gw_meta_payload.get("is_announce") is not None:
+                next_announce = bool(gw_meta_payload.get("is_announce"))
+                if group.is_announce != next_announce:
+                    group.is_announce = next_announce
+                    group_changed = True
+
+            has_me_in_parts = any(
+                bool(p.get("is_me")) for p in live_participants if isinstance(p, dict)
+            )
+            if "is_participant" in gw_meta_payload and gw_meta_payload.get("is_participant") is not None:
+                next_is_part = bool(gw_meta_payload.get("is_participant"))
+            elif has_me_in_parts:
+                next_is_part = True
+            else:
+                next_is_part = group.is_participant
+
+            if group.is_participant != next_is_part:
+                group.is_participant = next_is_part
+                group_changed = True
+
+            if "me_is_admin" in gw_meta_payload and gw_meta_payload.get("me_is_admin") is not None:
+                next_me_admin = bool(gw_meta_payload.get("me_is_admin"))
+            elif has_me_in_parts:
+                next_me_admin = any(
+                    bool(p.get("is_admin") or p.get("is_super_admin"))
+                    for p in live_participants
+                    if isinstance(p, dict) and p.get("is_me")
+                )
+            else:
+                next_me_admin = group.me_is_admin
+
+            if not next_is_part:
+                next_me_admin = False
+
+            if group.me_is_admin != next_me_admin:
+                group.me_is_admin = next_me_admin
+                group_changed = True
+
+        if group_changed:
             session.add(group)
             await session.commit()
+            await publish_conversa_event(
+                workspace_id,
+                "group.updated",
+                {
+                    "group_id": str(group.id),
+                    "participant_count": group.participant_count,
+                    "is_announce": group.is_announce,
+                    "me_is_admin": group.me_is_admin,
+                    "is_participant": group.is_participant,
+                    "can_send_messages": group.can_send_messages,
+                    "send_restriction_reason": group.send_restriction_reason,
+                },
+            )
 
         for gp in live_participants:
             jid = str(gp.get("jid") or "").strip()
@@ -4750,6 +4834,25 @@ def _apply_group_sender_stamp(
     return f"{prefix}\n{body}"
 
 
+def resolve_group_send_restriction(
+    group: ConversaWhatsAppGroup,
+) -> tuple[bool, str | None, str | None]:
+    """Avalia se a instância conectada pode enviar mensagens neste grupo."""
+    if not group.is_participant:
+        return (
+            False,
+            "not_participant",
+            "Você não pode enviar mensagens porque não participa mais deste grupo.",
+        )
+    if group.is_announce and not group.me_is_admin:
+        return (
+            False,
+            "admins_only",
+            "Somente administradores podem enviar mensagens neste grupo.",
+        )
+    return True, None, None
+
+
 async def create_group_message(
     session: AsyncSession,
     workspace_id: uuid.UUID,
@@ -4765,6 +4868,16 @@ async def create_group_message(
     group = g_res.scalar_one_or_none()
     if not group:
         raise NotFoundException(message="Grupo de WhatsApp não encontrado.")
+
+    if req.direction == "outbound":
+        can_send, restrict_reason, restrict_msg = resolve_group_send_restriction(group)
+        if not can_send:
+            raise AppException(
+                message=restrict_msg or "Envio de mensagens bloqueado neste grupo.",
+                status_code=403,
+                code="GROUP_SEND_RESTRICTED",
+                details={"reason": restrict_reason},
+            )
 
     clean_body = (req.body or "").strip()
     clean_filename = (req.media_filename or "").strip()
@@ -4918,22 +5031,47 @@ async def create_group_message(
             message_type=req.message_type,
             stamp_enabled=stamp_enabled,
         )
-        gw_msg_id, gw_status, gw_media_url = await _dispatch_via_whatsapp_gateway(
-            session=session,
-            workspace_id=workspace_id,
-            to_target=group.group_jid,
-            text_body=outbound_body,
-            preferred_instance_name=group.instance_name,
-            media_type=req.message_type,
-            media_data=effective_b64,
-            media_filename=clean_filename or None,
-            media_mime_type=inferred_group_mime,
-            is_voice_note=req.is_voice_note,
-            mentioned_jids=req.mentioned_jids,
-            quoted_message_id=gw_quoted_id,
-            quoted_participant=gw_quoted_participant,
-            quoted_text=resolved_quoted_text,
-        )
+        try:
+            gw_msg_id, gw_status, gw_media_url = await _dispatch_via_whatsapp_gateway(
+                session=session,
+                workspace_id=workspace_id,
+                to_target=group.group_jid,
+                text_body=outbound_body,
+                preferred_instance_name=group.instance_name,
+                media_type=req.message_type,
+                media_data=effective_b64,
+                media_filename=clean_filename or None,
+                media_mime_type=inferred_group_mime,
+                is_voice_note=req.is_voice_note,
+                mentioned_jids=req.mentioned_jids,
+                quoted_message_id=gw_quoted_id,
+                quoted_participant=gw_quoted_participant,
+                quoted_text=resolved_quoted_text,
+            )
+        except AppException as exc:
+            if exc.code == "GROUP_SEND_RESTRICTED":
+                reason = (exc.details or {}).get("reason")
+                if reason == "not_participant":
+                    group.is_participant = False
+                    group.me_is_admin = False
+                else:
+                    group.is_announce = True
+                    group.me_is_admin = False
+                session.add(group)
+                await session.commit()
+                await publish_conversa_event(
+                    workspace_id,
+                    "group.updated",
+                    {
+                        "group_id": str(group.id),
+                        "is_announce": group.is_announce,
+                        "me_is_admin": group.me_is_admin,
+                        "is_participant": group.is_participant,
+                        "can_send_messages": group.can_send_messages,
+                        "send_restriction_reason": group.send_restriction_reason,
+                    },
+                )
+            raise
         if gw_msg_id:
             ext_id = str(gw_msg_id)
         if gw_media_url and not resolved_media_url:

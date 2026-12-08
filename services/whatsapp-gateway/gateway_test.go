@@ -22,6 +22,7 @@ import (
 	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
 	waLog "go.mau.fi/whatsmeow/util/log"
+	"go.mau.fi/whatsmeow"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -756,6 +757,91 @@ func TestIsAnimatedWebP(t *testing.T) {
 
 	if isAnimatedWebP([]byte("not-a-webp")) {
 		t.Fatal("Buffer inválido não deve ser detectado como WebP animado")
+	}
+}
+
+func TestResolveGroupPermissionMetaAndSendErrorClassification(t *testing.T) {
+	gw := newTestGateway(t)
+	idJID := types.NewJID("559990107004", types.DefaultUserServer)
+	lidJID := types.NewJID("113624114811014", types.HiddenUserServer)
+	client := &whatsmeow.Client{
+		Store: &store.Device{
+			ID:  &idJID,
+			LID: lidJID,
+		},
+	}
+
+	gAnnounceMember := &types.GroupInfo{
+		GroupAnnounce: types.GroupAnnounce{IsAnnounce: true},
+		Participants: []types.GroupParticipant{
+			{JID: types.NewJID("559999990001", types.DefaultUserServer), IsAdmin: true},
+			{JID: lidJID, IsAdmin: false, IsSuperAdmin: false},
+		},
+	}
+	isAnn, isAdm, isPart := gw.resolveGroupPermissionMeta(client, gAnnounceMember)
+	if !isAnn || isAdm || !isPart {
+		t.Fatalf("membro em grupo announce esperava (true, false, true), obteve (%v, %v, %v)", isAnn, isAdm, isPart)
+	}
+
+	gAnnounceAdmin := &types.GroupInfo{
+		GroupAnnounce: types.GroupAnnounce{IsAnnounce: true},
+		Participants: []types.GroupParticipant{
+			{JID: idJID, IsAdmin: true, IsSuperAdmin: false},
+		},
+	}
+	isAnn, isAdm, isPart = gw.resolveGroupPermissionMeta(client, gAnnounceAdmin)
+	if !isAnn || !isAdm || !isPart {
+		t.Fatalf("admin em grupo announce esperava (true, true, true), obteve (%v, %v, %v)", isAnn, isAdm, isPart)
+	}
+
+	gAnnounceSuperAdmin := &types.GroupInfo{
+		GroupAnnounce: types.GroupAnnounce{IsAnnounce: true},
+		Participants: []types.GroupParticipant{
+			{JID: lidJID, IsAdmin: false, IsSuperAdmin: true},
+		},
+	}
+	isAnn, isAdm, isPart = gw.resolveGroupPermissionMeta(client, gAnnounceSuperAdmin)
+	if !isAnn || !isAdm || !isPart {
+		t.Fatalf("super-admin em grupo announce esperava (true, true, true), obteve (%v, %v, %v)", isAnn, isAdm, isPart)
+	}
+
+	gOpen := &types.GroupInfo{
+		GroupAnnounce: types.GroupAnnounce{IsAnnounce: false},
+		Participants: []types.GroupParticipant{
+			{JID: idJID, IsAdmin: false},
+		},
+	}
+	isAnn, isAdm, isPart = gw.resolveGroupPermissionMeta(client, gOpen)
+	if isAnn || isAdm || !isPart {
+		t.Fatalf("membro em grupo aberto esperava (false, false, true), obteve (%v, %v, %v)", isAnn, isAdm, isPart)
+	}
+
+	gNotMember := &types.GroupInfo{
+		GroupAnnounce: types.GroupAnnounce{IsAnnounce: true},
+		Participants: []types.GroupParticipant{
+			{JID: types.NewJID("559999990001", types.DefaultUserServer), IsAdmin: true},
+		},
+	}
+	isAnn, isAdm, isPart = gw.resolveGroupPermissionMeta(client, gNotMember)
+	if !isAnn || isAdm || isPart {
+		t.Fatalf("instância fora do grupo esperava (true, false, false), obteve (%v, %v, %v)", isAnn, isAdm, isPart)
+	}
+
+	if !gw.isOwnJIDMatch(client, lidJID) {
+		t.Fatal("esperado isOwnJIDMatch verdadeiro para ownLID")
+	}
+	if gw.isOwnJIDMatch(client, types.NewJID("5511999990000", types.DefaultUserServer)) {
+		t.Fatal("esperado isOwnJIDMatch falso para terceiro")
+	}
+
+	if code, _, ok := classifyGroupSendError(fmt.Errorf("server returned 403 forbidden")); !ok || code != "admins_only" {
+		t.Fatalf("erro 403 deveria classificar admins_only, obteve (%q, %v)", code, ok)
+	}
+	if code, _, ok := classifyGroupSendError(fmt.Errorf("not-in-group (404)")); !ok || code != "not_participant" {
+		t.Fatalf("erro not-in-group deveria classificar not_participant, obteve (%q, %v)", code, ok)
+	}
+	if _, _, ok := classifyGroupSendError(fmt.Errorf("timeout exceeded")); ok {
+		t.Fatal("erro genérico de rede não deve ser classificado como forbidden")
 	}
 }
 
