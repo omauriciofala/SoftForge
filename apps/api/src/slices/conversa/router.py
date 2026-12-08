@@ -1839,7 +1839,9 @@ async def stream_conversa_events_endpoint(
         except asyncio.CancelledError:
             pass
         finally:
-            await sub_gen.aclose()
+            aclose = getattr(sub_gen, "aclose", None)
+            if callable(aclose):
+                await aclose()
 
     return StreamingResponse(
         event_generator(),
