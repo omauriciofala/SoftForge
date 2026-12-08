@@ -1502,6 +1502,7 @@ export const DevTasksView: React.FC = () => {
               const instructionText = getTaskInstruction(task);
               const priorityInfo = PRIORITY_META[task.priority] || PRIORITY_META.medium;
               const statusInfo = STATUS_META[task.status] || STATUS_META.planned;
+              const typeLabel = TASK_TYPE_LABELS[task.task_type] || task.task_type;
               return (
                 <div
                   key={task.id}
@@ -1547,7 +1548,8 @@ export const DevTasksView: React.FC = () => {
 
                   <div className="flex items-center justify-between gap-2 pt-1 text-[11px] text-muted-foreground border-t border-border/50">
                     <span className="font-mono truncate">
-                      {task.slice_name || "core"}
+                      <span className="uppercase font-semibold text-foreground">{typeLabel}</span>
+                      {` · ${task.slice_name || "core"}`}
                       {task.project_name ? ` · ${task.project_name}` : ""}
                     </span>
                     <span className="font-mono shrink-0">{formatDateBrShort(task.created_at)}</span>
@@ -1600,8 +1602,7 @@ export const DevTasksView: React.FC = () => {
             <tr className="border-b border-border bg-muted/40 text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
               <th className="w-12 px-3 py-2.5 text-center">Ações</th>
               <th className="w-24 px-3 py-2.5">Código</th>
-              <th className="w-32 px-3 py-2.5">Slice</th>
-              <th className="w-24 px-3 py-2.5">Tipo</th>
+              <th className="w-32 px-3 py-2.5">Tipo</th>
               <th className="w-24 px-3 py-2.5">Prioridade</th>
               <th className="px-3 py-2.5">Título</th>
               <th className="w-28 px-3 py-2.5 whitespace-nowrap">Data</th>
@@ -1760,12 +1761,13 @@ export const DevTasksView: React.FC = () => {
                     )}
                   </td>
 
-                  <td className="px-3 py-2.5 align-top font-mono text-[11px] font-semibold text-foreground whitespace-nowrap">
-                    {task.slice_name || "core"}
-                  </td>
-
-                  <td className="px-3 py-2.5 align-top font-mono text-[11px] uppercase text-muted-foreground whitespace-nowrap">
-                    {typeLabel}
+                  <td className="px-3 py-2.5 align-top whitespace-nowrap">
+                    <div className="font-mono text-[11px] font-semibold uppercase text-foreground">
+                      {typeLabel}
+                    </div>
+                    <div className="mt-0.5 font-mono text-[10px] text-muted-foreground">
+                      {task.slice_name || "core"}
+                    </div>
                   </td>
 
                   <td className={`px-3 py-2.5 align-top text-[11px] whitespace-nowrap ${priorityInfo.className}`}>
@@ -1896,7 +1898,11 @@ export const DevTasksView: React.FC = () => {
                     </span>
                   </span>
                   <span className="text-muted-foreground">•</span>
-                  <span className="font-mono font-semibold text-foreground">
+                  <span className="font-mono uppercase font-semibold text-foreground">
+                    {TASK_TYPE_LABELS[selectedTask.task_type] || selectedTask.task_type}
+                  </span>
+                  <span className="text-muted-foreground">•</span>
+                  <span className="font-mono text-muted-foreground">
                     {selectedTask.slice_name || "core"}
                   </span>
                   {selectedTask.project_name && (
