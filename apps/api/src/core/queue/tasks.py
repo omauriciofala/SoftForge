@@ -292,5 +292,37 @@ async def sweep_inactive_conversa_sessions(ctx: dict[str, Any]) -> dict[str, Any
         return result
 
 
+async def run_toolbox_email_import_batch_task(ctx: dict[str, Any], job_id: str) -> dict[str, Any]:
+    """Processa um lote da importação de e-mails do ToolBox e re-enfileira o próximo se necessário."""
+    try:
+        from src.slices.toolbox.service import process_import_batch
+    except ImportError:
+        return {"status": "slice_unavailable", "job_id": job_id}
+
+    session_maker = ctx.get("session_maker", AsyncSessionLocal)
+    async with session_maker() as session:
+        result = await process_import_batch(session=session, job_id=uuid.UUID(job_id))
+
+    if result.get("continue"):
+        from src.core.queue import get_queue
+
+        queue = await get_queue()
+        await queue.enqueue("run_toolbox_email_import_batch_task", job_id)
+    return result
+
+
+async def sweep_stalled_toolbox_imports_task(ctx: dict[str, Any]) -> dict[str, Any]:
+    """Cron de segurança que recupera jobs do ToolBox parados por reinício do worker."""
+    try:
+        from src.slices.toolbox.service import sweep_stalled_import_jobs
+    except ImportError:
+        return {"status": "slice_unavailable"}
+
+    session_maker = ctx.get("session_maker", AsyncSessionLocal)
+    async with session_maker() as session:
+        return await sweep_stalled_import_jobs(session=session)
+
+
+
 
 
