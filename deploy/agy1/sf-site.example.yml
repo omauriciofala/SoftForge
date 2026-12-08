@@ -1,6 +1,6 @@
 # Exemplo sanitizado de configuração dinâmica do Traefik no servidor agy1
 # Arquivos reais no host:
-#   - /srv/docker/core/traefik/dynamic/softforge-site.yml
+#   - /srv/docker/core/traefik/dynamic/sf-site.yml
 #   - /srv/docker/core/traefik/dynamic/skills-site.yml
 #   - /srv/docker/core/traefik/dynamic/docs-site.yml
 # Referência arquitetural: ADR-0016 (UTV-QPC) e ADR-0020 (ZQH-DS7)
@@ -8,7 +8,7 @@
 http:
   routers:
     softforge-prod:
-      rule: "Host(`softforge.redepronta.com`) || Host(`softforge.agy1.redepronta.com`)"
+      rule: "Host(`sf.redepronta.com`) || Host(`sf.agy1.redepronta.com`)"
       entryPoints:
         - websecure
       service: softforge-prod-api
@@ -16,7 +16,7 @@ http:
         certResolver: le
 
     softforge-dev:
-      rule: "Host(`dev-softforge.redepronta.com`) || Host(`dev-softforge.agy1.redepronta.com`)"
+      rule: "Host(`dev-sf.redepronta.com`) || Host(`dev-sf.agy1.redepronta.com`)"
       entryPoints:
         - websecure
       service: softforge-dev-api

@@ -27,7 +27,7 @@ ROOT_DIR = Path(__file__).resolve().parent.parent
 DEV_TASKS_CLI = ROOT_DIR / "tools" / "scripts" / "dev_tasks.py"
 SEED_MANUAL_PATH = ROOT_DIR / "tools" / "scripts" / "seed_data" / "developer_manual_pt_br.json"
 STAGING_ROOT = ROOT_DIR / "staging" / "docs-release"
-DOMAIN = "softforge.redepronta.com"
+DOMAIN = "sf.redepronta.com"
 DEV_MANUAL_BOOK_SLUG = "manual-do-desenvolvedor"
 
 # Catálogo canônico embutido dos 33 guias PT-BR do livro `manual-do-desenvolvedor` (VitePress aposentado)

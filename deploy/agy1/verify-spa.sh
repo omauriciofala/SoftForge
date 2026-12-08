@@ -12,10 +12,10 @@ if [[ "${ENV_NAME}" != "staging" && "${ENV_NAME}" != "prod" ]]; then
 fi
 
 if [[ "${ENV_NAME}" == "staging" ]]; then
-  BASE_URL="https://dev-softforge.redepronta.com"
+  BASE_URL="https://dev-sf.redepronta.com"
   HOSTS=(
-    "dev-softforge.redepronta.com"
-    "dev-softforge.agy1.redepronta.com"
+    "dev-sf.redepronta.com"
+    "dev-sf.agy1.redepronta.com"
     "dev-skills.redepronta.com"
     "dev-skills.agy1.redepronta.com"
     "dev-docs.agy1.redepronta.com"
@@ -27,10 +27,10 @@ if [[ "${ENV_NAME}" == "staging" ]]; then
   API_CONTAINER="softforge-dev-api"
   EXPECTED_PORT="3011"
 else
-  BASE_URL="https://softforge.redepronta.com"
+  BASE_URL="https://sf.redepronta.com"
   HOSTS=(
-    "softforge.redepronta.com"
-    "softforge.agy1.redepronta.com"
+    "sf.redepronta.com"
+    "sf.agy1.redepronta.com"
     "skills.redepronta.com"
     "skills.agy1.redepronta.com"
     "docs.agy1.redepronta.com"

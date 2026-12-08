@@ -304,11 +304,11 @@ describe("Hub de Skills, Meta, Vitrine Pública e Painel Admin Sem Modais", () =
     expect(isPublicSkillsHost("skills.redepronta.com")).toBe(true);
     expect(isPublicSkillsHost("dev-skills.redepronta.com")).toBe(true);
     expect(isPublicSkillsHost("dev-skills.agy1.redepronta.com:443")).toBe(true);
-    expect(isPublicSkillsHost("softforge.redepronta.com")).toBe(false);
+    expect(isPublicSkillsHost("sf.redepronta.com")).toBe(false);
     expect(isPublicSkillsHost("localhost")).toBe(false);
 
-    expect(resolveSkillsHubOrigin("softforge.redepronta.com")).toBe("https://skills.redepronta.com");
-    expect(resolveSkillsHubOrigin("dev-softforge.redepronta.com")).toBe(
+    expect(resolveSkillsHubOrigin("sf.redepronta.com")).toBe("https://skills.redepronta.com");
+    expect(resolveSkillsHubOrigin("dev-sf.redepronta.com")).toBe(
       "https://dev-skills.redepronta.com"
     );
     expect(resolveSkillsHubOrigin("localhost:5173")).toBe("https://dev-skills.redepronta.com");

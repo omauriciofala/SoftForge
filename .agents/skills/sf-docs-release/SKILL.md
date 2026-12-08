@@ -10,7 +10,7 @@ Atualiza **apenas as páginas afetadas** do livro público `manual-do-desenvolve
 ## 1. Quando usar
 
 - Depois de `/sf-atualiza-prod`, quando o script informar **"docs pós-release pendentes"**.
-- Escopo: `softforge.redepronta.com` / `docs.redepronta.com`. Convenção de nomes `sf-*`.
+- Escopo: `sf.redepronta.com` / `docs.redepronta.com`. Convenção de nomes `sf-*`.
 
 ## 2. Insumos (gerados pelo passo pós-promoção)
 
@@ -44,7 +44,7 @@ python3 scripts/sf-docs-release.py prepare --version <vX.Y.Z> --with-task
 
 ## 4. Guardrails
 
-- **Nunca** tocar código de produção (`/var/www/softforge.redepronta.com`) nem alterar `verify.py`.
+- **Nunca** tocar código de produção (`/var/www/sf.redepronta.com`) nem alterar `verify.py`.
 - **Nunca** recriar diretórios VitePress (`docs/`) nem traduções `docs/en/`.
 - Se nenhuma página mudou de estado permanente, apenas encerre a tarefa informando que não houve impacto no estado permanente.
 

@@ -1144,7 +1144,7 @@ export const InterviewWorkspaceModal: React.FC<InterviewWorkspaceModalProps> = (
             <div className="flex items-center justify-between gap-2 flex-wrap">
               <span className="font-semibold text-foreground">Instrução inicial da tarefa</span>
               <span className="font-mono text-[11px] text-muted-foreground">
-                Domínio: {task.domain_target || "softforge.redepronta.com"}
+                Domínio: {task.domain_target || "sf.redepronta.com"}
               </span>
             </div>
             <p className="text-xs text-muted-foreground whitespace-pre-wrap break-words leading-relaxed">
@@ -1306,7 +1306,7 @@ export const InterviewWorkspaceModal: React.FC<InterviewWorkspaceModalProps> = (
             <div className="flex items-center justify-between gap-2 flex-wrap">
               <span className="font-semibold text-foreground">Instrução inicial da tarefa</span>
               <span className="font-mono text-[11px] text-muted-foreground">
-                Domínio: {task.domain_target || "softforge.redepronta.com"}
+                Domínio: {task.domain_target || "sf.redepronta.com"}
               </span>
             </div>
             <p className="text-xs text-muted-foreground whitespace-pre-wrap break-words leading-relaxed">

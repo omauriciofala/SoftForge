@@ -1,4 +1,4 @@
-# SoftForge (`softforge.redepronta.com`)
+# SoftForge (`sf.redepronta.com`)
 
 > **Framework Fullstack AI-Native, Multi-Tenant & Fábrica Modular de Sistemas**  
 > *Vertical Slice Architecture • Autodiscovery Total • Design System Canônico Tabler • Docker-First*
@@ -84,4 +84,4 @@ python3 tools/scripts/prune_slices.py --minimal --dry-run
 
 ## 📜 Licença
 Distribuído sob a licença [MIT](LICENSE).  
-Repositório Privado Oficial: **`git@github.com:omauriciofala/softforge.redepronta.com.git`**
+Repositório Privado Oficial: **`git@github.com:omauriciofala/sf.redepronta.com.git`**

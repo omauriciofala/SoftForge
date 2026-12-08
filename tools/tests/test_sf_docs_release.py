@@ -64,7 +64,7 @@ def test_map_candidates_ignores_generic_mentions(mod, tmp_path: Path) -> None:
 
 
 def test_build_manifest_empty(mod) -> None:
-    manifest = mod.build_manifest("v0.0.0", "softforge.redepronta.com", [], "", [], "2026-01-01T00:00:00Z")
+    manifest = mod.build_manifest("v0.0.0", "sf.redepronta.com", [], "", [], "2026-01-01T00:00:00Z")
     assert manifest["task_count"] == 0
     assert manifest["candidate_count"] == 0
     assert manifest["version"] == "v0.0.0"

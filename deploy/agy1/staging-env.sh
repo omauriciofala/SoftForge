@@ -21,7 +21,7 @@ Comandos:
           remove eventuais containers legados (web/postgres sem apagar volumes),
           compila imagens reais de homologação (`prod-spa` na API e `prod` no Worker),
           sobe os 4 containers de staging (`api`, `worker`, `whatsapp-gateway`, `redis` dedicado),
-          aplica `alembic upgrade heads` e aguarda `https://dev-softforge.redepronta.com/health`.
+          aplica `alembic upgrade heads` e aguarda `https://dev-sf.redepronta.com/health`.
   down    Para apenas os containers de staging (`softforge-dev-*`) com 'docker compose stop'
           (preserva volumes e nunca afeta Postgres/Redis de produção).
   status  Exibe o estado atual dos containers de staging (`softforge-dev-*`).
@@ -104,14 +104,14 @@ cmd_up() {
     local code_spa code_local_health code_https_health
     code_spa="$(curl -s -o /dev/null -w '%{http_code}' --max-time 3 http://127.0.0.1:3011/ || true)"
     code_local_health="$(curl -s -o /dev/null -w '%{http_code}' --max-time 3 http://127.0.0.1:3011/health || true)"
-    code_https_health="$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 https://dev-softforge.redepronta.com/health || true)"
+    code_https_health="$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 https://dev-sf.redepronta.com/health || true)"
 
     [[ "${code_spa}" == "200" ]] && ok_local_spa=1 || ok_local_spa=0
     [[ "${code_local_health}" == "200" ]] && ok_local_health=1 || ok_local_health=0
     [[ "${code_https_health}" == "200" ]] && ok_https_health=1 || ok_https_health=0
 
     if (( ok_local_spa == 1 && ok_local_health == 1 && ok_https_health == 1 )); then
-      echo "[staging-env] Staging pronto: 127.0.0.1:3011=/ (200), /health (200), https://dev-softforge.redepronta.com/health (200)."
+      echo "[staging-env] Staging pronto: 127.0.0.1:3011=/ (200), /health (200), https://dev-sf.redepronta.com/health (200)."
       return 0
     fi
     sleep 2

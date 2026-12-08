@@ -97,7 +97,7 @@ export const TEMPLATE_VARIABLE_CATALOG: Record<
   link: {
     key: "link",
     label: "Link gerado",
-    example: "https://softforge.redepronta.com/c/8eXTWeKN9I",
+    example: "https://sf.redepronta.com/c/8eXTWeKN9I",
   },
   nome_contato: {
     key: "nome_contato",

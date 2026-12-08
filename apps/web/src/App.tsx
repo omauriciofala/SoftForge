@@ -76,11 +76,11 @@ function resolveDocsPortalOriginFromWindow(): string | null {
   if (host.startsWith("docs.") || host.startsWith("dev-docs.")) {
     return window.location.origin;
   }
-  if (host.startsWith("dev-softforge.")) {
-    return `${protocol}//${host.replace(/^dev-softforge\./, "dev-docs.")}`;
+  if (host.startsWith("dev-sf.") || host.startsWith("dev-softforge.")) {
+    return `${protocol}//${host.replace(/^dev-(?:sf|softforge)\./, "dev-docs.")}`;
   }
-  if (host.startsWith("softforge.")) {
-    return `${protocol}//${host.replace(/^softforge\./, "docs.")}`;
+  if (host.startsWith("sf.") || host.startsWith("softforge.")) {
+    return `${protocol}//${host.replace(/^(?:sf|softforge)\./, "docs.")}`;
   }
   if (host.startsWith("dev-")) {
     return `${protocol}//dev-docs.${host.slice(4)}`;

@@ -91,7 +91,7 @@ describe("Bolha pastel suave nas interações do operador no Chat (Inbox e Grupo
               sender_type: "operator",
               sender_name: "Maurício Operador",
               message_type: "text",
-              body: "Veja `npm run build` em https://softforge.redepronta.com",
+              body: "Veja `npm run build` em https://sf.redepronta.com",
               quoted_message_id: "msg-in-1",
               quoted_sender_name: "Cliente Suave",
               quoted_text: "Resposta do cliente",
@@ -160,7 +160,7 @@ describe("Bolha pastel suave nas interações do operador no Chat (Inbox e Grupo
 
     await waitFor(
       () => {
-        expect(screen.getByText("https://softforge.redepronta.com")).toBeInTheDocument();
+        expect(screen.getByText("https://sf.redepronta.com")).toBeInTheDocument();
         expect(screen.getByText("proposta.pdf")).toBeInTheDocument();
       },
       { timeout: 4000 }
@@ -185,7 +185,7 @@ describe("Bolha pastel suave nas interações do operador no Chat (Inbox e Grupo
     expect(quotedCard.className).not.toContain("text-primary-foreground");
     expect(quotedCard.className).toContain("text-foreground");
 
-    const externalLink = screen.getByRole("link", { name: "https://softforge.redepronta.com" });
+    const externalLink = screen.getByRole("link", { name: "https://sf.redepronta.com" });
     expect(externalLink.className).toContain("text-primary");
     expect(externalLink.className).not.toContain("text-primary-foreground");
 

@@ -176,7 +176,7 @@ describe("RBX-WLL — App Agêntico Mobile-First (Tarefas Cards + Agentes Switch
         return {
           data: {
             workspace_id: mockWs.id,
-            allowed_cwds: [{ label: "Dev", path: "/var/www/dev-softforge.redepronta.com" }],
+            allowed_cwds: [{ label: "Dev", path: "/var/www/dev-sf.redepronta.com" }],
             profiles: [],
           },
         } as never;
@@ -190,7 +190,7 @@ describe("RBX-WLL — App Agêntico Mobile-First (Tarefas Cards + Agentes Switch
                 workspace_id: mockWs.id,
                 profile: "agy",
                 title: "#01",
-                cwd: "/var/www/dev-softforge.redepronta.com",
+                cwd: "/var/www/dev-sf.redepronta.com",
                 pid: 12345,
                 is_alive: true,
                 activity_state: "idle",

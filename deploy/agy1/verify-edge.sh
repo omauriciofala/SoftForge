@@ -69,8 +69,8 @@ check_health_no_proxy() {
 echo "=== Verificação da Borda Traefik (modo: $([[ "${WITH_DEV}" -eq 1 ]] && echo 'with-dev' || echo 'padrao-dev-parado')) ==="
 
 PROD_HOSTS=(
-  "softforge.redepronta.com"
-  "softforge.agy1.redepronta.com"
+  "sf.redepronta.com"
+  "sf.agy1.redepronta.com"
   "skills.redepronta.com"
   "skills.agy1.redepronta.com"
   "docs.agy1.redepronta.com"
@@ -89,7 +89,7 @@ for host in "${OPTIONAL_PROD_DNS_HOSTS[@]}"; do
     echo "[AVISO] DNS ainda não propagado para ${host} (criar registro A -> 212.56.43.46 na Cloudflare)"
   fi
 done
-check_health_no_proxy "https://softforge.redepronta.com/health"
+check_health_no_proxy "https://sf.redepronta.com/health"
 
 if systemctl is-active --quiet nginx; then
   echo "[OK] Serviço nginx ativo para demais projetos"
@@ -108,8 +108,8 @@ fi
 
 if [[ "${WITH_DEV}" -eq 1 ]]; then
   DEV_HOSTS=(
-    "dev-softforge.redepronta.com"
-    "dev-softforge.agy1.redepronta.com"
+    "dev-sf.redepronta.com"
+    "dev-sf.agy1.redepronta.com"
     "dev-skills.redepronta.com"
     "dev-skills.agy1.redepronta.com"
     "dev-docs.agy1.redepronta.com"
@@ -127,7 +127,7 @@ if [[ "${WITH_DEV}" -eq 1 ]]; then
       echo "[AVISO] DNS ainda não propagado para ${host} (criar registro A -> 212.56.43.46 na Cloudflare)"
     fi
   done
-  check_health_no_proxy "https://dev-softforge.redepronta.com/health"
+  check_health_no_proxy "https://dev-sf.redepronta.com/health"
 else
   running_dev="$(docker ps --filter 'name=^/softforge-dev-' --format '{{.Names}}' || true)"
   if [[ -z "${running_dev}" ]]; then

@@ -1,12 +1,12 @@
 ---
 name: sf-atualiza-prod
-description: Fluxo oficial de promoção Dev-First do SoftForge (softforge.redepronta.com) para produção, self-contained no projeto. Use exclusivamente quando o operador enviar o comando /sf-atualiza-prod.
+description: Fluxo oficial de promoção Dev-First do SoftForge (sf.redepronta.com) para produção, self-contained no projeto. Use exclusivamente quando o operador enviar o comando /sf-atualiza-prod.
 ---
 
 # Skill: `/sf-atualiza-prod` — Promoção Oficial do SoftForge
 
 Comando canônico do **próprio projeto** para promover `dev` → produção do
-`softforge.redepronta.com`. Substitui, para este domínio, o `/atualizar-produção` do
+`sf.redepronta.com`. Substitui, para este domínio, o `/atualizar-produção` do
 CoreDebian. O script é **self-contained** (sem dependência da lógica multi-domínio do
 CoreDebian) e reside em `scripts/sf-atualiza-prod.sh`.
 
@@ -17,16 +17,16 @@ CoreDebian) e reside em `scripts/sf-atualiza-prod.sh`.
 ## 1. Quando usar
 
 - **Somente** quando o operador enviar o comando **`/sf-atualiza-prod`**.
-- Escopo exclusivo de `softforge.redepronta.com`. Outros domínios usam o
+- Escopo exclusivo de `sf.redepronta.com`. Outros domínios usam o
   `/atualizar-produção` do CoreDebian.
 
 ## 2. Pré-condições obrigatórias
 
 1. **`dev` limpo (`Git Clean`):** todas as mudanças validadas commitadas em
-   `/var/www/dev-softforge.redepronta.com` (branch `dev`).
+   `/var/www/dev-sf.redepronta.com` (branch `dev`).
 2. **`5. Homologação` populada:** as entregas descritas na seção
    `## 🚧 [Em Homologação — DEV]` de
-   `/home/mol/Obsidian/Cerebro/5. Agêntico/Projetos/softforge.redepronta.com/Change-log.md`.
+   `/home/mol/Obsidian/Cerebro/5. Agêntico/Projetos/sf.redepronta.com/Change-log.md`.
 3. **Guardrails verdes** em `dev`: `./tools/sf-cli/target/release/sf audit-design` e
    `python3 tools/scripts/verify.py`.
 
@@ -34,14 +34,14 @@ CoreDebian) e reside em `scripts/sf-atualiza-prod.sh`.
 
 1. **Simular (`--dry-run`):**
    ```bash
-   /var/www/dev-softforge.redepronta.com/scripts/sf-atualiza-prod.sh --dry-run
+   /var/www/dev-sf.redepronta.com/scripts/sf-atualiza-prod.sh --dry-run
    ```
    Lista o `rsync` dev→prod e verifica drift de composição em `postgres`/`redis`
    (emitindo `[AVISO]` se houver recriação estrutural pendente).
 
 2. **Promover (incrementa apenas o patch `.x`):**
    ```bash
-   /var/www/dev-softforge.redepronta.com/scripts/sf-atualiza-prod.sh
+   /var/www/dev-sf.redepronta.com/scripts/sf-atualiza-prod.sh
    ```
 
 3. **Janela de manutenção de dados (`--allow-data-recreate`):** use **exclusivamente**

@@ -16,7 +16,7 @@ describe("Editor de Prompt (dev_tasks) — Curadoria e Economia de Tokens", () =
 
   it("calcula estimativa coerente de tokens para um prompt técnico", () => {
     const prompt =
-      "/grill-me em https://dev-softforge.redepronta.com/ia/tarefas/todas implemente o modal Editor de Prompt para economizar tokens.";
+      "/grill-me em https://dev-sf.redepronta.com/ia/tarefas/todas implemente o modal Editor de Prompt para economizar tokens.";
     const tokens = estimatePromptTokens(prompt);
     expect(tokens).toBeGreaterThan(15);
     expect(tokens).toBeLessThan(60);

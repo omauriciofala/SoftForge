@@ -31,7 +31,7 @@ REQUIRED_FILES=(
   "deploy/agy1/docker-compose.agy1.staging.example.yml"
   "deploy/agy1/staging-env.sh"
   "deploy/agy1/dev-env.sh"
-  "deploy/agy1/softforge-site.example.yml"
+  "deploy/agy1/sf-site.example.yml"
   "deploy/agy1/verify-data-isolation.sh"
   "deploy/agy1/README.md"
 )
@@ -239,14 +239,14 @@ else:
         print("Staging prod-spa NÃO deve fazer bind mount de código em /app", file=sys.stderr)
         sys.exit(1)
     actual_repo_root = api_env.get("REPO_ROOT")
-    if str(actual_repo_root or "") != "/var/repo/dev-softforge.redepronta.com":
+    if str(actual_repo_root or "") != "/var/repo/dev-sf.redepronta.com":
         print(f"REPO_ROOT inesperado em staging: {actual_repo_root!r}", file=sys.stderr)
         sys.exit(1)
     if "/var/repo" in vol_sources:
         print("Staging NÃO deve montar /var/repo raiz inteiro", file=sys.stderr)
         sys.exit(1)
-    if "/var/repo/dev-softforge.redepronta.com" not in vol_sources:
-        print("Staging deve montar apenas /var/repo/dev-softforge.redepronta.com escopado", file=sys.stderr)
+    if "/var/repo/dev-sf.redepronta.com" not in vol_sources:
+        print("Staging deve montar apenas /var/repo/dev-sf.redepronta.com escopado", file=sys.stderr)
         sys.exit(1)
     if "postgres" in services:
         print("softforge-dev-postgres vazou para o perfil padrão de staging", file=sys.stderr)
@@ -290,7 +290,7 @@ validate_compose_template \
   ".env.prod.example" \
   "3010" \
   "prod-spa" \
-  "/var/repo/softforge.redepronta.com/uploads"
+  "/var/repo/sf.redepronta.com/uploads"
 
 validate_compose_template \
   "dev" \
@@ -298,7 +298,7 @@ validate_compose_template \
   ".env.prod.example" \
   "3011" \
   "prod-spa" \
-  "/var/repo/dev-softforge.redepronta.com/uploads"
+  "/var/repo/dev-sf.redepronta.com/uploads"
 
 # 2. Garantir que arquivos reais com segredos ficam ignorados e fora do índice Git
 for secret_file in ".env" ".env.prod" ".env.sandbox" "docker-compose.agy1.yml"; do
@@ -315,7 +315,7 @@ for secret_file in ".env" ".env.prod" ".env.sandbox" "docker-compose.agy1.yml"; 
   fi
 done
 
-# 3. Scan estático anti-segredos nos templates versionados e checagem de softforge-site.example.yml
+# 3. Scan estático anti-segredos nos templates versionados e checagem de sf-site.example.yml
 if python3 - << 'PY'
 import re
 import sys
@@ -324,7 +324,7 @@ from pathlib import Path
 templates = [
     Path("deploy/agy1/docker-compose.agy1.prod.example.yml"),
     Path("deploy/agy1/docker-compose.agy1.staging.example.yml"),
-    Path("deploy/agy1/softforge-site.example.yml"),
+    Path("deploy/agy1/sf-site.example.yml"),
     Path("docker-compose.sandbox.yml"),
     Path(".env.sandbox.example"),
 ]
@@ -356,18 +356,18 @@ for tpl in templates:
 
 traefik_lines = [
     ln.strip()
-    for ln in Path("deploy/agy1/softforge-site.example.yml").read_text(encoding="utf-8").splitlines()
+    for ln in Path("deploy/agy1/sf-site.example.yml").read_text(encoding="utf-8").splitlines()
     if ln.strip() and not ln.strip().startswith("#")
 ]
 traefik_text = "\n".join(traefik_lines)
 
 for expected_url in ("http://softforge-prod-api:8000", "http://softforge-dev-api:8000"):
     if expected_url not in traefik_text:
-        errors.append(f"deploy/agy1/softforge-site.example.yml: URL esperada ausente ({expected_url})")
+        errors.append(f"deploy/agy1/sf-site.example.yml: URL esperada ausente ({expected_url})")
 
 for forbidden in ("nginx", "caddy", "softforge-prod-web", "softforge-dev-web", ":3010", ":3011", ":3012"):
     if forbidden.lower() in traefik_text.lower():
-        errors.append(f"deploy/agy1/softforge-site.example.yml: referência proibida '{forbidden}' em regra/serviço")
+        errors.append(f"deploy/agy1/sf-site.example.yml: referência proibida '{forbidden}' em regra/serviço")
 
 if errors:
     for err in errors:

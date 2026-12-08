@@ -5,7 +5,7 @@ Conecta agentes locais ao barramento MCP unificado do SoftForge (`POST /api/v1/m
 descobrindo automaticamente todas as tools expostas pelas fatias verticais.
 
 Credenciais lidas de variáveis de ambiente (`SOFTFORGE_MCP_CREDENTIALS`, `SOFTFORGE_MCP_URL`,
-`SOFTFORGE_API_KEY`, `SOFTFORGE_WORKSPACE_ID`) ou `~/.config/softforge-mcp/credentials.json` (0600).
+`SOFTFORGE_API_KEY`, `SOFTFORGE_WORKSPACE_ID`) ou `~/.config/sf-mcp/credentials.json` (0600).
 Nunca expõe chaves de API ou tokens nas respostas enviadas ao agente.
 """
 
@@ -36,7 +36,11 @@ def _credentials_path() -> Path:
     override = os.getenv("SOFTFORGE_MCP_CREDENTIALS", "").strip()
     if override:
         return Path(os.path.expanduser(override))
-    return Path.home() / ".config" / "softforge-mcp" / "credentials.json"
+    primary = Path.home() / ".config" / "sf-mcp" / "credentials.json"
+    if primary.is_file():
+        return primary
+    legacy = Path.home() / ".config" / "softforge-mcp" / "credentials.json"
+    return legacy if legacy.is_file() else primary
 
 
 def _active_tasks_dir() -> Path:
@@ -90,7 +94,7 @@ def sync_local_task_marker(tool_name: str, tool_args: dict[str, Any], resp: dict
             "task_code": code,
             "task_id": str(task_data.get("id") or ""),
             "agent": tool_args.get("agent_name") or task_data.get("assigned_agent") or "mcp-agent",
-            "domain_target": task_data.get("domain_target") or "softforge.redepronta.com",
+            "domain_target": task_data.get("domain_target") or "sf.redepronta.com",
             "target_files": task_data.get("target_files") or [],
             "started_at": datetime.now().astimezone().isoformat(timespec="seconds"),
         }

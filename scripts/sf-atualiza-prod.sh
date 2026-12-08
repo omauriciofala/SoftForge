@@ -6,7 +6,7 @@
 # Uso:
 #   scripts/sf-atualiza-prod.sh [--dry-run] [--allow-data-recreate] [--skip-tag] [dominio]
 # Exemplo:
-#   scripts/sf-atualiza-prod.sh softforge.redepronta.com
+#   scripts/sf-atualiza-prod.sh sf.redepronta.com
 #
 # Escopo: EXCLUSIVO do SoftForge (self-contained). Sem dependência da lógica
 # multi-domínio do CoreDebian. Utilitários compartilhados (backup canônico e
@@ -18,8 +18,8 @@ set -euo pipefail
 DRY_RUN=0
 SKIP_TAG=0
 ALLOW_DATA_RECREATE=0
-DOMAIN="softforge.redepronta.com"
-SOFTFORGE_DOMAIN="softforge.redepronta.com"
+DOMAIN="sf.redepronta.com"
+SOFTFORGE_DOMAIN="sf.redepronta.com"
 
 # Utilitários compartilhados (CoreDebian). Chamados por caminho absoluto; não modificados.
 DB_BACKUP_SCRIPT="${DB_BACKUP_SCRIPT:-/home/mol/Dev/CoreDebian/.agents/skills/data-backup-ops/scripts/db-backup.sh}"
@@ -342,14 +342,14 @@ PY
   chmod 600 "${PROD_ENV_FILE}"
 fi
 echo "      Versão alvo da release injetada em .env.prod: APP_VERSION=${APP_VERSION_CLEAN} (${NEW_VERSION})"
-sudo mkdir -p /var/repo/softforge.redepronta.com/{uploads,whatsapp,whatsapp-media,backups}
-sudo chown -R 10001:mol /var/repo/softforge.redepronta.com/uploads
-sudo chmod -R g+rwX /var/repo/softforge.redepronta.com/uploads
+sudo mkdir -p /var/repo/sf.redepronta.com/{uploads,whatsapp,whatsapp-media,backups}
+sudo chown -R 10001:mol /var/repo/sf.redepronta.com/uploads
+sudo chmod -R g+rwX /var/repo/sf.redepronta.com/uploads
 if docker ps --format '{{.Names}}' | grep -q '^softforge-prod-api$'; then
   if ! docker inspect softforge-prod-api --format '{{json .Mounts}}' | grep -q '"/app/uploads"'; then
-    echo "      Resgatando arquivos efêmeros de softforge-prod-api:/app/uploads para /var/repo/softforge.redepronta.com/uploads..."
-    docker cp softforge-prod-api:/app/uploads/. /var/repo/softforge.redepronta.com/uploads/ 2>/dev/null || true
-    sudo chown -R 10001:mol /var/repo/softforge.redepronta.com/uploads
+    echo "      Resgatando arquivos efêmeros de softforge-prod-api:/app/uploads para /var/repo/sf.redepronta.com/uploads..."
+    docker cp softforge-prod-api:/app/uploads/. /var/repo/sf.redepronta.com/uploads/ 2>/dev/null || true
+    sudo chown -R 10001:mol /var/repo/sf.redepronta.com/uploads
   fi
 fi
 PROD_AGY_COMPOSE="${PROD_DIR}/docker-compose.agy1.yml"
@@ -364,8 +364,8 @@ s = p.read_text(encoding="utf-8")
 s = s.replace("volumes: !reset", "volumes: !override")
 if "/var/repo:/var/repo" not in s:
     s = s.replace(
-        "      - /var/repo/softforge.redepronta.com/uploads:/app/uploads\n",
-        "      - /var/repo/softforge.redepronta.com/uploads:/app/uploads\n      - /var/repo:/var/repo\n",
+        "      - /var/repo/sf.redepronta.com/uploads:/app/uploads\n",
+        "      - /var/repo/sf.redepronta.com/uploads:/app/uploads\n      - /var/repo:/var/repo\n",
     )
 
 if "  api:\n" in s and "  worker:\n" in s:
@@ -397,10 +397,10 @@ if "container_name: softforge-prod-worker" in s and "  worker:\n" in s and "  we
         "    build:\n      context: .\n      dockerfile: apps/api/Dockerfile\n      target: prod\n",
         worker_sec,
     )
-    if "/var/repo/softforge.redepronta.com/uploads:/app/uploads" not in worker_sec:
+    if "/var/repo/sf.redepronta.com/uploads:/app/uploads" not in worker_sec:
         worker_sec = worker_sec.replace(
             "    env_file: .env.prod\n",
-            "    env_file: .env.prod\n    volumes: !override\n      - ./themes:/app/themes:ro\n      - /var/repo/softforge.redepronta.com/uploads:/app/uploads\n      - /var/repo:/var/repo\n",
+            "    env_file: .env.prod\n    volumes: !override\n      - ./themes:/app/themes:ro\n      - /var/repo/sf.redepronta.com/uploads:/app/uploads\n      - /var/repo:/var/repo\n",
         )
     s = before_worker + "  worker:\n" + worker_sec + "  web:\n" + from_web
 
@@ -479,7 +479,7 @@ if [[ "${LOCAL_CODE}" != "200" ]]; then
   echo "[ERRO] softforge-prod-api não respondeu em http://127.0.0.1:3010/health (HTTP ${LOCAL_CODE})" >&2
   exit 1
 fi
-for traefik_file in /srv/docker/core/traefik/dynamic/softforge-site.yml /srv/docker/core/traefik/dynamic/skills-site.yml; do
+for traefik_file in /srv/docker/core/traefik/dynamic/sf-site.yml /srv/docker/core/traefik/dynamic/skills-site.yml; do
   if [[ -f "${traefik_file}" ]]; then
     python3 - "${traefik_file}" << 'PY'
 import sys
@@ -489,7 +489,7 @@ p = Path(sys.argv[1])
 txt = p.read_text(encoding="utf-8")
 if "softforge-prod-web" in txt:
     txt = txt.replace("service: softforge-prod-web", "service: softforge-prod-api")
-    if p.name == "softforge-site.yml" and "softforge-prod-api:" not in txt:
+    if p.name == "sf-site.yml" and "softforge-prod-api:" not in txt:
         txt += (
             "\n    softforge-prod-api:\n"
             "      loadBalancer:\n"
@@ -502,17 +502,17 @@ PY
 done
 HTTP_CODE="000"
 for _ in {1..30}; do
-  HTTP_CODE="$(curl -sk -o /dev/null -w '%{http_code}' https://softforge.redepronta.com/health || true)"
+  HTTP_CODE="$(curl -sk -o /dev/null -w '%{http_code}' https://sf.redepronta.com/health || true)"
   if [[ "${HTTP_CODE}" == "200" ]]; then
     break
   fi
   sleep 2
 done
 if [[ "${HTTP_CODE}" != "200" ]]; then
-  echo "[ERRO] Healthcheck falhou em https://softforge.redepronta.com/health (HTTP ${HTTP_CODE})" >&2
+  echo "[ERRO] Healthcheck falhou em https://sf.redepronta.com/health (HTTP ${HTTP_CODE})" >&2
   exit 1
 fi
-echo "      Healthcheck OK: https://softforge.redepronta.com/health -> HTTP ${HTTP_CODE}"
+echo "      Healthcheck OK: https://sf.redepronta.com/health -> HTTP ${HTTP_CODE}"
 if [[ -x "${APPLY_CONTAINER_LIMITS}" ]]; then
   "${APPLY_CONTAINER_LIMITS}" >/dev/null 2>&1 || true
 fi
