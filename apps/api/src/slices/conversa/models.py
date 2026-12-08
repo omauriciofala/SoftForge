@@ -376,6 +376,15 @@ class ConversaWhatsAppGroup(Base):
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     participant_count: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
     is_monitored: Mapped[bool] = mapped_column(Boolean, default=True, index=True, nullable=False)
+    is_announce: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default="false", nullable=False
+    )
+    me_is_admin: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default="false", nullable=False
+    )
+    is_participant: Mapped[bool] = mapped_column(
+        Boolean, default=True, server_default="true", nullable=False
+    )
     unread_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     last_message_preview: Mapped[str | None] = mapped_column(String(500), nullable=True)
     last_message_at: Mapped[datetime | None] = mapped_column(
@@ -394,6 +403,22 @@ class ConversaWhatsAppGroup(Base):
     last_message_status: str | None = None
     favorite_folder_name: str | None = None
     favorite_folder_slug: str | None = None
+
+    @property
+    def can_send_messages(self) -> bool:
+        if not self.is_participant:
+            return False
+        if self.is_announce and not self.me_is_admin:
+            return False
+        return True
+
+    @property
+    def send_restriction_reason(self) -> str | None:
+        if not self.is_participant:
+            return "not_participant"
+        if self.is_announce and not self.me_is_admin:
+            return "admins_only"
+        return None
 
     messages: Mapped[list["ConversaWhatsAppGroupMessage"]] = relationship(
         "ConversaWhatsAppGroupMessage",

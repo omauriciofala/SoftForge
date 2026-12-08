@@ -2627,6 +2627,9 @@ async def _bridge_group_to_conversa(
     instance_id: uuid.UUID | None = None,
     reopen_on_activity: bool = False,
     emit_sse: bool = True,
+    is_announce: bool | None = None,
+    me_is_admin: bool | None = None,
+    is_participant: bool | None = None,
 ) -> Any:
     """Sincroniza um grupo (@g.us) e suas mensagens na aba Grupos do App Conversa."""
     try:
@@ -2651,6 +2654,7 @@ async def _bridge_group_to_conversa(
 
     clean_subject = (subject or "").strip()
     created_new_group = False
+    meta_changed = False
     if not group:
         created_new_group = True
         group_subject_raw = clean_subject if clean_subject and clean_subject != clean_jid else ""
@@ -2663,6 +2667,8 @@ async def _bridge_group_to_conversa(
             fallback=group_fallback,
             max_length=180,
         )
+        eff_is_participant = bool(is_participant) if is_participant is not None else True
+        eff_me_admin = (bool(me_is_admin) if me_is_admin is not None else False) and eff_is_participant
         group = ConversaWhatsAppGroup(
             workspace_id=workspace_id,
             group_jid=clean_jid,
@@ -2672,6 +2678,9 @@ async def _bridge_group_to_conversa(
             description=description,
             participant_count=max(0, int(participant_count or 0)),
             is_monitored=bool(reopen_on_activity),
+            is_announce=bool(is_announce) if is_announce is not None else False,
+            me_is_admin=eff_me_admin,
+            is_participant=eff_is_participant,
             unread_count=0,
             last_message_at=None,
         )
@@ -2679,8 +2688,9 @@ async def _bridge_group_to_conversa(
         await session.flush()
     else:
         old_group_subject = (group.subject or "").strip()
-        if clean_subject and clean_subject != clean_jid:
+        if clean_subject and clean_subject != clean_jid and group.subject != clean_subject:
             group.subject = clean_subject
+            meta_changed = True
         if (group.subject or "").strip() != old_group_subject or not (group.slug or "").strip():
             group_subject_raw = group.subject if group.subject and group.subject != clean_jid else ""
             group_fallback = clean_jid.split("@", 1)[0].strip() or "grupo"
@@ -2693,10 +2703,26 @@ async def _bridge_group_to_conversa(
                 max_length=180,
                 exclude_id=group.id,
             )
-        if description:
+        if description is not None and description != "" and group.description != description:
             group.description = description
-        if participant_count and int(participant_count) > 0:
+            meta_changed = True
+        if participant_count and int(participant_count) > 0 and group.participant_count != int(participant_count):
             group.participant_count = int(participant_count)
+            meta_changed = True
+        if is_announce is not None and group.is_announce != bool(is_announce):
+            group.is_announce = bool(is_announce)
+            meta_changed = True
+        if is_participant is not None and group.is_participant != bool(is_participant):
+            group.is_participant = bool(is_participant)
+            meta_changed = True
+        if me_is_admin is not None:
+            next_admin = bool(me_is_admin) and group.is_participant
+            if group.me_is_admin != next_admin:
+                group.me_is_admin = next_admin
+                meta_changed = True
+        elif not group.is_participant and group.me_is_admin:
+            group.me_is_admin = False
+            meta_changed = True
         group.instance_name = instance_name
         session.add(group)
 
@@ -2930,6 +2956,22 @@ async def _bridge_group_to_conversa(
             group.is_monitored = True
             session.add(group)
 
+    if emit_sse and (meta_changed or created_new_group) and not messages:
+        await session.flush()
+        _queue_conversa_event_safe(
+            session,
+            workspace_id,
+            "group.updated",
+            {
+                "group_id": str(group.id),
+                "is_announce": group.is_announce,
+                "me_is_admin": group.me_is_admin,
+                "is_participant": group.is_participant,
+                "can_send_messages": group.can_send_messages,
+                "send_restriction_reason": group.send_restriction_reason,
+            },
+        )
+
     return group
 
 
@@ -2992,6 +3034,9 @@ async def sync_instance_data(
                     g_jid = str(grp_item.get("group_jid") or "").strip()
                     if g_jid:
                         if conversa_enabled:
+                            raw_announce = grp_item.get("is_announce")
+                            raw_me_admin = grp_item.get("me_is_admin")
+                            raw_is_part = grp_item.get("is_participant")
                             await _bridge_group_to_conversa(
                                 session=session,
                                 workspace_id=workspace_id,
@@ -3003,6 +3048,9 @@ async def sync_instance_data(
                                 messages=[],
                                 increment_unread=False,
                                 instance_id=instance.id,
+                                is_announce=bool(raw_announce) if raw_announce is not None else None,
+                                me_is_admin=bool(raw_me_admin) if raw_me_admin is not None else None,
+                                is_participant=bool(raw_is_part) if raw_is_part is not None else None,
                             )
                         gateway_groups += 1
                 if gateway_groups == 0 and gw_data.get("groups_count"):
@@ -4160,6 +4208,34 @@ async def handle_webhook_event(
     elif event_type == "whatsapp.picture.updated":
         await fanout_instance_event(session, instance, event_type, data)
         return {"status": "processed", "event": event_type}
+
+    elif event_type == "whatsapp.group.updated":
+        if get_instance_settings(instance).ignore_groups:
+            return {"status": "ignored", "reason": "ignore_groups"}
+        group_jid = str(data.get("group_jid") or data.get("jid") or "").strip()
+        if group_jid and bool(getattr(instance, "enable_conversa", True)):
+            raw_announce = data.get("is_announce")
+            raw_me_admin = data.get("me_is_admin")
+            raw_is_part = data.get("is_participant")
+            await _bridge_group_to_conversa(
+                session=session,
+                workspace_id=instance.workspace_id,
+                instance_name=instance.name,
+                group_jid=group_jid,
+                subject=str(data.get("subject") or "").strip() or None,
+                description=data.get("description"),
+                participant_count=int(data.get("participant_count") or 0),
+                messages=[],
+                increment_unread=False,
+                instance_id=instance.id,
+                emit_sse=True,
+                is_announce=bool(raw_announce) if raw_announce is not None else None,
+                me_is_admin=bool(raw_me_admin) if raw_me_admin is not None else None,
+                is_participant=bool(raw_is_part) if raw_is_part is not None else None,
+            )
+            await session.flush()
+        await fanout_instance_event(session, instance, event_type, data)
+        return {"status": "processed", "event": event_type, "group_jid": group_jid}
 
     elif event_type == "whatsapp.message.reaction":
         target_id = str(data.get("target_message_id") or "").strip()

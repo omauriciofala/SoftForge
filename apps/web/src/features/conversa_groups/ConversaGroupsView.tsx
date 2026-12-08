@@ -9,6 +9,7 @@ import {
   IconFolders,
   IconLayoutSidebarRightCollapse,
   IconLayoutSidebarRightExpand,
+  IconLock,
   IconPhoto,
   IconPlus,
   IconRefresh,
@@ -162,6 +163,11 @@ interface ConversaGroupItem {
   description?: string | null;
   participant_count: number;
   is_monitored: boolean;
+  is_announce?: boolean;
+  me_is_admin?: boolean;
+  is_participant?: boolean;
+  can_send_messages?: boolean;
+  send_restriction_reason?: "admins_only" | "not_participant" | null;
   unread_count: number;
   last_message_at?: string | null;
   last_message_preview?: string | null;
@@ -170,6 +176,30 @@ interface ConversaGroupItem {
   favorite_folder_id?: string | null;
   favorite_folder_name?: string | null;
   favorite_folder_slug?: string | null;
+}
+
+type GroupSendRestrictionReason = "admins_only" | "not_participant" | null;
+
+function resolveGroupSendPermission(group: ConversaGroupItem | null): {
+  canSend: boolean;
+  reason: GroupSendRestrictionReason;
+  isParticipant: boolean;
+} {
+  if (!group) {
+    return { canSend: true, reason: null, isParticipant: true };
+  }
+  const isParticipant = group.is_participant !== false;
+  if (!isParticipant || group.send_restriction_reason === "not_participant") {
+    return { canSend: false, reason: "not_participant", isParticipant: false };
+  }
+  if (
+    group.can_send_messages === false ||
+    group.send_restriction_reason === "admins_only" ||
+    (group.is_announce === true && group.me_is_admin !== true)
+  ) {
+    return { canSend: false, reason: "admins_only", isParticipant: true };
+  }
+  return { canSend: true, reason: null, isParticipant: true };
 }
 
 function matchesGroupRef(
@@ -252,7 +282,7 @@ function buildGroupsSignature(items: ConversaGroupItem[]): string {
   return items
     .map(
       (g) =>
-        `${g.id}:${g.unread_count}:${g.last_message_at || ""}:${g.last_message_preview || ""}:${g.last_message_direction || ""}:${g.last_message_status || ""}:${g.subject}:${g.participant_count}:${g.is_monitored ? 1 : 0}:${g.favorite_folder_id || ""}`
+        `${g.id}:${g.unread_count}:${g.last_message_at || ""}:${g.last_message_preview || ""}:${g.last_message_direction || ""}:${g.last_message_status || ""}:${g.subject}:${g.participant_count}:${g.is_monitored ? 1 : 0}:${g.is_announce ? 1 : 0}:${g.me_is_admin ? 1 : 0}:${g.is_participant === false ? 0 : 1}:${g.can_send_messages === false ? 0 : 1}:${g.send_restriction_reason || ""}:${g.favorite_folder_id || ""}`
     )
     .join("|");
 }
@@ -480,6 +510,8 @@ interface GroupMessageTimelineProps {
   onTranscribeMessage: (messageId: string, force?: boolean) => void;
   onConfigureProviders: () => void;
   canStartDirectChat: boolean;
+  canSendMessages: boolean;
+  canReactMessages: boolean;
   openingDirectChatKey: string | null;
   onOpenSenderDirectChat: (target: ClickableGroupSenderTarget) => void;
   canMutateStickersAndReactions: boolean;
@@ -516,6 +548,8 @@ const GroupMessageTimeline: React.FC<GroupMessageTimelineProps> = React.memo(
     onTranscribeMessage,
     onConfigureProviders,
     canStartDirectChat,
+    canSendMessages,
+    canReactMessages,
     openingDirectChatKey,
     onOpenSenderDirectChat,
     canMutateStickersAndReactions,
@@ -659,7 +693,7 @@ const GroupMessageTimeline: React.FC<GroupMessageTimelineProps> = React.memo(
                     )}
                   >
                     <ChatBubbleHoverMenu
-                      onReply={() => onReplyMessage(primary)}
+                      onReply={canSendMessages ? () => onReplyMessage(primary) : undefined}
                       onForward={
                         entry.messages.some((c) => !c.media_deleted)
                           ? () => onForwardMessage(entry.messages.filter((c) => !c.media_deleted))
@@ -849,6 +883,7 @@ const GroupMessageTimeline: React.FC<GroupMessageTimelineProps> = React.memo(
                 Boolean(m.media_thumbnail_url)));
           const canReactThisMessage =
             canMutateStickersAndReactions &&
+            canReactMessages &&
             Boolean(m.external_id && !m.external_id.startsWith("grp_"));
           const myReactionEmoji =
             normalizeMessageReactions(m.reactions_json).find((r) => r.isFromMe)?.emoji || null;
@@ -878,7 +913,7 @@ const GroupMessageTimeline: React.FC<GroupMessageTimelineProps> = React.memo(
                 )}
               >
                 <ChatBubbleHoverMenu
-                  onReply={() => onReplyMessage(m)}
+                  onReply={canSendMessages ? () => onReplyMessage(m) : undefined}
                   onForward={!m.media_deleted ? () => onForwardMessage([m]) : undefined}
                   onReactEmoji={
                     canReactThisMessage ? (emoji) => onReactMessage(m, emoji) : undefined
@@ -1493,6 +1528,9 @@ export const ConversaGroupsView: React.FC<ConversaGroupsViewProps> = ({
     void fetchGroups({ force: true });
   }, [fetchGroups]);
 
+  const fetchGroupsRef = useRef(fetchGroups);
+  fetchGroupsRef.current = fetchGroups;
+
   useEffect(() => {
     if (!activeWorkspace) return;
     let cancelled = false;
@@ -1575,6 +1613,9 @@ export const ConversaGroupsView: React.FC<ConversaGroupsViewProps> = ({
             )
           : [];
         setParticipants(validParticipants);
+        if (validParticipants.length > 0) {
+          void fetchGroupsRef.current({ silent: true });
+        }
       } catch {
         if (selectedGroupIdRef.current === groupId) {
           setParticipants([]);
@@ -1840,6 +1881,18 @@ export const ConversaGroupsView: React.FC<ConversaGroupsViewProps> = ({
     () => groups.find((g) => g.id === selectedGroupId) || null,
     [groups, selectedGroupId]
   );
+
+  const activeGroupPermission = useMemo(
+    () => resolveGroupSendPermission(activeGroup),
+    [activeGroup]
+  );
+
+  useEffect(() => {
+    if (!activeGroupPermission.canSend) {
+      setReplyTarget(null);
+      setIsDraggingOverChat(false);
+    }
+  }, [activeGroupPermission.canSend]);
 
   useEffect(() => {
     setMobileFullscreen(Boolean(isMobile && activeGroup));
@@ -2775,7 +2828,7 @@ export const ConversaGroupsView: React.FC<ConversaGroupsViewProps> = ({
          ===================================================================== */}
       <section
         onDragOver={(e) => {
-          if (!activeGroup) return;
+          if (!activeGroup || !activeGroupPermission.canSend) return;
           if (Array.from(e.dataTransfer?.types || []).includes("Files")) {
             e.preventDefault();
             if (!isDraggingOverChat) setIsDraggingOverChat(true);
@@ -2788,7 +2841,7 @@ export const ConversaGroupsView: React.FC<ConversaGroupsViewProps> = ({
           }
         }}
         onDrop={(e) => {
-          if (!activeGroup) return;
+          if (!activeGroup || !activeGroupPermission.canSend) return;
           if (e.dataTransfer?.files?.length) {
             e.preventDefault();
             setIsDraggingOverChat(false);
@@ -3033,6 +3086,8 @@ export const ConversaGroupsView: React.FC<ConversaGroupsViewProps> = ({
                   onTranscribeMessage={handleTranscribeMessage}
                   onConfigureProviders={handleConfigureProviders}
                   canStartDirectChat={canStartDirectChat}
+                  canSendMessages={activeGroupPermission.canSend}
+                  canReactMessages={activeGroupPermission.isParticipant}
                   openingDirectChatKey={openingDirectChatKey}
                   onOpenSenderDirectChat={(target) => void handleOpenSenderDirectChat(target)}
                   canMutateStickersAndReactions={canEditFavorites}
@@ -3072,43 +3127,58 @@ export const ConversaGroupsView: React.FC<ConversaGroupsViewProps> = ({
               )}
 
               <div className="shrink-0 max-md:pb-safe [&_textarea]:max-md:text-base [&_input]:max-md:text-base">
-                <ChatConversationComposer
-                  ref={composerRef}
-                  workspaceId={activeWorkspace.id}
-                  entityKey={activeGroup.id}
-                  postMessagesUrl={`/api/v1/workspaces/${activeWorkspace.id}/conversa/groups/${activeGroup.id}/messages`}
-                  mentionParticipants={participants}
-                  templateContext={{
-                    contactName: activeGroup.subject || null,
-                    workspaceName: activeWorkspace.name || null,
-                    agentName: operatorName || null,
-                  }}
-                  replyTarget={replyTarget}
-                  canManageStickers={canEditFavorites}
-                  onCancelReply={() => setReplyTarget(null)}
-                  onOptimisticSendStart={({ tempId, body, createdAt }) => {
-                    const gid = selectedGroupIdRef.current;
-                    if (!gid) return;
-                    setPendingMessages((prev) => [
-                      ...prev,
-                      {
-                        id: tempId,
-                        group_id: gid,
-                        sender_jid: "operator@softforge",
-                        sender_name: operatorName || "Operador",
-                        direction: "outbound",
-                        message_type: "text",
-                        body,
-                        status: "pending",
-                        created_at: createdAt,
-                      },
-                    ]);
-                  }}
-                  onOptimisticSendEnd={(tempId) => {
-                    setPendingMessages((prev) => prev.filter((pm) => pm.id !== tempId));
-                  }}
-                  onMessageSent={handleAfterGroupMessageSent}
-                />
+                {activeGroupPermission.canSend ? (
+                  <ChatConversationComposer
+                    ref={composerRef}
+                    workspaceId={activeWorkspace.id}
+                    entityKey={activeGroup.id}
+                    postMessagesUrl={`/api/v1/workspaces/${activeWorkspace.id}/conversa/groups/${activeGroup.id}/messages`}
+                    mentionParticipants={participants}
+                    templateContext={{
+                      contactName: activeGroup.subject || null,
+                      workspaceName: activeWorkspace.name || null,
+                      agentName: operatorName || null,
+                    }}
+                    replyTarget={replyTarget}
+                    canManageStickers={canEditFavorites}
+                    onCancelReply={() => setReplyTarget(null)}
+                    onOptimisticSendStart={({ tempId, body, createdAt }) => {
+                      const gid = selectedGroupIdRef.current;
+                      if (!gid) return;
+                      setPendingMessages((prev) => [
+                        ...prev,
+                        {
+                          id: tempId,
+                          group_id: gid,
+                          sender_jid: "operator@softforge",
+                          sender_name: operatorName || "Operador",
+                          direction: "outbound",
+                          message_type: "text",
+                          body,
+                          status: "pending",
+                          created_at: createdAt,
+                        },
+                      ]);
+                    }}
+                    onOptimisticSendEnd={(tempId) => {
+                      setPendingMessages((prev) => prev.filter((pm) => pm.id !== tempId));
+                    }}
+                    onMessageSent={handleAfterGroupMessageSent}
+                  />
+                ) : (
+                  <div
+                    data-testid="group-send-restricted-banner"
+                    role="status"
+                    className="flex items-center justify-center gap-2 border-t border-border bg-muted/40 px-4 py-3.5 text-center text-xs text-muted-foreground"
+                  >
+                    <IconLock size={15} stroke={1.8} className="shrink-0 text-muted-foreground" />
+                    <span>
+                      {activeGroupPermission.reason === "not_participant"
+                        ? "Você não pode enviar mensagens porque não participa mais deste grupo."
+                        : "Somente administradores podem enviar mensagens neste grupo."}
+                    </span>
+                  </div>
+                )}
               </div>
             </div>
 
@@ -3292,6 +3362,19 @@ export const ConversaGroupsView: React.FC<ConversaGroupsViewProps> = ({
                 >
                   {gallery.totalCount} item(ns)
                 </button>
+              </div>
+              <div
+                data-testid="group-ficha-send-permission"
+                className="flex items-center justify-between gap-2"
+              >
+                <span className="text-muted-foreground">Envio de mensagens:</span>
+                <span className="font-medium text-foreground">
+                  {!activeGroupPermission.isParticipant
+                    ? "Você não participa mais"
+                    : activeGroup.is_announce
+                      ? "Somente administradores"
+                      : "Todos os participantes"}
+                </span>
               </div>
               {!isFavoriteMode && !activeGroup.favorite_folder_id && (
                 <div className="pt-2 border-t border-border/60 flex items-center justify-between gap-2">

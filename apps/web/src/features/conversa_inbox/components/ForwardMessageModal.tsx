@@ -93,6 +93,10 @@ interface ForwardGroupDto {
   subject: string;
   participant_count: number;
   is_monitored: boolean;
+  is_announce?: boolean;
+  me_is_admin?: boolean;
+  is_participant?: boolean;
+  can_send_messages?: boolean;
 }
 
 interface ForwardMessageModalProps {
@@ -363,9 +367,16 @@ export const ForwardMessageModal: React.FC<ForwardMessageModalProps> = ({
       });
     }
 
-    // 4. Grupos monitorados de WhatsApp
+    // 4. Grupos monitorados de WhatsApp (apenas onde a instância pode enviar mensagens)
     for (const g of groups) {
       if (!g) continue;
+      if (
+        g.can_send_messages === false ||
+        g.is_participant === false ||
+        (g.is_announce === true && g.me_is_admin !== true)
+      ) {
+        continue;
+      }
       result.push({
         key: `group:${g.id}`,
         kind: "group",

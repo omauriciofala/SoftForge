@@ -3,7 +3,7 @@ import uuid
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 def is_valid_cpf(raw: str | None) -> bool:
@@ -432,6 +432,11 @@ class ConversaGroupResponse(BaseModel):
     description: str | None = None
     participant_count: int
     is_monitored: bool
+    is_announce: bool = False
+    me_is_admin: bool = False
+    is_participant: bool = True
+    can_send_messages: bool = True
+    send_restriction_reason: Literal["admins_only", "not_participant"] | None = None
     unread_count: int
     last_message_preview: str | None = None
     last_message_at: datetime | None = None
@@ -442,6 +447,19 @@ class ConversaGroupResponse(BaseModel):
     favorite_folder_slug: str | None = None
     created_at: datetime
     updated_at: datetime
+
+    @model_validator(mode="after")
+    def _compute_send_permission(self) -> "ConversaGroupResponse":
+        if not self.is_participant:
+            self.can_send_messages = False
+            self.send_restriction_reason = "not_participant"
+        elif self.is_announce and not self.me_is_admin:
+            self.can_send_messages = False
+            self.send_restriction_reason = "admins_only"
+        else:
+            self.can_send_messages = True
+            self.send_restriction_reason = None
+        return self
 
 
 class ConversaGroupParticipantResponse(BaseModel):
