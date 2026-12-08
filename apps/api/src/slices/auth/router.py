@@ -1,12 +1,16 @@
-import secrets
-from typing import Annotated
+import uuid as _uuid
+from typing import Annotated, Literal
+from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 
 from fastapi import APIRouter, Depends, Query, Request, Response, status
+from fastapi.responses import RedirectResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.database import get_db
+from src.core.errors import AppException
 from src.core.queue import get_queue
 from src.core.ratelimit import check_rate_limit
+from src.core.security import decode_token
 from src.slices.audit.service import log_audit_event
 from src.slices.auth.cookies import (
     clear_auth_cookies,
@@ -16,10 +20,20 @@ from src.slices.auth.cookies import (
 )
 from src.slices.auth.dependencies import get_current_user
 from src.slices.auth.models import User
-from src.slices.auth.oauth import get_oauth_provider
+from src.slices.auth.oauth import (
+    GoogleOAuthProvider,
+    get_oauth_provider,
+    resolve_auth_oauth_redirect_uri,
+    sanitize_oauth_return_url,
+    sign_auth_oauth_state,
+    verify_auth_oauth_state,
+)
 from src.slices.auth.schemas import (
     OAuthAuthorizeResponse,
     OAuthCallbackResponse,
+    OAuthLinkResultResponse,
+    OAuthProvidersListResponse,
+    OAuthProviderStatusResponse,
     RefreshTokenRequest,
     RevokeOtherSessionsResponse,
     TableColumnSavedState,
@@ -33,15 +47,18 @@ from src.slices.auth.schemas import (
     UserTableColumnSingleUpdateRequest,
 )
 from src.slices.auth.service import (
-    authenticate_or_link_oauth_user,
+    authenticate_linked_oauth_user,
     authenticate_user,
     change_user_password,
     create_tokens_for_user,
     create_user,
+    get_user_by_id,
     get_user_security_summary,
+    link_oauth_account_to_user,
     refresh_tokens,
     revoke_other_user_sessions,
     revoke_refresh_token,
+    unlink_oauth_account_from_user,
     update_user_profile,
     update_user_table_column_config,
 )
@@ -320,70 +337,280 @@ async def revoke_my_other_sessions(
 # ==========================================
 
 
+def _append_query_params(url: str, extra_params: dict[str, str]) -> str:
+    parsed = urlparse(url)
+    query_items = dict(parse_qsl(parsed.query, keep_blank_values=True))
+    query_items.update(extra_params)
+    new_query = urlencode(query_items)
+    return urlunparse(parsed._replace(query=new_query))
+
+
+@router.get(
+    "/oauth/providers",
+    response_model=OAuthProvidersListResponse,
+    summary="Listar provedores OAuth configurados",
+    description="Indica se o login social (ex.: Google) está configurado e habilitado neste servidor.",
+)
+async def list_oauth_providers() -> OAuthProvidersListResponse:
+    google = GoogleOAuthProvider()
+    return OAuthProvidersListResponse(
+        google=OAuthProviderStatusResponse(
+            enabled=google.is_configured,
+            configured=google.is_configured,
+        )
+    )
+
+
 @router.get(
     "/oauth/{provider}/authorize",
     response_model=OAuthAuthorizeResponse,
     summary="Obter URL de Autorização OAuth2",
-    description="Gera a URL de redirecionamento para login via Google ou GitHub com proteção CSRF.",
+    description="Gera a URL de redirecionamento para login via conta OAuth previamente vinculada.",
 )
 async def oauth_authorize(
     provider: str,
     request: Request,
     redirect_uri: str | None = Query(None, description="URL de retorno personalizada"),
+    return_to: str | None = Query(None, description="Destino após login bem-sucedido"),
+    error_return_to: str | None = Query(None, description="Destino em caso de erro no login"),
+    response_mode: Literal["redirect", "json"] = Query(
+        "redirect",
+        description="Modo de resposta no callback (redirect ou json)",
+    ),
 ) -> OAuthAuthorizeResponse:
-    oauth_provider = get_oauth_provider(provider)
-    state = secrets.token_urlsafe(32)
+    clean_provider = provider.strip().lower()
+    oauth_provider = get_oauth_provider(clean_provider)
+    safe_return = sanitize_oauth_return_url(return_to, "/")
+    safe_error_return = sanitize_oauth_return_url(error_return_to, "/login")
+    state = sign_auth_oauth_state(
+        {
+            "mode": "login",
+            "provider": clean_provider,
+            "return_to": safe_return,
+            "error_return_to": safe_error_return,
+            "response_mode": response_mode,
+        }
+    )
 
-    default_redirect = f"{request.base_url}api/v1/auth/oauth/{provider.lower()}/callback"
+    callback_redirect = redirect_uri or resolve_auth_oauth_redirect_uri(request, clean_provider)
     auth_url = oauth_provider.get_authorization_url(
         state=state,
-        redirect_uri=redirect_uri or default_redirect,
+        redirect_uri=callback_redirect,
     )
 
     return OAuthAuthorizeResponse(
         authorization_url=auth_url,
         state=state,
-        provider=provider.lower(),
+        provider=clean_provider,
     )
 
 
 @router.get(
+    "/me/oauth/{provider}/authorize",
+    response_model=OAuthAuthorizeResponse,
+    summary="Gerar URL para vincular conta OAuth ao usuário autenticado",
+    description="Inicia fluxo OAuth2 em modo link para associar a conta Google ao usuário autenticado.",
+)
+async def authorize_link_my_oauth(
+    provider: str,
+    request: Request,
+    current_user: Annotated[User, Depends(get_current_user)],
+    return_to: str | None = Query(None, description="Destino após vínculo"),
+    response_mode: Literal["redirect", "json"] = Query(
+        "redirect",
+        description="Modo de resposta no callback (redirect ou json)",
+    ),
+) -> OAuthAuthorizeResponse:
+    clean_provider = provider.strip().lower()
+    oauth_provider = get_oauth_provider(clean_provider)
+    safe_return = sanitize_oauth_return_url(return_to, "/conta/seguranca")
+    state = sign_auth_oauth_state(
+        {
+            "mode": "link",
+            "provider": clean_provider,
+            "user_id": str(current_user.id),
+            "return_to": safe_return,
+            "error_return_to": safe_return,
+            "response_mode": response_mode,
+        }
+    )
+    callback_redirect = resolve_auth_oauth_redirect_uri(request, clean_provider)
+    auth_url = oauth_provider.get_authorization_url(
+        state=state,
+        redirect_uri=callback_redirect,
+    )
+    return OAuthAuthorizeResponse(
+        authorization_url=auth_url,
+        state=state,
+        provider=clean_provider,
+    )
+
+
+@router.delete(
+    "/me/oauth/{provider}",
+    response_model=UserSecuritySummaryResponse,
+    summary="Desvincular conta OAuth do usuário autenticado",
+    description="Remove o vínculo de provedor social do usuário autenticado (desde que reste outro método de login).",
+)
+async def unlink_my_oauth(
+    provider: str,
+    request: Request,
+    current_user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> UserSecuritySummaryResponse:
+    clean_provider = provider.strip().lower()
+    summary = await unlink_oauth_account_from_user(session, current_user, clean_provider)
+    await log_audit_event(
+        action="auth.oauth_unlink",
+        resource_type="user",
+        resource_id=str(current_user.id),
+        user_id=current_user.id,
+        user_email=current_user.email,
+        request=request,
+    )
+    return summary
+
+
+@router.get(
     "/oauth/{provider}/callback",
-    response_model=OAuthCallbackResponse,
+    response_model=None,
     summary="Callback de Autorização OAuth2",
-    description="Processa o código retornado pelo Google/GitHub, autentica ou cria o usuário e define cookies HttpOnly.",
+    description="Processa o retorno OAuth para vincular conta ao usuário ou autenticar uma conta vinculada.",
 )
 async def oauth_callback(
     provider: str,
     request: Request,
     response: Response,
-    code: str = Query(..., description="Código de autorização retornado pelo provedor"),
-    state: str = Query(..., description="Token de validação CSRF"),
+    state: str = Query(..., description="Token HMAC de validação CSRF e contexto"),
+    code: str | None = Query(None, description="Código de autorização retornado pelo provedor"),
+    error: str | None = Query(None, description="Erro retornado pelo provedor OAuth"),
     session: AsyncSession = Depends(get_db),
-) -> OAuthCallbackResponse:
-    _ = state
-    oauth_provider = get_oauth_provider(provider)
-    callback_redirect = f"{request.base_url}api/v1/auth/oauth/{provider.lower()}/callback"
+) -> RedirectResponse | OAuthCallbackResponse | OAuthLinkResultResponse:
+    clean_provider = provider.strip().lower()
+    state_data = verify_auth_oauth_state(state)
+    if str(state_data.get("provider") or "").lower() != clean_provider:
+        raise AppException(
+            message="Provedor OAuth divergente do state assinado.",
+            status_code=400,
+            code="OAUTH_INVALID_STATE",
+        )
 
-    user_info = await oauth_provider.exchange_code(code=code, redirect_uri=callback_redirect)
-    user, tokens, is_new_user = await authenticate_or_link_oauth_user(session, user_info)
+    mode = str(state_data.get("mode") or "login")
+    response_mode = str(state_data.get("response_mode") or "redirect")
+    default_return = "/conta/seguranca" if mode == "link" else "/"
+    default_err = "/conta/seguranca" if mode == "link" else "/login"
+    return_to = sanitize_oauth_return_url(state_data.get("return_to"), default_return)
+    error_return_to = sanitize_oauth_return_url(state_data.get("error_return_to"), default_err)
 
-    if response:
+    if error or not code:
+        err_code = "cancelled" if error == "access_denied" else "oauth_failed"
+        if response_mode == "redirect":
+            return RedirectResponse(
+                url=_append_query_params(error_return_to, {"oauth_error": err_code}),
+                status_code=302,
+            )
+        raise AppException(
+            message="Autorização OAuth cancelada ou código ausente.",
+            status_code=400,
+            code="OAUTH_AUTHORIZATION_FAILED",
+        )
+
+    oauth_provider = get_oauth_provider(clean_provider)
+    callback_redirect = resolve_auth_oauth_redirect_uri(request, clean_provider)
+
+    try:
+        user_info = await oauth_provider.exchange_code(code=code, redirect_uri=callback_redirect)
+
+        if mode == "link":
+            raw_user_id = str(state_data.get("user_id") or "").strip()
+            try:
+                target_user_id = _uuid.UUID(raw_user_id)
+            except Exception as exc:
+                raise AppException(
+                    message="Identificador de usuário inválido no state OAuth.",
+                    status_code=400,
+                    code="OAUTH_INVALID_STATE",
+                ) from exc
+
+            access_cookie = read_access_cookie(request)
+            if access_cookie:
+                try:
+                    token_payload = decode_token(access_cookie)
+                    if str(token_payload.get("sub") or "") != str(target_user_id):
+                        raise AppException(
+                            message="Sessão ativa não corresponde ao usuário que iniciou o vínculo.",
+                            status_code=403,
+                            code="OAUTH_SESSION_MISMATCH",
+                        )
+                except AppException:
+                    raise
+                except Exception:
+                    pass
+
+            target_user = await get_user_by_id(session, target_user_id)
+            if not target_user or not target_user.is_active:
+                raise AppException(
+                    message="Usuário alvo inexistente ou inativo.",
+                    status_code=401,
+                    code="OAUTH_USER_INACTIVE",
+                )
+
+            account = await link_oauth_account_to_user(session, target_user, user_info)
+            await log_audit_event(
+                action="auth.oauth_link",
+                resource_type="user",
+                resource_id=str(target_user.id),
+                user_id=target_user.id,
+                user_email=target_user.email,
+                request=request,
+            )
+
+            if response_mode == "redirect":
+                return RedirectResponse(
+                    url=_append_query_params(return_to, {"oauth_linked": clean_provider}),
+                    status_code=302,
+                )
+            return OAuthLinkResultResponse(
+                linked=True,
+                provider=clean_provider,
+                provider_email=account.provider_email,
+            )
+
+        user, tokens = await authenticate_linked_oauth_user(session, user_info)
+        await log_audit_event(
+            action="auth.oauth_login",
+            resource_type="user",
+            resource_id=str(user.id),
+            user_id=user.id,
+            user_email=user.email,
+            request=request,
+        )
+
+        if response_mode == "redirect":
+            redirect_resp = RedirectResponse(url=return_to, status_code=302)
+            set_auth_cookies(redirect_resp, request, tokens)
+            return redirect_resp
+
         set_auth_cookies(response, request, tokens)
-
-    await log_audit_event(
-        action="auth.oauth_login",
-        resource_type="user",
-        resource_id=str(user.id),
-        user_id=user.id,
-        user_email=user.email,
-        request=request,
-    )
-
-    return OAuthCallbackResponse(
-        access_token=tokens.access_token,
-        refresh_token=tokens.refresh_token,
-        token_type=tokens.token_type,
-        user=UserResponse.model_validate(user),
-        is_new_user=is_new_user,
-    )
+        return OAuthCallbackResponse(
+            access_token=tokens.access_token,
+            refresh_token=tokens.refresh_token,
+            token_type=tokens.token_type,
+            user=UserResponse.model_validate(user),
+            is_new_user=False,
+        )
+    except AppException as exc:
+        if response_mode != "redirect":
+            raise
+        err_map = {
+            "OAUTH_ACCOUNT_NOT_LINKED": "not_linked",
+            "OAUTH_ALREADY_LINKED_OTHER_USER": "already_linked",
+            "GOOGLE_OAUTH_NOT_CONFIGURED": "not_configured",
+            "OAUTH_EMAIL_NOT_VERIFIED": "unverified_email",
+            "OAUTH_SESSION_MISMATCH": "session_mismatch",
+        }
+        mapped = err_map.get(exc.code, "oauth_failed")
+        return RedirectResponse(
+            url=_append_query_params(error_return_to, {"oauth_error": mapped}),
+            status_code=302,
+        )

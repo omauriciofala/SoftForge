@@ -17,8 +17,9 @@ from src.core.security import (
     verify_password,
 )
 from src.slices.auth.models import OAuthAccount, RefreshToken, User
-from src.slices.auth.oauth import OAuthUserInfo
+from src.slices.auth.oauth import GoogleOAuthProvider, OAuthUserInfo
 from src.slices.auth.schemas import (
+    OAuthLinkedAccountResponse,
     TokenResponse,
     UserLoginRequest,
     UserPasswordChangeRequest,
@@ -102,64 +103,129 @@ async def create_tokens_for_user(session: AsyncSession, user: User) -> TokenResp
     )
 
 
-async def authenticate_or_link_oauth_user(
+async def authenticate_linked_oauth_user(
     session: AsyncSession,
     oauth_info: OAuthUserInfo,
-) -> tuple[User, TokenResponse, bool]:
-    """Autentica usuário via OAuth2 com auto-linking por e-mail ou criação de nova conta."""
-    # 1. Verifica se já existe vínculo explícito por provider + provider_user_id
+) -> tuple[User, TokenResponse]:
+    """Autentica exclusivamente uma conta OAuth já vinculada a um usuário SoftForge."""
     stmt = select(OAuthAccount).where(
-        OAuthAccount.provider == oauth_info.provider,
+        OAuthAccount.provider == oauth_info.provider.lower(),
         OAuthAccount.provider_user_id == oauth_info.provider_user_id,
     )
     res = await session.execute(stmt)
     oauth_account = res.scalar_one_or_none()
 
-    is_new_user = False
+    if not oauth_account:
+        raise AppException(
+            message=(
+                "Esta conta Google não está vinculada a nenhum usuário do SoftForge. "
+                "Faça login com e-mail e senha e vincule sua conta Google em Minha Conta → Segurança."
+            ),
+            status_code=401,
+            code="OAUTH_ACCOUNT_NOT_LINKED",
+        )
 
-    if oauth_account:
-        user = await get_user_by_id(session, oauth_account.user_id)
-        if not user or not user.is_active:
-            raise UnauthorizedException(message="Esta conta de usuário está desativada ou inexistente.")
-    else:
-        # 2. Verifica se já existe usuário com o mesmo e-mail para auto-linking
-        user = await get_user_by_email(session, oauth_info.email)
+    user = await get_user_by_id(session, oauth_account.user_id)
+    if not user or not user.is_active:
+        raise UnauthorizedException(
+            message="Esta conta de usuário está desativada ou inexistente."
+        )
 
-        if user:
-            # Vincula a conta social ao usuário existente
-            new_oauth = OAuthAccount(
-                user_id=user.id,
-                provider=oauth_info.provider,
-                provider_user_id=oauth_info.provider_user_id,
-            )
-            session.add(new_oauth)
-            if oauth_info.avatar_url and not user.avatar_url:
-                user.avatar_url = oauth_info.avatar_url
-            await session.flush()
-        else:
-            # 3. Cria novo usuário social
-            is_new_user = True
-            user = User(
-                email=oauth_info.email.lower(),
-                hashed_password=None,
-                full_name=oauth_info.full_name,
-                avatar_url=oauth_info.avatar_url,
-                is_active=True,
-                is_superuser=False,
-            )
-            session.add(user)
-            await session.flush()
-
-            new_oauth = OAuthAccount(
-                user_id=user.id,
-                provider=oauth_info.provider,
-                provider_user_id=oauth_info.provider_user_id,
-            )
-            session.add(new_oauth)
-            await session.flush()
+    normalized_email = oauth_info.email.strip().lower()
+    if normalized_email and oauth_account.provider_email != normalized_email:
+        oauth_account.provider_email = normalized_email
+    if oauth_info.avatar_url and not user.avatar_url:
+        user.avatar_url = oauth_info.avatar_url
 
     tokens = await create_tokens_for_user(session, user)
-    return user, tokens, is_new_user
+    await session.commit()
+    return user, tokens
+
+
+async def link_oauth_account_to_user(
+    session: AsyncSession,
+    user: User,
+    oauth_info: OAuthUserInfo,
+) -> OAuthAccount:
+    """Vincula explicitamente uma conta OAuth a um usuário autenticado no SoftForge."""
+    provider = oauth_info.provider.strip().lower()
+    normalized_email = oauth_info.email.strip().lower()
+
+    existing_provider_stmt = select(OAuthAccount).where(
+        OAuthAccount.provider == provider,
+        OAuthAccount.provider_user_id == oauth_info.provider_user_id,
+    )
+    existing_provider = (await session.execute(existing_provider_stmt)).scalar_one_or_none()
+
+    if existing_provider:
+        if existing_provider.user_id != user.id:
+            raise AppException(
+                message="Esta conta Google já está vinculada a outro usuário.",
+                status_code=409,
+                code="OAUTH_ALREADY_LINKED_OTHER_USER",
+            )
+        existing_provider.provider_email = normalized_email
+        if oauth_info.avatar_url and not user.avatar_url:
+            user.avatar_url = oauth_info.avatar_url
+        await session.commit()
+        await session.refresh(existing_provider)
+        return existing_provider
+
+    user_provider_stmt = select(OAuthAccount).where(
+        OAuthAccount.user_id == user.id,
+        OAuthAccount.provider == provider,
+    )
+    user_existing = (await session.execute(user_provider_stmt)).scalar_one_or_none()
+
+    if user_existing:
+        user_existing.provider_user_id = oauth_info.provider_user_id
+        user_existing.provider_email = normalized_email
+        account = user_existing
+    else:
+        account = OAuthAccount(
+            user_id=user.id,
+            provider=provider,
+            provider_user_id=oauth_info.provider_user_id,
+            provider_email=normalized_email,
+        )
+        session.add(account)
+
+    if oauth_info.avatar_url and not user.avatar_url:
+        user.avatar_url = oauth_info.avatar_url
+
+    await session.commit()
+    await session.refresh(account)
+    return account
+
+
+async def unlink_oauth_account_from_user(
+    session: AsyncSession,
+    user: User,
+    provider: str,
+) -> UserSecuritySummaryResponse:
+    """Desvincula um provedor OAuth do usuário, protegendo contra perda do último método de acesso."""
+    clean_provider = provider.strip().lower()
+    all_accounts = (
+        await session.scalars(select(OAuthAccount).where(OAuthAccount.user_id == user.id))
+    ).all()
+    matching = [acc for acc in all_accounts if acc.provider.lower() == clean_provider]
+
+    if not matching:
+        return await get_user_security_summary(session, user)
+
+    remaining = [acc for acc in all_accounts if acc.provider.lower() != clean_provider]
+    if not user.hashed_password and not remaining:
+        raise AppException(
+            message="Defina uma senha local antes de desvincular sua única conta conectada.",
+            status_code=400,
+            code="CANNOT_UNLINK_LAST_AUTH_METHOD",
+        )
+
+    for acc in matching:
+        await session.delete(acc)
+
+    await session.commit()
+    return await get_user_security_summary(session, user)
 
 
 async def refresh_tokens(session: AsyncSession, refresh_token_str: str) -> TokenResponse:
@@ -352,10 +418,23 @@ async def get_user_security_summary(
     """Retorna provedores OAuth vinculados, existência de senha local e contagem de sessões ativas."""
     oauth_rows = (
         await session.scalars(
-            select(OAuthAccount.provider).where(OAuthAccount.user_id == user.id)
+            select(OAuthAccount)
+            .where(OAuthAccount.user_id == user.id)
+            .order_by(OAuthAccount.created_at.asc())
         )
     ).all()
-    oauth_providers = sorted({str(p).strip().lower() for p in oauth_rows if p})
+    oauth_providers = sorted(
+        {str(row.provider).strip().lower() for row in oauth_rows if row.provider}
+    )
+    oauth_accounts = [
+        OAuthLinkedAccountResponse(
+            provider=str(row.provider).strip().lower(),
+            provider_email=row.provider_email,
+            linked_at=row.created_at,
+        )
+        for row in oauth_rows
+        if row.provider
+    ]
 
     token_rows = (
         await session.scalars(
@@ -372,6 +451,8 @@ async def get_user_security_summary(
         email=user.email,
         has_password=bool(user.hashed_password),
         oauth_providers=oauth_providers,
+        oauth_accounts=oauth_accounts,
+        google_oauth_configured=GoogleOAuthProvider().is_configured,
         active_sessions_count=active_count,
     )
 

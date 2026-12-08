@@ -84,15 +84,24 @@ async def test_register_and_login_flow(client: AsyncClient) -> None:
 
 
 @pytest.mark.asyncio
-async def test_oauth_authorize_urls(client: AsyncClient) -> None:
-    """Verifica a geração de URLs de autorização com state CSRF para Google e GitHub."""
+async def test_oauth_providers_and_authorize_urls(client: AsyncClient) -> None:
+    """Verifica status de provedores e URLs de autorização com state HMAC para Google e GitHub."""
+    providers_resp = await client.get("/api/v1/auth/oauth/providers")
+    assert providers_resp.status_code == 200
+    providers_data = providers_resp.json()
+    assert "google" in providers_data
+    assert "configured" in providers_data["google"]
+
     # Google
-    google_resp = await client.get("/api/v1/auth/oauth/google/authorize")
+    google_resp = await client.get(
+        "/api/v1/auth/oauth/google/authorize",
+        params={"return_to": "https://dev-conversa.redepronta.com/", "response_mode": "redirect"},
+    )
     assert google_resp.status_code == 200
     google_data = google_resp.json()
     assert "accounts.google.com" in google_data["authorization_url"]
     assert google_data["provider"] == "google"
-    assert len(google_data["state"]) > 10
+    assert google_data["state"].startswith("authoauth1.")
 
     # GitHub
     github_resp = await client.get("/api/v1/auth/oauth/github/authorize")
@@ -100,61 +109,152 @@ async def test_oauth_authorize_urls(client: AsyncClient) -> None:
     github_data = github_resp.json()
     assert "github.com/login/oauth/authorize" in github_data["authorization_url"]
     assert github_data["provider"] == "github"
-    assert len(github_data["state"]) > 10
+    assert github_data["state"].startswith("authoauth1.")
 
 
 @pytest.mark.asyncio
-async def test_oauth_callback_and_account_linking(client: AsyncClient) -> None:
-    """Verifica criação de novo usuário social e auto-linking quando o e-mail já existe."""
-    # 1. Login social criando novo usuário via Google
-    cb_resp = await client.get(
-        "/api/v1/auth/oauth/google/callback",
-        params={"code": "mock-google-user99", "state": "test_csrf_state"},
-    )
-    assert cb_resp.status_code == 200
-    cb_data = cb_resp.json()
-    assert cb_data["is_new_user"] is True
-    assert "access_token" in cb_data
-    assert cb_data["user"]["email"] == "user.google-user99@gmail.com"
-
-    # Valida consulta /me com o token gerado
-    headers = {"Authorization": f"Bearer {cb_data['access_token']}"}
-    me_resp = await client.get("/api/v1/auth/me", headers=headers)
-    assert me_resp.status_code == 200
-    assert me_resp.json()["id"] == cb_data["user"]["id"]
-
-    # 2. Cadastro prévio manual via e-mail e senha
-    existing_email = "preexisting@softforge.com"
-    await client.post(
-        "/api/v1/auth/register",
-        json={"email": existing_email, "password": "Password123!", "full_name": "Usuário Existente"},
-    )
-
-    # 3. Usuário faz login social com o mesmo e-mail (usando mock com esse e-mail)
+async def test_oauth_callback_explicit_linking_login_conflict_and_unlink(
+    client: AsyncClient,
+) -> None:
+    """Verifica recusa sem vínculo, vínculo explícito no perfil, conflito 409, login 302 e desvinculação."""
     from src.slices.auth.oauth import GoogleOAuthProvider, OAuthUserInfo
 
-    async def mock_exchange(self: Any, code: str, redirect_uri: str) -> OAuthUserInfo:
+    # 1. Tentativa de login com Google sem vínculo prévio (modo JSON -> 401 e redirect -> 302)
+    auth_json_resp = await client.get(
+        "/api/v1/auth/oauth/google/authorize",
+        params={"response_mode": "json"},
+    )
+    assert auth_json_resp.status_code == 200
+    login_state_json = auth_json_resp.json()["state"]
+
+    unlinked_resp = await client.get(
+        "/api/v1/auth/oauth/google/callback",
+        params={"code": "mock-unlinked-99", "state": login_state_json},
+    )
+    assert unlinked_resp.status_code == 401
+    assert unlinked_resp.json()["error"] == "OAUTH_ACCOUNT_NOT_LINKED"
+
+    auth_redir_resp = await client.get(
+        "/api/v1/auth/oauth/google/authorize",
+        params={
+            "return_to": "https://dev-conversa.redepronta.com/",
+            "error_return_to": "https://dev-conversa.redepronta.com/login",
+            "response_mode": "redirect",
+        },
+    )
+    assert auth_redir_resp.status_code == 200
+    login_state_redir = auth_redir_resp.json()["state"]
+
+    unlinked_redir = await client.get(
+        "/api/v1/auth/oauth/google/callback",
+        params={"code": "mock-unlinked-99", "state": login_state_redir},
+        follow_redirects=False,
+    )
+    assert unlinked_redir.status_code == 302
+    assert (
+        unlinked_redir.headers["location"]
+        == "https://dev-conversa.redepronta.com/login?oauth_error=not_linked"
+    )
+
+    # 2. Cria usuário principal (e-mail corporativo diferente do Gmail que será vinculado)
+    user_email = "usuario@example.com"
+    await client.post(
+        "/api/v1/auth/register",
+        json={"email": user_email, "password": "Password123!", "full_name": "Mauricio SoftForge"},
+    )
+    login_res = await client.post(
+        "/api/v1/auth/login",
+        json={"email": user_email, "password": "Password123!"},
+    )
+    user_headers = {"Authorization": f"Bearer {login_res.json()['access_token']}"}
+
+    # 3. Inicia fluxo de vínculo autenticado em /me/oauth/google/authorize
+    link_auth = await client.get(
+        "/api/v1/auth/me/oauth/google/authorize",
+        headers=user_headers,
+        params={"return_to": "/conta/seguranca", "response_mode": "redirect"},
+    )
+    assert link_auth.status_code == 200
+    link_state = link_auth.json()["state"]
+
+    async def mock_google_mauricio(self: Any, code: str, redirect_uri: str) -> OAuthUserInfo:
         return OAuthUserInfo(
             provider="google",
-            provider_user_id="google_existing_link_123",
-            email=existing_email,
-            full_name="Usuário Existente",
+            provider_user_id="google_sub_mauricio_777",
+            email="mauricio.pessoal@gmail.com",
+            full_name="Mauricio Google",
             avatar_url="https://lh3.googleusercontent.com/avatar.png",
         )
 
-    # Sobrescreve o método exchange temporariamente para simular o mesmo e-mail
     original_exchange = GoogleOAuthProvider.exchange_code
-    GoogleOAuthProvider.exchange_code = mock_exchange  # type: ignore
+    GoogleOAuthProvider.exchange_code = mock_google_mauricio  # type: ignore
 
     try:
-        link_resp = await client.get(
+        link_cb = await client.get(
             "/api/v1/auth/oauth/google/callback",
-            params={"code": "custom-link-code", "state": "test_state"},
+            params={"code": "code-link-1", "state": link_state},
+            follow_redirects=False,
         )
-        assert link_resp.status_code == 200
-        link_data = link_resp.json()
-        assert link_data["is_new_user"] is False  # Vinculou à conta existente!
-        assert link_data["user"]["email"] == existing_email
+        assert link_cb.status_code == 302
+        assert link_cb.headers["location"] == "/conta/seguranca?oauth_linked=google"
+
+        # Verifica resumo em /me/security exibindo Google e o e-mail Google vinculado
+        sec_res = await client.get("/api/v1/auth/me/security", headers=user_headers)
+        assert sec_res.status_code == 200
+        sec_data = sec_res.json()
+        assert "google" in sec_data["oauth_providers"]
+        assert len(sec_data["oauth_accounts"]) == 1
+        assert sec_data["oauth_accounts"][0]["provider"] == "google"
+        assert sec_data["oauth_accounts"][0]["provider_email"] == "mauricio.pessoal@gmail.com"
+
+        # 4. Agora o login via Google autentica o usuário usuario@example.com com redirect 302 + cookies
+        login_google_resp = await client.get(
+            "/api/v1/auth/oauth/google/callback",
+            params={"code": "code-login-1", "state": login_state_redir},
+            headers={"X-Forwarded-Host": "dev-softforge.redepronta.com", "X-Forwarded-Proto": "https"},
+            follow_redirects=False,
+        )
+        assert login_google_resp.status_code == 302
+        assert login_google_resp.headers["location"] == "https://dev-conversa.redepronta.com/"
+        set_cookies = login_google_resp.headers.get_list("set-cookie")
+        assert any("sf_dev_access_token=" in c for c in set_cookies)
+
+        # 5. Outro usuário não pode vincular a mesma conta Google (conflito 409)
+        other_email = "outro@redepronta.com"
+        await client.post(
+            "/api/v1/auth/register",
+            json={"email": other_email, "password": "Password123!", "full_name": "Outro Usuario"},
+        )
+        other_login = await client.post(
+            "/api/v1/auth/login",
+            json={"email": other_email, "password": "Password123!"},
+        )
+        other_headers = {"Authorization": f"Bearer {other_login.json()['access_token']}"}
+        other_link_auth = await client.get(
+            "/api/v1/auth/me/oauth/google/authorize",
+            headers=other_headers,
+            params={"response_mode": "json"},
+        )
+        assert other_link_auth.status_code == 200
+        conflict_cb = await client.get(
+            "/api/v1/auth/oauth/google/callback",
+            params={"code": "code-conflict", "state": other_link_auth.json()["state"]},
+        )
+        assert conflict_cb.status_code == 409
+        assert conflict_cb.json()["error"] == "OAUTH_ALREADY_LINKED_OTHER_USER"
+
+        # 6. Desvincular Google e confirmar que login Google volta a ser recusado
+        unlink_res = await client.delete("/api/v1/auth/me/oauth/google", headers=user_headers)
+        assert unlink_res.status_code == 200
+        assert unlink_res.json()["oauth_providers"] == []
+        assert unlink_res.json()["oauth_accounts"] == []
+
+        after_unlink = await client.get(
+            "/api/v1/auth/oauth/google/callback",
+            params={"code": "code-after-unlink", "state": login_state_json},
+        )
+        assert after_unlink.status_code == 401
+        assert after_unlink.json()["error"] == "OAUTH_ACCOUNT_NOT_LINKED"
     finally:
         GoogleOAuthProvider.exchange_code = original_exchange  # type: ignore
 
