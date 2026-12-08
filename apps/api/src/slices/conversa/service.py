@@ -4,6 +4,7 @@ import mimetypes
 import re
 import secrets
 import time
+import unicodedata
 import urllib.parse
 import uuid
 from collections.abc import Sequence
@@ -29,7 +30,7 @@ from src.core.phone_utils import (
     normalize_br_phone_canonical,
     phones_are_equivalent,
 )
-from src.core.slugs import generate_unique_slug, try_parse_uuid
+from src.core.slugs import generate_unique_slug, slugify_kebab, try_parse_uuid
 from src.slices.conversa.models import (
     ConversaAgentConfig,
     ConversaBooking,
@@ -40,6 +41,7 @@ from src.slices.conversa.models import (
     ConversaLabRun,
     ConversaLead,
     ConversaLeadStageEvent,
+    ConversaMessageTemplate,
     ConversaSocialInteraction,
     ConversaSocialPost,
     ConversaSticker,
@@ -90,6 +92,9 @@ from src.slices.conversa.schemas import (
     ConversaLeadUpdate,
     ConversaMessageDetailsUpdate,
     ConversaMessageReactionResponse,
+    ConversaMessageTemplateCreate,
+    ConversaMessageTemplateResponse,
+    ConversaMessageTemplateUpdate,
     ConversaPersonLookupItem,
     ConversaResultsSummaryResponse,
     ConversaSidebarSummaryResponse,
@@ -114,6 +119,7 @@ from src.slices.conversa.schemas import (
     ConversaThreadResponse,
     ConversaThreadUpdate,
     ConversaTranscribeAudioRequest,
+    MessageTemplateCategoryLiteral,
     WhatsAppNumberCheckItem,
     WhatsAppNumberCheckRequest,
     WhatsAppNumberCheckResponse,
@@ -8260,6 +8266,7 @@ async def react_to_group_message(
     )
 
 
+
 async def react_to_thread_message(
     session: AsyncSession,
     workspace_id: uuid.UUID,
@@ -8342,6 +8349,470 @@ async def react_to_thread_message(
         emoji=clean_emoji,
         reactions_json=dict(msg.reactions_json or {}),
     )
+
+
+# =========================================================================
+# 9. Templates de Mensagens (`conversa_message_templates`)
+# =========================================================================
+
+SYSTEM_TEMPLATE_AUTO_CADASTRO_KEY = "auto_cadastro_link"
+SYSTEM_TEMPLATE_AUTO_CADASTRO_DEFAULT_BODY = (
+    "Olá! Para completar ou atualizar seu cadastro, acesse o link: {{link}}"
+)
+AUTO_CADASTRO_AVAILABLE_VARIABLES: list[str] = [
+    "link",
+    "nome_contato",
+    "primeiro_nome",
+    "validade",
+    "empresa",
+    "atendente",
+]
+CUSTOM_TEMPLATE_AVAILABLE_VARIABLES: list[str] = [
+    "nome_contato",
+    "primeiro_nome",
+    "empresa",
+    "atendente",
+]
+DEFAULT_QUICK_REPLIES_SEED: list[tuple[str, str, str, str]] = [
+    ("saudacao", "Saudação inicial", "ola", "Olá! Como posso ajudar você hoje?"),
+    ("retorno", "Retorno em breve", "retorno", "Vou verificar essa informação e já retorno."),
+    (
+        "atendimento_registrado",
+        "Atendimento registrado",
+        "registrado",
+        "Perfeito! Seu atendimento foi registrado.",
+    ),
+]
+_SHORTCUT_RE = re.compile(r"^[a-z0-9_-]{1,40}$")
+
+
+def _normalize_template_shortcut(raw: str | None) -> str | None:
+    if raw is None:
+        return None
+    stripped = raw.strip().lstrip("/").strip()
+    if not stripped:
+        return None
+    normalized = unicodedata.normalize("NFKD", stripped)
+    ascii_text = normalized.encode("ascii", "ignore").decode("ascii").lower()
+    ascii_text = ascii_text.replace(" ", "_")
+    if not _SHORTCUT_RE.match(ascii_text):
+        raise AppException(
+            message="O atalho deve conter apenas letras, números, '-' ou '_' (máx. 40 caracteres).",
+            status_code=422,
+            code="INVALID_SHORTCUT",
+        )
+    return ascii_text
+
+
+def _validate_required_variables(body: str, required_variables: list[str]) -> None:
+    for var in required_variables:
+        token = f"{{{{{var}}}}}"
+        if token not in body:
+            raise AppException(
+                message=f"O template precisa conter a variável obrigatória {token}.",
+                status_code=422,
+                code="MISSING_REQUIRED_VARIABLE",
+            )
+
+
+def _serialize_message_template(item: ConversaMessageTemplate) -> ConversaMessageTemplateResponse:
+    category: MessageTemplateCategoryLiteral = (
+        "system" if item.is_system or item.category == "system" else "custom"
+    )
+    return ConversaMessageTemplateResponse(
+        id=item.id,
+        workspace_id=item.workspace_id,
+        key=item.key,
+        title=item.title,
+        description=item.description,
+        category=category,
+        shortcut=item.shortcut,
+        body=item.body,
+        default_body=item.default_body,
+        required_variables=list(item.required_variables_json or []),
+        available_variables=list(item.available_variables_json or []),
+        is_system=bool(item.is_system),
+        is_active=bool(item.is_active),
+        sort_order=int(item.sort_order or 0),
+        created_at=item.created_at,
+        updated_at=item.updated_at,
+    )
+
+
+async def ensure_default_message_templates(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+) -> None:
+    """Garante o template de sistema `auto_cadastro_link` e realiza seed/migração inicial idempotente."""
+    existing_sys = (
+        await session.execute(
+            select(ConversaMessageTemplate).where(
+                ConversaMessageTemplate.workspace_id == workspace_id,
+                ConversaMessageTemplate.key == SYSTEM_TEMPLATE_AUTO_CADASTRO_KEY,
+            )
+        )
+    ).scalar_one_or_none()
+    if existing_sys is not None:
+        return
+
+    from src.slices.workspaces.models import WorkspaceSliceConfig
+
+    created_items: list[ConversaMessageTemplate] = [
+        ConversaMessageTemplate(
+            workspace_id=workspace_id,
+            key=SYSTEM_TEMPLATE_AUTO_CADASTRO_KEY,
+            title="Link de Auto-Cadastro",
+            description=(
+                "Mensagem enviada ao compartilhar o link seguro de auto-cadastro (/c/...) pelo CRM."
+            ),
+            category="system",
+            shortcut=None,
+            body=SYSTEM_TEMPLATE_AUTO_CADASTRO_DEFAULT_BODY,
+            default_body=SYSTEM_TEMPLATE_AUTO_CADASTRO_DEFAULT_BODY,
+            required_variables_json=["link"],
+            available_variables_json=list(AUTO_CADASTRO_AVAILABLE_VARIABLES),
+            is_system=True,
+            is_active=True,
+            sort_order=0,
+        )
+    ]
+
+    existing_custom_count = (
+        await session.execute(
+            select(func.count())
+            .select_from(ConversaMessageTemplate)
+            .where(
+                ConversaMessageTemplate.workspace_id == workspace_id,
+                ConversaMessageTemplate.is_system.is_(False),
+            )
+        )
+    ).scalar_one()
+
+    if existing_custom_count == 0:
+        legacy_cfg = (
+            await session.execute(
+                select(WorkspaceSliceConfig).where(
+                    WorkspaceSliceConfig.workspace_id == workspace_id,
+                    WorkspaceSliceConfig.slice_id == "conversa_inbox",
+                )
+            )
+        ).scalar_one_or_none()
+        raw_quick_replies = (
+            (legacy_cfg.custom_params or {}).get("quick_replies")
+            if legacy_cfg is not None and isinstance(legacy_cfg.custom_params, dict)
+            else None
+        )
+        legacy_texts = [
+            str(item).strip()
+            for item in (raw_quick_replies if isinstance(raw_quick_replies, list) else [])
+            if isinstance(item, str) and item.strip()
+        ]
+
+        if legacy_texts:
+            used_keys = {SYSTEM_TEMPLATE_AUTO_CADASTRO_KEY}
+            used_shortcuts: set[str] = set()
+            for idx, text in enumerate(legacy_texts, start=1):
+                key = f"quick_reply_{idx}"
+                while key in used_keys:
+                    key = f"{key}_{idx}"
+                used_keys.add(key)
+
+                shortcut = f"atalho{idx}"
+                while shortcut in used_shortcuts:
+                    shortcut = f"{shortcut}_{idx}"
+                used_shortcuts.add(shortcut)
+
+                title = text[:48].strip() or f"Resposta Rápida {idx}"
+                created_items.append(
+                    ConversaMessageTemplate(
+                        workspace_id=workspace_id,
+                        key=key,
+                        title=title,
+                        description="Importado das Respostas Rápidas anteriores.",
+                        category="custom",
+                        shortcut=shortcut,
+                        body=text,
+                        default_body=None,
+                        required_variables_json=[],
+                        available_variables_json=list(CUSTOM_TEMPLATE_AVAILABLE_VARIABLES),
+                        is_system=False,
+                        is_active=True,
+                        sort_order=idx,
+                    )
+                )
+        else:
+            for idx, (key, title, shortcut, body) in enumerate(DEFAULT_QUICK_REPLIES_SEED, start=1):
+                created_items.append(
+                    ConversaMessageTemplate(
+                        workspace_id=workspace_id,
+                        key=key,
+                        title=title,
+                        description=None,
+                        category="custom",
+                        shortcut=shortcut,
+                        body=body,
+                        default_body=None,
+                        required_variables_json=[],
+                        available_variables_json=list(CUSTOM_TEMPLATE_AVAILABLE_VARIABLES),
+                        is_system=False,
+                        is_active=True,
+                        sort_order=idx,
+                    )
+                )
+
+    session.add_all(created_items)
+    try:
+        await session.commit()
+    except IntegrityError:
+        await session.rollback()
+
+
+async def _ensure_unique_template_shortcut(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    shortcut: str | None,
+    *,
+    exclude_id: uuid.UUID | None = None,
+) -> None:
+    if not shortcut:
+        return
+    stmt = select(ConversaMessageTemplate.id).where(
+        ConversaMessageTemplate.workspace_id == workspace_id,
+        ConversaMessageTemplate.shortcut == shortcut,
+    )
+    if exclude_id is not None:
+        stmt = stmt.where(ConversaMessageTemplate.id != exclude_id)
+    dup = (await session.execute(stmt)).scalar_one_or_none()
+    if dup is not None:
+        raise AppException(
+            message=f"Já existe outro template com o atalho '/{shortcut}' neste Workspace.",
+            status_code=409,
+            code="DUPLICATE_SHORTCUT",
+        )
+
+
+async def list_message_templates(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    *,
+    category: str | None = None,
+    only_active: bool = False,
+    q: str | None = None,
+) -> list[ConversaMessageTemplateResponse]:
+    await ensure_default_message_templates(session, workspace_id)
+
+    stmt = select(ConversaMessageTemplate).where(
+        ConversaMessageTemplate.workspace_id == workspace_id
+    )
+    if category in ("system", "custom"):
+        stmt = stmt.where(ConversaMessageTemplate.category == category)
+    if only_active:
+        stmt = stmt.where(ConversaMessageTemplate.is_active.is_(True))
+    if q and q.strip():
+        like_term = f"%{q.strip()}%"
+        stmt = stmt.where(
+            or_(
+                ConversaMessageTemplate.title.ilike(like_term),
+                ConversaMessageTemplate.key.ilike(like_term),
+                ConversaMessageTemplate.shortcut.ilike(like_term),
+                ConversaMessageTemplate.body.ilike(like_term),
+            )
+        )
+
+    stmt = stmt.order_by(
+        ConversaMessageTemplate.is_system.desc(),
+        ConversaMessageTemplate.sort_order.asc(),
+        ConversaMessageTemplate.title.asc(),
+    )
+    rows = (await session.execute(stmt)).scalars().all()
+    return [_serialize_message_template(row) for row in rows]
+
+
+async def create_message_template(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    req: ConversaMessageTemplateCreate,
+) -> ConversaMessageTemplateResponse:
+    await ensure_default_message_templates(session, workspace_id)
+
+    clean_title = req.title.strip()
+    clean_body = req.body.strip()
+    if not clean_title or not clean_body:
+        raise AppException(
+            message="Título e mensagem do template são obrigatórios.",
+            status_code=422,
+            code="INVALID_TEMPLATE_INPUT",
+        )
+
+    shortcut = _normalize_template_shortcut(req.shortcut)
+    await _ensure_unique_template_shortcut(session, workspace_id, shortcut)
+
+    existing_keys = set(
+        (
+            await session.execute(
+                select(ConversaMessageTemplate.key).where(
+                    ConversaMessageTemplate.workspace_id == workspace_id
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    base_key = slugify_kebab(clean_title, max_length=60, fallback="template").replace("-", "_")
+    candidate_key = base_key
+    suffix = 2
+    while candidate_key in existing_keys:
+        tag = f"_{suffix}"
+        candidate_key = f"{base_key[: max(1, 80 - len(tag))]}{tag}"
+        suffix += 1
+
+    item = ConversaMessageTemplate(
+        workspace_id=workspace_id,
+        key=candidate_key,
+        title=clean_title,
+        description=req.description.strip() if req.description and req.description.strip() else None,
+        category="custom",
+        shortcut=shortcut,
+        body=clean_body,
+        default_body=None,
+        required_variables_json=[],
+        available_variables_json=list(CUSTOM_TEMPLATE_AVAILABLE_VARIABLES),
+        is_system=False,
+        is_active=bool(req.is_active),
+        sort_order=int(req.sort_order or 0),
+    )
+    session.add(item)
+    await session.commit()
+    await session.refresh(item)
+    return _serialize_message_template(item)
+
+
+async def update_message_template(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    template_id: uuid.UUID,
+    req: ConversaMessageTemplateUpdate,
+) -> ConversaMessageTemplateResponse:
+    item = (
+        await session.execute(
+            select(ConversaMessageTemplate).where(
+                ConversaMessageTemplate.workspace_id == workspace_id,
+                ConversaMessageTemplate.id == template_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if item is None:
+        raise NotFoundException(message="Template de mensagem não encontrado.")
+
+    fields_set = req.model_fields_set
+
+    if item.is_system and "is_active" in fields_set and req.is_active is False:
+        raise AppException(
+            message="Templates de sistema não podem ser desativados.",
+            status_code=422,
+            code="SYSTEM_TEMPLATE_CANNOT_DEACTIVATE",
+        )
+
+    if "title" in fields_set and req.title is not None:
+        clean_title = req.title.strip()
+        if not clean_title:
+            raise AppException(
+                message="O título do template não pode ficar vazio.",
+                status_code=422,
+                code="INVALID_TEMPLATE_INPUT",
+            )
+        item.title = clean_title
+
+    if "description" in fields_set and not item.is_system:
+        item.description = (
+            req.description.strip() if req.description and req.description.strip() else None
+        )
+
+    if "shortcut" in fields_set and not item.is_system:
+        next_shortcut = _normalize_template_shortcut(req.shortcut)
+        await _ensure_unique_template_shortcut(
+            session,
+            workspace_id,
+            next_shortcut,
+            exclude_id=item.id,
+        )
+        item.shortcut = next_shortcut
+
+    if "body" in fields_set and req.body is not None:
+        clean_body = req.body.strip()
+        if not clean_body:
+            raise AppException(
+                message="O texto do template não pode ficar vazio.",
+                status_code=422,
+                code="INVALID_TEMPLATE_INPUT",
+            )
+        _validate_required_variables(clean_body, list(item.required_variables_json or []))
+        item.body = clean_body
+
+    if "is_active" in fields_set and req.is_active is not None and not item.is_system:
+        item.is_active = bool(req.is_active)
+
+    if "sort_order" in fields_set and req.sort_order is not None:
+        item.sort_order = int(req.sort_order)
+
+    session.add(item)
+    await session.commit()
+    await session.refresh(item)
+    return _serialize_message_template(item)
+
+
+async def reset_message_template(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    template_id: uuid.UUID,
+) -> ConversaMessageTemplateResponse:
+    item = (
+        await session.execute(
+            select(ConversaMessageTemplate).where(
+                ConversaMessageTemplate.workspace_id == workspace_id,
+                ConversaMessageTemplate.id == template_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if item is None:
+        raise NotFoundException(message="Template de mensagem não encontrado.")
+    if not item.is_system or not item.default_body:
+        raise AppException(
+            message="Apenas templates de sistema possuem texto padrão restaurável.",
+            status_code=400,
+            code="TEMPLATE_NOT_RESETTABLE",
+        )
+    item.body = item.default_body
+    session.add(item)
+    await session.commit()
+    await session.refresh(item)
+    return _serialize_message_template(item)
+
+
+async def delete_message_template(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    template_id: uuid.UUID,
+) -> None:
+    item = (
+        await session.execute(
+            select(ConversaMessageTemplate).where(
+                ConversaMessageTemplate.workspace_id == workspace_id,
+                ConversaMessageTemplate.id == template_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if item is None:
+        raise NotFoundException(message="Template de mensagem não encontrado.")
+    if item.is_system:
+        raise AppException(
+            message="Templates de sistema não podem ser excluídos.",
+            status_code=400,
+            code="SYSTEM_TEMPLATE_PROTECTED",
+        )
+    await session.delete(item)
+    await session.commit()
+
 
 
 

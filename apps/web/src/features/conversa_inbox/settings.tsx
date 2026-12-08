@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from "react";
-import { IconRobot, IconSticker } from "@tabler/icons-react";
+import { IconChevronRight, IconRobot, IconSticker, IconTemplate } from "@tabler/icons-react";
 import { Button } from "@/components/ui/button";
 import { ChatFontAccessibilityControl } from "@/components/ui/chat-feed";
 import { Switch } from "@/components/ui/switch";
+import { MessageTemplatesManagerModal } from "@/features/conversa_inbox/components/MessageTemplatesManagerModal";
 import { StickerPackManagerModal } from "@/features/conversa_inbox/components/StickerPackManagerModal";
 import type {
   SliceSettingsContribution,
@@ -279,6 +280,46 @@ export const SLICE_SETTINGS: SliceSettingsContribution[] = [
         return null;
       }
       return <ConversaGroupSenderStampSection ctx={ctx} />;
+    },
+  },
+  {
+    sliceIds: ["conversa_inbox", "conversa_groups", "conversa_contacts"],
+    renderAuxCards: (ctx) => (
+      <button
+        type="button"
+        onClick={() => ctx.openCustomModal("message_templates")}
+        data-testid="drawer-open-message-templates-btn"
+        className="w-full text-left rounded-lg border border-border bg-background hover:bg-muted/50 hover:border-primary/40 p-3 transition-all flex items-center justify-between gap-3 group shadow-2xs"
+      >
+        <div className="flex items-start gap-2.5 min-w-0">
+          <div className="h-8 w-8 rounded-md bg-primary/10 text-primary border border-primary/20 flex items-center justify-center shrink-0 mt-0.5">
+            <IconTemplate size={16} />
+          </div>
+          <div className="min-w-0">
+            <div className="font-semibold text-foreground group-hover:text-primary transition-colors">
+              Templates de Mensagens
+            </div>
+            <p className="text-[11px] text-muted-foreground truncate">
+              Mensagens do sistema (auto-cadastro) e atalhos / da equipe
+            </p>
+          </div>
+        </div>
+        <IconChevronRight
+          size={15}
+          className="text-muted-foreground group-hover:text-primary shrink-0"
+        />
+      </button>
+    ),
+    renderCustomModal: (ctx) => {
+      if (ctx.activeCustomModalKey !== "message_templates") return null;
+      return (
+        <MessageTemplatesManagerModal
+          open={true}
+          onClose={ctx.closeModal}
+          workspaceId={ctx.workspaceId}
+          workspaceName={ctx.workspaceName}
+        />
+      );
     },
   },
 ];

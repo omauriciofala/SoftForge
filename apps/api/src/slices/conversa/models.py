@@ -975,3 +975,65 @@ class ConversaUserStickerPref(Base):
         nullable=True,
     )
 
+
+class ConversaMessageTemplate(Base):
+    """Templates editáveis e formatáveis (sistema e equipe) do App Conversa."""
+
+    __tablename__ = "conversa_message_templates"
+    __table_args__ = (
+        UniqueConstraint("workspace_id", "key", name="uq_conversa_msg_tpl_ws_key"),
+    )
+
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    key: Mapped[str] = mapped_column(String(80), index=True, nullable=False)
+    title: Mapped[str] = mapped_column(String(120), nullable=False)
+    description: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    category: Mapped[str] = mapped_column(
+        String(20),
+        default="custom",
+        server_default="custom",
+        index=True,
+        nullable=False,
+    )  # system | custom
+    shortcut: Mapped[str | None] = mapped_column(String(40), index=True, nullable=True)
+    body: Mapped[str] = mapped_column(Text, nullable=False)
+    default_body: Mapped[str | None] = mapped_column(Text, nullable=True)
+    required_variables_json: Mapped[list[str]] = mapped_column(
+        JSON,
+        default=list,
+        server_default="[]",
+        nullable=False,
+    )
+    available_variables_json: Mapped[list[str]] = mapped_column(
+        JSON,
+        default=list,
+        server_default="[]",
+        nullable=False,
+    )
+    is_system: Mapped[bool] = mapped_column(
+        Boolean,
+        default=False,
+        server_default="false",
+        index=True,
+        nullable=False,
+    )
+    is_active: Mapped[bool] = mapped_column(
+        Boolean,
+        default=True,
+        server_default="true",
+        index=True,
+        nullable=False,
+    )
+    sort_order: Mapped[int] = mapped_column(
+        Integer,
+        default=0,
+        server_default="0",
+        nullable=False,
+    )
+
+

@@ -19,6 +19,16 @@ import {
   listRegistrationInvites,
   revokeRegistrationInvite,
 } from "../pessoasApi";
+import { ChatFormattedBody } from "@/features/conversa_inbox/components/ChatFormattedBody";
+import {
+  extractCleanContactNames,
+  formatInviteValidityLabel,
+  renderMessageTemplate,
+  resolveAutoCadastroTemplateBody,
+  useConversaMessageTemplates,
+  useSafeActiveWorkspaceName,
+  useSafeCurrentAgentName,
+} from "@/features/conversa_inbox/conversaMessageTemplatesApi";
 
 export interface AutoCadastroInviteContactContext {
   id: string;
@@ -58,6 +68,9 @@ export const AutoCadastroInviteModal: React.FC<AutoCadastroInviteModalProps> = (
   onClose,
   onSendToChat,
 }) => {
+  const safeAgentName = useSafeCurrentAgentName();
+  const safeWorkspaceName = useSafeActiveWorkspaceName();
+
   const [activeTab, setActiveTab] = useState<"generate" | "history">("generate");
   const [selectedRoles, setSelectedRoles] = useState<string[]>(
     presetRoles && presetRoles.length > 0 ? presetRoles : ["customer"]
@@ -67,8 +80,14 @@ export const AutoCadastroInviteModal: React.FC<AutoCadastroInviteModalProps> = (
   const [generating, setGenerating] = useState(false);
   const [generatedInvite, setGeneratedInvite] = useState<PessoasInviteRead | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [copiedMessage, setCopiedMessage] = useState(false);
   const [sendingToChat, setSendingToChat] = useState(false);
   const [sentToChat, setSentToChat] = useState(false);
+
+  const { data: messageTemplates } = useConversaMessageTemplates(
+    workspaceId,
+    open && Boolean(workspaceId) && activeTab === "generate"
+  );
 
   const [invites, setInvites] = useState<PessoasInviteRead[]>([]);
   const [loadingList, setLoadingList] = useState(false);
@@ -101,6 +120,7 @@ export const AutoCadastroInviteModal: React.FC<AutoCadastroInviteModalProps> = (
     setNote("");
     setGeneratedInvite(null);
     setCopiedId(null);
+    setCopiedMessage(false);
     setSendingToChat(false);
     setSentToChat(false);
     setModalError(null);
@@ -159,19 +179,49 @@ export const AutoCadastroInviteModal: React.FC<AutoCadastroInviteModalProps> = (
     }
   };
 
+  const generatedInviteUrl = useMemo(
+    () => (generatedInvite ? buildFullUrl(generatedInvite.registration_path) : ""),
+    [generatedInvite]
+  );
+
+  const renderedInviteMessage = useMemo(() => {
+    if (!generatedInviteUrl) return "";
+    const templateBody = resolveAutoCadastroTemplateBody(messageTemplates);
+    const { fullName, firstName } = extractCleanContactNames(conversaContact?.name);
+    return renderMessageTemplate(templateBody, {
+      link: generatedInviteUrl,
+      nome_contato: fullName,
+      primeiro_nome: firstName,
+      validade: formatInviteValidityLabel(expiresInHours),
+      empresa: safeWorkspaceName,
+      atendente: safeAgentName,
+    });
+  }, [
+    generatedInviteUrl,
+    messageTemplates,
+    conversaContact?.name,
+    expiresInHours,
+    safeWorkspaceName,
+    safeAgentName,
+  ]);
+
+  const handleCopyMessage = async () => {
+    if (!renderedInviteMessage) return;
+    try {
+      await navigator.clipboard.writeText(renderedInviteMessage);
+      setCopiedMessage(true);
+      setTimeout(() => setCopiedMessage(false), 2000);
+    } catch {
+      setCopiedMessage(true);
+    }
+  };
+
   const handleSendInviteToChat = async () => {
-    if (!generatedInvite || !onSendToChat) return;
-    const url = buildFullUrl(generatedInvite.registration_path);
-    const contactFirstName = (conversaContact?.name || "").trim();
-    const greeting =
-      contactFirstName && /[a-zA-ZÀ-ÿ]/.test(contactFirstName)
-        ? `Olá ${contactFirstName}! `
-        : "Olá! ";
-    const text = `${greeting}Por favor, preencha seus dados cadastrais pelo link seguro (uso único): ${url}`;
+    if (!generatedInvite || !renderedInviteMessage || !onSendToChat) return;
     setSendingToChat(true);
     setModalError(null);
     try {
-      await onSendToChat(text);
+      await onSendToChat(renderedInviteMessage);
       setSentToChat(true);
     } catch {
       setModalError("Não foi possível enviar o link diretamente no chat.");
@@ -386,6 +436,18 @@ export const AutoCadastroInviteModal: React.FC<AutoCadastroInviteModalProps> = (
                     <span>{copiedId === generatedInvite.id ? "Copiado!" : "Copiar"}</span>
                   </Button>
 
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => void handleCopyMessage()}
+                    data-testid="auto-cadastro-copy-message-btn"
+                    className="gap-1.5"
+                  >
+                    {copiedMessage ? <IconCheck size={14} /> : <IconCopy size={14} />}
+                    <span>{copiedMessage ? "Mensagem copiada!" : "Copiar mensagem"}</span>
+                  </Button>
+
                   {onSendToChat ? (
                     <Button
                       type="button"
@@ -405,6 +467,17 @@ export const AutoCadastroInviteModal: React.FC<AutoCadastroInviteModalProps> = (
                     </Button>
                   ) : null}
                 </div>
+                {renderedInviteMessage ? (
+                  <div
+                    data-testid="auto-cadastro-message-preview"
+                    className="rounded-md border border-primary/20 bg-background/80 px-3 py-2 space-y-1"
+                  >
+                    <div className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+                      Prévia da mensagem
+                    </div>
+                    <ChatFormattedBody text={renderedInviteMessage} isOutbound={true} />
+                  </div>
+                ) : null}
               </div>
             ) : null}
           </div>

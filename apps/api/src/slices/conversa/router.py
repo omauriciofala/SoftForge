@@ -50,6 +50,9 @@ from src.slices.conversa.schemas import (
     ConversaMessageDetailsUpdate,
     ConversaMessageReactionRequest,
     ConversaMessageReactionResponse,
+    ConversaMessageTemplateCreate,
+    ConversaMessageTemplateResponse,
+    ConversaMessageTemplateUpdate,
     ConversaMetaDiscoverRequest,
     ConversaPersonLookupItem,
     ConversaResultsSummaryResponse,
@@ -95,6 +98,7 @@ from src.slices.conversa.service import (
     create_group,
     create_group_message,
     create_lead,
+    create_message_template,
     create_or_get_thread,
     create_social_interaction,
     create_social_post,
@@ -106,6 +110,7 @@ from src.slices.conversa.service import (
     delete_contact,
     delete_favorite_folder,
     delete_lead,
+    delete_message_template,
     delete_sticker,
     delete_sticker_pack,
     delete_template,
@@ -130,6 +135,7 @@ from src.slices.conversa.service import (
     list_groups,
     list_lab_runs,
     list_leads,
+    list_message_templates,
     list_social_interactions,
     list_social_posts,
     list_sticker_packs,
@@ -143,6 +149,7 @@ from src.slices.conversa.service import (
     react_to_thread_message,
     remove_item_from_favorite_folder,
     reply_to_social_interaction,
+    reset_message_template,
     run_lab_simulation,
     search_persons_for_contact_link,
     send_thread_message,
@@ -158,6 +165,7 @@ from src.slices.conversa.service import (
     update_group,
     update_group_message_details,
     update_lead,
+    update_message_template,
     update_social_interaction_status,
     update_sticker,
     update_sticker_pack,
@@ -1707,6 +1715,97 @@ async def react_to_thread_message_endpoint(
         req.emoji,
         sender_user_id=membership.user_id,
     )
+
+
+# =========================================================================
+# 9. Templates de Mensagens (`/workspaces/{workspace_id}/conversa/message-templates`)
+# =========================================================================
+
+
+@router.get(
+    "/workspaces/{workspace_id}/conversa/message-templates",
+    response_model=list[ConversaMessageTemplateResponse],
+    summary="Listar templates de mensagens (sistema e equipe) do App Conversa",
+)
+async def list_message_templates_endpoint(
+    workspace_id: uuid.UUID,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.VIEWER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+    category: str | None = Query(default=None),
+    only_active: bool = Query(default=False),
+    q: str | None = Query(default=None),
+) -> list[ConversaMessageTemplateResponse]:
+    _ = membership
+    return await list_message_templates(
+        session,
+        workspace_id,
+        category=category,
+        only_active=only_active,
+        q=q,
+    )
+
+
+@router.post(
+    "/workspaces/{workspace_id}/conversa/message-templates",
+    response_model=ConversaMessageTemplateResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Criar novo template de mensagem personalizado no Workspace",
+)
+async def create_message_template_endpoint(
+    workspace_id: uuid.UUID,
+    req: ConversaMessageTemplateCreate,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> ConversaMessageTemplateResponse:
+    _ = membership
+    return await create_message_template(session, workspace_id, req)
+
+
+@router.patch(
+    "/workspaces/{workspace_id}/conversa/message-templates/{template_id}",
+    response_model=ConversaMessageTemplateResponse,
+    summary="Atualizar template de mensagem (sistema ou equipe)",
+)
+async def update_message_template_endpoint(
+    workspace_id: uuid.UUID,
+    template_id: uuid.UUID,
+    req: ConversaMessageTemplateUpdate,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> ConversaMessageTemplateResponse:
+    _ = membership
+    return await update_message_template(session, workspace_id, template_id, req)
+
+
+@router.post(
+    "/workspaces/{workspace_id}/conversa/message-templates/{template_id}/reset",
+    response_model=ConversaMessageTemplateResponse,
+    summary="Restaurar texto padrão de template de sistema",
+)
+async def reset_message_template_endpoint(
+    workspace_id: uuid.UUID,
+    template_id: uuid.UUID,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> ConversaMessageTemplateResponse:
+    _ = membership
+    return await reset_message_template(session, workspace_id, template_id)
+
+
+@router.delete(
+    "/workspaces/{workspace_id}/conversa/message-templates/{template_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Excluir template de mensagem personalizado",
+)
+async def delete_message_template_endpoint(
+    workspace_id: uuid.UUID,
+    template_id: uuid.UUID,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> None:
+    _ = membership
+    await delete_message_template(session, workspace_id, template_id)
+
 
 
 

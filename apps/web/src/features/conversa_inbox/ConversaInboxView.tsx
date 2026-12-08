@@ -157,6 +157,7 @@ import {
   notifyConversaFavoritesChanged,
   useOptionalQueryClient,
 } from "@/features/conversa_favorites/conversaFavoritesApi";
+import { useSafeCurrentAgentName } from "@/features/conversa_inbox/conversaMessageTemplatesApi";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
 import { cn } from "@/lib/utils";
 
@@ -1257,6 +1258,7 @@ export const ConversaInboxView: React.FC<ConversaInboxViewProps> = ({
   favoriteFolder,
 }) => {
   const { activeWorkspace } = useWorkspaces();
+  const safeAgentName = useSafeCurrentAgentName();
   const { pathname, search, navigate } = useRouter();
   const navigateRef = useRef(navigate);
   navigateRef.current = navigate;
@@ -3415,6 +3417,11 @@ export const ConversaInboxView: React.FC<ConversaInboxViewProps> = ({
                 <ChatConversationComposer
                   ref={composerRef}
                   workspaceId={activeWorkspace.id}
+                  templateContext={{
+                    contactName: activeContact?.name || activeThread?.contact_name || null,
+                    workspaceName: activeWorkspace?.name || null,
+                    agentName: safeAgentName || null,
+                  }}
                 entityKey={
                   isFavoriteMode
                     ? `contact:${activeThread.contact_id}`
