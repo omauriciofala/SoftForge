@@ -93,31 +93,42 @@ def _collect_local_caller_pids() -> list[int]:
     return pids
 
 
-async def resolve_caller_pty_context(
+_VALID_AGENT_PROFILES = frozenset({"agy", "claude", "codex", "opencode", "hermes"})
+
+
+async def resolve_caller_pty_session_details(
     workspace_id: uuid.UUID,
-) -> tuple[str | None, str | None]:
-    """Identifica a sessão PTY de agente (e seu código provisório) que disparou o comando."""
+) -> tuple[str | None, str | None, str | None]:
+    """Identifica a sessão PTY (session_id, código provisório, profile) que disparou o comando."""
     env_sid = os.environ.get("SOFTFORGE_TERMINAL_SESSION_ID", "").strip() or None
     env_code = normalize_task_code(os.environ.get("SOFTFORGE_PROVISIONAL_TASK_CODE"))
     caller_pids = _collect_local_caller_pids()
 
     try:
-        from src.slices.terminal.service import find_agent_session_for_caller
+        from src.slices.terminal.service import find_caller_pty_session_info
 
-        matched = await find_agent_session_for_caller(
+        matched = await find_caller_pty_session_info(
             workspace_id=workspace_id,
             session_id=env_sid,
             caller_pids=caller_pids,
         )
         if matched:
-            matched_sid, matched_code = matched
-            return matched_sid, matched_code or env_code
+            matched_sid, matched_code, matched_profile = matched
+            return matched_sid, matched_code or env_code, matched_profile
     except ImportError:
         pass
     except Exception:
         pass
 
-    return env_sid, env_code
+    return env_sid, env_code, None
+
+
+async def resolve_caller_pty_context(
+    workspace_id: uuid.UUID,
+) -> tuple[str | None, str | None]:
+    """Identifica a sessão PTY (e seu código provisório) que disparou o comando."""
+    sid, code, _ = await resolve_caller_pty_session_details(workspace_id)
+    return sid, code
 
 
 async def _get_reserved_provisional_codes(workspace_id: uuid.UUID) -> set[str]:
@@ -1409,8 +1420,9 @@ async def claim_dev_task(
         )
 
     resolved_sid = (terminal_session_id or "").strip() or None
+    caller_profile: str | None = None
     if resolved_sid is None and task.parent_task_id is None:
-        caller_sid, _ = await resolve_caller_pty_context(workspace_id)
+        caller_sid, _, caller_profile = await resolve_caller_pty_session_details(workspace_id)
         resolved_sid = caller_sid
 
     task.assigned_agent = agent_name
@@ -1421,6 +1433,12 @@ async def claim_dev_task(
         task.agent_conversation_id = agent_conversation_id.strip() or None
     if agent_profile is not None:
         task.agent_profile = agent_profile.strip() or None
+    elif (
+        not task.agent_profile
+        and caller_profile
+        and caller_profile.strip().lower() in _VALID_AGENT_PROFILES
+    ):
+        task.agent_profile = caller_profile.strip().lower()
     task.updated_at = datetime.now(UTC)
 
     note = DevTaskNote(
