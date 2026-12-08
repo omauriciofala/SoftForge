@@ -81,6 +81,7 @@ APP_LABELS: dict[str, str] = {
     "suprimentos": "Suprimentos",
     "tickets": "Tickets",
     "arquivos": "Arquivos",
+    "toolbox": "ToolBox",
     "agentico": "Agêntico",
 }
 
@@ -90,6 +91,7 @@ SLICE_APP_MAP: dict[str, str] = {
     "whatsapp": "conversa",
     "members": "pessoas",
     "storage": "arquivos",
+    "toolbox": "toolbox",
     "projects": "agentico",
     "dev_tasks": "agentico",
     "ai_providers": "agentico",
@@ -118,6 +120,8 @@ def resolve_slice_app_info(slice_id: str) -> tuple[str, str]:
         app_id = "tickets"
     elif clean.startswith("arquivos_"):
         app_id = "arquivos"
+    elif clean.startswith("toolbox_"):
+        app_id = "toolbox"
     elif clean.startswith("terminal_"):
         app_id = "agentico"
     else:
