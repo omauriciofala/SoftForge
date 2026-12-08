@@ -200,6 +200,21 @@ describe("DevTasksView — Pipeline de 6 Estágios, Subtarefas e Homologação",
     };
 
     vi.spyOn(AXIOS_INSTANCE, "get").mockImplementation(async (url: string) => {
+      if (url.includes("/terminal/sessions")) {
+        return {
+          data: {
+            items: [
+              {
+                id: "sess-claude-555",
+                profile: "claude",
+                is_alive: true,
+                task_id: "task-exec",
+                task_code: "EXE-555",
+              },
+            ],
+          },
+        } as never;
+      }
       if (url.includes("/terminal/catalog")) {
         return {
           data: {
@@ -289,7 +304,7 @@ describe("DevTasksView — Pipeline de 6 Estágios, Subtarefas e Homologação",
     });
   });
 
-  it("permite reexecutar em Bloqueadas sem auto-open exibindo banner Abrir Sessão e abre sessão em 3. Em Execução", async () => {
+  it("permite reexecutar em Bloqueadas sem auto-open exibindo banner Ver Execução e abre sessão em 4. Em Execução", async () => {
     const blockedTask = {
       id: "task-blk",
       task_number: 401,
@@ -334,6 +349,21 @@ describe("DevTasksView — Pipeline de 6 Estágios, Subtarefas e Homologação",
     };
 
     vi.spyOn(AXIOS_INSTANCE, "get").mockImplementation(async (url: string) => {
+      if (url.includes("/terminal/sessions")) {
+        return {
+          data: {
+            items: [
+              {
+                id: "sess-claude-555",
+                profile: "claude",
+                is_alive: true,
+                task_id: "task-exec",
+                task_code: "EXE-555",
+              },
+            ],
+          },
+        } as never;
+      }
       if (url.includes("/terminal/catalog")) {
         return { data: { host_bridge_connected: true, profiles: [], allowed_cwds: [] } } as never;
       }
@@ -387,7 +417,7 @@ describe("DevTasksView — Pipeline de 6 Estágios, Subtarefas e Homologação",
 
     fireEvent.click(screen.getByRole("button", { name: "Confirmar" }));
 
-    const openBannerBtn = await screen.findByRole("button", { name: "Abrir Sessão" });
+    const openBannerBtn = await screen.findByRole("button", { name: "Ver Execução" });
     expect(window.location.pathname).toBe("/ia/tarefas/bloqueadas");
 
     fireEvent.click(openBannerBtn);
@@ -396,7 +426,7 @@ describe("DevTasksView — Pipeline de 6 Estágios, Subtarefas e Homologação",
       expect(window.location.search).toBe("?session=sess-hermes-777");
     });
 
-    // Em 3. Em Execução, o menu de linha oferece Abrir Sessão direto
+    // Em 4. Em Execução, o menu de linha oferece Ver Execução direto
     cleanup();
     window.history.replaceState(null, "", "/ia/tarefas/execucao");
     render(
@@ -409,7 +439,7 @@ describe("DevTasksView — Pipeline de 6 Estágios, Subtarefas e Homologação",
     fireEvent.click(screen.getByTitle("Ações da tarefa EXE-555"));
     fireEvent.click(
       within(screen.getByTestId("action-menu-content")).getByRole("button", {
-        name: "Abrir Sessão",
+        name: "Ver Execução",
       })
     );
 
@@ -1567,6 +1597,178 @@ describe("DevTasksView — Pipeline de 6 Estágios, Subtarefas e Homologação",
     fireEvent.click(screen.getByTitle("Ações da tarefa MPL-3"));
     fireEvent.click(screen.getByText("Member Plano"));
     expect(screen.queryByTestId("drawer-delete-task-btn")).toBeNull();
+  });
+
+  it("AHV-SLR: Ver Execução resolve perfil real (/ia/console e por task_code) e faz fallback para Drawer com Retomar conversa", async () => {
+    const baseTask = {
+      project_id: null,
+      domain_target: "softforge.redepronta.com",
+      task_type: "feature",
+      priority: "medium",
+      target_files: ["a.tsx"],
+      acceptance_criteria: ["OK"],
+      verification_command: "npm test",
+      verification_output: null,
+      git_branch: "dev",
+      created_by_id: null,
+      created_at: "2026-12-08T10:00:00Z",
+      updated_at: "2026-12-08T10:00:00Z",
+      subtasks_total: 0,
+      subtasks_completed: 0,
+      subtasks: [],
+      notes: [],
+    };
+
+    const consoleTask = {
+      ...baseTask,
+      id: "task-console-1",
+      task_number: 501,
+      code: "CON-501",
+      formatted_number: "CON-501",
+      title: "Execução no Console PTY",
+      instruction: "Rodar via console",
+      description: "Rodar via console",
+      status: "in_progress",
+      assigned_agent: "antigravity",
+      terminal_session_id: "sess-console-99",
+      agent_conversation_id: null,
+      workspace_id: "ws-1",
+    };
+
+    const codeMatchTask = {
+      ...baseTask,
+      id: "task-code-2",
+      task_number: 502,
+      code: "COD-502",
+      formatted_number: "COD-502",
+      title: "Execução casada por task_code",
+      instruction: "Sem terminal_session_id salvo",
+      description: "Sem terminal_session_id salvo",
+      status: "in_progress",
+      assigned_agent: "antigravity",
+      terminal_session_id: null,
+      agent_conversation_id: null,
+      workspace_id: "ws-1",
+    };
+
+    const deadSessionTask = {
+      ...baseTask,
+      id: "task-dead-3",
+      task_number: 503,
+      code: "DED-503",
+      formatted_number: "DED-503",
+      title: "Execução sem sessão viva",
+      instruction: "Sessão encerrada",
+      description: "Sessão encerrada",
+      status: "in_progress",
+      assigned_agent: "agy",
+      terminal_session_id: "sess-morta-00",
+      agent_conversation_id: "conv-retomar-777",
+      workspace_id: "ws-1",
+    };
+
+    const tasksList = [consoleTask, codeMatchTask, deadSessionTask];
+
+    vi.spyOn(AXIOS_INSTANCE, "get").mockImplementation(async (url: string) => {
+      if (url.includes("/terminal/sessions")) {
+        return {
+          data: {
+            items: [
+              {
+                id: "sess-console-99",
+                profile: "host_bash",
+                is_alive: true,
+                task_id: null,
+                task_code: null,
+              },
+              {
+                id: "sess-codex-502",
+                profile: "codex",
+                is_alive: true,
+                task_id: null,
+                task_code: "COD-502",
+              },
+              {
+                id: "sess-morta-00",
+                profile: "agy",
+                is_alive: false,
+                task_id: "task-dead-3",
+                task_code: "DED-503",
+              },
+            ],
+          },
+        } as never;
+      }
+      const detail = tasksList.find((t) => url.endsWith(`/dev-tasks/${t.id}`));
+      if (detail) return { data: detail } as never;
+      if (url.includes("/dev-tasks")) {
+        return { data: { items: tasksList, total: tasksList.length } } as never;
+      }
+      return { data: [] } as never;
+    });
+
+    // 1. Navega para /ia/console quando sessão viva tem profile=host_bash
+    window.history.replaceState(null, "", "/ia/tarefas/execucao");
+    render(
+      <RouterProvider>
+        <DevTasksView />
+      </RouterProvider>
+    );
+
+    expect(await screen.findByText("CON-501")).toBeInTheDocument();
+    fireEvent.click(screen.getByTitle("Ações da tarefa CON-501"));
+    fireEvent.click(
+      within(screen.getByTestId("action-menu-content")).getByRole("button", {
+        name: "Ver Execução",
+      })
+    );
+    await waitFor(() => {
+      expect(window.location.pathname).toBe("/ia/console");
+      expect(window.location.search).toBe("?session=sess-console-99");
+    });
+
+    // 2. Tarefa sem terminal_session_id mas com sessão viva casando por task_code -> /ia/codex
+    cleanup();
+    window.history.replaceState(null, "", "/ia/tarefas/execucao");
+    render(
+      <RouterProvider>
+        <DevTasksView />
+      </RouterProvider>
+    );
+
+    expect(await screen.findByText("COD-502")).toBeInTheDocument();
+    fireEvent.click(screen.getByTitle("Ações da tarefa COD-502"));
+    fireEvent.click(
+      within(screen.getByTestId("action-menu-content")).getByRole("button", {
+        name: "Ver Execução",
+      })
+    );
+    await waitFor(() => {
+      expect(window.location.pathname).toBe("/ia/codex");
+      expect(window.location.search).toBe("?session=sess-codex-502");
+    });
+
+    // 3. Fallback quando não há sessão viva -> abre Drawer com aviso discreto e botão Retomar conversa
+    cleanup();
+    window.history.replaceState(null, "", "/ia/tarefas/execucao");
+    render(
+      <RouterProvider>
+        <DevTasksView />
+      </RouterProvider>
+    );
+
+    expect(await screen.findByText("DED-503")).toBeInTheDocument();
+    fireEvent.click(screen.getByTitle("Ações da tarefa DED-503"));
+    fireEvent.click(
+      within(screen.getByTestId("action-menu-content")).getByRole("button", {
+        name: "Ver Execução",
+      })
+    );
+
+    const notice = await screen.findByTestId("drawer-no-live-session-notice");
+    expect(notice).toHaveTextContent("Nenhuma sessão TUI ativa no servidor para esta tarefa.");
+    expect(screen.getByTestId("drawer-view-execution-btn")).toHaveTextContent("Ver Execução");
+    expect(screen.getByTestId("drawer-resume-conversation-btn")).toBeInTheDocument();
   });
 });
 

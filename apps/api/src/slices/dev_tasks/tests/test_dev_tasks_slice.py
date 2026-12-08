@@ -3459,6 +3459,80 @@ async def test_dev_task_conversation_persistence_execute_resume_and_rbac(
     assert ex_switch.json()["task"]["agent_conversation_id"] == "claude-pre-uuid-1234"
 
 
+@pytest.mark.asyncio
+async def test_claim_binds_caller_pty_session_for_agent_and_console(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """AHV-SLR: find_caller_pty_session_info e claim_dev_task vinculam sessão de agente e fallback host_bash."""
+    from src.slices.dev_tasks import service as dev_tasks_service
+
+    headers, ws_id_str = await _setup_workspace(
+        client, f"ahv_slr_{uuid.uuid4().hex[:6]}@softforge.com", "WS AHV-SLR"
+    )
+    ws_id = uuid.UUID(ws_id_str)
+
+    # 1. Simula sessões no PTY bridge (1 de agente morta, 1 console host_bash viva e 1 agente agy viva)
+    fake_sessions: list[dict[str, object]] = [
+        {"id": "sess-dead-agent", "profile": "agy", "pid": 9001, "is_alive": False, "title": "AGY"},
+        {"id": "sess-console-live", "profile": "host_bash", "pid": 9002, "is_alive": True, "title": "Console"},
+        {"id": "sess-agy-live", "profile": "agy", "pid": 9003, "is_alive": True, "title": "AGY"},
+    ]
+
+    async def _fake_bridge_rpc(payload: dict[str, object], timeout: float = 5.0) -> dict[str, object]:
+        _ = (payload, timeout)
+        return {"ok": True, "sessions": fake_sessions}
+
+    monkeypatch.setattr(terminal_service, "_bridge_rpc", _fake_bridge_rpc)
+
+    # Prioriza agente vivo pelo PID do chamador
+    agent_info = await terminal_service.find_caller_pty_session_info(
+        ws_id, caller_pids=[9003, 9002]
+    )
+    assert agent_info is not None
+    assert agent_info[0] == "sess-agy-live"
+    assert agent_info[2] == "agy"
+
+    # Fallback para sessão viva de console (host_bash) quando acionado de dentro do Console PTY
+    console_info = await terminal_service.find_caller_pty_session_info(
+        ws_id, caller_pids=[9002]
+    )
+    assert console_info is not None
+    assert console_info[0] == "sess-console-live"
+    assert console_info[2] == "host_bash"
+
+    t_agent = await _create_planned_root_task(
+        client, ws_id_str, headers, title="Tarefa claim agente PTY", slice_name="dev_tasks"
+    )
+    t_console = await _create_planned_root_task(
+        client, ws_id_str, headers, title="Tarefa claim console PTY", slice_name="dev_tasks"
+    )
+
+    # Claim a partir da sessão PTY de agente -> preenche terminal_session_id e agent_profile="agy"
+    monkeypatch.setenv("SOFTFORGE_TERMINAL_SESSION_ID", "sess-agy-live")
+    claimed_agent = await dev_tasks_service.claim_dev_task(
+        db_session,
+        ws_id,
+        uuid.UUID(str(t_agent["id"])),
+        agent_name="antigravity",
+    )
+    assert claimed_agent.terminal_session_id == "sess-agy-live"
+    assert claimed_agent.agent_profile == "agy"
+
+    # Claim a partir do Console PTY (host_bash) -> preenche terminal_session_id sem sujar agent_profile
+    monkeypatch.setenv("SOFTFORGE_TERMINAL_SESSION_ID", "sess-console-live")
+    claimed_console = await dev_tasks_service.claim_dev_task(
+        db_session,
+        ws_id,
+        uuid.UUID(str(t_console["id"])),
+        agent_name="antigravity",
+    )
+    assert claimed_console.terminal_session_id == "sess-console-live"
+    assert claimed_console.agent_profile is None
+
+
+
 
 
 
