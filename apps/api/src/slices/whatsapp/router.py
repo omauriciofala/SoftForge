@@ -8,6 +8,7 @@ from src.core.database import get_db
 from src.slices.whatsapp.hub_api import hub_router
 from src.slices.whatsapp.schemas import (
     WhatsAppConversationResponse,
+    WhatsAppHistorySyncRequest,
     WhatsAppInstanceCreate,
     WhatsAppInstanceResponse,
     WhatsAppInstanceRotateKeyResponse,
@@ -39,6 +40,7 @@ from src.slices.whatsapp.service import (
     list_messages,
     reconcile_instances_live_status,
     reconnect_session,
+    request_chat_history_sync,
     send_media_message,
     send_message,
     serialize_instance_response,
@@ -478,6 +480,23 @@ async def sync_instance_endpoint(
 ) -> dict[str, Any]:
     _ = membership
     return await sync_instance_data(session, workspace_id, instance_id)
+
+
+@router.post(
+    "/workspaces/{workspace_id}/whatsapp/instances/{instance_id}/history-sync",
+    summary="Solicitar histórico sob demanda de um chat ou grupo ao gateway WhatsApp",
+    status_code=status.HTTP_200_OK,
+)
+async def request_instance_history_sync_endpoint(
+    workspace_id: uuid.UUID,
+    instance_id: uuid.UUID,
+    req: WhatsAppHistorySyncRequest,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> dict[str, Any]:
+    _ = membership
+    instance = await get_instance(session, workspace_id, instance_id)
+    return await request_chat_history_sync(instance, req.model_dump(exclude_none=True))
 
 
 @router.get(

@@ -31,6 +31,7 @@ from src.core.phone_utils import (
     phones_are_equivalent,
 )
 from src.core.slugs import generate_unique_slug, slugify_kebab, try_parse_uuid
+from src.slices.conversa.events_bus import publish_conversa_event
 from src.slices.conversa.models import (
     ConversaAgentConfig,
     ConversaBooking,
@@ -1978,6 +1979,16 @@ async def create_or_get_thread(
     session.add(thread)
     await session.commit()
     await session.refresh(thread)
+    await publish_conversa_event(
+        workspace_id,
+        "conversation.updated",
+        {
+            "thread_id": str(thread.id),
+            "status": thread.status,
+            "unread_count": thread.unread_count,
+            "ai_paused": thread.ai_paused,
+        },
+    )
     thread.contact = contact
     return serialize_thread(thread, messages_count=0)
 
@@ -2229,6 +2240,16 @@ async def update_thread(
     session.add(thread)
     await session.commit()
     await session.refresh(thread)
+    await publish_conversa_event(
+        workspace_id,
+        "conversation.updated",
+        {
+            "thread_id": str(thread.id),
+            "status": thread.status,
+            "unread_count": thread.unread_count,
+            "ai_paused": thread.ai_paused,
+        },
+    )
     if thread.contact is not None:
         await _attach_person_metadata_to_contacts(session, workspace_id, [thread.contact])
         await _attach_favorite_folder_names(session, workspace_id, [thread.contact])
@@ -2954,6 +2975,20 @@ async def send_thread_message(
         fallback_filename=clean_filename or None,
         fallback_album_id=clean_album_id,
     )
+    await publish_conversa_event(
+        workspace_id,
+        "message.new",
+        {
+            "thread_id": str(msg.thread_id),
+            "message_id": str(msg.id),
+            "external_id": msg.external_id,
+        },
+    )
+    await publish_conversa_event(
+        workspace_id,
+        "conversation.updated",
+        {"thread_id": str(msg.thread_id)},
+    )
     return msg
 
 
@@ -3112,6 +3147,20 @@ async def ingest_inbound_message(
     await session.commit()
     await session.refresh(msg)
     await _finalize_message_storage_enrichment(session, workspace_id, msg)
+    await publish_conversa_event(
+        workspace_id,
+        "message.new",
+        {
+            "thread_id": str(msg.thread_id),
+            "message_id": str(msg.id),
+            "external_id": msg.external_id,
+        },
+    )
+    await publish_conversa_event(
+        workspace_id,
+        "conversation.updated",
+        {"thread_id": str(msg.thread_id)},
+    )
     return msg
 
 
@@ -3803,6 +3852,15 @@ async def update_group(
     session.add(item)
     await session.commit()
     await session.refresh(item)
+    await publish_conversa_event(
+        workspace_id,
+        "group.updated",
+        {
+            "group_id": str(item.id),
+            "unread_count": item.unread_count,
+            "is_monitored": item.is_monitored,
+        },
+    )
     last_meta = await _fetch_last_message_meta_by_groups(session, workspace_id, [item.id])
     l_dir, l_status = last_meta.get(item.id, (None, None))
     item.last_message_direction = l_dir
@@ -4968,6 +5026,20 @@ async def create_group_message(
         fallback_filename=clean_filename or None,
         fallback_album_id=clean_album_id,
     )
+    await publish_conversa_event(
+        workspace_id,
+        "group.message.new",
+        {
+            "group_id": str(msg.group_id),
+            "message_id": str(msg.id),
+            "external_id": msg.external_id,
+        },
+    )
+    await publish_conversa_event(
+        workspace_id,
+        "group.updated",
+        {"group_id": str(msg.group_id)},
+    )
     return msg
 
 
@@ -5162,6 +5234,11 @@ async def update_thread_message_details(
             msg.media_deleted = deleted  # type: ignore[attr-defined]
     except Exception:
         pass
+    await publish_conversa_event(
+        workspace_id,
+        "conversation.updated",
+        {"thread_id": str(msg.thread_id), "message_id": str(msg.id)},
+    )
     return msg
 
 
@@ -5239,6 +5316,11 @@ async def update_group_message_details(
             msg.media_deleted = deleted  # type: ignore[attr-defined]
     except Exception:
         pass
+    await publish_conversa_event(
+        workspace_id,
+        "group.updated",
+        {"group_id": str(msg.group_id), "message_id": str(msg.id)},
+    )
     return msg
 
 
@@ -5490,6 +5572,11 @@ async def create_lead(
     session.add(initial_event)
     await session.commit()
     await session.refresh(lead)
+    await publish_conversa_event(
+        workspace_id,
+        "lead.updated",
+        {"lead_id": str(lead.id), "stage": lead.stage, "action": "created"},
+    )
     return serialize_lead(lead)
 
 
@@ -5529,6 +5616,11 @@ async def move_lead_stage(
     session.add(event)
     await session.commit()
     await session.refresh(lead)
+    await publish_conversa_event(
+        workspace_id,
+        "lead.updated",
+        {"lead_id": str(lead.id), "stage": lead.stage, "action": "moved"},
+    )
     return serialize_lead(lead)
 
 
@@ -5565,6 +5657,11 @@ async def update_lead(
     session.add(lead)
     await session.commit()
     await session.refresh(lead)
+    await publish_conversa_event(
+        workspace_id,
+        "lead.updated",
+        {"lead_id": str(lead.id), "stage": lead.stage, "action": "updated"},
+    )
     return serialize_lead(lead)
 
 
@@ -5583,6 +5680,11 @@ async def delete_lead(
         raise NotFoundException(message="Lead não encontrado.")
     await session.delete(lead)
     await session.commit()
+    await publish_conversa_event(
+        workspace_id,
+        "lead.updated",
+        {"lead_id": str(lead_id), "action": "deleted"},
+    )
 
 
 # =========================================================================
@@ -5679,6 +5781,11 @@ async def create_booking(
     session.add(item)
     await session.commit()
     await session.refresh(item)
+    await publish_conversa_event(
+        workspace_id,
+        "booking.updated",
+        {"booking_id": str(item.id), "status": item.status, "action": "created"},
+    )
     return serialize_booking(item)
 
 
@@ -5717,6 +5824,11 @@ async def update_booking(
     session.add(item)
     await session.commit()
     await session.refresh(item)
+    await publish_conversa_event(
+        workspace_id,
+        "booking.updated",
+        {"booking_id": str(item.id), "status": item.status, "action": "updated"},
+    )
     return serialize_booking(item)
 
 
@@ -5735,6 +5847,11 @@ async def delete_booking(
         raise NotFoundException(message="Compromisso não encontrado.")
     await session.delete(item)
     await session.commit()
+    await publish_conversa_event(
+        workspace_id,
+        "booking.updated",
+        {"booking_id": str(booking_id), "action": "deleted"},
+    )
 
 
 # =========================================================================
@@ -5897,6 +6014,11 @@ async def run_lab_simulation(
     session.add(run)
     await session.commit()
     await session.refresh(run)
+    await publish_conversa_event(
+        workspace_id,
+        "lab.run",
+        {"run_id": str(run.id), "judge_score": run.judge_score, "judge_verdict": run.judge_verdict},
+    )
     return run
 
 
@@ -6560,6 +6682,18 @@ async def _transcribe_conversa_audio_message(
             await session.commit()
             await session.refresh(msg)
             await _enrich_single_conversa_message(session, workspace_id, msg)
+            if hasattr(msg, "thread_id"):
+                await publish_conversa_event(
+                    workspace_id,
+                    "conversation.updated",
+                    {"thread_id": str(msg.thread_id), "message_id": str(msg.id), "transcription_status": "completed"},
+                )
+            elif hasattr(msg, "group_id"):
+                await publish_conversa_event(
+                    workspace_id,
+                    "group.updated",
+                    {"group_id": str(msg.group_id), "message_id": str(msg.id), "transcription_status": "completed"},
+                )
             return msg
 
     try:
@@ -6599,6 +6733,18 @@ async def _transcribe_conversa_audio_message(
         await session.commit()
         await session.refresh(msg)
         await _enrich_single_conversa_message(session, workspace_id, msg)
+        if hasattr(msg, "thread_id"):
+            await publish_conversa_event(
+                workspace_id,
+                "conversation.updated",
+                {"thread_id": str(msg.thread_id), "message_id": str(msg.id), "transcription_status": "completed"},
+            )
+        elif hasattr(msg, "group_id"):
+            await publish_conversa_event(
+                workspace_id,
+                "group.updated",
+                {"group_id": str(msg.group_id), "message_id": str(msg.id), "transcription_status": "completed"},
+            )
         return msg
     except AppException as exc:
         msg.transcription_status = "failed"
@@ -8257,6 +8403,11 @@ async def react_to_group_message(
     await _sync_whatsapp_message_reaction(session, workspace_id, ext_id, clean_emoji, operator_name)
     await session.commit()
     await session.refresh(msg)
+    await publish_conversa_event(
+        workspace_id,
+        "group.updated",
+        {"group_id": str(msg.group_id), "message_id": str(msg.id), "reaction": clean_emoji},
+    )
 
     return ConversaMessageReactionResponse(
         message_id=msg.id,
@@ -8264,7 +8415,6 @@ async def react_to_group_message(
         emoji=clean_emoji,
         reactions_json=dict(msg.reactions_json or {}),
     )
-
 
 
 async def react_to_thread_message(
@@ -8342,6 +8492,11 @@ async def react_to_thread_message(
     await _sync_whatsapp_message_reaction(session, workspace_id, ext_id, clean_emoji, operator_name)
     await session.commit()
     await session.refresh(msg)
+    await publish_conversa_event(
+        workspace_id,
+        "conversation.updated",
+        {"thread_id": str(msg.thread_id), "message_id": str(msg.id), "reaction": clean_emoji},
+    )
 
     return ConversaMessageReactionResponse(
         message_id=msg.id,
