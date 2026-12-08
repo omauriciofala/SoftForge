@@ -238,8 +238,7 @@ export const PessoasDirectoryEngine: React.FC<PessoasDirectoryEngineProps> = ({
     const formatted = formatPersonCredentialsCopyText(person, copyVariant);
     const ok = await copyTextToClipboard(formatted);
     if (ok) {
-      const displayName =
-        presetRole === "contact" ? normalizePersonNameUppercase(person.name) : person.name;
+      const displayName = normalizePersonNameUppercase(person.name);
       setFeedback({
         type: "success",
         text: `Dados de "${displayName}" copiados para a área de transferência.`,
@@ -555,7 +554,10 @@ export const PessoasDirectoryEngine: React.FC<PessoasDirectoryEngineProps> = ({
                 return (
                   <tr key={p.id} className="hover:bg-muted/30">
                     <td className="px-3 py-3 text-center">
-                      <ActionMenu align="left" title={`Ações de ${p.name}`}>
+                      <ActionMenu
+                        align="left"
+                        title={`Ações de ${normalizePersonNameUppercase(p.name)}`}
+                      >
                         {showTrashed ? (
                           <>
                             <ActionMenuItem
@@ -640,15 +642,15 @@ export const PessoasDirectoryEngine: React.FC<PessoasDirectoryEngineProps> = ({
 
                     <td className="px-4 py-3">
                       <div className="font-semibold text-foreground text-xs">
-                        {presetRole === "contact" ? normalizePersonNameUppercase(p.name) : p.name}
+                        {normalizePersonNameUppercase(p.name)}
                       </div>
-                      {p.profile_name && p.profile_name !== p.name && (
-                        <div className="text-[11px] text-muted-foreground">
-                          {presetRole === "contact"
-                            ? normalizePersonNameUppercase(p.profile_name)
-                            : p.profile_name}
-                        </div>
-                      )}
+                      {p.profile_name &&
+                        normalizePersonNameUppercase(p.profile_name) !==
+                          normalizePersonNameUppercase(p.name) && (
+                          <div className="text-[11px] text-muted-foreground">
+                            {normalizePersonNameUppercase(p.profile_name)}
+                          </div>
+                        )}
                       {p.groups.length > 0 && (
                         <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[10px] text-muted-foreground">
                           {p.groups.map((g) => (

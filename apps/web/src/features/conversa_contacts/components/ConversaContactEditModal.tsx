@@ -23,6 +23,7 @@ import {
   formatCpfCnpj,
   isValidCnpj,
   isValidCpfCnpj,
+  normalizePersonNameUppercase,
   onlyDigits,
 } from "@/features/pessoas_todas/pessoasApi";
 import { ChatFormattedBody } from "@/features/conversa_inbox/components/ChatFormattedBody";
@@ -321,7 +322,9 @@ export const ConversaContactEditModal: React.FC<ConversaContactEditModalProps> =
       );
       const d = res.data;
       if (d?.razao_social) {
-        setQuickPersonName((prev) => prev.trim() || d.razao_social || "");
+        setQuickPersonName(
+          (prev) => prev.trim() || normalizePersonNameUppercase(d.razao_social) || ""
+        );
       }
       if (d?.email) {
         setQuickPersonEmail((prev) => prev.trim() || d.email || "");
@@ -528,7 +531,9 @@ export const ConversaContactEditModal: React.FC<ConversaContactEditModalProps> =
     setQuickCreatedNote(null);
     setQuickPersonDoc(prefillDocDigits ? formatCpfCnpj(prefillDocDigits) : "");
     setQuickPersonType(isPj ? "PJ" : "PF");
-    setQuickPersonName(isRawPhoneOrPlaceholderName(editName) ? "" : editName.trim());
+    setQuickPersonName(
+      isRawPhoneOrPlaceholderName(editName) ? "" : normalizePersonNameUppercase(editName)
+    );
     setQuickPersonEmail("");
     setCnpjLookupNote(null);
     setModalError(null);
@@ -583,7 +588,7 @@ export const ConversaContactEditModal: React.FC<ConversaContactEditModalProps> =
         name: editName.trim(),
         phone: editPhone.trim() || null,
         create_person: {
-          name: quickPersonName.trim(),
+          name: normalizePersonNameUppercase(quickPersonName),
           person_type: quickPersonType,
           doc_num: quickDocDigits,
           email: quickPersonEmail.trim() || null,
@@ -603,7 +608,7 @@ export const ConversaContactEditModal: React.FC<ConversaContactEditModalProps> =
         setSelectedPersonSnapshot({
           id: updated.person_id,
           code: updated.person_code ?? 0,
-          name: updated.person_name || quickPersonName.trim(),
+          name: updated.person_name || normalizePersonNameUppercase(quickPersonName),
           profile_name: updated.name,
           doc_num: updated.person_doc_num || quickDocDigits,
           person_type: quickPersonType,
@@ -863,9 +868,11 @@ export const ConversaContactEditModal: React.FC<ConversaContactEditModalProps> =
                   Nome Completo / Razão Social *
                 </label>
                 <ClearableInput
+                  className="uppercase placeholder:normal-case"
                   placeholder="Ex: Maria Aparecida Souza ou Empresa S.A."
                   value={quickPersonName}
                   onChange={(e) => setQuickPersonName(e.target.value)}
+                  onBlur={() => setQuickPersonName((v) => normalizePersonNameUppercase(v))}
                   onClear={() => setQuickPersonName("")}
                 />
               </div>

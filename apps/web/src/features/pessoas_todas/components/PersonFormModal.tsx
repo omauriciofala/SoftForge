@@ -544,8 +544,8 @@ export const PersonFormModal: React.FC<PersonFormModalProps> = ({
         ...prev,
         doc_num: formatCpfCnpj(digits),
         person_type: "PJ",
-        name: d.razao_social || prev.name,
-        profile_name: d.nome_fantasia || d.razao_social || prev.profile_name,
+        name: normalizePersonNameUppercase(d.razao_social) || prev.name,
+        profile_name: normalizePersonNameUppercase(d.nome_fantasia || d.razao_social) || prev.profile_name,
         pj_foundation_date_br: d.data_inicio_atividade
           ? isoToBrDate(d.data_inicio_atividade)
           : prev.pj_foundation_date_br,
@@ -619,12 +619,15 @@ export const PersonFormModal: React.FC<PersonFormModalProps> = ({
     setSaving(true);
     setLocalFeedback(null);
 
-    const normalizedName =
-      presetRole === "contact" ? normalizePersonNameUppercase(form.name) : form.name.trim();
+    const normalizedName = normalizePersonNameUppercase(form.name);
     const normalizedProfileName = form.profile_name.trim()
-      ? presetRole === "contact"
-        ? normalizePersonNameUppercase(form.profile_name)
-        : form.profile_name.trim()
+      ? normalizePersonNameUppercase(form.profile_name)
+      : null;
+    const normalizedMotherName = form.mother_name.trim()
+      ? normalizePersonNameUppercase(form.mother_name)
+      : null;
+    const normalizedFatherName = form.father_name.trim()
+      ? normalizePersonNameUppercase(form.father_name)
       : null;
 
     const payload = {
@@ -637,8 +640,8 @@ export const PersonFormModal: React.FC<PersonFormModalProps> = ({
       pf_rg: form.pf_rg.trim() || null,
       pf_birth_date: brToIsoDate(form.pf_birth_date_br),
       pf_gender: form.pf_gender || null,
-      mother_name: form.mother_name.trim() || null,
-      father_name: form.father_name.trim() || null,
+      mother_name: normalizedMotherName,
+      father_name: normalizedFatherName,
       place_of_birth: form.place_of_birth.trim() || null,
       education_level: form.education_level || null,
       marital_status: form.marital_status || null,
@@ -1025,8 +1028,15 @@ export const PersonFormModal: React.FC<PersonFormModalProps> = ({
                           Nome Completo / Razão Social <span className="text-destructive">*</span>
                         </label>
                         <ClearableInput
+                          className="uppercase placeholder:normal-case"
                           value={form.name}
                           onChange={(e) => setForm((prev) => ({ ...prev, name: e.target.value }))}
+                          onBlur={() =>
+                            setForm((prev) => ({
+                              ...prev,
+                              name: normalizePersonNameUppercase(prev.name),
+                            }))
+                          }
                           onClear={() => setForm((prev) => ({ ...prev, name: "" }))}
                           placeholder="Nome civil completo ou razão social da empresa"
                           required
@@ -1038,9 +1048,16 @@ export const PersonFormModal: React.FC<PersonFormModalProps> = ({
                           Nome de Perfil / Nome Fantasia
                         </label>
                         <ClearableInput
+                          className="uppercase placeholder:normal-case"
                           value={form.profile_name}
                           onChange={(e) =>
                             setForm((prev) => ({ ...prev, profile_name: e.target.value }))
+                          }
+                          onBlur={() =>
+                            setForm((prev) => ({
+                              ...prev,
+                              profile_name: normalizePersonNameUppercase(prev.profile_name),
+                            }))
                           }
                           onClear={() => setForm((prev) => ({ ...prev, profile_name: "" }))}
                           placeholder="Nome usual, comercial ou apelido"
@@ -1283,9 +1300,16 @@ export const PersonFormModal: React.FC<PersonFormModalProps> = ({
                             Nome da Mãe
                           </label>
                           <ClearableInput
+                            className="uppercase placeholder:normal-case"
                             value={form.mother_name}
                             onChange={(e) =>
                               setForm((p) => ({ ...p, mother_name: e.target.value }))
+                            }
+                            onBlur={() =>
+                              setForm((p) => ({
+                                ...p,
+                                mother_name: normalizePersonNameUppercase(p.mother_name),
+                              }))
                             }
                             onClear={() => setForm((p) => ({ ...p, mother_name: "" }))}
                             placeholder="Nome completo da mãe"
@@ -1297,9 +1321,16 @@ export const PersonFormModal: React.FC<PersonFormModalProps> = ({
                             Nome do Pai
                           </label>
                           <ClearableInput
+                            className="uppercase placeholder:normal-case"
                             value={form.father_name}
                             onChange={(e) =>
                               setForm((p) => ({ ...p, father_name: e.target.value }))
+                            }
+                            onBlur={() =>
+                              setForm((p) => ({
+                                ...p,
+                                father_name: normalizePersonNameUppercase(p.father_name),
+                              }))
                             }
                             onClear={() => setForm((p) => ({ ...p, father_name: "" }))}
                             placeholder="Nome completo do pai"
