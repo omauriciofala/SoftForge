@@ -3078,6 +3078,11 @@ export const ConversaGroupsView: React.FC<ConversaGroupsViewProps> = ({
                   entityKey={activeGroup.id}
                   postMessagesUrl={`/api/v1/workspaces/${activeWorkspace.id}/conversa/groups/${activeGroup.id}/messages`}
                   mentionParticipants={participants}
+                  templateContext={{
+                    contactName: activeGroup.subject || null,
+                    workspaceName: activeWorkspace.name || null,
+                    agentName: operatorName || null,
+                  }}
                   replyTarget={replyTarget}
                   canManageStickers={canEditFavorites}
                   onCancelReply={() => setReplyTarget(null)}

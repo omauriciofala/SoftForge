@@ -589,20 +589,6 @@ export const SLICE_SETTINGS: SliceSettingsContribution[] = [
   },
   {
     sliceIds: ["conversa_inbox"],
-    auxiliaryLists: [
-      {
-        paramKey: "quick_replies",
-        title: "Respostas Rápidas (Atalhos)",
-        description: "Mensagens prontas de saudação e atendimento para a Caixa de Entrada.",
-        placeholder: "Nova resposta rápida...",
-        unitLabel: "atalhos",
-        defaultItems: [
-          "Olá! Como posso ajudar você hoje?",
-          "Vou verificar essa informação e já retorno.",
-          "Perfeito! Seu atendimento foi registrado.",
-        ],
-      },
-    ],
     relatedLinks: [
       {
         title: "Acervo de Mídias (Arquivos)",

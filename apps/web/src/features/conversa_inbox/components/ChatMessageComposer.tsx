@@ -15,12 +15,21 @@ import {
   IconMoodSmile,
   IconPaperclip,
   IconPlus,
+  IconSearch,
   IconSend,
+  IconTemplate,
   IconX,
 } from "@tabler/icons-react";
 import { Button } from "@/components/ui/button";
+import { ClearableInput } from "@/components/ui/clearable-input";
 import { useIsMobile } from "@/core/mobile/useIsMobile";
 import { cn } from "@/lib/utils";
+import {
+  type ConversaMessageTemplate,
+  extractCleanContactNames,
+  renderMessageTemplate,
+  useConversaMessageTemplates,
+} from "@/features/conversa_inbox/conversaMessageTemplatesApi";
 import type { ConversaStickerStandaloneItem } from "@/features/conversa_inbox/conversaStickersApi";
 import { ChatEmojiStickerPopover } from "@/features/conversa_inbox/components/ChatEmojiStickerPopover";
 import {
@@ -38,6 +47,12 @@ export interface ChatMessageComposerHandle {
   insertInlineText: (snippet: string) => void;
 }
 
+export interface ChatComposerTemplateContext {
+  contactName?: string | null;
+  workspaceName?: string | null;
+  agentName?: string | null;
+}
+
 export interface ChatMessageComposerProps {
   workspaceId?: string;
   /** Identificador da conversa/grupo ativo para preservar rascunho ao alternar chats */
@@ -46,6 +61,7 @@ export interface ChatMessageComposerProps {
   hasPendingAttachment?: boolean;
   placeholder: string;
   mentionParticipants?: GroupMentionParticipant[];
+  templateContext?: ChatComposerTemplateContext;
   hasActiveReply?: boolean;
   onCancelReply?: () => void;
   onSend: (text: string, selectedMentions?: SelectedGroupMention[]) => Promise<boolean>;
@@ -122,6 +138,53 @@ export function applySeamlessAutoGrow(
   el.style.overflowY = rawScroll > maxPx ? "auto" : "hidden";
 }
 
+export interface ActiveSlashTemplateQuery {
+  start: number;
+  end: number;
+  query: string;
+}
+
+/**
+ * Detecta se o cursor está digitando um atalho `/consulta` de template de mensagem.
+ * Só ativa quando `/` está no início do texto ou precedido por espaço/quebra de linha.
+ */
+export function detectActiveSlashTemplateQuery(
+  text: string,
+  caretIndex: number
+): ActiveSlashTemplateQuery | null {
+  if (!text || caretIndex <= 0) return null;
+  const clampedCaret = Math.min(caretIndex, text.length);
+  const beforeCaret = text.slice(0, clampedCaret);
+  const slashIdx = beforeCaret.lastIndexOf("/");
+  if (slashIdx < 0) return null;
+  if (slashIdx > 0 && !/\s/.test(beforeCaret[slashIdx - 1])) {
+    return null;
+  }
+  const query = beforeCaret.slice(slashIdx + 1);
+  if (/[\s\r\n]/.test(query) || query.length > 40) {
+    return null;
+  }
+  return {
+    start: slashIdx,
+    end: clampedCaret,
+    query,
+  };
+}
+
+function filterComposerTemplates(
+  templates: ConversaMessageTemplate[],
+  query: string
+): ConversaMessageTemplate[] {
+  const clean = query.trim().toLowerCase();
+  if (!clean) return templates;
+  return templates.filter(
+    (t) =>
+      (t.shortcut || "").toLowerCase().includes(clean) ||
+      t.title.toLowerCase().includes(clean) ||
+      t.body.toLowerCase().includes(clean)
+  );
+}
+
 /**
  * Composer isolado para /crm/inbox e /crm/grupos:
  * - Mantém o texto digitado em estado local + Map por conversa (zero re-render na sub-sidebar e na timeline!)
@@ -138,6 +201,7 @@ export const ChatMessageComposer = React.memo(
         hasPendingAttachment = false,
         placeholder,
         mentionParticipants,
+        templateContext,
         hasActiveReply = false,
         onCancelReply,
         onSend,
@@ -169,6 +233,10 @@ export const ChatMessageComposer = React.memo(
       const [dismissedMentionStart, setDismissedMentionStart] = useState<number | null>(null);
       const [moreMenuOpen, setMoreMenuOpen] = useState<boolean>(false);
       const [emojiPopoverOpen, setEmojiPopoverOpen] = useState<boolean>(false);
+      const [templatesPopoverOpen, setTemplatesPopoverOpen] = useState<boolean>(false);
+      const [templateSearch, setTemplateSearch] = useState<string>("");
+      const [slashIdx, setSlashIdx] = useState<number>(0);
+      const [dismissedSlashStart, setDismissedSlashStart] = useState<number | null>(null);
 
       const textRef = useRef<string>(text);
       textRef.current = text;
@@ -200,22 +268,28 @@ export const ChatMessageComposer = React.memo(
         setDismissedMentionStart(null);
         setMoreMenuOpen(false);
         setEmojiPopoverOpen(false);
+        setTemplatesPopoverOpen(false);
+        setTemplateSearch("");
+        setSlashIdx(0);
+        setDismissedSlashStart(null);
       }, [entityKey]);
 
       useEffect(() => {
-        if (!moreMenuOpen) return;
+        if (!moreMenuOpen && !templatesPopoverOpen) return;
         const handleOutsideMouseDown = (ev: MouseEvent) => {
           if (
             moreMenuContainerRef.current &&
             !moreMenuContainerRef.current.contains(ev.target as Node)
           ) {
             setMoreMenuOpen(false);
+            setTemplatesPopoverOpen(false);
           }
         };
         const handleWindowKeyDown = (ev: KeyboardEvent) => {
           if (ev.key === "Escape") {
             ev.preventDefault();
             setMoreMenuOpen(false);
+            setTemplatesPopoverOpen(false);
           }
         };
         document.addEventListener("mousedown", handleOutsideMouseDown);
@@ -224,7 +298,7 @@ export const ChatMessageComposer = React.memo(
           document.removeEventListener("mousedown", handleOutsideMouseDown);
           window.removeEventListener("keydown", handleWindowKeyDown);
         };
-      }, [moreMenuOpen]);
+      }, [moreMenuOpen, templatesPopoverOpen]);
 
       useLayoutEffect(() => {
         applySeamlessAutoGrow(textareaRef.current, isMobile);
@@ -335,9 +409,108 @@ export const ChatMessageComposer = React.memo(
 
       const showMentionPopover = filteredMentions.length > 0;
 
+      const activeSlash = useMemo(() => {
+        if (!workspaceId) return null;
+        return detectActiveSlashTemplateQuery(text, caretPos);
+      }, [workspaceId, text, caretPos]);
+
+      const shouldLoadTemplates = Boolean(workspaceId) && (templatesPopoverOpen || activeSlash !== null);
+      const { data: loadedTemplates = [], isLoading: loadingTemplates } =
+        useConversaMessageTemplates(workspaceId, shouldLoadTemplates);
+
+      const composerTemplates = useMemo(
+        () => loadedTemplates.filter((t) => !t.is_system && t.is_active),
+        [loadedTemplates]
+      );
+
+      const filteredSlashTemplates = useMemo(() => {
+        if (!activeSlash) return [];
+        if (dismissedSlashStart === activeSlash.start) return [];
+        return filterComposerTemplates(composerTemplates, activeSlash.query);
+      }, [activeSlash, dismissedSlashStart, composerTemplates]);
+
+      const filteredPopoverTemplates = useMemo(
+        () => filterComposerTemplates(composerTemplates, templateSearch),
+        [composerTemplates, templateSearch]
+      );
+
+      const showSlashTemplatePopover =
+        !showMentionPopover &&
+        activeSlash !== null &&
+        dismissedSlashStart !== activeSlash.start &&
+        (loadingTemplates || filteredSlashTemplates.length > 0);
+
       useEffect(() => {
         setMentionIdx(0);
       }, [activeMention?.start, activeMention?.query, filteredMentions.length]);
+
+      useEffect(() => {
+        setSlashIdx(0);
+      }, [activeSlash?.start, activeSlash?.query, filteredSlashTemplates.length]);
+
+      const renderTemplateForComposer = useCallback(
+        (tpl: ConversaMessageTemplate): string => {
+          const { fullName, firstName } = extractCleanContactNames(
+            templateContext?.contactName
+          );
+          return renderMessageTemplate(tpl.body, {
+            nome_contato: fullName,
+            primeiro_nome: firstName,
+            empresa: templateContext?.workspaceName || "",
+            atendente: templateContext?.agentName || "",
+          });
+        },
+        [templateContext?.contactName, templateContext?.workspaceName, templateContext?.agentName]
+      );
+
+      const handleSelectSlashTemplate = useCallback(
+        (tpl: ConversaMessageTemplate) => {
+          if (!activeSlash) return;
+          const rendered = renderTemplateForComposer(tpl);
+          const before = text.slice(0, activeSlash.start);
+          const after = text.slice(activeSlash.end);
+          const nextText = `${before}${rendered}${after}`;
+          const nextCaret = before.length + rendered.length;
+          updateText(nextText);
+          setCaretPos(nextCaret);
+          setSlashIdx(0);
+          setDismissedSlashStart(null);
+          requestAnimationFrame(() => {
+            const el = textareaRef.current;
+            if (el) {
+              el.focus();
+              el.setSelectionRange(nextCaret, nextCaret);
+            }
+          });
+        },
+        [activeSlash, renderTemplateForComposer, text, updateText]
+      );
+
+      const handleSelectPopoverTemplate = useCallback(
+        (tpl: ConversaMessageTemplate) => {
+          const rendered = renderTemplateForComposer(tpl);
+          const curr = textRef.current;
+          const pos = Math.max(0, Math.min(caretPosRef.current, curr.length));
+          const before = curr.slice(0, pos);
+          const after = curr.slice(pos);
+          const sep = before.length > 0 && !/\s$/.test(before) ? " " : "";
+          const nextText = `${before}${sep}${rendered}${after}`;
+          const nextCaret = before.length + sep.length + rendered.length;
+          updateText(nextText);
+          caretPosRef.current = nextCaret;
+          setCaretPos(nextCaret);
+          setTemplatesPopoverOpen(false);
+          setTemplateSearch("");
+          requestAnimationFrame(() => {
+            const el = textareaRef.current;
+            if (el) {
+              el.focus();
+              el.setSelectionRange(nextCaret, nextCaret);
+            }
+          });
+        },
+        [renderTemplateForComposer, updateText]
+      );
 
       const handleSelectMention = useCallback(
         (participant: GroupMentionParticipant) => {
@@ -428,10 +601,41 @@ export const ChatMessageComposer = React.memo(
             setDismissedMentionStart(activeMention.start);
             return;
           }
-        } else if (e.key === "Escape" && moreMenuOpen) {
+        } else if (showSlashTemplatePopover && filteredSlashTemplates.length > 0) {
+          if (e.key === "ArrowDown") {
+            e.preventDefault();
+            setSlashIdx((prev) => (prev + 1) % filteredSlashTemplates.length);
+            return;
+          }
+          if (e.key === "ArrowUp") {
+            e.preventDefault();
+            setSlashIdx(
+              (prev) =>
+                (prev - 1 + filteredSlashTemplates.length) % filteredSlashTemplates.length
+            );
+            return;
+          }
+          if (
+            (e.key === "Enter" || e.key === "Tab") &&
+            !e.shiftKey &&
+            !e.nativeEvent.isComposing
+          ) {
+            e.preventDefault();
+            const chosen =
+              filteredSlashTemplates[Math.min(slashIdx, filteredSlashTemplates.length - 1)];
+            if (chosen) handleSelectSlashTemplate(chosen);
+            return;
+          }
+          if (e.key === "Escape" && activeSlash) {
+            e.preventDefault();
+            setDismissedSlashStart(activeSlash.start);
+            return;
+          }
+        } else if (e.key === "Escape" && (moreMenuOpen || templatesPopoverOpen)) {
           e.preventDefault();
           e.stopPropagation();
           setMoreMenuOpen(false);
+          setTemplatesPopoverOpen(false);
           return;
         } else if (e.key === "Escape" && hasActiveReply && onCancelReply) {
           e.preventDefault();
@@ -501,6 +705,7 @@ export const ChatMessageComposer = React.memo(
       const nextVal = e.target.value;
       const nextCaret = e.target.selectionStart ?? nextVal.length;
       setDismissedMentionStart(null);
+      setDismissedSlashStart(null);
       setCaretPos(nextCaret);
       updateText(nextVal);
     };
@@ -589,6 +794,152 @@ export const ChatMessageComposer = React.memo(
             <span>Contato</span>
           </Button>
         ) : null}
+
+        {workspaceId ? (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={() => {
+              setMoreMenuOpen(false);
+              setEmojiPopoverOpen(false);
+              setTemplatesPopoverOpen(true);
+            }}
+            disabled={sending}
+            title="Inserir template de mensagem (/)"
+            aria-label="Templates de Mensagens"
+            data-testid="composer-templates-btn"
+            className="h-8 px-2.5 text-xs gap-1.5 whitespace-nowrap"
+          >
+            <IconTemplate size={15} className="text-primary shrink-0" />
+            <span>Templates</span>
+          </Button>
+        ) : null}
+      </div>
+    ) : null;
+
+    const templatesPopover = templatesPopoverOpen ? (
+      <div
+        role="dialog"
+        aria-label="Inserir template de mensagem"
+        data-testid="composer-templates-popover"
+        className={cn(
+          "absolute bottom-full mb-2 z-30 border border-border bg-card shadow-xl rounded-xl p-2.5 space-y-2 animate-in fade-in zoom-in-95 duration-150",
+          isMobile ? "inset-x-0 w-full" : "left-0 w-80"
+        )}
+      >
+        <div className="flex items-center justify-between gap-2">
+          <div className="text-[11px] font-semibold text-foreground flex items-center gap-1.5">
+            <IconTemplate size={14} className="text-primary" />
+            <span>Templates de Mensagens</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setTemplatesPopoverOpen(false)}
+            aria-label="Fechar templates"
+            className="text-muted-foreground hover:text-foreground p-0.5"
+          >
+            <IconX size={13} />
+          </button>
+        </div>
+
+        <ClearableInput
+          placeholder="Buscar template ou /atalho..."
+          leftIcon={<IconSearch size={13} />}
+          value={templateSearch}
+          onChange={(e) => setTemplateSearch(e.target.value)}
+          onClear={() => setTemplateSearch("")}
+          className="h-7 text-xs"
+        />
+
+        <div className="max-h-52 overflow-y-auto divide-y divide-border/50 rounded-md border border-border/70 bg-background">
+          {loadingTemplates ? (
+            <div className="p-3 text-center text-xs text-muted-foreground">
+              Carregando templates...
+            </div>
+          ) : filteredPopoverTemplates.length === 0 ? (
+            <div className="p-3 text-center text-xs text-muted-foreground">
+              Nenhum template encontrado.
+            </div>
+          ) : (
+            filteredPopoverTemplates.map((tpl) => (
+              <button
+                key={tpl.id}
+                type="button"
+                onClick={() => handleSelectPopoverTemplate(tpl)}
+                data-testid={`composer-template-option-${tpl.key}`}
+                className="w-full text-left px-2.5 py-2 hover:bg-muted/60 transition-colors space-y-0.5"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-semibold text-xs text-foreground truncate">
+                    {tpl.title}
+                  </span>
+                  {tpl.shortcut ? (
+                    <span className="font-mono text-[10px] text-primary shrink-0">
+                      /{tpl.shortcut}
+                    </span>
+                  ) : null}
+                </div>
+                <p className="text-[11px] text-muted-foreground truncate">{tpl.body}</p>
+              </button>
+            ))
+          )}
+        </div>
+      </div>
+    ) : null;
+
+    const slashTemplatePopover = showSlashTemplatePopover ? (
+      <div
+        role="listbox"
+        aria-label="Sugestões de templates"
+        data-testid="composer-slash-template-popover"
+        className="absolute bottom-full left-0 right-0 mb-1.5 z-30 rounded-xl border border-border bg-card shadow-xl overflow-hidden animate-in fade-in zoom-in-95 duration-150"
+      >
+        <div className="px-2.5 py-1.5 border-b border-border bg-muted/30 text-[10px] font-mono uppercase tracking-wider text-muted-foreground flex items-center justify-between">
+          <span>Templates de Mensagens</span>
+          <span>↑↓ navegar · Enter inserir · Esc fechar</span>
+        </div>
+        <div className="max-h-48 overflow-y-auto divide-y divide-border/50">
+          {loadingTemplates && filteredSlashTemplates.length === 0 ? (
+            <div className="px-3 py-2 text-xs text-muted-foreground">
+              Carregando templates...
+            </div>
+          ) : (
+            filteredSlashTemplates.map((tpl, idx) => {
+              const active = idx === Math.min(slashIdx, filteredSlashTemplates.length - 1);
+              return (
+                <button
+                  key={tpl.id}
+                  type="button"
+                  role="option"
+                  aria-selected={active}
+                  onMouseEnter={() => setSlashIdx(idx)}
+                  onMouseDown={(ev) => {
+                    ev.preventDefault();
+                    handleSelectSlashTemplate(tpl);
+                  }}
+                  data-testid={`composer-slash-option-${tpl.key}`}
+                  className={cn(
+                    "w-full text-left px-3 py-2 transition-colors flex items-start justify-between gap-3",
+                    active ? "bg-primary/10 text-foreground" : "hover:bg-muted/50"
+                  )}
+                >
+                  <div className="min-w-0 space-y-0.5">
+                    <div className="font-semibold text-xs text-foreground truncate">
+                      {tpl.title}
+                    </div>
+                    <p className="text-[11px] text-muted-foreground truncate">{tpl.body}</p>
+                  </div>
+                  {tpl.shortcut ? (
+                    <span className="font-mono text-[11px] text-primary shrink-0">
+                      /{tpl.shortcut}
+                    </span>
+                  ) : null}
+                </button>
+              );
+            })
+          )}
+        </div>
       </div>
     ) : null;
 
@@ -623,7 +974,9 @@ export const ChatMessageComposer = React.memo(
       return (
         <div ref={moreMenuContainerRef} className="relative">
           {mentionPopover}
+          {slashTemplatePopover}
           {moreOptionsToolbar}
+          {templatesPopover}
           {emojiStickerPopover}
           <form
             onSubmit={handleFormSubmit}
@@ -746,6 +1099,7 @@ export const ChatMessageComposer = React.memo(
       >
         <div ref={moreMenuContainerRef} className="relative shrink-0">
           {moreOptionsToolbar}
+          {templatesPopover}
 
           <Button
             type="button"
@@ -815,6 +1169,7 @@ export const ChatMessageComposer = React.memo(
 
         <div className="relative flex-1 min-w-0 flex items-center">
           {mentionPopover}
+          {slashTemplatePopover}
           <textarea
             ref={textareaRef}
             rows={1}
