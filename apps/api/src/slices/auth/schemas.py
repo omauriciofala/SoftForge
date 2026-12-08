@@ -143,12 +143,43 @@ class OAuthCallbackResponse(BaseModel):
     is_new_user: bool = Field(..., description="Indica se uma nova conta foi criada ou se foi vinculada")
 
 
+class OAuthLinkedAccountResponse(BaseModel):
+    """Detalhe de conta OAuth vinculada ao usuário."""
+
+    provider: str
+    provider_email: str | None = None
+    linked_at: datetime | None = None
+
+
+class OAuthProviderStatusResponse(BaseModel):
+    """Disponibilidade de um provedor OAuth no servidor."""
+
+    enabled: bool
+    configured: bool
+
+
+class OAuthProvidersListResponse(BaseModel):
+    """Provedores sociais suportados e habilitados no login."""
+
+    google: OAuthProviderStatusResponse
+
+
+class OAuthLinkResultResponse(BaseModel):
+    """Resposta JSON após vincular uma conta OAuth a um usuário existente."""
+
+    linked: bool = True
+    provider: str
+    provider_email: str | None = None
+
+
 class UserSecuritySummaryResponse(BaseModel):
     """Resumo de métodos de acesso e sessões ativas do usuário autenticado."""
 
     email: EmailStr
     has_password: bool
     oauth_providers: list[str] = Field(default_factory=list)
+    oauth_accounts: list[OAuthLinkedAccountResponse] = Field(default_factory=list)
+    google_oauth_configured: bool = False
     active_sessions_count: int = 0
 
 

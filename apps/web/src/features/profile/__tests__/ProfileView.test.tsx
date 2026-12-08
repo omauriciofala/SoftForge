@@ -520,6 +520,13 @@ describe("App Minha Conta (/conta/*) — Perfil, Meu Feed, Endereço, Segurança
         email: "owner@softforge.local",
         has_password: true,
         oauth_providers: ["google"],
+        oauth_accounts: [
+          {
+            provider: "google",
+            provider_email: "owner.pessoal@gmail.com",
+          },
+        ],
+        google_oauth_configured: true,
         active_sessions_count: 3,
       },
     } as never);
@@ -532,10 +539,22 @@ describe("App Minha Conta (/conta/*) — Perfil, Meu Feed, Endereço, Segurança
       },
     } as never);
 
+    const deleteSpy = vi.spyOn(AXIOS_INSTANCE, "delete").mockResolvedValue({
+      data: {
+        email: "owner@softforge.local",
+        has_password: true,
+        oauth_providers: [],
+        oauth_accounts: [],
+        google_oauth_configured: true,
+        active_sessions_count: 3,
+      },
+    } as never);
+
     render(<ProfileView />);
 
     expect(screen.getByRole("heading", { name: "Alterar Senha" })).toBeInTheDocument();
     expect(await screen.findByText("Google")).toBeInTheDocument();
+    expect(screen.getByText("owner.pessoal@gmail.com")).toBeInTheDocument();
     expect(screen.getByTestId("profile-active-sessions-count").textContent).toBe("3");
 
     const revokeBtn = screen.getByRole("button", { name: /Encerrar outras sessões/i });
@@ -551,6 +570,14 @@ describe("App Minha Conta (/conta/*) — Perfil, Meu Feed, Endereço, Segurança
       expect(
         screen.getByText("2 outra(s) sessão(ões) encerrada(s) com sucesso.")
       ).toBeInTheDocument();
+    });
+
+    const unlinkBtn = screen.getByRole("button", { name: /Desvincular conta Google/i });
+    fireEvent.click(unlinkBtn);
+    await waitFor(() => {
+      expect(deleteSpy).toHaveBeenCalledWith("/api/v1/auth/me/oauth/google");
+      expect(screen.getByText("Conta Google desvinculada com sucesso.")).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: /Vincular conta Google/i })).toBeInTheDocument();
     });
   });
 

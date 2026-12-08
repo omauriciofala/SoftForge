@@ -47,6 +47,7 @@ class OAuthAccount(Base):
     )
     provider: Mapped[str] = mapped_column(String(50), nullable=False)  # "google", "github"
     provider_user_id: Mapped[str] = mapped_column(String(255), index=True, nullable=False)
+    provider_email: Mapped[str | None] = mapped_column(String(255), nullable=True)
 
     user: Mapped["User"] = relationship("User", back_populates="oauth_accounts")
 
