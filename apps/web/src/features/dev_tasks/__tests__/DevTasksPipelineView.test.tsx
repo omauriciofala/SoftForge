@@ -725,6 +725,10 @@ describe("DevTasksView — Pipeline de 6 Estágios, Subtarefas e Homologação",
     expect(await screen.findByText("WT6-CEF")).toBeInTheDocument();
     fireEvent.click(screen.getByText("Assistente de entrevista no Drawer"));
 
+    const drawer = await screen.findByRole("dialog", { name: /Conteúdo da tarefa WT6-CEF/i });
+    expect(within(drawer).getByText("Feature")).toHaveClass("uppercase");
+    expect(within(drawer).getByText("dev_tasks")).toBeInTheDocument();
+
     expect(await screen.findByTestId("drawer-interview-summary")).toBeInTheDocument();
     expect(screen.getByText("Renderizar a compilação estruturada na UI.")).toBeInTheDocument();
     expect(screen.getByTestId("drawer-execution-prompt")).toBeInTheDocument();
@@ -1311,6 +1315,16 @@ describe("DevTasksView — Pipeline de 6 Estágios, Subtarefas e Homologação",
 
     expect(await screen.findByText("H82-GLW")).toBeInTheDocument();
 
+    // Coluna unificada 'Tipo' com Tipo acima de Slice (sem coluna 'Slice' separada)
+    expect(screen.queryByRole("columnheader", { name: "Slice" })).toBeNull();
+    expect(screen.getByRole("columnheader", { name: "Tipo" })).toBeInTheDocument();
+    const row = screen.getByText("H82-GLW").closest("tr");
+    expect(row).not.toBeNull();
+    const typeTextEl = within(row!).getByText("Feature");
+    const sliceTextEl = within(row!).getByText("design_system");
+    expect(typeTextEl).toHaveClass("uppercase");
+    expect(typeTextEl.closest("td")).toBe(sliceTextEl.closest("td"));
+
     // Prova que DataTableCard atravessou array de filhos e aplicou IconBolt na coluna Ações
     const actionHeader = screen.getByRole("columnheader", { name: "Ações" });
     expect(actionHeader.querySelector("svg")).not.toBeNull();
@@ -1325,10 +1339,11 @@ describe("DevTasksView — Pipeline de 6 Estágios, Subtarefas e Homologação",
       name: "Configuração de colunas da tabela",
     });
     expect(within(dialog).getByLabelText("Ações")).toBeDisabled();
-    fireEvent.click(within(dialog).getByLabelText("Slice"));
-    expect(screen.queryByRole("columnheader", { name: "Slice" })).toBeNull();
+    expect(within(dialog).queryByLabelText("Slice")).toBeNull();
+    fireEvent.click(within(dialog).getByLabelText("Tipo"));
+    expect(screen.queryByRole("columnheader", { name: "Tipo" })).toBeNull();
     fireEvent.click(within(dialog).getByRole("button", { name: "Mostrar todas" }));
-    expect(screen.getByRole("columnheader", { name: "Slice" })).toBeInTheDocument();
+    expect(screen.getByRole("columnheader", { name: "Tipo" })).toBeInTheDocument();
   });
 
   it("DLL-SYN — canDeleteDevTask respeita RBAC por papel e estágio", () => {

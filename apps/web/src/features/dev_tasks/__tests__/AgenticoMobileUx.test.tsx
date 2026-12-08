@@ -161,6 +161,7 @@ describe("RBX-WLL — App Agêntico Mobile-First (Tarefas Cards + Agentes Switch
     const mobileCards = await screen.findByTestId("dev-tasks-mobile-cards");
     expect(mobileCards).toHaveTextContent("MOB-401");
     expect(mobileCards).toHaveTextContent("Ajustar card mobile de Tarefas");
+    expect(mobileCards).toHaveTextContent("Feature · core");
 
     fireEvent.click(screen.getByRole("button", { name: /Homologação/i }));
     expect(mockNavigate).toHaveBeenCalledWith("/ia/tarefas/homologacao");
