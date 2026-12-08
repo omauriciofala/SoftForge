@@ -1,12 +1,22 @@
+import asyncio
+import json
+import time
 import uuid
+from collections.abc import AsyncIterator
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, File, Form, Path, Query, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, Header, Path, Query, Request, UploadFile, status
+from fastapi.responses import StreamingResponse
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+import src.core.database as core_db
 from src.core.database import get_db
+from src.core.errors import ForbiddenException
+from src.slices.apikeys.dependencies import get_current_api_key
 from src.slices.auth.dependencies import get_current_user
 from src.slices.auth.models import User
+from src.slices.conversa.events_bus import subscribe_conversa_events
 from src.slices.conversa.schemas import (
     ConversaAgentConfigResponse,
     ConversaAgentConfigUpdate,
@@ -50,6 +60,9 @@ from src.slices.conversa.schemas import (
     ConversaMessageDetailsUpdate,
     ConversaMessageReactionRequest,
     ConversaMessageReactionResponse,
+    ConversaMessageTemplateCreate,
+    ConversaMessageTemplateResponse,
+    ConversaMessageTemplateUpdate,
     ConversaMetaDiscoverRequest,
     ConversaPersonLookupItem,
     ConversaResultsSummaryResponse,
@@ -95,6 +108,7 @@ from src.slices.conversa.service import (
     create_group,
     create_group_message,
     create_lead,
+    create_message_template,
     create_or_get_thread,
     create_social_interaction,
     create_social_post,
@@ -106,6 +120,7 @@ from src.slices.conversa.service import (
     delete_contact,
     delete_favorite_folder,
     delete_lead,
+    delete_message_template,
     delete_sticker,
     delete_sticker_pack,
     delete_template,
@@ -130,6 +145,7 @@ from src.slices.conversa.service import (
     list_groups,
     list_lab_runs,
     list_leads,
+    list_message_templates,
     list_social_interactions,
     list_social_posts,
     list_sticker_packs,
@@ -143,6 +159,7 @@ from src.slices.conversa.service import (
     react_to_thread_message,
     remove_item_from_favorite_folder,
     reply_to_social_interaction,
+    reset_message_template,
     run_lab_simulation,
     search_persons_for_contact_link,
     send_thread_message,
@@ -158,6 +175,7 @@ from src.slices.conversa.service import (
     update_group,
     update_group_message_details,
     update_lead,
+    update_message_template,
     update_social_interaction_status,
     update_sticker,
     update_sticker_pack,
@@ -1707,6 +1725,224 @@ async def react_to_thread_message_endpoint(
         req.emoji,
         sender_user_id=membership.user_id,
     )
+
+
+# =========================================================================
+# 10. Tempo Real (SSE via Redis Pub/Sub `/workspaces/{workspace_id}/conversa/events`)
+# =========================================================================
+
+
+async def _authorize_conversa_sse(
+    workspace_id: uuid.UUID,
+    request: Request,
+    authorization: str | None,
+    x_api_key: str | None,
+) -> WorkspaceMember:
+    """Valida autenticação e papel MEMBER em sessão curta para não prender o pool durante SSE."""
+    from src.slices.workspaces.models import ROLE_HIERARCHY
+
+    async with core_db.AsyncSessionLocal() as session:
+        current_user = await get_current_user(
+            request=request,
+            session=session,
+            authorization=authorization,
+            x_api_key=x_api_key,
+        )
+        api_key = get_current_api_key()
+        if api_key and api_key.workspace_id != workspace_id:
+            raise ForbiddenException(
+                message="Esta chave de API não possui autorização para operar neste workspace."
+            )
+
+        stmt = select(WorkspaceMember).where(
+            WorkspaceMember.workspace_id == workspace_id,
+            WorkspaceMember.user_id == current_user.id,
+        )
+        member = (await session.execute(stmt)).scalar_one_or_none()
+        if not member:
+            raise ForbiddenException(message="Você não é membro deste workspace")
+
+        if ROLE_HIERARCHY.get(member.role, 0) < ROLE_HIERARCHY.get(WorkspaceRole.MEMBER, 0):
+            raise ForbiddenException(
+                message=f"Esta ação requer papel mínimo '{WorkspaceRole.MEMBER.value}'. Seu papel atual é '{member.role.value}'."
+            )
+
+        if member.role != WorkspaceRole.OWNER:
+            try:
+                from src.slices.pessoas.models import PessoasPerson
+            except ImportError:
+                PessoasPerson = None  # type: ignore[assignment,misc]
+
+            if PessoasPerson is not None:
+                person_row = (
+                    await session.execute(
+                        select(PessoasPerson.status, PessoasPerson.is_trashed).where(
+                            PessoasPerson.workspace_id == workspace_id,
+                            PessoasPerson.user_id == current_user.id,
+                        )
+                    )
+                ).first()
+                if person_row is not None:
+                    p_status, p_trashed = person_row
+                    if p_trashed or p_status in ("blocked", "inactive"):
+                        raise ForbiddenException(
+                            message="Seu acesso a este workspace está suspenso pois o cadastro em Pessoas encontra-se inativo ou bloqueado."
+                        )
+
+        return member
+
+
+@router.get(
+    "/workspaces/{workspace_id}/conversa/events",
+    summary="Stream SSE em tempo real de eventos do App Conversa",
+)
+async def stream_conversa_events_endpoint(
+    workspace_id: Annotated[uuid.UUID, Path(description="ID do Workspace")],
+    request: Request,
+    authorization: Annotated[str | None, Header()] = None,
+    x_api_key: Annotated[str | None, Header(alias="X-API-Key")] = None,
+    once: bool = Query(default=False, description="Fecha o stream após o handshake inicial (uso em testes)."),
+    max_events: int | None = Query(default=None, ge=1, le=50, description="Encerra após N eventos recebidos."),
+    timeout_seconds: float | None = Query(
+        default=None,
+        gt=0,
+        le=30,
+        description="Tempo máximo de espera do stream antes de encerrar.",
+    ),
+) -> StreamingResponse:
+    await _authorize_conversa_sse(workspace_id, request, authorization, x_api_key)
+
+    async def event_generator() -> AsyncIterator[str]:
+        ready_payload = json.dumps({"workspace_id": str(workspace_id)})
+        yield f"event: ready\ndata: {ready_payload}\n\n"
+        if once and max_events is None:
+            return
+
+        started = time.monotonic()
+        emitted = 0
+        sub_gen = subscribe_conversa_events(workspace_id, heartbeat_seconds=20.0)
+        try:
+            async for ev in sub_gen:
+                if await request.is_disconnected():
+                    break
+                if timeout_seconds is not None and (time.monotonic() - started) >= timeout_seconds:
+                    break
+                if ev is None:
+                    yield ": heartbeat\n\n"
+                    continue
+                ev_type = str(ev.get("type") or "message")
+                ev_data = json.dumps(ev.get("data") or {}, default=str)
+                yield f"event: {ev_type}\ndata: {ev_data}\n\n"
+                emitted += 1
+                if max_events is not None and emitted >= max_events:
+                    break
+        except asyncio.CancelledError:
+            pass
+        finally:
+            aclose = getattr(sub_gen, "aclose", None)
+            if callable(aclose):
+                await aclose()
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache, no-transform",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
+# =========================================================================
+# 9. Templates de Mensagens (`/workspaces/{workspace_id}/conversa/message-templates`)
+# =========================================================================
+
+
+@router.get(
+    "/workspaces/{workspace_id}/conversa/message-templates",
+    response_model=list[ConversaMessageTemplateResponse],
+    summary="Listar templates de mensagens (sistema e equipe) do App Conversa",
+)
+async def list_message_templates_endpoint(
+    workspace_id: uuid.UUID,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.VIEWER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+    category: str | None = Query(default=None),
+    only_active: bool = Query(default=False),
+    q: str | None = Query(default=None),
+) -> list[ConversaMessageTemplateResponse]:
+    _ = membership
+    return await list_message_templates(
+        session,
+        workspace_id,
+        category=category,
+        only_active=only_active,
+        q=q,
+    )
+
+
+@router.post(
+    "/workspaces/{workspace_id}/conversa/message-templates",
+    response_model=ConversaMessageTemplateResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Criar novo template de mensagem personalizado no Workspace",
+)
+async def create_message_template_endpoint(
+    workspace_id: uuid.UUID,
+    req: ConversaMessageTemplateCreate,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> ConversaMessageTemplateResponse:
+    _ = membership
+    return await create_message_template(session, workspace_id, req)
+
+
+@router.patch(
+    "/workspaces/{workspace_id}/conversa/message-templates/{template_id}",
+    response_model=ConversaMessageTemplateResponse,
+    summary="Atualizar template de mensagem (sistema ou equipe)",
+)
+async def update_message_template_endpoint(
+    workspace_id: uuid.UUID,
+    template_id: uuid.UUID,
+    req: ConversaMessageTemplateUpdate,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> ConversaMessageTemplateResponse:
+    _ = membership
+    return await update_message_template(session, workspace_id, template_id, req)
+
+
+@router.post(
+    "/workspaces/{workspace_id}/conversa/message-templates/{template_id}/reset",
+    response_model=ConversaMessageTemplateResponse,
+    summary="Restaurar texto padrão de template de sistema",
+)
+async def reset_message_template_endpoint(
+    workspace_id: uuid.UUID,
+    template_id: uuid.UUID,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> ConversaMessageTemplateResponse:
+    _ = membership
+    return await reset_message_template(session, workspace_id, template_id)
+
+
+@router.delete(
+    "/workspaces/{workspace_id}/conversa/message-templates/{template_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Excluir template de mensagem personalizado",
+)
+async def delete_message_template_endpoint(
+    workspace_id: uuid.UUID,
+    template_id: uuid.UUID,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> None:
+    _ = membership
+    await delete_message_template(session, workspace_id, template_id)
+
 
 
 

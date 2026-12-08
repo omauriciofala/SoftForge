@@ -694,6 +694,28 @@ type SendMessageRequest struct {
 	MentionAll        bool     `json:"mention_all,omitempty"`
 }
 
+func classifyGroupSendError(err error) (code string, message string, isForbidden bool) {
+	if err == nil {
+		return "", "", false
+	}
+	lowerErr := strings.ToLower(err.Error())
+	if strings.Contains(lowerErr, "not-in-group") ||
+		strings.Contains(lowerErr, "not a participant") ||
+		strings.Contains(lowerErr, "not participant") ||
+		strings.Contains(lowerErr, "401") ||
+		strings.Contains(lowerErr, "404") {
+		return "not_participant", "Você não pode enviar mensagens porque não participa mais deste grupo.", true
+	}
+	if strings.Contains(lowerErr, "403") ||
+		strings.Contains(lowerErr, "forbidden") ||
+		strings.Contains(lowerErr, "not-authorized") ||
+		strings.Contains(lowerErr, "not authorized") ||
+		strings.Contains(lowerErr, "announce") {
+		return "admins_only", "Somente administradores podem enviar mensagens neste grupo.", true
+	}
+	return "", "", false
+}
+
 func (s *GatewayServer) handleSendMessage(w http.ResponseWriter, r *http.Request) {
 	instanceID := r.PathValue("id")
 	var req SendMessageRequest
@@ -903,6 +925,15 @@ func (s *GatewayServer) handleSendMessage(w http.ResponseWriter, r *http.Request
 	resp, err := client.SendMessage(r.Context(), recipientJID, msg)
 	if err != nil {
 		s.logger.Errorf("Erro ao enviar mensagem para %s (%s): %v", req.To, recipientJID, err)
+		if recipientJID.Server == types.GroupServer {
+			if code, msgText, isForbidden := classifyGroupSendError(err); isForbidden {
+				respondJSON(w, http.StatusForbidden, map[string]any{
+					"error": msgText,
+					"code":  code,
+				})
+				return
+			}
+		}
 		respondError(w, http.StatusInternalServerError, fmt.Sprintf("Erro ao enviar mensagem: %v", err))
 		return
 	}
@@ -955,11 +986,15 @@ func (s *GatewayServer) handleSyncSession(w http.ResponseWriter, r *http.Request
 				Subject:          subject,
 				ParticipantCount: pCount,
 			})
+			isAnnounce, meIsAdmin, isParticipant := s.resolveGroupPermissionMeta(client, g)
 			groupsPayload = append(groupsPayload, map[string]any{
 				"group_jid":         g.JID.String(),
 				"subject":           subject,
 				"description":       g.GroupTopic.Topic,
 				"participant_count": pCount,
+				"is_announce":       isAnnounce,
+				"me_is_admin":       meIsAdmin,
+				"is_participant":    isParticipant,
 			})
 		}
 	} else {
@@ -1730,6 +1765,11 @@ func (s *GatewayServer) handleWhatsAppEvent(sess *InstanceSession, rawEv any) {
 			"picture_id":  evt.PictureID,
 			"timestamp":   evt.Timestamp.Format(time.RFC3339),
 		})
+
+	case *events.GroupInfo:
+		if evt.Announce != nil || len(evt.Promote) > 0 || len(evt.Demote) > 0 || len(evt.Leave) > 0 || len(evt.Join) > 0 || evt.Name != nil || evt.Topic != nil {
+			go s.handleGroupInfoEvent(sess, evt)
+		}
 
 	case *events.HistorySync:
 		if evt.Data == nil {
@@ -3140,6 +3180,85 @@ func (s *GatewayServer) handleGetAvatar(w http.ResponseWriter, r *http.Request) 
 	}
 
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *GatewayServer) handleGroupInfoEvent(sess *InstanceSession, evt *events.GroupInfo) {
+	if sess == nil || evt == nil {
+		return
+	}
+	sess.mu.RLock()
+	client := sess.Client
+	sess.mu.RUnlock()
+	if client == nil || !client.IsLoggedIn() {
+		return
+	}
+
+	payload := map[string]any{
+		"instance_id": sess.InstanceID,
+		"group_jid":   evt.JID.String(),
+		"timestamp":   evt.Timestamp.Format(time.RFC3339),
+	}
+	if evt.Name != nil && strings.TrimSpace(evt.Name.Name) != "" {
+		payload["subject"] = strings.TrimSpace(evt.Name.Name)
+	}
+	if evt.Topic != nil {
+		payload["description"] = evt.Topic.Topic
+	}
+
+	for _, leftJID := range evt.Leave {
+		if s.isOwnJIDMatch(client, leftJID) {
+			payload["is_participant"] = false
+			payload["me_is_admin"] = false
+			s.sendWebhook("whatsapp.group.updated", payload)
+			return
+		}
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+	defer cancel()
+
+	gInfo, err := client.GetGroupInfo(ctx, evt.JID)
+	if err == nil && gInfo != nil {
+		isAnnounce, meIsAdmin, isParticipant := s.resolveGroupPermissionMeta(client, gInfo)
+		if evt.Announce != nil {
+			isAnnounce = evt.Announce.IsAnnounce
+		}
+		subject := strings.TrimSpace(gInfo.GroupName.Name)
+		if subject == "" {
+			if sName, ok := payload["subject"].(string); ok && sName != "" {
+				subject = sName
+			} else {
+				subject = evt.JID.String()
+			}
+		}
+		pCount := len(gInfo.Participants)
+		s.groupCache.Store(evt.JID.String(), groupMeta{
+			Subject:          subject,
+			ParticipantCount: pCount,
+		})
+		payload["subject"] = subject
+		payload["description"] = gInfo.GroupTopic.Topic
+		payload["participant_count"] = pCount
+		payload["is_announce"] = isAnnounce
+		payload["me_is_admin"] = meIsAdmin
+		payload["is_participant"] = isParticipant
+		s.sendWebhook("whatsapp.group.updated", payload)
+		return
+	}
+
+	if err != nil {
+		if code, _, isForbidden := classifyGroupSendError(err); isForbidden && code == "not_participant" {
+			payload["is_participant"] = false
+			payload["me_is_admin"] = false
+			s.sendWebhook("whatsapp.group.updated", payload)
+			return
+		}
+	}
+
+	if evt.Announce != nil {
+		payload["is_announce"] = evt.Announce.IsAnnounce
+		s.sendWebhook("whatsapp.group.updated", payload)
+	}
 }
 
 func respondJSON(w http.ResponseWriter, statusCode int, data any) {

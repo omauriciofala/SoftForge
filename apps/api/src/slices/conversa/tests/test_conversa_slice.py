@@ -4783,6 +4783,245 @@ async def test_group_sender_stamp_profile_name_toggle_and_inbox_real_sender_name
     assert t_reply.json()["quoted_sender_name"] == "Mauricio Perfil"
 
 
+@pytest.mark.asyncio
+async def test_conversa_group_send_restrictions_and_realtime_webhook(
+    client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Valida sync de is_announce/me_is_admin/is_participant, bloqueio 403 e tempo real via webhook."""
+    import asyncio
+
+    import httpx
+
+    from src.slices.conversa.events_bus import clear_local_subscribers, subscribe_conversa_events
+
+    clear_local_subscribers()
+
+    gw_state: dict[str, Any] = {
+        "is_announce": True,
+        "me_is_admin": False,
+        "is_participant": True,
+        "send_forbidden": False,
+        "send_calls": 0,
+    }
+    real_async_client = httpx.AsyncClient
+
+    def _gw_handler(request: httpx.Request) -> httpx.Response:
+        url_str = str(request.url)
+        if request.method == "GET" and "/groups/" in url_str:
+            return httpx.Response(
+                200,
+                json={
+                    "jid": "120363420947227490@g.us",
+                    "subject": "AVISOS - 2 LGND MA",
+                    "participant_count": 2,
+                    "is_announce": gw_state["is_announce"],
+                    "me_is_admin": gw_state["me_is_admin"],
+                    "is_participant": gw_state["is_participant"],
+                    "participants": [
+                        {
+                            "jid": "559999990001@s.whatsapp.net",
+                            "lid": "",
+                            "phone": "559999990001",
+                            "name": "Admin",
+                            "is_admin": True,
+                            "is_super_admin": True,
+                            "is_me": False,
+                        },
+                        {
+                            "jid": "559985383744@s.whatsapp.net",
+                            "lid": "",
+                            "phone": "559985383744",
+                            "name": "M&M Representacoes",
+                            "is_admin": gw_state["me_is_admin"],
+                            "is_super_admin": False,
+                            "is_me": True,
+                        },
+                    ],
+                },
+            )
+        if request.method == "POST" and "/messages" in url_str:
+            gw_state["send_calls"] += 1
+            if gw_state["send_forbidden"]:
+                return httpx.Response(
+                    403,
+                    json={
+                        "error": "Somente administradores podem enviar mensagens neste grupo.",
+                        "code": "admins_only",
+                    },
+                )
+            return httpx.Response(201, json={"message_id": f"WA_GRP_{gw_state['send_calls']}"})
+        return httpx.Response(200, json={"ok": True})
+
+    transport = httpx.MockTransport(_gw_handler)
+
+    class _PatchedClient(real_async_client):
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            kwargs["transport"] = transport
+            super().__init__(*args, **kwargs)
+
+    monkeypatch.setattr(httpx, "AsyncClient", _PatchedClient)
+
+    ws_id, headers = await _setup_workspace(client, "grp-restrict")
+
+    inst_resp = await client.post(
+        f"/api/v1/workspaces/{ws_id}/whatsapp/instances",
+        json={"name": "M&M Representacoes", "phone_number": "559985383744"},
+        headers=headers,
+    )
+    assert inst_resp.status_code in (200, 201)
+    inst_id = inst_resp.json()["id"]
+    await client.post(
+        "/api/v1/whatsapp/webhook",
+        json={
+            "event": "whatsapp.instance.connected",
+            "payload": {
+                "instance_id": inst_id,
+                "phone": "559985383744",
+                "jid": "559985383744@s.whatsapp.net",
+            },
+        },
+    )
+
+    grp_resp = await client.post(
+        f"/api/v1/workspaces/{ws_id}/conversa/groups",
+        json={
+            "group_jid": "120363420947227490@g.us",
+            "instance_name": "M&M Representacoes",
+            "subject": "AVISOS - 2 LGND MA",
+            "participant_count": 2,
+            "is_monitored": True,
+        },
+        headers=headers,
+    )
+    assert grp_resp.status_code == 201
+    group_id = grp_resp.json()["id"]
+    assert grp_resp.json()["can_send_messages"] is True
+
+    async def _fetch_group() -> dict[str, Any]:
+        res = await client.get(f"/api/v1/workspaces/{ws_id}/conversa/groups", headers=headers)
+        assert res.status_code == 200, res.text
+        matched = [g for g in res.json() if g["id"] == group_id]
+        assert len(matched) == 1
+        return matched[0]
+
+    # 1. GET /participants sincroniza is_announce=True, me_is_admin=False -> can_send_messages=False
+    parts_resp = await client.get(
+        f"/api/v1/workspaces/{ws_id}/conversa/groups/{group_id}/participants",
+        headers=headers,
+    )
+    assert parts_resp.status_code == 200
+
+    g_json = await _fetch_group()
+    assert g_json["is_announce"] is True
+    assert g_json["me_is_admin"] is False
+    assert g_json["is_participant"] is True
+    assert g_json["can_send_messages"] is False
+    assert g_json["send_restriction_reason"] == "admins_only"
+
+    # 2. Envio bloqueado com HTTP 403 sem chamar gateway
+    send_blocked = await client.post(
+        f"/api/v1/workspaces/{ws_id}/conversa/groups/{group_id}/messages",
+        json={"body": "Tentativa não-admin"},
+        headers=headers,
+    )
+    assert send_blocked.status_code == 403
+    assert gw_state["send_calls"] == 0
+
+    # 3. Webhook whatsapp.group.updated promove instância a admin e emite SSE group.updated
+    sub = subscribe_conversa_events(ws_id)
+    ev_task = asyncio.create_task(anext(sub))
+    await asyncio.sleep(0.02)
+    try:
+        wh_promote = await client.post(
+            "/api/v1/whatsapp/webhook",
+            json={
+                "event": "whatsapp.group.updated",
+                "payload": {
+                    "instance_id": inst_id,
+                    "group_jid": "120363420947227490@g.us",
+                    "subject": "AVISOS - 2 LGND MA",
+                    "participant_count": 2,
+                    "is_announce": True,
+                    "me_is_admin": True,
+                    "is_participant": True,
+                },
+            },
+        )
+        assert wh_promote.status_code == 200
+        sse_ev = await asyncio.wait_for(ev_task, timeout=2.0)
+        assert sse_ev is not None
+        assert sse_ev["type"] == "group.updated"
+        assert sse_ev["data"]["can_send_messages"] is True
+    finally:
+        if not ev_task.done():
+            ev_task.cancel()
+
+    send_admin_ok = await client.post(
+        f"/api/v1/workspaces/{ws_id}/conversa/groups/{group_id}/messages",
+        json={"body": "Aviso oficial do admin"},
+        headers=headers,
+    )
+    assert send_admin_ok.status_code == 201, send_admin_ok.text
+    assert gw_state["send_calls"] == 1
+
+    # 4. Webhook marca saída da instância -> bloqueia com not_participant
+    wh_leave = await client.post(
+        "/api/v1/whatsapp/webhook",
+        json={
+            "event": "whatsapp.group.updated",
+            "payload": {
+                "instance_id": inst_id,
+                "group_jid": "120363420947227490@g.us",
+                "is_participant": False,
+                "me_is_admin": False,
+            },
+        },
+    )
+    assert wh_leave.status_code == 200
+
+    grp_left = await _fetch_group()
+    assert grp_left["can_send_messages"] is False
+    assert grp_left["send_restriction_reason"] == "not_participant"
+
+    send_left_blocked = await client.post(
+        f"/api/v1/workspaces/{ws_id}/conversa/groups/{group_id}/messages",
+        json={"body": "Não participo mais"},
+        headers=headers,
+    )
+    assert send_left_blocked.status_code == 403
+    assert gw_state["send_calls"] == 1
+
+    # 5. Fallback em voo: grupo liberado localmente, mas gateway responde 403 admins_only
+    await client.post(
+        "/api/v1/whatsapp/webhook",
+        json={
+            "event": "whatsapp.group.updated",
+            "payload": {
+                "instance_id": inst_id,
+                "group_jid": "120363420947227490@g.us",
+                "is_announce": False,
+                "me_is_admin": False,
+                "is_participant": True,
+            },
+        },
+    )
+    gw_state["send_forbidden"] = True
+    send_inflight_403 = await client.post(
+        f"/api/v1/workspaces/{ws_id}/conversa/groups/{group_id}/messages",
+        json={"body": "Mudou em voo"},
+        headers=headers,
+    )
+    assert send_inflight_403.status_code == 403
+    assert gw_state["send_calls"] == 2
+
+    grp_after_403 = await _fetch_group()
+    assert grp_after_403["is_announce"] is True
+    assert grp_after_403["me_is_admin"] is False
+    assert grp_after_403["can_send_messages"] is False
+
+
+
 
 
 

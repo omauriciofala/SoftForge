@@ -271,36 +271,28 @@ async def get_active_provisional_codes(workspace_id: uuid.UUID) -> set[str]:
     return codes
 
 
-async def find_agent_session_for_caller(
-    workspace_id: uuid.UUID,
+_CONSOLE_PROFILES = frozenset({"host_bash", "container_shell"})
+
+
+def _match_pty_session_in_list(
+    sessions: list[dict[str, Any]],
     *,
     session_id: str | None = None,
     caller_pids: list[int] | None = None,
-) -> tuple[str, str | None] | None:
-    """Identifica a sessão PTY de agente (session_id, provisional_code) associada ao chamador."""
-    ws_str = str(workspace_id)
-    bridge_res = await _bridge_rpc({"cmd": "list", "workspace_id": ws_str}, timeout=1.5)
-    if not bridge_res or not bridge_res.get("ok"):
+) -> dict[str, Any] | None:
+    if not sessions:
         return None
-
-    agent_sessions = [
-        raw
-        for raw in bridge_res.get("sessions", [])
-        if _is_agent_profile(str(raw.get("profile", ""))) and bool(raw.get("is_alive", True))
-    ]
-    if not agent_sessions:
-        return None
-
-    matched: dict[str, Any] | None = None
     if session_id:
         matched = next(
-            (s for s in agent_sessions if str(s.get("id", "")) == session_id),
+            (s for s in sessions if str(s.get("id", "")) == session_id),
             None,
         )
+        if matched is not None:
+            return matched
 
-    if matched is None and caller_pids:
+    if caller_pids:
         by_pid: dict[int, dict[str, Any]] = {}
-        for s in agent_sessions:
+        for s in sessions:
             try:
                 spid = int(s.get("pid", 0) or 0)
             except (TypeError, ValueError):
@@ -309,14 +301,68 @@ async def find_agent_session_for_caller(
                 by_pid[spid] = s
         for cpid in caller_pids:
             if cpid in by_pid:
-                matched = by_pid[cpid]
-                break
+                return by_pid[cpid]
+    return None
+
+
+async def find_caller_pty_session_info(
+    workspace_id: uuid.UUID,
+    *,
+    session_id: str | None = None,
+    caller_pids: list[int] | None = None,
+) -> tuple[str, str | None, str | None] | None:
+    """Identifica sessão PTY viva (session_id, provisional_code, profile) associada ao chamador."""
+    ws_str = str(workspace_id)
+    bridge_res = await _bridge_rpc({"cmd": "list", "workspace_id": ws_str}, timeout=1.5)
+    if not bridge_res or not bridge_res.get("ok"):
+        return None
+
+    alive_sessions = [
+        raw for raw in bridge_res.get("sessions", []) if bool(raw.get("is_alive", True))
+    ]
+    if not alive_sessions:
+        return None
+
+    agent_sessions = [
+        raw for raw in alive_sessions if _is_agent_profile(str(raw.get("profile", "")))
+    ]
+    matched = _match_pty_session_in_list(
+        agent_sessions, session_id=session_id, caller_pids=caller_pids
+    )
+    if matched is None:
+        console_sessions = [
+            raw
+            for raw in alive_sessions
+            if str(raw.get("profile", "")).strip().lower() in _CONSOLE_PROFILES
+        ]
+        matched = _match_pty_session_in_list(
+            console_sessions, session_id=session_id, caller_pids=caller_pids
+        )
 
     if not matched:
         return None
 
     sid = str(matched["id"])
     prov = _get_stored_provisional_code(sid, str(matched.get("title") or ""))
+    profile = str(matched.get("profile") or "").strip() or None
+    return sid, prov, profile
+
+
+async def find_agent_session_for_caller(
+    workspace_id: uuid.UUID,
+    *,
+    session_id: str | None = None,
+    caller_pids: list[int] | None = None,
+) -> tuple[str, str | None] | None:
+    """Identifica a sessão PTY (session_id, provisional_code) associada ao chamador."""
+    info = await find_caller_pty_session_info(
+        workspace_id=workspace_id,
+        session_id=session_id,
+        caller_pids=caller_pids,
+    )
+    if not info:
+        return None
+    sid, prov, _ = info
     return sid, prov
 
 

@@ -13,7 +13,22 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input";
 import { useAuth } from "@/features/auth/AuthContext";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
-import { type UserSecuritySummary, getMySecurity, revokeOtherSessions } from "./profileApi";
+import {
+  type UserSecuritySummary,
+  authorizeLinkOAuthAccount,
+  getMySecurity,
+  revokeOtherSessions,
+  unlinkOAuthAccount,
+} from "./profileApi";
+
+const OAUTH_LINK_ERROR_MESSAGES: Record<string, string> = {
+  already_linked: "Esta conta Google já está vinculada a outro usuário do SoftForge.",
+  cancelled: "Vínculo com o Google cancelado.",
+  not_configured: "Login/Vínculo com Google ainda não está configurado neste servidor.",
+  unverified_email: "O e-mail da conta Google precisa estar verificado.",
+  session_mismatch: "Sua sessão mudou durante o vínculo. Tente novamente.",
+  oauth_failed: "Não foi possível concluir o vínculo com o Google.",
+};
 
 const PROVIDER_LABELS: Record<string, string> = {
   google: "Google",
@@ -38,6 +53,12 @@ export const ProfileSecuritySection: React.FC = () => {
   const [security, setSecurity] = useState<UserSecuritySummary | null>(null);
   const [loadingSecurity, setLoadingSecurity] = useState(false);
   const [revokingOthers, setRevokingOthers] = useState(false);
+  const [linkingGoogle, setLinkingGoogle] = useState(false);
+  const [unlinkingGoogle, setUnlinkingGoogle] = useState(false);
+  const [oauthFeedback, setOauthFeedback] = useState<{
+    type: "success" | "error";
+    text: string;
+  } | null>(null);
   const [sessionsFeedback, setSessionsFeedback] = useState<{
     type: "success" | "error";
     text: string;
@@ -58,6 +79,34 @@ export const ProfileSecuritySection: React.FC = () => {
   useEffect(() => {
     void loadSecurity();
   }, [loadSecurity]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    const linked = params.get("oauth_linked");
+    const oauthErr = params.get("oauth_error");
+    if (!linked && !oauthErr) return;
+
+    if (linked) {
+      setOauthFeedback({
+        type: "success",
+        text: `Conta ${formatProviderName(linked)} vinculada com sucesso! Você já pode usá-la para fazer login.`,
+      });
+    } else if (oauthErr) {
+      setOauthFeedback({
+        type: "error",
+        text:
+          OAUTH_LINK_ERROR_MESSAGES[oauthErr] ||
+          "Não foi possível vincular a conta Google.",
+      });
+    }
+
+    params.delete("oauth_linked");
+    params.delete("oauth_error");
+    const nextSearch = params.toString();
+    const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ""}${window.location.hash}`;
+    window.history.replaceState({}, "", nextUrl);
+  }, []);
 
   const handleChangePassword = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -122,7 +171,45 @@ export const ProfileSecuritySection: React.FC = () => {
     }
   };
 
+  const handleLinkGoogle = async () => {
+    setLinkingGoogle(true);
+    setOauthFeedback(null);
+    try {
+      const { authorization_url } = await authorizeLinkOAuthAccount("google", "/conta/seguranca");
+      window.location.assign(authorization_url);
+    } catch (err: unknown) {
+      const msg =
+        (err as { response?: { data?: { message?: string } } })?.response?.data
+          ?.message || "Não foi possível iniciar o vínculo com o Google.";
+      setOauthFeedback({ type: "error", text: msg });
+      setLinkingGoogle(false);
+    }
+  };
+
+  const handleUnlinkGoogle = async () => {
+    setUnlinkingGoogle(true);
+    setOauthFeedback(null);
+    try {
+      const updated = await unlinkOAuthAccount("google");
+      setSecurity(updated);
+      setOauthFeedback({
+        type: "success",
+        text: "Conta Google desvinculada com sucesso.",
+      });
+    } catch (err: unknown) {
+      const msg =
+        (err as { response?: { data?: { message?: string } } })?.response?.data
+          ?.message || "Não foi possível desvincular a conta Google.";
+      setOauthFeedback({ type: "error", text: msg });
+    } finally {
+      setUnlinkingGoogle(false);
+    }
+  };
+
   const activeCount = security?.active_sessions_count ?? 1;
+  const isGoogleLinked = Boolean(security?.oauth_providers?.includes("google"));
+  const googleAccount = security?.oauth_accounts?.find((acc) => acc.provider === "google");
+  const isGoogleConfigured = security?.google_oauth_configured ?? true;
   const oauthLabel =
     security && security.oauth_providers.length > 0
       ? security.oauth_providers.map(formatProviderName).join(", ")
@@ -279,7 +366,62 @@ export const ProfileSecuritySection: React.FC = () => {
                 <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground block">
                   Contas Conectadas (OAuth)
                 </span>
-                <span className="font-medium text-foreground">{oauthLabel}</span>
+                <span className="font-medium text-foreground block">{oauthLabel}</span>
+                {googleAccount?.provider_email && (
+                  <span className="text-[11px] text-muted-foreground block break-all mt-0.5">
+                    {googleAccount.provider_email}
+                  </span>
+                )}
+              </div>
+
+              {oauthFeedback && (
+                <div
+                  className={
+                    oauthFeedback.type === "success"
+                      ? "rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-2 text-[11px] text-emerald-700 dark:text-emerald-300 flex items-center gap-2"
+                      : "rounded-md border border-destructive/40 bg-destructive/10 px-2.5 py-2 text-[11px] text-destructive flex items-center gap-2"
+                  }
+                >
+                  {oauthFeedback.type === "success" ? (
+                    <IconCheck size={14} className="shrink-0" />
+                  ) : (
+                    <IconAlertTriangle size={14} className="shrink-0" />
+                  )}
+                  <span>{oauthFeedback.text}</span>
+                </div>
+              )}
+
+              <div className="pt-1 flex flex-col gap-1.5">
+                {isGoogleLinked ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={loadingSecurity || unlinkingGoogle}
+                    onClick={() => void handleUnlinkGoogle()}
+                    className="w-full text-xs"
+                  >
+                    {unlinkingGoogle ? "Desvinculando Google..." : "Desvincular conta Google"}
+                  </Button>
+                ) : (
+                  <>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={loadingSecurity || linkingGoogle || !isGoogleConfigured}
+                      onClick={() => void handleLinkGoogle()}
+                      className="w-full text-xs"
+                    >
+                      {linkingGoogle ? "Redirecionando para Google..." : "Vincular conta Google"}
+                    </Button>
+                    {!loadingSecurity && !isGoogleConfigured && (
+                      <span className="text-[10px] text-muted-foreground">
+                        OAuth do Google ainda não configurado neste servidor.
+                      </span>
+                    )}
+                  </>
+                )}
               </div>
 
               <div className="pt-1 border-t border-border/70 flex items-center justify-between gap-2">

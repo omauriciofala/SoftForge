@@ -53,8 +53,39 @@ import { type AnswerQuestionResponse, resumeTaskConversation } from "./interview
 import { TaskPromptModal } from "./TaskPromptModal";
 import type { DevTaskSelfEvaluation } from "./interviewUtils";
 import { estimatePromptTokens } from "./promptEditorUtils";
+import {
+  getSliceRouteForProfile,
+  type TerminalSessionItem,
+} from "@/features/terminal/terminalUtils";
 
 export { DEV_TASKS_SUB_NAV, FEATURE_META } from "./meta";
+
+export function resolveLiveExecutionSession(
+  task: Pick<DevTask, "id" | "code" | "terminal_session_id">,
+  sessions: TerminalSessionItem[]
+): TerminalSessionItem | null {
+  const alive = sessions.filter((s) => s.is_alive === true);
+  if (alive.length === 0) return null;
+
+  const sid = (task.terminal_session_id || "").trim();
+  if (sid) {
+    const byId = alive.find((s) => s.id === sid);
+    if (byId) return byId;
+  }
+
+  const byTaskId = alive.find((s) => s.task_id === task.id);
+  if (byTaskId) return byTaskId;
+
+  const cleanCode = (task.code || "").trim().toUpperCase();
+  if (cleanCode) {
+    const byCode = alive.find(
+      (s) => (s.task_code || "").trim().toUpperCase() === cleanCode
+    );
+    if (byCode) return byCode;
+  }
+
+  return null;
+}
 
 const DEV_TASKS_TABLE_KEY = "dev-tasks";
 
@@ -381,6 +412,17 @@ export const DevTasksView: React.FC = () => {
   const [copiedExecRef, setCopiedExecRef] = useState<string | null>(null);
   const [copiedConversationRef, setCopiedConversationRef] = useState<string | null>(null);
   const [resumingTaskId, setResumingTaskId] = useState<string | null>(null);
+  const [openingExecutionTaskId, setOpeningExecutionTaskId] = useState<string | null>(null);
+  const [noActiveSessionNotice, setNoActiveSessionNotice] = useState<{
+    taskId: string;
+    message: string;
+  } | null>(null);
+
+  useEffect(() => {
+    if (noActiveSessionNotice && selectedTaskId !== noActiveSessionNotice.taskId) {
+      setNoActiveSessionNotice(null);
+    }
+  }, [selectedTaskId, noActiveSessionNotice]);
 
   // Estado de homologação (Concluir / Devolver) e disparo PTY (ExecuteTaskModal)
   const [isApproving, setIsApproving] = useState(false);
@@ -984,10 +1026,63 @@ export const DevTasksView: React.FC = () => {
     }
   };
 
-  const handleOpenAgentSession = (task: DevTask) => {
-    if (!task.terminal_session_id) return;
-    const profile = resolveDefaultAgentProfile(task.agent_profile || task.assigned_agent);
-    navigate(`/ia/${profile}?session=${encodeURIComponent(task.terminal_session_id)}`);
+  const handleViewExecution = async (task: DevTask) => {
+    if (openingExecutionTaskId === task.id) return;
+
+    const role = (activeWorkspace?.role || "").toLowerCase();
+    const canAccessTerminal = role === "owner" || role === "admin";
+    if (!canAccessTerminal) {
+      setSelectedTaskId(task.id);
+      setNoActiveSessionNotice({
+        taskId: task.id,
+        message: "O acesso ao Terminal PTY requer perfil Admin ou Owner neste workspace.",
+      });
+      return;
+    }
+
+    if (!activeWorkspace?.id) {
+      setSelectedTaskId(task.id);
+      setNoActiveSessionNotice({
+        taskId: task.id,
+        message: "Nenhuma sessão TUI ativa no servidor para esta tarefa.",
+      });
+      return;
+    }
+
+    setOpeningExecutionTaskId(task.id);
+    setActionError(null);
+    try {
+      const res = await AXIOS_INSTANCE.get<{ items?: TerminalSessionItem[] }>(
+        `/api/v1/workspaces/${activeWorkspace.id}/terminal/sessions`
+      );
+      const sessions = Array.isArray(res.data?.items) ? res.data.items : [];
+      const matched = resolveLiveExecutionSession(task, sessions);
+      if (matched) {
+        setNoActiveSessionNotice(null);
+        const route = getSliceRouteForProfile(matched.profile);
+        navigate(`${route}?session=${encodeURIComponent(matched.id)}`);
+        return;
+      }
+      setSelectedTaskId(task.id);
+      setNoActiveSessionNotice({
+        taskId: task.id,
+        message: "Nenhuma sessão TUI ativa no servidor para esta tarefa.",
+      });
+    } catch (err: unknown) {
+      const statusCode = (err as { response?: { status?: number } })?.response?.status;
+      if (statusCode !== 403 && task.terminal_session_id) {
+        const profile = resolveDefaultAgentProfile(task.agent_profile || task.assigned_agent);
+        navigate(`/ia/${profile}?session=${encodeURIComponent(task.terminal_session_id)}`);
+        return;
+      }
+      setSelectedTaskId(task.id);
+      setNoActiveSessionNotice({
+        taskId: task.id,
+        message: "Nenhuma sessão TUI ativa no servidor para esta tarefa.",
+      });
+    } finally {
+      setOpeningExecutionTaskId(null);
+    }
   };
 
   const handleCopyConversationId = (task: DevTask) => {
@@ -1217,7 +1312,7 @@ export const DevTasksView: React.FC = () => {
               className="h-7 text-xs gap-1"
             >
               <IconTerminal2 size={13} />
-              <span>Abrir Sessão</span>
+              <span>Ver Execução</span>
             </Button>
             <Button
               type="button"
@@ -1502,6 +1597,7 @@ export const DevTasksView: React.FC = () => {
               const instructionText = getTaskInstruction(task);
               const priorityInfo = PRIORITY_META[task.priority] || PRIORITY_META.medium;
               const statusInfo = STATUS_META[task.status] || STATUS_META.planned;
+              const typeLabel = TASK_TYPE_LABELS[task.task_type] || task.task_type;
               return (
                 <div
                   key={task.id}
@@ -1547,7 +1643,8 @@ export const DevTasksView: React.FC = () => {
 
                   <div className="flex items-center justify-between gap-2 pt-1 text-[11px] text-muted-foreground border-t border-border/50">
                     <span className="font-mono truncate">
-                      {task.slice_name || "core"}
+                      <span className="uppercase font-semibold text-foreground">{typeLabel}</span>
+                      {` · ${task.slice_name || "core"}`}
                       {task.project_name ? ` · ${task.project_name}` : ""}
                     </span>
                     <span className="font-mono shrink-0">{formatDateBrShort(task.created_at)}</span>
@@ -1600,8 +1697,7 @@ export const DevTasksView: React.FC = () => {
             <tr className="border-b border-border bg-muted/40 text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
               <th className="w-12 px-3 py-2.5 text-center">Ações</th>
               <th className="w-24 px-3 py-2.5">Código</th>
-              <th className="w-32 px-3 py-2.5">Slice</th>
-              <th className="w-24 px-3 py-2.5">Tipo</th>
+              <th className="w-32 px-3 py-2.5">Tipo</th>
               <th className="w-24 px-3 py-2.5">Prioridade</th>
               <th className="px-3 py-2.5">Título</th>
               <th className="w-28 px-3 py-2.5 whitespace-nowrap">Data</th>
@@ -1698,13 +1794,13 @@ export const DevTasksView: React.FC = () => {
                           />
                         </>
                       )}
-                      {normalizedStatus === "in_progress" && task.terminal_session_id && (
+                      {normalizedStatus === "in_progress" && (
                         <>
                           <ActionMenuSeparator />
                           <ActionMenuItem
                             icon={<IconTerminal2 size={14} />}
-                            label="Abrir Sessão"
-                            onClick={() => handleOpenAgentSession(task)}
+                            label={openingExecutionTaskId === task.id ? "Abrindo..." : "Ver Execução"}
+                            onClick={() => void handleViewExecution(task)}
                           />
                         </>
                       )}
@@ -1760,12 +1856,13 @@ export const DevTasksView: React.FC = () => {
                     )}
                   </td>
 
-                  <td className="px-3 py-2.5 align-top font-mono text-[11px] font-semibold text-foreground whitespace-nowrap">
-                    {task.slice_name || "core"}
-                  </td>
-
-                  <td className="px-3 py-2.5 align-top font-mono text-[11px] uppercase text-muted-foreground whitespace-nowrap">
-                    {typeLabel}
+                  <td className="px-3 py-2.5 align-top whitespace-nowrap">
+                    <div className="font-mono text-[11px] font-semibold uppercase text-foreground">
+                      {typeLabel}
+                    </div>
+                    <div className="mt-0.5 font-mono text-[10px] text-muted-foreground">
+                      {task.slice_name || "core"}
+                    </div>
                   </td>
 
                   <td className={`px-3 py-2.5 align-top text-[11px] whitespace-nowrap ${priorityInfo.className}`}>
@@ -1896,7 +1993,11 @@ export const DevTasksView: React.FC = () => {
                     </span>
                   </span>
                   <span className="text-muted-foreground">•</span>
-                  <span className="font-mono font-semibold text-foreground">
+                  <span className="font-mono uppercase font-semibold text-foreground">
+                    {TASK_TYPE_LABELS[selectedTask.task_type] || selectedTask.task_type}
+                  </span>
+                  <span className="text-muted-foreground">•</span>
+                  <span className="font-mono text-muted-foreground">
                     {selectedTask.slice_name || "core"}
                   </span>
                   {selectedTask.project_name && (
@@ -2055,20 +2156,26 @@ export const DevTasksView: React.FC = () => {
                       <span>Excluir</span>
                     </Button>
                   )}
-                  {normalizeStatusKey(selectedTask.status) === "in_progress" &&
-                    selectedTask.terminal_session_id && (
-                      <Button
-                        size="sm"
-                        variant="default"
-                        onClick={() => handleOpenAgentSession(selectedTask)}
-                        className="h-7 px-2.5 text-[11px] gap-1"
-                      >
-                        <IconTerminal2 size={13} />
-                        <span>Abrir Sessão</span>
-                      </Button>
-                    )}
+                  {normalizeStatusKey(selectedTask.status) === "in_progress" && (
+                    <Button
+                      size="sm"
+                      variant="default"
+                      data-testid="drawer-view-execution-btn"
+                      disabled={openingExecutionTaskId === selectedTask.id}
+                      onClick={() => void handleViewExecution(selectedTask)}
+                      className="h-7 px-2.5 text-[11px] gap-1"
+                    >
+                      <IconTerminal2 size={13} />
+                      <span>
+                        {openingExecutionTaskId === selectedTask.id
+                          ? "Abrindo..."
+                          : "Ver Execução"}
+                      </span>
+                    </Button>
+                  )}
                   {selectedTask.agent_conversation_id &&
-                    !selectedTask.terminal_session_id && (
+                    (!selectedTask.terminal_session_id ||
+                      noActiveSessionNotice?.taskId === selectedTask.id) && (
                       <Button
                         size="sm"
                         variant="default"
@@ -2191,6 +2298,22 @@ export const DevTasksView: React.FC = () => {
               {actionError && (
                 <div className="p-2.5 text-xs bg-destructive/10 border border-destructive/30 text-destructive rounded-md">
                   {actionError}
+                </div>
+              )}
+
+              {noActiveSessionNotice?.taskId === selectedTask.id && (
+                <div
+                  data-testid="drawer-no-live-session-notice"
+                  role="status"
+                  className="flex items-start gap-2 rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-900 dark:text-amber-200"
+                >
+                  <IconTerminal2 size={15} className="mt-0.5 shrink-0 text-amber-600 dark:text-amber-400" />
+                  <span>
+                    {noActiveSessionNotice.message}
+                    {selectedTask.agent_conversation_id
+                      ? " Você pode acompanhar a timeline abaixo ou usar Retomar conversa."
+                      : ""}
+                  </span>
                 </div>
               )}
 

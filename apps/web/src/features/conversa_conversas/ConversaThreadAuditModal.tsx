@@ -38,6 +38,10 @@ import {
 } from "@/components/ui/chat-media-mosaic";
 import { ClearableInput } from "@/components/ui/clearable-input";
 import { ContactAvatar } from "@/components/ui/contact-avatar";
+import {
+  ContactPersonLinkIcon,
+  getContactPersonAvatarRingClass,
+} from "@/features/conversa_inbox/components/ContactPersonLinkIndicator";
 import { EmptyState } from "@/components/ui/data-table-card";
 import { Modal } from "@/components/ui/modal";
 import { useRouter } from "@/core/router";
@@ -75,6 +79,8 @@ export interface AuditThreadDetail {
   contact_person_id?: string | null;
   contact_person_name?: string | null;
   contact_person_code?: number | null;
+  contact_organization_person_id?: string | null;
+  contact_organization_person_name?: string | null;
   contact_wa_identity: string;
   contact_phone?: string | null;
   contact_ficha?: Record<string, string>;
@@ -601,10 +607,25 @@ export const ConversaThreadAuditModal: React.FC<ConversaThreadAuditModalProps> =
                   avatarTarget={thread.contact_phone || thread.contact_wa_identity}
                   size="md"
                   shape="rounded"
+                  className={getContactPersonAvatarRingClass({
+                    personId: thread.contact_person_id,
+                    personName: thread.contact_person_name,
+                    organizationPersonId: thread.contact_organization_person_id,
+                    organizationPersonName: thread.contact_organization_person_name,
+                  })}
                 />
                 <div className="min-w-0 flex-1">
-                  <div className="text-sm font-semibold text-foreground truncate">
-                    {thread.contact_name}
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span className="text-sm font-semibold text-foreground truncate">
+                      {thread.contact_name}
+                    </span>
+                    <ContactPersonLinkIcon
+                      size={14}
+                      personId={thread.contact_person_id}
+                      personName={thread.contact_person_name}
+                      organizationPersonId={thread.contact_organization_person_id}
+                      organizationPersonName={thread.contact_organization_person_name}
+                    />
                   </div>
                   {thread.contact_person_name ? (
                     thread.contact_person_id ? (

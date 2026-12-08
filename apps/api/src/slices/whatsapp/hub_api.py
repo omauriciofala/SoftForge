@@ -70,6 +70,7 @@ from src.slices.whatsapp.service import (
     get_status,
     normalize_whatsapp_target,
     reconnect_session,
+    request_chat_history_sync,
     rescue_whatsapp_media_for_chat,
     send_media_message,
     send_message,
@@ -1021,23 +1022,7 @@ async def hub_chat_history_sync(
     payload: dict[str, Any],
     instance: Annotated[WhatsAppInstance, Depends(require_hub_write_instance)],
 ) -> dict[str, Any]:
-    try:
-        async with httpx.AsyncClient(timeout=15.0) as client:
-            resp = await client.post(
-                f"{settings.WHATSAPP_GATEWAY_URL}/api/sessions/{instance.id}/history-sync",
-                json=payload,
-            )
-            if resp.status_code in (200, 201):
-                return {"ok": True, "data": resp.json()}
-            raise AppException(
-                message=f"Gateway retornou HTTP {resp.status_code}: {resp.text[:200]}",
-                status_code=resp.status_code if 400 <= resp.status_code < 500 else 502,
-            )
-    except AppException:
-        raise
-    except Exception as exc:
-        logger.warning(f"[WhatsAppHub] Falha em /chat/history-sync: {exc}")
-        return {"ok": True, "data": {"ok": True, "simulated": True}}
+    return await request_chat_history_sync(instance, payload)
 
 
 def _extract_media_sub_object(body: dict[str, Any]) -> tuple[str, dict[str, Any]]:

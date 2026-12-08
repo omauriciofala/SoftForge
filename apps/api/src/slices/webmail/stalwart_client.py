@@ -867,13 +867,15 @@ class StalwartClient:
         stalwart_account_id: str,
         data: bytes,
         content_type: str,
+        *,
+        timeout_seconds: float = 30.0,
     ) -> dict[str, Any]:
         url = f"{self.base_url}/jmap/upload/{stalwart_account_id}/"
         headers = {
             "Authorization": self._auth_header(mailbox_email),
             "Content-Type": content_type or "application/octet-stream",
         }
-        async with httpx.AsyncClient(timeout=30.0) as client:
+        async with httpx.AsyncClient(timeout=timeout_seconds) as client:
             resp = await client.post(url, content=data, headers=headers)
         if resp.status_code >= 400:
             raise AppException(
@@ -881,6 +883,98 @@ class StalwartClient:
                 status_code=502,
             )
         return dict(resp.json())
+
+    async def import_email(
+        self,
+        mailbox_email: str,
+        stalwart_account_id: str,
+        raw_rfc822: bytes,
+        mailbox_ids: list[str],
+        keywords: dict[str, bool] | None = None,
+        received_at: str | None = None,
+        timeout_seconds: float = 120.0,
+    ) -> dict[str, Any]:
+        """Importa uma mensagem RFC 5322/822 bruta para o Stalwart via JMAP Email/import."""
+        if not mailbox_ids:
+            raise AppException(
+                message="Nenhuma pasta de destino informada para importação no Stalwart.",
+                status_code=422,
+                code="STALWART_IMPORT_NO_MAILBOX",
+            )
+        uploaded = await self.upload_blob(
+            mailbox_email=mailbox_email,
+            stalwart_account_id=stalwart_account_id,
+            data=raw_rfc822,
+            content_type="message/rfc822",
+            timeout_seconds=timeout_seconds,
+        )
+        blob_id = str(uploaded.get("blobId") or "").strip()
+        if not blob_id:
+            raise AppException(
+                message="Stalwart não retornou blobId ao enviar mensagem RFC822.",
+                status_code=502,
+                code="STALWART_IMPORT_ERROR",
+            )
+
+        email_obj: dict[str, Any] = {
+            "blobId": blob_id,
+            "mailboxIds": {str(mid): True for mid in mailbox_ids if str(mid).strip()},
+            "keywords": {str(k): True for k, v in (keywords or {}).items() if v},
+        }
+        if received_at:
+            email_obj["receivedAt"] = received_at
+
+        res = await self.jmap_call(
+            ["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail"],
+            [
+                [
+                    "Email/import",
+                    {
+                        "accountId": stalwart_account_id,
+                        "emails": {"imp0": email_obj},
+                    },
+                    "0",
+                ]
+            ],
+            mailbox_email=mailbox_email,
+        )
+        body = (res.get("methodResponses") or [[None, {}]])[0][1]
+        if not isinstance(body, dict):
+            raise AppException(
+                message="Resposta JMAP Email/import inválida do Stalwart.",
+                status_code=502,
+                code="STALWART_IMPORT_ERROR",
+            )
+        not_created = body.get("notCreated") or {}
+        if "imp0" in not_created:
+            err = not_created["imp0"] or {}
+            err_type = str(err.get("type") or "")
+            desc = str(err.get("description") or err_type or "Erro desconhecido no Stalwart.")
+            if err_type == "tooLarge":
+                raise AppException(
+                    message=f"Mensagem excede o limite do Stalwart: {desc}",
+                    status_code=413,
+                    code="STALWART_IMPORT_TOO_LARGE",
+                )
+            if err_type == "overQuota":
+                raise AppException(
+                    message=f"Cota da caixa postal excedida no Stalwart: {desc}",
+                    status_code=507,
+                    code="STALWART_IMPORT_OVER_QUOTA",
+                )
+            if err_type in ("invalidEmail", "invalidProperties"):
+                raise AppException(
+                    message=f"Mensagem RFC822 inválida para o Stalwart ({err_type}): {desc}",
+                    status_code=422,
+                    code="STALWART_IMPORT_INVALID_EMAIL",
+                )
+            raise AppException(
+                message=f"Erro ao importar e-mail no Stalwart ({err_type or 'unknown'}): {desc}",
+                status_code=502,
+                code="STALWART_IMPORT_ERROR",
+            )
+        created = (body.get("created") or {}).get("imp0") or {}
+        return dict(created)
 
     async def download_blob(
         self,

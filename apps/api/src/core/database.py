@@ -93,6 +93,12 @@ async def get_db() -> AsyncGenerator[AsyncSession, Any]:
         try:
             yield session
             await session.commit()
+            try:
+                from src.slices.conversa.events_bus import flush_queued_conversa_events
+
+                await flush_queued_conversa_events(session)
+            except ImportError:
+                pass
         except Exception:
             await session.rollback()
             raise

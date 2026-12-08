@@ -2,6 +2,10 @@ import uuid
 
 import pytest
 from httpx import AsyncClient
+from sqlalchemy import update
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from src.slices.suprimentos.models import SuprimentosDepot
 
 
 async def _setup_workspace(client: AsyncClient) -> tuple[str, dict[str, str]]:
@@ -200,4 +204,126 @@ async def test_tickets_categories_crud_sync_and_delete_protection(client: AsyncC
         headers=headers,
     )
     assert ok_del.status_code == 204
+
+
+@pytest.mark.asyncio
+async def test_tickets_bootstrap_exposes_requester_profile_name_and_depot_hierarchy(
+    client: AsyncClient,
+    db_session: AsyncSession,
+) -> None:
+    workspace_id, headers = await _setup_workspace(client)
+
+    # 1. Cria Solicitante (is_requester=True, profile_name preenchido) e não-solicitante (is_requester=False)
+    req_resp = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/pessoas/items",
+        headers=headers,
+        json={
+            "name": "DB3 SERVICOS DE TELECOMUNICACOES S.A",
+            "profile_name": "ALLOHA FIBRA",
+            "person_type": "PJ",
+            "is_customer": False,
+            "is_requester": True,
+        },
+    )
+    assert req_resp.status_code in (200, 201)
+    requester_id = req_resp.json()["id"]
+
+    emp_resp = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/pessoas/items",
+        headers=headers,
+        json={
+            "name": "Cliente Final Sem Papel Solicitante",
+            "person_type": "PF",
+            "is_customer": True,
+            "is_requester": False,
+            "is_employee": True,
+        },
+    )
+    assert emp_resp.status_code in (200, 201)
+    other_person_id = emp_resp.json()["id"]
+
+    # 2. Cria hierarquia P1 -> P2 -> P3 vinculada ao Solicitante em P1 + depósito global sem solicitante
+    p1_resp = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/suprimentos/depots",
+        headers=headers,
+        json={
+            "name": "Regional Norte",
+            "position_level": 1,
+            "requester_person_id": requester_id,
+        },
+    )
+    assert p1_resp.status_code in (200, 201)
+    p1_id = p1_resp.json()["id"]
+
+    p2_resp = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/suprimentos/depots",
+        headers=headers,
+        json={
+            "name": "Estado Para",
+            "position_level": 2,
+            "parent_id": p1_id,
+        },
+    )
+    assert p2_resp.status_code in (200, 201)
+    p2_id = p2_resp.json()["id"]
+
+    p3_resp = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/suprimentos/depots",
+        headers=headers,
+        json={
+            "code": "DEP-ALLOHA-01",
+            "name": "POP Belem Central",
+            "position_level": 3,
+            "parent_id": p2_id,
+        },
+    )
+    assert p3_resp.status_code in (200, 201)
+    p3_id = p3_resp.json()["id"]
+
+    global_resp = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/suprimentos/depots",
+        headers=headers,
+        json={
+            "code": "DEP-GLOBAL-01",
+            "name": "POP Global Compartilhado",
+            "position_level": 3,
+        },
+    )
+    assert global_resp.status_code in (200, 201)
+    global_id = global_resp.json()["id"]
+
+    # Garante caso legado em que filhos P2/P3 têm requester_person_id=NULL no banco e dependem da resolução P1->P2->P3
+    await db_session.execute(
+        update(SuprimentosDepot)
+        .where(SuprimentosDepot.id.in_([uuid.UUID(p2_id), uuid.UUID(p3_id)]))
+        .values(requester_person_id=None)
+    )
+    await db_session.commit()
+
+    # 3. Bootstrap deve retornar is_requester correto, profile_name prioritário e herança P1->P2->P3 nos depósitos
+    boot_resp = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/tickets/bootstrap",
+        headers=headers,
+    )
+    assert boot_resp.status_code == 200
+    boot = boot_resp.json()
+
+    req_opt = next(p for p in boot["persons"] if p["id"] == requester_id)
+    assert req_opt["is_requester"] is True
+    assert req_opt["name"] == "ALLOHA FIBRA"
+    assert req_opt["subtitle"] == "DB3 SERVICOS DE TELECOMUNICACOES S.A"
+
+    other_opt = next(p for p in boot["persons"] if p["id"] == other_person_id)
+    assert other_opt["is_requester"] is False
+    assert other_opt["is_customer"] is True
+
+    p1_opt = next(d for d in boot["depots"] if d["id"] == p1_id)
+    p2_opt = next(d for d in boot["depots"] if d["id"] == p2_id)
+    p3_opt = next(d for d in boot["depots"] if d["id"] == p3_id)
+    global_opt = next(d for d in boot["depots"] if d["id"] == global_id)
+
+    assert p1_opt["requester_person_id"] == requester_id
+    assert p2_opt["requester_person_id"] == requester_id
+    assert p3_opt["requester_person_id"] == requester_id
+    assert global_opt["requester_person_id"] is None
 

@@ -3,6 +3,10 @@ import { IconLoader2, IconSearch, IconX } from "@tabler/icons-react";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
 import { ClearableInput } from "@/components/ui/clearable-input";
 import { ContactAvatar } from "@/components/ui/contact-avatar";
+import {
+  ContactPersonLinkIcon,
+  getContactPersonAvatarRingClass,
+} from "@/features/conversa_inbox/components/ContactPersonLinkIndicator";
 import { type ConversaContactItem } from "@/features/conversa_contacts/components/ConversaContactEditModal";
 import { type PessoasPerson } from "@/features/pessoas_todas/pessoasApi";
 import { cn } from "@/lib/utils";
@@ -23,6 +27,10 @@ interface CandidateDirectoryEntry {
   subtitle: string;
   source: "contact" | "person";
   seed: string;
+  personId?: string | null;
+  personName?: string | null;
+  organizationPersonId?: string | null;
+  organizationPersonName?: string | null;
 }
 
 interface WhatsAppCheckApiResponse {
@@ -187,6 +195,10 @@ export const GroupParticipantPicker: React.FC<GroupParticipantPickerProps> = ({
         subtitle: `Contato · ${rawPhone || normPhone}`,
         source: "contact",
         seed: c.wa_identity || c.id,
+        personId: c.person_id ?? null,
+        personName: c.person_name ?? null,
+        organizationPersonId: c.organization_person_id ?? null,
+        organizationPersonName: c.organization_person_name ?? null,
       });
     }
 
@@ -208,6 +220,8 @@ export const GroupParticipantPicker: React.FC<GroupParticipantPickerProps> = ({
         subtitle: `Pessoa · ${rawPhone}`,
         source: "person",
         seed: p.id,
+        personId: p.id,
+        personName: displayName,
       });
     }
 
@@ -400,10 +414,25 @@ export const GroupParticipantPicker: React.FC<GroupParticipantPickerProps> = ({
                     seed={cand.seed}
                     avatarTarget={cand.phone}
                     size="sm"
+                    className={getContactPersonAvatarRingClass({
+                      personId: cand.personId,
+                      personName: cand.personName,
+                      organizationPersonId: cand.organizationPersonId,
+                      organizationPersonName: cand.organizationPersonName,
+                    })}
                   />
                   <div className="min-w-0">
-                    <div className="text-xs font-medium text-foreground truncate">
-                      {cand.name}
+                    <div className="flex items-center gap-1 min-w-0">
+                      <span className="text-xs font-medium text-foreground truncate">
+                        {cand.name}
+                      </span>
+                      <ContactPersonLinkIcon
+                        size={13}
+                        personId={cand.personId}
+                        personName={cand.personName}
+                        organizationPersonId={cand.organizationPersonId}
+                        organizationPersonName={cand.organizationPersonName}
+                      />
                     </div>
                     <div className="text-[10px] font-mono text-muted-foreground truncate">
                       {cand.subtitle}

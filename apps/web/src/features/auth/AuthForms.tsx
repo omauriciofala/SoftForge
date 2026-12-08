@@ -26,6 +26,15 @@ import { useAuth, type User } from "./AuthContext";
 
 const REGISTER_SLUGS = new Set(["registro", "register", "criar-conta"]);
 
+const OAUTH_LOGIN_ERROR_MESSAGES: Record<string, string> = {
+  not_linked:
+    "Esta conta Google ainda não está vinculada a um usuário. Entre com e-mail e senha e vincule em Minha Conta → Segurança.",
+  cancelled: "Login com Google cancelado.",
+  not_configured: "Login com Google não está configurado neste servidor.",
+  unverified_email: "O e-mail da conta Google precisa estar verificado.",
+  oauth_failed: "Não foi possível concluir a autenticação com o Google.",
+};
+
 export interface PublicBranding {
   workspace_id?: string | null;
   trade_name: string;
@@ -128,6 +137,8 @@ export const AuthForms: React.FC<AuthFormsProps> = ({ onOpenDocs }) => {
   const [fullName, setFullName] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [googleEnabled, setGoogleEnabled] = useState(false);
+  const [googleLoading, setGoogleLoading] = useState(false);
 
   const [branding, setBranding] = useState<PublicBranding>(() => {
     const cached = readCachedPublicBranding();
@@ -208,6 +219,63 @@ export const AuthForms: React.FC<AuthFormsProps> = ({ onOpenDocs }) => {
       branding.trade_name || "Rede Pronta"
     );
   }, [isRegister, branding.trade_name]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    const oauthErr = params.get("oauth_error");
+    if (oauthErr) {
+      setError(
+        OAUTH_LOGIN_ERROR_MESSAGES[oauthErr] ||
+          "Não foi possível concluir a autenticação com o Google."
+      );
+    }
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    const controller = new AbortController();
+    AXIOS_INSTANCE.get<{ google?: { enabled?: boolean } }>(
+      "/api/v1/auth/oauth/providers",
+      { signal: controller.signal }
+    )
+      .then((res) => {
+        if (!active || !res?.data) return;
+        const enabled = Boolean(res.data.google?.enabled);
+        setGoogleEnabled(enabled);
+      })
+      .catch(() => {
+        // Oculta botão Google se endpoint não responder ou se abortado
+      });
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, []);
+
+  const handleGoogleLogin = async () => {
+    setError(null);
+    setGoogleLoading(true);
+    try {
+      const res = await AXIOS_INSTANCE.get<{ authorization_url: string }>(
+        "/api/v1/auth/oauth/google/authorize",
+        {
+          params: {
+            return_to: "/",
+            error_return_to: "/login",
+            response_mode: "redirect",
+          },
+        }
+      );
+      window.location.assign(res.data.authorization_url);
+    } catch (err: unknown) {
+      const msg =
+        (err as { response?: { data?: { message?: string } } })?.response?.data
+          ?.message || "Não foi possível iniciar o login com o Google.";
+      setError(msg);
+      setGoogleLoading(false);
+    }
+  };
 
   if (!isBrandingReady) {
     return <LoginBrandingSkeleton />;
@@ -505,7 +573,7 @@ export const AuthForms: React.FC<AuthFormsProps> = ({ onOpenDocs }) => {
             <Button
               type="submit"
               className="w-full min-h-[44px] md:min-h-0 h-11 md:h-9"
-              disabled={loading}
+              disabled={loading || googleLoading}
               style={{ backgroundColor: primaryColor }}
             >
               {loading
@@ -514,6 +582,46 @@ export const AuthForms: React.FC<AuthFormsProps> = ({ onOpenDocs }) => {
                   ? "Registrar e Entrar"
                   : "Entrar na Plataforma"}
             </Button>
+
+            {!isRegister && googleEnabled && (
+              <>
+                <div className="relative flex items-center py-1">
+                  <div className="flex-grow border-t border-border" />
+                  <span className="mx-3 shrink-0 text-[11px] uppercase tracking-wider text-muted-foreground">
+                    ou
+                  </span>
+                  <div className="flex-grow border-t border-border" />
+                </div>
+
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="w-full min-h-[44px] md:min-h-0 h-11 md:h-9 gap-2"
+                  disabled={loading || googleLoading}
+                  onClick={() => void handleGoogleLogin()}
+                >
+                  <svg className="h-4 w-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                    <path
+                      fill="#4285F4"
+                      d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
+                    />
+                    <path
+                      fill="#34A853"
+                      d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z"
+                    />
+                    <path
+                      fill="#FBBC05"
+                      d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z"
+                    />
+                    <path
+                      fill="#EA4335"
+                      d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"
+                    />
+                  </svg>
+                  <span>{googleLoading ? "Conectando ao Google..." : "Entrar com Google"}</span>
+                </Button>
+              </>
+            )}
 
             {(branding.allow_public_register || isRegister || branding.show_docs_link) && (
               <div className="text-center pt-2 space-y-2">

@@ -35,10 +35,24 @@ export interface BrasilApiCepResult {
   state?: string | null;
 }
 
+export interface OAuthLinkedAccount {
+  provider: string;
+  provider_email?: string | null;
+  linked_at?: string | null;
+}
+
+export interface OAuthAuthorizeResponse {
+  authorization_url: string;
+  state: string;
+  provider: string;
+}
+
 export interface UserSecuritySummary {
   email: string;
   has_password: boolean;
   oauth_providers: string[];
+  oauth_accounts?: OAuthLinkedAccount[];
+  google_oauth_configured?: boolean;
   active_sessions_count: number;
 }
 
@@ -310,6 +324,31 @@ export async function lookupCep(cepDigits: string): Promise<BrasilApiCepResult> 
 
 export async function getMySecurity(): Promise<UserSecuritySummary> {
   const res = await AXIOS_INSTANCE.get<UserSecuritySummary>("/api/v1/auth/me/security");
+  return res.data;
+}
+
+export async function authorizeLinkOAuthAccount(
+  provider: "google" | "github",
+  returnTo = "/conta/seguranca"
+): Promise<OAuthAuthorizeResponse> {
+  const res = await AXIOS_INSTANCE.get<OAuthAuthorizeResponse>(
+    `/api/v1/auth/me/oauth/${provider}/authorize`,
+    {
+      params: {
+        return_to: returnTo,
+        response_mode: "redirect",
+      },
+    }
+  );
+  return res.data;
+}
+
+export async function unlinkOAuthAccount(
+  provider: "google" | "github"
+): Promise<UserSecuritySummary> {
+  const res = await AXIOS_INSTANCE.delete<UserSecuritySummary>(
+    `/api/v1/auth/me/oauth/${provider}`
+  );
   return res.data;
 }
 

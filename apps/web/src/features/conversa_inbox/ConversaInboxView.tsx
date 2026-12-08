@@ -70,6 +70,10 @@ import {
   type ChatConversationComposerHandle,
 } from "@/features/conversa_inbox/components/ChatConversationComposer";
 import { ContactFinancialModal } from "@/features/conversa_inbox/components/ContactFinancialModal";
+import {
+  ContactPersonLinkIcon,
+  getContactPersonAvatarRingClass,
+} from "@/features/conversa_inbox/components/ContactPersonLinkIndicator";
 import { ContactQualifiedCityField } from "@/features/conversa_inbox/components/ContactQualifiedCityField";
 import { ConversaThreadAuditModal } from "@/features/conversa_conversas/ConversaThreadAuditModal";
 import {
@@ -153,6 +157,7 @@ import {
   notifyConversaFavoritesChanged,
   useOptionalQueryClient,
 } from "@/features/conversa_favorites/conversaFavoritesApi";
+import { useSafeCurrentAgentName } from "@/features/conversa_inbox/conversaMessageTemplatesApi";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
 import { cn } from "@/lib/utils";
 
@@ -379,7 +384,7 @@ function buildThreadsSignature(items: ConversaThreadItem[]): string {
   return items
     .map(
       (t) =>
-        `${t.id}:${t.unread_count}:${t.last_message_at || ""}:${t.last_message_preview || ""}:${t.last_message_direction || ""}:${t.last_message_status || ""}:${t.contact_name}:${t.contact_person_name || ""}:${t.contact_organization_person_name || ""}:${t.ai_paused ? 1 : 0}:${t.window_open ? 1 : 0}:${t.status}:${t.closed_at || ""}:${t.has_thread === false ? 0 : 1}:${t.contact_favorite_folder_id || ""}`
+        `${t.id}:${t.unread_count}:${t.last_message_at || ""}:${t.last_message_preview || ""}:${t.last_message_direction || ""}:${t.last_message_status || ""}:${t.contact_name}:${t.contact_person_id || ""}:${t.contact_person_name || ""}:${t.contact_organization_person_id || ""}:${t.contact_organization_person_name || ""}:${t.ai_paused ? 1 : 0}:${t.window_open ? 1 : 0}:${t.status}:${t.closed_at || ""}:${t.has_thread === false ? 0 : 1}:${t.contact_favorite_folder_id || ""}`
     )
     .join("|");
 }
@@ -501,6 +506,12 @@ const InboxThreadListItems: React.FC<InboxThreadListItemsProps> = React.memo(
                   size="md"
                   shape="rounded"
                   isSelected={isSelected}
+                  className={getContactPersonAvatarRingClass({
+                    personId: t.contact_person_id,
+                    personName: t.contact_person_name,
+                    organizationPersonId: t.contact_organization_person_id,
+                    organizationPersonName: t.contact_organization_person_name,
+                  })}
                 />
                 <div className="absolute -bottom-1 -right-1 h-4 w-4 rounded-md bg-card border border-border flex items-center justify-center shadow-2xs">
                   {renderChannelIcon(t.channel, "h-3 w-3")}
@@ -510,15 +521,24 @@ const InboxThreadListItems: React.FC<InboxThreadListItemsProps> = React.memo(
               {/* Corpo do Item na Sub-Sidebar (mantido enxuto sem 2ª linha de Pessoa) */}
               <div className="min-w-0 flex-1">
                 <div className="flex items-center justify-between gap-1.5">
-                  <span
-                    className={cn(
-                      "text-[13px] truncate",
-                      isSelected || t.unread_count > 0
-                        ? "font-semibold text-foreground"
-                        : "font-medium text-foreground/90"
-                    )}
-                  >
-                    {t.contact_name}
+                  <span className="flex items-center gap-1 min-w-0">
+                    <span
+                      className={cn(
+                        "text-[13px] truncate",
+                        isSelected || t.unread_count > 0
+                          ? "font-semibold text-foreground"
+                          : "font-medium text-foreground/90"
+                      )}
+                    >
+                      {t.contact_name}
+                    </span>
+                    <ContactPersonLinkIcon
+                      size={13}
+                      personId={t.contact_person_id}
+                      personName={t.contact_person_name}
+                      organizationPersonId={t.contact_organization_person_id}
+                      organizationPersonName={t.contact_organization_person_name}
+                    />
                   </span>
                   <span className="text-[10px] font-mono text-muted-foreground shrink-0">
                     {formatShortTime(t.last_message_at)}
@@ -1238,6 +1258,7 @@ export const ConversaInboxView: React.FC<ConversaInboxViewProps> = ({
   favoriteFolder,
 }) => {
   const { activeWorkspace } = useWorkspaces();
+  const safeAgentName = useSafeCurrentAgentName();
   const { pathname, search, navigate } = useRouter();
   const navigateRef = useRef(navigate);
   navigateRef.current = navigate;
@@ -1351,7 +1372,8 @@ export const ConversaInboxView: React.FC<ConversaInboxViewProps> = ({
   const [pickerContacts, setPickerContacts] = useState<ConversaContactItem[]>([]);
   const [loadingPickerContacts, setLoadingPickerContacts] = useState(false);
   const [pickerSearch, setPickerSearch] = useState("");
-  const [assigningPickerContactId, setAssigningPickerContactId] = useState<string | null>(null);
+  const [assigningPickerContactIds, setAssigningPickerContactIds] = useState<string[]>([]);
+  const [addedPickerContactIds, setAddedPickerContactIds] = useState<string[]>([]);
   const [pickerError, setPickerError] = useState<string | null>(null);
 
   const [globalAiEnabled, setGlobalAiEnabled] = useState(true);
@@ -2047,6 +2069,13 @@ export const ConversaInboxView: React.FC<ConversaInboxViewProps> = ({
     activeThread?.contact_person_name ||
     null;
 
+  const linkedOrgId =
+    (activeContact && activeContact.id === activeThread?.contact_id
+      ? activeContact.organization_person_id
+      : null) ||
+    activeThread?.contact_organization_person_id ||
+    null;
+
   const linkedOrgName =
     (activeContact && activeContact.id === activeThread?.contact_id
       ? activeContact.organization_person_name
@@ -2632,6 +2661,8 @@ export const ConversaInboxView: React.FC<ConversaInboxViewProps> = ({
     if (!activeWorkspace || !favoriteFolderId || !canEditFavorites) return;
     setPickerSearch("");
     setPickerError(null);
+    setAssigningPickerContactIds([]);
+    setAddedPickerContactIds([]);
     setIsAddToFolderOpen(true);
   }, [activeWorkspace, favoriteFolderId, canEditFavorites]);
 
@@ -2674,8 +2705,12 @@ export const ConversaInboxView: React.FC<ConversaInboxViewProps> = ({
   }, [isFavoriteMode, isAddToFolderOpen, activeWorkspace, pickerSearch]);
 
   const handleAssignPickerContact = async (contactId: string) => {
-    if (!activeWorkspace || !favoriteFolderId || assigningPickerContactId) return;
-    setAssigningPickerContactId(contactId);
+    if (!activeWorkspace || !favoriteFolderId || assigningPickerContactIds.includes(contactId)) {
+      return;
+    }
+    setAssigningPickerContactIds((prev) =>
+      prev.includes(contactId) ? prev : [...prev, contactId]
+    );
     setPickerError(null);
     try {
       await conversaFavoritesApi.assignItem(
@@ -2683,31 +2718,49 @@ export const ConversaInboxView: React.FC<ConversaInboxViewProps> = ({
         favoriteFolderId,
         contactId
       );
-      selectedContactIdRef.current = contactId;
+      selectedContactIdRef.current = selectedContactIdRef.current || contactId;
+      setPickerContacts((prev) =>
+        prev.map((c) =>
+          c.id === contactId
+            ? {
+                ...c,
+                favorite_folder_id: favoriteFolderId,
+                favorite_folder_name: favoriteFolder?.name ?? c.favorite_folder_name,
+              }
+            : c
+        )
+      );
+      setAddedPickerContactIds((prev) =>
+        prev.includes(contactId) ? prev : [...prev, contactId]
+      );
       notifyConversaFavoritesChanged(activeWorkspace.id);
       void queryClient?.invalidateQueries({
         queryKey: conversaFavoritesKeys.workspace(activeWorkspace.id),
       });
-      await fetchThreads({ force: true });
-      setIsAddToFolderOpen(false);
+      await fetchThreads({ silent: true, force: true });
     } catch {
       setPickerError("Não foi possível adicionar o contato à pasta.");
     } finally {
-      setAssigningPickerContactId(null);
+      setAssigningPickerContactIds((prev) => prev.filter((id) => id !== contactId));
     }
   };
 
   const filteredPickerContacts = useMemo(() => {
+    const available = pickerContacts.filter(
+      (c) =>
+        c.favorite_folder_id !== favoriteFolderId &&
+        !addedPickerContactIds.includes(c.id)
+    );
     const q = pickerSearch.trim().toLowerCase();
-    if (!q) return pickerContacts;
-    return pickerContacts.filter(
+    if (!q) return available;
+    return available.filter(
       (c) =>
         c.name.toLowerCase().includes(q) ||
         (c.phone && c.phone.toLowerCase().includes(q)) ||
         c.wa_identity.toLowerCase().includes(q) ||
         (c.person_name && c.person_name.toLowerCase().includes(q))
     );
-  }, [pickerContacts, pickerSearch]);
+  }, [pickerContacts, pickerSearch, favoriteFolderId, addedPickerContactIds]);
 
   const copyThreadRef = useCallback((value: string, kind: "code" | "link") => {
     if (typeof navigator !== "undefined" && navigator.clipboard) {
@@ -3054,14 +3107,27 @@ export const ConversaInboxView: React.FC<ConversaInboxViewProps> = ({
                     }
                     size="md"
                     shape="rounded"
+                    className={getContactPersonAvatarRingClass({
+                      personId: linkedPersonId,
+                      personName: linkedPersonName,
+                      organizationPersonId: linkedOrgId,
+                      organizationPersonName: linkedOrgName,
+                    })}
                   />
 
                   <div className="min-w-0">
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex items-center gap-1.5 min-w-0">
                       {renderChannelIcon(activeThread.channel, "h-4 w-4")}
                       <h2 className="text-sm font-semibold text-foreground truncate">
                         {activeThread.contact_name}
                       </h2>
+                      <ContactPersonLinkIcon
+                        size={14}
+                        personId={linkedPersonId}
+                        personName={linkedPersonName}
+                        organizationPersonId={linkedOrgId}
+                        organizationPersonName={linkedOrgName}
+                      />
                     </div>
                     {headerSecondLine ? (
                       <p
@@ -3351,6 +3417,11 @@ export const ConversaInboxView: React.FC<ConversaInboxViewProps> = ({
                 <ChatConversationComposer
                   ref={composerRef}
                   workspaceId={activeWorkspace.id}
+                  templateContext={{
+                    contactName: activeContact?.name || activeThread?.contact_name || null,
+                    workspaceName: activeWorkspace?.name || null,
+                    agentName: safeAgentName || null,
+                  }}
                 entityKey={
                   isFavoriteMode
                     ? `contact:${activeThread.contact_id}`
@@ -3543,8 +3614,15 @@ export const ConversaInboxView: React.FC<ConversaInboxViewProps> = ({
                     emptyTitle="Contato sem foto de perfil disponível"
                   />
 
-                  <h3 className="mt-2 text-sm sm:text-base font-bold text-foreground leading-tight break-words max-w-full">
-                    {activeContact.name}
+                  <h3 className="mt-2 inline-flex items-center justify-center gap-1.5 text-sm sm:text-base font-bold text-foreground leading-tight break-words max-w-full">
+                    <span>{activeContact.name}</span>
+                    <ContactPersonLinkIcon
+                      size={15}
+                      personId={linkedPersonId}
+                      personName={linkedPersonName}
+                      organizationPersonId={linkedOrgId}
+                      organizationPersonName={linkedOrgName}
+                    />
                   </h3>
                   {linkedPersonName ? (
                     linkedPersonId ? (
@@ -4147,12 +4225,12 @@ export const ConversaInboxView: React.FC<ConversaInboxViewProps> = ({
         <Modal
           open={isAddToFolderOpen}
           onClose={() => {
-            if (!assigningPickerContactId) setIsAddToFolderOpen(false);
+            if (assigningPickerContactIds.length === 0) setIsAddToFolderOpen(false);
           }}
           title="Adicionar Contato à Pasta"
           subtitle={
             favoriteFolder
-              ? `Vincular contato em ${favoriteFolder.name}.`
+              ? `Vincular contatos em ${favoriteFolder.name}.`
               : undefined
           }
           size="md"
@@ -4167,15 +4245,25 @@ export const ConversaInboxView: React.FC<ConversaInboxViewProps> = ({
             />
           }
           footer={
-            <div className="flex w-full items-center justify-end">
+            <div className="flex w-full items-center justify-between gap-3">
+              <span
+                className="text-xs text-muted-foreground"
+                data-testid="favorite-picker-added-contacts-count"
+              >
+                {addedPickerContactIds.length > 0
+                  ? addedPickerContactIds.length === 1
+                    ? "1 contato adicionado"
+                    : `${addedPickerContactIds.length} contatos adicionados`
+                  : ""}
+              </span>
               <Button
                 type="button"
-                variant="outline"
+                variant={addedPickerContactIds.length > 0 ? "default" : "outline"}
                 size="sm"
                 onClick={() => setIsAddToFolderOpen(false)}
-                disabled={Boolean(assigningPickerContactId)}
+                disabled={assigningPickerContactIds.length > 0}
               >
-                Fechar
+                {addedPickerContactIds.length > 0 ? "Concluir" : "Fechar"}
               </Button>
             </div>
           }
@@ -4195,28 +4283,38 @@ export const ConversaInboxView: React.FC<ConversaInboxViewProps> = ({
               </div>
             ) : filteredPickerContacts.length === 0 ? (
               <div className="py-8 text-center text-xs text-muted-foreground">
-                Nenhum contato encontrado.
+                {pickerSearch.trim()
+                  ? "Nenhum contato encontrado."
+                  : "Todos os contatos disponíveis já estão nesta pasta."}
               </div>
             ) : (
               <div className="divide-y divide-border/60 rounded-lg border border-border/60">
                 {filteredPickerContacts.map((c) => {
-                  const isInCurrentFolder =
-                    c.favorite_folder_id === favoriteFolderId;
+                  const isAssigning = assigningPickerContactIds.includes(c.id);
                   return (
                     <div
                       key={c.id}
                       className="flex items-center justify-between gap-3 px-3 py-2.5"
                     >
                       <div className="min-w-0">
-                        <div className="text-xs font-semibold text-foreground truncate">
-                          {c.name}
+                        <div className="flex items-center gap-1 min-w-0">
+                          <span className="text-xs font-semibold text-foreground truncate">
+                            {c.name}
+                          </span>
+                          <ContactPersonLinkIcon
+                            size={13}
+                            personId={c.person_id}
+                            personName={c.person_name}
+                            organizationPersonId={c.organization_person_id}
+                            organizationPersonName={c.organization_person_name}
+                          />
                         </div>
                         <div className="text-[11px] text-muted-foreground truncate">
                           <span className="font-mono">
                             {c.phone || c.wa_identity}
                           </span>{" "}
                           · {formatChannelLabel(c.channel)}
-                          {c.favorite_folder_name && !isInCurrentFolder
+                          {c.favorite_folder_name
                             ? ` · Em: ${c.favorite_folder_name}`
                             : ""}
                         </div>
@@ -4224,19 +4322,13 @@ export const ConversaInboxView: React.FC<ConversaInboxViewProps> = ({
                       <Button
                         type="button"
                         size="sm"
-                        variant={isInCurrentFolder ? "outline" : "default"}
-                        disabled={
-                          isInCurrentFolder || Boolean(assigningPickerContactId)
-                        }
+                        variant="default"
+                        disabled={isAssigning}
                         data-testid={`favorite-picker-add-contact-${c.id}`}
                         onClick={() => void handleAssignPickerContact(c.id)}
                         className="h-7 px-2.5 text-xs shrink-0"
                       >
-                        {isInCurrentFolder
-                          ? "Nesta pasta"
-                          : assigningPickerContactId === c.id
-                            ? "Adicionando..."
-                            : "Adicionar"}
+                        {isAssigning ? "Adicionando..." : "Adicionar"}
                       </Button>
                     </div>
                   );

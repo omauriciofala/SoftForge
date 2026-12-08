@@ -51,6 +51,7 @@ export function TicketsChamadosView() {
     "GERAL"
   );
   const [saving, setSaving] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
 
   // Campos do Formulário
   const [title, setTitle] = useState("");
@@ -123,6 +124,7 @@ export function TicketsChamadosView() {
       return (
         item.protocol.toLowerCase().includes(q) ||
         item.title.toLowerCase().includes(q) ||
+        (item.requester_name || "").toLowerCase().includes(q) ||
         (item.customer_name || "").toLowerCase().includes(q) ||
         (item.city || "").toLowerCase().includes(q) ||
         (item.equipment_label || "").toLowerCase().includes(q)
@@ -130,9 +132,56 @@ export function TicketsChamadosView() {
     });
   }, [data?.tickets, search, statusFilter, segmentFilter]);
 
+  const requesterOptions = useMemo(() => {
+    const persons = data?.persons || [];
+    const requesters = persons.filter((p) => p.is_requester);
+    const list = [...requesters];
+    if (requesterPersonId && !list.some((p) => p.id === requesterPersonId)) {
+      const fallbackPerson = persons.find((p) => p.id === requesterPersonId);
+      if (fallbackPerson) {
+        list.unshift(fallbackPerson);
+      }
+    }
+    return list.map((p) => ({
+      value: p.id,
+      label: p.name,
+      subtitle: p.subtitle || undefined,
+    }));
+  }, [data?.persons, requesterPersonId]);
+
+  const { availableDepots, isDepotsFilteredByRequester } = useMemo(() => {
+    const allDepots = data?.depots || [];
+    if (!requesterPersonId) {
+      return { availableDepots: allDepots, isDepotsFilteredByRequester: false };
+    }
+    const allowed = allDepots.filter(
+      (d) => d.requester_person_id === requesterPersonId || !d.requester_person_id
+    );
+    return { availableDepots: allowed, isDepotsFilteredByRequester: true };
+  }, [data?.depots, requesterPersonId]);
+
+  const handleRequesterChange = (nextRequesterId: string) => {
+    setRequesterPersonId(nextRequesterId);
+    setFormError(null);
+    const allDepots = data?.depots || [];
+    const nextValidDepots = nextRequesterId
+      ? allDepots.filter(
+          (d) => d.requester_person_id === nextRequesterId || !d.requester_person_id
+        )
+      : allDepots;
+    const validIds = new Set(nextValidDepots.map((d) => d.id));
+    if (popADepotId && !validIds.has(popADepotId)) {
+      setPopADepotId("");
+    }
+    if (popBDepotId && !validIds.has(popBDepotId)) {
+      setPopBDepotId("");
+    }
+  };
+
   const openCreateModal = () => {
     setEditingItem(null);
     setActiveTab("GERAL");
+    setFormError(null);
     setTitle("");
     setDescription("");
     setStatus("OPEN");
@@ -161,6 +210,7 @@ export function TicketsChamadosView() {
   const openEditModal = (item: TicketsItem) => {
     setEditingItem(item);
     setActiveTab("GERAL");
+    setFormError(null);
     setTitle(item.title);
     setDescription(item.description || "");
     setStatus(item.status);
@@ -188,7 +238,18 @@ export function TicketsChamadosView() {
 
   const handleSaveTicket = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!workspaceId || !title.trim()) return;
+    if (!workspaceId) return;
+    if (!requesterPersonId) {
+      setActiveTab("GERAL");
+      setFormError("Selecione o Solicitante para salvar o chamado.");
+      return;
+    }
+    if (!title.trim()) {
+      setActiveTab("GERAL");
+      setFormError("Informe o Título do chamado.");
+      return;
+    }
+    setFormError(null);
     setSaving(true);
     try {
       const payload = {
@@ -377,7 +438,7 @@ export function TicketsChamadosView() {
           <div className="flex flex-wrap items-center gap-2 flex-1">
             <div className="w-full sm:w-72">
               <ClearableInput
-                placeholder="Buscar protocolo, título, cliente, cidade..."
+                placeholder="Buscar protocolo, título, solicitante, cliente, cidade..."
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 onClear={() => setSearch("")}
@@ -433,7 +494,7 @@ export function TicketsChamadosView() {
                 <th className="px-3 py-2.5">Protocolo</th>
                 <th className="px-3 py-2.5">Chamado & Facilidade</th>
                 <th className="px-3 py-2.5">Segmento / Canal</th>
-                <th className="px-3 py-2.5">Cliente & Localidade</th>
+                <th className="px-3 py-2.5">Solicitante / Cliente & Localidade</th>
                 <th className="px-3 py-2.5">Prioridade</th>
                 <th className="px-3 py-2.5">Status</th>
                 <th className="px-3 py-2.5">Vínculos 360°</th>
@@ -523,9 +584,16 @@ export function TicketsChamadosView() {
                       </div>
                     </td>
                     <td className="px-3 py-2.5">
-                      <div className="font-medium text-foreground truncate max-w-[180px]">
-                        {item.customer_name || item.assigned_name || "Rede Interna"}
+                      <div className="font-medium text-foreground truncate max-w-[190px]">
+                        {item.requester_name || item.customer_name || item.assigned_name || "Rede Interna"}
                       </div>
+                      {item.requester_name &&
+                        item.customer_name &&
+                        item.customer_name !== item.requester_name && (
+                          <div className="text-[11px] text-muted-foreground truncate max-w-[190px]">
+                            Cliente: {item.customer_name}
+                          </div>
+                        )}
                       <div className="text-[11px] text-muted-foreground">
                         {[item.city, item.state].filter(Boolean).join("/") || "—"}
                       </div>
@@ -633,359 +701,395 @@ export function TicketsChamadosView() {
               ))}
             </div>
 
-            <form onSubmit={handleSaveTicket} className="p-5 space-y-4 overflow-y-auto text-xs">
-              {activeTab === "GERAL" && (
-                <div className="space-y-4">
-                  <div>
-                    <label className="text-xs font-normal text-muted-foreground block mb-1">
-                      Título / Assunto do Chamado *
-                    </label>
-                    <ClearableInput
-                      required
-                      value={title}
-                      onChange={(e) => setTitle(e.target.value)}
-                      onClear={() => setTitle("")}
-                      placeholder="Ex: Rompimento de Fibra Backbone 72FO — Trecho Norte"
-                    />
+            <form onSubmit={handleSaveTicket} noValidate className="flex flex-col flex-1 min-h-0">
+              <div className="p-5 overflow-y-auto flex-1 text-xs">
+                {formError && (
+                  <div className="mb-3 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+                    {formError}
                   </div>
+                )}
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="grid">
+                  <div
+                    aria-hidden={activeTab !== "GERAL"}
+                    {...(activeTab !== "GERAL" ? ({ inert: "" } as Record<string, unknown>) : {})}
+                    className={`col-start-1 row-start-1 space-y-4 ${
+                      activeTab === "GERAL" ? "" : "invisible pointer-events-none select-none"
+                    }`}
+                  >
                     <div>
                       <label className="text-xs font-normal text-muted-foreground block mb-1">
-                        Segmento Operacional
-                      </label>
-                      <SearchableSelect
-                        value={segmentId}
-                        onChange={(v) => setSegmentId(v)}
-                        options={(data?.segments || []).map((s) => ({
-                          value: s.id,
-                          label: `${s.code} — ${s.name} (SLA ${s.sla_hours}h)`,
-                        }))}
-                        placeholder="Selecione o segmento..."
-                      />
-                    </div>
-                    <div>
-                      <label className="text-xs font-normal text-muted-foreground block mb-1">
-                        Canal de Entrada
-                      </label>
-                      <SearchableSelect
-                        value={channelId}
-                        onChange={(v) => setChannelId(v)}
-                        options={(data?.channels || []).map((c) => ({
-                          value: c.id,
-                          label: `${c.code} — ${c.name}`,
-                        }))}
-                        placeholder="Selecione o canal..."
-                      />
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div>
-                      <label className="text-xs font-normal text-muted-foreground block mb-1">Prioridade</label>
-                      <SearchableSelect
-                        value={priority}
-                        onChange={(v) => setPriority(v || "NORMAL")}
-                        options={[
-                          { value: "LOW", label: "Baixa" },
-                          { value: "NORMAL", label: "Normal" },
-                          { value: "HIGH", label: "Alta" },
-                          { value: "CRITICAL", label: "Crítica" },
-                        ]}
-                      />
-                    </div>
-                    <div>
-                      <label className="text-xs font-normal text-muted-foreground block mb-1">Status</label>
-                      <SearchableSelect
-                        value={status}
-                        onChange={(v) => setStatus(v || "OPEN")}
-                        options={Object.entries(TICKETS_STATUS_LABELS).map(([k, v]) => ({
-                          value: k,
-                          label: v,
-                        }))}
-                      />
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className="text-xs font-normal text-muted-foreground block mb-1">
-                      Descrição Técnica / Diagnóstico Inicial
-                    </label>
-                    <textarea
-                      rows={3}
-                      value={description}
-                      onChange={(e) => setDescription(e.target.value)}
-                      className="w-full rounded-md border border-input bg-background px-3 py-2 text-xs"
-                      placeholder="Detalhe alarmes, medições OTDR, sintomas relatados..."
-                    />
-                  </div>
-
-                  {!editingItem && (
-                    <div className="rounded-lg border border-border bg-muted/20 p-3 space-y-2.5">
-                      <div className="font-semibold text-foreground">
-                        Automação de Despacho 360° na Abertura
-                      </div>
-                      <div className="flex items-center justify-between gap-3">
-                        <div>
-                          <div className="font-medium text-foreground">
-                            Despachar Acionamento de Campo (FSM) automaticamente
-                          </div>
-                          <div className="text-[11px] text-muted-foreground">
-                            Gera ocorrência imediata em /app/tickets/acionamentos e muda status para Aguardando Campo.
-                          </div>
-                        </div>
-                        <Switch
-                          checked={dispatchFieldOccur}
-                          onCheckedChange={setDispatchFieldOccur}
-                        />
-                      </div>
-                      <div className="flex items-center justify-between gap-3 pt-2 border-t border-border/60">
-                        <div>
-                          <div className="font-medium text-foreground">
-                            Criar Tarefa de BackOffice automaticamente
-                          </div>
-                          <div className="text-[11px] text-muted-foreground">
-                            Gera atividade vinculada na fila de Engenharia/CGR em /app/tickets/tarefas.
-                          </div>
-                        </div>
-                        <Switch
-                          checked={createBackofficeTask}
-                          onCheckedChange={setCreateBackofficeTask}
-                        />
-                      </div>
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {activeTab === "CLIENTE" && (
-                <div className="space-y-4">
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                    <div>
-                      <label className="text-xs font-normal text-muted-foreground block mb-1">
-                        Cliente (App Pessoas)
-                      </label>
-                      <SearchableSelect
-                        value={customerPersonId}
-                        onChange={(v) => setCustomerPersonId(v)}
-                        options={[
-                          { value: "", label: "Sem cliente específico (Rede Interna)" },
-                          ...(data?.persons || []).map((p) => ({
-                            value: p.id,
-                            label: p.name,
-                          })),
-                        ]}
-                        placeholder="Selecione o cliente..."
-                      />
-                    </div>
-                    <div>
-                      <label className="text-xs font-normal text-muted-foreground block mb-1">
-                        Solicitante
+                        Solicitante *
                       </label>
                       <SearchableSelect
                         value={requesterPersonId}
-                        onChange={(v) => setRequesterPersonId(v)}
-                        options={[
-                          { value: "", label: "Não informado" },
-                          ...(data?.persons || []).map((p) => ({
-                            value: p.id,
-                            label: p.name,
-                          })),
-                        ]}
+                        onChange={handleRequesterChange}
+                        options={requesterOptions}
                         placeholder="Selecione o solicitante..."
+                        clearable={false}
+                        triggerClassName={formError && !requesterPersonId ? "border-destructive" : undefined}
                       />
                     </div>
+
                     <div>
                       <label className="text-xs font-normal text-muted-foreground block mb-1">
-                        Responsável / Técnico Designado
+                        Título *
                       </label>
-                      <SearchableSelect
-                        value={assignedPersonId}
-                        onChange={(v) => setAssignedPersonId(v)}
-                        options={[
-                          { value: "", label: "Fila Geral NOC" },
-                          ...(data?.persons || []).map((p) => ({
-                            value: p.id,
-                            label: p.name,
-                          })),
-                        ]}
-                        placeholder="Selecione o responsável..."
-                      />
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                    <div className="sm:col-span-2">
-                      <label className="text-xs font-normal text-muted-foreground block mb-1">Município</label>
                       <ClearableInput
-                        value={city}
-                        onChange={(e) => setCity(e.target.value)}
-                        onClear={() => setCity("")}
-                        placeholder="Ex: Belo Horizonte"
+                        value={title}
+                        onChange={(e) => {
+                          setTitle(e.target.value);
+                          if (formError) setFormError(null);
+                        }}
+                        onClear={() => setTitle("")}
+                        placeholder="Ex: Rompimento de Fibra Backbone 72FO — Trecho Norte"
+                        className={formError && !title.trim() ? "border-destructive" : undefined}
                       />
                     </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="text-xs font-normal text-muted-foreground block mb-1">
+                          Segmento
+                        </label>
+                        <SearchableSelect
+                          value={segmentId}
+                          onChange={(v) => setSegmentId(v)}
+                          options={(data?.segments || []).map((s) => ({
+                            value: s.id,
+                            label: `${s.code} — ${s.name} (SLA ${s.sla_hours}h)`,
+                          }))}
+                          placeholder="Selecione o segmento..."
+                        />
+                      </div>
+                      <div>
+                        <label className="text-xs font-normal text-muted-foreground block mb-1">
+                          Canal de Entrada
+                        </label>
+                        <SearchableSelect
+                          value={channelId}
+                          onChange={(v) => setChannelId(v)}
+                          options={(data?.channels || []).map((c) => ({
+                            value: c.id,
+                            label: `${c.code} — ${c.name}`,
+                          }))}
+                          placeholder="Selecione o canal..."
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="text-xs font-normal text-muted-foreground block mb-1">Prioridade</label>
+                        <SearchableSelect
+                          value={priority}
+                          onChange={(v) => setPriority(v || "NORMAL")}
+                          options={[
+                            { value: "LOW", label: "Baixa" },
+                            { value: "NORMAL", label: "Normal" },
+                            { value: "HIGH", label: "Alta" },
+                            { value: "CRITICAL", label: "Crítica" },
+                          ]}
+                        />
+                      </div>
+                      <div>
+                        <label className="text-xs font-normal text-muted-foreground block mb-1">Status</label>
+                        <SearchableSelect
+                          value={status}
+                          onChange={(v) => setStatus(v || "OPEN")}
+                          options={Object.entries(TICKETS_STATUS_LABELS).map(([k, v]) => ({
+                            value: k,
+                            label: v,
+                          }))}
+                        />
+                      </div>
+                    </div>
+
                     <div>
-                      <label className="text-xs font-normal text-muted-foreground block mb-1">UF</label>
+                      <label className="text-xs font-normal text-muted-foreground block mb-1">
+                        Mensagem de abertura
+                      </label>
+                      <textarea
+                        rows={3}
+                        value={description}
+                        onChange={(e) => setDescription(e.target.value)}
+                        className="w-full rounded-md border border-input bg-background px-3 py-2 text-xs"
+                        placeholder="Detalhe alarmes, medições OTDR, sintomas relatados..."
+                      />
+                    </div>
+
+                    {!editingItem && (
+                      <div className="rounded-lg border border-border bg-muted/20 p-3 space-y-2.5">
+                        <div className="font-semibold text-foreground">
+                          Automação de Despacho 360° na Abertura
+                        </div>
+                        <div className="flex items-center justify-between gap-3">
+                          <div>
+                            <div className="font-medium text-foreground">
+                              Despachar Acionamento de Campo (FSM) automaticamente
+                            </div>
+                            <div className="text-[11px] text-muted-foreground">
+                              Gera ocorrência imediata em /app/tickets/acionamentos e muda status para Aguardando Campo.
+                            </div>
+                          </div>
+                          <Switch
+                            checked={dispatchFieldOccur}
+                            onCheckedChange={setDispatchFieldOccur}
+                          />
+                        </div>
+                        <div className="flex items-center justify-between gap-3 pt-2 border-t border-border/60">
+                          <div>
+                            <div className="font-medium text-foreground">
+                              Criar Tarefa de BackOffice automaticamente
+                            </div>
+                            <div className="text-[11px] text-muted-foreground">
+                              Gera atividade vinculada na fila de Engenharia/CGR em /app/tickets/tarefas.
+                            </div>
+                          </div>
+                          <Switch
+                            checked={createBackofficeTask}
+                            onCheckedChange={setCreateBackofficeTask}
+                          />
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  <div
+                    aria-hidden={activeTab !== "CLIENTE"}
+                    {...(activeTab !== "CLIENTE" ? ({ inert: "" } as Record<string, unknown>) : {})}
+                    className={`col-start-1 row-start-1 space-y-4 ${
+                      activeTab === "CLIENTE" ? "" : "invisible pointer-events-none select-none"
+                    }`}
+                  >
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="text-xs font-normal text-muted-foreground block mb-1">
+                          Cliente (App Pessoas)
+                        </label>
+                        <SearchableSelect
+                          value={customerPersonId}
+                          onChange={(v) => setCustomerPersonId(v)}
+                          options={[
+                            { value: "", label: "Sem cliente específico (Rede Interna)" },
+                            ...(data?.persons || []).map((p) => ({
+                              value: p.id,
+                              label: p.name,
+                              subtitle: p.subtitle || undefined,
+                            })),
+                          ]}
+                          placeholder="Selecione o cliente..."
+                        />
+                      </div>
+                      <div>
+                        <label className="text-xs font-normal text-muted-foreground block mb-1">
+                          Responsável / Técnico Designado
+                        </label>
+                        <SearchableSelect
+                          value={assignedPersonId}
+                          onChange={(v) => setAssignedPersonId(v)}
+                          options={[
+                            { value: "", label: "Fila Geral NOC" },
+                            ...(data?.persons || []).map((p) => ({
+                              value: p.id,
+                              label: p.name,
+                              subtitle: p.subtitle || undefined,
+                            })),
+                          ]}
+                          placeholder="Selecione o responsável..."
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div className="sm:col-span-2">
+                        <label className="text-xs font-normal text-muted-foreground block mb-1">Município</label>
+                        <ClearableInput
+                          value={city}
+                          onChange={(e) => setCity(e.target.value)}
+                          onClear={() => setCity("")}
+                          placeholder="Ex: Belo Horizonte"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-xs font-normal text-muted-foreground block mb-1">UF</label>
+                        <ClearableInput
+                          value={stateUf}
+                          onChange={(e) => setStateUf(e.target.value)}
+                          onClear={() => setStateUf("")}
+                          placeholder="MG"
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="text-xs font-normal text-muted-foreground block mb-1">
+                        Endereço / Coordenada / Referência de Campo
+                      </label>
                       <ClearableInput
-                        value={stateUf}
-                        onChange={(e) => setStateUf(e.target.value)}
-                        onClear={() => setStateUf("")}
-                        placeholder="MG"
+                        value={address}
+                        onChange={(e) => setAddress(e.target.value)}
+                        onClear={() => setAddress("")}
+                        placeholder="Ex: Rodovia BR-040 KM 512 — Caixa CEO-04"
                       />
                     </div>
                   </div>
 
-                  <div>
-                    <label className="text-xs font-normal text-muted-foreground block mb-1">
-                      Endereço / Coordenada / Referência de Campo
-                    </label>
-                    <ClearableInput
-                      value={address}
-                      onChange={(e) => setAddress(e.target.value)}
-                      onClear={() => setAddress("")}
-                      placeholder="Ex: Rodovia BR-040 KM 512 — Caixa CEO-04"
-                    />
+                  <div
+                    aria-hidden={activeTab !== "FACILIDADES"}
+                    {...(activeTab !== "FACILIDADES" ? ({ inert: "" } as Record<string, unknown>) : {})}
+                    className={`col-start-1 row-start-1 space-y-4 ${
+                      activeTab === "FACILIDADES" ? "" : "invisible pointer-events-none select-none"
+                    }`}
+                  >
+                    {isDepotsFilteredByRequester && (
+                      <div className="text-[11px] text-muted-foreground rounded-md border border-border/70 bg-muted/20 px-3 py-1.5">
+                        Exibindo depósitos/POPs vinculados ao Solicitante selecionado e depósitos globais.
+                      </div>
+                    )}
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="text-xs font-normal text-muted-foreground block mb-1">
+                          Site / POP Ponta A (Suprimentos)
+                        </label>
+                        <SearchableSelect
+                          value={popADepotId}
+                          onChange={(v) => setPopADepotId(v)}
+                          options={[
+                            { value: "", label: "Nenhum POP selecionado" },
+                            ...availableDepots.map((d) => ({
+                              value: d.id,
+                              label: d.name,
+                              subtitle: d.subtitle || undefined,
+                            })),
+                          ]}
+                          placeholder="Selecione o POP Ponta A..."
+                        />
+                      </div>
+                      <div>
+                        <label className="text-xs font-normal text-muted-foreground block mb-1">
+                          Site / POP Ponta B (Suprimentos)
+                        </label>
+                        <SearchableSelect
+                          value={popBDepotId}
+                          onChange={(v) => setPopBDepotId(v)}
+                          options={[
+                            { value: "", label: "Nenhum POP selecionado" },
+                            ...availableDepots.map((d) => ({
+                              value: d.id,
+                              label: d.name,
+                              subtitle: d.subtitle || undefined,
+                            })),
+                          ]}
+                          placeholder="Selecione o POP Ponta B..."
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div>
+                        <label className="text-xs font-normal text-muted-foreground block mb-1">
+                          Tipo de Facilidade
+                        </label>
+                        <SearchableSelect
+                          value={facilityType}
+                          onChange={(v) => setFacilityType(v)}
+                          options={[
+                            { value: "FIBRA", label: "Fibra Óptica / Cabo" },
+                            { value: "OLT_CTO", label: "OLT / Splitter / CTO" },
+                            { value: "ROTEADOR", label: "Roteador / Switch MPLS" },
+                            { value: "RADIO", label: "Enlace Rádio Digital" },
+                            { value: "ENERGIA", label: "Retificadora / Banco Baterias / GMG" },
+                          ]}
+                        />
+                      </div>
+                      <div>
+                        <label className="text-xs font-normal text-muted-foreground block mb-1">
+                          Equipamento / Elemento de Rede
+                        </label>
+                        <ClearableInput
+                          value={equipmentLabel}
+                          onChange={(e) => setEquipmentLabel(e.target.value)}
+                          onClear={() => setEquipmentLabel("")}
+                          placeholder="Ex: OLT-BHZ-01 / CEO-04"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-xs font-normal text-muted-foreground block mb-1">
+                          Porta / Fibra / Interface
+                        </label>
+                        <ClearableInput
+                          value={interfaceLabel}
+                          onChange={(e) => setInterfaceLabel(e.target.value)}
+                          onClear={() => setInterfaceLabel("")}
+                          placeholder="Ex: Tubo Verde FO 01-12 / PON 0/2/4"
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  <div
+                    aria-hidden={activeTab !== "EXTERNO"}
+                    {...(activeTab !== "EXTERNO" ? ({ inert: "" } as Record<string, unknown>) : {})}
+                    className={`col-start-1 row-start-1 space-y-4 ${
+                      activeTab === "EXTERNO" ? "" : "invisible pointer-events-none select-none"
+                    }`}
+                  >
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="text-xs font-normal text-muted-foreground block mb-1">
+                          Protocolo OFS / Operadora Parceira
+                        </label>
+                        <ClearableInput
+                          value={ofsProtocol}
+                          onChange={(e) => setOfsProtocol(e.target.value)}
+                          onClear={() => setOfsProtocol("")}
+                          placeholder="Ex: OFS-998120"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-xs font-normal text-muted-foreground block mb-1">
+                          Protocolo Interno do Cliente
+                        </label>
+                        <ClearableInput
+                          value={clientProtocol}
+                          onChange={(e) => setClientProtocol(e.target.value)}
+                          onClear={() => setClientProtocol("")}
+                          placeholder="Ex: INC-CLIENTE-4021"
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="text-xs font-normal text-muted-foreground block mb-1">
+                        Observações & Parecer de Fechamento
+                      </label>
+                      <textarea
+                        rows={3}
+                        value={notes}
+                        onChange={(e) => setNotes(e.target.value)}
+                        className="w-full rounded-md border border-input bg-background px-3 py-2 text-xs"
+                        placeholder="Anotações complementares de SLA ou causa raiz (RFO)..."
+                      />
+                    </div>
+
+                    {editingItem && (
+                      <EntityAttachments
+                        entityType="tickets"
+                        entityId={editingItem.id}
+                        entityLabel={`${editingItem.protocol} — ${editingItem.title}`}
+                        contextGroup="chamados"
+                        targetRoute="/tkt/chamados"
+                        title="Evidências & Laudos do Chamado"
+                        compact={true}
+                      />
+                    )}
                   </div>
                 </div>
-              )}
+              </div>
 
-              {activeTab === "FACILIDADES" && (
-                <div className="space-y-4">
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div>
-                      <label className="text-xs font-normal text-muted-foreground block mb-1">
-                        Site / POP Ponta A (Suprimentos)
-                      </label>
-                      <SearchableSelect
-                        value={popADepotId}
-                        onChange={(v) => setPopADepotId(v)}
-                        options={[
-                          { value: "", label: "Nenhum POP selecionado" },
-                          ...(data?.depots || []).map((d) => ({
-                            value: d.id,
-                            label: d.name,
-                          })),
-                        ]}
-                        placeholder="Selecione o POP Ponta A..."
-                      />
-                    </div>
-                    <div>
-                      <label className="text-xs font-normal text-muted-foreground block mb-1">
-                        Site / POP Ponta B (Suprimentos)
-                      </label>
-                      <SearchableSelect
-                        value={popBDepotId}
-                        onChange={(v) => setPopBDepotId(v)}
-                        options={[
-                          { value: "", label: "Nenhum POP selecionado" },
-                          ...(data?.depots || []).map((d) => ({
-                            value: d.id,
-                            label: d.name,
-                          })),
-                        ]}
-                        placeholder="Selecione o POP Ponta B..."
-                      />
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                    <div>
-                      <label className="text-xs font-normal text-muted-foreground block mb-1">
-                        Tipo de Facilidade
-                      </label>
-                      <SearchableSelect
-                        value={facilityType}
-                        onChange={(v) => setFacilityType(v)}
-                        options={[
-                          { value: "FIBRA", label: "Fibra Óptica / Cabo" },
-                          { value: "OLT_CTO", label: "OLT / Splitter / CTO" },
-                          { value: "ROTEADOR", label: "Roteador / Switch MPLS" },
-                          { value: "RADIO", label: "Enlace Rádio Digital" },
-                          { value: "ENERGIA", label: "Retificadora / Banco Baterias / GMG" },
-                        ]}
-                      />
-                    </div>
-                    <div>
-                      <label className="text-xs font-normal text-muted-foreground block mb-1">
-                        Equipamento / Elemento de Rede
-                      </label>
-                      <ClearableInput
-                        value={equipmentLabel}
-                        onChange={(e) => setEquipmentLabel(e.target.value)}
-                        onClear={() => setEquipmentLabel("")}
-                        placeholder="Ex: OLT-BHZ-01 / CEO-04"
-                      />
-                    </div>
-                    <div>
-                      <label className="text-xs font-normal text-muted-foreground block mb-1">
-                        Porta / Fibra / Interface
-                      </label>
-                      <ClearableInput
-                        value={interfaceLabel}
-                        onChange={(e) => setInterfaceLabel(e.target.value)}
-                        onClear={() => setInterfaceLabel("")}
-                        placeholder="Ex: Tubo Verde FO 01-12 / PON 0/2/4"
-                      />
-                    </div>
-                  </div>
-                </div>
-              )}
-
-              {activeTab === "EXTERNO" && (
-                <div className="space-y-4">
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div>
-                      <label className="text-xs font-normal text-muted-foreground block mb-1">
-                        Protocolo OFS / Operadora Parceira
-                      </label>
-                      <ClearableInput
-                        value={ofsProtocol}
-                        onChange={(e) => setOfsProtocol(e.target.value)}
-                        onClear={() => setOfsProtocol("")}
-                        placeholder="Ex: OFS-998120"
-                      />
-                    </div>
-                    <div>
-                      <label className="text-xs font-normal text-muted-foreground block mb-1">
-                        Protocolo Interno do Cliente
-                      </label>
-                      <ClearableInput
-                        value={clientProtocol}
-                        onChange={(e) => setClientProtocol(e.target.value)}
-                        onClear={() => setClientProtocol("")}
-                        placeholder="Ex: INC-CLIENTE-4021"
-                      />
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className="text-xs font-normal text-muted-foreground block mb-1">
-                      Observações & Parecer de Fechamento
-                    </label>
-                    <textarea
-                      rows={3}
-                      value={notes}
-                      onChange={(e) => setNotes(e.target.value)}
-                      className="w-full rounded-md border border-input bg-background px-3 py-2 text-xs"
-                      placeholder="Anotações complementares de SLA ou causa raiz (RFO)..."
-                    />
-                  </div>
-
-                  {editingItem && (
-                    <EntityAttachments
-                      entityType="tickets"
-                      entityId={editingItem.id}
-                      entityLabel={`${editingItem.protocol} — ${editingItem.title}`}
-                      contextGroup="chamados"
-                      targetRoute="/tkt/chamados"
-                      title="Evidências & Laudos do Chamado"
-                      compact={true}
-                    />
-                  )}
-                </div>
-              )}
-
-              <div className="flex items-center justify-end gap-2 pt-3 border-t border-border">
+              <div className="px-5 py-3 border-t border-border bg-muted/10 flex items-center justify-end gap-2 shrink-0">
                 <Button
                   type="button"
                   variant="outline"

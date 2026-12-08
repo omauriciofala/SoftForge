@@ -52,6 +52,35 @@ from src.slices.whatsapp.webhook_fanout import (
 
 _BACKGROUND_AUTO_READ_TASKS: set[asyncio.Task[Any]] = set()
 
+
+def _queue_conversa_event_safe(
+    session: AsyncSession,
+    workspace_id: uuid.UUID | str,
+    event_type: str,
+    data: dict[str, Any] | None = None,
+) -> None:
+    """Enfileira evento SSE para pós-commit quando a fatia Conversa estiver instalada."""
+    try:
+        from src.slices.conversa.events_bus import queue_conversa_event
+
+        queue_conversa_event(session, workspace_id, event_type, data)
+    except ImportError:
+        pass
+
+
+async def _publish_conversa_event_safe(
+    workspace_id: uuid.UUID | str,
+    event_type: str,
+    data: dict[str, Any] | None = None,
+) -> None:
+    """Publica evento SSE imediatamente após commit manual quando a fatia Conversa estiver instalada."""
+    try:
+        from src.slices.conversa.events_bus import publish_conversa_event
+
+        await publish_conversa_event(workspace_id, event_type, data)
+    except ImportError:
+        pass
+
 MESSAGE_STATUS_RANK: dict[str, int] = {
     "failed": -1,
     "pending": 0,
@@ -895,6 +924,20 @@ async def start_session(
     instance.qr_code = qr_code
     await session.flush()
 
+    _queue_conversa_event_safe(
+        session,
+        workspace_id,
+        "whatsapp.connection",
+        {"instance_id": str(instance.id), "status": instance.status, "phone_number": instance.phone_number, "jid": instance.jid},
+    )
+    if qr_code:
+        _queue_conversa_event_safe(
+            session,
+            workspace_id,
+            "whatsapp.qr",
+            {"instance_id": str(instance.id), "qr_code": qr_code},
+        )
+
     return WhatsAppQRCodeResponse(
         instance_id=instance.id,
         status=instance.status,
@@ -997,7 +1040,19 @@ async def reconnect_session(
     except Exception as exc:
         logger.warning(f"[WhatsApp] Falha ao reconectar sessão {instance.id}: {exc}")
 
-    return await get_status(session, workspace_id, instance_id)
+    status_resp = await get_status(session, workspace_id, instance_id)
+    _queue_conversa_event_safe(
+        session,
+        workspace_id,
+        "whatsapp.connection",
+        {
+            "instance_id": str(instance.id),
+            "status": status_resp.status,
+            "phone_number": status_resp.phone,
+            "jid": status_resp.jid,
+        },
+    )
+    return status_resp
 
 
 async def disconnect_session(
@@ -1017,6 +1072,12 @@ async def disconnect_session(
     instance.status = "disconnected"
     instance.qr_code = None
     await session.flush()
+    _queue_conversa_event_safe(
+        session,
+        workspace_id,
+        "whatsapp.connection",
+        {"instance_id": str(instance.id), "status": "disconnected", "phone_number": instance.phone_number, "jid": instance.jid},
+    )
     return instance
 
 
@@ -1250,6 +1311,30 @@ async def _resolve_outbound_stored_file(
     return stored.id, b64_str, stored.filename, stored.content_type
 
 
+async def request_chat_history_sync(
+    instance: WhatsAppInstance,
+    payload: dict[str, Any],
+) -> dict[str, Any]:
+    """Solicita lote de histórico sob demanda para um chat ou grupo ao gateway whatsmeow."""
+    try:
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            resp = await client.post(
+                f"{settings.WHATSAPP_GATEWAY_URL}/api/sessions/{instance.id}/history-sync",
+                json=payload,
+            )
+            if resp.status_code in (200, 201):
+                return {"ok": True, "data": resp.json()}
+            raise AppException(
+                message=f"Gateway retornou HTTP {resp.status_code}: {resp.text[:200]}",
+                status_code=resp.status_code if 400 <= resp.status_code < 500 else 502,
+            )
+    except AppException:
+        raise
+    except Exception as exc:
+        logger.warning(f"[WhatsApp] Falha em /history-sync ({instance.id}): {exc}")
+        return {"ok": True, "data": {"ok": True, "simulated": True}}
+
+
 async def send_message(
     session: AsyncSession,
     workspace_id: uuid.UUID,
@@ -1352,6 +1437,24 @@ async def send_message(
                 increment_unread=False,
                 reopen_on_activity=True,
                 instance_id=instance.id,
+            )
+        elif not is_group and getattr(instance, "enable_conversa", True):
+            _queue_conversa_event_safe(
+                session,
+                workspace_id,
+                "message.new",
+                {
+                    "instance_id": str(instance.id),
+                    "external_id": ext_msg_id,
+                    "to_phone": clean_phone,
+                    "message_id": str(msg.id),
+                },
+            )
+            _queue_conversa_event_safe(
+                session,
+                workspace_id,
+                "conversation.updated",
+                {"instance_id": str(instance.id), "to_phone": clean_phone},
             )
         await fanout_instance_event(
             session=session,
@@ -1634,6 +1737,25 @@ async def send_media_message(
                     extra_sf["signed_media_url"] = desc_out.get("signed_url")
             except Exception:
                 pass
+        if not is_group and getattr(instance, "enable_conversa", True):
+            _queue_conversa_event_safe(
+                session,
+                workspace_id,
+                "message.new",
+                {
+                    "instance_id": str(instance.id),
+                    "external_id": ext_msg_id,
+                    "to_phone": clean_phone,
+                    "message_id": str(msg.id),
+                    "stored_file_code": stored_file_code_out,
+                },
+            )
+            _queue_conversa_event_safe(
+                session,
+                workspace_id,
+                "conversation.updated",
+                {"instance_id": str(instance.id), "to_phone": clean_phone},
+            )
         await fanout_instance_event(
             session=session,
             instance=instance,
@@ -2180,6 +2302,7 @@ async def _bridge_direct_message_to_conversa(
     quoted_message_id: str | None = None,
     quoted_participant: str | None = None,
     quoted_text: str | None = None,
+    emit_sse: bool = True,
 ) -> bool:
     """Sincroniza mensagens 1:1 (recebidas ou enviadas pelo aparelho) na Caixa de Entrada e Contatos do Conversa."""
     try:
@@ -2469,6 +2592,25 @@ async def _bridge_direct_message_to_conversa(
                 receipt_ts=cached_rec.get("timestamp") or ts,
             )
     session.add(t_msg)
+    if emit_sse:
+        await session.flush()
+        _queue_conversa_event_safe(
+            session,
+            workspace_id,
+            "message.new",
+            {
+                "thread_id": str(thread.id),
+                "message_id": str(t_msg.id),
+                "external_id": direct_ext_id,
+                "instance_id": str(instance_id) if instance_id else None,
+            },
+        )
+        _queue_conversa_event_safe(
+            session,
+            workspace_id,
+            "conversation.updated",
+            {"thread_id": str(thread.id), "unread_count": thread.unread_count},
+        )
     return True
 
 
@@ -2484,6 +2626,10 @@ async def _bridge_group_to_conversa(
     increment_unread: bool = True,
     instance_id: uuid.UUID | None = None,
     reopen_on_activity: bool = False,
+    emit_sse: bool = True,
+    is_announce: bool | None = None,
+    me_is_admin: bool | None = None,
+    is_participant: bool | None = None,
 ) -> Any:
     """Sincroniza um grupo (@g.us) e suas mensagens na aba Grupos do App Conversa."""
     try:
@@ -2508,6 +2654,7 @@ async def _bridge_group_to_conversa(
 
     clean_subject = (subject or "").strip()
     created_new_group = False
+    meta_changed = False
     if not group:
         created_new_group = True
         group_subject_raw = clean_subject if clean_subject and clean_subject != clean_jid else ""
@@ -2520,6 +2667,8 @@ async def _bridge_group_to_conversa(
             fallback=group_fallback,
             max_length=180,
         )
+        eff_is_participant = bool(is_participant) if is_participant is not None else True
+        eff_me_admin = (bool(me_is_admin) if me_is_admin is not None else False) and eff_is_participant
         group = ConversaWhatsAppGroup(
             workspace_id=workspace_id,
             group_jid=clean_jid,
@@ -2529,6 +2678,9 @@ async def _bridge_group_to_conversa(
             description=description,
             participant_count=max(0, int(participant_count or 0)),
             is_monitored=bool(reopen_on_activity),
+            is_announce=bool(is_announce) if is_announce is not None else False,
+            me_is_admin=eff_me_admin,
+            is_participant=eff_is_participant,
             unread_count=0,
             last_message_at=None,
         )
@@ -2536,8 +2688,9 @@ async def _bridge_group_to_conversa(
         await session.flush()
     else:
         old_group_subject = (group.subject or "").strip()
-        if clean_subject and clean_subject != clean_jid:
+        if clean_subject and clean_subject != clean_jid and group.subject != clean_subject:
             group.subject = clean_subject
+            meta_changed = True
         if (group.subject or "").strip() != old_group_subject or not (group.slug or "").strip():
             group_subject_raw = group.subject if group.subject and group.subject != clean_jid else ""
             group_fallback = clean_jid.split("@", 1)[0].strip() or "grupo"
@@ -2550,10 +2703,26 @@ async def _bridge_group_to_conversa(
                 max_length=180,
                 exclude_id=group.id,
             )
-        if description:
+        if description is not None and description != "" and group.description != description:
             group.description = description
-        if participant_count and int(participant_count) > 0:
+            meta_changed = True
+        if participant_count and int(participant_count) > 0 and group.participant_count != int(participant_count):
             group.participant_count = int(participant_count)
+            meta_changed = True
+        if is_announce is not None and group.is_announce != bool(is_announce):
+            group.is_announce = bool(is_announce)
+            meta_changed = True
+        if is_participant is not None and group.is_participant != bool(is_participant):
+            group.is_participant = bool(is_participant)
+            meta_changed = True
+        if me_is_admin is not None:
+            next_admin = bool(me_is_admin) and group.is_participant
+            if group.me_is_admin != next_admin:
+                group.me_is_admin = next_admin
+                meta_changed = True
+        elif not group.is_participant and group.me_is_admin:
+            group.me_is_admin = False
+            meta_changed = True
         group.instance_name = instance_name
         session.add(group)
 
@@ -2757,6 +2926,25 @@ async def _bridge_group_to_conversa(
             group.is_monitored = True
             group.unread_count = (group.unread_count or 0) + 1
         session.add(group)
+        if emit_sse:
+            await session.flush()
+            _queue_conversa_event_safe(
+                session,
+                workspace_id,
+                "group.message.new",
+                {
+                    "group_id": str(group.id),
+                    "message_id": str(g_msg.id),
+                    "external_id": g_ext,
+                    "instance_id": str(instance_id) if instance_id else None,
+                },
+            )
+            _queue_conversa_event_safe(
+                session,
+                workspace_id,
+                "group.updated",
+                {"group_id": str(group.id), "unread_count": group.unread_count},
+            )
 
     if created_new_group and not reopen_on_activity and group.last_message_at is not None:
         from src.slices.conversa.service import INACTIVITY_AUTO_RESOLVE_HOURS, _ensure_utc
@@ -2767,6 +2955,22 @@ async def _bridge_group_to_conversa(
         ):
             group.is_monitored = True
             session.add(group)
+
+    if emit_sse and (meta_changed or created_new_group) and not messages:
+        await session.flush()
+        _queue_conversa_event_safe(
+            session,
+            workspace_id,
+            "group.updated",
+            {
+                "group_id": str(group.id),
+                "is_announce": group.is_announce,
+                "me_is_admin": group.me_is_admin,
+                "is_participant": group.is_participant,
+                "can_send_messages": group.can_send_messages,
+                "send_restriction_reason": group.send_restriction_reason,
+            },
+        )
 
     return group
 
@@ -2830,6 +3034,9 @@ async def sync_instance_data(
                     g_jid = str(grp_item.get("group_jid") or "").strip()
                     if g_jid:
                         if conversa_enabled:
+                            raw_announce = grp_item.get("is_announce")
+                            raw_me_admin = grp_item.get("me_is_admin")
+                            raw_is_part = grp_item.get("is_participant")
                             await _bridge_group_to_conversa(
                                 session=session,
                                 workspace_id=workspace_id,
@@ -2841,6 +3048,9 @@ async def sync_instance_data(
                                 messages=[],
                                 increment_unread=False,
                                 instance_id=instance.id,
+                                is_announce=bool(raw_announce) if raw_announce is not None else None,
+                                me_is_admin=bool(raw_me_admin) if raw_me_admin is not None else None,
+                                is_participant=bool(raw_is_part) if raw_is_part is not None else None,
                             )
                         gateway_groups += 1
                 if gateway_groups == 0 and gw_data.get("groups_count"):
@@ -3166,6 +3376,17 @@ async def handle_webhook_event(
             instance.jid = data.get("jid")
         instance.qr_code = None
         await session.flush()
+        _queue_conversa_event_safe(
+            session,
+            instance.workspace_id,
+            "whatsapp.connection",
+            {
+                "instance_id": str(instance.id),
+                "status": "connected",
+                "phone_number": instance.phone_number,
+                "jid": instance.jid,
+            },
+        )
         await push_instance_config_to_gateway(instance)
         await fanout_instance_event(session, instance, event_type, data)
         return {"status": "processed", "event": event_type}
@@ -3174,6 +3395,17 @@ async def handle_webhook_event(
         instance.status = "disconnected"
         instance.qr_code = None
         await session.flush()
+        _queue_conversa_event_safe(
+            session,
+            instance.workspace_id,
+            "whatsapp.connection",
+            {
+                "instance_id": str(instance.id),
+                "status": "disconnected",
+                "phone_number": instance.phone_number,
+                "jid": instance.jid,
+            },
+        )
         await fanout_instance_event(session, instance, event_type, data)
         return {"status": "processed", "event": event_type}
 
@@ -3181,6 +3413,12 @@ async def handle_webhook_event(
         instance.status = "qr_ready"
         instance.qr_code = data.get("qr_code")
         await session.flush()
+        _queue_conversa_event_safe(
+            session,
+            instance.workspace_id,
+            "whatsapp.qr",
+            {"instance_id": str(instance.id), "qr_code": instance.qr_code},
+        )
         await fanout_instance_event(session, instance, event_type, data)
         return {"status": "processed", "event": event_type}
 
@@ -3878,6 +4116,26 @@ async def handle_webhook_event(
             except ImportError:
                 pass
 
+        if raw_ids:
+            _queue_conversa_event_safe(
+                session,
+                instance.workspace_id,
+                "group.message.status" if is_group_receipt else "message.status",
+                {
+                    "instance_id": str(instance.id),
+                    "message_ids": raw_ids,
+                    "status": effective_status,
+                    "chat_jid": chat_jid_raw or None,
+                },
+            )
+        if is_read_self:
+            _queue_conversa_event_safe(
+                session,
+                instance.workspace_id,
+                "group.updated" if is_group_receipt else "conversation.updated",
+                {"instance_id": str(instance.id), "chat_jid": chat_jid_raw or None},
+            )
+
         await fanout_instance_event(session, instance, event_type, data)
         return {"status": "processed", "event": event_type, "updated_ids": len(raw_ids)}
 
@@ -3933,12 +4191,51 @@ async def handle_webhook_event(
         return {"status": "processed", "event": event_type}
 
     elif event_type == "whatsapp.chat.presence":
+        _queue_conversa_event_safe(
+            session,
+            instance.workspace_id,
+            "whatsapp.presence",
+            {
+                "instance_id": str(instance.id),
+                "chat_jid": data.get("chat_jid") or data.get("phone"),
+                "state": data.get("state") or data.get("presence"),
+                "media": data.get("media"),
+            },
+        )
         await fanout_instance_event(session, instance, event_type, data)
         return {"status": "processed", "event": event_type}
 
     elif event_type == "whatsapp.picture.updated":
         await fanout_instance_event(session, instance, event_type, data)
         return {"status": "processed", "event": event_type}
+
+    elif event_type == "whatsapp.group.updated":
+        if get_instance_settings(instance).ignore_groups:
+            return {"status": "ignored", "reason": "ignore_groups"}
+        group_jid = str(data.get("group_jid") or data.get("jid") or "").strip()
+        if group_jid and bool(getattr(instance, "enable_conversa", True)):
+            raw_announce = data.get("is_announce")
+            raw_me_admin = data.get("me_is_admin")
+            raw_is_part = data.get("is_participant")
+            await _bridge_group_to_conversa(
+                session=session,
+                workspace_id=instance.workspace_id,
+                instance_name=instance.name,
+                group_jid=group_jid,
+                subject=str(data.get("subject") or "").strip() or None,
+                description=data.get("description"),
+                participant_count=int(data.get("participant_count") or 0),
+                messages=[],
+                increment_unread=False,
+                instance_id=instance.id,
+                emit_sse=True,
+                is_announce=bool(raw_announce) if raw_announce is not None else None,
+                me_is_admin=bool(raw_me_admin) if raw_me_admin is not None else None,
+                is_participant=bool(raw_is_part) if raw_is_part is not None else None,
+            )
+            await session.flush()
+        await fanout_instance_event(session, instance, event_type, data)
+        return {"status": "processed", "event": event_type, "group_jid": group_jid}
 
     elif event_type == "whatsapp.message.reaction":
         target_id = str(data.get("target_message_id") or "").strip()
@@ -4003,6 +4300,14 @@ async def handle_webhook_event(
                 pass
             await session.flush()
 
+        if target_id:
+            _queue_conversa_event_safe(
+                session,
+                instance.workspace_id,
+                "group.updated" if is_group else "conversation.updated",
+                {"instance_id": str(instance.id), "target_message_id": target_id, "reaction": emoji},
+            )
+
         await fanout_instance_event(session, instance, event_type, data)
         return {"status": "processed", "event": event_type}
 
@@ -4032,6 +4337,12 @@ async def handle_webhook_event(
             except ImportError:
                 pass
             await session.flush()
+            _queue_conversa_event_safe(
+                session,
+                instance.workspace_id,
+                "conversation.updated",
+                {"instance_id": str(instance.id), "edited_message_id": edited_id},
+            )
 
         await fanout_instance_event(session, instance, event_type, data)
         return {"status": "processed", "event": event_type}
@@ -4049,6 +4360,12 @@ async def handle_webhook_event(
                 m_row.status = "revoked"
                 session.add(m_row)
             await session.flush()
+            _queue_conversa_event_safe(
+                session,
+                instance.workspace_id,
+                "conversation.updated",
+                {"instance_id": str(instance.id), "revoked_message_id": revoked_id},
+            )
 
         await fanout_instance_event(session, instance, event_type, data)
         return {"status": "processed", "event": event_type}
@@ -4154,6 +4471,7 @@ async def handle_webhook_event(
                         quoted_message_id=str(m_item.get("quoted_message_id") or "").strip() or None,
                         quoted_participant=str(m_item.get("quoted_participant") or "").strip() or None,
                         quoted_text=str(m_item.get("quoted_text") or "").strip() or None,
+                        emit_sse=False,
                     )
 
                 final_m_url = hist_resolved_urls[0] if hist_resolved_urls else raw_m_url
@@ -4282,6 +4600,7 @@ async def handle_webhook_event(
                     messages=g_msgs_list,
                     increment_unread=False,
                     instance_id=instance.id,
+                    emit_sse=False,
                 )
 
             g_conv = await get_or_create_conversation(
@@ -4428,6 +4747,20 @@ async def handle_webhook_event(
                 )
             except ImportError:
                 pass
+            if synced_convs > 0:
+                _queue_conversa_event_safe(
+                    session,
+                    instance.workspace_id,
+                    "conversation.updated",
+                    {"instance_id": str(instance.id), "history_sync": True, "synced_conversations": synced_convs},
+                )
+            if synced_groups > 0:
+                _queue_conversa_event_safe(
+                    session,
+                    instance.workspace_id,
+                    "group.updated",
+                    {"instance_id": str(instance.id), "history_sync": True, "synced_groups": synced_groups},
+                )
 
         await session.flush()
         await fanout_instance_event(session, instance, event_type, data)
@@ -4716,10 +5049,20 @@ async def rescue_pending_whatsapp_media_by_id(
             pass
 
     await session.commit()
+    rescued_code = format_file_code(stored_f)
+    await _publish_conversa_event_safe(
+        msg.workspace_id,
+        "group.updated" if is_group else "conversation.updated",
+        {
+            "external_id": msg.external_id,
+            "stored_file_code": rescued_code,
+            "media_url": dl_url,
+        },
+    )
     return {
         "status": "rescued",
         "message_id": str(message_id),
-        "stored_file_code": format_file_code(stored_f),
+        "stored_file_code": rescued_code,
     }
 
 

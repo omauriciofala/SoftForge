@@ -432,6 +432,9 @@ class TicketsRefOption(BaseModel):
     id: uuid.UUID
     name: str
     subtitle: str | None = None
+    is_customer: bool = False
+    is_requester: bool = False
+    requester_person_id: uuid.UUID | None = None
 
 
 class TicketsBootstrapResponse(BaseModel):

@@ -25,6 +25,16 @@ import {
   isValidCpfCnpj,
   onlyDigits,
 } from "@/features/pessoas_todas/pessoasApi";
+import { ChatFormattedBody } from "@/features/conversa_inbox/components/ChatFormattedBody";
+import {
+  extractCleanContactNames,
+  formatInviteValidityLabel,
+  renderMessageTemplate,
+  resolveAutoCadastroTemplateBody,
+  useConversaMessageTemplates,
+  useSafeActiveWorkspaceName,
+  useSafeCurrentAgentName,
+} from "@/features/conversa_inbox/conversaMessageTemplatesApi";
 
 export interface ConversaContactItem {
   id: string;
@@ -107,8 +117,12 @@ export const ConversaContactEditModal: React.FC<ConversaContactEditModalProps> =
   onSaved,
   onSendToChat,
 }) => {
+  const safeAgentName = useSafeCurrentAgentName();
+  const safeWorkspaceName = useSafeActiveWorkspaceName();
+
   const [editName, setEditName] = useState("");
   const [editPhone, setEditPhone] = useState("");
+  const [syncedModalKey, setSyncedModalKey] = useState<string | null>(null);
 
   const [selectedPersonId, setSelectedPersonId] = useState<string | null>(null);
   const [selectedPersonSnapshot, setSelectedPersonSnapshot] = useState<PersonLookupItem | null>(
@@ -131,6 +145,7 @@ export const ConversaContactEditModal: React.FC<ConversaContactEditModalProps> =
   const [generatingInvite, setGeneratingInvite] = useState(false);
   const [generatedInvite, setGeneratedInvite] = useState<PessoasInviteRead | null>(null);
   const [copiedInvite, setCopiedInvite] = useState(false);
+  const [copiedInviteMessage, setCopiedInviteMessage] = useState(false);
   const [sendingInvite, setSendingInvite] = useState(false);
   const [sentInvite, setSentInvite] = useState(false);
   const [inviteError, setInviteError] = useState<string | null>(null);
@@ -150,7 +165,11 @@ export const ConversaContactEditModal: React.FC<ConversaContactEditModalProps> =
   const [modalError, setModalError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!open || !contact) return;
+    if (!open || !contact) {
+      setSyncedModalKey(null);
+      return;
+    }
+    setSyncedModalKey(`${contact.id}:${contact.person_id || ""}`);
     setModalError(null);
     setEditName(contact.name);
     setEditPhone(contact.phone || "");
@@ -196,6 +215,7 @@ export const ConversaContactEditModal: React.FC<ConversaContactEditModalProps> =
     setGeneratingInvite(false);
     setGeneratedInvite(null);
     setCopiedInvite(false);
+    setCopiedInviteMessage(false);
     setSendingInvite(false);
     setSentInvite(false);
     setInviteError(null);
@@ -320,11 +340,48 @@ export const ConversaContactEditModal: React.FC<ConversaContactEditModalProps> =
     }
   }, []);
 
+  const currentModalKey = open && contact ? `${contact.id}:${contact.person_id || ""}` : null;
+  const shouldLoadAutoCadastroTemplate = Boolean(
+    open &&
+      workspaceId &&
+      currentModalKey &&
+      syncedModalKey === currentModalKey &&
+      !selectedPersonId &&
+      !inlineCreateOpen &&
+      (generatingInvite || Boolean(generatedInvite))
+  );
+  const { data: messageTemplates } = useConversaMessageTemplates(
+    workspaceId,
+    shouldLoadAutoCadastroTemplate
+  );
+
   const generatedInviteUrl = useMemo(() => {
     if (!generatedInvite) return "";
     const origin = typeof window !== "undefined" ? window.location.origin : "";
     return `${origin}${generatedInvite.registration_path}`;
   }, [generatedInvite]);
+
+  const renderedInviteMessage = useMemo(() => {
+    if (!generatedInviteUrl) return "";
+    const templateBody = resolveAutoCadastroTemplateBody(messageTemplates);
+    const { fullName, firstName } = extractCleanContactNames(editName || contact?.name);
+    return renderMessageTemplate(templateBody, {
+      link: generatedInviteUrl,
+      nome_contato: fullName,
+      primeiro_nome: firstName,
+      validade: formatInviteValidityLabel(inviteHours),
+      empresa: safeWorkspaceName,
+      atendente: safeAgentName,
+    });
+  }, [
+    generatedInviteUrl,
+    messageTemplates,
+    editName,
+    contact?.name,
+    inviteHours,
+    safeWorkspaceName,
+    safeAgentName,
+  ]);
 
   const toggleInviteRole = (roleValue: string) => {
     setInviteRoles((prev) =>
@@ -341,6 +398,7 @@ export const ConversaContactEditModal: React.FC<ConversaContactEditModalProps> =
     setGeneratingInvite(true);
     setInviteError(null);
     setCopiedInvite(false);
+    setCopiedInviteMessage(false);
     setSentInvite(false);
     try {
       if (contact.person_id && selectedPersonId === null) {
@@ -382,14 +440,23 @@ export const ConversaContactEditModal: React.FC<ConversaContactEditModalProps> =
     }
   };
 
+  const handleCopyInlineInviteMessage = async () => {
+    if (!renderedInviteMessage) return;
+    try {
+      await navigator.clipboard.writeText(renderedInviteMessage);
+      setCopiedInviteMessage(true);
+      setTimeout(() => setCopiedInviteMessage(false), 2000);
+    } catch {
+      // Ignora erro de clipboard
+    }
+  };
+
   const handleSendInlineInviteToChat = async () => {
-    if (!generatedInviteUrl || !onSendToChat) return;
+    if (!renderedInviteMessage || !onSendToChat) return;
     setSendingInvite(true);
     setInviteError(null);
     try {
-      await onSendToChat(
-        `Olá! Para completar ou atualizar seu cadastro, acesse o link: ${generatedInviteUrl}`
-      );
+      await onSendToChat(renderedInviteMessage);
       setSentInvite(true);
     } catch {
       setInviteError("Não foi possível enviar o link no chat.");
@@ -1045,6 +1112,17 @@ export const ConversaContactEditModal: React.FC<ConversaContactEditModalProps> =
                       {copiedInvite ? <IconCheck size={13} /> : <IconCopy size={13} />}
                       <span>{copiedInvite ? "Copiado" : "Copiar"}</span>
                     </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => void handleCopyInlineInviteMessage()}
+                      data-testid="inline-copy-message-btn"
+                      className="h-7 px-2.5 text-xs gap-1"
+                    >
+                      {copiedInviteMessage ? <IconCheck size={13} /> : <IconCopy size={13} />}
+                      <span>{copiedInviteMessage ? "Mensagem copiada" : "Copiar mensagem"}</span>
+                    </Button>
                     {onSendToChat ? (
                       <Button
                         type="button"
@@ -1068,11 +1146,24 @@ export const ConversaContactEditModal: React.FC<ConversaContactEditModalProps> =
               </div>
 
               {generatedInviteUrl ? (
-                <div
-                  data-testid="inline-auto-cadastro-url"
-                  className="rounded-md border border-border bg-background px-2.5 py-1.5 font-mono text-[11px] text-foreground break-all"
-                >
-                  {generatedInviteUrl}
+                <div className="space-y-2">
+                  <div
+                    data-testid="inline-auto-cadastro-url"
+                    className="rounded-md border border-border bg-background px-2.5 py-1.5 font-mono text-[11px] text-foreground break-all"
+                  >
+                    {generatedInviteUrl}
+                  </div>
+                  {renderedInviteMessage ? (
+                    <div
+                      data-testid="inline-auto-cadastro-message-preview"
+                      className="rounded-md border border-primary/20 bg-primary/5 px-3 py-2 space-y-1"
+                    >
+                      <div className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+                        Prévia da mensagem
+                      </div>
+                      <ChatFormattedBody text={renderedInviteMessage} isOutbound={true} />
+                    </div>
+                  ) : null}
                 </div>
               ) : null}
             </div>

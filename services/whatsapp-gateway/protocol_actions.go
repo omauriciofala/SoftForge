@@ -201,6 +201,63 @@ func (s *GatewayServer) handleReconnectSession(w http.ResponseWriter, r *http.Re
 	})
 }
 
+func (s *GatewayServer) ownIdentityTokens(client *whatsmeow.Client) (ownUser string, ownLID string, ownPhone string) {
+	if client == nil || client.Store == nil {
+		return "", "", ""
+	}
+	if client.Store.ID != nil {
+		ownUser = client.Store.ID.User
+		ownPhone = s.resolvePhoneFromJID(*client.Store.ID)
+	}
+	if client.Store.LID.User != "" {
+		ownLID = client.Store.LID.User
+	}
+	return ownUser, ownLID, ownPhone
+}
+
+func (s *GatewayServer) isOwnJIDMatch(client *whatsmeow.Client, candidate types.JID) bool {
+	ownUser, ownLID, ownPhone := s.ownIdentityTokens(client)
+	if ownUser == "" && ownLID == "" && ownPhone == "" {
+		return false
+	}
+	c := candidate.ToNonAD()
+	if c.User == "" {
+		return false
+	}
+	cPhone := s.resolvePhoneFromJID(c)
+	return (ownUser != "" && c.User == ownUser) ||
+		(ownLID != "" && c.User == ownLID) ||
+		(cPhone != "" && ownPhone != "" && cPhone == ownPhone)
+}
+
+func (s *GatewayServer) resolveGroupPermissionMeta(client *whatsmeow.Client, gInfo *types.GroupInfo) (isAnnounce bool, meIsAdmin bool, isParticipant bool) {
+	if gInfo == nil {
+		return false, false, true
+	}
+	isAnnounce = gInfo.GroupAnnounce.IsAnnounce
+	ownUser, ownLID, ownPhone := s.ownIdentityTokens(client)
+	if ownUser == "" && ownLID == "" && ownPhone == "" {
+		return isAnnounce, false, true
+	}
+	for _, p := range gInfo.Participants {
+		pJID := p.JID.ToNonAD()
+		phone := s.resolvePhoneFromJID(pJID)
+		if phone == "" && p.PhoneNumber.User != "" {
+			phone = cleanPhoneNumber(p.PhoneNumber.User)
+		}
+		isMe := (ownUser != "" && (pJID.User == ownUser || p.PhoneNumber.User == ownUser)) ||
+			(ownLID != "" && (pJID.User == ownLID || p.LID.User == ownLID)) ||
+			(phone != "" && ownPhone != "" && phone == ownPhone)
+		if isMe {
+			isParticipant = true
+			if p.IsAdmin || p.IsSuperAdmin {
+				meIsAdmin = true
+			}
+		}
+	}
+	return isAnnounce, meIsAdmin, isParticipant
+}
+
 // GET /api/sessions/{id}/groups — Lista grupos ativos da instância conectada
 func (s *GatewayServer) handleListGroups(w http.ResponseWriter, r *http.Request) {
 	instanceID := r.PathValue("id")
@@ -246,6 +303,7 @@ func (s *GatewayServer) handleListGroups(w http.ResponseWriter, r *http.Request)
 				"is_super_admin": p.IsSuperAdmin,
 			})
 		}
+		isAnnounce, meIsAdmin, isParticipant := s.resolveGroupPermissionMeta(client, g)
 		groups = append(groups, map[string]any{
 			"JID":               g.JID.String(),
 			"jid":               g.JID.String(),
@@ -254,6 +312,9 @@ func (s *GatewayServer) handleListGroups(w http.ResponseWriter, r *http.Request)
 			"subject":           subject,
 			"description":       g.GroupTopic.Topic,
 			"participant_count": pCount,
+			"is_announce":       isAnnounce,
+			"me_is_admin":       meIsAdmin,
+			"is_participant":    isParticipant,
 			"participants":      participants,
 		})
 	}
@@ -298,18 +359,8 @@ func (s *GatewayServer) handleGetGroupInfo(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	ownUser := ""
-	ownLID := ""
-	ownPhone := ""
-	if client.Store != nil {
-		if client.Store.ID != nil {
-			ownUser = client.Store.ID.User
-			ownPhone = s.resolvePhoneFromJID(*client.Store.ID)
-		}
-		if client.Store.LID.User != "" {
-			ownLID = client.Store.LID.User
-		}
-	}
+	ownUser, ownLID, ownPhone := s.ownIdentityTokens(client)
+	isAnnounce, meIsAdmin, isParticipant := s.resolveGroupPermissionMeta(client, gInfo)
 
 	subject := strings.TrimSpace(gInfo.GroupName.Name)
 	if subject == "" {
@@ -372,6 +423,9 @@ func (s *GatewayServer) handleGetGroupInfo(w http.ResponseWriter, r *http.Reques
 		"subject":           subject,
 		"description":       gInfo.GroupTopic.Topic,
 		"participant_count": pCount,
+		"is_announce":       isAnnounce,
+		"me_is_admin":       meIsAdmin,
+		"is_participant":    isParticipant,
 		"participants":      participants,
 	})
 }

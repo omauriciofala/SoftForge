@@ -16,6 +16,10 @@ import { resolveChatDocumentMeta } from "@/components/ui/chat-gallery-modal";
 import { resolveChatMediaCaption } from "@/components/ui/chat-media-mosaic";
 import { ClearableInput } from "@/components/ui/clearable-input";
 import { ContactAvatar } from "@/components/ui/contact-avatar";
+import {
+  ContactPersonLinkIcon,
+  getContactPersonAvatarRingClass,
+} from "@/features/conversa_inbox/components/ContactPersonLinkIndicator";
 import { Modal } from "@/components/ui/modal";
 import { type ConversaContactItem } from "@/features/conversa_contacts/components/ConversaContactEditModal";
 import { type PessoasPerson } from "@/features/pessoas_todas/pessoasApi";
@@ -50,6 +54,10 @@ export interface ForwardTargetOption {
   phone?: string;
   seed?: string;
   isGroup?: boolean;
+  personId?: string | null;
+  personName?: string | null;
+  organizationPersonId?: string | null;
+  organizationPersonName?: string | null;
 }
 
 export interface ForwardableSourceMessage {
@@ -71,6 +79,8 @@ interface ForwardThreadDto {
   contact_phone?: string | null;
   contact_person_id?: string | null;
   contact_person_name?: string | null;
+  contact_organization_person_id?: string | null;
+  contact_organization_person_name?: string | null;
   channel: string;
   status: string;
   closed_at?: string | null;
@@ -83,6 +93,10 @@ interface ForwardGroupDto {
   subject: string;
   participant_count: number;
   is_monitored: boolean;
+  is_announce?: boolean;
+  me_is_admin?: boolean;
+  is_participant?: boolean;
+  can_send_messages?: boolean;
 }
 
 interface ForwardMessageModalProps {
@@ -292,6 +306,10 @@ export const ForwardMessageModal: React.FC<ForwardMessageModalProps> = ({
         subtitle: phone ? `Conversa · ${phone}` : "Conversa",
         phone: phone || undefined,
         seed: t.contact_wa_identity || t.id,
+        personId: t.contact_person_id ?? null,
+        personName: t.contact_person_name ?? null,
+        organizationPersonId: t.contact_organization_person_id ?? null,
+        organizationPersonName: t.contact_organization_person_name ?? null,
       });
     }
 
@@ -316,6 +334,10 @@ export const ForwardMessageModal: React.FC<ForwardMessageModalProps> = ({
         subtitle: phone ? `Contato · ${phone}` : "Contato",
         phone: phone || undefined,
         seed: c.wa_identity || c.id,
+        personId: c.person_id ?? null,
+        personName: c.person_name ?? null,
+        organizationPersonId: c.organization_person_id ?? null,
+        organizationPersonName: c.organization_person_name ?? null,
       });
     }
 
@@ -340,12 +362,21 @@ export const ForwardMessageModal: React.FC<ForwardMessageModalProps> = ({
         subtitle: `Pessoa · ${phone}`,
         phone,
         seed: p.id,
+        personId: p.id,
+        personName: displayName,
       });
     }
 
-    // 4. Grupos monitorados de WhatsApp
+    // 4. Grupos monitorados de WhatsApp (apenas onde a instância pode enviar mensagens)
     for (const g of groups) {
       if (!g) continue;
+      if (
+        g.can_send_messages === false ||
+        g.is_participant === false ||
+        (g.is_announce === true && g.me_is_admin !== true)
+      ) {
+        continue;
+      }
       result.push({
         key: `group:${g.id}`,
         kind: "group",
@@ -614,11 +645,28 @@ export const ForwardMessageModal: React.FC<ForwardMessageModalProps> = ({
                       name={opt.name}
                       seed={opt.seed || opt.targetId}
                       size="sm"
+                      className={getContactPersonAvatarRingClass({
+                        personId: opt.personId,
+                        personName: opt.personName,
+                        organizationPersonId: opt.organizationPersonId,
+                        organizationPersonName: opt.organizationPersonName,
+                      })}
                     />
                   )}
                   <div className="min-w-0 flex-1">
-                    <div className="text-xs font-semibold text-foreground truncate">
-                      {opt.name}
+                    <div className="flex items-center gap-1 min-w-0">
+                      <span className="text-xs font-semibold text-foreground truncate">
+                        {opt.name}
+                      </span>
+                      {!opt.isGroup && (
+                        <ContactPersonLinkIcon
+                          size={13}
+                          personId={opt.personId}
+                          personName={opt.personName}
+                          organizationPersonId={opt.organizationPersonId}
+                          organizationPersonName={opt.organizationPersonName}
+                        />
+                      )}
                     </div>
                     <div className="text-[11px] text-muted-foreground truncate">
                       {opt.subtitle}

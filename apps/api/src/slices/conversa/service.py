@@ -4,6 +4,7 @@ import mimetypes
 import re
 import secrets
 import time
+import unicodedata
 import urllib.parse
 import uuid
 from collections.abc import Sequence
@@ -29,7 +30,8 @@ from src.core.phone_utils import (
     normalize_br_phone_canonical,
     phones_are_equivalent,
 )
-from src.core.slugs import generate_unique_slug, try_parse_uuid
+from src.core.slugs import generate_unique_slug, slugify_kebab, try_parse_uuid
+from src.slices.conversa.events_bus import publish_conversa_event
 from src.slices.conversa.models import (
     ConversaAgentConfig,
     ConversaBooking,
@@ -40,6 +42,7 @@ from src.slices.conversa.models import (
     ConversaLabRun,
     ConversaLead,
     ConversaLeadStageEvent,
+    ConversaMessageTemplate,
     ConversaSocialInteraction,
     ConversaSocialPost,
     ConversaSticker,
@@ -90,6 +93,9 @@ from src.slices.conversa.schemas import (
     ConversaLeadUpdate,
     ConversaMessageDetailsUpdate,
     ConversaMessageReactionResponse,
+    ConversaMessageTemplateCreate,
+    ConversaMessageTemplateResponse,
+    ConversaMessageTemplateUpdate,
     ConversaPersonLookupItem,
     ConversaResultsSummaryResponse,
     ConversaSidebarSummaryResponse,
@@ -114,6 +120,7 @@ from src.slices.conversa.schemas import (
     ConversaThreadResponse,
     ConversaThreadUpdate,
     ConversaTranscribeAudioRequest,
+    MessageTemplateCategoryLiteral,
     WhatsAppNumberCheckItem,
     WhatsAppNumberCheckRequest,
     WhatsAppNumberCheckResponse,
@@ -1972,6 +1979,16 @@ async def create_or_get_thread(
     session.add(thread)
     await session.commit()
     await session.refresh(thread)
+    await publish_conversa_event(
+        workspace_id,
+        "conversation.updated",
+        {
+            "thread_id": str(thread.id),
+            "status": thread.status,
+            "unread_count": thread.unread_count,
+            "ai_paused": thread.ai_paused,
+        },
+    )
     thread.contact = contact
     return serialize_thread(thread, messages_count=0)
 
@@ -2223,6 +2240,16 @@ async def update_thread(
     session.add(thread)
     await session.commit()
     await session.refresh(thread)
+    await publish_conversa_event(
+        workspace_id,
+        "conversation.updated",
+        {
+            "thread_id": str(thread.id),
+            "status": thread.status,
+            "unread_count": thread.unread_count,
+            "ai_paused": thread.ai_paused,
+        },
+    )
     if thread.contact is not None:
         await _attach_person_metadata_to_contacts(session, workspace_id, [thread.contact])
         await _attach_favorite_folder_names(session, workspace_id, [thread.contact])
@@ -2578,7 +2605,29 @@ async def _dispatch_via_whatsapp_gateway(
                 data = resp.json()
                 norm_url, _ = _normalize_and_extract_media_filename(data.get("media_url"))
                 return data.get("message_id"), "sent", norm_url
+            if resp.status_code == 403 and to_target.strip().lower().endswith("@g.us"):
+                err_code = "admins_only"
+                err_msg = "Somente administradores podem enviar mensagens neste grupo."
+                try:
+                    err_body = resp.json() if resp.content else {}
+                    if isinstance(err_body, dict):
+                        if err_body.get("code") in ("admins_only", "not_participant"):
+                            err_code = str(err_body["code"])
+                        if isinstance(err_body.get("error"), str) and err_body["error"].strip():
+                            err_msg = err_body["error"].strip()
+                        elif isinstance(err_body.get("message"), str) and err_body["message"].strip():
+                            err_msg = err_body["message"].strip()
+                except Exception:
+                    pass
+                raise AppException(
+                    message=err_msg,
+                    status_code=403,
+                    code="GROUP_SEND_RESTRICTED",
+                    details={"reason": err_code},
+                )
             logger.warning(f"[Conversa->WhatsApp] Erro HTTP {resp.status_code} ao enviar para {to_target}: {resp.text}")
+    except AppException:
+        raise
     except Exception as exc:
         logger.warning(f"[Conversa->WhatsApp] Falha ao despachar mensagem via gateway para {to_target}: {exc}")
 
@@ -2948,6 +2997,20 @@ async def send_thread_message(
         fallback_filename=clean_filename or None,
         fallback_album_id=clean_album_id,
     )
+    await publish_conversa_event(
+        workspace_id,
+        "message.new",
+        {
+            "thread_id": str(msg.thread_id),
+            "message_id": str(msg.id),
+            "external_id": msg.external_id,
+        },
+    )
+    await publish_conversa_event(
+        workspace_id,
+        "conversation.updated",
+        {"thread_id": str(msg.thread_id)},
+    )
     return msg
 
 
@@ -3106,6 +3169,20 @@ async def ingest_inbound_message(
     await session.commit()
     await session.refresh(msg)
     await _finalize_message_storage_enrichment(session, workspace_id, msg)
+    await publish_conversa_event(
+        workspace_id,
+        "message.new",
+        {
+            "thread_id": str(msg.thread_id),
+            "message_id": str(msg.id),
+            "external_id": msg.external_id,
+        },
+    )
+    await publish_conversa_event(
+        workspace_id,
+        "conversation.updated",
+        {"thread_id": str(msg.thread_id)},
+    )
     return msg
 
 
@@ -3547,6 +3624,9 @@ async def create_whatsapp_group(
             description=description,
             participant_count=participant_count,
             is_monitored=True,
+            is_announce=False,
+            me_is_admin=True,
+            is_participant=True,
             unread_count=0,
             last_message_at=datetime.now(UTC),
         )
@@ -3797,6 +3877,15 @@ async def update_group(
     session.add(item)
     await session.commit()
     await session.refresh(item)
+    await publish_conversa_event(
+        workspace_id,
+        "group.updated",
+        {
+            "group_id": str(item.id),
+            "unread_count": item.unread_count,
+            "is_monitored": item.is_monitored,
+        },
+    )
     last_meta = await _fetch_last_message_meta_by_groups(session, workspace_id, [item.id])
     l_dir, l_status = last_meta.get(item.id, (None, None))
     item.last_message_direction = l_dir
@@ -4056,6 +4145,7 @@ async def list_group_participants(
             hist_by_token[s_phone] = hist_by_token[s_tok]
 
     live_participants: list[dict[str, Any]] | None = None
+    gw_meta_payload: dict[str, Any] | None = None
     try:
         chosen = await _resolve_connected_whatsapp_instance(
             session,
@@ -4070,20 +4160,101 @@ async def list_group_participants(
                 )
                 if gw_resp.status_code == 200:
                     gw_payload = gw_resp.json()
+                    if isinstance(gw_payload, dict):
+                        gw_meta_payload = gw_payload
                     raw_parts = gw_payload.get("participants")
                     if isinstance(raw_parts, list):
                         live_participants = raw_parts
     except Exception as exc:
         logger.debug(f"[Conversa->WhatsApp] Fallback ao listar participantes do grupo {group.group_jid}: {exc}")
 
+    def _resolve_participant_links(
+        matched_contact: ConversaContact | None,
+        direct_person: Any | None,
+    ) -> tuple[uuid.UUID | None, uuid.UUID | None, str | None]:
+        resolved_person_id = (
+            direct_person.id
+            if direct_person is not None
+            else (matched_contact.person_id if matched_contact is not None else None)
+        )
+        resolved_org_id = (
+            matched_contact.organization_person_id if matched_contact is not None else None
+        )
+        resolved_org_name = (
+            getattr(matched_contact, "organization_person_name", None)
+            if matched_contact is not None
+            else None
+        )
+        if resolved_org_id and not resolved_org_name:
+            org_person = person_by_id.get(resolved_org_id)
+            if org_person is not None:
+                resolved_org_name = str(getattr(org_person, "name", None) or "").strip() or None
+        return resolved_person_id, resolved_org_id, resolved_org_name
+
     results: list[ConversaGroupParticipantResponse] = []
     seen_tokens: set[str] = set()
 
     if live_participants is not None:
+        group_changed = False
         if len(live_participants) > 0 and group.participant_count != len(live_participants):
             group.participant_count = len(live_participants)
+            group_changed = True
+
+        if isinstance(gw_meta_payload, dict):
+            if "is_announce" in gw_meta_payload and gw_meta_payload.get("is_announce") is not None:
+                next_announce = bool(gw_meta_payload.get("is_announce"))
+                if group.is_announce != next_announce:
+                    group.is_announce = next_announce
+                    group_changed = True
+
+            has_me_in_parts = any(
+                bool(p.get("is_me")) for p in live_participants if isinstance(p, dict)
+            )
+            if "is_participant" in gw_meta_payload and gw_meta_payload.get("is_participant") is not None:
+                next_is_part = bool(gw_meta_payload.get("is_participant"))
+            elif has_me_in_parts:
+                next_is_part = True
+            else:
+                next_is_part = group.is_participant
+
+            if group.is_participant != next_is_part:
+                group.is_participant = next_is_part
+                group_changed = True
+
+            if "me_is_admin" in gw_meta_payload and gw_meta_payload.get("me_is_admin") is not None:
+                next_me_admin = bool(gw_meta_payload.get("me_is_admin"))
+            elif has_me_in_parts:
+                next_me_admin = any(
+                    bool(p.get("is_admin") or p.get("is_super_admin"))
+                    for p in live_participants
+                    if isinstance(p, dict) and p.get("is_me")
+                )
+            else:
+                next_me_admin = group.me_is_admin
+
+            if not next_is_part:
+                next_me_admin = False
+
+            if group.me_is_admin != next_me_admin:
+                group.me_is_admin = next_me_admin
+                group_changed = True
+
+        if group_changed:
             session.add(group)
             await session.commit()
+            await publish_conversa_event(
+                workspace_id,
+                "group.updated",
+                {
+                    "group_id": str(group.id),
+                    "participant_count": group.participant_count,
+                    "is_announce": group.is_announce,
+                    "me_is_admin": group.me_is_admin,
+                    "is_participant": group.is_participant,
+                    "can_send_messages": group.can_send_messages,
+                    "send_restriction_reason": group.send_restriction_reason,
+                },
+            )
 
         for gp in live_participants:
             jid = str(gp.get("jid") or "").strip()
@@ -4139,6 +4310,10 @@ async def list_group_participants(
                 raw_phone=raw_phone,
                 mention_token=mention_token,
             )
+            p_person_id, p_org_id, p_org_name = _resolve_participant_links(
+                matched_contact=matched_contact,
+                direct_person=direct_person,
+            )
             results.append(
                 ConversaGroupParticipantResponse(
                     jid=jid or f"{mention_token}@s.whatsapp.net",
@@ -4147,8 +4322,11 @@ async def list_group_participants(
                     lid_token=lid_token,
                     phone=raw_phone,
                     display_name=display_name,
+                    person_id=p_person_id,
                     person_name=person_name,
                     person_profile_name=person_profile_name,
+                    organization_person_id=p_org_id,
+                    organization_person_name=p_org_name,
                     is_admin=bool(gp.get("is_admin", False)),
                     is_super_admin=bool(gp.get("is_super_admin", False)),
                     is_me=is_me,
@@ -4205,6 +4383,10 @@ async def list_group_participants(
             raw_phone=eff_phone,
             mention_token=s_tok,
         )
+        p_person_id, p_org_id, p_org_name = _resolve_participant_links(
+            matched_contact=matched_contact,
+            direct_person=direct_person,
+        )
         results.append(
             ConversaGroupParticipantResponse(
                 jid=s_jid,
@@ -4213,8 +4395,11 @@ async def list_group_participants(
                 lid_token=lid_tok,
                 phone=eff_phone,
                 display_name=display_name,
+                person_id=p_person_id,
                 person_name=person_name,
                 person_profile_name=person_profile_name,
+                organization_person_id=p_org_id,
+                organization_person_name=p_org_name,
                 is_admin=False,
                 is_super_admin=False,
                 is_me=False,
@@ -4649,6 +4834,25 @@ def _apply_group_sender_stamp(
     return f"{prefix}\n{body}"
 
 
+def resolve_group_send_restriction(
+    group: ConversaWhatsAppGroup,
+) -> tuple[bool, str | None, str | None]:
+    """Avalia se a instância conectada pode enviar mensagens neste grupo."""
+    if not group.is_participant:
+        return (
+            False,
+            "not_participant",
+            "Você não pode enviar mensagens porque não participa mais deste grupo.",
+        )
+    if group.is_announce and not group.me_is_admin:
+        return (
+            False,
+            "admins_only",
+            "Somente administradores podem enviar mensagens neste grupo.",
+        )
+    return True, None, None
+
+
 async def create_group_message(
     session: AsyncSession,
     workspace_id: uuid.UUID,
@@ -4664,6 +4868,16 @@ async def create_group_message(
     group = g_res.scalar_one_or_none()
     if not group:
         raise NotFoundException(message="Grupo de WhatsApp não encontrado.")
+
+    if req.direction == "outbound":
+        can_send, restrict_reason, restrict_msg = resolve_group_send_restriction(group)
+        if not can_send:
+            raise AppException(
+                message=restrict_msg or "Envio de mensagens bloqueado neste grupo.",
+                status_code=403,
+                code="GROUP_SEND_RESTRICTED",
+                details={"reason": restrict_reason},
+            )
 
     clean_body = (req.body or "").strip()
     clean_filename = (req.media_filename or "").strip()
@@ -4817,22 +5031,47 @@ async def create_group_message(
             message_type=req.message_type,
             stamp_enabled=stamp_enabled,
         )
-        gw_msg_id, gw_status, gw_media_url = await _dispatch_via_whatsapp_gateway(
-            session=session,
-            workspace_id=workspace_id,
-            to_target=group.group_jid,
-            text_body=outbound_body,
-            preferred_instance_name=group.instance_name,
-            media_type=req.message_type,
-            media_data=effective_b64,
-            media_filename=clean_filename or None,
-            media_mime_type=inferred_group_mime,
-            is_voice_note=req.is_voice_note,
-            mentioned_jids=req.mentioned_jids,
-            quoted_message_id=gw_quoted_id,
-            quoted_participant=gw_quoted_participant,
-            quoted_text=resolved_quoted_text,
-        )
+        try:
+            gw_msg_id, gw_status, gw_media_url = await _dispatch_via_whatsapp_gateway(
+                session=session,
+                workspace_id=workspace_id,
+                to_target=group.group_jid,
+                text_body=outbound_body,
+                preferred_instance_name=group.instance_name,
+                media_type=req.message_type,
+                media_data=effective_b64,
+                media_filename=clean_filename or None,
+                media_mime_type=inferred_group_mime,
+                is_voice_note=req.is_voice_note,
+                mentioned_jids=req.mentioned_jids,
+                quoted_message_id=gw_quoted_id,
+                quoted_participant=gw_quoted_participant,
+                quoted_text=resolved_quoted_text,
+            )
+        except AppException as exc:
+            if exc.code == "GROUP_SEND_RESTRICTED":
+                reason = (exc.details or {}).get("reason")
+                if reason == "not_participant":
+                    group.is_participant = False
+                    group.me_is_admin = False
+                else:
+                    group.is_announce = True
+                    group.me_is_admin = False
+                session.add(group)
+                await session.commit()
+                await publish_conversa_event(
+                    workspace_id,
+                    "group.updated",
+                    {
+                        "group_id": str(group.id),
+                        "is_announce": group.is_announce,
+                        "me_is_admin": group.me_is_admin,
+                        "is_participant": group.is_participant,
+                        "can_send_messages": group.can_send_messages,
+                        "send_restriction_reason": group.send_restriction_reason,
+                    },
+                )
+            raise
         if gw_msg_id:
             ext_id = str(gw_msg_id)
         if gw_media_url and not resolved_media_url:
@@ -4924,6 +5163,20 @@ async def create_group_message(
         msg,
         fallback_filename=clean_filename or None,
         fallback_album_id=clean_album_id,
+    )
+    await publish_conversa_event(
+        workspace_id,
+        "group.message.new",
+        {
+            "group_id": str(msg.group_id),
+            "message_id": str(msg.id),
+            "external_id": msg.external_id,
+        },
+    )
+    await publish_conversa_event(
+        workspace_id,
+        "group.updated",
+        {"group_id": str(msg.group_id)},
     )
     return msg
 
@@ -5119,6 +5372,11 @@ async def update_thread_message_details(
             msg.media_deleted = deleted  # type: ignore[attr-defined]
     except Exception:
         pass
+    await publish_conversa_event(
+        workspace_id,
+        "conversation.updated",
+        {"thread_id": str(msg.thread_id), "message_id": str(msg.id)},
+    )
     return msg
 
 
@@ -5196,6 +5454,11 @@ async def update_group_message_details(
             msg.media_deleted = deleted  # type: ignore[attr-defined]
     except Exception:
         pass
+    await publish_conversa_event(
+        workspace_id,
+        "group.updated",
+        {"group_id": str(msg.group_id), "message_id": str(msg.id)},
+    )
     return msg
 
 
@@ -5447,6 +5710,11 @@ async def create_lead(
     session.add(initial_event)
     await session.commit()
     await session.refresh(lead)
+    await publish_conversa_event(
+        workspace_id,
+        "lead.updated",
+        {"lead_id": str(lead.id), "stage": lead.stage, "action": "created"},
+    )
     return serialize_lead(lead)
 
 
@@ -5486,6 +5754,11 @@ async def move_lead_stage(
     session.add(event)
     await session.commit()
     await session.refresh(lead)
+    await publish_conversa_event(
+        workspace_id,
+        "lead.updated",
+        {"lead_id": str(lead.id), "stage": lead.stage, "action": "moved"},
+    )
     return serialize_lead(lead)
 
 
@@ -5522,6 +5795,11 @@ async def update_lead(
     session.add(lead)
     await session.commit()
     await session.refresh(lead)
+    await publish_conversa_event(
+        workspace_id,
+        "lead.updated",
+        {"lead_id": str(lead.id), "stage": lead.stage, "action": "updated"},
+    )
     return serialize_lead(lead)
 
 
@@ -5540,6 +5818,11 @@ async def delete_lead(
         raise NotFoundException(message="Lead não encontrado.")
     await session.delete(lead)
     await session.commit()
+    await publish_conversa_event(
+        workspace_id,
+        "lead.updated",
+        {"lead_id": str(lead_id), "action": "deleted"},
+    )
 
 
 # =========================================================================
@@ -5636,6 +5919,11 @@ async def create_booking(
     session.add(item)
     await session.commit()
     await session.refresh(item)
+    await publish_conversa_event(
+        workspace_id,
+        "booking.updated",
+        {"booking_id": str(item.id), "status": item.status, "action": "created"},
+    )
     return serialize_booking(item)
 
 
@@ -5674,6 +5962,11 @@ async def update_booking(
     session.add(item)
     await session.commit()
     await session.refresh(item)
+    await publish_conversa_event(
+        workspace_id,
+        "booking.updated",
+        {"booking_id": str(item.id), "status": item.status, "action": "updated"},
+    )
     return serialize_booking(item)
 
 
@@ -5692,6 +5985,11 @@ async def delete_booking(
         raise NotFoundException(message="Compromisso não encontrado.")
     await session.delete(item)
     await session.commit()
+    await publish_conversa_event(
+        workspace_id,
+        "booking.updated",
+        {"booking_id": str(booking_id), "action": "deleted"},
+    )
 
 
 # =========================================================================
@@ -5854,6 +6152,11 @@ async def run_lab_simulation(
     session.add(run)
     await session.commit()
     await session.refresh(run)
+    await publish_conversa_event(
+        workspace_id,
+        "lab.run",
+        {"run_id": str(run.id), "judge_score": run.judge_score, "judge_verdict": run.judge_verdict},
+    )
     return run
 
 
@@ -6517,6 +6820,18 @@ async def _transcribe_conversa_audio_message(
             await session.commit()
             await session.refresh(msg)
             await _enrich_single_conversa_message(session, workspace_id, msg)
+            if hasattr(msg, "thread_id"):
+                await publish_conversa_event(
+                    workspace_id,
+                    "conversation.updated",
+                    {"thread_id": str(msg.thread_id), "message_id": str(msg.id), "transcription_status": "completed"},
+                )
+            elif hasattr(msg, "group_id"):
+                await publish_conversa_event(
+                    workspace_id,
+                    "group.updated",
+                    {"group_id": str(msg.group_id), "message_id": str(msg.id), "transcription_status": "completed"},
+                )
             return msg
 
     try:
@@ -6556,6 +6871,18 @@ async def _transcribe_conversa_audio_message(
         await session.commit()
         await session.refresh(msg)
         await _enrich_single_conversa_message(session, workspace_id, msg)
+        if hasattr(msg, "thread_id"):
+            await publish_conversa_event(
+                workspace_id,
+                "conversation.updated",
+                {"thread_id": str(msg.thread_id), "message_id": str(msg.id), "transcription_status": "completed"},
+            )
+        elif hasattr(msg, "group_id"):
+            await publish_conversa_event(
+                workspace_id,
+                "group.updated",
+                {"group_id": str(msg.group_id), "message_id": str(msg.id), "transcription_status": "completed"},
+            )
         return msg
     except AppException as exc:
         msg.transcription_status = "failed"
@@ -8214,6 +8541,11 @@ async def react_to_group_message(
     await _sync_whatsapp_message_reaction(session, workspace_id, ext_id, clean_emoji, operator_name)
     await session.commit()
     await session.refresh(msg)
+    await publish_conversa_event(
+        workspace_id,
+        "group.updated",
+        {"group_id": str(msg.group_id), "message_id": str(msg.id), "reaction": clean_emoji},
+    )
 
     return ConversaMessageReactionResponse(
         message_id=msg.id,
@@ -8298,6 +8630,11 @@ async def react_to_thread_message(
     await _sync_whatsapp_message_reaction(session, workspace_id, ext_id, clean_emoji, operator_name)
     await session.commit()
     await session.refresh(msg)
+    await publish_conversa_event(
+        workspace_id,
+        "conversation.updated",
+        {"thread_id": str(msg.thread_id), "message_id": str(msg.id), "reaction": clean_emoji},
+    )
 
     return ConversaMessageReactionResponse(
         message_id=msg.id,
@@ -8305,6 +8642,470 @@ async def react_to_thread_message(
         emoji=clean_emoji,
         reactions_json=dict(msg.reactions_json or {}),
     )
+
+
+# =========================================================================
+# 9. Templates de Mensagens (`conversa_message_templates`)
+# =========================================================================
+
+SYSTEM_TEMPLATE_AUTO_CADASTRO_KEY = "auto_cadastro_link"
+SYSTEM_TEMPLATE_AUTO_CADASTRO_DEFAULT_BODY = (
+    "Olá! Para completar ou atualizar seu cadastro, acesse o link: {{link}}"
+)
+AUTO_CADASTRO_AVAILABLE_VARIABLES: list[str] = [
+    "link",
+    "nome_contato",
+    "primeiro_nome",
+    "validade",
+    "empresa",
+    "atendente",
+]
+CUSTOM_TEMPLATE_AVAILABLE_VARIABLES: list[str] = [
+    "nome_contato",
+    "primeiro_nome",
+    "empresa",
+    "atendente",
+]
+DEFAULT_QUICK_REPLIES_SEED: list[tuple[str, str, str, str]] = [
+    ("saudacao", "Saudação inicial", "ola", "Olá! Como posso ajudar você hoje?"),
+    ("retorno", "Retorno em breve", "retorno", "Vou verificar essa informação e já retorno."),
+    (
+        "atendimento_registrado",
+        "Atendimento registrado",
+        "registrado",
+        "Perfeito! Seu atendimento foi registrado.",
+    ),
+]
+_SHORTCUT_RE = re.compile(r"^[a-z0-9_-]{1,40}$")
+
+
+def _normalize_template_shortcut(raw: str | None) -> str | None:
+    if raw is None:
+        return None
+    stripped = raw.strip().lstrip("/").strip()
+    if not stripped:
+        return None
+    normalized = unicodedata.normalize("NFKD", stripped)
+    ascii_text = normalized.encode("ascii", "ignore").decode("ascii").lower()
+    ascii_text = ascii_text.replace(" ", "_")
+    if not _SHORTCUT_RE.match(ascii_text):
+        raise AppException(
+            message="O atalho deve conter apenas letras, números, '-' ou '_' (máx. 40 caracteres).",
+            status_code=422,
+            code="INVALID_SHORTCUT",
+        )
+    return ascii_text
+
+
+def _validate_required_variables(body: str, required_variables: list[str]) -> None:
+    for var in required_variables:
+        token = f"{{{{{var}}}}}"
+        if token not in body:
+            raise AppException(
+                message=f"O template precisa conter a variável obrigatória {token}.",
+                status_code=422,
+                code="MISSING_REQUIRED_VARIABLE",
+            )
+
+
+def _serialize_message_template(item: ConversaMessageTemplate) -> ConversaMessageTemplateResponse:
+    category: MessageTemplateCategoryLiteral = (
+        "system" if item.is_system or item.category == "system" else "custom"
+    )
+    return ConversaMessageTemplateResponse(
+        id=item.id,
+        workspace_id=item.workspace_id,
+        key=item.key,
+        title=item.title,
+        description=item.description,
+        category=category,
+        shortcut=item.shortcut,
+        body=item.body,
+        default_body=item.default_body,
+        required_variables=list(item.required_variables_json or []),
+        available_variables=list(item.available_variables_json or []),
+        is_system=bool(item.is_system),
+        is_active=bool(item.is_active),
+        sort_order=int(item.sort_order or 0),
+        created_at=item.created_at,
+        updated_at=item.updated_at,
+    )
+
+
+async def ensure_default_message_templates(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+) -> None:
+    """Garante o template de sistema `auto_cadastro_link` e realiza seed/migração inicial idempotente."""
+    existing_sys = (
+        await session.execute(
+            select(ConversaMessageTemplate).where(
+                ConversaMessageTemplate.workspace_id == workspace_id,
+                ConversaMessageTemplate.key == SYSTEM_TEMPLATE_AUTO_CADASTRO_KEY,
+            )
+        )
+    ).scalar_one_or_none()
+    if existing_sys is not None:
+        return
+
+    from src.slices.workspaces.models import WorkspaceSliceConfig
+
+    created_items: list[ConversaMessageTemplate] = [
+        ConversaMessageTemplate(
+            workspace_id=workspace_id,
+            key=SYSTEM_TEMPLATE_AUTO_CADASTRO_KEY,
+            title="Link de Auto-Cadastro",
+            description=(
+                "Mensagem enviada ao compartilhar o link seguro de auto-cadastro (/c/...) pelo CRM."
+            ),
+            category="system",
+            shortcut=None,
+            body=SYSTEM_TEMPLATE_AUTO_CADASTRO_DEFAULT_BODY,
+            default_body=SYSTEM_TEMPLATE_AUTO_CADASTRO_DEFAULT_BODY,
+            required_variables_json=["link"],
+            available_variables_json=list(AUTO_CADASTRO_AVAILABLE_VARIABLES),
+            is_system=True,
+            is_active=True,
+            sort_order=0,
+        )
+    ]
+
+    existing_custom_count = (
+        await session.execute(
+            select(func.count())
+            .select_from(ConversaMessageTemplate)
+            .where(
+                ConversaMessageTemplate.workspace_id == workspace_id,
+                ConversaMessageTemplate.is_system.is_(False),
+            )
+        )
+    ).scalar_one()
+
+    if existing_custom_count == 0:
+        legacy_cfg = (
+            await session.execute(
+                select(WorkspaceSliceConfig).where(
+                    WorkspaceSliceConfig.workspace_id == workspace_id,
+                    WorkspaceSliceConfig.slice_id == "conversa_inbox",
+                )
+            )
+        ).scalar_one_or_none()
+        raw_quick_replies = (
+            (legacy_cfg.custom_params or {}).get("quick_replies")
+            if legacy_cfg is not None and isinstance(legacy_cfg.custom_params, dict)
+            else None
+        )
+        legacy_texts = [
+            str(item).strip()
+            for item in (raw_quick_replies if isinstance(raw_quick_replies, list) else [])
+            if isinstance(item, str) and item.strip()
+        ]
+
+        if legacy_texts:
+            used_keys = {SYSTEM_TEMPLATE_AUTO_CADASTRO_KEY}
+            used_shortcuts: set[str] = set()
+            for idx, text in enumerate(legacy_texts, start=1):
+                key = f"quick_reply_{idx}"
+                while key in used_keys:
+                    key = f"{key}_{idx}"
+                used_keys.add(key)
+
+                shortcut = f"atalho{idx}"
+                while shortcut in used_shortcuts:
+                    shortcut = f"{shortcut}_{idx}"
+                used_shortcuts.add(shortcut)
+
+                title = text[:48].strip() or f"Resposta Rápida {idx}"
+                created_items.append(
+                    ConversaMessageTemplate(
+                        workspace_id=workspace_id,
+                        key=key,
+                        title=title,
+                        description="Importado das Respostas Rápidas anteriores.",
+                        category="custom",
+                        shortcut=shortcut,
+                        body=text,
+                        default_body=None,
+                        required_variables_json=[],
+                        available_variables_json=list(CUSTOM_TEMPLATE_AVAILABLE_VARIABLES),
+                        is_system=False,
+                        is_active=True,
+                        sort_order=idx,
+                    )
+                )
+        else:
+            for idx, (key, title, shortcut, body) in enumerate(DEFAULT_QUICK_REPLIES_SEED, start=1):
+                created_items.append(
+                    ConversaMessageTemplate(
+                        workspace_id=workspace_id,
+                        key=key,
+                        title=title,
+                        description=None,
+                        category="custom",
+                        shortcut=shortcut,
+                        body=body,
+                        default_body=None,
+                        required_variables_json=[],
+                        available_variables_json=list(CUSTOM_TEMPLATE_AVAILABLE_VARIABLES),
+                        is_system=False,
+                        is_active=True,
+                        sort_order=idx,
+                    )
+                )
+
+    session.add_all(created_items)
+    try:
+        await session.commit()
+    except IntegrityError:
+        await session.rollback()
+
+
+async def _ensure_unique_template_shortcut(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    shortcut: str | None,
+    *,
+    exclude_id: uuid.UUID | None = None,
+) -> None:
+    if not shortcut:
+        return
+    stmt = select(ConversaMessageTemplate.id).where(
+        ConversaMessageTemplate.workspace_id == workspace_id,
+        ConversaMessageTemplate.shortcut == shortcut,
+    )
+    if exclude_id is not None:
+        stmt = stmt.where(ConversaMessageTemplate.id != exclude_id)
+    dup = (await session.execute(stmt)).scalar_one_or_none()
+    if dup is not None:
+        raise AppException(
+            message=f"Já existe outro template com o atalho '/{shortcut}' neste Workspace.",
+            status_code=409,
+            code="DUPLICATE_SHORTCUT",
+        )
+
+
+async def list_message_templates(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    *,
+    category: str | None = None,
+    only_active: bool = False,
+    q: str | None = None,
+) -> list[ConversaMessageTemplateResponse]:
+    await ensure_default_message_templates(session, workspace_id)
+
+    stmt = select(ConversaMessageTemplate).where(
+        ConversaMessageTemplate.workspace_id == workspace_id
+    )
+    if category in ("system", "custom"):
+        stmt = stmt.where(ConversaMessageTemplate.category == category)
+    if only_active:
+        stmt = stmt.where(ConversaMessageTemplate.is_active.is_(True))
+    if q and q.strip():
+        like_term = f"%{q.strip()}%"
+        stmt = stmt.where(
+            or_(
+                ConversaMessageTemplate.title.ilike(like_term),
+                ConversaMessageTemplate.key.ilike(like_term),
+                ConversaMessageTemplate.shortcut.ilike(like_term),
+                ConversaMessageTemplate.body.ilike(like_term),
+            )
+        )
+
+    stmt = stmt.order_by(
+        ConversaMessageTemplate.is_system.desc(),
+        ConversaMessageTemplate.sort_order.asc(),
+        ConversaMessageTemplate.title.asc(),
+    )
+    rows = (await session.execute(stmt)).scalars().all()
+    return [_serialize_message_template(row) for row in rows]
+
+
+async def create_message_template(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    req: ConversaMessageTemplateCreate,
+) -> ConversaMessageTemplateResponse:
+    await ensure_default_message_templates(session, workspace_id)
+
+    clean_title = req.title.strip()
+    clean_body = req.body.strip()
+    if not clean_title or not clean_body:
+        raise AppException(
+            message="Título e mensagem do template são obrigatórios.",
+            status_code=422,
+            code="INVALID_TEMPLATE_INPUT",
+        )
+
+    shortcut = _normalize_template_shortcut(req.shortcut)
+    await _ensure_unique_template_shortcut(session, workspace_id, shortcut)
+
+    existing_keys = set(
+        (
+            await session.execute(
+                select(ConversaMessageTemplate.key).where(
+                    ConversaMessageTemplate.workspace_id == workspace_id
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    base_key = slugify_kebab(clean_title, max_length=60, fallback="template").replace("-", "_")
+    candidate_key = base_key
+    suffix = 2
+    while candidate_key in existing_keys:
+        tag = f"_{suffix}"
+        candidate_key = f"{base_key[: max(1, 80 - len(tag))]}{tag}"
+        suffix += 1
+
+    item = ConversaMessageTemplate(
+        workspace_id=workspace_id,
+        key=candidate_key,
+        title=clean_title,
+        description=req.description.strip() if req.description and req.description.strip() else None,
+        category="custom",
+        shortcut=shortcut,
+        body=clean_body,
+        default_body=None,
+        required_variables_json=[],
+        available_variables_json=list(CUSTOM_TEMPLATE_AVAILABLE_VARIABLES),
+        is_system=False,
+        is_active=bool(req.is_active),
+        sort_order=int(req.sort_order or 0),
+    )
+    session.add(item)
+    await session.commit()
+    await session.refresh(item)
+    return _serialize_message_template(item)
+
+
+async def update_message_template(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    template_id: uuid.UUID,
+    req: ConversaMessageTemplateUpdate,
+) -> ConversaMessageTemplateResponse:
+    item = (
+        await session.execute(
+            select(ConversaMessageTemplate).where(
+                ConversaMessageTemplate.workspace_id == workspace_id,
+                ConversaMessageTemplate.id == template_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if item is None:
+        raise NotFoundException(message="Template de mensagem não encontrado.")
+
+    fields_set = req.model_fields_set
+
+    if item.is_system and "is_active" in fields_set and req.is_active is False:
+        raise AppException(
+            message="Templates de sistema não podem ser desativados.",
+            status_code=422,
+            code="SYSTEM_TEMPLATE_CANNOT_DEACTIVATE",
+        )
+
+    if "title" in fields_set and req.title is not None:
+        clean_title = req.title.strip()
+        if not clean_title:
+            raise AppException(
+                message="O título do template não pode ficar vazio.",
+                status_code=422,
+                code="INVALID_TEMPLATE_INPUT",
+            )
+        item.title = clean_title
+
+    if "description" in fields_set and not item.is_system:
+        item.description = (
+            req.description.strip() if req.description and req.description.strip() else None
+        )
+
+    if "shortcut" in fields_set and not item.is_system:
+        next_shortcut = _normalize_template_shortcut(req.shortcut)
+        await _ensure_unique_template_shortcut(
+            session,
+            workspace_id,
+            next_shortcut,
+            exclude_id=item.id,
+        )
+        item.shortcut = next_shortcut
+
+    if "body" in fields_set and req.body is not None:
+        clean_body = req.body.strip()
+        if not clean_body:
+            raise AppException(
+                message="O texto do template não pode ficar vazio.",
+                status_code=422,
+                code="INVALID_TEMPLATE_INPUT",
+            )
+        _validate_required_variables(clean_body, list(item.required_variables_json or []))
+        item.body = clean_body
+
+    if "is_active" in fields_set and req.is_active is not None and not item.is_system:
+        item.is_active = bool(req.is_active)
+
+    if "sort_order" in fields_set and req.sort_order is not None:
+        item.sort_order = int(req.sort_order)
+
+    session.add(item)
+    await session.commit()
+    await session.refresh(item)
+    return _serialize_message_template(item)
+
+
+async def reset_message_template(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    template_id: uuid.UUID,
+) -> ConversaMessageTemplateResponse:
+    item = (
+        await session.execute(
+            select(ConversaMessageTemplate).where(
+                ConversaMessageTemplate.workspace_id == workspace_id,
+                ConversaMessageTemplate.id == template_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if item is None:
+        raise NotFoundException(message="Template de mensagem não encontrado.")
+    if not item.is_system or not item.default_body:
+        raise AppException(
+            message="Apenas templates de sistema possuem texto padrão restaurável.",
+            status_code=400,
+            code="TEMPLATE_NOT_RESETTABLE",
+        )
+    item.body = item.default_body
+    session.add(item)
+    await session.commit()
+    await session.refresh(item)
+    return _serialize_message_template(item)
+
+
+async def delete_message_template(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    template_id: uuid.UUID,
+) -> None:
+    item = (
+        await session.execute(
+            select(ConversaMessageTemplate).where(
+                ConversaMessageTemplate.workspace_id == workspace_id,
+                ConversaMessageTemplate.id == template_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if item is None:
+        raise NotFoundException(message="Template de mensagem não encontrado.")
+    if item.is_system:
+        raise AppException(
+            message="Templates de sistema não podem ser excluídos.",
+            status_code=400,
+            code="SYSTEM_TEMPLATE_PROTECTED",
+        )
+    await session.delete(item)
+    await session.commit()
+
 
 
 

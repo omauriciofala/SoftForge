@@ -280,6 +280,17 @@ export const APP_CATALOG: Record<string, AppMetadata> = {
     icon: IconBook2,
     order: 8.5,
   },
+  toolbox: {
+    id: "toolbox",
+    slug: "tools",
+    aliases: ["toolbox", "ferramentas", "utilitarios", "migracao"],
+    label: "ToolBox",
+    subtitle: "Utilitários, Migrações & Importadores",
+    description:
+      "Central de utilitários operacionais e importação web de e-mails externos (Gmail, Google Workspace e IMAP).",
+    icon: IconTools,
+    order: 8.8,
+  },
   agentico: {
     id: "agentico",
     slug: "ia",
@@ -1709,6 +1720,35 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     showInSidebar: true,
     sidebarSection: "Desenvolvedores",
   },
+  // =========================================================================
+  // APP: ToolBox (`appId: "toolbox"` — rotas `/tools/<slug>`)
+  // =========================================================================
+  toolbox: {
+    id: "toolbox",
+    appId: "toolbox",
+    slug: "importar-emails",
+    aliases: ["toolbox", "importar", "gmail", "emails"],
+    label: "Importar E-mails",
+    icon: IconMail,
+    exportName: "ToolBoxView",
+    category: "addon",
+    order: 1,
+    showInSidebar: true,
+    sidebarSection: "Migrações",
+  },
+  toolbox_conexoes: {
+    id: "toolbox_conexoes",
+    appId: "toolbox",
+    slug: "conexoes",
+    aliases: ["connections", "oauth"],
+    label: "Conexões",
+    icon: IconPlugConnected,
+    exportName: "ToolBoxView",
+    category: "addon",
+    order: 2,
+    showInSidebar: true,
+    sidebarSection: "Migrações",
+  },
 };
 
 // Descoberta dinâmica de todas as views presentes em apps/web/src/features/<feature>/*View.tsx (Code-Splitting via React.lazy)
@@ -1997,6 +2037,19 @@ export function getRegisteredFeatures(): RegisteredFeature[] {
           Component: docsFeature.Component,
         });
       }
+    }
+  }
+
+  // Propaga a view virtual `toolbox_conexoes` reutilizando o componente `ToolBoxView`
+  const toolboxFeature = discovered.get("toolbox");
+  if (toolboxFeature) {
+    const entry = FEATURE_CATALOG.toolbox_conexoes;
+    if (entry && !discovered.has("toolbox_conexoes")) {
+      discovered.set("toolbox_conexoes", {
+        ...entry,
+        appId: entry.appId || "toolbox",
+        Component: toolboxFeature.Component,
+      });
     }
   }
 

@@ -23,6 +23,7 @@ import {
   storedFileToAttachment,
 } from "@/features/conversa_inbox/components/ChatAttachmentPreviewStage";
 import {
+  type ChatComposerTemplateContext,
   ChatMessageComposer,
   type ChatMessageComposerHandle,
   consumeComposerDraft,
@@ -68,6 +69,8 @@ export interface ChatConversationComposerProps {
   placeholder?: string;
   /** Participantes do grupo disponíveis para menção com `@` (/crm/grupos) */
   mentionParticipants?: GroupMentionParticipant[];
+  /** Contexto opcional para interpolação automática de variáveis em Templates de Mensagens */
+  templateContext?: ChatComposerTemplateContext;
   /** Mensagem sendo respondida/citada estilo WhatsApp Web */
   replyTarget?: QuotedReplyDraft | null;
   onCancelReply?: () => void;
@@ -124,6 +127,7 @@ export const ChatConversationComposer = forwardRef<
       senderName,
       placeholder = "Digite sua mensagem (Enter envia · Shift+Enter quebra linha)...",
       mentionParticipants,
+      templateContext,
       replyTarget,
       onCancelReply,
       blockedSlot,
@@ -813,6 +817,7 @@ export const ChatConversationComposer = forwardRef<
                   sending={sending}
                   placeholder={placeholder}
                   mentionParticipants={mentionParticipants}
+                  templateContext={templateContext}
                   hasActiveReply={Boolean(replyTarget)}
                   onCancelReply={onCancelReply}
                   onSend={handleSendTextMessage}

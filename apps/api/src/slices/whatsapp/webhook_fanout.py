@@ -954,6 +954,12 @@ async def fanout_instance_event(
     if to_enqueue_redis:
         # Garante visibilidade READ COMMITTED no PostgreSQL ANTES de enfileirar jobs para o worker Arq
         await session.commit()
+        try:
+            from src.slices.conversa.events_bus import flush_queued_conversa_events
+
+            await flush_queued_conversa_events(session)
+        except ImportError:
+            pass
         for deliv_id in to_enqueue_redis:
             await queue.enqueue(
                 "dispatch_whatsapp_instance_webhook_task",

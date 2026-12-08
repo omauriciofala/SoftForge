@@ -184,6 +184,9 @@ export interface TicketsRefOption {
   id: string;
   name: string;
   subtitle?: string | null;
+  is_customer?: boolean;
+  is_requester?: boolean;
+  requester_person_id?: string | null;
 }
 
 export interface TicketsKpisSummary {

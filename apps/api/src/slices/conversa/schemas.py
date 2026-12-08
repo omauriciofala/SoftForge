@@ -3,7 +3,7 @@ import uuid
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 def is_valid_cpf(raw: str | None) -> bool:
@@ -432,6 +432,11 @@ class ConversaGroupResponse(BaseModel):
     description: str | None = None
     participant_count: int
     is_monitored: bool
+    is_announce: bool = False
+    me_is_admin: bool = False
+    is_participant: bool = True
+    can_send_messages: bool = True
+    send_restriction_reason: Literal["admins_only", "not_participant"] | None = None
     unread_count: int
     last_message_preview: str | None = None
     last_message_at: datetime | None = None
@@ -443,6 +448,19 @@ class ConversaGroupResponse(BaseModel):
     created_at: datetime
     updated_at: datetime
 
+    @model_validator(mode="after")
+    def _compute_send_permission(self) -> "ConversaGroupResponse":
+        if not self.is_participant:
+            self.can_send_messages = False
+            self.send_restriction_reason = "not_participant"
+        elif self.is_announce and not self.me_is_admin:
+            self.can_send_messages = False
+            self.send_restriction_reason = "admins_only"
+        else:
+            self.can_send_messages = True
+            self.send_restriction_reason = None
+        return self
+
 
 class ConversaGroupParticipantResponse(BaseModel):
     jid: str
@@ -451,8 +469,11 @@ class ConversaGroupParticipantResponse(BaseModel):
     lid_token: str | None = None
     phone: str | None = None
     display_name: str
+    person_id: uuid.UUID | None = None
     person_name: str | None = None
     person_profile_name: str | None = None
+    organization_person_id: uuid.UUID | None = None
+    organization_person_name: str | None = None
     is_admin: bool = False
     is_super_admin: bool = False
     is_me: bool = False
@@ -1118,5 +1139,48 @@ class ConversaMessageReactionResponse(BaseModel):
     external_id: str | None = None
     emoji: str
     reactions_json: dict[str, Any] = Field(default_factory=dict)
+
+
+MessageTemplateCategoryLiteral = Literal["system", "custom"]
+
+
+class ConversaMessageTemplateCreate(BaseModel):
+    title: str = Field(..., min_length=1, max_length=120)
+    description: str | None = Field(default=None, max_length=255)
+    shortcut: str | None = Field(default=None, max_length=40)
+    body: str = Field(..., min_length=1, max_length=4000)
+    is_active: bool = True
+    sort_order: int = 0
+
+
+class ConversaMessageTemplateUpdate(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=120)
+    description: str | None = Field(default=None, max_length=255)
+    shortcut: str | None = Field(default=None, max_length=40)
+    body: str | None = Field(default=None, min_length=1, max_length=4000)
+    is_active: bool | None = None
+    sort_order: int | None = None
+
+
+class ConversaMessageTemplateResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    workspace_id: uuid.UUID
+    key: str
+    title: str
+    description: str | None = None
+    category: MessageTemplateCategoryLiteral
+    shortcut: str | None = None
+    body: str
+    default_body: str | None = None
+    required_variables: list[str] = Field(default_factory=list)
+    available_variables: list[str] = Field(default_factory=list)
+    is_system: bool
+    is_active: bool
+    sort_order: int
+    created_at: datetime
+    updated_at: datetime
+
 
 

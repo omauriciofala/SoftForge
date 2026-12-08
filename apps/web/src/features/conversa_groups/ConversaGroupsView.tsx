@@ -9,6 +9,7 @@ import {
   IconFolders,
   IconLayoutSidebarRightCollapse,
   IconLayoutSidebarRightExpand,
+  IconLock,
   IconPhoto,
   IconPlus,
   IconRefresh,
@@ -50,6 +51,10 @@ import {
 } from "@/components/ui/chat-media-mosaic";
 import { ClearableInput } from "@/components/ui/clearable-input";
 import { ContactAvatar } from "@/components/ui/contact-avatar";
+import {
+  ContactPersonLinkIcon,
+  getContactPersonAvatarRingClass,
+} from "@/features/conversa_inbox/components/ContactPersonLinkIndicator";
 import { EmptyState } from "@/components/ui/data-table-card";
 import { Modal } from "@/components/ui/modal";
 import { SearchableSelect } from "@/components/ui/searchable-select";
@@ -158,6 +163,11 @@ interface ConversaGroupItem {
   description?: string | null;
   participant_count: number;
   is_monitored: boolean;
+  is_announce?: boolean;
+  me_is_admin?: boolean;
+  is_participant?: boolean;
+  can_send_messages?: boolean;
+  send_restriction_reason?: "admins_only" | "not_participant" | null;
   unread_count: number;
   last_message_at?: string | null;
   last_message_preview?: string | null;
@@ -166,6 +176,30 @@ interface ConversaGroupItem {
   favorite_folder_id?: string | null;
   favorite_folder_name?: string | null;
   favorite_folder_slug?: string | null;
+}
+
+type GroupSendRestrictionReason = "admins_only" | "not_participant" | null;
+
+function resolveGroupSendPermission(group: ConversaGroupItem | null): {
+  canSend: boolean;
+  reason: GroupSendRestrictionReason;
+  isParticipant: boolean;
+} {
+  if (!group) {
+    return { canSend: true, reason: null, isParticipant: true };
+  }
+  const isParticipant = group.is_participant !== false;
+  if (!isParticipant || group.send_restriction_reason === "not_participant") {
+    return { canSend: false, reason: "not_participant", isParticipant: false };
+  }
+  if (
+    group.can_send_messages === false ||
+    group.send_restriction_reason === "admins_only" ||
+    (group.is_announce === true && group.me_is_admin !== true)
+  ) {
+    return { canSend: false, reason: "admins_only", isParticipant: true };
+  }
+  return { canSend: true, reason: null, isParticipant: true };
 }
 
 function matchesGroupRef(
@@ -248,7 +282,7 @@ function buildGroupsSignature(items: ConversaGroupItem[]): string {
   return items
     .map(
       (g) =>
-        `${g.id}:${g.unread_count}:${g.last_message_at || ""}:${g.last_message_preview || ""}:${g.last_message_direction || ""}:${g.last_message_status || ""}:${g.subject}:${g.participant_count}:${g.is_monitored ? 1 : 0}:${g.favorite_folder_id || ""}`
+        `${g.id}:${g.unread_count}:${g.last_message_at || ""}:${g.last_message_preview || ""}:${g.last_message_direction || ""}:${g.last_message_status || ""}:${g.subject}:${g.participant_count}:${g.is_monitored ? 1 : 0}:${g.is_announce ? 1 : 0}:${g.me_is_admin ? 1 : 0}:${g.is_participant === false ? 0 : 1}:${g.can_send_messages === false ? 0 : 1}:${g.send_restriction_reason || ""}:${g.favorite_folder_id || ""}`
     )
     .join("|");
 }
@@ -476,6 +510,8 @@ interface GroupMessageTimelineProps {
   onTranscribeMessage: (messageId: string, force?: boolean) => void;
   onConfigureProviders: () => void;
   canStartDirectChat: boolean;
+  canSendMessages: boolean;
+  canReactMessages: boolean;
   openingDirectChatKey: string | null;
   onOpenSenderDirectChat: (target: ClickableGroupSenderTarget) => void;
   canMutateStickersAndReactions: boolean;
@@ -512,6 +548,8 @@ const GroupMessageTimeline: React.FC<GroupMessageTimelineProps> = React.memo(
     onTranscribeMessage,
     onConfigureProviders,
     canStartDirectChat,
+    canSendMessages,
+    canReactMessages,
     openingDirectChatKey,
     onOpenSenderDirectChat,
     canMutateStickersAndReactions,
@@ -655,7 +693,7 @@ const GroupMessageTimeline: React.FC<GroupMessageTimelineProps> = React.memo(
                     )}
                   >
                     <ChatBubbleHoverMenu
-                      onReply={() => onReplyMessage(primary)}
+                      onReply={canSendMessages ? () => onReplyMessage(primary) : undefined}
                       onForward={
                         entry.messages.some((c) => !c.media_deleted)
                           ? () => onForwardMessage(entry.messages.filter((c) => !c.media_deleted))
@@ -845,6 +883,7 @@ const GroupMessageTimeline: React.FC<GroupMessageTimelineProps> = React.memo(
                 Boolean(m.media_thumbnail_url)));
           const canReactThisMessage =
             canMutateStickersAndReactions &&
+            canReactMessages &&
             Boolean(m.external_id && !m.external_id.startsWith("grp_"));
           const myReactionEmoji =
             normalizeMessageReactions(m.reactions_json).find((r) => r.isFromMe)?.emoji || null;
@@ -874,7 +913,7 @@ const GroupMessageTimeline: React.FC<GroupMessageTimelineProps> = React.memo(
                 )}
               >
                 <ChatBubbleHoverMenu
-                  onReply={() => onReplyMessage(m)}
+                  onReply={canSendMessages ? () => onReplyMessage(m) : undefined}
                   onForward={!m.media_deleted ? () => onForwardMessage([m]) : undefined}
                   onReactEmoji={
                     canReactThisMessage ? (emoji) => onReactMessage(m, emoji) : undefined
@@ -1331,7 +1370,8 @@ export const ConversaGroupsView: React.FC<ConversaGroupsViewProps> = ({
   const [pickerGroups, setPickerGroups] = useState<ConversaGroupItem[]>([]);
   const [loadingPickerGroups, setLoadingPickerGroups] = useState(false);
   const [pickerSearch, setPickerSearch] = useState("");
-  const [assigningPickerGroupId, setAssigningPickerGroupId] = useState<string | null>(null);
+  const [assigningPickerGroupIds, setAssigningPickerGroupIds] = useState<string[]>([]);
+  const [addedPickerGroupsCount, setAddedPickerGroupsCount] = useState(0);
   const [pickerError, setPickerError] = useState<string | null>(null);
 
   // Right Ficha do Grupo Panel (Retrátil — inicia fechado como no WhatsApp Web)
@@ -1488,6 +1528,9 @@ export const ConversaGroupsView: React.FC<ConversaGroupsViewProps> = ({
     void fetchGroups({ force: true });
   }, [fetchGroups]);
 
+  const fetchGroupsRef = useRef(fetchGroups);
+  fetchGroupsRef.current = fetchGroups;
+
   useEffect(() => {
     if (!activeWorkspace) return;
     let cancelled = false;
@@ -1570,6 +1613,9 @@ export const ConversaGroupsView: React.FC<ConversaGroupsViewProps> = ({
             )
           : [];
         setParticipants(validParticipants);
+        if (validParticipants.length > 0) {
+          void fetchGroupsRef.current({ silent: true });
+        }
       } catch {
         if (selectedGroupIdRef.current === groupId) {
           setParticipants([]);
@@ -1835,6 +1881,18 @@ export const ConversaGroupsView: React.FC<ConversaGroupsViewProps> = ({
     () => groups.find((g) => g.id === selectedGroupId) || null,
     [groups, selectedGroupId]
   );
+
+  const activeGroupPermission = useMemo(
+    () => resolveGroupSendPermission(activeGroup),
+    [activeGroup]
+  );
+
+  useEffect(() => {
+    if (!activeGroupPermission.canSend) {
+      setReplyTarget(null);
+      setIsDraggingOverChat(false);
+    }
+  }, [activeGroupPermission.canSend]);
 
   useEffect(() => {
     setMobileFullscreen(Boolean(isMobile && activeGroup));
@@ -2489,6 +2547,8 @@ export const ConversaGroupsView: React.FC<ConversaGroupsViewProps> = ({
     if (!activeWorkspace || !favoriteFolderId || !canEditFavorites) return;
     setPickerSearch("");
     setPickerError(null);
+    setAssigningPickerGroupIds([]);
+    setAddedPickerGroupsCount(0);
     setIsAddToFolderOpen(true);
     setLoadingPickerGroups(true);
     try {
@@ -2507,8 +2567,10 @@ export const ConversaGroupsView: React.FC<ConversaGroupsViewProps> = ({
   }, [activeWorkspace, favoriteFolderId, canEditFavorites]);
 
   const handleAssignPickerGroup = async (groupId: string) => {
-    if (!activeWorkspace || !favoriteFolderId || assigningPickerGroupId) return;
-    setAssigningPickerGroupId(groupId);
+    if (!activeWorkspace || !favoriteFolderId || assigningPickerGroupIds.includes(groupId)) {
+      return;
+    }
+    setAssigningPickerGroupIds((prev) => (prev.includes(groupId) ? prev : [...prev, groupId]));
     setPickerError(null);
     try {
       await conversaFavoritesApi.assignItem(
@@ -2516,32 +2578,46 @@ export const ConversaGroupsView: React.FC<ConversaGroupsViewProps> = ({
         favoriteFolderId,
         groupId
       );
+      setPickerGroups((prev) =>
+        prev.map((g) =>
+          g.id === groupId
+            ? {
+                ...g,
+                favorite_folder_id: favoriteFolderId,
+                favorite_folder_name: favoriteFolder?.name ?? g.favorite_folder_name,
+              }
+            : g
+        )
+      );
+      setAddedPickerGroupsCount((prev) => prev + 1);
       notifyConversaFavoritesChanged(activeWorkspace.id);
       void queryClient?.invalidateQueries({
         queryKey: conversaFavoritesKeys.workspace(activeWorkspace.id),
       });
-      await fetchGroups({ force: true });
-      setSelectedGroupId(groupId);
-      setIsAddToFolderOpen(false);
+      await fetchGroups({ silent: true, force: true });
+      setSelectedGroupId((curr) => curr || groupId);
     } catch (err) {
       setPickerError(
         extractApiError(err, "Não foi possível adicionar o grupo à pasta.")
       );
     } finally {
-      setAssigningPickerGroupId(null);
+      setAssigningPickerGroupIds((prev) => prev.filter((id) => id !== groupId));
     }
   };
 
   const filteredPickerGroups = useMemo(() => {
+    const available = pickerGroups.filter(
+      (g) => g.favorite_folder_id !== favoriteFolderId
+    );
     const q = pickerSearch.trim().toLowerCase();
-    if (!q) return pickerGroups;
-    return pickerGroups.filter(
+    if (!q) return available;
+    return available.filter(
       (g) =>
         g.subject.toLowerCase().includes(q) ||
         g.group_jid.toLowerCase().includes(q) ||
         g.instance_name.toLowerCase().includes(q)
     );
-  }, [pickerGroups, pickerSearch]);
+  }, [pickerGroups, pickerSearch, favoriteFolderId]);
 
   const handleAfterGroupMessageSent = useCallback(async () => {
     const gid = selectedGroupIdRef.current;
@@ -2752,7 +2828,7 @@ export const ConversaGroupsView: React.FC<ConversaGroupsViewProps> = ({
          ===================================================================== */}
       <section
         onDragOver={(e) => {
-          if (!activeGroup) return;
+          if (!activeGroup || !activeGroupPermission.canSend) return;
           if (Array.from(e.dataTransfer?.types || []).includes("Files")) {
             e.preventDefault();
             if (!isDraggingOverChat) setIsDraggingOverChat(true);
@@ -2765,7 +2841,7 @@ export const ConversaGroupsView: React.FC<ConversaGroupsViewProps> = ({
           }
         }}
         onDrop={(e) => {
-          if (!activeGroup) return;
+          if (!activeGroup || !activeGroupPermission.canSend) return;
           if (e.dataTransfer?.files?.length) {
             e.preventDefault();
             setIsDraggingOverChat(false);
@@ -3010,6 +3086,8 @@ export const ConversaGroupsView: React.FC<ConversaGroupsViewProps> = ({
                   onTranscribeMessage={handleTranscribeMessage}
                   onConfigureProviders={handleConfigureProviders}
                   canStartDirectChat={canStartDirectChat}
+                  canSendMessages={activeGroupPermission.canSend}
+                  canReactMessages={activeGroupPermission.isParticipant}
                   openingDirectChatKey={openingDirectChatKey}
                   onOpenSenderDirectChat={(target) => void handleOpenSenderDirectChat(target)}
                   canMutateStickersAndReactions={canEditFavorites}
@@ -3049,38 +3127,58 @@ export const ConversaGroupsView: React.FC<ConversaGroupsViewProps> = ({
               )}
 
               <div className="shrink-0 max-md:pb-safe [&_textarea]:max-md:text-base [&_input]:max-md:text-base">
-                <ChatConversationComposer
-                  ref={composerRef}
-                  workspaceId={activeWorkspace.id}
-                  entityKey={activeGroup.id}
-                  postMessagesUrl={`/api/v1/workspaces/${activeWorkspace.id}/conversa/groups/${activeGroup.id}/messages`}
-                  mentionParticipants={participants}
-                  replyTarget={replyTarget}
-                  canManageStickers={canEditFavorites}
-                  onCancelReply={() => setReplyTarget(null)}
-                  onOptimisticSendStart={({ tempId, body, createdAt }) => {
-                    const gid = selectedGroupIdRef.current;
-                    if (!gid) return;
-                    setPendingMessages((prev) => [
-                      ...prev,
-                      {
-                        id: tempId,
-                        group_id: gid,
-                        sender_jid: "operator@softforge",
-                        sender_name: operatorName || "Operador",
-                        direction: "outbound",
-                        message_type: "text",
-                        body,
-                        status: "pending",
-                        created_at: createdAt,
-                      },
-                    ]);
-                  }}
-                  onOptimisticSendEnd={(tempId) => {
-                    setPendingMessages((prev) => prev.filter((pm) => pm.id !== tempId));
-                  }}
-                  onMessageSent={handleAfterGroupMessageSent}
-                />
+                {activeGroupPermission.canSend ? (
+                  <ChatConversationComposer
+                    ref={composerRef}
+                    workspaceId={activeWorkspace.id}
+                    entityKey={activeGroup.id}
+                    postMessagesUrl={`/api/v1/workspaces/${activeWorkspace.id}/conversa/groups/${activeGroup.id}/messages`}
+                    mentionParticipants={participants}
+                    templateContext={{
+                      contactName: activeGroup.subject || null,
+                      workspaceName: activeWorkspace.name || null,
+                      agentName: operatorName || null,
+                    }}
+                    replyTarget={replyTarget}
+                    canManageStickers={canEditFavorites}
+                    onCancelReply={() => setReplyTarget(null)}
+                    onOptimisticSendStart={({ tempId, body, createdAt }) => {
+                      const gid = selectedGroupIdRef.current;
+                      if (!gid) return;
+                      setPendingMessages((prev) => [
+                        ...prev,
+                        {
+                          id: tempId,
+                          group_id: gid,
+                          sender_jid: "operator@softforge",
+                          sender_name: operatorName || "Operador",
+                          direction: "outbound",
+                          message_type: "text",
+                          body,
+                          status: "pending",
+                          created_at: createdAt,
+                        },
+                      ]);
+                    }}
+                    onOptimisticSendEnd={(tempId) => {
+                      setPendingMessages((prev) => prev.filter((pm) => pm.id !== tempId));
+                    }}
+                    onMessageSent={handleAfterGroupMessageSent}
+                  />
+                ) : (
+                  <div
+                    data-testid="group-send-restricted-banner"
+                    role="status"
+                    className="flex items-center justify-center gap-2 border-t border-border bg-muted/40 px-4 py-3.5 text-center text-xs text-muted-foreground"
+                  >
+                    <IconLock size={15} stroke={1.8} className="shrink-0 text-muted-foreground" />
+                    <span>
+                      {activeGroupPermission.reason === "not_participant"
+                        ? "Você não pode enviar mensagens porque não participa mais deste grupo."
+                        : "Somente administradores podem enviar mensagens neste grupo."}
+                    </span>
+                  </div>
+                )}
               </div>
             </div>
 
@@ -3265,6 +3363,19 @@ export const ConversaGroupsView: React.FC<ConversaGroupsViewProps> = ({
                   {gallery.totalCount} item(ns)
                 </button>
               </div>
+              <div
+                data-testid="group-ficha-send-permission"
+                className="flex items-center justify-between gap-2"
+              >
+                <span className="text-muted-foreground">Envio de mensagens:</span>
+                <span className="font-medium text-foreground">
+                  {!activeGroupPermission.isParticipant
+                    ? "Você não participa mais"
+                    : activeGroup.is_announce
+                      ? "Somente administradores"
+                      : "Todos os participantes"}
+                </span>
+              </div>
               {!isFavoriteMode && !activeGroup.favorite_folder_id && (
                 <div className="pt-2 border-t border-border/60 flex items-center justify-between gap-2">
                   <div>
@@ -3434,10 +3545,25 @@ export const ConversaGroupsView: React.FC<ConversaGroupsViewProps> = ({
                               seed={p.jid || p.mention_token}
                               avatarTarget={p.phone || p.jid}
                               size="sm"
+                              className={getContactPersonAvatarRingClass({
+                                personId: p.person_id,
+                                personName: p.person_name,
+                                organizationPersonId: p.organization_person_id,
+                                organizationPersonName: p.organization_person_name,
+                              })}
                             />
                             <div className="min-w-0">
-                              <div className="text-xs font-medium text-foreground truncate">
-                                {p.display_name}
+                              <div className="flex items-center gap-1 min-w-0">
+                                <span className="text-xs font-medium text-foreground truncate">
+                                  {p.display_name}
+                                </span>
+                                <ContactPersonLinkIcon
+                                  size={13}
+                                  personId={p.person_id}
+                                  personName={p.person_name}
+                                  organizationPersonId={p.organization_person_id}
+                                  organizationPersonName={p.organization_person_name}
+                                />
                               </div>
                               {participantMeta ? (
                                 <div className="text-[10px] font-mono text-muted-foreground truncate">
@@ -3758,12 +3884,12 @@ export const ConversaGroupsView: React.FC<ConversaGroupsViewProps> = ({
         <Modal
           open={isAddToFolderOpen}
           onClose={() => {
-            if (!assigningPickerGroupId) setIsAddToFolderOpen(false);
+            if (assigningPickerGroupIds.length === 0) setIsAddToFolderOpen(false);
           }}
           title="Adicionar Grupo à Pasta"
           subtitle={
             favoriteFolder
-              ? `Vincular grupo em ${favoriteFolder.name}.`
+              ? `Vincular grupos em ${favoriteFolder.name}.`
               : undefined
           }
           size="md"
@@ -3778,15 +3904,25 @@ export const ConversaGroupsView: React.FC<ConversaGroupsViewProps> = ({
             />
           }
           footer={
-            <div className="flex w-full items-center justify-end">
+            <div className="flex w-full items-center justify-between gap-3">
+              <span
+                className="text-xs text-muted-foreground"
+                data-testid="favorite-picker-added-groups-count"
+              >
+                {addedPickerGroupsCount > 0
+                  ? addedPickerGroupsCount === 1
+                    ? "1 grupo adicionado"
+                    : `${addedPickerGroupsCount} grupos adicionados`
+                  : ""}
+              </span>
               <Button
                 type="button"
-                variant="outline"
+                variant={addedPickerGroupsCount > 0 ? "default" : "outline"}
                 size="sm"
                 onClick={() => setIsAddToFolderOpen(false)}
-                disabled={Boolean(assigningPickerGroupId)}
+                disabled={assigningPickerGroupIds.length > 0}
               >
-                Fechar
+                {addedPickerGroupsCount > 0 ? "Concluir" : "Fechar"}
               </Button>
             </div>
           }
@@ -3806,13 +3942,14 @@ export const ConversaGroupsView: React.FC<ConversaGroupsViewProps> = ({
               </div>
             ) : filteredPickerGroups.length === 0 ? (
               <div className="py-8 text-center text-xs text-muted-foreground">
-                Nenhum grupo encontrado.
+                {pickerSearch.trim()
+                  ? "Nenhum grupo encontrado."
+                  : "Todos os grupos disponíveis já estão nesta pasta."}
               </div>
             ) : (
               <div className="divide-y divide-border/60 rounded-lg border border-border/60">
                 {filteredPickerGroups.map((g) => {
-                  const isInCurrentFolder =
-                    g.favorite_folder_id === favoriteFolderId;
+                  const isAssigning = assigningPickerGroupIds.includes(g.id);
                   return (
                     <div
                       key={g.id}
@@ -3825,7 +3962,7 @@ export const ConversaGroupsView: React.FC<ConversaGroupsViewProps> = ({
                         <div className="text-[11px] text-muted-foreground truncate">
                           <span className="font-mono">{g.group_jid}</span> ·{" "}
                           {g.instance_name}
-                          {g.favorite_folder_name && !isInCurrentFolder
+                          {g.favorite_folder_name
                             ? ` · Em: ${g.favorite_folder_name}`
                             : ""}
                         </div>
@@ -3833,19 +3970,13 @@ export const ConversaGroupsView: React.FC<ConversaGroupsViewProps> = ({
                       <Button
                         type="button"
                         size="sm"
-                        variant={isInCurrentFolder ? "outline" : "default"}
-                        disabled={
-                          isInCurrentFolder || Boolean(assigningPickerGroupId)
-                        }
+                        variant="default"
+                        disabled={isAssigning}
                         data-testid={`favorite-picker-add-group-${g.id}`}
                         onClick={() => void handleAssignPickerGroup(g.id)}
                         className="h-7 px-2.5 text-xs shrink-0"
                       >
-                        {isInCurrentFolder
-                          ? "Nesta pasta"
-                          : assigningPickerGroupId === g.id
-                            ? "Adicionando..."
-                            : "Adicionar"}
+                        {isAssigning ? "Adicionando..." : "Adicionar"}
                       </Button>
                     </div>
                   );
