@@ -266,3 +266,11 @@ class WhatsAppWebhookPayload(BaseModel):
     event: str = Field(description="Nome do evento (ex: whatsapp.message.received)")
     payload: dict[str, Any] = Field(description="Dados do evento")
     timestamp: str | None = None
+
+
+class WhatsAppHistorySyncRequest(BaseModel):
+    chat_jid: str = Field(min_length=3, max_length=120, description="JID do chat ou grupo (@s.whatsapp.net ou @g.us)")
+    count: int = Field(default=50, ge=1, le=200)
+    oldest_msg_id: str | None = None
+    oldest_from_me: bool | None = None
+    oldest_timestamp: int | None = None
