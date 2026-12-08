@@ -170,8 +170,8 @@ class DevTask(Base):
     prod_version: Mapped[str | None] = mapped_column(String(32), nullable=True)
     domain_target: Mapped[str] = mapped_column(
         String(120),
-        default="softforge.redepronta.com",
-        server_default="softforge.redepronta.com",
+        default="sf.redepronta.com",
+        server_default="sf.redepronta.com",
         nullable=False,
     )
     task_type: Mapped[str] = mapped_column(String(50), default=DevTaskType.FEATURE.value, nullable=False)

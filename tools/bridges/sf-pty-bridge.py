@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """
-softforge-pty-bridge.py
+sf-pty-bridge.py
 Daemon leve (100% stdlib Python 3) no host para gerenciar sessões PTY persistentes
 (Hermes TUI, Antigravity CLI, Claude Code CLI, OpenAI Codex CLI, OpenCode CLI, Bash Host)
 com RingBuffer de 1 MiB e Keep-Alive para a fatia `terminal` do SoftForge.
 
 Toda configuração específica do host (diretórios permitidos, caminhos de binários dos
 perfis, URL MCP, containers e paths extras) é lida de arquivo JSON (`SOFTFORGE_PTY_BRIDGE_CONFIG`
-ou `~/.config/softforge-pty-bridge/config.json`) e/ou variáveis de ambiente.
+ou `~/.config/sf-pty-bridge/config.json`) e/ou variáveis de ambiente.
 """
 from __future__ import annotations
 
@@ -39,9 +39,9 @@ from typing import Any
 
 logging.basicConfig(
     level=logging.INFO,
-    format="%(asctime)s [%(levelname)s] softforge-pty-bridge: %(message)s",
+    format="%(asctime)s [%(levelname)s] sf-pty-bridge: %(message)s",
 )
-logger = logging.getLogger("softforge-pty-bridge")
+logger = logging.getLogger("sf-pty-bridge")
 
 RING_BUFFER_CAPACITY = 1024 * 1024  # 1 MiB
 MAX_SESSIONS_PER_WORKSPACE = 12
@@ -67,7 +67,11 @@ def _default_config_path() -> Path:
     override = os.environ.get("SOFTFORGE_PTY_BRIDGE_CONFIG", "").strip()
     if override:
         return Path(os.path.expanduser(override))
-    return Path.home() / ".config" / "softforge-pty-bridge" / "config.json"
+    primary = Path.home() / ".config" / "sf-pty-bridge" / "config.json"
+    if primary.is_file():
+        return primary
+    legacy = Path.home() / ".config" / "softforge-pty-bridge" / "config.json"
+    return legacy if legacy.is_file() else primary
 
 
 def load_bridge_config(config_path: Path | None = None) -> dict[str, Any]:

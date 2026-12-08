@@ -73,7 +73,7 @@ describe("Cartão Visual de Contato (Colorido/Cinza) e Inserção Rápida em Inb
 
   it("extrai Carimbos e telefones avulsos sem falsos positivos em menções, URLs, código, CPF, CNPJ ou CEP", () => {
     const complexMsg = [
-      "Confira com @5531977776666 no https://softforge.redepronta.com/5531999887766",
+      "Confira com @5531977776666 no https://sf.redepronta.com/5531999887766",
       "Código: `5531988887777` | CPF 123.456.789-01 | CNPJ 12.345.678/0001-99 | CEP 30130-000",
       "Data 20/11/2026 | Valor R$ 1.500,00",
       "*Nome:* Suporte Campo",

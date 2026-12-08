@@ -25,10 +25,10 @@ description: "Gerencia tarefas autônomas de desenvolvimento criadas e executada
 
 ## 1. Controlador Único & Travas em 3 Camadas
 
-- **Controlador Único (`softforge-prod-api` & `https://softforge.redepronta.com/api/v1/mcp`):** `python3 tools/scripts/dev_tasks.py`, o barramento global `/home/mol/Dev/CoreDebian/scripts/softforge-mcp.py` e a ponte PTY (`softforge-pty-bridge.py`) operam exclusivamente contra **Produção** (`softforge-prod-api` / `https://softforge.redepronta.com/api/v1/mcp`), sem fallback silencioso para `softforge-dev-api` (`ADR-0012`).
+- **Controlador Único (`softforge-prod-api` & `https://sf.redepronta.com/api/v1/mcp`):** `python3 tools/scripts/dev_tasks.py`, o barramento global `/home/mol/Dev/CoreDebian/scripts/sf-mcp.py` e a ponte PTY (`sf-pty-bridge.py`) operam exclusivamente contra **Produção** (`softforge-prod-api` / `https://sf.redepronta.com/api/v1/mcp`), sem fallback silencioso para `softforge-dev-api` (`ADR-0012`).
 - **Bloqueio Técnico em Desenvolvimento (`HTTP 403`):** `create_dev_task` rejeita com `HTTP 403` qualquer criação fora de `ENVIRONMENT=production` e `TESTING=1` (`pytest`). Use `--env dev` apenas em testes automatizados.
 - **Camada 1 (API/CLI):** Raiz cria apenas em `draft`/`new`; `start_interview` exige `new`; `plan` exige `interview` (sem atalho direto de `draft`/`new`); `claim` rejeita `draft`/`new`/`interview`; `PATCH` bloqueia mutação livre de `status`; `submit` exige guardrail `0` + 100% das subtarefas concluídas + `dev_commit_sha`.
-- **Camada 2 (`PreToolUse` `safety-gate.py`):** Bloqueia edição/escrita em `/var/www/dev-softforge.redepronta.com/` sem marcador ativo `XXX-XXX.json` em `/run/user/1001/softforge-active-tasks/` (gerenciado por `dev_tasks.py` e `softforge-mcp.py`).
+- **Camada 2 (`PreToolUse` `safety-gate.py`):** Bloqueia edição/escrita em `/var/www/dev-sf.redepronta.com/` sem marcador ativo `XXX-XXX.json` em `/run/user/1001/softforge-active-tasks/` (gerenciado por `dev_tasks.py` e `sf-mcp.py`).
 - **Camada 3 (Git hook `.git/hooks/commit-msg`):** Exige `(XXX-XXX)` ativo em `in_progress` na mensagem de commit.
 
 ---
@@ -55,7 +55,7 @@ python3 tools/scripts/dev_tasks.py submit XXX-XXX --commit HEAD --summary "Resum
 # Homologação e Promoção para Produção
 python3 tools/scripts/dev_tasks.py approve XXX-XXX --version v1.1.18
 python3 tools/scripts/dev_tasks.py return XXX-XXX --reason "Ajustar detalhe X"
-python3 tools/scripts/dev_tasks.py promote-release --domain softforge.redepronta.com --version v1.1.18
+python3 tools/scripts/dev_tasks.py promote-release --domain sf.redepronta.com --version v1.1.18
 ```
 
 Tools MCP equivalentes em `/api/v1/mcp` e `dev_tasks.py mcp`: `list_dev_tasks`, `get_dev_task`, `create_dev_task`, `confirm_dev_task`, `start_interview_dev_task`, `plan_dev_task`, `consolidate_dev_tasks`, `reopen_interview_dev_task`, `claim_dev_task`, `log_dev_task_progress`, `submit_dev_task`, `approve_dev_task`, `return_dev_task`, `complete_dev_task`, `fail_dev_task`.

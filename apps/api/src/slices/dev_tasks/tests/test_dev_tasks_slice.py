@@ -422,7 +422,7 @@ async def test_dev_tasks_subtasks_and_promote_release(client: AsyncClient) -> No
         headers,
         title="Orquestrar entrega multi-agente",
         slice_name="dev_tasks",
-        domain_target="softforge.redepronta.com",
+        domain_target="sf.redepronta.com",
         plan_payload={
             "plan_markdown": "Plano completo",
             "target_files": ["a.py", "b.tsx"],
@@ -522,7 +522,7 @@ async def test_dev_tasks_subtasks_and_promote_release(client: AsyncClient) -> No
     # /atualizar-produção executa promote-release -> promove para 'completed' com prod_version
     promote_res = await client.post(
         f"/api/v1/workspaces/{workspace_id}/dev-tasks/promote-release",
-        json={"domain_target": "softforge.redepronta.com", "prod_version": "v1.1.18"},
+        json={"domain_target": "sf.redepronta.com", "prod_version": "v1.1.18"},
         headers=headers,
     )
     assert promote_res.status_code == 200
@@ -889,7 +889,7 @@ async def test_execute_dev_task_spawns_pty_with_rbac_validation_and_rollback(
         headers,
         title="Executar diretamente da UI",
         slice_name="dev_tasks",
-        domain_target="softforge.redepronta.com",
+        domain_target="sf.redepronta.com",
         plan_payload={
             "plan_markdown": "## Plano completo\n- Criar endpoint",
             "target_files": ["apps/api/src/slices/dev_tasks/router.py"],
@@ -918,7 +918,7 @@ async def test_execute_dev_task_spawns_pty_with_rbac_validation_and_rollback(
     # Reject production cwd -> HTTP 400
     prod_cwd_res = await client.post(
         f"/api/v1/workspaces/{workspace_id}/dev-tasks/{task_id}/execute",
-        json={"agent_profile": "agy", "cwd": "/var/www/softforge.redepronta.com"},
+        json={"agent_profile": "agy", "cwd": "/var/www/sf.redepronta.com"},
         headers=headers,
     )
     assert prod_cwd_res.status_code == 400
@@ -953,7 +953,7 @@ async def test_execute_dev_task_spawns_pty_with_rbac_validation_and_rollback(
     assert exec_body["session_id"] == "pty-sess-exec-1"
     assert exec_body["agent_profile"] == "codex"
     assert exec_body["agent_route"] == "/ia/codex?session=pty-sess-exec-1"
-    assert exec_body["cwd"] == "/var/www/dev-softforge.redepronta.com"
+    assert exec_body["cwd"] == "/var/www/dev-sf.redepronta.com"
     assert exec_body["task"]["status"] == "in_progress"
     assert exec_body["task"]["assigned_agent"] == "codex"
     assert exec_body["task"]["terminal_session_id"] == "pty-sess-exec-1"
@@ -1498,7 +1498,7 @@ async def test_dev_tasks_draft_stage_lifecycle_counts_and_rbac(
             "task_type": "feature",
             "priority": "medium",
             "initial_status": "draft",
-            "domain_target": "softforge.redepronta.com",
+            "domain_target": "sf.redepronta.com",
         },
         headers=owner_headers,
     )
@@ -1891,7 +1891,7 @@ async def test_dev_tasks_interview_assistant_compile_draft_self_eval_and_guardra
     db_task = await db_session.get(DevTask, uuid.UUID(task_id))
     assert db_task is not None
     bootstrap_prompt = build_execution_bootstrap_prompt(
-        db_task, agent_profile="claude", cwd="/var/www/dev-softforge.redepronta.com"
+        db_task, agent_profile="claude", cwd="/var/www/dev-sf.redepronta.com"
     )
     assert "Prompt de Execução Curado:" in bootstrap_prompt
     assert task_code in bootstrap_prompt
@@ -2017,7 +2017,7 @@ async def test_dev_tasks_interview_terminal_rbac_lifecycle_and_compile(
     started = res_start.json()
     assert started["session_id"] == "iv-tui-sess-01"
     assert started["agent_profile"] == "agy"
-    assert started["cwd"] == "/var/www/dev-softforge.redepronta.com"
+    assert started["cwd"] == "/var/www/dev-sf.redepronta.com"
     assert started["prompt_preview"].startswith("/grill-me ")
     assert captured_spawn_kwargs["active_task_marker"] is None
     assert captured_spawn_kwargs["ephemeral"] is True
@@ -2641,9 +2641,9 @@ async def test_consolidate_dev_tasks_rest_and_submit_lifecycle(
             "name": "SoftForge Test",
             "slug": f"softforge-{uuid.uuid4().hex[:6]}",
             "kind": "product",
-            "domain": "softforge.redepronta.com",
-            "dev_path": "/var/www/dev-softforge.redepronta.com",
-            "prod_path": "/var/www/softforge.redepronta.com",
+            "domain": "sf.redepronta.com",
+            "dev_path": "/var/www/dev-sf.redepronta.com",
+            "prod_path": "/var/www/sf.redepronta.com",
         },
         headers=headers,
     )
@@ -2702,7 +2702,7 @@ async def test_consolidate_dev_tasks_rest_and_submit_lifecycle(
 
     compiled_summary = (
         "## Objetivo\n- Consolidar 3 tarefas abertas em 1 plano único.\n"
-        "## Contexto\n- Todas pertencem à fatia dev_tasks em softforge.redepronta.com.\n"
+        "## Contexto\n- Todas pertencem à fatia dev_tasks em sf.redepronta.com.\n"
         "## Escopo (Inclui)\n- Implementar ação transacional consolidate.\n"
         "## Fora de Escopo (Não inclui)\n- Migração Alembic.\n"
         "## Decisões\n- Criar 1 Tarefa-Mãe guarda-chuva e mover originais para subtarefas.\n"
@@ -2736,7 +2736,7 @@ async def test_consolidate_dev_tasks_rest_and_submit_lifecycle(
     assert master["status"] == "planned"
     assert master["parent_task_id"] is None
     assert master["project_id"] == proj_id
-    assert master["domain_target"] == "softforge.redepronta.com"
+    assert master["domain_target"] == "sf.redepronta.com"
     assert master["self_evaluation"]["readiness"] == "ready"
     assert master["subtasks_total"] == 3
     assert master["subtasks_completed"] == 0
@@ -2825,7 +2825,7 @@ async def test_consolidate_dev_tasks_mcp_and_validation_rejections(
                 "name": "Projeto A",
                 "slug": f"proj-a-{uuid.uuid4().hex[:6]}",
                 "kind": "product",
-                "domain": "softforge.redepronta.com",
+                "domain": "sf.redepronta.com",
             },
             headers=headers,
         )
@@ -3016,7 +3016,7 @@ def test_execution_bootstrap_prompt_visual_step_trackers_and_step_derivation() -
         prompt = build_execution_bootstrap_prompt(
             task_base,
             agent_profile=profile,
-            cwd="/var/www/dev-softforge.redepronta.com",
+            cwd="/var/www/dev-sf.redepronta.com",
         )
         assert f"tool nativa: {expected_tool}" in prompt
         assert f"`{expected_tool}`" in prompt
@@ -3122,11 +3122,11 @@ def test_execution_bootstrap_prompt_multi_project_softforge_vs_infra() -> None:
     prompt_sf = build_execution_bootstrap_prompt(
         task_sf,
         agent_profile="agy",
-        cwd="/var/www/dev-softforge.redepronta.com",
+        cwd="/var/www/dev-sf.redepronta.com",
         project_kind="product",
         project_slug="softforge",
-        project_dev_path="/var/www/dev-softforge.redepronta.com",
-        project_prod_path="/var/www/softforge.redepronta.com",
+        project_dev_path="/var/www/dev-sf.redepronta.com",
+        project_prod_path="/var/www/sf.redepronta.com",
     )
     assert "Execute a tarefa SoftForge SF1-2K3" in prompt_sf
     assert "tools/scripts/dev_tasks.py get SF1-2K3" in prompt_sf
@@ -3301,7 +3301,7 @@ async def test_dev_task_conversation_persistence_execute_resume_and_rbac(
         headers,
         title="Tarefa com conversa persistida",
         slice_name="dev_tasks",
-        domain_target="softforge.redepronta.com",
+        domain_target="sf.redepronta.com",
     )
     task_id = planned["id"]
 

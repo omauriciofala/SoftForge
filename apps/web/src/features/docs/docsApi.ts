@@ -282,10 +282,10 @@ export function resolveDocsPublicOrigin(): string {
   if (host.startsWith("docs.") || host.startsWith("dev-docs.")) {
     return window.location.origin.replace(/\/+$/, "");
   }
-  if (host === "dev-softforge.redepronta.com") {
+  if (host === "dev-sf.redepronta.com") {
     return "https://dev-docs.redepronta.com";
   }
-  if (host === "softforge.redepronta.com") {
+  if (host === "sf.redepronta.com") {
     return "https://docs.redepronta.com";
   }
   if (host.endsWith(".agy1.redepronta.com")) {
@@ -297,19 +297,19 @@ export function resolveDocsPublicOrigin(): string {
 }
 
 export function resolveSoftForgeAdminOrigin(): string {
-  if (typeof window === "undefined") return "https://softforge.redepronta.com";
+  if (typeof window === "undefined") return "https://sf.redepronta.com";
   const host = (window.location.hostname || "").trim().toLowerCase();
   if (host === "dev-docs.redepronta.com") {
-    return "https://dev-softforge.redepronta.com";
+    return "https://dev-sf.redepronta.com";
   }
   if (host === "docs.redepronta.com") {
-    return "https://softforge.redepronta.com";
+    return "https://sf.redepronta.com";
   }
   if (host === "dev-docs.agy1.redepronta.com") {
-    return "https://dev-softforge.agy1.redepronta.com";
+    return "https://dev-sf.agy1.redepronta.com";
   }
   if (host === "docs.agy1.redepronta.com") {
-    return "https://softforge.agy1.redepronta.com";
+    return "https://sf.agy1.redepronta.com";
   }
   return window.location.origin.replace(/\/+$/, "");
 }

@@ -887,7 +887,7 @@ def build_interview_bootstrap_prompt(
     """Gera prompt bootstrap estilo /grill-me (Momento 1 somente leitura, sem safety-gate)."""
     code = (task.code or task.formatted_number or str(task.id)).strip().upper()
     domain_clean = (
-        (task.domain_target or "softforge.redepronta.com")
+        (task.domain_target or "sf.redepronta.com")
         .strip()
         .removeprefix("dev-")
     )

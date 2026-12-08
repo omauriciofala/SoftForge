@@ -288,7 +288,7 @@ export function McpServerView() {
       mcpServers: {
         softforge: {
           command: "/usr/bin/python3",
-          args: ["/var/www/softforge.redepronta.com/tools/bridges/softforge-mcp.py"],
+          args: ["/var/www/sf.redepronta.com/tools/bridges/sf-mcp.py"],
           env: {
             SOFTFORGE_MCP_URL: endpointUrl,
             SOFTFORGE_API_KEY: displayApiKey,
@@ -311,17 +311,17 @@ claude mcp add -s user softforge \\
   -e SOFTFORGE_MCP_URL="${endpointUrl}" \\
   -e SOFTFORGE_API_KEY="${displayApiKey}" \\
   -e SOFTFORGE_WORKSPACE_ID="${workspaceIdStr}" \\
-  -- /usr/bin/python3 /var/www/softforge.redepronta.com/tools/bridges/softforge-mcp.py`;
+  -- /usr/bin/python3 /var/www/sf.redepronta.com/tools/bridges/sf-mcp.py`;
 
   const codexCliSnippet = `# 1. Via Bridge stdio local no servidor agy1 (~/.codex/config.toml)
 codex mcp add softforge \\
   --env SOFTFORGE_MCP_URL="${endpointUrl}" \\
   --env SOFTFORGE_API_KEY="${displayApiKey}" \\
   --env SOFTFORGE_WORKSPACE_ID="${workspaceIdStr}" \\
-  -- /usr/bin/python3 /var/www/softforge.redepronta.com/tools/bridges/softforge-mcp.py
+  -- /usr/bin/python3 /var/www/sf.redepronta.com/tools/bridges/sf-mcp.py
 
-# 2. Ou usando as credenciais locais (~/.config/softforge-mcp/credentials.json)
-codex mcp add softforge -- /usr/bin/python3 /var/www/softforge.redepronta.com/tools/bridges/softforge-mcp.py`;
+# 2. Ou usando as credenciais locais (~/.config/sf-mcp/credentials.json)
+codex mcp add softforge -- /usr/bin/python3 /var/www/sf.redepronta.com/tools/bridges/sf-mcp.py`;
 
   const openCodeCliSnippet = `# 1. Via endpoint HTTP remoto no OpenCode CLI (~/.config/opencode/opencode.json)
 opencode mcp add --global \\
@@ -331,7 +331,7 @@ opencode mcp add --global \\
   softforge
 
 # 2. Ou via Bridge stdio local no servidor agy1 (mcp.servers.softforge em ~/.config/opencode/opencode.json)
-# "command": ["/usr/bin/python3", "/var/www/softforge.redepronta.com/tools/bridges/softforge-mcp.py"]`;
+# "command": ["/usr/bin/python3", "/var/www/sf.redepronta.com/tools/bridges/sf-mcp.py"]`;
 
   const curlSnippet = `curl -sS -X POST "${endpointUrl}" \\
   -H "Content-Type: application/json" \\

@@ -41,8 +41,8 @@ services:
         required: false
     ports: !reset []
     volumes: !override
-      - /var/repo/softforge.redepronta.com/whatsapp:/app/data
-      - /var/repo/softforge.redepronta.com/whatsapp-media:/app/media
+      - /var/repo/sf.redepronta.com/whatsapp:/app/data
+      - /var/repo/sf.redepronta.com/whatsapp-media:/app/media
 
   api:
     container_name: softforge-prod-api
@@ -62,7 +62,7 @@ services:
       - "127.0.0.1:3010:8000"
     volumes: !override
       - ./themes:/app/themes:ro
-      - /var/repo/softforge.redepronta.com/uploads:/app/uploads
+      - /var/repo/sf.redepronta.com/uploads:/app/uploads
       - /var/repo:/var/repo
     networks:
       - default
@@ -81,7 +81,7 @@ services:
         required: false
     volumes: !override
       - ./themes:/app/themes:ro
-      - /var/repo/softforge.redepronta.com/uploads:/app/uploads
+      - /var/repo/sf.redepronta.com/uploads:/app/uploads
       - /var/repo:/var/repo
     healthcheck:
       test: ["CMD", "python", "-c", "import os, redis; redis.from_url(os.environ.get('REDIS_URL', 'redis://redis:6379/0')).ping()"]

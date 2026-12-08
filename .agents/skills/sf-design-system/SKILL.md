@@ -5,7 +5,7 @@ description: "Padrão visual e de componentes do SoftForge (DESIGN.md — Padrã
 
 # Design System Radix UI e Tabler (`sf-design-system`)
 
-> **Fonte Única da Verdade Visual:** Leia obrigatoriamente [`/DESIGN.md`](file:///var/www/dev-softforge.redepronta.com/DESIGN.md) e consulte `apps/web/src/features/design_system/DesignSystemView.tsx` (`/design-system`) antes de criar ou alterar qualquer componente ou View.
+> **Fonte Única da Verdade Visual:** Leia obrigatoriamente [`/DESIGN.md`](file:///var/www/dev-sf.redepronta.com/DESIGN.md) e consulte `apps/web/src/features/design_system/DesignSystemView.tsx` (`/design-system`) antes de criar ou alterar qualquer componente ou View.
 
 Guia oficial de construção de componentes (`apps/web/src/components/ui/`) e Views (`apps/web/src/features/<fatia>/*View.tsx`) no SoftForge, validado estaticamente por `./tools/sf-cli/target/release/sf audit-design`.
 

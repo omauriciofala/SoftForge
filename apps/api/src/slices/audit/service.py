@@ -712,7 +712,7 @@ async def run_observer_scan(
         .values(
             is_resolved=True,
             resolved_at=now_utc,
-            resolved_by_email=triggered_by_email or "system@softforge.redepronta.com",
+            resolved_by_email=triggered_by_email or "system@sf.redepronta.com",
         )
     )
 

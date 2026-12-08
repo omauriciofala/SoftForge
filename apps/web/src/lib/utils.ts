@@ -7,7 +7,7 @@ export function cn(...inputs: ClassValue[]): string {
 
 /**
  * Identifica se a aplicação está rodando em ambiente de desenvolvimento (`dev-*`, `dev.*` ou `localhost`).
- * Quando promovido para produção (`softforge.redepronta.com` via `/atualizar-produção`), retorna `false`.
+ * Quando promovido para produção (`sf.redepronta.com` via `/atualizar-produção`), retorna `false`.
  */
 export function isDevelopmentEnvironment(hostname?: string): boolean {
   const rawHost =

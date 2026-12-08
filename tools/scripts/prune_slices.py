@@ -215,7 +215,7 @@ MIGRATION_SLICE_MAP: dict[str, str] = {
     "0080_add_toolbox_mail_importer": "toolbox",
 }
 
-# Skills exclusivas da instância-mãe softforge.redepronta.com (removidas ao gerar fork derivado)
+# Skills exclusivas da instância-mãe sf.redepronta.com (removidas ao gerar fork derivado)
 HOST_ONLY_SKILLS: tuple[str, ...] = (
     "sf-observa",
 )
@@ -530,7 +530,7 @@ def prune_slices(
                 if not dry_run:
                     shutil.rmtree(dev_tasks_skill)
 
-    # Em qualquer fork derivado, remove skills exclusivas da instância-mãe softforge.redepronta.com
+    # Em qualquer fork derivado, remove skills exclusivas da instância-mãe sf.redepronta.com
     for host_skill_name in HOST_ONLY_SKILLS:
         host_skill_path = skills_dir / host_skill_name
         if host_skill_path.exists():

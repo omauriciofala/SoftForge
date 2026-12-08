@@ -49,11 +49,11 @@ export function resolveDefaultAgentProfile(assignedAgent?: string | null): Agent
 }
 
 export function normalizeDomainTarget(domainTarget?: string | null): string {
-  const clean = (domainTarget || "softforge.redepronta.com")
+  const clean = (domainTarget || "sf.redepronta.com")
     .trim()
     .replace(/^\/+|\/+$/g, "")
     .replace(/^dev-/, "");
-  return clean || "softforge.redepronta.com";
+  return clean || "sf.redepronta.com";
 }
 
 export function deriveDevCwdFromDomain(domainTarget?: string | null): string {

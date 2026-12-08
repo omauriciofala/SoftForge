@@ -59,8 +59,8 @@ export default defineConfig(({ mode }) => {
       // com o Host do dominio publico; o Vite bloqueia Host desconhecido por
       // padrao (403). Listar explicitamente os hosts validos de dev.
       allowedHosts: [
-        "dev-softforge.redepronta.com",
-        "dev-softforge.agy1.redepronta.com",
+        "dev-sf.redepronta.com",
+        "dev-sf.agy1.redepronta.com",
         "dev-skills.redepronta.com",
         "skills.redepronta.com",
         "dev-skills.agy1.redepronta.com",

@@ -176,7 +176,7 @@ TOOLS_DEFINITIONS = [
                 "plan_markdown": {"type": "string"},
                 "project_id": {"type": "string", "description": "UUID do projeto vinculado"},
                 "project": {"type": "string", "description": "UUID, slug ou domínio do projeto"},
-                "domain_target": {"type": "string", "default": "softforge.redepronta.com"},
+                "domain_target": {"type": "string", "default": "sf.redepronta.com"},
                 "initial_status": {"type": "string", "enum": ["draft", "new"]},
                 "git_branch": {"type": "string"},
                 "assigned_agent": {"type": "string"},

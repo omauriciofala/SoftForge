@@ -673,12 +673,12 @@ MAX_LOCAL_SESSIONS_PER_WORKSPACE = 12
 
 DEFAULT_HOST_CWDS: list[tuple[str, str]] = [
     (
-        "/var/www/dev-softforge.redepronta.com",
-        "SoftForge — DEV (/var/www/dev-softforge.redepronta.com)",
+        "/var/www/dev-sf.redepronta.com",
+        "SoftForge — DEV (/var/www/dev-sf.redepronta.com)",
     ),
     (
-        "/var/www/softforge.redepronta.com",
-        "SoftForge — PROD (/var/www/softforge.redepronta.com)",
+        "/var/www/sf.redepronta.com",
+        "SoftForge — PROD (/var/www/sf.redepronta.com)",
     ),
     ("/home/mol/Dev/CoreDebian", "Governança CoreDebian (/home/mol/Dev/CoreDebian)"),
     ("/home/mol", "Home do Operador (/home/mol)"),
@@ -697,8 +697,8 @@ def _default_softforge_root_cwd() -> str:
     if env_override:
         return env_override
     if str(getattr(settings, "environment", "")).lower() in ("production", "prod"):
-        return "/var/www/softforge.redepronta.com"
-    return "/var/www/dev-softforge.redepronta.com"
+        return "/var/www/sf.redepronta.com"
+    return "/var/www/dev-sf.redepronta.com"
 
 
 def _bridge_settings() -> tuple[str, int, str]:
@@ -1583,7 +1583,7 @@ async def create_terminal_session(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 detail=(
                     f"Ponte PTY do host (agy1:9129) indisponível para iniciar o agente '{req.profile}'. "
-                    "Verifique o serviço softforge-pty-bridge no servidor."
+                    "Verifique o serviço sf-pty-bridge no servidor."
                 ),
             )
 
@@ -1654,7 +1654,7 @@ async def spawn_agent_session_for_task(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail=(
                 f"Ponte PTY do host (agy1:9129) indisponível para iniciar o agente '{profile}'. "
-                "Verifique o serviço softforge-pty-bridge no servidor."
+                "Verifique o serviço sf-pty-bridge no servidor."
             ),
         )
     if not bridge_res.get("ok"):
@@ -2022,7 +2022,7 @@ DEFAULT_TERMINAL_SNIPPETS: list[dict[str, Any]] = [
         "description": "Inicia entrevista interativa com o Agy para alinhar decisões de design antes da implementação.",
         "category": "guardrails",
         "target_profile": "agy",
-        "cwd": "/var/www/dev-softforge.redepronta.com",
+        "cwd": "/var/www/dev-sf.redepronta.com",
         "auto_execute": False,
     },
     {
@@ -2032,7 +2032,7 @@ DEFAULT_TERMINAL_SNIPPETS: list[dict[str, Any]] = [
         "description": "Solicita ao Agy um plano passo a passo detalhado antes de alterar o código.",
         "category": "guardrails",
         "target_profile": "agy",
-        "cwd": "/var/www/dev-softforge.redepronta.com",
+        "cwd": "/var/www/dev-sf.redepronta.com",
         "auto_execute": False,
     },
     {
@@ -2042,7 +2042,7 @@ DEFAULT_TERMINAL_SNIPPETS: list[dict[str, Any]] = [
         "description": "Comanda o Agy a validar e corrigir conformidade visual (DESIGN.md) e testes automatizados.",
         "category": "guardrails",
         "target_profile": "agy",
-        "cwd": "/var/www/dev-softforge.redepronta.com",
+        "cwd": "/var/www/dev-sf.redepronta.com",
         "auto_execute": True,
     },
     {
@@ -2052,7 +2052,7 @@ DEFAULT_TERMINAL_SNIPPETS: list[dict[str, Any]] = [
         "description": "Dispara o fluxo oficial de promoção Dev -> Produção incrementando a versão SemVer.",
         "category": "git",
         "target_profile": "agy",
-        "cwd": "/var/www/dev-softforge.redepronta.com",
+        "cwd": "/var/www/dev-sf.redepronta.com",
         "auto_execute": False,
     },
     {
@@ -2062,7 +2062,7 @@ DEFAULT_TERMINAL_SNIPPETS: list[dict[str, Any]] = [
         "description": "Solicita ao Hermes Agent uma checagem operacional completa do host agy1.",
         "category": "servidor",
         "target_profile": "hermes",
-        "cwd": "/var/www/dev-softforge.redepronta.com",
+        "cwd": "/var/www/dev-sf.redepronta.com",
         "auto_execute": True,
     },
     {
@@ -2072,7 +2072,7 @@ DEFAULT_TERMINAL_SNIPPETS: list[dict[str, Any]] = [
         "description": "Pede ao Hermes para inspecionar a fila de tarefas técnicas do SoftForge.",
         "category": "guardrails",
         "target_profile": "hermes",
-        "cwd": "/var/www/dev-softforge.redepronta.com",
+        "cwd": "/var/www/dev-sf.redepronta.com",
         "auto_execute": True,
     },
     {
@@ -2082,7 +2082,7 @@ DEFAULT_TERMINAL_SNIPPETS: list[dict[str, Any]] = [
         "description": "Aciona o Hermes para sincronizar e auditar a documentação viva no Obsidian.",
         "category": "obsidian",
         "target_profile": "hermes",
-        "cwd": "/var/www/dev-softforge.redepronta.com",
+        "cwd": "/var/www/dev-sf.redepronta.com",
         "auto_execute": True,
     },
     {
@@ -2092,7 +2092,7 @@ DEFAULT_TERMINAL_SNIPPETS: list[dict[str, Any]] = [
         "description": "Inicia ou renova a autenticação OAuth/Console da sua sessão do Claude Code.",
         "category": "servidor",
         "target_profile": "claude",
-        "cwd": "/var/www/dev-softforge.redepronta.com",
+        "cwd": "/var/www/dev-sf.redepronta.com",
         "auto_execute": True,
     },
     {
@@ -2102,7 +2102,7 @@ DEFAULT_TERMINAL_SNIPPETS: list[dict[str, Any]] = [
         "description": "Comanda o Claude a validar e corrigir conformidade visual (DESIGN.md) e testes automatizados.",
         "category": "guardrails",
         "target_profile": "claude",
-        "cwd": "/var/www/dev-softforge.redepronta.com",
+        "cwd": "/var/www/dev-sf.redepronta.com",
         "auto_execute": True,
     },
     {
@@ -2112,7 +2112,7 @@ DEFAULT_TERMINAL_SNIPPETS: list[dict[str, Any]] = [
         "description": "Solicita ao Claude uma revisão completa das mudanças recentes antes do commit ou homologação.",
         "category": "guardrails",
         "target_profile": "claude",
-        "cwd": "/var/www/dev-softforge.redepronta.com",
+        "cwd": "/var/www/dev-sf.redepronta.com",
         "auto_execute": True,
     },
     {
@@ -2122,7 +2122,7 @@ DEFAULT_TERMINAL_SNIPPETS: list[dict[str, Any]] = [
         "description": "Pede ao Claude para inspecionar a fila de tarefas técnicas do SoftForge.",
         "category": "guardrails",
         "target_profile": "claude",
-        "cwd": "/var/www/dev-softforge.redepronta.com",
+        "cwd": "/var/www/dev-sf.redepronta.com",
         "auto_execute": True,
     },
     {
@@ -2132,7 +2132,7 @@ DEFAULT_TERMINAL_SNIPPETS: list[dict[str, Any]] = [
         "description": "Exibe conta autenticada, modelo ativo e uso de tokens da sua sessão do OpenAI Codex CLI.",
         "category": "servidor",
         "target_profile": "codex",
-        "cwd": "/var/www/dev-softforge.redepronta.com",
+        "cwd": "/var/www/dev-sf.redepronta.com",
         "auto_execute": True,
     },
     {
@@ -2142,7 +2142,7 @@ DEFAULT_TERMINAL_SNIPPETS: list[dict[str, Any]] = [
         "description": "Comanda o Codex a validar e corrigir conformidade visual (DESIGN.md) e testes automatizados.",
         "category": "guardrails",
         "target_profile": "codex",
-        "cwd": "/var/www/dev-softforge.redepronta.com",
+        "cwd": "/var/www/dev-sf.redepronta.com",
         "auto_execute": True,
     },
     {
@@ -2152,7 +2152,7 @@ DEFAULT_TERMINAL_SNIPPETS: list[dict[str, Any]] = [
         "description": "Executa revisão nativa do Codex nas alterações recentes antes do commit ou homologação.",
         "category": "guardrails",
         "target_profile": "codex",
-        "cwd": "/var/www/dev-softforge.redepronta.com",
+        "cwd": "/var/www/dev-sf.redepronta.com",
         "auto_execute": True,
     },
     {
@@ -2162,7 +2162,7 @@ DEFAULT_TERMINAL_SNIPPETS: list[dict[str, Any]] = [
         "description": "Pede ao Codex para inspecionar a fila de tarefas técnicas do SoftForge.",
         "category": "guardrails",
         "target_profile": "codex",
-        "cwd": "/var/www/dev-softforge.redepronta.com",
+        "cwd": "/var/www/dev-sf.redepronta.com",
         "auto_execute": True,
     },
     {
@@ -2172,7 +2172,7 @@ DEFAULT_TERMINAL_SNIPPETS: list[dict[str, Any]] = [
         "description": "Inspeciona a conectividade dos 5 MCPs configurados em ~/.config/opencode/opencode.json.",
         "category": "servidor",
         "target_profile": "opencode",
-        "cwd": "/var/www/dev-softforge.redepronta.com",
+        "cwd": "/var/www/dev-sf.redepronta.com",
         "auto_execute": True,
     },
     {
@@ -2182,7 +2182,7 @@ DEFAULT_TERMINAL_SNIPPETS: list[dict[str, Any]] = [
         "description": "Comanda o OpenCode a validar e corrigir conformidade visual (DESIGN.md) e testes automatizados.",
         "category": "guardrails",
         "target_profile": "opencode",
-        "cwd": "/var/www/dev-softforge.redepronta.com",
+        "cwd": "/var/www/dev-sf.redepronta.com",
         "auto_execute": True,
     },
     {
@@ -2192,7 +2192,7 @@ DEFAULT_TERMINAL_SNIPPETS: list[dict[str, Any]] = [
         "description": "Solicita ao OpenCode uma revisão completa das mudanças recentes antes do commit ou homologação.",
         "category": "guardrails",
         "target_profile": "opencode",
-        "cwd": "/var/www/dev-softforge.redepronta.com",
+        "cwd": "/var/www/dev-sf.redepronta.com",
         "auto_execute": True,
     },
     {
@@ -2202,7 +2202,7 @@ DEFAULT_TERMINAL_SNIPPETS: list[dict[str, Any]] = [
         "description": "Pede ao OpenCode para inspecionar a fila de tarefas técnicas do SoftForge.",
         "category": "guardrails",
         "target_profile": "opencode",
-        "cwd": "/var/www/dev-softforge.redepronta.com",
+        "cwd": "/var/www/dev-sf.redepronta.com",
         "auto_execute": True,
     },
     {
@@ -2212,7 +2212,7 @@ DEFAULT_TERMINAL_SNIPPETS: list[dict[str, Any]] = [
         "description": "Valida todas as views do frontend contra os guardrails de UI e padrões do DESIGN.md.",
         "category": "guardrails",
         "target_profile": "host_bash",
-        "cwd": "/var/www/dev-softforge.redepronta.com",
+        "cwd": "/var/www/dev-sf.redepronta.com",
         "auto_execute": True,
     },
     {
@@ -2222,7 +2222,7 @@ DEFAULT_TERMINAL_SNIPPETS: list[dict[str, Any]] = [
         "description": "Executa a suíte completa de guardrails arquiteturais, OpenAPI, Ruff, Mypy e Pytest.",
         "category": "guardrails",
         "target_profile": "host_bash",
-        "cwd": "/var/www/dev-softforge.redepronta.com",
+        "cwd": "/var/www/dev-sf.redepronta.com",
         "auto_execute": True,
     },
     {
@@ -2232,7 +2232,7 @@ DEFAULT_TERMINAL_SNIPPETS: list[dict[str, Any]] = [
         "description": "Regenera o arquivo openapi.json sincronizando os schemas Pydantic v2 do backend.",
         "category": "guardrails",
         "target_profile": "host_bash",
-        "cwd": "/var/www/dev-softforge.redepronta.com",
+        "cwd": "/var/www/dev-sf.redepronta.com",
         "auto_execute": True,
     },
     {
@@ -2242,7 +2242,7 @@ DEFAULT_TERMINAL_SNIPPETS: list[dict[str, Any]] = [
         "description": "Exibe a fila de tarefas técnicas atribuídas aos agentes autônomos Antigravity e Hermes.",
         "category": "guardrails",
         "target_profile": "host_bash",
-        "cwd": "/var/www/dev-softforge.redepronta.com",
+        "cwd": "/var/www/dev-sf.redepronta.com",
         "auto_execute": True,
     },
     {
@@ -2262,7 +2262,7 @@ DEFAULT_TERMINAL_SNIPPETS: list[dict[str, Any]] = [
         "description": "Acompanha os últimos 80 eventos do container da API de desenvolvimento do SoftForge.",
         "category": "docker",
         "target_profile": "host_bash",
-        "cwd": "/var/www/dev-softforge.redepronta.com",
+        "cwd": "/var/www/dev-sf.redepronta.com",
         "auto_execute": True,
     },
     {
@@ -2272,7 +2272,7 @@ DEFAULT_TERMINAL_SNIPPETS: list[dict[str, Any]] = [
         "description": "Reconstrói e atualiza os containers da stack de desenvolvimento (softforge-dev).",
         "category": "docker",
         "target_profile": "host_bash",
-        "cwd": "/var/www/dev-softforge.redepronta.com",
+        "cwd": "/var/www/dev-sf.redepronta.com",
         "auto_execute": False,
     },
     {
@@ -2282,7 +2282,7 @@ DEFAULT_TERMINAL_SNIPPETS: list[dict[str, Any]] = [
         "description": "Verifica o estado da árvore de trabalho e os 5 commits mais recentes da branch atual.",
         "category": "git",
         "target_profile": "host_bash",
-        "cwd": "/var/www/dev-softforge.redepronta.com",
+        "cwd": "/var/www/dev-sf.redepronta.com",
         "auto_execute": True,
     },
     {
@@ -2297,8 +2297,8 @@ DEFAULT_TERMINAL_SNIPPETS: list[dict[str, Any]] = [
     },
     {
         "id": "builtin-srv-restart-pty-bridge",
-        "title": "Reiniciar Ponte PTY Host (softforge-pty-bridge)",
-        "command": "systemctl --user restart softforge-pty-bridge && systemctl --user status softforge-pty-bridge --no-pager",
+        "title": "Reiniciar Ponte PTY Host (sf-pty-bridge)",
+        "command": "systemctl --user restart sf-pty-bridge && systemctl --user status sf-pty-bridge --no-pager",
         "description": "Reinicia o daemon PTY no host agy1 para carregar novos perfis de agentes (renova abas abertas).",
         "category": "servidor",
         "target_profile": "host_bash",

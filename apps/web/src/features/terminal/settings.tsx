@@ -13,7 +13,7 @@ export function getDefaultTerminalCwd(): string {
       return `/var/www/${host}`;
     }
   }
-  return "/var/www/dev-softforge.redepronta.com";
+  return "/var/www/dev-sf.redepronta.com";
 }
 
 const TERMINAL_SLICE_PRESET_FIELDS: SliceParamPresetField[] = [

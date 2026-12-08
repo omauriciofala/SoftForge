@@ -9,7 +9,7 @@
 1. **Fluxo `Dev-First + Git Clean + /sf-atualiza-prod`:**
    - Todo desenvolvimento, refatoração ou migração ocorre exclusivamente no ambiente de desenvolvimento (`/var/www/dev-<dominio>`, branch `dev`).
    - **NUNCA** edite o diretório de produção (`/var/www/<dominio>`) diretamente nem incremente versão em commits de `dev`.
-   - A promoção para produção ocorre exclusivamente quando o usuário enviar **`/sf-atualiza-prod`** (`/var/www/dev-softforge.redepronta.com/scripts/sf-atualiza-prod.sh`). Script nativo do projeto (self-contained), sem dependência da lógica multi-domínio do CoreDebian.
+   - A promoção para produção ocorre exclusivamente quando o usuário enviar **`/sf-atualiza-prod`** (`/var/www/dev-sf.redepronta.com/scripts/sf-atualiza-prod.sh`). Script nativo do projeto (self-contained), sem dependência da lógica multi-domínio do CoreDebian.
 2. **Pipeline de 6 Estágios (`1. Aberta` / aba `Abertas` com subestado `Rascunho`), Separação em 2 Momentos e Controlador Único em Produção (`/ia/tarefas/*` — `dev_tasks.py`):**
    - `tools/scripts/dev_tasks.py` opera por padrão contra o Controlador Único em produção (`softforge-prod-api`, usando `--env dev` apenas em testes automatizados) e gera/atualiza automaticamente `Planos/` (no `plan`) e `Relatórios/` (no `submit`/`approve`) no Obsidian.
    - **TODA demanda de código** executada por qualquer agente (`Gemini`, `Claude`, `Codex`, `Hermes`) segue estritamente dois momentos com trava determinística em 3 camadas (API/CLI + `safety-gate.py` + `.git/hooks/commit-msg`):
@@ -60,7 +60,7 @@
 6. **Contrato de Banco (`Postgres + Alembic` em Runtime & Sandbox nos Testes):**
    - O runtime exige PostgreSQL + migrações Alembic (`create_all` é proibido fora de `TESTING=1`). O guardrail local (`verify.py`) executa a suíte de backend em PostgreSQL 16 + `pgvector` (`softforge_sandbox_test` provisionado por `deploy/local/sandbox.sh up`), mantendo `--test-db sqlite` apenas como fallback explícito rápido.
 7. **Design System Canônico (`DESIGN.md` — Padrão Tabler e `/design-system`):**
-   - Enquanto `/temas` é o painel onde o operador do tenant configura White-Labeling (cores e `border-radius`), [`DESIGN.md`](file:///var/www/dev-softforge.redepronta.com/DESIGN.md) e a fatia Core `/design-system` (`apps/web/src/features/design_system/DesignSystemView.tsx`) são a **Fonte Única da Verdade Visual** (Padrão Tabler: `<PageHeader />` e `<ListingHeader />` com `border-b pb-4` sem Card encaixotado, `<ListingFilters />`, `<DataTableCard />`, `<ClearableInput />`, `<MaskedInput />` `DD/MM/AAAA`, `<SearchableSelect />`, `<Switch />`, `<ActionMenu />` Kebab 28x28 com ícone+label, ícones `@tabler/icons-react` e proibição de Badges decorativos, validados estaticamente por `sf audit-design`).
+   - Enquanto `/temas` é o painel onde o operador do tenant configura White-Labeling (cores e `border-radius`), [`DESIGN.md`](file:///var/www/dev-sf.redepronta.com/DESIGN.md) e a fatia Core `/design-system` (`apps/web/src/features/design_system/DesignSystemView.tsx`) são a **Fonte Única da Verdade Visual** (Padrão Tabler: `<PageHeader />` e `<ListingHeader />` com `border-b pb-4` sem Card encaixotado, `<ListingFilters />`, `<DataTableCard />`, `<ClearableInput />`, `<MaskedInput />` `DD/MM/AAAA`, `<SearchableSelect />`, `<Switch />`, `<ActionMenu />` Kebab 28x28 com ícone+label, ícones `@tabler/icons-react` e proibição de Badges decorativos, validados estaticamente por `sf audit-design`).
 
 ---
 

@@ -148,7 +148,7 @@ def sync_obsidian_artifacts(
     if not OBSIDIAN_PROJECTS_ROOT.exists():
         return
 
-    target_domain = domain or "softforge.redepronta.com"
+    target_domain = domain or "sf.redepronta.com"
     project_vault_dir = OBSIDIAN_PROJECTS_ROOT / target_domain
     if not project_vault_dir.exists():
         return

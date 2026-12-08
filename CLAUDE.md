@@ -9,7 +9,7 @@
 
 ## 0. Fluxo Obrigatório no Servidor `agy1` (`Dev-First` + `dev_tasks.py` + Obsidian)
 
-1. **Dev-First Estrito:** Desenvolva e teste exclusivamente em `/var/www/dev-softforge.redepronta.com` (branch `dev`). **NUNCA** edite `/var/www/softforge.redepronta.com` diretamente nem incremente versões SemVer em commits de `dev`; a promoção para produção ocorre exclusivamente via `/sf-atualiza-prod` (`scripts/sf-atualiza-prod.sh`).
+1. **Dev-First Estrito:** Desenvolva e teste exclusivamente em `/var/www/dev-sf.redepronta.com` (branch `dev`). **NUNCA** edite `/var/www/sf.redepronta.com` diretamente nem incremente versões SemVer em commits de `dev`; a promoção para produção ocorre exclusivamente via `/sf-atualiza-prod` (`scripts/sf-atualiza-prod.sh`).
 2. **Pipeline de 6 Estágios, Controlador Único em Produção e Trava em 3 Camadas (`dev_tasks.py`):**
    - `tools/scripts/dev_tasks.py` opera por padrão contra `softforge-prod-api` (`--env dev` apenas em testes automatizados) e espelha automaticamente `Planos/` e `Relatórios/` no Obsidian.
    - **Momento 1 (até `3. Plano`):** `create` (`draft`/`new` em `1. Aberta`) → `confirm` → `interview` (`2. Entrevista`) → `plan` (`planned`, com `plan_markdown`, `target_files`, `acceptance_criteria` e `verification_command`). **Não edite código no Momento 1.**
@@ -21,7 +21,7 @@
      ```
      *(Tarefas-raiz transitam para `5. Homologação` (`review`); `/sf-atualiza-prod` promove para `6. Concluída`).*
      - **Etapas visuais no terminal (2+ passos):** registre 3 a 7 etapas curtas em PT-BR com `TodoWrite` (ou `TaskCreate`/`TaskUpdate`), mantendo apenas 1 etapa `in_progress` por vez; sem a tool disponível na sessão, siga em fallback silencioso.
-3. **Segundo Cérebro no Obsidian (`/home/mol/Obsidian/Cerebro/5. Agêntico/Projetos/softforge.redepronta.com/`):**
+3. **Segundo Cérebro no Obsidian (`/home/mol/Obsidian/Cerebro/5. Agêntico/Projetos/sf.redepronta.com/`):**
    - Salve planos em `Planos/YYYY-MM-DD - <Título>.md`, relatórios pós-tarefa em `Relatórios/YYYY-MM-DD - <Título>.md`, atualize a seção `## 🚧 [Em Homologação — DEV]` do `Change-log.md` e execute `/home/mol/Dev/CoreDebian/scripts/sync-obsidian.sh`.
    - Para demandas transversais de infraestrutura/servidor `agy1`, utilize `5. Agêntico/Claude/`.
 4. **Git Clean:** Sempre finalize com `git commit` e `git push origin dev` deixando `git status` limpo.

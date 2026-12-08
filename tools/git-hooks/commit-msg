@@ -76,7 +76,7 @@ def main(argv: list[str] | None = None) -> int:
     match = TASK_CODE_IN_MSG_RE.search(clean_msg)
     if not match:
         print(
-            "❌ [Camada 3 — Git Hook] Todo commit em dev-softforge exige o código da tarefa "
+            "❌ [Camada 3 — Git Hook] Todo commit em dev-sf exige o código da tarefa "
             "entre parênteses, ex.: feat(slice): resumo (XXX-XXX).",
             file=sys.stderr,
         )
