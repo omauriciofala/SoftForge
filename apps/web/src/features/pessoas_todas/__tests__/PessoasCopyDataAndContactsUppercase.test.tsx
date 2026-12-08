@@ -179,9 +179,9 @@ describe("Q5C-4A3 — Copiar Dados de Credenciais e Contatos em MAIÚSCULAS", ()
     } as never);
 
     render(<PessoasDirectoryEngine presetRole="employee" />);
-    await screen.findByText("João da Silva");
+    await screen.findByText("JOÃO DA SILVA");
 
-    const actionTrigger = screen.getByTitle("Ações de João da Silva");
+    const actionTrigger = screen.getByTitle("Ações de JOÃO DA SILVA");
     await user.click(actionTrigger);
 
     const copyItem = await screen.findByText("Copiar Dados");
@@ -215,9 +215,9 @@ describe("Q5C-4A3 — Copiar Dados de Credenciais e Contatos em MAIÚSCULAS", ()
     } as never);
 
     render(<PessoasDirectoryEngine presetRole="customer" />);
-    await screen.findByText("Cliente Padrão");
+    await screen.findByText("CLIENTE PADRÃO");
 
-    await user.click(screen.getByTitle("Ações de Cliente Padrão"));
+    await user.click(screen.getByTitle("Ações de CLIENTE PADRÃO"));
     expect(await screen.findByText("Editar Cadastro")).toBeInTheDocument();
     expect(screen.queryByText("Copiar Dados")).not.toBeInTheDocument();
   });
@@ -245,7 +245,7 @@ describe("Q5C-4A3 — Copiar Dados de Credenciais e Contatos em MAIÚSCULAS", ()
     expect(await screen.findByText("CARLOS EDUARDO")).toBeInTheDocument();
     expect(screen.getByText("CARLINHOS")).toBeInTheDocument();
 
-    await user.click(screen.getByTitle("Ações de carlos eduardo"));
+    await user.click(screen.getByTitle("Ações de CARLOS EDUARDO"));
     await user.click(await screen.findByText("Copiar Dados"));
 
     await waitFor(() => {
@@ -303,6 +303,70 @@ describe("Q5C-4A3 — Copiar Dados de Credenciais e Contatos em MAIÚSCULAS", ()
         expect.objectContaining({
           name: "JOSÉ PEREIRA",
           profile_name: "ZÉ",
+        })
+      );
+    });
+  });
+
+  it("exibe CAIXA ALTA na digitação e normaliza nome, apelido, mãe e pai em qualquer papel ao salvar", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(AXIOS_INSTANCE, "get").mockResolvedValue({ data: [] } as never);
+    const postSpy = vi.spyOn(AXIOS_INSTANCE, "post").mockResolvedValue({
+      data: makePerson({
+        id: "pes-cust-new",
+        name: "JOÃO DA CONCEIÇÃO",
+        profile_name: "JOÃOZINHO",
+        mother_name: "MARIA DE NAZARÉ",
+        father_name: "JOSÉ ANTÔNIO",
+        is_employee: false,
+        is_contact: false,
+        is_customer: true,
+      }),
+    } as never);
+
+    render(
+      <PersonFormModal
+        open
+        workspaceId={mockWs.id}
+        person={null}
+        presetRole="customer"
+        onClose={vi.fn()}
+      />
+    );
+
+    const nameInput = await screen.findByPlaceholderText(
+      "Nome civil completo ou razão social da empresa"
+    );
+    const profileInput = screen.getByPlaceholderText("Nome usual, comercial ou apelido");
+    expect(nameInput).toHaveClass("uppercase");
+    expect(profileInput).toHaveClass("uppercase");
+
+    await user.type(nameInput, "  joão   da conceição ");
+    await user.type(profileInput, "joãozinho");
+
+    await user.click(screen.getByRole("button", { name: /2\. Documentos/i }));
+    const motherInput = await screen.findByPlaceholderText("Nome completo da mãe");
+    const fatherInput = screen.getByPlaceholderText("Nome completo do pai");
+    expect(motherInput).toHaveClass("uppercase");
+    expect(fatherInput).toHaveClass("uppercase");
+
+    await user.type(motherInput, "maria de nazaré");
+    await user.type(fatherInput, "josé antônio");
+    await user.tab();
+
+    expect(motherInput).toHaveValue("MARIA DE NAZARÉ");
+    expect(fatherInput).toHaveValue("JOSÉ ANTÔNIO");
+
+    await user.click(screen.getByRole("button", { name: /Salvar/i }));
+
+    await waitFor(() => {
+      expect(postSpy).toHaveBeenCalledWith(
+        `/api/v1/workspaces/${mockWs.id}/pessoas/items`,
+        expect.objectContaining({
+          name: "JOÃO DA CONCEIÇÃO",
+          profile_name: "JOÃOZINHO",
+          mother_name: "MARIA DE NAZARÉ",
+          father_name: "JOSÉ ANTÔNIO",
         })
       );
     });

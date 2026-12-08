@@ -949,13 +949,13 @@ async def test_conversa_contact_person_link_and_bidirectional_profile_name_sync(
         json={"name": "João Compras (Norte)"},
     )
     assert rename_c.status_code == 200
-    assert rename_c.json()["name"] == "João Compras (Norte)"
+    assert rename_c.json()["name"] == "JOÃO COMPRAS (NORTE)"
 
     p_check = await client.get(
         f"/api/v1/workspaces/{workspace_id}/pessoas/list?role=contact",
         headers=headers,
     )
-    assert p_check.json()[0]["profile_name"] == "João Compras (Norte)"
+    assert p_check.json()[0]["profile_name"] == "JOÃO COMPRAS (NORTE)"
     assert p_check.json()[0]["name"] == "DISTRIBUIDORA NORTE LTDA"
 
     # 5. Sincronização bidirecional B -> A: editar `profile_name` em Pessoas reflete em `ConversaContact.name`
@@ -965,14 +965,14 @@ async def test_conversa_contact_person_link_and_bidirectional_profile_name_sync(
         json={"profile_name": "João Diretor Norte"},
     )
     assert upd_person.status_code == 200
-    assert upd_person.json()["profile_name"] == "João Diretor Norte"
+    assert upd_person.json()["profile_name"] == "JOÃO DIRETOR NORTE"
 
     c_after_person_edit = await client.get(
         f"/api/v1/workspaces/{workspace_id}/conversa/contacts/{contact_id}",
         headers=headers,
     )
     assert c_after_person_edit.status_code == 200
-    assert c_after_person_edit.json()["name"] == "João Diretor Norte"
+    assert c_after_person_edit.json()["name"] == "JOÃO DIRETOR NORTE"
     assert c_after_person_edit.json()["person_name"] == "DISTRIBUIDORA NORTE LTDA"
 
     # 6. Criar Nova Pessoa rápida (`create_person`) no modal do Contato transfere vínculo 1:1
@@ -994,7 +994,7 @@ async def test_conversa_contact_person_link_and_bidirectional_profile_name_sync(
     person_b_id = qc_data["person_id"]
     assert person_b_id is not None and person_b_id != person_a_id
     assert qc_data["person_name"] == "MARIA SILVA REPRESENTACOES"
-    assert qc_data["name"] == "Maria Compradora"
+    assert qc_data["name"] == "MARIA COMPRADORA"
 
     # Pessoa A perdeu o papel `is_contact`, e apenas Pessoa B aparece em role=contact
     role_contacts_after_qc = await client.get(
@@ -1002,7 +1002,7 @@ async def test_conversa_contact_person_link_and_bidirectional_profile_name_sync(
         headers=headers,
     )
     assert [p["id"] for p in role_contacts_after_qc.json()] == [person_b_id]
-    assert role_contacts_after_qc.json()[0]["profile_name"] == "Maria Compradora"
+    assert role_contacts_after_qc.json()[0]["profile_name"] == "MARIA COMPRADORA"
 
     # 7. Desvincular (`person_id: None`) limpa ambos os lados
     unlink_resp = await client.patch(
@@ -2652,9 +2652,9 @@ async def test_conversa_group_participants_prioritize_person_profile_name_and_di
     assert parts_resp.status_code == 200
     by_tok = {p["mention_token"]: p for p in parts_resp.json()}
 
-    assert by_tok["113624114811099"]["display_name"] == "Valber"
+    assert by_tok["113624114811099"]["display_name"] == "VALBER"
     assert by_tok["113624114811099"]["person_name"] == "VALBER APARECIDO DA SILVA LTDA"
-    assert by_tok["113624114811099"]["person_profile_name"] == "Valber"
+    assert by_tok["113624114811099"]["person_profile_name"] == "VALBER"
 
     assert by_tok["5531977772222"]["display_name"] == "Carlos Operação"
     assert by_tok["5531977772222"]["person_name"] == "CARLOS EDUARDO MENDES"
@@ -2663,9 +2663,9 @@ async def test_conversa_group_participants_prioritize_person_profile_name_and_di
     assert by_tok["5531966663333"]["display_name"] == "MARIA CLARA SOUZA"
     assert by_tok["5531966663333"]["person_name"] == "MARIA CLARA SOUZA"
 
-    assert by_tok["5531955554444"]["display_name"] == "Padaria Central"
+    assert by_tok["5531955554444"]["display_name"] == "PADARIA CENTRAL"
     assert by_tok["5531955554444"]["person_name"] == "PADARIA CENTRAL DE BH LTDA"
-    assert by_tok["5531955554444"]["person_profile_name"] == "Padaria Central"
+    assert by_tok["5531955554444"]["person_profile_name"] == "PADARIA CENTRAL"
 
 
 @pytest.mark.asyncio
@@ -4648,18 +4648,18 @@ async def test_group_sender_stamp_profile_name_toggle_and_inbox_real_sender_name
         headers=headers,
     )
     assert m_txt.status_code == 201, m_txt.text
-    assert m_txt.json()["sender_name"] == "Mauricio UAI21"
-    assert m_txt.json()["body"] == "*Mauricio UAI21:*\nBom dia equipe!"
-    assert dispatches[-1]["text_body"] == "*Mauricio UAI21:*\nBom dia equipe!"
+    assert m_txt.json()["sender_name"] == "MAURICIO UAI21"
+    assert m_txt.json()["body"] == "*MAURICIO UAI21:*\nBom dia equipe!"
+    assert dispatches[-1]["text_body"] == "*MAURICIO UAI21:*\nBom dia equipe!"
 
     # Idempotente se corpo já vier prefixado
     m_idem = await client.post(
         f"/api/v1/workspaces/{ws_id}/conversa/groups/{gid}/messages",
-        json={"body": "*Mauricio UAI21:*\nJá formatado"},
+        json={"body": "*MAURICIO UAI21:*\nJá formatado"},
         headers=headers,
     )
     assert m_idem.status_code == 201
-    assert m_idem.json()["body"] == "*Mauricio UAI21:*\nJá formatado"
+    assert m_idem.json()["body"] == "*MAURICIO UAI21:*\nJá formatado"
 
     # Imagem com legenda -> carimba legenda
     m_img_cap = await client.post(
@@ -4672,7 +4672,7 @@ async def test_group_sender_stamp_profile_name_toggle_and_inbox_real_sender_name
         headers=headers,
     )
     assert m_img_cap.status_code == 201
-    assert m_img_cap.json()["body"] == "*Mauricio UAI21:*\nFoto da entrega"
+    assert m_img_cap.json()["body"] == "*MAURICIO UAI21:*\nFoto da entrega"
 
     # Imagem sem legenda e áudio -> NÃO força carimbo nem legenda
     m_img_empty = await client.post(
@@ -4702,8 +4702,8 @@ async def test_group_sender_stamp_profile_name_toggle_and_inbox_real_sender_name
         headers=headers,
     )
     assert m_pname.status_code == 201
-    assert m_pname.json()["sender_name"] == "Mauricio Silva Pessoa"
-    assert m_pname.json()["body"] == "*Mauricio Silva Pessoa:*\nSem profile_name"
+    assert m_pname.json()["sender_name"] == "MAURICIO SILVA PESSOA"
+    assert m_pname.json()["body"] == "*MAURICIO SILVA PESSOA:*\nSem profile_name"
 
     await db_session.delete(person)
     await db_session.commit()
@@ -4770,7 +4770,7 @@ async def test_group_sender_stamp_profile_name_toggle_and_inbox_real_sender_name
         headers=headers,
     )
     assert t_msg1.status_code == 201, t_msg1.text
-    assert t_msg1.json()["sender_name"] == "Mauricio Perfil"
+    assert t_msg1.json()["sender_name"] == "MAURICIO PERFIL"
     assert t_msg1.json()["body"] == "Olá cliente no Inbox"
     assert dispatches[-1]["text_body"] == "Olá cliente no Inbox"
 
@@ -4780,7 +4780,7 @@ async def test_group_sender_stamp_profile_name_toggle_and_inbox_real_sender_name
         headers=headers,
     )
     assert t_reply.status_code == 201
-    assert t_reply.json()["quoted_sender_name"] == "Mauricio Perfil"
+    assert t_reply.json()["quoted_sender_name"] == "MAURICIO PERFIL"
 
 
 @pytest.mark.asyncio

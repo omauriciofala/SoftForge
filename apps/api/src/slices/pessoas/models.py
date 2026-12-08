@@ -1,13 +1,22 @@
 from __future__ import annotations
 
+import re
 import uuid
 from datetime import date, datetime
 
 from sqlalchemy import JSON, Boolean, Date, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint, Uuid
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, validates
 
 from src.core.database import Base
 from src.core.slugs import generate_fallback_slug
+
+
+def normalize_person_name_upper(value: str | None) -> str | None:
+    """Normaliza nomes e filiação para CAIXA ALTA preservando acentos PT-BR."""
+    if value is None:
+        return None
+    cleaned = re.sub(r"\s+", " ", str(value).strip()).upper()
+    return cleaned or None
 
 
 class PessoasPerson(Base):
@@ -119,6 +128,13 @@ class PessoasPerson(Base):
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     deleted_by_name: Mapped[str | None] = mapped_column(String(160), nullable=True)
 
+    @validates("name", "profile_name", "mother_name", "father_name")
+    def _normalize_upper_fields(self, key: str, value: str | None) -> str | None:
+        normalized = normalize_person_name_upper(value)
+        if key == "name":
+            return (normalized or "")[:255]
+        return normalized[:255] if normalized else None
+
 
 class PessoasGroup(Base):
     """Grupos de Segmentação de Pessoas (Cadastro Auxiliar no Menu Drawer)."""
@@ -140,6 +156,13 @@ class PessoasGroup(Base):
     is_trashed: Mapped[bool] = mapped_column(Boolean, default=False, index=True, nullable=False)
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     deleted_by_name: Mapped[str | None] = mapped_column(String(160), nullable=True)
+
+    @validates("name", "profile_name", "mother_name", "father_name")
+    def _normalize_upper_fields(self, key: str, value: str | None) -> str | None:
+        normalized = normalize_person_name_upper(value)
+        if key == "name":
+            return (normalized or "")[:255]
+        return normalized[:255] if normalized else None
 
 
 class PessoasPersonGroupLink(Base):

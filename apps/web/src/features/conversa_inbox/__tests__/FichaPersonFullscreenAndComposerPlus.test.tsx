@@ -251,7 +251,7 @@ describe("Tarefas #184 & #185 — Acesso Direto à Pessoa na Ficha em Tela Cheia
         `/api/v1/workspaces/${mockWs.id}/pessoas/items/${personState.id}`,
         expect.objectContaining({
           name: "CONSTRUTORA NORTE S.A.",
-          profile_name: "João Diretoria",
+          profile_name: "JOÃO DIRETORIA",
         })
       );
     });

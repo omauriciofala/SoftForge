@@ -220,7 +220,7 @@ describe("PZZ-NU9 — ConversaContactEditModal minimalista, gate 3 chars e cadas
         "/api/v1/workspaces/ws-link-1/conversa/contacts/ct-link-1",
         expect.objectContaining({
           create_person: {
-            name: "Ana Teste Completa",
+            name: "ANA TESTE COMPLETA",
             person_type: "PF",
             doc_num: "52998224725",
             email: null,
@@ -367,6 +367,76 @@ describe("PZZ-NU9 — ConversaContactEditModal minimalista, gate 3 chars e cadas
     await user.click(within(autoSection).getByRole("button", { name: "Enviar no chat" }));
     await waitFor(() => {
       expect(onSendToChat).toHaveBeenCalledWith(expect.stringContaining("/c/Ab12Cd34Ef"));
+    });
+  });
+
+  it("exibe CAIXA ALTA na digitação e envia create_person.name normalizado em CAIXA ALTA com acentos", async () => {
+    const user = userEvent.setup();
+    const unlinkedContact: ConversaContactItem = {
+      ...BASE_CONTACT,
+      id: "ct-quick-upper-1",
+      name: "5531988887777",
+      name_source: "phone",
+      phone: "5531988887777",
+      wa_identity: "5531988887777@s.whatsapp.net",
+      channel: "whatsapp",
+      person_id: null,
+      person_name: null,
+      person_code: null,
+      person_doc_num: null,
+      organization_person_id: null,
+      organization_person_name: null,
+    };
+
+    vi.spyOn(AXIOS_INSTANCE, "get").mockResolvedValue({ data: [] } as never);
+    const patchSpy = vi.spyOn(AXIOS_INSTANCE, "patch").mockResolvedValue({
+      data: {
+        ...unlinkedContact,
+        name: "5531988887777",
+        person_id: "pes-quick-1",
+        person_name: "ÁGUA & CAFÉ LTDA",
+        person_code: 105,
+        person_doc_num: "11222333000181",
+      },
+    } as never);
+
+    render(
+      <ConversaContactEditModal
+        open={true}
+        workspaceId="ws-link-1"
+        contact={unlinkedContact}
+        onClose={vi.fn()}
+        onSaved={vi.fn()}
+      />
+    );
+
+    await user.click(screen.getByTestId("open-quick-person-btn"));
+    const inlineForm = await screen.findByTestId("inline-quick-person-form");
+    const quickInput = within(inlineForm).getByPlaceholderText(
+      "Ex: Maria Aparecida Souza ou Empresa S.A."
+    );
+    expect(quickInput).toHaveClass("uppercase");
+    await user.clear(quickInput);
+    await user.type(quickInput, "  água & café ltda ");
+    await user.tab();
+    expect(quickInput).toHaveValue("ÁGUA & CAFÉ LTDA");
+
+    await user.type(
+      within(inlineForm).getByPlaceholderText(/CPF \(11\) ou CNPJ/i),
+      "11222333000181"
+    );
+    await user.click(screen.getByTestId("quick-person-submit-btn"));
+
+    await waitFor(() => {
+      expect(patchSpy).toHaveBeenCalledWith(
+        "/api/v1/workspaces/ws-link-1/conversa/contacts/ct-quick-upper-1",
+        expect.objectContaining({
+          create_person: expect.objectContaining({
+            name: "ÁGUA & CAFÉ LTDA",
+            doc_num: "11222333000181",
+          }),
+        })
+      );
     });
   });
 });

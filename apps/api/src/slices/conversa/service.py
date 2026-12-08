@@ -1295,7 +1295,20 @@ async def update_contact(
 
             await _unlink_previous_person()
 
-            clean_person_name = req.create_person.name.strip()[:255]
+            try:
+                from src.slices.pessoas.models import normalize_person_name_upper
+            except ModuleNotFoundError:  # pragma: no cover
+
+                def normalize_person_name_upper(value: str | None) -> str | None:
+                    if value is None:
+                        return None
+                    cleaned = re.sub(r"\s+", " ", str(value).strip()).upper()
+                    return cleaned or None
+
+            clean_person_name = (normalize_person_name_upper(req.create_person.name) or "")[:255]
+            chosen_profile = (
+                normalize_person_name_upper(chosen_profile) or clean_person_name
+            )[:255]
             person_slug = await generate_unique_slug(
                 session,
                 PessoasPerson,
@@ -1309,7 +1322,7 @@ async def update_contact(
                 code=next_code,
                 name=clean_person_name,
                 slug=person_slug,
-                profile_name=chosen_profile[:255],
+                profile_name=chosen_profile,
                 doc_num=doc_digits,
                 person_type=infer_person_type(doc_digits, req.create_person.person_type),
                 status="active",
@@ -1370,13 +1383,12 @@ async def update_contact(
                 else:
                     chosen_profile = (explicit_name or item.name or person_preferred).strip()
 
-                item.person_id = target_p.id
-                item.name = chosen_profile[:160]
-                item.name_source = "manual"
-
                 target_p.whatsapp_contact_id = item.id
                 target_p.is_contact = True
                 target_p.profile_name = chosen_profile[:255]
+                item.person_id = target_p.id
+                item.name = (target_p.profile_name or target_p.name)[:160]
+                item.name_source = "manual"
                 _sync_contact_whatsapp_phone_to_person(item, target_p)
                 _sync_city_between_contact_and_person(
                     item,
@@ -1400,6 +1412,7 @@ async def update_contact(
             if linked_p is not None:
                 if explicit_name is not None:
                     linked_p.profile_name = explicit_name[:255]
+                    item.name = (linked_p.profile_name or linked_p.name)[:160]
                 linked_p.is_contact = True
                 linked_p.whatsapp_contact_id = item.id
                 item.person_id = linked_p.id

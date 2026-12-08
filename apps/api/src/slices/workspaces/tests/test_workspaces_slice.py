@@ -459,7 +459,7 @@ async def test_provision_user_from_pessoas_lifecycle_and_password_reset(
     assert provisioned["user_created"] is True
     assert provisioned["person_id"] == person_id
     assert provisioned["person_code"] == person["code"]
-    assert provisioned["full_name"] == "Lucas Andrade"
+    assert provisioned["full_name"] == "LUCAS ANDRADE"
     colab_user_id = provisioned["user_id"]
 
     # 3. Novo usuário faz login imediatamente com a senha inicial
@@ -536,7 +536,7 @@ async def test_provision_user_from_pessoas_lifecycle_and_password_reset(
     )
     assert persons_list_res.status_code == 200
     preserved_person = next(p for p in persons_list_res.json() if p["id"] == person_id)
-    assert preserved_person["name"] == "Lucas Andrade"
+    assert preserved_person["name"] == "LUCAS ANDRADE"
     assert preserved_person["is_user"] is False
     assert preserved_person["user_id"] is None
     assert preserved_person["ct_main_email"] == colab_email

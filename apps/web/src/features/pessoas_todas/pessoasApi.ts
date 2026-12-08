@@ -374,7 +374,7 @@ export function formatPhoneBr(raw: string | null | undefined): string {
 }
 
 export function normalizePersonNameUppercase(value: string | null | undefined): string {
-  return (value || "").trim().toLocaleUpperCase("pt-BR");
+  return (value || "").trim().replace(/\s+/g, " ").toLocaleUpperCase("pt-BR");
 }
 
 export type PersonCredentialsCopyVariant = "employee" | "contact";

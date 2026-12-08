@@ -36,6 +36,7 @@ from src.slices.pessoas.models import (
     PessoasPerson,
     PessoasPersonGroupLink,
     PessoasRegistrationInvite,
+    normalize_person_name_upper,
 )
 from src.slices.pessoas.schemas import (
     ALLOWED_INVITE_ROLES,
@@ -204,8 +205,12 @@ class PessoasService:
                     changed = True
             else:
                 max_code += 1
+                party_upper_name = (normalize_person_name_upper(party.name) or "")[:255]
+                party_upper_trade = (
+                    normalize_person_name_upper(party.trade_name) or party_upper_name
+                )[:255]
                 new_slug = make_unique_slug(
-                    party.name,
+                    party_upper_name or party.name,
                     existing_slugs,
                     max_length=180,
                     fallback=f"pessoa-{max_code}",
@@ -214,9 +219,9 @@ class PessoasService:
                 new_person = PessoasPerson(
                     workspace_id=workspace_id,
                     code=max_code,
-                    name=party.name,
+                    name=party_upper_name,
                     slug=new_slug,
-                    profile_name=party.trade_name or party.name,
+                    profile_name=party_upper_trade,
                     doc_num=doc_digits or None,
                     person_type=infer_person_type(doc_digits, party.person_type),
                     status="active" if party.status else "inactive",
@@ -230,6 +235,11 @@ class PessoasService:
                     is_supplier=bool(party.is_supplier),
                     financas_party_id=party.id,
                 )
+                if party.name != new_person.name[:160]:
+                    party.name = new_person.name[:160]
+                target_trade = (new_person.profile_name or new_person.name)[:160]
+                if party.trade_name != target_trade:
+                    party.trade_name = target_trade
                 db.add(new_person)
                 existing_persons.append(new_person)
                 by_party_id[party.id] = new_person
@@ -885,7 +895,10 @@ class PessoasService:
             select(func.max(PessoasPerson.code)).where(PessoasPerson.workspace_id == workspace_id)
         )
         next_code = (max_code or 100) + 1
-        clean_name = payload.name.strip()
+        clean_name = (normalize_person_name_upper(payload.name) or "")[:255]
+        clean_profile_name = (normalize_person_name_upper(payload.profile_name) or clean_name)[:255]
+        clean_mother_name = normalize_person_name_upper(payload.mother_name)
+        clean_father_name = normalize_person_name_upper(payload.father_name)
         person_slug = await generate_unique_slug(
             db,
             PessoasPerson,
@@ -900,7 +913,7 @@ class PessoasService:
             code=next_code,
             name=clean_name,
             slug=person_slug,
-            profile_name=(payload.profile_name or clean_name).strip(),
+            profile_name=clean_profile_name,
             doc_num=doc_digits,
             person_type=infer_person_type(doc_digits, payload.person_type),
             status=payload.status or "active",
@@ -908,8 +921,8 @@ class PessoasService:
             pf_rg=payload.pf_rg,
             pf_birth_date=payload.pf_birth_date,
             pf_gender=payload.pf_gender,
-            mother_name=payload.mother_name,
-            father_name=payload.father_name,
+            mother_name=clean_mother_name,
+            father_name=clean_father_name,
             place_of_birth=payload.place_of_birth,
             education_level=payload.education_level,
             marital_status=payload.marital_status,

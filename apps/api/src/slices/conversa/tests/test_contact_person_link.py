@@ -56,14 +56,14 @@ async def test_unlinked_contacts_never_enter_pessoas_and_quick_create_requires_v
 
     pes_list = await client.get(f"/api/v1/workspaces/{ws_id}/pessoas/list", headers=headers)
     assert pes_list.status_code == 200
-    assert [row["name"] for row in pes_list.json()] == ["Link Tester"]
+    assert [row["name"] for row in pes_list.json()] == ["LINK TESTER"]
 
     pes_boot = await client.get(
         f"/api/v1/workspaces/{ws_id}/pessoas/bootstrap?trashed=false",
         headers=headers,
     )
     assert pes_boot.status_code == 200
-    assert [row["name"] for row in pes_boot.json()["persons"]] == ["Link Tester"]
+    assert [row["name"] for row in pes_boot.json()["persons"]] == ["LINK TESTER"]
 
     # 2. Rejeitar create_person sem doc_num, vazio, sequência repetida e DV inválido
     invalid_payloads = [
@@ -233,7 +233,7 @@ async def test_org_n1_channel_whatsapp_phone_and_anti_duplication(
     assert pf_after["ct_whatsapp_phone"] == "5511977776666"
 
     pj_after = (await client.get(f"/api/v1/workspaces/{ws_id}/pessoas/items/{pj_id}", headers=headers)).json()
-    assert pj_after["profile_name"] == "Giga+"
+    assert pj_after["profile_name"] == "GIGA+"
     assert pj_after["whatsapp_contact_id"] is None
     assert len(pj_after["organization_contacts"]) == 1
     assert pj_after["organization_contacts"][0]["id"] == ct_wa_id
@@ -523,7 +523,7 @@ async def test_person_lookup_requires_min_3_chars_and_isolates_workspace(
     )
     assert resp_all.status_code == 200, resp_all.text
     names_all = [row["name"] for row in resp_all.json()]
-    assert names_all == ["Mariana Costa Silva", "Mariana Engenharia Ltda"]
+    assert names_all == ["MARIANA COSTA SILVA", "MARIANA ENGENHARIA LTDA"]
 
     # 3. Filtro person_type=PJ retorna somente PJ
     resp_pj = await client.get(
@@ -532,7 +532,7 @@ async def test_person_lookup_requires_min_3_chars_and_isolates_workspace(
         headers=headers,
     )
     assert resp_pj.status_code == 200
-    assert [row["name"] for row in resp_pj.json()] == ["Mariana Engenharia Ltda"]
+    assert [row["name"] for row in resp_pj.json()] == ["MARIANA ENGENHARIA LTDA"]
 
     # 4. Busca por documento (3+ dígitos)
     resp_doc = await client.get(
@@ -541,7 +541,7 @@ async def test_person_lookup_requires_min_3_chars_and_isolates_workspace(
         headers=headers,
     )
     assert resp_doc.status_code == 200
-    assert [row["name"] for row in resp_doc.json()] == ["Mariana Costa Silva"]
+    assert [row["name"] for row in resp_doc.json()] == ["MARIANA COSTA SILVA"]
 
 
 @pytest.mark.asyncio
@@ -660,12 +660,12 @@ async def test_group_participants_expose_person_and_organization_links(
     by_phone = {p["phone"]: p for p in parts_resp.json()}
 
     assert by_phone["5511977771111"]["person_id"] == person_id
-    assert by_phone["5511977771111"]["person_name"] == "Fernanda Pessoa Direta"
+    assert by_phone["5511977771111"]["person_name"] == "FERNANDA PESSOA DIRETA"
     assert by_phone["5511977771111"]["organization_person_id"] is None
 
     assert by_phone["5511977772222"]["person_id"] is None
     assert by_phone["5511977772222"]["organization_person_id"] == org_id
-    assert by_phone["5511977772222"]["organization_person_name"] == "Construtora Alfa Ltda"
+    assert by_phone["5511977772222"]["organization_person_name"] == "CONSTRUTORA ALFA LTDA"
 
     assert by_phone["5511977773333"]["person_id"] is None
     assert by_phone["5511977773333"]["organization_person_id"] is None
