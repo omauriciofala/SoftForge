@@ -177,6 +177,16 @@ function normalizeLegacySessionTab(rawAppId: string, rawLastPath: string): Sessi
   ) {
     appId = "conta";
     lastPath = "/conta/pagamentos";
+  } else if (
+    lastPath === "/empresa" ||
+    lastPath.startsWith("/empresa/") ||
+    lastPath === "/conta/empresa" ||
+    lastPath === "/tenant" ||
+    lastPath === "/identidade" ||
+    lastPath === "/personalizacao"
+  ) {
+    appId = "conta";
+    lastPath = "/conta/perfil";
   }
 
   if (lastPath === "/crm/canais" || lastPath.startsWith("/crm/canais/")) {

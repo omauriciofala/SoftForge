@@ -24,7 +24,7 @@ import {
   writeCachedPublicBranding,
 } from "@/core/theme";
 import { useAuth } from "@/features/auth/AuthContext";
-import { type TenantProfileData } from "@/features/tenant_branding/TenantBrandingView";
+import { type TenantProfileData } from "@/features/profile/ProfileCompanySection";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
 import { FontFamilySlots } from "./components/FontFamilySlots";
 import {
