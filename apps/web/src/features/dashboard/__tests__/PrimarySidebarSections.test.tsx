@@ -140,7 +140,7 @@ describe("PrimarySidebarSections — Seções semânticas por objetivos (ZONA 1.
       { label: "Governança", ids: ["audit"] },
       {
         label: "Identidade & UI",
-        ids: ["tenant_branding", "themes", "design_system"],
+        ids: ["themes", "design_system"],
       },
     ]);
 
@@ -397,6 +397,16 @@ describe("PrimarySidebarSections — Seções semânticas por objetivos (ZONA 1.
       within(homeAside).queryAllByTestId("primary-sidebar-section-label")
     ).toHaveLength(0);
     homeRender.unmount();
+
+    window.history.replaceState(null, "", "/empresa");
+    const legacyCompanyRender = render(
+      <RouterProvider>
+        <DashboardLayout />
+      </RouterProvider>
+    );
+    expect(window.location.pathname).toBe("/conta/perfil");
+    expect(window.location.hash).toBe("#empresa");
+    legacyCompanyRender.unmount();
 
     window.history.replaceState(null, "", "/tkt/chamados");
     render(

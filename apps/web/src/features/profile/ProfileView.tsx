@@ -1,7 +1,9 @@
 import React from "react";
 import { PageHeader } from "@/components/ui/page-header";
 import { useRouter } from "@/core/router";
+import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
 import { ProfileAddressSection } from "./ProfileAddressSection";
+import { ProfileCompanySection } from "./ProfileCompanySection";
 import { ProfileFeedSection } from "./ProfileFeedSection";
 import { ProfileGeneralSection } from "./ProfileGeneralSection";
 import { ProfileSecuritySection } from "./ProfileSecuritySection";
@@ -42,16 +44,23 @@ function resolveProfileSection(subSegment?: string): ProfileSectionKey {
 
 export const ProfileView: React.FC = () => {
   const { segments } = useRouter();
+  const { activeWorkspace } = useWorkspaces();
+  const canManageCompany =
+    activeWorkspace?.role === "owner" || activeWorkspace?.role === "admin";
   const targetSegment =
     segments[0]?.toLowerCase() === "conta" ? segments[1] : segments[1] || segments[0];
   const activeSection = resolveProfileSection(targetSegment);
   const header = PROFILE_SECTION_HEADERS[activeSection];
+  const subtitle =
+    activeSection === "dados" && canManageCompany
+      ? "Dados pessoais, escala da sessão e identidade da empresa."
+      : header.subtitle;
 
   return (
     <div>
       <PageHeader
         title={header.title}
-        subtitle={header.subtitle}
+        subtitle={subtitle}
         hideSliceSettings
       />
 
@@ -62,7 +71,10 @@ export const ProfileView: React.FC = () => {
       ) : activeSection === "seguranca" ? (
         <ProfileSecuritySection />
       ) : (
-        <ProfileGeneralSection />
+        <div className="space-y-6">
+          <ProfileGeneralSection />
+          {canManageCompany && <ProfileCompanySection />}
+        </div>
       )}
     </div>
   );
