@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AppLauncher } from "@/components/ui/app-launcher";
 import { writeSessionAppTabs } from "@/core/router";
@@ -169,6 +169,11 @@ describe("App Minha Conta (/conta/*) — Perfil, Meu Feed, Endereço, Segurança
       "/conta/feed"
     );
 
+    fireEvent.change(searchInput, { target: { value: "Empresa" } });
+    expect(screen.getByRole("link", { name: /Perfil/i }).getAttribute("href")).toBe(
+      "/conta/perfil"
+    );
+
     expect(
       writeSessionAppTabs([{ app_id: "core", last_path: "/perfil" }], false)
     ).toEqual([{ app_id: "conta", last_path: "/conta/perfil" }]);
@@ -178,9 +183,33 @@ describe("App Minha Conta (/conta/*) — Perfil, Meu Feed, Endereço, Segurança
     expect(
       writeSessionAppTabs([{ app_id: "core", last_path: "/pix" }], false)
     ).toEqual([{ app_id: "conta", last_path: "/conta/pagamentos" }]);
+    expect(
+      writeSessionAppTabs([{ app_id: "core", last_path: "/empresa" }], false)
+    ).toEqual([{ app_id: "conta", last_path: "/conta/perfil" }]);
   });
 
   it("abre Perfil por padrão em /conta/perfil sem SliceSettingsDrawer, sem space-y-6 na raiz e salva cargo/departamento/bio", async () => {
+    vi.spyOn(AXIOS_INSTANCE, "get").mockImplementation(async (url: string) => {
+      if (url === "/api/v1/workspaces/ws-1/tenant-profile") {
+        return {
+          data: {
+            trade_name: "Workspace Teste",
+            legal_name: "Workspace Teste Ltda",
+            cnpj: null,
+            logo_url: null,
+            login_headline: "",
+            login_subtitle: "",
+            login_bg_url: null,
+            support_email: null,
+            support_phone: null,
+            website_url: null,
+            allow_public_register: false,
+            show_docs_link: false,
+          },
+        } as never;
+      }
+      return { data: {} } as never;
+    });
     const patchSpy = vi.spyOn(AXIOS_INSTANCE, "patch").mockResolvedValue({
       data: {
         ...authUserMock,
@@ -193,6 +222,7 @@ describe("App Minha Conta (/conta/*) — Perfil, Meu Feed, Endereço, Segurança
     const { container } = render(<ProfileView />);
 
     expect(screen.getByText("Dados Pessoais & Foto de Perfil")).toBeTruthy();
+    expect(screen.getByText("Empresa")).toBeTruthy();
     expect(screen.queryByRole("heading", { name: "Alterar Senha" })).toBeNull();
     expect(screen.queryByRole("button", { name: /Configurações do Slice/i })).toBeNull();
 
@@ -208,7 +238,8 @@ describe("App Minha Conta (/conta/*) — Perfil, Meu Feed, Endereço, Segurança
     fireEvent.change(screen.getByLabelText("Bio / Sobre Você"), {
       target: { value: "Construindo apps modulares." },
     });
-    fireEvent.click(screen.getByRole("button", { name: "Salvar" }));
+    const personalForm = screen.getByLabelText("Cargo / Função").closest("form")!;
+    fireEvent.click(within(personalForm).getByRole("button", { name: "Salvar" }));
 
     await waitFor(() => {
       expect(patchSpy).toHaveBeenCalledWith(
@@ -669,5 +700,86 @@ describe("App Minha Conta (/conta/*) — Perfil, Meu Feed, Endereço, Segurança
     mockWorkspaceState.role = "member";
     render(<BillingView />);
     expect(screen.getByText("Acesso restrito à gestão financeira")).toBeInTheDocument();
+  });
+
+  it("exibe seção Empresa em /conta/perfil para owner e admin, salva tenant-profile/slug e oculta para member/viewer", async () => {
+    const getSpy = vi.spyOn(AXIOS_INSTANCE, "get").mockImplementation(async (url: string) => {
+      if (url === "/api/v1/workspaces/ws-1/tenant-profile") {
+        return {
+          data: {
+            trade_name: "Rede Pronta",
+            legal_name: "Rede Pronta Soluções Ltda",
+            cnpj: "12.345.678/0001-90",
+            logo_url: null,
+            login_headline: "Headline Teste",
+            login_subtitle: "Subtitulo Teste",
+            login_bg_url: null,
+            support_email: "suporte@redepronta.com",
+            support_phone: "(11) 99999-0000",
+            website_url: "https://redepronta.com",
+            allow_public_register: false,
+            show_docs_link: true,
+          },
+        } as never;
+      }
+      return { data: {} } as never;
+    });
+    const patchSpy = vi.spyOn(AXIOS_INSTANCE, "patch").mockResolvedValue({
+      data: { ...mockWorkspaceState, slug: "rdp-novo" },
+    } as never);
+    const putSpy = vi.spyOn(AXIOS_INSTANCE, "put").mockImplementation(async (_url, body) => ({
+      data: body,
+    }) as never);
+
+    mockWorkspaceState.role = "admin";
+    render(<ProfileView />);
+
+    await waitFor(() => {
+      expect(getSpy).toHaveBeenCalledWith("/api/v1/workspaces/ws-1/tenant-profile");
+      expect(screen.getByDisplayValue("Rede Pronta")).toBeInTheDocument();
+    });
+
+    fireEvent.change(screen.getByLabelText("Nome Fantasia / Exibição *"), {
+      target: { value: "Rede Pronta Atualizada" },
+    });
+    fireEvent.change(screen.getByLabelText("Slug Curto (`/ws/<slug>/`)"), {
+      target: { value: "rdp-novo" },
+    });
+
+    const companyCard = document.getElementById("empresa")!;
+    fireEvent.click(within(companyCard).getByRole("button", { name: "Salvar" }));
+
+    await waitFor(() => {
+      expect(patchSpy).toHaveBeenCalledWith("/api/v1/workspaces/ws-1", {
+        slug: "rdp-novo",
+      });
+      expect(putSpy).toHaveBeenCalledWith(
+        "/api/v1/workspaces/ws-1/tenant-profile",
+        expect.objectContaining({
+          trade_name: "Rede Pronta Atualizada",
+          legal_name: "Rede Pronta Soluções Ltda",
+          login_headline: "Headline Teste",
+          show_docs_link: true,
+        })
+      );
+      expect(
+        screen.getByText("Dados institucionais da empresa atualizados.")
+      ).toBeInTheDocument();
+    });
+
+    cleanup();
+    getSpy.mockClear();
+
+    mockWorkspaceState.role = "member";
+    render(<ProfileView />);
+    expect(screen.getByText("Dados Pessoais & Foto de Perfil")).toBeInTheDocument();
+    expect(document.getElementById("empresa")).toBeNull();
+    expect(getSpy).not.toHaveBeenCalled();
+
+    cleanup();
+    mockWorkspaceState.role = "viewer";
+    render(<ProfileView />);
+    expect(document.getElementById("empresa")).toBeNull();
+    expect(getSpy).not.toHaveBeenCalled();
   });
 });
