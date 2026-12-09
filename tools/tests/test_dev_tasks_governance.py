@@ -28,8 +28,8 @@ def _load_module(name: str, file_path: Path):
 def test_obsidian_mirror_and_markers(tmp_path: Path, monkeypatch) -> None:
     markers_dir = tmp_path / "markers"
     vault_dir = tmp_path / "vault"
-    legacy_plan_dir = vault_dir / "5. Agêntico" / "Projetos" / "softforge.redepronta.com" / "Planos"
-    legacy_rel_dir = vault_dir / "5. Agêntico" / "Projetos" / "softforge.redepronta.com" / "Relatórios"
+    legacy_plan_dir = vault_dir / "5. Agêntico" / "Projetos" / "sf.redepronta.com" / "Planos"
+    legacy_rel_dir = vault_dir / "5. Agêntico" / "Projetos" / "sf.redepronta.com" / "Relatórios"
     legacy_plan_dir.mkdir(parents=True, exist_ok=True)
     legacy_rel_dir.mkdir(parents=True, exist_ok=True)
     legacy_plan = legacy_plan_dir / "2026-10-21 - Plano Legado Sem Codigo.md"
@@ -49,7 +49,7 @@ def test_obsidian_mirror_and_markers(tmp_path: Path, monkeypatch) -> None:
         "priority": "high",
         "status": "planned",
         "assigned_agent": "antigravity",
-        "domain_target": "softforge.redepronta.com",
+        "domain_target": "sf.redepronta.com",
         "interview_summary": "Alinhado",
         "plan_markdown": "## Plano\n- Passo 1",
         "target_files": ["a.py"],
@@ -144,7 +144,7 @@ def test_safety_gate_layer2_enforcement(tmp_path: Path) -> None:
         {
             "toolCall": {
                 "name": "edit_file",
-                "args": {"Path": "/var/www/dev-softforge.redepronta.com/AGENTS.md"},
+                "args": {"Path": "/var/www/dev-sf.redepronta.com/AGENTS.md"},
             }
         },
         empty_markers,
@@ -156,7 +156,7 @@ def test_safety_gate_layer2_enforcement(tmp_path: Path) -> None:
         {
             "toolCall": {
                 "name": "write_file",
-                "args": {"Path": "/home/mol/Obsidian/Cerebro/5. Agêntico/Projetos/softforge.redepronta.com/Planos/p.md"},
+                "args": {"Path": "/home/mol/Obsidian/Cerebro/5. Agêntico/Projetos/sf.redepronta.com/Planos/p.md"},
             }
         },
         empty_markers,
@@ -168,7 +168,7 @@ def test_safety_gate_layer2_enforcement(tmp_path: Path) -> None:
         {
             "toolCall": {
                 "name": "edit_file",
-                "args": {"Path": "/var/www/softforge.redepronta.com/AGENTS.md"},
+                "args": {"Path": "/var/www/sf.redepronta.com/AGENTS.md"},
             }
         },
         active_markers,
@@ -180,7 +180,7 @@ def test_safety_gate_layer2_enforcement(tmp_path: Path) -> None:
         {
             "toolCall": {
                 "name": "edit_file",
-                "args": {"Path": "/var/www/dev-softforge.redepronta.com/AGENTS.md"},
+                "args": {"Path": "/var/www/dev-sf.redepronta.com/AGENTS.md"},
             }
         },
         active_markers,
@@ -190,7 +190,7 @@ def test_safety_gate_layer2_enforcement(tmp_path: Path) -> None:
     # 5. Permite comando somente-leitura com 2>&1 sem falso positivo de redirecionamento
     allow_readonly_shell = run_gate(
         {
-            "cwd": "/var/www/dev-softforge.redepronta.com",
+            "cwd": "/var/www/dev-sf.redepronta.com",
             "toolCall": {
                 "name": "run_command",
                 "args": {"CommandLine": "git log -n 2; echo '---'; ls 2>&1"},
@@ -224,7 +224,7 @@ def test_prod_mode_never_falls_back_to_dev_container(monkeypatch) -> None:
 
 
 def test_softforge_mcp_defaults_and_markers(tmp_path: Path, monkeypatch) -> None:
-    mcp_script = Path("/var/www/softforge.redepronta.com/tools/bridges/softforge-mcp.py")
+    mcp_script = ROOT_DIR / "tools" / "bridges" / "sf-mcp.py"
     if not mcp_script.is_file():
         return
 
@@ -246,7 +246,7 @@ def test_softforge_mcp_defaults_and_markers(tmp_path: Path, monkeypatch) -> None
                             "id": "uuid-mcp-1",
                             "code": "K7M-9P2",
                             "assigned_agent": "claude-code",
-                            "domain_target": "softforge.redepronta.com",
+                            "domain_target": "sf.redepronta.com",
                             "target_files": ["a.py"],
                         }
                     ),
@@ -287,8 +287,8 @@ def test_portable_tools_no_hardcoded_home_and_obsidian_opt_in(tmp_path: Path, mo
     """Garante portabilidade Onda 2: zero /home/mol hardcoded, Obsidian opt-in e config JSON nas pontes."""
     portable_files = [
         ROOT_DIR / "tools" / "scripts" / "dev_tasks.py",
-        ROOT_DIR / "tools" / "bridges" / "softforge-pty-bridge.py",
-        ROOT_DIR / "tools" / "bridges" / "softforge-mcp.py",
+        ROOT_DIR / "tools" / "bridges" / "sf-pty-bridge.py",
+        ROOT_DIR / "tools" / "bridges" / "sf-mcp.py",
         ROOT_DIR / "tools" / "scripts" / "create-softforge-project.sh",
     ]
     for fpath in portable_files:
@@ -321,7 +321,7 @@ def test_portable_tools_no_hardcoded_home_and_obsidian_opt_in(tmp_path: Path, mo
     assert fallback_file is not None and fallback_file.is_file()
     assert str(vault_dir / "5. Agêntico" / "Projetos" / "custom.local" / "Relatórios") in str(fallback_file)
 
-    # 2. Testar tools/bridges/softforge-pty-bridge.py config JSON
+    # 2. Testar tools/bridges/sf-pty-bridge.py config JSON
     cfg_file = tmp_path / "pty-config.json"
     custom_dir = tmp_path / "custom-ws"
     custom_dir.mkdir()
@@ -336,13 +336,13 @@ def test_portable_tools_no_hardcoded_home_and_obsidian_opt_in(tmp_path: Path, mo
         ),
         encoding="utf-8",
     )
-    pty_mod = _load_module("portable_pty_bridge", ROOT_DIR / "tools" / "bridges" / "softforge-pty-bridge.py")
+    pty_mod = _load_module("portable_pty_bridge", ROOT_DIR / "tools" / "bridges" / "sf-pty-bridge.py")
     pty_mod.reload_runtime_settings(cfg_file)
     assert str(custom_dir) in pty_mod.ALLOWED_CWDS
     assert str(custom_dir) in pty_mod.ALLOWED_AUTONOMOUS_CWDS
     assert pty_mod._build_profile_argv("agy", True, "ola")[0] == "/opt/bin/agy-custom"
 
-    # 3. Testar tools/bridges/softforge-mcp.py config JSON
+    # 3. Testar tools/bridges/sf-mcp.py config JSON
     cred_file = tmp_path / "mcp-creds.json"
     cred_file.write_text(
         json.dumps({"mcp_url": "https://example.test/api/v1/mcp", "api_key": "sf_test_key", "workspace_id": "ws-1"}),
@@ -352,7 +352,7 @@ def test_portable_tools_no_hardcoded_home_and_obsidian_opt_in(tmp_path: Path, mo
     monkeypatch.delenv("SOFTFORGE_MCP_URL", raising=False)
     monkeypatch.delenv("SOFTFORGE_API_KEY", raising=False)
     monkeypatch.delenv("SOFTFORGE_WORKSPACE_ID", raising=False)
-    mcp_mod = _load_module("portable_mcp_bridge", ROOT_DIR / "tools" / "bridges" / "softforge-mcp.py")
+    mcp_mod = _load_module("portable_mcp_bridge", ROOT_DIR / "tools" / "bridges" / "sf-mcp.py")
     url, key, ws = mcp_mod.load_config()
     assert url == "https://example.test/api/v1/mcp"
     assert key == "sf_test_key"
@@ -365,7 +365,7 @@ def test_pty_bridge_conversation_id_resume_argv_and_readonly_watchers(tmp_path: 
     import sqlite3
     import time
 
-    pty_mod = _load_module("resume_pty_bridge", ROOT_DIR / "tools" / "bridges" / "softforge-pty-bridge.py")
+    pty_mod = _load_module("resume_pty_bridge", ROOT_DIR / "tools" / "bridges" / "sf-pty-bridge.py")
 
     # 1. Sanitização estrita de conversation_id (rejeita flags e metacaracteres com ValueError)
     import pytest

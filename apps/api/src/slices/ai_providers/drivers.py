@@ -603,7 +603,7 @@ class OpenRouterDriver(OpenAiCompatibleDriver):
 
     def _build_headers(self, ctx: DriverContext, *, json_content: bool = True) -> dict[str, str]:
         headers = super()._build_headers(ctx, json_content=json_content)
-        headers.setdefault("HTTP-Referer", settings.FRONTEND_URL or "https://softforge.redepronta.com")
+        headers.setdefault("HTTP-Referer", settings.FRONTEND_URL or "https://sf.redepronta.com")
         headers.setdefault("X-Title", "SoftForge")
         return headers
 

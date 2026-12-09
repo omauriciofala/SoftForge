@@ -211,7 +211,7 @@ async def test_oauth_callback_explicit_linking_login_conflict_and_unlink(
         login_google_resp = await client.get(
             "/api/v1/auth/oauth/google/callback",
             params={"code": "code-login-1", "state": login_state_redir},
-            headers={"X-Forwarded-Host": "dev-softforge.redepronta.com", "X-Forwarded-Proto": "https"},
+            headers={"X-Forwarded-Host": "dev-sf.redepronta.com", "X-Forwarded-Proto": "https"},
             follow_redirects=False,
         )
         assert login_google_resp.status_code == 302
@@ -569,15 +569,15 @@ async def test_cookie_domain_resolution_and_prod_dev_isolation(
     assert resolve_auth_cookie_domain(make_req({"host": "localhost:5173"})) is None
     assert resolve_auth_cookie_domain(make_req({"host": "127.0.0.1:8000"})) is None
     assert (
-        resolve_auth_cookie_domain(make_req({"host": "softforge.redepronta.com"}))
+        resolve_auth_cookie_domain(make_req({"host": "sf.redepronta.com"}))
         == ".redepronta.com"
     )
     assert (
-        resolve_auth_cookie_domain(make_req({"host": "dev-softforge.redepronta.com"}))
+        resolve_auth_cookie_domain(make_req({"host": "dev-sf.redepronta.com"}))
         == ".redepronta.com"
     )
     assert (
-        resolve_auth_cookie_domain(make_req({"host": "softforge.agy1.redepronta.com"}))
+        resolve_auth_cookie_domain(make_req({"host": "sf.agy1.redepronta.com"}))
         == ".agy1.redepronta.com"
     )
     assert (
@@ -625,13 +625,13 @@ async def test_sso_cross_subdomain_cookies_prod_and_dev_flows(
         json={"email": email, "password": "SsoPassword123!", "full_name": "SSO Operator"},
     )
 
-    # 1. Produção: login em softforge.redepronta.com emite cookies no domínio pai .redepronta.com
+    # 1. Produção: login em sf.redepronta.com emite cookies no domínio pai .redepronta.com
     monkeypatch.setattr(settings, "AUTH_COOKIE_DOMAIN", None)
     monkeypatch.setattr(settings, "ENVIRONMENT", "production")
     client.cookies.clear()
     prod_login = await client.post(
         "/api/v1/auth/login",
-        headers={"host": "softforge.redepronta.com", "x-forwarded-proto": "https"},
+        headers={"host": "sf.redepronta.com", "x-forwarded-proto": "https"},
         json={"email": email, "password": "SsoPassword123!"},
     )
     assert prod_login.status_code == 200
@@ -692,7 +692,7 @@ async def test_sso_cross_subdomain_cookies_prod_and_dev_flows(
     client.cookies.clear()
     dev_login = await client.post(
         "/api/v1/auth/login",
-        headers={"host": "dev-softforge.redepronta.com", "x-forwarded-proto": "https"},
+        headers={"host": "dev-sf.redepronta.com", "x-forwarded-proto": "https"},
         json={"email": email, "password": "SsoPassword123!"},
     )
     assert dev_login.status_code == 200

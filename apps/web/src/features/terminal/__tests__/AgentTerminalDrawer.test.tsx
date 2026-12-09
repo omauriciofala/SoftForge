@@ -189,7 +189,7 @@ describe("AgentTerminalDrawer — Drawer TUI Global Terminal de Agentes (QWG-W7A
               user_email: "op@sf.com",
               profile: req.profile,
               title: req.profile,
-              cwd: "/var/www/dev-softforge.redepronta.com",
+              cwd: "/var/www/dev-sf.redepronta.com",
               cols: 120,
               rows: 34,
               pid: 9000 + spawnCounter,

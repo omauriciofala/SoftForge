@@ -27,7 +27,7 @@ async def main():
         report = await run_observer_scan(
             session=session,
             workspace_id=ws_id,
-            triggered_by_email="cli@softforge.redepronta.com",
+            triggered_by_email="cli@sf.redepronta.com",
             trigger_source="cli_skill",
         )
         data = ObserverReportResponse.model_validate(report).model_dump(mode="json")

@@ -167,7 +167,7 @@ async def test_auto_cadastro_multi_roles_revoke_409_conversa_link_and_isolation(
     )
     assert c_detail.status_code == 200
     assert c_detail.json()["person_id"] == created_id
-    assert c_detail.json()["name"] == "Ana Lucia"
+    assert c_detail.json()["name"] == "ANA LUCIA"
 
     # Link de uso único expirado imediatamente -> 410 na 2ª tentativa e 409 ao tentar revogar usado
     second_try = await client.get(f"/api/v1/pessoas/auto-cadastro/{inv['token']}")

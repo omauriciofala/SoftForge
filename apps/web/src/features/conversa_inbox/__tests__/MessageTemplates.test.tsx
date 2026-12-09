@@ -126,14 +126,14 @@ describe("7YK-MN8 — Templates de Mensagens no CRM Conversa", () => {
     const renderedNoName = renderMessageTemplate(
       "Olá {{primeiro_nome}}! Acesse ({{validade}}): {{link}}",
       {
-        link: "https://softforge.redepronta.com/c/8eXTWeKN9I",
+        link: "https://sf.redepronta.com/c/8eXTWeKN9I",
         nome_contato: cleanPhone.fullName,
         primeiro_nome: cleanPhone.firstName,
         validade: "24 horas",
       }
     );
     expect(renderedNoName).toBe(
-      "Olá! Acesse (24 horas): https://softforge.redepronta.com/c/8eXTWeKN9I"
+      "Olá! Acesse (24 horas): https://sf.redepronta.com/c/8eXTWeKN9I"
     );
 
     const renderedWithName = renderMessageTemplate(
@@ -287,7 +287,7 @@ describe("7YK-MN8 — Templates de Mensagens no CRM Conversa", () => {
 
     const previewBubble = within(modal).getByTestId("tpl-live-preview-bubble");
     expect(previewBubble).toHaveTextContent(
-      /https:\/\/softforge\.redepronta\.com\/c\/8eXTWeKN9I/
+      /https:\/\/sf\.redepronta\.com\/c\/8eXTWeKN9I/
     );
 
     await user.click(within(modal).getByTestId("tpl-save-btn"));

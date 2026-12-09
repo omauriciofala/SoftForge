@@ -345,7 +345,7 @@ async def _resolve_project_and_domain(
     try:
         from src.slices.projects.models import Project
     except ImportError:
-        return project_id, clean_domain or "softforge.redepronta.com"
+        return project_id, clean_domain or "sf.redepronta.com"
 
     resolved_pid = project_id
     resolved_domain = clean_domain
@@ -378,7 +378,7 @@ async def _resolve_project_and_domain(
         if proj is not None:
             resolved_pid = proj.id
 
-    return resolved_pid, resolved_domain or "softforge.redepronta.com"
+    return resolved_pid, resolved_domain or "sf.redepronta.com"
 
 
 async def _validate_optional_assistant_id(
@@ -420,7 +420,7 @@ async def create_dev_task(
         raise AppException(
             message=(
                 "Criação bloqueada: a Fábrica de Software opera exclusivamente em Produção "
-                "(https://softforge.redepronta.com). O ambiente de desenvolvimento é restrito a testes automatizados."
+                "(https://sf.redepronta.com). O ambiente de desenvolvimento é restrito a testes automatizados."
             ),
             status_code=403,
         )
@@ -1011,7 +1011,7 @@ async def consolidate_dev_tasks(
         raise AppException(
             message=(
                 "Consolidação bloqueada: a Fábrica de Software opera exclusivamente em Produção "
-                "(https://softforge.redepronta.com). O ambiente de desenvolvimento é restrito a testes automatizados."
+                "(https://sf.redepronta.com). O ambiente de desenvolvimento é restrito a testes automatizados."
             ),
             status_code=403,
         )
@@ -1069,7 +1069,7 @@ async def consolidate_dev_tasks(
             status_code=400,
         )
 
-    source_domains = {(s.domain_target or "softforge.redepronta.com").strip().lower() for s in sources}
+    source_domains = {(s.domain_target or "sf.redepronta.com").strip().lower() for s in sources}
     if len(source_domains) > 1:
         raise AppException(
             message=(
@@ -1771,7 +1771,7 @@ async def promote_release_tasks(
     workspace_id: uuid.UUID,
     req: DevTaskPromoteRelease,
 ) -> list[DevTask]:
-    domain = (req.domain_target or "softforge.redepronta.com").strip()
+    domain = (req.domain_target or "sf.redepronta.com").strip()
     version = req.prod_version.strip()
     shas = [s.strip().lower() for s in (req.commit_shas or []) if s.strip()]
 
@@ -1946,8 +1946,8 @@ def resolve_dev_cwd_for_task(
     project_prod_path: str | None = None,
 ) -> str:
     """Resolve e valida o diretório DEV bloqueando caminhos de produção."""
-    clean_domain = (domain_target or "softforge.redepronta.com").strip().strip("/")
-    clean_domain = clean_domain.removeprefix("dev-") or "softforge.redepronta.com"
+    clean_domain = (domain_target or "sf.redepronta.com").strip().strip("/")
+    clean_domain = clean_domain.removeprefix("dev-") or "sf.redepronta.com"
     derived_cwd = f"/var/www/dev-{clean_domain}"
 
     safe_proj_dev = (
@@ -2102,7 +2102,7 @@ def build_execution_bootstrap_prompt(
 ) -> str:
     """Gera prompt enxuto de bootstrap para os CLIs agênticos no Momento 2."""
     code = (task.code or task.formatted_number or str(task.id)).strip().upper()
-    domain_clean = (task.domain_target or "softforge.redepronta.com").strip().removeprefix("dev-")
+    domain_clean = (task.domain_target or "sf.redepronta.com").strip().removeprefix("dev-")
 
     resolved_kind = project_kind if project_kind is not None else getattr(task, "project_kind", None)
     resolved_slug = project_slug if project_slug is not None else getattr(task, "project_slug", None)
@@ -2409,7 +2409,7 @@ async def execute_dev_task(
         "task_code": code,
         "task_id": str(task.id),
         "agent": assigned_agent,
-        "domain_target": task.domain_target or "softforge.redepronta.com",
+        "domain_target": task.domain_target or "sf.redepronta.com",
         "target_files": list(task.target_files or []),
     }
 
@@ -2648,7 +2648,7 @@ async def resume_dev_task_conversation(
             "task_code": code,
             "task_id": str(task.id),
             "agent": assigned_agent,
-            "domain_target": task.domain_target or "softforge.redepronta.com",
+            "domain_target": task.domain_target or "sf.redepronta.com",
             "target_files": list(task.target_files or []),
         }
         if is_in_progress

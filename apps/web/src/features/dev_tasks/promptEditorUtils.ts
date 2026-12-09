@@ -130,5 +130,5 @@ export function resolveCurrentDomainTarget(): string {
       return host.replace(/^dev-/, "");
     }
   }
-  return "softforge.redepronta.com";
+  return "sf.redepronta.com";
 }

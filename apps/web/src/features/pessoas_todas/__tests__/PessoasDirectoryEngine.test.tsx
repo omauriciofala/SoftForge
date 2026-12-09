@@ -167,7 +167,7 @@ describe("TNG-FK7 — PessoasDirectoryEngine em conformidade DESIGN.md", () => {
     const { rerender } = render(<PessoasDirectoryEngine inviteTriggerCounter={0} />);
 
     // 1. 4 KPIs canônicos + Abas Ativas/Lixeira
-    expect(await screen.findByText("Pessoa Teste 01")).toBeInTheDocument();
+    expect(await screen.findByText("PESSOA TESTE 01")).toBeInTheDocument();
     expect(screen.getByText("12 PF · 11 PJ")).toBeInTheDocument();
     expect(screen.getByText("Total")).toBeInTheDocument();
     expect(screen.getByText("Clientes")).toBeInTheDocument();
@@ -182,22 +182,22 @@ describe("TNG-FK7 — PessoasDirectoryEngine em conformidade DESIGN.md", () => {
     expect(headers[0]).toHaveAttribute("aria-label", "Ações");
 
     // 3. Paginação externa com >20 registros
-    expect(screen.queryByText("Pessoa Teste 21")).toBeNull();
+    expect(screen.queryByText("PESSOA TESTE 21")).toBeNull();
     await user.click(screen.getByRole("button", { name: "Próxima" }));
-    expect(await screen.findByText("Pessoa Teste 21")).toBeInTheDocument();
+    expect(await screen.findByText("PESSOA TESTE 21")).toBeInTheDocument();
 
     // 4. Filtro + botão Limpar
     const searchInput = screen.getByPlaceholderText(
       "Buscar por nome, CPF/CNPJ, telefone, e-mail ou cidade..."
     );
     await user.type(searchInput, "Pessoa Teste 05");
-    expect(await screen.findByText("Pessoa Teste 05")).toBeInTheDocument();
+    expect(await screen.findByText("PESSOA TESTE 05")).toBeInTheDocument();
     const clearBtn = screen.getByRole("button", { name: "Limpar" });
     await user.click(clearBtn);
-    expect(await screen.findByText("Pessoa Teste 01")).toBeInTheDocument();
+    expect(await screen.findByText("PESSOA TESTE 01")).toBeInTheDocument();
 
     // 5. Modal Mover / Unificar via <Modal />
-    await user.click(screen.getByRole("button", { name: "Ações de Pessoa Teste 01" }));
+    await user.click(screen.getByRole("button", { name: "Ações de PESSOA TESTE 01" }));
     await user.click(await screen.findByText("Mover / Unificar Recursos"));
     const moveDialog = await screen.findByRole("dialog");
     expect(within(moveDialog).getByText("Mover / Unificar Recursos de Pessoa")).toBeInTheDocument();

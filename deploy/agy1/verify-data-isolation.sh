@@ -222,18 +222,18 @@ async def verify() -> None:
     assert r_dev.get(probe_key) == b"dev_only", "Falha ao ler chave sentinela no Redis dedicado de staging"
 
     from pathlib import Path
-    assert settings.REPO_ROOT == "/var/repo/dev-softforge.redepronta.com", (
+    assert settings.REPO_ROOT == "/var/repo/dev-sf.redepronta.com", (
         f"REPO_ROOT inesperado em staging: {settings.REPO_ROOT!r}"
     )
-    assert not Path("/var/repo/softforge.redepronta.com").exists(), (
-        "FALHA DE ESCOPO: staging não deve enxergar /var/repo/softforge.redepronta.com!"
+    assert not Path("/var/repo/sf.redepronta.com").exists(), (
+        "FALHA DE ESCOPO: staging não deve enxergar /var/repo/sf.redepronta.com!"
     )
 
 
 asyncio.run(verify())
 PY
   then
-    pass "softforge-dev-api conectado a softforge_dev (vector + whatsmeow), Redis dedicado e REPO_ROOT escopado (/var/repo/dev-softforge.redepronta.com)"
+    pass "softforge-dev-api conectado a softforge_dev (vector + whatsmeow), Redis dedicado e REPO_ROOT escopado (/var/repo/dev-sf.redepronta.com)"
   else
     fail "Falha na validação PostgreSQL/Redis dentro de softforge-dev-api"
   fi

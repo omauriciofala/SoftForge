@@ -128,34 +128,34 @@ describe("api-client interceptors & customInstance", () => {
   });
 
   it("isDevelopmentEnvironment detecta ambientes dev-* e localhost e desativa em produção", () => {
-    expect(isDevelopmentEnvironment("dev-softforge.redepronta.com")).toBe(true);
-    expect(isDevelopmentEnvironment("dev-softforge.agy1.redepronta.com")).toBe(true);
+    expect(isDevelopmentEnvironment("dev-sf.redepronta.com")).toBe(true);
+    expect(isDevelopmentEnvironment("dev-sf.agy1.redepronta.com")).toBe(true);
     expect(isDevelopmentEnvironment("dev.redepronta.com")).toBe(true);
     expect(isDevelopmentEnvironment("localhost")).toBe(true);
     expect(isDevelopmentEnvironment("127.0.0.1")).toBe(true);
-    expect(isDevelopmentEnvironment("softforge.redepronta.com")).toBe(false);
-    expect(isDevelopmentEnvironment("softforge.agy1.redepronta.com")).toBe(false);
+    expect(isDevelopmentEnvironment("sf.redepronta.com")).toBe(false);
+    expect(isDevelopmentEnvironment("sf.agy1.redepronta.com")).toBe(false);
   });
 
   it("resolveDevelopmentEnvironmentUrl gera https://dev-<host> em produção, aceita override e retorna null em dev/localhost", () => {
-    expect(resolveDevelopmentEnvironmentUrl("softforge.redepronta.com", "https:")).toBe(
-      "https://dev-softforge.redepronta.com"
+    expect(resolveDevelopmentEnvironmentUrl("sf.redepronta.com", "https:")).toBe(
+      "https://dev-sf.redepronta.com"
     );
     expect(resolveDevelopmentEnvironmentUrl("www.exemplo.com", "https:")).toBe(
       "https://dev-exemplo.com"
     );
-    expect(resolveDevelopmentEnvironmentUrl("softforge.redepronta.com", "http:")).toBe(
-      "http://dev-softforge.redepronta.com"
+    expect(resolveDevelopmentEnvironmentUrl("sf.redepronta.com", "http:")).toBe(
+      "http://dev-sf.redepronta.com"
     );
     expect(
       resolveDevelopmentEnvironmentUrl(
-        "softforge.redepronta.com",
+        "sf.redepronta.com",
         "https:",
         "https://staging.exemplo.com/"
       )
     ).toBe("https://staging.exemplo.com");
     expect(
-      resolveDevelopmentEnvironmentUrl("dev-softforge.redepronta.com", "https:")
+      resolveDevelopmentEnvironmentUrl("dev-sf.redepronta.com", "https:")
     ).toBeNull();
     expect(resolveDevelopmentEnvironmentUrl("dev.redepronta.com", "https:")).toBeNull();
     expect(resolveDevelopmentEnvironmentUrl("localhost", "http:")).toBeNull();

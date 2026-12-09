@@ -47,7 +47,7 @@ def _resolve_obsidian_base_dir(
 
     resolved_vault = vault_dir or (Path(env_vault) if env_vault else None)
     project_obs_path = str(task_data.get("project_obsidian_path") or "").strip()
-    domain = (task_data.get("domain_target") or "softforge.redepronta.com").strip() or "softforge.redepronta.com"
+    domain = (task_data.get("domain_target") or "sf.redepronta.com").strip() or "sf.redepronta.com"
 
     if project_obs_path:
         obs_path_obj = Path(project_obs_path)
@@ -316,7 +316,7 @@ def write_active_task_marker(task_data: dict, agent_override: str | None = None)
         "task_code": code,
         "task_id": str(task_data.get("id") or ""),
         "agent": agent_override or task_data.get("assigned_agent") or "antigravity",
-        "domain_target": task_data.get("domain_target") or "softforge.redepronta.com",
+        "domain_target": task_data.get("domain_target") or "sf.redepronta.com",
         "target_files": task_data.get("target_files") or [],
         "started_at": datetime.now().astimezone().isoformat(timespec="seconds"),
     }
@@ -363,7 +363,7 @@ def sync_obsidian_plan_doc(task_data: dict, vault_dir: Path | None = None) -> Pa
     base_dir = _resolve_obsidian_base_dir(task_data, vault_dir=vault_dir)
     if base_dir is None:
         return None
-    domain = (task_data.get("domain_target") or "softforge.redepronta.com").strip() or "softforge.redepronta.com"
+    domain = (task_data.get("domain_target") or "sf.redepronta.com").strip() or "sf.redepronta.com"
     planos_dir = base_dir / "Planos"
     planos_dir.mkdir(parents=True, exist_ok=True)
 
@@ -429,7 +429,7 @@ def sync_obsidian_report_doc(task_data: dict, vault_dir: Path | None = None) -> 
     base_dir = _resolve_obsidian_base_dir(task_data, vault_dir=vault_dir)
     if base_dir is None:
         return None
-    domain = (task_data.get("domain_target") or "softforge.redepronta.com").strip() or "softforge.redepronta.com"
+    domain = (task_data.get("domain_target") or "sf.redepronta.com").strip() or "sf.redepronta.com"
     rel_dir = base_dir / "Relatórios"
     rel_dir.mkdir(parents=True, exist_ok=True)
 
@@ -573,7 +573,7 @@ async def run():
         data["plan_markdown"] = payload["plan_markdown"]
         if payload.get("interview_summary"):
             data["interview_summary"] = payload["interview_summary"]
-        data["domain_target"] = payload.get("domain_target") or "softforge.redepronta.com"
+        data["domain_target"] = payload.get("domain_target") or "sf.redepronta.com"
         print(json.dumps(data, ensure_ascii=False))
 asyncio.run(run())
 """
@@ -587,7 +587,7 @@ asyncio.run(run())
                 "criteria": criteria,
                 "verify_cmd": verify_cmd,
                 "interview_summary": (interview_summary_arg or "").strip() or None,
-                "domain_target": (domain_arg or "").strip() or "softforge.redepronta.com",
+                "domain_target": (domain_arg or "").strip() or "sf.redepronta.com",
             },
             ensure_ascii=False,
         ),

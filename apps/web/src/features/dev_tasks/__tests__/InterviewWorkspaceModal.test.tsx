@@ -67,7 +67,7 @@ describe("InterviewWorkspaceModal — Terminal TUI, Chat Vinculado, Compilação
     plan_markdown: null,
     execution_prompt: null,
     self_evaluation: null,
-    domain_target: "softforge.redepronta.com",
+    domain_target: "sf.redepronta.com",
     task_type: "feature",
     priority: "medium",
     status: "interview",
@@ -347,7 +347,7 @@ describe("InterviewWorkspaceModal — Terminal TUI, Chat Vinculado, Compilação
               task: baseTask,
               session_id: "iv-sess-1",
               agent_profile: "claude",
-              cwd: "/var/www/dev-softforge.redepronta.com",
+              cwd: "/var/www/dev-sf.redepronta.com",
               prompt_preview: "Entrevista técnica estilo /grill-me...",
             },
           } as never;
@@ -596,7 +596,7 @@ describe("InterviewWorkspaceModal — Terminal TUI, Chat Vinculado, Compilação
         task: { ...baseTask, agent_profile: "codex", agent_conversation_id: "codex-iv-12345678" },
         session_id: "pty-iv-resume-1",
         agent_profile: "codex",
-        cwd: "/var/www/dev-softforge.redepronta.com",
+        cwd: "/var/www/dev-sf.redepronta.com",
         prompt_preview: "...",
       },
     } as never);

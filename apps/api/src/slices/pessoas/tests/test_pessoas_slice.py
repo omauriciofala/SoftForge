@@ -89,7 +89,7 @@ async def test_pessoas_bootstrap_crud_and_groups_endpoints(client: AsyncClient) 
     assert create_resp.status_code == 200
     person = create_resp.json()
     person_id = person["id"]
-    assert person["name"] == "Maria Oliveira"
+    assert person["name"] == "MARIA OLIVEIRA"
     assert person["person_type"] == "PF"
     assert person["is_customer"] is True
 
@@ -150,7 +150,7 @@ async def test_pessoas_bootstrap_crud_and_groups_endpoints(client: AsyncClient) 
     assert pub_submit_resp.status_code == 200
     pub_submit = pub_submit_resp.json()
     assert pub_submit["status"] == "registered"
-    assert pub_submit["name"] == "Carlos Auto Cadastro"
+    assert pub_submit["name"] == "CARLOS AUTO CADASTRO"
 
     # Single-use: subsequent GET or POST with same token returns 410 Gone
     pub_second_resp = await client.get(f"/api/v1/pessoas/auto-cadastro/{invite_token}")
@@ -187,7 +187,7 @@ async def test_get_person_by_id_tenant_isolation_and_contact_sync(client: AsyncC
     data = get_resp.json()
     assert data["id"] == person_id
     assert data["name"] == "EMPRESA ALFA LTDA"
-    assert data["profile_name"] == "Alfa Comercial"
+    assert data["profile_name"] == "ALFA COMERCIAL"
     assert data["is_customer"] is True
 
     # 3. Isolamento multi-tenant e UUID inexistente
@@ -252,7 +252,7 @@ async def test_get_person_by_id_tenant_isolation_and_contact_sync(client: AsyncC
             headers=headers,
         )
         assert contact_after.status_code == 200
-        assert contact_after.json()["name"] == "Alfa Atendimento"
+        assert contact_after.json()["name"] == "ALFA ATENDIMENTO"
         assert contact_after.json()["person_name"] == "EMPRESA ALFA S.A."
 
 
@@ -469,6 +469,256 @@ async def test_pessoas_slug_generation_rename_and_lookup_by_slug_or_uuid(
     )
     assert new_res.status_code == 200
     assert new_res.json()["id"] == p1["id"]
+
+
+@pytest.mark.asyncio
+async def test_pessoas_uppercase_names_filiation_accents_and_mirror_isolation(
+    client: AsyncClient,
+) -> None:
+    """Valida CAIXA ALTA em 100% das Pessoas (PF/PJ/papéis), espelhos vinculados e preservação de User/contatos avulsos."""
+    workspace_id, headers = await _setup_workspace(client)
+
+    # 1. User.full_name permanece original enquanto sua Pessoa sincronizada no workspace fica em CAIXA ALTA
+    me_resp = await client.get("/api/v1/auth/me", headers=headers)
+    assert me_resp.status_code == 200
+    assert me_resp.json()["full_name"] == "Pessoas Tester"
+
+    list_me_resp = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/pessoas/list",
+        headers=headers,
+    )
+    assert list_me_resp.status_code == 200
+    owner_person = next(p for p in list_me_resp.json() if p["is_user"])
+    assert owner_person["name"] == "PESSOAS TESTER"
+    assert owner_person["profile_name"] == "PESSOAS TESTER"
+
+    # 2. PF (fornecedor) com acentos PT-BR e filiação -> tudo em CAIXA ALTA preservando acentos e slug minúsculo
+    pf_resp = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/pessoas/items",
+        headers=headers,
+        json={
+            "name": "  joão   da conceição ",
+            "profile_name": " joão conceição ",
+            "mother_name": " maria de nazaré ",
+            "father_name": " josé antônio ",
+            "person_type": "PF",
+            "doc_num": "52998224725",
+            "is_supplier": True,
+        },
+    )
+    assert pf_resp.status_code == 200
+    pf_data = pf_resp.json()
+    assert pf_data["name"] == "JOÃO DA CONCEIÇÃO"
+    assert pf_data["profile_name"] == "JOÃO CONCEIÇÃO"
+    assert pf_data["mother_name"] == "MARIA DE NAZARÉ"
+    assert pf_data["father_name"] == "JOSÉ ANTÔNIO"
+    assert pf_data["slug"] == "joao-da-conceicao"
+
+    # Espelho FinancasParty vinculado recebe name/trade_name em CAIXA ALTA
+    parties_resp = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/financas/parties",
+        headers=headers,
+    )
+    if parties_resp.status_code == 200:
+        party = next(pt for pt in parties_resp.json() if pt["id"] == pf_data["financas_party_id"])
+        assert party["name"] == "JOÃO DA CONCEIÇÃO"
+        assert party["trade_name"] == "JOÃO CONCEIÇÃO"
+
+    # 3. Contato WhatsApp avulso (não vinculado) NÃO deve ter o nome alterado
+    for phone_val, prof in (("5511977770001", "Contato Vinculado WA"), ("5511977770002", "Contato Avulso Zap")):
+        inb = await client.post(
+            f"/api/v1/workspaces/{workspace_id}/conversa/inbound",
+            headers=headers,
+            json={
+                "channel": "whatsapp",
+                "wa_identity": f"{phone_val}@s.whatsapp.net",
+                "phone": phone_val,
+                "profile_name": prof,
+                "body": "Olá",
+                "external_id": f"UPP_{uuid.uuid4().hex[:6]}",
+            },
+        )
+        assert inb.status_code in (200, 201)
+
+    contacts_resp = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/conversa/contacts",
+        headers=headers,
+    )
+    if contacts_resp.status_code == 200:
+        by_phone = {c["phone"]: c for c in contacts_resp.json()}
+        linked_cid = by_phone["5511977770001"]["id"]
+        unlinked_cid = by_phone["5511977770002"]["id"]
+
+        # Cadastro rápido via CRM normaliza Pessoa e contato vinculado 1:1
+        quick_resp = await client.patch(
+            f"/api/v1/workspaces/{workspace_id}/conversa/contacts/{linked_cid}",
+            headers=headers,
+            json={
+                "name": "Contato Vinculado WA",
+                "create_person": {
+                    "name": "água & café ltda",
+                    "person_type": "PJ",
+                    "doc_num": "11.222.333/0001-81",
+                    "email": "contato@aguacafe.com.br",
+                },
+            },
+        )
+        assert quick_resp.status_code == 200
+        q_json = quick_resp.json()
+        assert q_json["person_name"] == "ÁGUA & CAFÉ LTDA"
+        assert q_json["name"] == "CONTATO VINCULADO WA"
+
+        unlinked_get = await client.get(
+            f"/api/v1/workspaces/{workspace_id}/conversa/contacts/{unlinked_cid}",
+            headers=headers,
+        )
+        assert unlinked_get.status_code == 200
+        assert unlinked_get.json()["name"] == "Contato Avulso Zap"
+
+    # 4. Auto-cadastro público com papel não-contato (employee) também normaliza tudo em CAIXA ALTA
+    inv_resp = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/pessoas/invites",
+        headers=headers,
+        json={"roles": ["employee"]},
+    )
+    assert inv_resp.status_code == 200
+    tok = inv_resp.json()["token"]
+    pub_resp = await client.post(
+        f"/api/v1/pessoas/auto-cadastro/{tok}",
+        json={
+            "name": "luís sérgio macedo",
+            "profile_name": "luís macedo",
+            "mother_name": "francisca inês",
+            "father_name": "antônio carlos",
+            "doc_num": "11144477735",
+            "person_type": "PF",
+            "ct_main_email": "luis.macedo@exemplo.com.br",
+        },
+    )
+    assert pub_resp.status_code == 200
+    created_emp = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/pessoas/items/{pub_resp.json()['person_id']}",
+        headers=headers,
+    )
+    assert created_emp.status_code == 200
+    emp_json = created_emp.json()
+    assert emp_json["name"] == "LUÍS SÉRGIO MACEDO"
+    assert emp_json["profile_name"] == "LUÍS MACEDO"
+    assert emp_json["mother_name"] == "FRANCISCA INÊS"
+    assert emp_json["father_name"] == "ANTÔNIO CARLOS"
+
+
+def test_migration_0084_uppercase_pessoas_names_retroactive(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Valida que a migração 0084 normaliza retroativamente pessoas, espelhos vinculados e preserva users/contatos avulsos."""
+    import importlib.util
+    from pathlib import Path
+
+    import sqlalchemy as sa
+
+    mig_path = (
+        Path(__file__).resolve().parents[4]
+        / "alembic"
+        / "versions"
+        / "0084_uppercase_pessoas_names.py"
+    )
+    spec = importlib.util.spec_from_file_location("mig_0084", mig_path)
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    engine = sa.create_engine("sqlite:///:memory:")
+    with engine.begin() as conn:
+        conn.execute(sa.text("CREATE TABLE users (id TEXT PRIMARY KEY, full_name TEXT)"))
+        conn.execute(
+            sa.text(
+                "CREATE TABLE financas_parties (id TEXT PRIMARY KEY, name TEXT, trade_name TEXT)"
+            )
+        )
+        conn.execute(
+            sa.text(
+                "CREATE TABLE conversa_contacts (id TEXT PRIMARY KEY, person_id TEXT, name TEXT)"
+            )
+        )
+        conn.execute(
+            sa.text(
+                """
+                CREATE TABLE pessoas_persons (
+                    id TEXT PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    profile_name TEXT,
+                    mother_name TEXT,
+                    father_name TEXT,
+                    financas_party_id TEXT,
+                    whatsapp_contact_id TEXT
+                )
+                """
+            )
+        )
+        conn.execute(sa.text("INSERT INTO users VALUES ('u1', 'Maurício de Lima')"))
+        conn.execute(
+            sa.text(
+                "INSERT INTO financas_parties VALUES ('fp1', 'água & café', 'Café Central'), ('fp_orphan', 'Fornecedor Avulso', 'Avulso')"
+            )
+        )
+        conn.execute(
+            sa.text(
+                "INSERT INTO conversa_contacts VALUES ('c1', 'p1', 'João Zap'), ('c2', NULL, 'Contato ViaFk'), ('c_unlinked', NULL, 'Amigo WhatsApp')"
+            )
+        )
+        conn.execute(
+            sa.text(
+                """
+                INSERT INTO pessoas_persons VALUES
+                    ('p1', '  joão   da conceição ', 'joão conceição', 'maria de nazaré', 'josé antônio', 'fp1', 'c1'),
+                    ('p2', 'empresa são josé', NULL, NULL, NULL, NULL, 'c2')
+                """
+            )
+        )
+
+        class _DummyCtx:
+            as_sql = False
+
+        monkeypatch.setattr(mod.op, "get_bind", lambda: conn)
+        monkeypatch.setattr(mod.op, "get_context", lambda: _DummyCtx())
+
+        mod.upgrade()
+
+        p_rows = {
+            r[0]: r[1:]
+            for r in conn.execute(
+                sa.text(
+                    "SELECT id, name, profile_name, mother_name, father_name FROM pessoas_persons"
+                )
+            ).fetchall()
+        }
+        assert p_rows["p1"] == (
+            "JOÃO DA CONCEIÇÃO",
+            "JOÃO CONCEIÇÃO",
+            "MARIA DE NAZARÉ",
+            "JOSÉ ANTÔNIO",
+        )
+        assert p_rows["p2"] == ("EMPRESA SÃO JOSÉ", None, None, None)
+
+        fp_rows = {
+            r[0]: r[1:]
+            for r in conn.execute(
+                sa.text("SELECT id, name, trade_name FROM financas_parties")
+            ).fetchall()
+        }
+        assert fp_rows["fp1"] == ("JOÃO DA CONCEIÇÃO", "JOÃO CONCEIÇÃO")
+        assert fp_rows["fp_orphan"] == ("Fornecedor Avulso", "Avulso")
+
+        cc_rows = {
+            r[0]: r[1]
+            for r in conn.execute(sa.text("SELECT id, name FROM conversa_contacts")).fetchall()
+        }
+        assert cc_rows["c1"] == "JOÃO CONCEIÇÃO"
+        assert cc_rows["c2"] == "EMPRESA SÃO JOSÉ"
+        assert cc_rows["c_unlinked"] == "Amigo WhatsApp"
+
+        u_name = conn.execute(sa.text("SELECT full_name FROM users WHERE id = 'u1'")).scalar()
+        assert u_name == "Maurício de Lima"
+
 
 
 

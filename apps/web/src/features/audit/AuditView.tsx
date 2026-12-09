@@ -458,7 +458,7 @@ export const AuditView: React.FC = () => {
         (p.incident_ids?.length
           ? `Incidentes relacionados (Flight Recorder): ${p.incident_ids.join(", ")}\n`
           : "") +
-        ` Diretriz: Diagnosticar a causa raiz em dev-softforge.redepronta.com e validar com ./tools/sf-cli/target/release/sf audit-design.`
+        ` Diretriz: Diagnosticar a causa raiz em dev-sf.redepronta.com e validar com ./tools/sf-cli/target/release/sf audit-design.`
     );
     setIsTaskModalOpen(true);
   }, []);
@@ -490,7 +490,7 @@ export const AuditView: React.FC = () => {
         `- Rota: ${inc.method} ${inc.path}\n` +
         `- Latência: ${inc.duration_ms.toFixed(1)} ms\n` +
         (inc.error_type ? `- Exceção: ${inc.error_type}: ${inc.error_message || ""}\n` : "") +
-        `\nInvestigar e corrigir em dev-softforge.redepronta.com garantindo 100% nos guardrails.`
+        `\nInvestigar e corrigir em dev-sf.redepronta.com garantindo 100% nos guardrails.`
     );
     setIsTaskModalOpen(true);
   }, []);

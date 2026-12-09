@@ -63,7 +63,7 @@ describe("4JZ-R3K — PessoasPublicAutoCadastroPage", () => {
     expect(screen.getByText(/Cliente · Contato/)).toBeInTheDocument();
 
     // Prefill do contato e nome sugerido
-    expect(screen.getByDisplayValue("Ana Paula")).toBeInTheDocument();
+    expect(screen.getByDisplayValue("ANA PAULA")).toBeInTheDocument();
     expect(screen.getByLabelText("WhatsApp ou Celular")).toHaveValue("(31) 98888-7777");
 
     // Seção "Dados adicionais (opcional)" inicia recolhida

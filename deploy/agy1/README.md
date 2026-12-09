@@ -19,8 +19,8 @@ Internet
   │     └── rede `softforge-prod_default` (sem `softforge-data`)
   │           ├── `softforge-prod-postgres` (`softforge_db`, role `softforge`)
   │           └── `softforge-prod-redis`    (DB `0`, exclusivo produção)
-  └── Staging (`dev-softforge.redepronta.com`): `softforge-dev-api:8000` (`target: prod-spa`, `staging-env.sh`)
-        ├── `/var/repo` escopado somente para `/var/repo/dev-softforge.redepronta.com`
+  └── Staging (`dev-sf.redepronta.com`): `softforge-dev-api:8000` (`target: prod-spa`, `staging-env.sh`)
+        ├── `/var/repo` escopado somente para `/var/repo/dev-sf.redepronta.com`
         ├── rede `softforge-dev_default` → `softforge-dev-redis` (`DB 0`, sob demanda, 0 MiB parado)
         └── rede interna `softforge-data` (`bridge`, `Internal=true`)
               └── `softforge-prod-postgres` (banco `softforge_dev` sob role `softforge_dev` com CONNECTION LIMIT 10 e timeouts)
@@ -28,12 +28,12 @@ Internet
 
 - **Separação estrita `Sandbox` × `Staging` (`HT8-Q3E` — Modo B1):**
   - **Sandbox de Código (`docker-compose.sandbox.yml` + `deploy/local/sandbox.sh`):** sobe API (`target: dev`, `--reload`), Worker, Vite HMR (`web:5173`), Postgres e Redis locais no projeto `softforge-sandbox`, sem Traefik, sem `softforge-data` e sem `/var/repo`. Inclui seed idempotente (`tools/scripts/seed_sandbox.py`).
-  - **Staging de Homologação (`docker-compose.agy1.staging.example.yml` + `deploy/agy1/staging-env.sh`):** serve `https://dev-softforge.redepronta.com` pelo Traefik com artefato real (`api` em `target: prod-spa` e `worker` em `target: prod`), `/var/repo` escopado exclusivamente em `/var/repo/dev-softforge.redepronta.com` (`REPO_ROOT` configurável), Redis dedicado (`softforge-dev-redis`) e banco `softforge_dev` via `softforge-data` (modo B1).
+  - **Staging de Homologação (`docker-compose.agy1.staging.example.yml` + `deploy/agy1/staging-env.sh`):** serve `https://dev-sf.redepronta.com` pelo Traefik com artefato real (`api` em `target: prod-spa` e `worker` em `target: prod`), `/var/repo` escopado exclusivamente em `/var/repo/dev-sf.redepronta.com` (`REPO_ROOT` configurável), Redis dedicado (`softforge-dev-redis`) e banco `softforge_dev` via `softforge-data` (modo B1).
   - **Guardrails em `prod-spa` (`verify.py` / `export_openapi.py` / `migrate.py`):** os scripts priorizam `softforge-sandbox-api` e caem automaticamente no fallback `docker run --rm` sobre a imagem `softforge-api:sandbox-dev`, mantendo o Staging 100% puro em `prod-spa`.
-- **Fronteira estrita `Traefik → API` vs. Nginx:** o **Traefik** (`traefik_traefik` em Docker Swarm, portas `80`/`443` com Let's Encrypt) é a borda única para o SoftForge e o Skills Hub (`softforge.redepronta.com`, `skills.redepronta.com`, `*.agy1.redepronta.com` e subdomínios `dev-*`). Os blocos antigos do SoftForge foram removidos do Nginx do host, que permanece ativo **exclusivamente para projetos não-SoftForge** (como `agy1.redepronta.com`). O SoftForge tem **zero dependência de Nginx** e o container Caddy (`web`) fica desativado via `profiles: ["web"]`.
+- **Fronteira estrita `Traefik → API` vs. Nginx:** o **Traefik** (`traefik_traefik` em Docker Swarm, portas `80`/`443` com Let's Encrypt) é a borda única para o SoftForge e o Skills Hub (`sf.redepronta.com`, `skills.redepronta.com`, `*.agy1.redepronta.com` e subdomínios `dev-*`). Os blocos antigos do SoftForge foram removidos do Nginx do host, que permanece ativo **exclusivamente para projetos não-SoftForge** (como `agy1.redepronta.com`). O SoftForge tem **zero dependência de Nginx** e o container Caddy (`web`) fica desativado via `profiles: ["web"]`.
 - **Camada de dados endurecida e isolada (`ADR-0017` / `N2B-B5Q`):**
   - **Produção via `softforge-prod_default`:** os containers de produção (`softforge-prod-api`, `worker`, `whatsapp-gateway`) não definem `POSTGRES_HOST`/`REDIS_HOST` no `.env.prod` e comunicam-se com `softforge-prod-postgres` (`softforge_db`) e `softforge-prod-redis` (DB `0`) diretamente pela rede interna `softforge-prod_default`.
-  - **PostgreSQL compartilhado com guardrails rígidos (`softforge-prod-postgres` / `pgvector/pgvector:pg16`):** produção utiliza `softforge_db` (preservando integração com `softforge-pty-bridge.py`), com `REVOKE ALL ON DATABASE softforge_db FROM PUBLIC`. O ambiente de **Staging** acessa exclusivamente o banco `softforge_dev` através da ponte interna `softforge-data` (`--internal`), utilizando a role **não-superuser** `softforge_dev` (dona dos schemas `public` e `whatsmeow`), bloqueada em `softforge_db` e limitada por recurso (`CONNECTION LIMIT 10`, `statement_timeout = '30s'`, `idle_in_transaction_session_timeout = '60s'`, `lock_timeout = '10s'`, `work_mem = '4MB'`, `temp_file_limit = '256MB'`).
+  - **PostgreSQL compartilhado com guardrails rígidos (`softforge-prod-postgres` / `pgvector/pgvector:pg16`):** produção utiliza `softforge_db` (preservando integração com `sf-pty-bridge.py`), com `REVOKE ALL ON DATABASE softforge_db FROM PUBLIC`. O ambiente de **Staging** acessa exclusivamente o banco `softforge_dev` através da ponte interna `softforge-data` (`--internal`), utilizando a role **não-superuser** `softforge_dev` (dona dos schemas `public` e `whatsmeow`), bloqueada em `softforge_db` e limitada por recurso (`CONNECTION LIMIT 10`, `statement_timeout = '30s'`, `idle_in_transaction_session_timeout = '60s'`, `lock_timeout = '10s'`, `work_mem = '4MB'`, `temp_file_limit = '256MB'`).
   - **Isolamento físico de Redis (`softforge-prod-redis` vs. `softforge-dev-redis`):** cada ambiente opera sua própria instância Redis na respectiva rede padrão (`softforge-prod_default` e `softforge-dev_default`), sem compartilhar instância nem anexar Redis à `softforge-data`. Quando Staging está parado (`staging-env.sh down`), `softforge-dev-redis` consome `0 MiB` de RAM e preserva o volume `softforge-dev_redisdata`.
   - **Rede interna `softforge-data` (`Internal=true`):** bridge interna sem acesso à internet e segregada do `traefik`, conectando exclusivamente `softforge-prod-postgres` ↔ `{softforge-dev-api, softforge-dev-worker, softforge-dev-whatsapp-gateway}`.
   - **Cobertura de backup (`db-backup.sh`):** como `db-backup.sh` executa `pg_dumpall` em `softforge-prod-postgres` e `SAVE` no Redis, produção (`softforge_db`), staging (`softforge_dev`) e roles são incluídos automaticamente no backup diário.
@@ -52,8 +52,8 @@ Os arquivos reais com segredos e overrides específicos da máquina permanecem f
 | [`../../docker-compose.sandbox.yml`](../../docker-compose.sandbox.yml) | Overlay sanitizado do **Sandbox de Código** (`target: dev`, API `:3012` + Vite `:5173`, Postgres/Redis locais, sem Traefik/`/var/repo`) | Sim |
 | [`../../.env.sandbox.example`](../../.env.sandbox.example) | Variáveis padrão do Sandbox local (`.env.sandbox` criado automaticamente por `sandbox.sh` e ignorado no Git) | Sim |
 | [`docker-compose.agy1.prod.example.yml`](./docker-compose.agy1.prod.example.yml) | Override sanitizado de produção (`softforge-prod-*`, `target: prod-spa`, loopback `3010`, `traefik` + `softforge-data` apenas em `postgres`) | Sim |
-| [`docker-compose.agy1.staging.example.yml`](./docker-compose.agy1.staging.example.yml) | Override sanitizado de **Staging** sob demanda (`4` containers: `api prod-spa`, `worker prod`, `whatsapp-gateway`, `softforge-dev-redis` dedicado; `/var/repo/dev-softforge.redepronta.com` escopado) | Sim |
-| [`softforge-site.example.yml`](./softforge-site.example.yml) | Configuração dinâmica sanitizada do Traefik (`softforge-site.yml` + `skills-site.yml`) apontando para `softforge-{prod,dev}-api:8000` | Sim |
+| [`docker-compose.agy1.staging.example.yml`](./docker-compose.agy1.staging.example.yml) | Override sanitizado de **Staging** sob demanda (`4` containers: `api prod-spa`, `worker prod`, `whatsapp-gateway`, `softforge-dev-redis` dedicado; `/var/repo/dev-sf.redepronta.com` escopado) | Sim |
+| [`sf-site.example.yml`](./sf-site.example.yml) | Configuração dinâmica sanitizada do Traefik (`sf-site.yml` + `skills-site.yml`) apontando para `softforge-{prod,dev}-api:8000` | Sim |
 | [`verify-data-isolation.sh`](./verify-data-isolation.sh) | Verificador determinístico de `softforge-data`, guardrails `pg_roles` (`softforge_dev`), isolamento físico Redis, `REPO_ROOT` escopado em staging e modo tolerante / `--require-staging` | Sim |
 | `.env.prod.example` / `.env.example` / `.env.sandbox.example` | Templates de variáveis de ambiente | Sim |
 | `docker-compose.agy1.yml` / `.env.prod` / `.env` / `.env.sandbox` | Overrides locais e segredos reais em execução | **Não (`.gitignore`)** |
@@ -65,11 +65,11 @@ Os arquivos reais com segredos e overrides específicos da máquina permanecem f
 | Nomes dos containers | `softforge-prod-*` (5), `softforge-dev-*` Staging (4 sob demanda) e `softforge-sandbox-*` Sandbox | Manter prefixos distintos ou usar Sandbox isolado para desenvolvimento rápido |
 | Banco / Redis | Prod: `softforge_db` + `softforge-prod-redis` · Staging: `softforge_dev` + `softforge-dev-redis` · Sandbox: `softforge_sandbox` + Redis locais | Omitir `POSTGRES_HOST`/`REDIS_HOST` para usar `postgres`/`redis` locais standalone |
 | Portas loopback na API | `127.0.0.1:3010:8000` (prod), `127.0.0.1:3011:8000` (staging), `127.0.0.1:3012:8000` + `:5173` (sandbox) | Ajustar `SANDBOX_*_PORT` em `.env.sandbox` ou `3010`/`3011` se ocupadas |
-| Acervo persistente (`REPO_ROOT`) | Prod: `/var/repo/softforge.redepronta.com` · Staging: `/var/repo/dev-softforge.redepronta.com` (escopado) · Sandbox: `/app/.sandbox/repo` | Ajustar `REPO_ROOT` no compose/env e criar diretório equivalente para o UID `10001` (`app`) |
+| Acervo persistente (`REPO_ROOT`) | Prod: `/var/repo/sf.redepronta.com` · Staging: `/var/repo/dev-sf.redepronta.com` (escopado) · Sandbox: `/app/.sandbox/repo` | Ajustar `REPO_ROOT` no compose/env e criar diretório equivalente para o UID `10001` (`app`) |
 | Redes externas do compose | `traefik` (overlay Swarm attachable) + `softforge-data` (bridge `--internal`) | Criar com `docker network create --driver overlay --attachable traefik` e `--driver bridge --internal softforge-data` |
-| Roteamento dinâmico Traefik | `/srv/docker/core/traefik/dynamic/{softforge-site,skills-site}.yml` | Substituir `Host(...)` e `certResolver` pelos domínios do novo servidor |
+| Roteamento dinâmico Traefik | `/srv/docker/core/traefik/dynamic/{sf-site,skills-site}.yml` | Substituir `Host(...)` e `certResolver` pelos domínios do novo servidor |
 
-Em produção no `agy1`, o script `/home/mol/Dev/CoreDebian/scripts/host/atualizar-producao.sh` preserva essas configurações em `/var/www/softforge.redepronta.com/docker-compose.agy1.yml` e separa estritamente a **camada de dados** (`postgres`, `redis`) da **camada de aplicação** (`api`, `worker`, `whatsapp-gateway`).
+Em produção no `agy1`, o script `/home/mol/Dev/CoreDebian/scripts/host/atualizar-producao.sh` preserva essas configurações em `/var/www/sf.redepronta.com/docker-compose.agy1.yml` e separa estritamente a **camada de dados** (`postgres`, `redis`) da **camada de aplicação** (`api`, `worker`, `whatsapp-gateway`).
 
 ### Promoção Protegida, Janela de Manutenção e Política de Disponibilidade
 
@@ -77,7 +77,7 @@ Em produção no `agy1`, o script `/home/mol/Dev/CoreDebian/scripts/host/atualiz
    - `atualizar-producao.sh` detecta drift de composição via `docker compose ... up -d --dry-run postgres redis` (tanto no `--dry-run` do script quanto na promoção real) e emite `[AVISO]` sem bloquear o deploy da API caso exista mudança pendente em `postgres`/`redis`.
    - Em deploys normais, os serviços de dados são garantidos com `up -d --no-recreate postgres redis`, redes declaradas faltantes são conectadas **a quente** via `docker network connect` (lendo `docker compose ... config --format json`) e o script aguarda `softforge-prod-postgres` e `softforge-prod-redis` ficarem `healthy` antes de subir exclusivamente a aplicação (`up -d --no-deps api worker whatsapp-gateway`).
 2. **Janela de manutenção intencional (`--allow-data-recreate`):**
-   - Quando houver mudança estrutural que realmente exija recriar `softforge-prod-postgres` ou `softforge-prod-redis` (ex.: upgrade de imagem ou flags de inicialização), execute `/home/mol/Dev/CoreDebian/scripts/host/atualizar-producao.sh --allow-data-recreate softforge.redepronta.com` (flag também aceita e repassada por `promover-versao.sh`).
+   - Quando houver mudança estrutural que realmente exija recriar `softforge-prod-postgres` ou `softforge-prod-redis` (ex.: upgrade de imagem ou flags de inicialização), execute `/home/mol/Dev/CoreDebian/scripts/host/atualizar-producao.sh --allow-data-recreate sf.redepronta.com` (flag também aceita e repassada por `promover-versao.sh`).
    - Com `--allow-data-recreate`, o script exige que o backup canônico completo (`/home/mol/Dev/CoreDebian/.agents/skills/data-backup-ops/scripts/db-backup.sh`) conclua via `sudo` em modo **fail-fast** antes de recriar `postgres`/`redis`.
 3. **Política de comunicação de disponibilidade (réplica única):**
    - Como `softforge-prod-api` roda em réplica única no `agy1`, **evite afirmar "zero downtime" absoluto** em notas de release ou ADRs.
@@ -107,7 +107,7 @@ bash deploy/local/sandbox.sh reset
 
 ### 3.2. Staging de Homologação (`deploy/agy1/staging-env.sh`)
 
-A stack de staging `softforge-dev-*` (4 containers: `api` `prod-spa`, `worker` `prod`, `whatsapp-gateway`, `softforge-dev-redis`) permanece **parada por padrão** fora das janelas de homologação e utiliza `softforge-prod-postgres` (`softforge_dev`) via `softforge-data` com `/var/repo/dev-softforge.redepronta.com` escopado:
+A stack de staging `softforge-dev-*` (4 containers: `api` `prod-spa`, `worker` `prod`, `whatsapp-gateway`, `softforge-dev-redis`) permanece **parada por padrão** fora das janelas de homologação e utiliza `softforge-prod-postgres` (`softforge_dev`) via `softforge-data` com `/var/repo/dev-sf.redepronta.com` escopado:
 
 ```bash
 # Compilar prod-spa + prod, subir os 4 containers de staging, rodar alembic e validar Traefik
@@ -186,10 +186,10 @@ Siga os passos abaixo para reproduzir a topologia `Traefik → API` em um novo s
    cp .env.prod.example .env.prod && chmod 600 .env.prod
    # Gere SECRET_KEY, WHATSAPP_WEBHOOK_SECRET e POSTGRES_PASSWORD com: openssl rand -hex 32
    cp deploy/agy1/docker-compose.agy1.prod.example.yml docker-compose.agy1.yml
-   # Se o domínio não for softforge.redepronta.com, atualize os bind mounts em /var/repo/... no docker-compose.agy1.yml
+   # Se o domínio não for sf.redepronta.com, atualize os bind mounts em /var/repo/... no docker-compose.agy1.yml
    ```
 4. **Configurar provedor dinâmico do Traefik:**
-   - Copie [`softforge-site.example.yml`](./softforge-site.example.yml) para a pasta de arquivos dinâmicos do Traefik, ajuste os `Host(...)` e mantenha os upstreams apontando diretamente para `http://softforge-prod-api:8000` (sem Nginx nem Caddy intermediários).
+   - Copie [`sf-site.example.yml`](./sf-site.example.yml) para a pasta de arquivos dinâmicos do Traefik, ajuste os `Host(...)` e mantenha os upstreams apontando diretamente para `http://softforge-prod-api:8000` (sem Nginx nem Caddy intermediários).
 5. **Validar templates, subir stack e rodar migrações:**
    ```bash
    bash deploy/agy1/verify-topology.sh
@@ -223,14 +223,14 @@ Em caso de necessidade de retornar temporariamente ao Caddy em `prod` ou `dev`:
    ```bash
    docker compose -p softforge-<env> --env-file .env.prod -f docker-compose.yml -f docker-compose.agy1.yml --profile web up -d web
    ```
-3. Restaurar os arquivos de Traefik (`/srv/docker/core/traefik/dynamic/{softforge-site,skills-site}.yml`) e `docker-compose.agy1.yml` a partir do backup em `/var/repo/dev-softforge.redepronta.com/backups/utv-qpc-*`.
+3. Restaurar os arquivos de Traefik (`/srv/docker/core/traefik/dynamic/{sf-site,skills-site}.yml`) e `docker-compose.agy1.yml` a partir do backup em `/var/repo/dev-sf.redepronta.com/backups/utv-qpc-*`.
 4. Subir novamente `docker compose ... up -d` e validar `/health`. Nenhum dado ou schema é alterado.
 
 ### Rollback do Minimalismo Nível 2 (`dev` com Postgres local dedicado)
 
 Caso seja necessário retornar o ambiente `dev` ao container Postgres local isolado (`softforge-dev-redis` já é dedicado no perfil padrão):
 
-1. Restaurar `.env.prod` e `docker-compose.agy1.yml` em `/var/www/dev-softforge.redepronta.com` a partir de `/var/repo/dev-softforge.redepronta.com/backups/f9j-3v2-pre-cutover/`.
+1. Restaurar `.env.prod` e `docker-compose.agy1.yml` em `/var/www/dev-sf.redepronta.com` a partir de `/var/repo/dev-sf.redepronta.com/backups/f9j-3v2-pre-cutover/`.
 2. Subir o serviço `postgres` local utilizando os volumes `softforge-dev_pgdata` e `softforge-dev_redisdata` preservados:
    ```bash
    COMPOSE_PROFILES=local-data docker compose -p softforge-dev --env-file .env.prod -f docker-compose.yml -f docker-compose.agy1.yml up -d

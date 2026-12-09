@@ -5,13 +5,13 @@ description: "Rotina de observação e monitoramento de logs do SoftForge dispar
 
 # Observador do SoftForge — `/sf-observa`
 
-Skill que materializa o comando **`/sf-observa`**: rotina manual (sob demanda) de **monitoramento de logs** do projeto `softforge.redepronta.com`, no papel de observador de melhorias. Nunca executa sozinha; só quando o usuário digitar o comando ou pedir na sessão.
+Skill que materializa o comando **`/sf-observa`**: rotina manual (sob demanda) de **monitoramento de logs** do projeto `sf.redepronta.com`, no papel de observador de melhorias. Nunca executa sozinha; só quando o usuário digitar o comando ou pedir na sessão.
 
 **Princípio central:** a verificação de logs contempla **produção primeiro** (uso do sistema em produção: containers `softforge-prod-*`, incidentes de negócio persistidos, erros 5xx/`unhealthy`), **depois desenvolvimento** (features novas, guardrails). Não é só "olhar o dev".
 
-**Regra de escopo (obrigatória):** o observador do SoftForge cobre **somente o SoftForge** (containers `softforge-*` prod e dev + infra adjacente LEVE: `softforge-prod-postgres`/`softforge-prod-redis`). **NÃO** varrer outros projetos, nem containers/volumes/redes fora do namespace `softforge`, nem fazer inventário do host todo — mesmo que o usuário peça algo genérico. Fora do diretório `/var/www/dev-softforge.redepronta.com` o escopo pode mudar; quando estiver aqui, é só SoftForge.
+**Regra de escopo (obrigatória):** o observador do SoftForge cobre **somente o SoftForge** (containers `softforge-*` prod e dev + infra adjacente LEVE: `softforge-prod-postgres`/`softforge-prod-redis`). **NÃO** varrer outros projetos, nem containers/volumes/redes fora do namespace `softforge`, nem fazer inventário do host todo — mesmo que o usuário peça algo genérico. Fora do diretório `/var/www/dev-sf.redepronta.com` o escopo pode mudar; quando estiver aqui, é só SoftForge.
 
-**Falso-positivo de healthcheck (tratamento automático):** o bridge (`softforge-pty-bridge.py` no CoreDebian) marca `healthcheck_mismatch: true` em containers cujo healthcheck aponta para uma URL HTTP numa porta que o container **não expõe** (caso clássico: worker herdando o `/health` da API na 8000 — o worker não serve HTTP). O observador rebaixa isso para nota LOW de correção de compose, **não** para HIGH/CRITICAL — crítico fica reservado para `unhealthy` REAL (porta exposta e mesmo assim sem resposta). Sinais de `unhealthy` sem `healthcheck_mismatch` são reais e viram prioridade HIGH.
+**Falso-positivo de healthcheck (tratamento automático):** o bridge (`sf-pty-bridge.py` no CoreDebian) marca `healthcheck_mismatch: true` em containers cujo healthcheck aponta para uma URL HTTP numa porta que o container **não expõe** (caso clássico: worker herdando o `/health` da API na 8000 — o worker não serve HTTP). O observador rebaixa isso para nota LOW de correção de compose, **não** para HIGH/CRITICAL — crítico fica reservado para `unhealthy` REAL (porta exposta e mesmo assim sem resposta). Sinais de `unhealthy` sem `healthcheck_mismatch` são reais e viram prioridade HIGH.
 
 ---
 
@@ -72,5 +72,5 @@ Formato mínimo do relatório (curto, PT-BR):
 5. Entregar relatório curto com prioridades. **Não** abrir tarefa nem corrigir sem o usuário pedir.
 
 ## Registro
-- Cada execução pode ser registrada no Change-log do projeto no Obsidian (`5. Agêntico/Projetos/softforge.redepronta.com/Change-log.md`, seção Observações/Logs) se relevante.
+- Cada execução pode ser registrada no Change-log do projeto no Obsidian (`5. Agêntico/Projetos/sf.redepronta.com/Change-log.md`, seção Observações/Logs) se relevante.
 - Manter `git status` limpo após a observação.
