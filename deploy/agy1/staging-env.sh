@@ -91,7 +91,7 @@ cmd_up() {
     "${LIMITS_SCRIPT}" >/dev/null 2>&1 || true
   fi
 
-  echo "[staging-env] Aplicando migrações Alembic no banco de staging (`softforge_dev`)..."
+  echo "[staging-env] Aplicando migrações Alembic no banco de staging ('softforge_dev')..."
   docker exec -w /app softforge-dev-api python -m alembic -c alembic.ini upgrade heads
 
   echo "[staging-env] Aguardando softforge-dev-api (127.0.0.1:3011), /health e borda Traefik..."
