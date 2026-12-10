@@ -267,6 +267,9 @@ class ConversaThreadMessage(Base):
     """Mensagem individual dentro de uma conversa 1:1 da Caixa de Entrada do App Conversa."""
 
     __tablename__ = "conversa_thread_messages"
+    __table_args__ = (
+        UniqueConstraint("workspace_id", "code", name="uq_conversa_thread_messages_ws_code"),
+    )
 
     workspace_id: Mapped[uuid.UUID] = mapped_column(
         Uuid(as_uuid=True),
@@ -279,6 +282,11 @@ class ConversaThreadMessage(Base):
         ForeignKey("conversa_threads.id", ondelete="CASCADE"),
         index=True,
         nullable=False,
+    )
+    code: Mapped[str | None] = mapped_column(
+        String(24),
+        index=True,
+        nullable=True,
     )
     direction: Mapped[str] = mapped_column(
         String(20),
@@ -431,6 +439,9 @@ class ConversaWhatsAppGroupMessage(Base):
     """Mensagem capturada ou enviada em um grupo de WhatsApp no App Conversa."""
 
     __tablename__ = "conversa_whatsapp_group_messages"
+    __table_args__ = (
+        UniqueConstraint("workspace_id", "code", name="uq_conversa_group_messages_ws_code"),
+    )
 
     workspace_id: Mapped[uuid.UUID] = mapped_column(
         Uuid(as_uuid=True),
@@ -443,6 +454,11 @@ class ConversaWhatsAppGroupMessage(Base):
         ForeignKey("conversa_whatsapp_groups.id", ondelete="CASCADE"),
         index=True,
         nullable=False,
+    )
+    code: Mapped[str | None] = mapped_column(
+        String(24),
+        index=True,
+        nullable=True,
     )
     sender_jid: Mapped[str] = mapped_column(String(140), nullable=False)
     sender_name: Mapped[str] = mapped_column(String(160), nullable=False)

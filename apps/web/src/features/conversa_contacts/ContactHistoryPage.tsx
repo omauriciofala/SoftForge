@@ -46,7 +46,12 @@ import {
   downloadChatMediaFile,
   matchesLastMessageSearch,
 } from "@/features/conversa_inbox/components/chatMediaPresentation";
-import { ChatBubbleHoverMenu } from "@/features/conversa_inbox/components/chatReplyAndMentionUtils";
+import {
+  ChatBubbleHoverMenu,
+  formatMessageCode,
+  resolveCopyableMessageText,
+  useChatBubbleCopyFeedback,
+} from "@/features/conversa_inbox/components/chatReplyAndMentionUtils";
 import { ChatFormattedBody } from "@/features/conversa_inbox/components/ChatFormattedBody";
 import { useExclusiveMediaPlayback } from "@/features/conversa_inbox/components/exclusiveMediaPlayback";
 import {
@@ -94,6 +99,7 @@ interface ContactThreadSessionItem {
 
 interface ThreadHistoryMessageItem {
   id: string;
+  code?: string | null;
   thread_id: string;
   direction: "inbound" | "outbound";
   sender_type: string;
@@ -116,6 +122,8 @@ interface ThreadHistoryMessageItem {
   delivered_at?: string | null;
   read_at?: string | null;
   played_at?: string | null;
+  transcription_text?: string | null;
+  transcription_status?: string | null;
   created_at: string;
 }
 
@@ -180,6 +188,7 @@ export const ContactHistoryPage: React.FC<ContactHistoryPageProps> = ({
 
   const [sessionFilter, setSessionFilter] = useState("");
   const [messageSearch, setMessageSearch] = useState("");
+  const { copyMessageText, copyMessageId, getFeedbackLabel } = useChatBubbleCopyFeedback();
 
   const [isGalleryOpen, setIsGalleryOpen] = useState(false);
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
@@ -316,7 +325,12 @@ export const ContactHistoryPage: React.FC<ContactHistoryPageProps> = ({
   const visibleMessages = useMemo(() => {
     const q = messageSearch.trim().toLowerCase();
     if (!q) return messages;
-    return messages.filter((m) => (m.body || "").toLowerCase().includes(q));
+    return messages.filter(
+      (m) =>
+        (m.body || "").toLowerCase().includes(q) ||
+        (m.code || "").toLowerCase().includes(q) ||
+        formatMessageCode(m).toLowerCase().includes(q)
+    );
   }, [messages, messageSearch]);
 
   const gallery = useMemo(
@@ -641,6 +655,20 @@ export const ContactHistoryPage: React.FC<ContactHistoryPageProps> = ({
                         const studioChildren = entry.messages.filter(
                           (child) => child.stored_file_id && !child.media_deleted
                         );
+                        const albumCode = formatMessageCode(primary);
+                        const albumCodesList = entry.messages
+                          .map(formatMessageCode)
+                          .filter(Boolean);
+                        const albumCodeTitle =
+                          albumCodesList.length > 1
+                            ? `Copiar ID ${albumCode} (álbum: ${albumCodesList.join(", ")})`
+                            : albumCode
+                              ? `Copiar ID ${albumCode}`
+                              : undefined;
+                        const albumCopyText = resolveCopyableMessageText({
+                          messageType: "image",
+                          sharedCaption: entry.sharedCaption,
+                        });
 
                         return (
                           <React.Fragment key={primary.id}>
@@ -660,6 +688,14 @@ export const ContactHistoryPage: React.FC<ContactHistoryPageProps> = ({
                                 )}
                               >
                                 <ChatBubbleHoverMenu
+                                  onCopyMessage={
+                                    albumCopyText
+                                      ? () => copyMessageText(primary.id, albumCopyText)
+                                      : undefined
+                                  }
+                                  onCopyMessageId={
+                                    albumCode ? () => copyMessageId(primary.id, albumCode) : undefined
+                                  }
                                   onOpenStorageStudio={
                                     studioChildren.length > 0
                                       ? () =>
@@ -739,6 +775,12 @@ export const ContactHistoryPage: React.FC<ContactHistoryPageProps> = ({
                                   deliveredAt={entry.lastMessage.delivered_at}
                                   readAt={entry.lastMessage.read_at}
                                   playedAt={entry.lastMessage.played_at}
+                                  messageCode={albumCode || null}
+                                  messageCodeTitle={albumCodeTitle}
+                                  onCopyMessageCode={
+                                    albumCode ? () => copyMessageId(primary.id, albumCode) : undefined
+                                  }
+                                  copiedFeedbackLabel={getFeedbackLabel(primary.id)}
                                 />
                               </div>
                             </div>
@@ -773,6 +815,15 @@ export const ContactHistoryPage: React.FC<ContactHistoryPageProps> = ({
                             Boolean(docMeta) &&
                             isPdfDocument(docMeta?.ext, m.media_mime_type) &&
                             Boolean(m.media_thumbnail_url)));
+                      const msgCode = formatMessageCode(m);
+                      const msgCopyText = resolveCopyableMessageText({
+                        messageType: m.message_type,
+                        body: m.body,
+                        caption: singleMediaCaption,
+                        docCaption: docMeta?.caption,
+                        transcriptionStatus: m.transcription_status,
+                        transcriptionText: m.transcription_text,
+                      });
 
                       return (
                         <React.Fragment key={m.id}>
@@ -790,6 +841,12 @@ export const ContactHistoryPage: React.FC<ContactHistoryPageProps> = ({
                             )}
                           >
                             <ChatBubbleHoverMenu
+                              onCopyMessage={
+                                msgCopyText ? () => copyMessageText(m.id, msgCopyText) : undefined
+                              }
+                              onCopyMessageId={
+                                msgCode ? () => copyMessageId(m.id, msgCode) : undefined
+                              }
                               onDownload={
                                 m.media_url &&
                                 !m.media_deleted &&
@@ -950,6 +1007,11 @@ export const ContactHistoryPage: React.FC<ContactHistoryPageProps> = ({
                               readAt={m.read_at}
                               playedAt={m.played_at}
                               isAudio={m.message_type === "audio"}
+                              messageCode={msgCode || null}
+                              onCopyMessageCode={
+                                msgCode ? () => copyMessageId(m.id, msgCode) : undefined
+                              }
+                              copiedFeedbackLabel={getFeedbackLabel(m.id)}
                             />
                           </div>
                           </div>

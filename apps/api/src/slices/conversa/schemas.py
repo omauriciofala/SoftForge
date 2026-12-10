@@ -347,6 +347,7 @@ class ConversaThreadMessageResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: uuid.UUID
+    code: str = ""
     workspace_id: uuid.UUID
     thread_id: uuid.UUID
     direction: str
@@ -383,6 +384,17 @@ class ConversaThreadMessageResponse(BaseModel):
     transcribed_at: datetime | None = None
     reactions_json: dict[str, Any] = Field(default_factory=dict)
     created_at: datetime
+
+    @field_validator("code", mode="before")
+    @classmethod
+    def _coerce_none_code(cls, value: Any) -> str:
+        return "" if value is None else str(value)
+
+    @model_validator(mode="after")
+    def _ensure_message_code(self) -> "ConversaThreadMessageResponse":
+        clean = (self.code or "").strip().upper()
+        self.code = clean if clean else f"MSG-{self.id.hex[:6].upper()}"
+        return self
 
 
 class ConversaTranscribeAudioRequest(BaseModel):
@@ -554,6 +566,7 @@ class ConversaGroupMessageResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: uuid.UUID
+    code: str = ""
     workspace_id: uuid.UUID
     group_id: uuid.UUID
     sender_jid: str
@@ -592,6 +605,28 @@ class ConversaGroupMessageResponse(BaseModel):
     transcribed_at: datetime | None = None
     reactions_json: dict[str, Any] = Field(default_factory=dict)
     created_at: datetime
+
+    @field_validator("code", mode="before")
+    @classmethod
+    def _coerce_none_code(cls, value: Any) -> str:
+        return "" if value is None else str(value)
+
+    @model_validator(mode="after")
+    def _ensure_message_code(self) -> "ConversaGroupMessageResponse":
+        clean = (self.code or "").strip().upper()
+        self.code = clean if clean else f"MSG-{self.id.hex[:6].upper()}"
+        return self
+
+
+class ConversaMessageByRefResponse(BaseModel):
+    scope: Literal["thread", "group"]
+    code: str
+    thread_id: uuid.UUID | None = None
+    thread_code: str | None = None
+    group_id: uuid.UUID | None = None
+    group_subject: str | None = None
+    thread_message: ConversaThreadMessageResponse | None = None
+    group_message: ConversaGroupMessageResponse | None = None
 
 
 class ConversaGroupOpenDirectChatRequest(BaseModel):

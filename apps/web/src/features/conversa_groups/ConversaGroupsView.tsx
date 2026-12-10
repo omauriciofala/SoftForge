@@ -74,11 +74,14 @@ import {
   ChatBubbleHoverMenu,
   ChatBubbleQuotedCard,
   type ClickableGroupSenderTarget,
+  formatMessageCode,
   type GroupMentionParticipant,
   type QuotedReplyDraft,
   resolveClickableGroupSenderTarget,
+  resolveCopyableMessageText,
   resolveGroupMessageSenderDisplayName,
   resolveGroupQuotedSenderDisplayName,
+  useChatBubbleCopyFeedback,
 } from "@/features/conversa_inbox/components/chatReplyAndMentionUtils";
 import {
   buildForwardPayloadFromMessages,
@@ -218,6 +221,7 @@ function matchesGroupRef(
 
 interface ConversaGroupMessageItem {
   id: string;
+  code?: string | null;
   group_id: string;
   sender_jid: string;
   sender_name: string;
@@ -316,7 +320,7 @@ function buildGroupMessagesSignature(items: ConversaGroupMessageItem[]): string 
     .slice(-20)
     .map(
       (m) =>
-        `${m.id}:${m.status || "sent"}:${m.delivered_at || ""}:${m.read_at || ""}:${m.played_at || ""}:${Object.keys(m.receipts_json || {}).length}:${countMessageReactions(m.reactions_json)}:${JSON.stringify(m.reactions_json || {})}:${m.media_deleted ? 1 : 0}:${m.stored_file_code || ""}:${m.media_url || ""}:${m.media_thumbnail_url || ""}:${m.media_page_count ?? ""}:${m.quoted_message_id || ""}:${m.body.slice(0, 64)}:${Object.keys(m.metadata_json || {}).length}:${m.transcription_status || ""}:${(m.transcription_text || "").slice(0, 32)}`
+        `${m.id}:${m.code || ""}:${m.status || "sent"}:${m.delivered_at || ""}:${m.read_at || ""}:${m.played_at || ""}:${Object.keys(m.receipts_json || {}).length}:${countMessageReactions(m.reactions_json)}:${JSON.stringify(m.reactions_json || {})}:${m.media_deleted ? 1 : 0}:${m.stored_file_code || ""}:${m.media_url || ""}:${m.media_thumbnail_url || ""}:${m.media_page_count ?? ""}:${m.quoted_message_id || ""}:${m.body.slice(0, 64)}:${Object.keys(m.metadata_json || {}).length}:${m.transcription_status || ""}:${(m.transcription_text || "").slice(0, 32)}`
     )
     .join(",");
   return `${items.length}|${transcribedCount}|${receiptsTotal}|${reactionsTotal}|${statusDigest.d}:${statusDigest.r}:${statusDigest.p}:${statusDigest.f}|${first.id}|${last.id}|${tail}`;
@@ -560,6 +564,7 @@ const GroupMessageTimeline: React.FC<GroupMessageTimelineProps> = React.memo(
     onSaveStickerToPack,
   }) => {
     const audioHandlesRef = useRef<Map<string, ChatAudioPlaybackHandle>>(new Map());
+    const { copyMessageText, copyMessageId, getFeedbackLabel } = useChatBubbleCopyFeedback();
     const registerAudioHandle = useCallback(
       (msgId: string, handle: ChatAudioPlaybackHandle | null) => {
         if (handle) {
@@ -671,6 +676,18 @@ const GroupMessageTimeline: React.FC<GroupMessageTimelineProps> = React.memo(
                     (c) => !resolveContactInDirectory(c, contactCards.directory).existsInBase
                   )
                 : [];
+            const albumCode = formatMessageCode(primary);
+            const albumCodesList = entry.messages.map(formatMessageCode).filter(Boolean);
+            const albumCodeTitle =
+              albumCodesList.length > 1
+                ? `Copiar ID ${albumCode} (álbum: ${albumCodesList.join(", ")})`
+                : albumCode
+                  ? `Copiar ID ${albumCode}`
+                  : undefined;
+            const albumCopyText = resolveCopyableMessageText({
+              messageType: "image",
+              sharedCaption: entry.sharedCaption,
+            });
 
             return (
               <React.Fragment key={primary.id}>
@@ -694,6 +711,14 @@ const GroupMessageTimeline: React.FC<GroupMessageTimelineProps> = React.memo(
                   >
                     <ChatBubbleHoverMenu
                       onReply={canSendMessages ? () => onReplyMessage(primary) : undefined}
+                      onCopyMessage={
+                        albumCopyText
+                          ? () => copyMessageText(primary.id, albumCopyText)
+                          : undefined
+                      }
+                      onCopyMessageId={
+                        albumCode ? () => copyMessageId(primary.id, albumCode) : undefined
+                      }
                       onForward={
                         entry.messages.some((c) => !c.media_deleted)
                           ? () => onForwardMessage(entry.messages.filter((c) => !c.media_deleted))
@@ -833,6 +858,12 @@ const GroupMessageTimeline: React.FC<GroupMessageTimelineProps> = React.memo(
                       onClickStatus={
                         isOutbound ? () => onShowMessageInfo(entry.lastMessage) : undefined
                       }
+                      messageCode={albumCode || null}
+                      messageCodeTitle={albumCodeTitle}
+                      onCopyMessageCode={
+                        albumCode ? () => copyMessageId(primary.id, albumCode) : undefined
+                      }
+                      copiedFeedbackLabel={getFeedbackLabel(primary.id)}
                     />
                   </div>
                 </div>
@@ -890,6 +921,15 @@ const GroupMessageTimeline: React.FC<GroupMessageTimelineProps> = React.memo(
           const isStickerFav = Boolean(
             m.stored_file_id && favoriteStickerIds.has(m.stored_file_id)
           );
+          const msgCode = formatMessageCode(m);
+          const msgCopyText = resolveCopyableMessageText({
+            messageType: m.message_type,
+            body: m.body,
+            caption: singleMediaCaption,
+            docCaption: docMeta?.caption,
+            transcriptionStatus: m.transcription_status,
+            transcriptionText: m.transcription_text,
+          });
 
           return (
             <React.Fragment key={m.id}>
@@ -914,6 +954,10 @@ const GroupMessageTimeline: React.FC<GroupMessageTimelineProps> = React.memo(
               >
                 <ChatBubbleHoverMenu
                   onReply={canSendMessages ? () => onReplyMessage(m) : undefined}
+                  onCopyMessage={
+                    msgCopyText ? () => copyMessageText(m.id, msgCopyText) : undefined
+                  }
+                  onCopyMessageId={msgCode ? () => copyMessageId(m.id, msgCode) : undefined}
                   onForward={!m.media_deleted ? () => onForwardMessage([m]) : undefined}
                   onReactEmoji={
                     canReactThisMessage ? (emoji) => onReactMessage(m, emoji) : undefined
@@ -1178,6 +1222,9 @@ const GroupMessageTimeline: React.FC<GroupMessageTimelineProps> = React.memo(
                       ? () => onShowMessageInfo(m)
                       : undefined
                   }
+                  messageCode={msgCode || null}
+                  onCopyMessageCode={msgCode ? () => copyMessageId(m.id, msgCode) : undefined}
+                  copiedFeedbackLabel={getFeedbackLabel(m.id)}
                 />
               </div>
               <ChatMessageReactionsBar
@@ -3855,6 +3902,7 @@ export const ConversaGroupsView: React.FC<ConversaGroupsViewProps> = ({
           messageInfoTarget ? buildMessageReplyPreviewText(messageInfoTarget) : ""
         }
         sentAt={messageInfoTarget?.created_at}
+        messageCode={messageInfoTarget ? formatMessageCode(messageInfoTarget) : null}
         status={messageInfoTarget?.status}
         deliveredAt={messageInfoTarget?.delivered_at}
         readAt={messageInfoTarget?.read_at}

@@ -11,6 +11,7 @@ import React, {
 import {
   IconAccessible,
   IconArrowDown,
+  IconCheck,
   IconMinus,
   IconPlus,
   IconRotateClockwise,
@@ -130,10 +131,14 @@ export interface ChatBubbleTimestampProps {
   groupReceiptSummary?: GroupReceiptSummary | null;
   errorMessage?: string | null;
   onClickStatus?: () => void;
+  messageCode?: string | null;
+  messageCodeTitle?: string;
+  onCopyMessageCode?: () => void;
+  copiedFeedbackLabel?: string | null;
   className?: string;
 }
 
-/** Carimbo DD/MM/AA - HH:MM no rodapé do balão (com ticks opcionais em mensagens outbound). */
+/** Carimbo MSG-XXXXXX · DD/MM/AA - HH:MM no rodapé do balão (com ticks opcionais em mensagens outbound). */
 export const ChatBubbleTimestamp: React.FC<ChatBubbleTimestampProps> = React.memo(
   ({
     isoDate,
@@ -148,11 +153,27 @@ export const ChatBubbleTimestamp: React.FC<ChatBubbleTimestampProps> = React.mem
     groupReceiptSummary,
     errorMessage,
     onClickStatus,
+    messageCode,
+    messageCodeTitle,
+    onCopyMessageCode,
+    copiedFeedbackLabel,
     className,
   }) => {
     const formatted = formatChatBubbleTimestamp(isoDate);
+    const [localIdCopied, setLocalIdCopied] = useState(false);
+    const localCopyTimerRef = useRef<number | null>(null);
+
+    useEffect(() => {
+      return () => {
+        if (localCopyTimerRef.current !== null) {
+          window.clearTimeout(localCopyTimerRef.current);
+        }
+      };
+    }, []);
+
     if (!formatted) return null;
 
+    const cleanCode = (messageCode || "").trim();
     const showTicks = direction === "outbound" && Boolean(status);
     const ticksNode = showTicks ? (
       <ChatMessageStatusTicks
@@ -175,39 +196,87 @@ export const ChatBubbleTimestamp: React.FC<ChatBubbleTimestampProps> = React.mem
       />
     ) : null;
 
-    if (firstDayMessageId && onJumpToFirstOfDay) {
-      return (
-        <div className={cn("flex items-center justify-end gap-1", className)}>
-          <button
-            type="button"
-            data-testid="chat-bubble-timestamp-btn"
-            onClick={(e) => {
-              e.stopPropagation();
-              onJumpToFirstOfDay(firstDayMessageId);
-            }}
-            title="Ir para a primeira mensagem deste dia"
-            aria-label={`Data e hora ${formatted} — Ir para a primeira mensagem deste dia`}
-            className="text-[10px] opacity-75 hover:opacity-100 hover:underline focus-visible:opacity-100 focus-visible:underline focus-visible:outline-none font-mono cursor-pointer transition-opacity text-right"
-          >
-            {formatted}
-          </button>
-          {ticksNode}
-        </div>
-      );
-    }
+    const handleStampCopy = (e: React.MouseEvent<HTMLButtonElement>) => {
+      e.stopPropagation();
+      if (!cleanCode) return;
+      if (onCopyMessageCode) {
+        onCopyMessageCode();
+      } else if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+        void navigator.clipboard.writeText(cleanCode);
+      }
+      setLocalIdCopied(true);
+      if (localCopyTimerRef.current !== null) {
+        window.clearTimeout(localCopyTimerRef.current);
+      }
+      localCopyTimerRef.current = window.setTimeout(() => {
+        setLocalIdCopied(false);
+      }, 2000);
+    };
 
-    if (ticksNode) {
+    const idStampNode = cleanCode ? (
+      <>
+        <button
+          type="button"
+          data-testid="chat-bubble-id-stamp"
+          onClick={handleStampCopy}
+          title={messageCodeTitle || `Copiar ID ${cleanCode}`}
+          aria-label={`Copiar ID da mensagem ${cleanCode}`}
+          className="inline-flex items-center gap-0.5 text-[10px] font-mono opacity-65 hover:opacity-100 hover:underline focus-visible:opacity-100 focus-visible:outline-none cursor-pointer transition-opacity"
+        >
+          {localIdCopied && (
+            <IconCheck size={10} className="text-emerald-600 dark:text-emerald-400 shrink-0" />
+          )}
+          <span>{cleanCode}</span>
+        </button>
+        <span aria-hidden="true" className="text-[10px] opacity-45 select-none">
+          ·
+        </span>
+      </>
+    ) : null;
+
+    const feedbackNode = copiedFeedbackLabel ? (
+      <span
+        data-testid="chat-bubble-copy-feedback"
+        className="inline-flex items-center gap-0.5 text-[10px] font-medium text-emerald-600 dark:text-emerald-400 mr-0.5"
+      >
+        <IconCheck size={10} className="shrink-0" />
+        <span>{copiedFeedbackLabel}</span>
+      </span>
+    ) : null;
+
+    const timeNode =
+      firstDayMessageId && onJumpToFirstOfDay ? (
+        <button
+          type="button"
+          data-testid="chat-bubble-timestamp-btn"
+          onClick={(e) => {
+            e.stopPropagation();
+            onJumpToFirstOfDay(firstDayMessageId);
+          }}
+          title="Ir para a primeira mensagem deste dia"
+          aria-label={`Data e hora ${formatted} — Ir para a primeira mensagem deste dia`}
+          className="text-[10px] opacity-75 hover:opacity-100 hover:underline focus-visible:opacity-100 focus-visible:underline focus-visible:outline-none font-mono cursor-pointer transition-opacity text-right"
+        >
+          {formatted}
+        </button>
+      ) : (
+        <span className="text-[10px] opacity-75 font-mono">{formatted}</span>
+      );
+
+    if (!cleanCode && !copiedFeedbackLabel && !ticksNode && !(firstDayMessageId && onJumpToFirstOfDay)) {
       return (
-        <div className={cn("flex items-center justify-end gap-1", className)}>
-          <span className="text-[10px] opacity-75 font-mono">{formatted}</span>
-          {ticksNode}
+        <div className={cn("text-[10px] opacity-75 text-right font-mono", className)}>
+          {formatted}
         </div>
       );
     }
 
     return (
-      <div className={cn("text-[10px] opacity-75 text-right font-mono", className)}>
-        {formatted}
+      <div className={cn("flex items-center justify-end gap-1 flex-wrap", className)}>
+        {feedbackNode}
+        {idStampNode}
+        {timeNode}
+        {ticksNode}
       </div>
     );
   }

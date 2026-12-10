@@ -1,9 +1,11 @@
-import React from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   IconArrowBackUp,
   IconArrowForwardUp,
+  IconCopy,
   IconDownload,
   IconFolders,
+  IconHash,
   IconInfoCircle,
   IconStar,
   IconStarFilled,
@@ -92,6 +94,149 @@ export function buildMessageReplyPreviewText(msg: ReplyableMessageShape): string
     return `📄 ${label}`;
   }
   return body.slice(0, 200) || "[mensagem]";
+}
+
+export function formatMessageCode(msg: {
+  id: string;
+  code?: string | null;
+  status?: string | null;
+}): string {
+  const cleanCode = (msg.code || "").trim().toUpperCase();
+  if (cleanCode) return cleanCode;
+  if (msg.status === "pending" || msg.id.startsWith("opt-") || msg.id.startsWith("temp")) {
+    return "";
+  }
+  const cleanHex = msg.id.replace(/[^a-zA-Z0-9]/g, "").slice(0, 6).toUpperCase();
+  return cleanHex ? `MSG-${cleanHex}` : "";
+}
+
+export interface CopyableMessageParams {
+  messageType?: string | null;
+  body?: string | null;
+  caption?: string | null;
+  sharedCaption?: string | null;
+  docCaption?: string | null;
+  transcriptionStatus?: string | null;
+  transcriptionText?: string | null;
+}
+
+export function resolveCopyableMessageText(params: CopyableMessageParams): string | null {
+  if (params.sharedCaption !== undefined && params.sharedCaption !== null) {
+    const cleanShared = params.sharedCaption.trim();
+    return cleanShared || null;
+  }
+
+  const mtype = (params.messageType || "text").toLowerCase();
+  if (mtype === "sticker") {
+    return null;
+  }
+  if (mtype === "audio") {
+    const cleanTx = (params.transcriptionText || "").trim();
+    return params.transcriptionStatus === "completed" && cleanTx ? cleanTx : null;
+  }
+  if (mtype === "document") {
+    const cleanDoc = (params.docCaption || params.caption || "").trim();
+    return cleanDoc || null;
+  }
+  if (mtype === "image" || mtype === "video") {
+    const resolved = resolveChatMediaCaption({
+      body: params.body || "",
+      caption: params.caption ?? null,
+    });
+    return resolved ? resolved.trim() : null;
+  }
+  const cleanBody = (params.body || "").trim();
+  return cleanBody || null;
+}
+
+export async function copyTextToClipboard(text: string): Promise<boolean> {
+  if (!text) return false;
+  try {
+    if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // fallback abaixo
+  }
+  if (typeof document === "undefined") return false;
+  try {
+    const textarea = document.createElement("textarea");
+    textarea.value = text;
+    textarea.setAttribute("readonly", "");
+    textarea.style.position = "fixed";
+    textarea.style.opacity = "0";
+    document.body.appendChild(textarea);
+    textarea.select();
+    const ok = document.execCommand("copy");
+    document.body.removeChild(textarea);
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+export interface ChatBubbleCopyFeedbackState {
+  id: string;
+  label: string;
+}
+
+export function useChatBubbleCopyFeedback(durationMs = 2000) {
+  const [copiedFeedback, setCopiedFeedback] = useState<ChatBubbleCopyFeedbackState | null>(
+    null
+  );
+  const timerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current);
+      }
+    };
+  }, []);
+
+  const triggerFeedback = useCallback(
+    async (msgId: string, textToCopy: string, label: string) => {
+      const ok = await copyTextToClipboard(textToCopy);
+      if (!ok) return;
+      setCopiedFeedback({ id: msgId, label });
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current);
+      }
+      timerRef.current = window.setTimeout(() => {
+        setCopiedFeedback((curr) => (curr?.id === msgId ? null : curr));
+      }, durationMs);
+    },
+    [durationMs]
+  );
+
+  const copyMessageText = useCallback(
+    (msgId: string, text: string) => {
+      void triggerFeedback(msgId, text, "Copiada");
+    },
+    [triggerFeedback]
+  );
+
+  const copyMessageId = useCallback(
+    (msgId: string, code: string) => {
+      void triggerFeedback(msgId, code, "ID copiado");
+    },
+    [triggerFeedback]
+  );
+
+  const getFeedbackLabel = useCallback(
+    (msgId: string): string | null => {
+      return copiedFeedback?.id === msgId ? copiedFeedback.label : null;
+    },
+    [copiedFeedback]
+  );
+
+  return {
+    copiedFeedback,
+    copyMessageText,
+    copyMessageId,
+    getFeedbackLabel,
+  };
 }
 
 /**
@@ -698,6 +843,8 @@ export const ChatBubbleQuotedCard: React.FC<ChatBubbleQuotedCardProps> = ({
 
 export interface ChatBubbleHoverMenuProps {
   onReply?: () => void;
+  onCopyMessage?: () => void;
+  onCopyMessageId?: () => void;
   onForward?: () => void;
   onDownload?: () => void;
   onOpenStorageStudio?: () => void;
@@ -716,6 +863,8 @@ export interface ChatBubbleHoverMenuProps {
 
 export const ChatBubbleHoverMenu: React.FC<ChatBubbleHoverMenuProps> = ({
   onReply,
+  onCopyMessage,
+  onCopyMessageId,
   onForward,
   onDownload,
   onOpenStorageStudio,
@@ -736,6 +885,8 @@ export const ChatBubbleHoverMenu: React.FC<ChatBubbleHoverMenuProps> = ({
   );
   if (
     !onReply &&
+    !onCopyMessage &&
+    !onCopyMessageId &&
     !onForward &&
     !onDownload &&
     !onOpenStorageStudio &&
@@ -772,6 +923,22 @@ export const ChatBubbleHoverMenu: React.FC<ChatBubbleHoverMenuProps> = ({
           label="Responder"
           onClick={onReply}
           data-testid="chat-bubble-reply-action"
+        />
+      )}
+      {onCopyMessage && (
+        <ActionMenuItem
+          icon={<IconCopy size={14} className="text-primary" />}
+          label="Copiar mensagem"
+          onClick={onCopyMessage}
+          data-testid="chat-bubble-copy-action"
+        />
+      )}
+      {onCopyMessageId && (
+        <ActionMenuItem
+          icon={<IconHash size={14} className="text-primary" />}
+          label="Copiar ID"
+          onClick={onCopyMessageId}
+          data-testid="chat-bubble-copy-id-action"
         />
       )}
       {onToggleStickerFavorite && (
@@ -831,6 +998,8 @@ export const ChatBubbleHoverMenu: React.FC<ChatBubbleHoverMenuProps> = ({
       {hasInsertContacts && (
         <>
           {(onReply ||
+            onCopyMessage ||
+            onCopyMessageId ||
             onForward ||
             onDownload ||
             onOpenStorageStudio ||
