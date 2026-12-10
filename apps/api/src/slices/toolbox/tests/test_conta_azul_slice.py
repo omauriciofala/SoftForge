@@ -48,7 +48,7 @@ async def _register_and_create_ws(client: AsyncClient, suffix: str) -> tuple[str
         headers=headers,
     )
     assert ws.status_code == 201
-    return ws.json()["id"], headers, email
+    return ws.json()["id"], headers, reg.json()["id"]
 
 
 def _build_mock_conta_azul_transport(state: dict[str, Any]) -> httpx.MockTransport:
@@ -406,7 +406,7 @@ async def test_conta_azul_end_to_end_import_allocations_reconcile_and_idempotenc
     client: AsyncClient,
     db_session: AsyncSession,
 ) -> None:
-    ws_id, headers, _ = await _register_and_create_ws(client, "e2e")
+    ws_id, headers, user_id = await _register_and_create_ws(client, "e2e")
     ws_uuid = uuid.UUID(ws_id)
 
     # Configura credenciais OAuth do workspace
@@ -476,7 +476,7 @@ async def test_conta_azul_end_to_end_import_allocations_reconcile_and_idempotenc
     created_job = await conta_azul_service.create_conta_azul_job(
         db_session,
         ws_uuid,
-        uuid.uuid4(),
+        uuid.UUID(user_id),
         ToolboxErpImportJobCreate(connection_id=conn.id, options=opts),
         enqueue=False,
     )
