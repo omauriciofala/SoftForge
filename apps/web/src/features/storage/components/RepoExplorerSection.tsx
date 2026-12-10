@@ -420,12 +420,12 @@ export const RepoExplorerSection: React.FC<RepoExplorerSectionProps> = ({
                 className="h-3.5 w-3.5 rounded border-border"
               />
             </th>
-            <th className="py-2.5 px-3 font-semibold w-28">Código</th>
-            <th className="py-2.5 px-3 font-semibold">Arquivo</th>
-            <th className="py-2.5 px-3 font-semibold">Caminho (/var/repo)</th>
-            <th className="py-2.5 px-3 font-semibold">Tamanho</th>
-            <th className="py-2.5 px-3 font-semibold">Atualizado em</th>
-            <th className="py-2.5 px-3 font-semibold text-right">Ações</th>
+            <th className="py-2.5 px-3 font-semibold w-28 whitespace-nowrap">Código</th>
+            <th className="py-2.5 px-3 font-semibold w-full min-w-[240px]">Arquivo</th>
+            <th className="py-2.5 px-3 font-semibold whitespace-nowrap">Caminho (/var/repo)</th>
+            <th className="py-2.5 px-3 font-semibold whitespace-nowrap w-px">Tamanho</th>
+            <th className="py-2.5 px-3 font-semibold whitespace-nowrap w-px">Atualizado em</th>
+            <th className="py-2.5 px-3 font-semibold text-right whitespace-nowrap w-px">Ações</th>
           </tr>
         </thead>
         <tbody className="divide-y divide-border/60">
@@ -439,28 +439,33 @@ export const RepoExplorerSection: React.FC<RepoExplorerSectionProps> = ({
                   className="h-3.5 w-3.5 rounded border-border"
                 />
               </td>
-              <td className="py-2 px-3 font-mono text-[11px] text-muted-foreground">
+              <td className="py-2 px-3 font-mono text-[11px] text-muted-foreground whitespace-nowrap w-px">
                 —
               </td>
               <td
-                className="py-2 px-3 font-semibold text-foreground cursor-pointer"
+                className="py-2 px-3 w-full max-w-0 font-semibold text-foreground cursor-pointer"
                 onClick={() => onOpenRepoFolder(folder.path)}
               >
-                <div className="flex items-center gap-2">
-                  <IconFolder size={17} className="text-amber-500" />
-                  <span>{folder.name}</span>
+                <div className="flex items-center gap-2 min-w-0">
+                  <IconFolder size={17} className="text-amber-500 shrink-0" />
+                  <span className="truncate" title={folder.name}>
+                    {folder.name}
+                  </span>
                 </div>
               </td>
-              <td className="py-2 px-3 font-mono text-[11px] text-muted-foreground">
+              <td
+                className="py-2 px-3 font-mono text-[11px] text-muted-foreground truncate max-w-[240px] whitespace-nowrap"
+                title={`/var/repo/${folder.path}`}
+              >
                 /var/repo/{folder.path}
               </td>
-              <td className="py-2 px-3 text-muted-foreground">
+              <td className="py-2 px-3 text-muted-foreground whitespace-nowrap w-px">
                 {folder.subfolders_count} pasta(s) · {folder.files_count} arq
               </td>
-              <td className="py-2 px-3 text-muted-foreground">
+              <td className="py-2 px-3 text-muted-foreground whitespace-nowrap w-px">
                 {folder.updated_at ? new Date(folder.updated_at).toLocaleDateString("pt-BR") : "—"}
               </td>
-              <td className="py-2 px-3 text-right">
+              <td className="py-2 px-3 text-right whitespace-nowrap w-px">
                 <ActionMenu>
                   <ActionMenuItem
                     icon={<IconFolderOpen size={14} />}
@@ -512,7 +517,7 @@ export const RepoExplorerSection: React.FC<RepoExplorerSectionProps> = ({
                     className="h-3.5 w-3.5 rounded border-border"
                   />
                 </td>
-                <td className="py-2 px-3">
+                <td className="py-2 px-3 whitespace-nowrap w-px">
                   <button
                     type="button"
                     onClick={(e) => onCopyFileCode(storedEquivalent, e)}
@@ -533,7 +538,7 @@ export const RepoExplorerSection: React.FC<RepoExplorerSectionProps> = ({
                   </button>
                 </td>
                 <td
-                  className="py-2 px-3 font-medium text-foreground cursor-pointer"
+                  className="py-2 px-3 w-full max-w-0 font-medium text-foreground cursor-pointer"
                   onClick={() => {
                     if (rf.is_text_editable) {
                       onOpenEditRepoTextModal(rf);
@@ -549,8 +554,11 @@ export const RepoExplorerSection: React.FC<RepoExplorerSectionProps> = ({
                     >
                       <MimeIcon size={16} stroke={1.75} />
                     </span>
-                    <div className="min-w-0">
-                      <div className="truncate max-w-xs font-semibold text-foreground">
+                    <div className="min-w-0 flex-1">
+                      <div
+                        className="truncate font-semibold text-foreground"
+                        title={rf.name}
+                      >
                         {rf.name}
                       </div>
                       <div className="text-[10px] text-muted-foreground">
@@ -559,16 +567,19 @@ export const RepoExplorerSection: React.FC<RepoExplorerSectionProps> = ({
                     </div>
                   </div>
                 </td>
-                <td className="py-2 px-3 font-mono text-[11px] text-muted-foreground truncate max-w-[240px]">
+                <td
+                  className="py-2 px-3 font-mono text-[11px] text-muted-foreground truncate max-w-[240px] whitespace-nowrap"
+                  title={`/var/repo/${rf.path}`}
+                >
                   /var/repo/{rf.path}
                 </td>
-                <td className="py-2 px-3 text-muted-foreground">
+                <td className="py-2 px-3 text-muted-foreground whitespace-nowrap w-px">
                   {formatFileSize(rf.file_size_bytes)}
                 </td>
-                <td className="py-2 px-3 text-muted-foreground">
+                <td className="py-2 px-3 text-muted-foreground whitespace-nowrap w-px">
                   {rf.updated_at ? new Date(rf.updated_at).toLocaleDateString("pt-BR") : "—"}
                 </td>
-                <td className="py-2 px-3 text-right">
+                <td className="py-2 px-3 text-right whitespace-nowrap w-px">
                   <ActionMenu>
                     <ActionMenuItem
                       icon={<IconCopy size={14} />}

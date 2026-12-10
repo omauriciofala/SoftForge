@@ -697,12 +697,12 @@ export const WorkspaceExplorerSection: React.FC<WorkspaceExplorerSectionProps> =
                     className="h-3.5 w-3.5 rounded border-border"
                   />
                 </th>
-                <th className="py-2.5 px-3 font-semibold w-28">Código</th>
-                <th className="py-2.5 px-3 font-semibold">Arquivo</th>
-                <th className="py-2.5 px-3 font-semibold">Pessoas</th>
-                <th className="py-2.5 px-3 font-semibold">Tamanho</th>
-                <th className="py-2.5 px-3 font-semibold">Atualizado em</th>
-                <th className="py-2.5 px-3 font-semibold text-right">Ações</th>
+                <th className="py-2.5 px-3 font-semibold w-28 whitespace-nowrap">Código</th>
+                <th className="py-2.5 px-3 font-semibold w-full min-w-[240px]">Arquivo</th>
+                <th className="py-2.5 px-3 font-semibold whitespace-nowrap">Pessoas</th>
+                <th className="py-2.5 px-3 font-semibold whitespace-nowrap w-px">Tamanho</th>
+                <th className="py-2.5 px-3 font-semibold whitespace-nowrap w-px">Atualizado em</th>
+                <th className="py-2.5 px-3 font-semibold text-right whitespace-nowrap w-px">Ações</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border/60">
@@ -716,21 +716,23 @@ export const WorkspaceExplorerSection: React.FC<WorkspaceExplorerSectionProps> =
                       className="h-3.5 w-3.5 rounded border-border"
                     />
                   </td>
-                  <td className="py-2 px-3 font-mono text-[11px] text-muted-foreground">—</td>
-                  <td className="py-2 px-3 font-semibold text-foreground">
-                    <div className="flex items-center gap-2">
-                      <IconFolder size={17} className={getFolderIconColor(folder.color)} />
-                      <span>{folder.name}</span>
+                  <td className="py-2 px-3 font-mono text-[11px] text-muted-foreground whitespace-nowrap w-px">—</td>
+                  <td className="py-2 px-3 w-full max-w-0 font-semibold text-foreground">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <IconFolder size={17} className={`shrink-0 ${getFolderIconColor(folder.color)}`} />
+                      <span className="truncate" title={folder.name}>
+                        {folder.name}
+                      </span>
                     </div>
                   </td>
-                  <td className="py-2 px-3 text-muted-foreground">—</td>
-                  <td className="py-2 px-3 text-muted-foreground">
+                  <td className="py-2 px-3 text-muted-foreground whitespace-nowrap">—</td>
+                  <td className="py-2 px-3 text-muted-foreground whitespace-nowrap w-px">
                     {formatFileSize(folder.total_bytes)} ({folder.files_count} arq)
                   </td>
-                  <td className="py-2 px-3 text-muted-foreground">
+                  <td className="py-2 px-3 text-muted-foreground whitespace-nowrap w-px">
                     {new Date(folder.created_at).toLocaleDateString("pt-BR")}
                   </td>
-                  <td className="py-2 px-3 text-right">
+                  <td className="py-2 px-3 text-right whitespace-nowrap w-px">
                     <ActionMenu>
                       <ActionMenuItem
                         icon={<IconRestore size={14} />}
@@ -765,7 +767,7 @@ export const WorkspaceExplorerSection: React.FC<WorkspaceExplorerSectionProps> =
                         className="h-3.5 w-3.5 rounded border-border"
                       />
                     </td>
-                    <td className="py-2 px-3">
+                    <td className="py-2 px-3 whitespace-nowrap w-px">
                       <button
                         type="button"
                         onClick={(e) => onCopyFileCode(file, e)}
@@ -786,7 +788,7 @@ export const WorkspaceExplorerSection: React.FC<WorkspaceExplorerSectionProps> =
                       </button>
                     </td>
                     <td
-                      className="py-2 px-3 font-medium text-foreground cursor-pointer"
+                      className="py-2 px-3 w-full max-w-0 font-medium text-foreground cursor-pointer"
                       onClick={() => {
                         if (file.is_text_editable) {
                           onOpenEditTextModal(file);
@@ -802,8 +804,11 @@ export const WorkspaceExplorerSection: React.FC<WorkspaceExplorerSectionProps> =
                         >
                           <MimeIcon size={16} stroke={1.75} />
                         </span>
-                        <div className="min-w-0">
-                          <div className="truncate max-w-xs font-semibold text-foreground">
+                        <div className="min-w-0 flex-1">
+                          <div
+                            className="truncate font-semibold text-foreground"
+                            title={file.filename}
+                          >
                             {file.filename}
                           </div>
                           <div className="text-[10px] text-muted-foreground">
@@ -812,7 +817,7 @@ export const WorkspaceExplorerSection: React.FC<WorkspaceExplorerSectionProps> =
                         </div>
                       </div>
                     </td>
-                    <td className="py-2 px-3">
+                    <td className="py-2 px-3 whitespace-nowrap">
                       {file.linked_persons && file.linked_persons.length > 0 ? (
                         <button
                           type="button"
@@ -846,13 +851,13 @@ export const WorkspaceExplorerSection: React.FC<WorkspaceExplorerSectionProps> =
                         </button>
                       )}
                     </td>
-                    <td className="py-2 px-3 text-muted-foreground">
+                    <td className="py-2 px-3 text-muted-foreground whitespace-nowrap w-px">
                       {formatFileSize(file.file_size_bytes)}
                     </td>
-                    <td className="py-2 px-3 text-muted-foreground">
+                    <td className="py-2 px-3 text-muted-foreground whitespace-nowrap w-px">
                       {new Date(file.updated_at || file.created_at).toLocaleDateString("pt-BR")}
                     </td>
-                    <td className="py-2 px-3 text-right">
+                    <td className="py-2 px-3 text-right whitespace-nowrap w-px">
                       <ActionMenu>
                         <ActionMenuItem
                           icon={<IconUser size={14} />}
