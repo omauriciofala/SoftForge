@@ -2565,7 +2565,13 @@ async def _bridge_direct_message_to_conversa(
         session.add(thread)
 
     direct_ext_id = external_id or f"wa_{uuid.uuid4().hex[:12]}"
+    from src.slices.conversa.service import generate_unique_message_code
+
+    new_tmsg_id = uuid.uuid4()
+    new_tmsg_code = await generate_unique_message_code(session, workspace_id, new_tmsg_id)
     t_msg = ConversaThreadMessage(
+        id=new_tmsg_id,
+        code=new_tmsg_code,
         workspace_id=workspace_id,
         thread_id=thread.id,
         direction="outbound" if is_from_me else "inbound",
@@ -2880,7 +2886,13 @@ async def _bridge_group_to_conversa(
             else "text"
         )
         g_ext = str(ext_id) if ext_id else f"grp_{uuid.uuid4().hex[:12]}"
+        from src.slices.conversa.service import generate_unique_message_code
+
+        new_gmsg_id = uuid.uuid4()
+        new_gmsg_code = await generate_unique_message_code(session, workspace_id, new_gmsg_id)
         g_msg = ConversaWhatsAppGroupMessage(
+            id=new_gmsg_id,
+            code=new_gmsg_code,
             workspace_id=workspace_id,
             group_id=group.id,
             sender_jid=sender_jid,

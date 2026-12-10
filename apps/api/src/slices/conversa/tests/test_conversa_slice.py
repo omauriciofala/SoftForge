@@ -5021,6 +5021,154 @@ async def test_conversa_group_send_restrictions_and_realtime_webhook(
     assert grp_after_403["can_send_messages"] is False
 
 
+@pytest.mark.asyncio
+async def test_message_short_code_and_by_ref_resolution(client: AsyncClient):
+    """
+    Valida a Tarefa 27F-REM:
+    1. Mensagens 1:1 (inbound e outbound) e mensagens de grupo recebem `code` único no formato `MSG-XXXXXX`.
+    2. `GET /conversa/messages/by-ref/{code_or_id}` resolve por código completo (`MSG-XXXXXX`),
+       sufixo minúsculo (`xxxxxx`) e `UUID`, tanto para thread quanto para grupo.
+    3. Isolamento multi-tenant impede leitura do código em outro workspace (`404`).
+    4. Busca `q=MSG-XXXXXX` filtra corretamente em `threads/{id}/messages` e `groups/{id}/messages`.
+    """
+    import re
+
+    ws_a, headers_a = await _setup_workspace(client, "msgref-a")
+    ws_b, headers_b = await _setup_workspace(client, "msgref-b")
+
+    # 1. Mensagens 1:1 (inbound + outbound)
+    in_resp = await client.post(
+        f"/api/v1/workspaces/{ws_a}/conversa/inbound",
+        headers=headers_a,
+        json={
+            "channel": "whatsapp",
+            "wa_identity": "5511999998888@s.whatsapp.net",
+            "phone": "5511999998888",
+            "profile_name": "Cliente Teste Ref",
+            "body": "Mensagem inicial inbound",
+            "external_id": "IN_MSG_REF_1",
+        },
+    )
+    assert in_resp.status_code == 201, in_resp.text
+    in_msg = in_resp.json()
+    thread_id = in_msg["thread_id"]
+    in_code = in_msg["code"]
+    assert re.match(r"^MSG-[0-9A-F]{6,}$", in_code)
+
+    out_resp = await client.post(
+        f"/api/v1/workspaces/{ws_a}/conversa/threads/{thread_id}/messages",
+        headers=headers_a,
+        json={"message_type": "text", "body": "Resposta do operador"},
+    )
+    assert out_resp.status_code == 201, out_resp.text
+    out_msg = out_resp.json()
+    out_code = out_msg["code"]
+    assert re.match(r"^MSG-[0-9A-F]{6,}$", out_code)
+    assert out_code != in_code
+
+    # 2. Mensagem de grupo
+    grp_resp = await client.post(
+        f"/api/v1/workspaces/{ws_a}/conversa/groups",
+        headers=headers_a,
+        json={
+            "group_jid": "120363000111222333@g.us",
+            "instance_name": "inst-msgref",
+            "subject": "Grupo Auditoria MSG",
+            "participant_count": 3,
+        },
+    )
+    assert grp_resp.status_code == 201, grp_resp.text
+    group_id = grp_resp.json()["id"]
+
+    gmsg_resp = await client.post(
+        f"/api/v1/workspaces/{ws_a}/conversa/groups/{group_id}/messages",
+        headers=headers_a,
+        json={"body": "Mensagem no grupo com código"},
+    )
+    assert gmsg_resp.status_code == 201, gmsg_resp.text
+    gmsg = gmsg_resp.json()
+    gmsg_code = gmsg["code"]
+    assert re.match(r"^MSG-[0-9A-F]{6,}$", gmsg_code)
+    assert gmsg_code not in {in_code, out_code}
+
+    # 3. Resolução por código completo, sufixo minúsculo e UUID (thread)
+    by_code_t = await client.get(
+        f"/api/v1/workspaces/{ws_a}/conversa/messages/by-ref/{out_code}",
+        headers=headers_a,
+    )
+    assert by_code_t.status_code == 200, by_code_t.text
+    t_payload = by_code_t.json()
+    assert t_payload["scope"] == "thread"
+    assert t_payload["code"] == out_code
+    assert t_payload["thread_id"] == thread_id
+    assert re.match(r"^CNV-[0-9A-F]{4,}$", t_payload["thread_code"])
+    assert t_payload["thread_message"]["id"] == out_msg["id"]
+    assert t_payload["thread_message"]["code"] == out_code
+
+    bare_t = out_code.replace("MSG-", "").lower()
+    by_bare_t = await client.get(
+        f"/api/v1/workspaces/{ws_a}/conversa/messages/by-ref/{bare_t}",
+        headers=headers_a,
+    )
+    assert by_bare_t.status_code == 200
+    assert by_bare_t.json()["thread_message"]["id"] == out_msg["id"]
+
+    by_uuid_t = await client.get(
+        f"/api/v1/workspaces/{ws_a}/conversa/messages/by-ref/{in_msg['id']}",
+        headers=headers_a,
+    )
+    assert by_uuid_t.status_code == 200
+    assert by_uuid_t.json()["code"] == in_code
+
+    # 4. Resolução por código completo e UUID (grupo)
+    by_code_g = await client.get(
+        f"/api/v1/workspaces/{ws_a}/conversa/messages/by-ref/{gmsg_code.lower()}",
+        headers=headers_a,
+    )
+    assert by_code_g.status_code == 200, by_code_g.text
+    g_payload = by_code_g.json()
+    assert g_payload["scope"] == "group"
+    assert g_payload["code"] == gmsg_code
+    assert g_payload["group_id"] == group_id
+    assert g_payload["group_subject"] == "Grupo Auditoria MSG"
+    assert g_payload["group_message"]["id"] == gmsg["id"]
+
+    # 5. Isolamento multi-tenant (404 em outro workspace) e código inexistente
+    cross_resp = await client.get(
+        f"/api/v1/workspaces/{ws_b}/conversa/messages/by-ref/{out_code}",
+        headers=headers_b,
+    )
+    assert cross_resp.status_code == 404
+
+    missing_resp = await client.get(
+        f"/api/v1/workspaces/{ws_a}/conversa/messages/by-ref/MSG-ZZZZZZ",
+        headers=headers_a,
+    )
+    assert missing_resp.status_code == 404
+
+    # 6. Filtro `q=MSG-XXXXXX` na listagem de mensagens 1:1 e de grupo
+    t_search = await client.get(
+        f"/api/v1/workspaces/{ws_a}/conversa/threads/{thread_id}/messages",
+        params={"q": out_code},
+        headers=headers_a,
+    )
+    assert t_search.status_code == 200
+    t_items = t_search.json()
+    assert len(t_items) == 1
+    assert t_items[0]["id"] == out_msg["id"]
+
+    g_search = await client.get(
+        f"/api/v1/workspaces/{ws_a}/conversa/groups/{group_id}/messages",
+        params={"q": gmsg_code.lower()},
+        headers=headers_a,
+    )
+    assert g_search.status_code == 200
+    g_items = g_search.json()
+    assert len(g_items) == 1
+    assert g_items[0]["id"] == gmsg["id"]
+
+
+
 
 
 

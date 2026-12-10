@@ -1,5 +1,5 @@
-import React, { useMemo } from "react";
-import { IconChecks, IconInfoCircle } from "@tabler/icons-react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { IconCheck, IconChecks, IconCopy, IconInfoCircle } from "@tabler/icons-react";
 import { formatChatBubbleTimestamp } from "./chat-feed";
 import {
   ChatMessageStatusTicks,
@@ -16,6 +16,7 @@ export interface ChatMessageInfoModalProps {
   mode: "direct" | "group";
   previewText: string;
   sentAt: string | null | undefined;
+  messageCode?: string | null;
   status?: string | null;
   deliveredAt?: string | null;
   readAt?: string | null;
@@ -61,6 +62,7 @@ export const ChatMessageInfoModal: React.FC<ChatMessageInfoModalProps> = ({
   mode,
   previewText,
   sentAt,
+  messageCode,
   status,
   deliveredAt,
   readAt,
@@ -72,6 +74,36 @@ export const ChatMessageInfoModal: React.FC<ChatMessageInfoModalProps> = ({
   resolveParticipantLabel,
 }) => {
   const normStatus = normalizeDeliveryStatus(status);
+  const [copiedId, setCopiedId] = useState(false);
+  const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    setCopiedId(false);
+  }, [open, messageCode]);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
+
+  const cleanMessageCode = (messageCode || "").trim();
+  const handleCopyMessageCode = () => {
+    if (!cleanMessageCode) return;
+    if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+      void navigator.clipboard.writeText(cleanMessageCode);
+    }
+    setCopiedId(true);
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current);
+    }
+    copyTimerRef.current = window.setTimeout(() => {
+      setCopiedId(false);
+    }, 2000);
+  };
+
   const summary = useMemo(
     () =>
       mode === "group"
@@ -132,18 +164,39 @@ export const ChatMessageInfoModal: React.FC<ChatMessageInfoModalProps> = ({
           <p className="whitespace-pre-wrap break-words line-clamp-4 leading-relaxed">
             {previewText || "[mensagem]"}
           </p>
-          <div className="flex items-center justify-end gap-1.5 text-[10px] font-mono text-muted-foreground">
-            <span>{formatChatBubbleTimestamp(sentAt)}</span>
-            <ChatMessageStatusTicks
-              status={normStatus}
-              deliveredAt={deliveredAt}
-              readAt={readAt}
-              playedAt={playedAt}
-              isAudio={isAudio}
-              groupReceiptSummary={summary}
-              errorMessage={errorMessage}
-              size="xs"
-            />
+          <div className="flex items-center justify-between gap-2 text-[10px] font-mono text-muted-foreground">
+            {cleanMessageCode ? (
+              <button
+                type="button"
+                data-testid="msg-info-copy-id-btn"
+                onClick={handleCopyMessageCode}
+                title={`Copiar ID ${cleanMessageCode}`}
+                aria-label={`Copiar ID da mensagem ${cleanMessageCode}`}
+                className="inline-flex items-center gap-1 rounded border border-border/70 bg-background/70 px-1.5 py-0.5 text-[10px] font-mono text-foreground hover:bg-background transition-colors cursor-pointer"
+              >
+                {copiedId ? (
+                  <IconCheck size={11} className="text-emerald-600 dark:text-emerald-400" />
+                ) : (
+                  <IconCopy size={11} className="text-muted-foreground" />
+                )}
+                <span>{copiedId ? "ID copiado" : cleanMessageCode}</span>
+              </button>
+            ) : (
+              <span />
+            )}
+            <div className="flex items-center gap-1.5">
+              <span>{formatChatBubbleTimestamp(sentAt)}</span>
+              <ChatMessageStatusTicks
+                status={normStatus}
+                deliveredAt={deliveredAt}
+                readAt={readAt}
+                playedAt={playedAt}
+                isAudio={isAudio}
+                groupReceiptSummary={summary}
+                errorMessage={errorMessage}
+                size="xs"
+              />
+            </div>
           </div>
         </div>
 
