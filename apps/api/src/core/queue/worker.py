@@ -15,6 +15,7 @@ from src.core.queue.tasks import (
     record_system_incident_task,
     rescue_pending_whatsapp_media_sweep,
     rescue_whatsapp_pending_media_task,
+    run_toolbox_conta_azul_import_batch_task,
     run_toolbox_email_import_batch_task,
     send_transactional_email,
     sweep_inactive_conversa_sessions,
@@ -45,6 +46,7 @@ class WorkerSettings:
         rescue_whatsapp_pending_media_task,
         rescue_pending_whatsapp_media_sweep,
         sweep_inactive_conversa_sessions,
+        run_toolbox_conta_azul_import_batch_task,
         run_toolbox_email_import_batch_task,
         sweep_stalled_toolbox_imports_task,
     ]

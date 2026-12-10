@@ -6,7 +6,7 @@ from datetime import date, datetime, timedelta
 from typing import Any
 
 from fastapi import HTTPException, status
-from sqlalchemy import func, or_, select
+from sqlalchemy import delete, exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.slices.brasilapi.service import lookup_cnpj
@@ -21,6 +21,7 @@ from src.slices.financas.models import (
     FinancasCategory,
     FinancasCostCenter,
     FinancasEntry,
+    FinancasEntryAllocation,
     FinancasParty,
     FinancasPaymentMethod,
     FinancasSettlement,
@@ -40,6 +41,7 @@ from src.slices.financas.schemas import (
     FinancasCostCenterUpdate,
     FinancasDirectMovementRequest,
     FinancasEntriesListResponse,
+    FinancasEntryAllocationInput,
     FinancasEntryCreate,
     FinancasEntryUpdate,
     FinancasPartyCreate,
@@ -922,10 +924,20 @@ async def _validate_category_hierarchy(
             FinancasEntry.status != "cancelled",
         )
     )
-    if int(parent_entries or 0) > 0:
+    parent_allocs = await db.scalar(
+        select(func.count(FinancasEntryAllocation.id))
+        .join(FinancasEntry, FinancasEntry.id == FinancasEntryAllocation.entry_id)
+        .where(
+            FinancasEntryAllocation.workspace_id == workspace_id,
+            FinancasEntryAllocation.category_id == parent_id,
+            FinancasEntry.status != "cancelled",
+        )
+    )
+    total_parent_links = int(parent_entries or 0) + int(parent_allocs or 0)
+    if total_parent_links > 0:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f'Não é possível criar subcategorias sob "{parent.code} - {parent.name}" pois ela já possui {parent_entries} lançamento(s) vinculado(s).',
+            detail=f'Não é possível criar subcategorias sob "{parent.code} - {parent.name}" pois ela já possui {total_parent_links} lançamento(s) vinculado(s).',
         )
 
 
@@ -944,6 +956,11 @@ async def _build_enriched_categories(
     )
     by_id, children_map, level_map, full_path_map = _build_category_tree_context(all_cats)
 
+    has_alloc_subq = exists(
+        select(FinancasEntryAllocation.id).where(
+            FinancasEntryAllocation.entry_id == FinancasEntry.id
+        )
+    )
     usage_stmt = (
         select(
             FinancasEntry.category_id,
@@ -954,12 +971,33 @@ async def _build_enriched_categories(
             FinancasEntry.workspace_id == workspace_id,
             FinancasEntry.status != "cancelled",
             FinancasEntry.category_id.is_not(None),
+            ~has_alloc_subq,
         )
         .group_by(FinancasEntry.category_id)
     )
     usage_rows = (await db.execute(usage_stmt)).all()
     cnt_map = {cid: int(cnt or 0) for cid, cnt, _ in usage_rows if cid}
     amt_map = {cid: round(float(amt or 0.0), 2) for cid, _, amt in usage_rows if cid}
+
+    alloc_usage_stmt = (
+        select(
+            FinancasEntryAllocation.category_id,
+            func.count(func.distinct(FinancasEntryAllocation.entry_id)),
+            func.coalesce(func.sum(FinancasEntryAllocation.amount), 0.0),
+        )
+        .join(FinancasEntry, FinancasEntry.id == FinancasEntryAllocation.entry_id)
+        .where(
+            FinancasEntryAllocation.workspace_id == workspace_id,
+            FinancasEntry.status != "cancelled",
+            FinancasEntryAllocation.category_id.is_not(None),
+        )
+        .group_by(FinancasEntryAllocation.category_id)
+    )
+    for cid, cnt, amt in (await db.execute(alloc_usage_stmt)).all():
+        if not cid:
+            continue
+        cnt_map[cid] = cnt_map.get(cid, 0) + int(cnt or 0)
+        amt_map[cid] = round(amt_map.get(cid, 0.0) + float(amt or 0.0), 2)
 
     # Consolidação bottom-up dos filhos para os pais (nível 3 -> 2 -> 1)
     cons_cnt: dict[uuid.UUID, int] = {}
@@ -1175,13 +1213,20 @@ async def delete_category(
             detail=f'Não é possível excluir "{cat.name}" pois possui {children_count} subcategoria(s) vinculada(s). Exclua ou mova as subcategorias primeiro.',
         )
 
-    linked = await db.scalar(
+    linked_entries = await db.scalar(
         select(func.count(FinancasEntry.id)).where(
             FinancasEntry.workspace_id == workspace_id,
             FinancasEntry.category_id == category_id,
         )
     )
-    if (linked or 0) > 0:
+    linked_allocs = await db.scalar(
+        select(func.count(FinancasEntryAllocation.id)).where(
+            FinancasEntryAllocation.workspace_id == workspace_id,
+            FinancasEntryAllocation.category_id == category_id,
+        )
+    )
+    linked = int(linked_entries or 0) + int(linked_allocs or 0)
+    if linked > 0:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f'Não é possível excluir a categoria "{cat.name}" pois possui {linked} lançamento(s) vinculado(s). Você pode inativá-la.',
@@ -1216,6 +1261,11 @@ async def list_cost_centers(
     stmt = stmt.order_by(FinancasCostCenter.code.asc(), FinancasCostCenter.name.asc())
     ccs = list((await db.scalars(stmt)).all())
 
+    has_alloc_subq = exists(
+        select(FinancasEntryAllocation.id).where(
+            FinancasEntryAllocation.entry_id == FinancasEntry.id
+        )
+    )
     usage_stmt = (
         select(
             FinancasEntry.cost_center_id,
@@ -1227,6 +1277,7 @@ async def list_cost_centers(
             FinancasEntry.workspace_id == workspace_id,
             FinancasEntry.status != "cancelled",
             FinancasEntry.cost_center_id.is_not(None),
+            ~has_alloc_subq,
         )
         .group_by(FinancasEntry.cost_center_id, FinancasEntry.entry_type)
     )
@@ -1236,6 +1287,30 @@ async def list_cost_centers(
     inc_map: dict[uuid.UUID, float] = {}
 
     for cc_id, entry_type, cnt, amt in usage_rows:
+        if not cc_id:
+            continue
+        cnt_map[cc_id] = cnt_map.get(cc_id, 0) + int(cnt or 0)
+        if entry_type == "receivable":
+            inc_map[cc_id] = inc_map.get(cc_id, 0.0) + float(amt or 0.0)
+        elif entry_type == "payable":
+            exp_map[cc_id] = exp_map.get(cc_id, 0.0) + float(amt or 0.0)
+
+    alloc_cc_stmt = (
+        select(
+            FinancasEntryAllocation.cost_center_id,
+            FinancasEntry.entry_type,
+            func.count(func.distinct(FinancasEntryAllocation.entry_id)),
+            func.coalesce(func.sum(FinancasEntryAllocation.amount), 0.0),
+        )
+        .join(FinancasEntry, FinancasEntry.id == FinancasEntryAllocation.entry_id)
+        .where(
+            FinancasEntryAllocation.workspace_id == workspace_id,
+            FinancasEntry.status != "cancelled",
+            FinancasEntryAllocation.cost_center_id.is_not(None),
+        )
+        .group_by(FinancasEntryAllocation.cost_center_id, FinancasEntry.entry_type)
+    )
+    for cc_id, entry_type, cnt, amt in (await db.execute(alloc_cc_stmt)).all():
         if not cc_id:
             continue
         cnt_map[cc_id] = cnt_map.get(cc_id, 0) + int(cnt or 0)
@@ -1327,13 +1402,20 @@ async def delete_cost_center(
     if not cc:
         raise HTTPException(status_code=404, detail="Centro de custo não encontrado.")
 
-    linked = await db.scalar(
+    linked_entries = await db.scalar(
         select(func.count(FinancasEntry.id)).where(
             FinancasEntry.workspace_id == workspace_id,
             FinancasEntry.cost_center_id == cost_center_id,
         )
     )
-    if (linked or 0) > 0:
+    linked_allocs = await db.scalar(
+        select(func.count(FinancasEntryAllocation.id)).where(
+            FinancasEntryAllocation.workspace_id == workspace_id,
+            FinancasEntryAllocation.cost_center_id == cost_center_id,
+        )
+    )
+    linked = int(linked_entries or 0) + int(linked_allocs or 0)
+    if linked > 0:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f'Não é possível excluir o centro de custo "{cc.name}" pois possui {linked} lançamento(s) vinculado(s).',
@@ -1632,6 +1714,177 @@ async def _recalculate_entry_totals(
 # =============================================================================
 
 
+async def _validate_and_normalize_allocations(
+    db: AsyncSession,
+    workspace_id: uuid.UUID,
+    original_amount: float,
+    allocations: list[FinancasEntryAllocationInput] | None,
+) -> tuple[list[dict[str, Any]], uuid.UUID | None, uuid.UUID | None]:
+    """Valida linhas de rateio múltiplo, garante categorias-folha e soma igual ao valor original."""
+    if not allocations:
+        return [], None, None
+
+    total_expected = round(float(original_amount or 0.0), 2)
+    if total_expected <= 0:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="O valor do título deve ser positivo para aplicar rateio.",
+        )
+
+    normalized: list[dict[str, Any]] = []
+    seen_categories: set[uuid.UUID] = set()
+    sum_amount = 0.0
+
+    for idx, item in enumerate(allocations, start=1):
+        amt = round(float(item.amount or 0.0), 2)
+        if amt <= 0:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Linha {idx} do rateio deve possuir valor maior que zero.",
+            )
+        if item.category_id is None and item.cost_center_id is None:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Linha {idx} do rateio deve informar ao menos uma categoria ou um centro de custo.",
+            )
+        if item.category_id is not None and item.category_id not in seen_categories:
+            await _assert_leaf_category(db, workspace_id, item.category_id)
+            seen_categories.add(item.category_id)
+        if item.cost_center_id is not None:
+            cc_exists = await db.scalar(
+                select(FinancasCostCenter.id).where(
+                    FinancasCostCenter.id == item.cost_center_id,
+                    FinancasCostCenter.workspace_id == workspace_id,
+                )
+            )
+            if not cc_exists:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"Centro de custo da linha {idx} do rateio não encontrado.",
+                )
+
+        pct = (
+            round(float(item.percentage), 4)
+            if item.percentage is not None
+            else round((amt / total_expected) * 100.0, 4)
+        )
+        sum_amount = round(sum_amount + amt, 2)
+        normalized.append(
+            {
+                "category_id": item.category_id,
+                "cost_center_id": item.cost_center_id,
+                "amount": amt,
+                "percentage": pct,
+                "observations": (item.observations or "").strip() or None,
+            }
+        )
+
+    if abs(sum_amount - total_expected) > 0.02:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                f"A soma do rateio (R$ {sum_amount:.2f}) deve ser igual ao valor do título "
+                f"(R$ {total_expected:.2f})."
+            ),
+        )
+
+    primary = max(normalized, key=lambda row: row["amount"])
+    return normalized, primary["category_id"], primary["cost_center_id"]
+
+
+def _scale_allocations_for_amount(
+    normalized: list[dict[str, Any]],
+    target_amount: float,
+) -> list[dict[str, Any]]:
+    """Escala proporcionalmente um rateio validado para o valor de uma parcela específica."""
+    if not normalized:
+        return []
+    total_base = sum(float(item["amount"]) for item in normalized) or 1.0
+    target = round(float(target_amount), 2)
+    scaled: list[dict[str, Any]] = []
+    acc = 0.0
+    for idx, item in enumerate(normalized):
+        ratio = float(item["amount"]) / total_base
+        if idx == len(normalized) - 1:
+            part_amt = round(target - acc, 2)
+        else:
+            part_amt = round(target * ratio, 2)
+            acc = round(acc + part_amt, 2)
+        pct = round((part_amt / target) * 100.0, 4) if target > 0 else 0.0
+        scaled.append(
+            {
+                "category_id": item["category_id"],
+                "cost_center_id": item["cost_center_id"],
+                "amount": part_amt,
+                "percentage": pct,
+                "observations": item["observations"],
+            }
+        )
+    return scaled
+
+
+async def _load_allocations_by_entry(
+    db: AsyncSession,
+    entry_ids: list[uuid.UUID],
+    cat_map: dict[uuid.UUID, dict[str, Any]],
+    cc_map: dict[uuid.UUID, dict[str, Any]],
+) -> dict[uuid.UUID, list[dict[str, Any]]]:
+    if not entry_ids:
+        return {}
+    rows = list(
+        (
+            await db.scalars(
+                select(FinancasEntryAllocation)
+                .where(FinancasEntryAllocation.entry_id.in_(entry_ids))
+                .order_by(FinancasEntryAllocation.amount.desc(), FinancasEntryAllocation.created_at.asc())
+            )
+        ).all()
+    )
+    by_entry: dict[uuid.UUID, list[dict[str, Any]]] = {}
+    for row in rows:
+        cat_info = cat_map.get(row.category_id) if row.category_id else None
+        cc_info = cc_map.get(row.cost_center_id) if row.cost_center_id else None
+        by_entry.setdefault(row.entry_id, []).append(
+            {
+                "id": str(row.id),
+                "category_id": str(row.category_id) if row.category_id else None,
+                "category_code": cat_info["code"] if cat_info else None,
+                "category_name": cat_info["name"] if cat_info else None,
+                "cost_center_id": str(row.cost_center_id) if row.cost_center_id else None,
+                "cost_center_code": cc_info["code"] if cc_info else None,
+                "cost_center_name": cc_info["name"] if cc_info else None,
+                "amount": round(float(row.amount or 0.0), 2),
+                "percentage": round(float(row.percentage), 2) if row.percentage is not None else None,
+                "observations": row.observations,
+            }
+        )
+    return by_entry
+
+
+def _category_filter_clause(workspace_id: uuid.UUID, cat_ids: list[uuid.UUID]) -> Any:
+    return or_(
+        FinancasEntry.category_id.in_(cat_ids),
+        FinancasEntry.id.in_(
+            select(FinancasEntryAllocation.entry_id).where(
+                FinancasEntryAllocation.workspace_id == workspace_id,
+                FinancasEntryAllocation.category_id.in_(cat_ids),
+            )
+        ),
+    )
+
+
+def _cost_center_filter_clause(workspace_id: uuid.UUID, cost_center_id: uuid.UUID) -> Any:
+    return or_(
+        FinancasEntry.cost_center_id == cost_center_id,
+        FinancasEntry.id.in_(
+            select(FinancasEntryAllocation.entry_id).where(
+                FinancasEntryAllocation.workspace_id == workspace_id,
+                FinancasEntryAllocation.cost_center_id == cost_center_id,
+            )
+        ),
+    )
+
+
 async def _build_entry_rows(
     db: AsyncSession,
     entries: list[FinancasEntry],
@@ -1644,6 +1897,7 @@ async def _build_entry_rows(
     pm_map = {uuid.UUID(pm["id"]): pm for pm in deps["payment_methods"]}
 
     entry_ids = [e.id for e in entries]
+    allocations_by_entry = await _load_allocations_by_entry(db, entry_ids, cat_map, cc_map)
     settlements_by_entry: dict[uuid.UUID, list[dict[str, Any]]] = {}
     if entry_ids:
         s_rows = list(
@@ -1724,6 +1978,10 @@ async def _build_entry_rows(
                 "installment_total": e.installment_total,
                 "tags": e.tags_json or [],
                 "observations": e.observations,
+                "allocations": allocations_by_entry.get(e.id, []),
+                "allocations_count": len(allocations_by_entry.get(e.id, [])),
+                "has_allocations": len(allocations_by_entry.get(e.id, [])) > 0,
+                "has_multiple_allocations": len(allocations_by_entry.get(e.id, [])) > 1,
                 "settlements": settlements_by_entry.get(e.id, []),
                 "settlements_count": len(settlements_by_entry.get(e.id, [])),
             }
@@ -1916,6 +2174,7 @@ async def create_person_entry(
         party_document=party.document,
         category_id=payload.category_id,
         cost_center_id=payload.cost_center_id,
+        allocations=payload.allocations,
         account_id=payload.account_id,
         payment_method_id=payload.payment_method_id,
         competence_date=payload.competence_date,
@@ -1960,9 +2219,9 @@ async def list_entries(
         stmt = stmt.where(FinancasEntry.account_id == account_id)
     if category_id:
         cat_ids = await _get_category_descendant_ids(db, workspace_id, category_id)
-        stmt = stmt.where(FinancasEntry.category_id.in_(cat_ids))
+        stmt = stmt.where(_category_filter_clause(workspace_id, cat_ids))
     if cost_center_id:
-        stmt = stmt.where(FinancasEntry.cost_center_id == cost_center_id)
+        stmt = stmt.where(_cost_center_filter_clause(workspace_id, cost_center_id))
     if party_id:
         stmt = stmt.where(FinancasEntry.party_id == party_id)
     if q and q.strip():
@@ -2051,7 +2310,20 @@ async def create_entry(
     payload: FinancasEntryCreate,
 ) -> dict[str, Any]:
     await ensure_financas_defaults(db, workspace_id)
-    await _assert_leaf_category(db, workspace_id, payload.category_id)
+    normalized_allocs: list[dict[str, Any]] = []
+    entry_category_id = payload.category_id
+    entry_cost_center_id = payload.cost_center_id
+    if payload.allocations:
+        normalized_allocs, primary_cat_id, primary_cc_id = await _validate_and_normalize_allocations(
+            db,
+            workspace_id,
+            float(payload.original_amount),
+            payload.allocations,
+        )
+        entry_category_id = primary_cat_id
+        entry_cost_center_id = primary_cc_id
+    else:
+        await _assert_leaf_category(db, workspace_id, payload.category_id)
     entry_type = "receivable" if payload.entry_type == "receivable" else "payable"
 
     party_name = (payload.party_name or "").strip() or None
@@ -2129,8 +2401,8 @@ async def create_entry(
             party_id=payload.party_id,
             party_name=party_name,
             party_document=party_document,
-            category_id=payload.category_id,
-            cost_center_id=payload.cost_center_id,
+            category_id=entry_category_id,
+            cost_center_id=entry_cost_center_id,
             account_id=payload.account_id,
             payment_method_id=payload.payment_method_id,
             competence_date=item_comp,
@@ -2153,6 +2425,23 @@ async def create_entry(
         created_entries.append(entry)
 
     await db.flush()
+
+    if normalized_allocs:
+        for created_entry in created_entries:
+            scaled = _scale_allocations_for_amount(normalized_allocs, float(created_entry.original_amount))
+            for item in scaled:
+                db.add(
+                    FinancasEntryAllocation(
+                        workspace_id=workspace_id,
+                        entry_id=created_entry.id,
+                        category_id=item["category_id"],
+                        cost_center_id=item["cost_center_id"],
+                        amount=item["amount"],
+                        percentage=item["percentage"],
+                        observations=item["observations"],
+                    )
+                )
+        await db.flush()
 
     if payload.settle_now and created_entries:
         first_entry = created_entries[0]
@@ -2217,6 +2506,8 @@ async def update_entry(
         raise HTTPException(status_code=404, detail="Título não encontrado.")
 
     data = payload.model_dump(exclude_unset=True)
+    allocations_provided = "allocations" in data
+    data.pop("allocations", None)
     if "tag_ids" in data:
         tag_ids = data.pop("tag_ids") or []
         all_tags = list(
@@ -2240,11 +2531,74 @@ async def update_entry(
             entry.party_name = party.trade_name or party.name
             entry.party_document = party.document
 
-    if "category_id" in data and data["category_id"] is not None:
+    if not allocations_provided and "category_id" in data and data["category_id"] is not None:
         await _assert_leaf_category(db, workspace_id, data["category_id"])
+
+    raw_orig_amount = data.get("original_amount")
+    effective_amount = float(
+        raw_orig_amount if raw_orig_amount is not None else (entry.original_amount or 0.0)
+    )
+    normalized_allocs: list[dict[str, Any]] = []
+    if allocations_provided and payload.allocations:
+        normalized_allocs, primary_cat_id, primary_cc_id = await _validate_and_normalize_allocations(
+            db,
+            workspace_id,
+            effective_amount,
+            payload.allocations,
+        )
+        data["category_id"] = primary_cat_id
+        data["cost_center_id"] = primary_cc_id
 
     for k, v in data.items():
         setattr(entry, k, v)
+
+    if allocations_provided:
+        await db.execute(
+            delete(FinancasEntryAllocation).where(
+                FinancasEntryAllocation.workspace_id == workspace_id,
+                FinancasEntryAllocation.entry_id == entry.id,
+            )
+        )
+        for item in normalized_allocs:
+            db.add(
+                FinancasEntryAllocation(
+                    workspace_id=workspace_id,
+                    entry_id=entry.id,
+                    category_id=item["category_id"],
+                    cost_center_id=item["cost_center_id"],
+                    amount=item["amount"],
+                    percentage=item["percentage"],
+                    observations=item["observations"],
+                )
+            )
+    elif "original_amount" in data:
+        existing_allocs = list(
+            (
+                await db.scalars(
+                    select(FinancasEntryAllocation).where(
+                        FinancasEntryAllocation.workspace_id == workspace_id,
+                        FinancasEntryAllocation.entry_id == entry.id,
+                    )
+                )
+            ).all()
+        )
+        if existing_allocs:
+            scaled = _scale_allocations_for_amount(
+                [
+                    {
+                        "category_id": row.category_id,
+                        "cost_center_id": row.cost_center_id,
+                        "amount": float(row.amount or 0.0),
+                        "percentage": row.percentage,
+                        "observations": row.observations,
+                    }
+                    for row in existing_allocs
+                ],
+                effective_amount,
+            )
+            for row, next_vals in zip(existing_allocs, scaled, strict=True):
+                row.amount = next_vals["amount"]
+                row.percentage = next_vals["percentage"]
 
     await db.flush()
     await _recalculate_entry_totals(db, workspace_id, entry)
@@ -2556,9 +2910,9 @@ async def get_statement(
         mov_stmt = mov_stmt.where(FinancasSettlement.account_id == account_id)
     if category_id:
         cat_ids = await _get_category_descendant_ids(db, workspace_id, category_id)
-        mov_stmt = mov_stmt.where(FinancasEntry.category_id.in_(cat_ids))
+        mov_stmt = mov_stmt.where(_category_filter_clause(workspace_id, cat_ids))
     if cost_center_id:
-        mov_stmt = mov_stmt.where(FinancasEntry.cost_center_id == cost_center_id)
+        mov_stmt = mov_stmt.where(_cost_center_filter_clause(workspace_id, cost_center_id))
     if direction == "in":
         mov_stmt = mov_stmt.where(FinancasEntry.entry_type.in_(["receivable", "transfer_in"]))
     elif direction == "out":
@@ -2583,6 +2937,9 @@ async def get_statement(
     cc_map = {uuid.UUID(cc["id"]): cc for cc in deps["cost_centers"]}
     acc_map = {uuid.UUID(a["id"]): a for a in deps["accounts"]}
     pm_map = {uuid.UUID(pm["id"]): pm for pm in deps["payment_methods"]}
+
+    stmt_entry_ids = list({e.id for _, e in pairs})
+    allocations_by_entry = await _load_allocations_by_entry(db, stmt_entry_ids, cat_map, cc_map)
 
     running_balance = opening_balance
     total_in = 0.0
@@ -2628,6 +2985,8 @@ async def get_statement(
                 "amount": amt,
                 "running_balance": running_balance,
                 "observations": s.observations,
+                "allocations": allocations_by_entry.get(e.id, []),
+                "allocations_count": len(allocations_by_entry.get(e.id, [])),
             }
         )
 
@@ -2712,6 +3071,10 @@ async def get_cash_flow(
     pm_map = {uuid.UUID(pm["id"]): pm for pm in deps["payment_methods"]}
 
     movements: list[dict[str, Any]] = []
+    cf_cat_ids_set: set[str] | None = None
+    if category_id:
+        cf_cat_ids = await _get_category_descendant_ids(db, workspace_id, category_id)
+        cf_cat_ids_set = {str(cid) for cid in cf_cat_ids}
 
     # 1. Realizados
     if regime in ("all", "realized") and situation in ("all", "realized"):
@@ -2728,10 +3091,9 @@ async def get_cash_flow(
         if account_id:
             r_stmt = r_stmt.where(FinancasSettlement.account_id == account_id)
         if category_id:
-            r_cat_ids = await _get_category_descendant_ids(db, workspace_id, category_id)
-            r_stmt = r_stmt.where(FinancasEntry.category_id.in_(r_cat_ids))
+            r_stmt = r_stmt.where(_category_filter_clause(workspace_id, cf_cat_ids))
         if cost_center_id:
-            r_stmt = r_stmt.where(FinancasEntry.cost_center_id == cost_center_id)
+            r_stmt = r_stmt.where(_cost_center_filter_clause(workspace_id, cost_center_id))
         if direction == "in":
             r_stmt = r_stmt.where(FinancasEntry.entry_type.in_(["receivable", "transfer_in"]))
         elif direction == "out":
@@ -2745,8 +3107,28 @@ async def get_cash_flow(
                     FinancasEntry.party_name.ilike(like),
                 )
             )
-        for s, e in (await db.execute(r_stmt)).all():
+        r_pairs = (await db.execute(r_stmt)).all()
+        r_allocs_by_entry = await _load_allocations_by_entry(
+            db, list({e.id for _, e in r_pairs}), cat_map, cc_map
+        )
+        for s, e in r_pairs:
             is_in = e.entry_type in ("receivable", "transfer_in")
+            e_allocs = r_allocs_by_entry.get(e.id, [])
+            base_amt = round(float(s.net_amount or 0), 2)
+            if e_allocs and (cf_cat_ids_set is not None or cost_center_id is not None):
+                matching_sum = sum(
+                    float(a["amount"] or 0.0)
+                    for a in e_allocs
+                    if (cf_cat_ids_set is None or a["category_id"] in cf_cat_ids_set)
+                    and (cost_center_id is None or a["cost_center_id"] == str(cost_center_id))
+                )
+                orig_total = float(e.original_amount or 0.0)
+                mov_amt = round(base_amt * (matching_sum / orig_total), 2) if orig_total > 0 else 0.0
+                if mov_amt <= 0:
+                    continue
+            else:
+                mov_amt = base_amt
+
             acc_info = acc_map.get(s.account_id)
             cat_info = cat_map.get(e.category_id) if e.category_id else None
             cc_info = cc_map.get(e.cost_center_id) if e.cost_center_id else None
@@ -2771,7 +3153,9 @@ async def get_cash_flow(
                     "account_id": str(s.account_id),
                     "account_name": acc_info["name"] if acc_info else "Conta Financeira",
                     "payment_method_name": pm_info["name"] if pm_info else "--",
-                    "amount": round(float(s.net_amount or 0), 2),
+                    "amount": mov_amt,
+                    "allocations": e_allocs,
+                    "allocations_count": len(e_allocs),
                 }
             )
 
@@ -2787,10 +3171,9 @@ async def get_cash_flow(
         if account_id:
             p_stmt = p_stmt.where(FinancasEntry.account_id == account_id)
         if category_id:
-            p_cat_ids = await _get_category_descendant_ids(db, workspace_id, category_id)
-            p_stmt = p_stmt.where(FinancasEntry.category_id.in_(p_cat_ids))
+            p_stmt = p_stmt.where(_category_filter_clause(workspace_id, cf_cat_ids))
         if cost_center_id:
-            p_stmt = p_stmt.where(FinancasEntry.cost_center_id == cost_center_id)
+            p_stmt = p_stmt.where(_cost_center_filter_clause(workspace_id, cost_center_id))
         if direction == "in":
             p_stmt = p_stmt.where(FinancasEntry.entry_type == "receivable")
         elif direction == "out":
@@ -2810,8 +3193,28 @@ async def get_cash_flow(
                     FinancasEntry.party_name.ilike(like),
                 )
             )
-        for e in (await db.scalars(p_stmt)).all():
+        p_entries = list((await db.scalars(p_stmt)).all())
+        p_allocs_by_entry = await _load_allocations_by_entry(
+            db, [e.id for e in p_entries], cat_map, cc_map
+        )
+        for e in p_entries:
             is_in = e.entry_type == "receivable"
+            e_allocs = p_allocs_by_entry.get(e.id, [])
+            base_amt = round(float(e.balance_amount or 0), 2)
+            if e_allocs and (cf_cat_ids_set is not None or cost_center_id is not None):
+                matching_sum = sum(
+                    float(a["amount"] or 0.0)
+                    for a in e_allocs
+                    if (cf_cat_ids_set is None or a["category_id"] in cf_cat_ids_set)
+                    and (cost_center_id is None or a["cost_center_id"] == str(cost_center_id))
+                )
+                orig_total = float(e.original_amount or 0.0)
+                mov_amt = round(base_amt * (matching_sum / orig_total), 2) if orig_total > 0 else 0.0
+                if mov_amt <= 0:
+                    continue
+            else:
+                mov_amt = base_amt
+
             acc_info = acc_map.get(e.account_id) if e.account_id else None
             cat_info = cat_map.get(e.category_id) if e.category_id else None
             cc_info = cc_map.get(e.cost_center_id) if e.cost_center_id else None
@@ -2840,7 +3243,9 @@ async def get_cash_flow(
                     "account_id": str(e.account_id) if e.account_id else None,
                     "account_name": acc_info["name"] if acc_info else "A definir na baixa",
                     "payment_method_name": pm_info["name"] if pm_info else "--",
-                    "amount": round(float(e.balance_amount or 0), 2),
+                    "amount": mov_amt,
+                    "allocations": e_allocs,
+                    "allocations_count": len(e_allocs),
                 }
             )
 

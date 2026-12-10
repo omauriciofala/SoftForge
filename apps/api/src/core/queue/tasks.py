@@ -311,16 +311,43 @@ async def run_toolbox_email_import_batch_task(ctx: dict[str, Any], job_id: str) 
     return result
 
 
+async def run_toolbox_conta_azul_import_batch_task(
+    ctx: dict[str, Any], job_id: str
+) -> dict[str, Any]:
+    """Processa um lote da importação Conta Azul do ToolBox e re-enfileira o próximo se necessário."""
+    try:
+        from src.slices.toolbox.conta_azul_service import process_conta_azul_import_batch
+    except ImportError:
+        return {"status": "slice_unavailable", "job_id": job_id}
+
+    session_maker = ctx.get("session_maker", AsyncSessionLocal)
+    async with session_maker() as session:
+        result = await process_conta_azul_import_batch(session=session, job_id=uuid.UUID(job_id))
+
+    if result.get("continue"):
+        from src.core.queue import get_queue
+
+        queue = await get_queue()
+        await queue.enqueue("run_toolbox_conta_azul_import_batch_task", job_id)
+    return result
+
+
 async def sweep_stalled_toolbox_imports_task(ctx: dict[str, Any]) -> dict[str, Any]:
     """Cron de segurança que recupera jobs do ToolBox parados por reinício do worker."""
     try:
+        from src.slices.toolbox.conta_azul_service import sweep_stalled_conta_azul_jobs
         from src.slices.toolbox.service import sweep_stalled_import_jobs
     except ImportError:
         return {"status": "slice_unavailable"}
 
     session_maker = ctx.get("session_maker", AsyncSessionLocal)
     async with session_maker() as session:
-        return await sweep_stalled_import_jobs(session=session)
+        mail_res = await sweep_stalled_import_jobs(session=session)
+        erp_res = await sweep_stalled_conta_azul_jobs(session=session)
+        return {
+            "mail_rescued": mail_res.get("rescued", 0),
+            "conta_azul_rescued": erp_res.get("rescued", 0),
+        }
 
 
 

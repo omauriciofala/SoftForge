@@ -24,14 +24,20 @@ from src.core.database import Base
 
 
 class ToolboxWorkspaceOAuthConfig(Base):
-    """Configuração OAuth Google opcional por Workspace (override sobre variáveis globais)."""
+    """Configuração OAuth opcional por Workspace e Provedor (override sobre variáveis globais)."""
 
     __tablename__ = "toolbox_oauth_configs"
+    __table_args__ = (
+        UniqueConstraint(
+            "workspace_id",
+            "provider",
+            name="uq_toolbox_oauth_configs_ws_provider",
+        ),
+    )
 
     workspace_id: Mapped[uuid.UUID] = mapped_column(
         Uuid(as_uuid=True),
         ForeignKey("workspaces.id", ondelete="CASCADE"),
-        unique=True,
         index=True,
         nullable=False,
     )
@@ -210,3 +216,210 @@ class ToolboxMailImportItem(Base):
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     job: Mapped[ToolboxMailImportJob] = relationship("ToolboxMailImportJob", back_populates="items")
+
+
+class ToolboxErpConnection(Base):
+    """Conexão OAuth 2.0 autenticada com ERP externo (Conta Azul API v2) com tokens cifrados."""
+
+    __tablename__ = "toolbox_erp_connections"
+
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    created_by_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        index=True,
+        nullable=True,
+    )
+    provider: Mapped[str] = mapped_column(
+        String(32),
+        default="conta_azul",
+        index=True,
+        nullable=False,
+    )
+    name: Mapped[str] = mapped_column(String(160), nullable=False)
+    external_company_id: Mapped[str | None] = mapped_column(
+        String(120),
+        index=True,
+        nullable=True,
+    )
+    company_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    company_document: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    credentials_encrypted: Mapped[str | None] = mapped_column(Text, nullable=True)
+    status: Mapped[str] = mapped_column(
+        String(24),
+        default="connected",
+        index=True,
+        nullable=False,
+    )  # connected | expired | error
+    last_tested_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    metadata_json: Mapped[dict[str, Any]] = mapped_column(
+        JSON,
+        default=dict,
+        nullable=False,
+    )
+
+    jobs: Mapped[list[ToolboxErpImportJob]] = relationship(
+        "ToolboxErpImportJob",
+        back_populates="connection",
+        lazy="selectin",
+    )
+
+
+class ToolboxErpImportJob(Base):
+    """Execução assíncrona em lotes de importação do Conta Azul para Pessoas e Finanças."""
+
+    __tablename__ = "toolbox_erp_import_jobs"
+
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    connection_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey(
+            "toolbox_erp_connections.id",
+            name="fk_toolbox_erp_import_jobs_connection_id",
+            ondelete="SET NULL",
+        ),
+        index=True,
+        nullable=True,
+    )
+    created_by_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        index=True,
+        nullable=True,
+    )
+    provider: Mapped[str] = mapped_column(
+        String(32),
+        default="conta_azul",
+        index=True,
+        nullable=False,
+    )
+    status: Mapped[str] = mapped_column(
+        String(24),
+        default="pending",
+        index=True,
+        nullable=False,
+    )  # pending | running | paused | completed | completed_with_errors | failed | cancelled
+    options_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
+    cursor_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
+    stats_by_entity_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
+    total_discovered: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    processed_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    created_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    updated_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    skipped_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    failed_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    current_stage: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    runs_count: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+
+    connection: Mapped[ToolboxErpConnection | None] = relationship(
+        "ToolboxErpConnection",
+        back_populates="jobs",
+    )
+    items: Mapped[list[ToolboxErpImportItem]] = relationship(
+        "ToolboxErpImportItem",
+        back_populates="job",
+        cascade="all, delete-orphan",
+        lazy="noload",
+    )
+
+
+class ToolboxErpImportItem(Base):
+    """Log detalhado por registro processado ou falhado em uma importação ERP."""
+
+    __tablename__ = "toolbox_erp_import_items"
+
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    job_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("toolbox_erp_import_jobs.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    entity_type: Mapped[str] = mapped_column(String(32), index=True, nullable=False)
+    external_id: Mapped[str] = mapped_column(String(160), index=True, nullable=False)
+    display_label: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    # Soft-link Uuid sem FK cross-slice para preservar Deletion Test (ADR-0007)
+    local_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        index=True,
+        nullable=True,
+    )
+    status: Mapped[str] = mapped_column(
+        String(24),
+        default="created",
+        index=True,
+        nullable=False,
+    )  # created | updated | skipped | failed
+    error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    job: Mapped[ToolboxErpImportJob] = relationship("ToolboxErpImportJob", back_populates="items")
+
+
+class ToolboxErpExternalLink(Base):
+    """Mapa persistente de idempotência ligando ID externo do ERP ao UUID local no SoftForge."""
+
+    __tablename__ = "toolbox_erp_external_links"
+    __table_args__ = (
+        UniqueConstraint(
+            "workspace_id",
+            "connection_id",
+            "entity_type",
+            "external_id",
+            name="uq_toolbox_erp_ext_link",
+        ),
+    )
+
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    connection_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("toolbox_erp_connections.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    provider: Mapped[str] = mapped_column(
+        String(32),
+        default="conta_azul",
+        index=True,
+        nullable=False,
+    )
+    entity_type: Mapped[str] = mapped_column(String(32), index=True, nullable=False)
+    external_id: Mapped[str] = mapped_column(String(160), index=True, nullable=False)
+    # Soft-link Uuid sem FK cross-slice para preservar Deletion Test (ADR-0007)
+    local_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        index=True,
+        nullable=False,
+    )
+    external_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    last_synced_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
