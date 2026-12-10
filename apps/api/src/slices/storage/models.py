@@ -70,6 +70,20 @@ class StoredFile(Base):
     __tablename__ = "stored_files"
     __table_args__ = (
         Index("ix_stored_files_ws_checksum", "workspace_id", "checksum_sha256"),
+        Index(
+            "ix_stored_files_ws_trashed_scope_folder",
+            "workspace_id",
+            "is_trashed",
+            "scope",
+            "folder_id",
+        ),
+        Index(
+            "ix_stored_files_ws_trashed_updated",
+            "workspace_id",
+            "is_trashed",
+            "updated_at",
+            "created_at",
+        ),
     )
 
     workspace_id: Mapped[uuid.UUID | None] = mapped_column(

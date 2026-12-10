@@ -1,8 +1,9 @@
 import asyncio
+import re
 import uuid
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import String, and_, case, cast, exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -10,27 +11,33 @@ from src.config import settings
 from src.core.errors import AppException, ForbiddenException, NotFoundException
 from src.core.slugs import generate_unique_slug, try_parse_uuid
 from src.slices.auth.models import User
+from src.slices.pessoas.models import PessoasPerson
 from src.slices.storage.core_io import (
-    _file_has_person,
+    TEXT_EDITABLE_EXTENSIONS,
     _resolve_workspace_storage_segment,
     _utcnow,
     build_host_file_path,
     format_file_code,
     get_stored_file,
     guess_text_content_type,
-    is_text_editable_file,
     map_file_to_response,
     read_bytes,
     replace_workspace_file_content,
     upload_workspace_file,
 )
 from src.slices.storage.models import (
+    StorageFileModuleLink,
     StorageFilePersonLink,
     StorageFolder,
     StorageShareLink,
     StoredFile,
 )
-from src.slices.storage.module_hub import build_module_buckets_and_select_files
+from src.slices.storage.module_hub import (
+    build_legacy_module_key_condition,
+    build_module_buckets_sql,
+    expand_module_key_aliases,
+    normalize_module_key,
+)
 from src.slices.storage.schemas import (
     FolderEffectivePermissions,
     StorageBreadcrumbItem,
@@ -388,17 +395,6 @@ async def get_storage_explorer(
     all_folders = list(folders_res.scalars().all())
     folders_by_id = {f.id: f for f in all_folders}
 
-    files_res = await session.execute(
-        select(StoredFile)
-        .where(StoredFile.workspace_id == workspace_id)
-        .options(
-            selectinload(StoredFile.person_links).selectinload(StorageFilePersonLink.person),
-            selectinload(StoredFile.module_links),
-        )
-        .order_by(func.coalesce(StoredFile.updated_at, StoredFile.created_at).desc(), StoredFile.created_at.desc())
-    )
-    all_files = list(files_res.scalars().all())
-
     shares_count_res = await session.execute(
         select(func.count(StorageShareLink.id)).where(
             StorageShareLink.workspace_id == workspace_id,
@@ -407,50 +403,94 @@ async def get_storage_explorer(
     )
     active_shares_count = int(shares_count_res.scalar() or 0)
 
-    # Estatísticas globais do Workspace (respeitando privacidade de pastas pessoais)
-    personal_bytes = 0
-    shared_bytes = 0
-    module_bytes = 0
-    trash_bytes = 0
-    personal_files_count = 0
-    shared_files_count = 0
-    module_files_count = 0
-    trash_files_count = 0
-    visible_active_files = 0
+    folder_perms_map: dict[uuid.UUID, FolderEffectivePermissions] = {
+        fl.id: resolve_folder_permissions(fl, folders_by_id, user, membership, scope=fl.scope)
+        for fl in all_folders
+    }
+    denied_folder_ids: set[uuid.UUID] = {
+        fl_id for fl_id, perms in folder_perms_map.items() if not perms.can_view
+    }
 
-    for f in all_files:
-        f_scope = f.scope or ("module" if f.entity_type else "shared")
-        has_module_link = bool(
-            (f.entity_type and f.entity_type != "user_avatar")
-            or f_scope == "module"
-            or getattr(f, "module_links", None)
+    # Predicados SQL booleanos livres de NULL (three-valued logic safe para SQLite e PostgreSQL)
+    scope_coalesced = func.coalesce(StoredFile.scope, "")
+    entity_type_coalesced = func.coalesce(StoredFile.entity_type, "")
+    has_legacy_entity_cond = entity_type_coalesced != ""
+
+    effective_scope_personal = scope_coalesced == "personal"
+    effective_scope_module = or_(
+        scope_coalesced == "module",
+        and_(scope_coalesced == "", has_legacy_entity_cond),
+    )
+    personal_privacy_cond = or_(
+        ~effective_scope_personal,
+        StoredFile.uploaded_by_user_id == user.id,
+    )
+    folder_acl_conds: list[Any] = (
+        [or_(StoredFile.folder_id.is_(None), StoredFile.folder_id.notin_(denied_folder_ids))]
+        if denied_folder_ids
+        else []
+    )
+    has_module_link_exists = exists(
+        select(StorageFileModuleLink.id).where(
+            StorageFileModuleLink.workspace_id == workspace_id,
+            StorageFileModuleLink.file_id == StoredFile.id,
         )
-        if f.is_trashed:
-            if f_scope != "personal" or f.uploaded_by_user_id == user.id:
-                trash_bytes += f.file_size_bytes
-                trash_files_count += 1
-            continue
-        if f_scope == "personal":
-            if f.uploaded_by_user_id == user.id:
-                personal_bytes += f.file_size_bytes
-                personal_files_count += 1
-                visible_active_files += 1
-                if has_module_link:
-                    module_bytes += f.file_size_bytes
-                    module_files_count += 1
-        elif f_scope == "module":
-            module_bytes += f.file_size_bytes
-            module_files_count += 1
-            visible_active_files += 1
-        else:
-            shared_bytes += f.file_size_bytes
-            shared_files_count += 1
-            visible_active_files += 1
-            if has_module_link:
-                module_bytes += f.file_size_bytes
-                module_files_count += 1
+    )
+    has_module_marker = or_(
+        effective_scope_module,
+        and_(has_legacy_entity_cond, func.lower(entity_type_coalesced) != "user_avatar"),
+        has_module_link_exists,
+    )
 
-    # Contadores por pasta (subpastas e arquivos não excluídos)
+    # Estatísticas globais do Workspace via agregação SQL (respeitando privacidade de pastas pessoais)
+    is_visible_trash = and_(StoredFile.is_trashed.is_(True), personal_privacy_cond)
+    is_visible_active_personal = and_(
+        StoredFile.is_trashed.is_(False),
+        effective_scope_personal,
+        StoredFile.uploaded_by_user_id == user.id,
+    )
+    is_visible_active_shared = and_(
+        StoredFile.is_trashed.is_(False),
+        ~effective_scope_personal,
+        ~effective_scope_module,
+    )
+    is_visible_active_with_module = and_(
+        StoredFile.is_trashed.is_(False),
+        personal_privacy_cond,
+        has_module_marker,
+    )
+    is_visible_active_any = and_(
+        StoredFile.is_trashed.is_(False),
+        personal_privacy_cond,
+    )
+
+    stats_row = (
+        await session.execute(
+            select(
+                func.coalesce(func.sum(case((is_visible_active_personal, StoredFile.file_size_bytes), else_=0)), 0),
+                func.coalesce(func.sum(case((is_visible_active_shared, StoredFile.file_size_bytes), else_=0)), 0),
+                func.coalesce(func.sum(case((is_visible_active_with_module, StoredFile.file_size_bytes), else_=0)), 0),
+                func.coalesce(func.sum(case((is_visible_trash, StoredFile.file_size_bytes), else_=0)), 0),
+                func.coalesce(func.sum(case((is_visible_active_personal, 1), else_=0)), 0),
+                func.coalesce(func.sum(case((is_visible_active_shared, 1), else_=0)), 0),
+                func.coalesce(func.sum(case((is_visible_active_with_module, 1), else_=0)), 0),
+                func.coalesce(func.sum(case((is_visible_trash, 1), else_=0)), 0),
+                func.coalesce(func.sum(case((is_visible_active_any, 1), else_=0)), 0),
+            ).where(StoredFile.workspace_id == workspace_id)
+        )
+    ).one()
+
+    personal_bytes = int(stats_row[0] or 0)
+    shared_bytes = int(stats_row[1] or 0)
+    module_bytes = int(stats_row[2] or 0)
+    trash_bytes = int(stats_row[3] or 0)
+    personal_files_count = int(stats_row[4] or 0)
+    shared_files_count = int(stats_row[5] or 0)
+    module_files_count = int(stats_row[6] or 0)
+    trash_files_count = int(stats_row[7] or 0)
+    visible_active_files = int(stats_row[8] or 0)
+
+    # Contadores por pasta via GROUP BY SQL (subpastas e arquivos não excluídos)
     subfolders_count_map: dict[uuid.UUID, int] = {}
     files_count_map: dict[uuid.UUID, int] = {}
     folder_bytes_map: dict[uuid.UUID, int] = {}
@@ -459,10 +499,26 @@ async def get_storage_explorer(
         if not fl.is_trashed and fl.parent_id:
             subfolders_count_map[fl.parent_id] = subfolders_count_map.get(fl.parent_id, 0) + 1
 
-    for fi in all_files:
-        if not fi.is_trashed and fi.folder_id:
-            files_count_map[fi.folder_id] = files_count_map.get(fi.folder_id, 0) + 1
-            folder_bytes_map[fi.folder_id] = folder_bytes_map.get(fi.folder_id, 0) + fi.file_size_bytes
+    folder_stats_rows = (
+        await session.execute(
+            select(
+                StoredFile.folder_id,
+                func.count(StoredFile.id),
+                func.coalesce(func.sum(StoredFile.file_size_bytes), 0),
+            )
+            .where(
+                StoredFile.workspace_id == workspace_id,
+                StoredFile.is_trashed.is_(False),
+                StoredFile.folder_id.is_not(None),
+                personal_privacy_cond,
+            )
+            .group_by(StoredFile.folder_id)
+        )
+    ).all()
+    for fld_id, f_cnt, f_bytes in folder_stats_rows:
+        if fld_id is not None:
+            files_count_map[fld_id] = int(f_cnt or 0)
+            folder_bytes_map[fld_id] = int(f_bytes or 0)
 
     # Resolve pasta atual se informada (aceita UUID ou slug)
     current_folder_obj: StorageFolder | None = None
@@ -576,75 +632,103 @@ async def get_storage_explorer(
 
     q_term = search.strip().lower() if search and search.strip() else None
     m_group = media_group.strip().lower() if media_group and media_group.strip() else None
+    has_active_filter = bool(q_term or m_group or person_id)
 
-    def _matches_file_filter(fi: StoredFile) -> bool:
-        if person_id and not _file_has_person(fi, person_id):
-            return False
-        if m_group:
-            ct = (fi.content_type or "").lower()
-            if m_group == "image" and not ct.startswith("image/"):
-                return False
-            if m_group == "video" and not ct.startswith("video/"):
-                return False
-            if m_group == "audio" and not ct.startswith("audio/"):
-                return False
-            if m_group == "document" and not (
-                ct.startswith("text/")
-                or "pdf" in ct
-                or "word" in ct
-                or "vnd." in ct
-                or "json" in ct
-                or is_text_editable_file(fi.filename, fi.content_type)
-            ):
-                return False
-        if q_term:
-            person_tokens: list[str] = []
-            try:
-                for lk in getattr(fi, "person_links", None) or []:
-                    p_obj = getattr(lk, "person", None)
-                    if p_obj:
-                        if p_obj.name:
-                            person_tokens.append(p_obj.name)
-                        if p_obj.profile_name:
-                            person_tokens.append(p_obj.profile_name)
-                        if p_obj.doc_num:
-                            person_tokens.append(p_obj.doc_num)
-                    if lk.role_label:
-                        person_tokens.append(lk.role_label)
-            except Exception:
-                pass
-            module_tokens: list[str] = []
-            try:
-                for mlk in getattr(fi, "module_links", None) or []:
-                    if mlk.context_label:
-                        module_tokens.append(mlk.context_label)
-                    if mlk.sender_name:
-                        module_tokens.append(mlk.sender_name)
-                    if mlk.caption:
-                        module_tokens.append(mlk.caption)
-                    if mlk.module_key:
-                        module_tokens.append(mlk.module_key)
-            except Exception:
-                pass
-            hay = " ".join(
-                filter(
-                    None,
-                    [
-                        format_file_code(fi),
-                        fi.filename,
-                        fi.description,
-                        fi.category,
-                        fi.entity_type,
-                        " ".join(fi.tags or []),
-                        " ".join(person_tokens),
-                        " ".join(module_tokens),
-                    ],
+    def _build_common_filter_conditions() -> list[Any]:
+        conds: list[Any] = []
+        if person_id:
+            person_exists = exists(
+                select(StorageFilePersonLink.id).where(
+                    StorageFilePersonLink.workspace_id == workspace_id,
+                    StorageFilePersonLink.file_id == StoredFile.id,
+                    StorageFilePersonLink.person_id == person_id,
                 )
-            ).lower()
-            if q_term not in hay:
-                return False
-        return True
+            )
+            conds.append(
+                or_(
+                    person_exists,
+                    and_(
+                        func.lower(entity_type_coalesced).in_(("pessoas", "person")),
+                        StoredFile.entity_id == str(person_id),
+                    ),
+                )
+            )
+        if m_group:
+            ct_lower = func.lower(func.coalesce(StoredFile.content_type, ""))
+            fn_lower = func.lower(func.coalesce(StoredFile.filename, ""))
+            if m_group == "image":
+                conds.append(ct_lower.like("image/%"))
+            elif m_group == "video":
+                conds.append(ct_lower.like("video/%"))
+            elif m_group == "audio":
+                conds.append(ct_lower.like("audio/%"))
+            elif m_group == "document":
+                conds.append(
+                    or_(
+                        ct_lower.like("text/%"),
+                        ct_lower.like("%pdf%"),
+                        ct_lower.like("%word%"),
+                        ct_lower.like("%vnd.%"),
+                        ct_lower.like("%json%"),
+                        *[fn_lower.like(f"%{ext}") for ext in TEXT_EDITABLE_EXTENSIONS],
+                    )
+                )
+        if q_term:
+            pat = f"%{q_term}%"
+            person_search_exists = exists(
+                select(StorageFilePersonLink.id)
+                .join(PessoasPerson, PessoasPerson.id == StorageFilePersonLink.person_id)
+                .where(
+                    StorageFilePersonLink.workspace_id == workspace_id,
+                    StorageFilePersonLink.file_id == StoredFile.id,
+                    or_(
+                        func.lower(func.coalesce(PessoasPerson.name, "")).like(pat),
+                        func.lower(func.coalesce(PessoasPerson.profile_name, "")).like(pat),
+                        func.lower(func.coalesce(PessoasPerson.doc_num, "")).like(pat),
+                        func.lower(func.coalesce(StorageFilePersonLink.role_label, "")).like(pat),
+                    ),
+                )
+            )
+            module_search_exists = exists(
+                select(StorageFileModuleLink.id).where(
+                    StorageFileModuleLink.workspace_id == workspace_id,
+                    StorageFileModuleLink.file_id == StoredFile.id,
+                    or_(
+                        func.lower(func.coalesce(StorageFileModuleLink.context_label, "")).like(pat),
+                        func.lower(func.coalesce(StorageFileModuleLink.sender_name, "")).like(pat),
+                        func.lower(func.coalesce(StorageFileModuleLink.caption, "")).like(pat),
+                        func.lower(func.coalesce(StorageFileModuleLink.module_key, "")).like(pat),
+                    ),
+                )
+            )
+            search_clauses: list[Any] = [
+                func.lower(func.coalesce(StoredFile.code, "")).like(pat),
+                func.lower(func.coalesce(StoredFile.filename, "")).like(pat),
+                func.lower(func.coalesce(StoredFile.description, "")).like(pat),
+                func.lower(func.coalesce(StoredFile.category, "")).like(pat),
+                func.lower(entity_type_coalesced).like(pat),
+                func.lower(func.coalesce(cast(StoredFile.tags, String), "")).like(pat),
+                person_search_exists,
+                module_search_exists,
+            ]
+            clean_hex = q_term.removeprefix("arq-")
+            if (
+                q_term.startswith("arq-") or re.fullmatch(r"[0-9a-f]{2,4}", clean_hex)
+            ) and clean_hex:
+                search_clauses.append(
+                    and_(
+                        func.coalesce(StoredFile.code, "") == "",
+                        func.replace(func.lower(cast(StoredFile.id, String)), "-", "").like(f"{clean_hex}%"),
+                    )
+                )
+            elif q_term in ("arq", "arq-"):
+                search_clauses.append(func.coalesce(StoredFile.code, "") == "")
+            conds.append(or_(*search_clauses))
+        return conds
 
+    common_filter_conds = _build_common_filter_conditions()
+    file_conds: list[Any] = [StoredFile.workspace_id == workspace_id, *common_filter_conds]
+    file_limit = 500
     out_folders: list[StorageFolderResponse] = []
     out_files: list[StoredFileResponse] = []
     module_buckets: list[StorageModuleBucketSummary] = []
@@ -659,28 +743,63 @@ async def get_storage_explorer(
                 continue
             out_folders.append(_serialize_folder(fl))
 
-        for fi in all_files:
-            if not fi.is_trashed:
-                continue
-            if fi.scope == "personal" and fi.uploaded_by_user_id != user.id:
-                continue
-            if _matches_file_filter(fi):
-                out_files.append(map_file_to_response(fi))
+        file_conds.extend([StoredFile.is_trashed.is_(True), personal_privacy_cond])
+        file_limit = 500
 
     elif clean_scope == "module":
-        module_buckets, matched_mod_files = build_module_buckets_and_select_files(
-            all_files=all_files,
+        file_conds.extend([StoredFile.is_trashed.is_(False), personal_privacy_cond, *folder_acl_conds])
+
+        clean_mod = normalize_module_key(module_key) if module_key else ""
+        if module_key and module_key.strip().lower() in ("all", "*"):
+            clean_mod = ""
+        cg = context_group.strip().lower() if context_group and context_group.strip() else None
+        cid = context_id.strip() if context_id and context_id.strip() else None
+
+        link_filter_conds: list[Any] = [
+            StorageFileModuleLink.workspace_id == workspace_id,
+            StorageFileModuleLink.file_id == StoredFile.id,
+        ]
+        if clean_mod:
+            link_filter_conds.append(
+                StorageFileModuleLink.module_key.in_(expand_module_key_aliases(clean_mod))
+            )
+        if cg:
+            link_filter_conds.append(func.lower(StorageFileModuleLink.context_group) == cg)
+        if cid:
+            link_filter_conds.append(StorageFileModuleLink.context_id == cid)
+
+        link_match_exists = exists(select(StorageFileModuleLink.id).where(*link_filter_conds))
+
+        legacy_conds: list[Any] = [
+            ~has_module_link_exists,
+            or_(
+                effective_scope_module,
+                and_(
+                    has_legacy_entity_cond,
+                    func.lower(entity_type_coalesced) != "user_avatar",
+                ),
+            ),
+        ]
+        if clean_mod:
+            legacy_conds.append(build_legacy_module_key_condition(StoredFile.entity_type, clean_mod))
+        if cid:
+            legacy_conds.append(StoredFile.entity_id == cid)
+
+        if cg:
+            file_conds.append(link_match_exists)
+        else:
+            file_conds.append(or_(link_match_exists, and_(*legacy_conds)))
+
+        file_limit = 500 if (cid or has_active_filter) else 200
+        module_buckets = await build_module_buckets_sql(
+            session=session,
+            workspace_id=workspace_id,
             current_user_id=user.id,
-            matches_filter_fn=_matches_file_filter,
-            module_key=module_key,
-            context_group=context_group,
-            context_id=context_id,
+            denied_folder_ids=denied_folder_ids,
+            extra_file_conditions=common_filter_conds,
         )
-        out_files = [map_file_to_response(fi) for fi in matched_mod_files]
 
     elif clean_scope == "home":
-        # Visão Inicial de Gestão de Arquivos: retorna todas as pastas visíveis (pessoais primeiro)
-        # e todos os arquivos recentes visíveis (inclusive dentro de pastas)
         sorted_home_folders = sorted(
             all_folders,
             key=lambda item: (0 if item.scope == "personal" else 1, item.name.lower()),
@@ -690,36 +809,19 @@ async def get_storage_explorer(
                 continue
             if fl.scope == "personal" and fl.owner_user_id != user.id:
                 continue
-            fl_perms = resolve_folder_permissions(fl, folders_by_id, user, membership, scope=fl.scope)
-            if not fl_perms.can_view:
+            if not folder_perms_map[fl.id].can_view:
                 continue
             if q_term and q_term not in fl.name.lower() and not (fl.description and q_term in fl.description.lower()):
                 continue
             out_folders.append(_serialize_folder(fl))
 
-        acl_visible_files: list[StoredFile] = []
-        for fi in all_files:
-            if fi.is_trashed:
-                continue
-            fi_scope = fi.scope or ("module" if fi.entity_type else "shared")
-            if fi_scope == "personal" and fi.uploaded_by_user_id != user.id:
-                continue
-            if fi.folder_id:
-                parent_fl = folders_by_id.get(fi.folder_id)
-                if parent_fl:
-                    fl_p = resolve_folder_permissions(
-                        parent_fl, folders_by_id, user, membership, scope=parent_fl.scope
-                    )
-                    if not fl_p.can_view:
-                        continue
-            acl_visible_files.append(fi)
-            if _matches_file_filter(fi) and (q_term or len(out_files) < 200):
-                out_files.append(map_file_to_response(fi))
-
-        module_buckets, _ = build_module_buckets_and_select_files(
-            all_files=acl_visible_files,
+        file_conds.extend([StoredFile.is_trashed.is_(False), personal_privacy_cond, *folder_acl_conds])
+        file_limit = 500 if has_active_filter else 200
+        module_buckets = await build_module_buckets_sql(
+            session=session,
+            workspace_id=workspace_id,
             current_user_id=user.id,
-            matches_filter_fn=lambda _f: True,
+            denied_folder_ids=denied_folder_ids,
         )
 
     else:
@@ -733,11 +835,8 @@ async def get_storage_explorer(
                 continue
             if clean_scope == "all" and fl.scope == "personal" and fl.owner_user_id != user.id:
                 continue
-
-            fl_perms = resolve_folder_permissions(fl, folders_by_id, user, membership, scope=fl.scope)
-            if not fl_perms.can_view:
+            if not folder_perms_map[fl.id].can_view:
                 continue
-
             if q_term:
                 if q_term in fl.name.lower() or (fl.description and q_term in fl.description.lower()):
                     out_folders.append(_serialize_folder(fl))
@@ -745,41 +844,41 @@ async def get_storage_explorer(
                 if fl.parent_id == resolved_folder_id:
                     out_folders.append(_serialize_folder(fl))
 
-        for fi in all_files:
-            if fi.is_trashed:
-                continue
-            fi_scope = fi.scope or ("module" if fi.entity_type else "shared")
-            if clean_scope == "personal":
-                if fi_scope != "personal" or fi.uploaded_by_user_id != user.id:
-                    continue
-            elif clean_scope == "shared":
-                if fi_scope == "personal":
-                    continue
-                if fi_scope == "module" and resolved_folder_id is None and fi.folder_id is None:
-                    # Mantém raiz de Compartilhados limpa mostrando anexos exclusivos de módulos apenas em pasta ou busca
-                    if not q_term and not m_group and not person_id:
-                        continue
-            elif clean_scope == "all":
-                if fi_scope == "personal" and fi.uploaded_by_user_id != user.id:
-                    continue
+        file_conds.extend([StoredFile.is_trashed.is_(False), *folder_acl_conds])
+        if clean_scope == "personal":
+            file_conds.extend([effective_scope_personal, StoredFile.uploaded_by_user_id == user.id])
+        elif clean_scope == "shared":
+            file_conds.append(~effective_scope_personal)
+            if resolved_folder_id is None and not has_active_filter:
+                # Mantém raiz de Compartilhados limpa mostrando anexos exclusivos de módulos apenas em pasta ou busca
+                file_conds.append(~effective_scope_module)
+        elif clean_scope == "all":
+            file_conds.append(personal_privacy_cond)
 
-            if fi.folder_id:
-                parent_fl = folders_by_id.get(fi.folder_id)
-                if parent_fl:
-                    fl_p = resolve_folder_permissions(
-                        parent_fl, folders_by_id, user, membership, scope=parent_fl.scope
-                    )
-                    if not fl_p.can_view:
-                        continue
+        if resolved_folder_id is not None:
+            file_conds.append(StoredFile.folder_id == resolved_folder_id)
+        elif not has_active_filter and clean_scope in ("personal", "shared", "all"):
+            file_conds.append(StoredFile.folder_id.is_(None))
 
-            if q_term or m_group or person_id:
-                if resolved_folder_id and fi.folder_id != resolved_folder_id:
-                    continue
-                if _matches_file_filter(fi):
-                    out_files.append(map_file_to_response(fi))
-            else:
-                if fi.folder_id == resolved_folder_id:
-                    out_files.append(map_file_to_response(fi))
+        if clean_scope == "all":
+            file_limit = 500 if (has_active_filter or resolved_folder_id is not None) else 200
+        else:
+            file_limit = 500
+
+    selected_files_res = await session.execute(
+        select(StoredFile)
+        .where(*file_conds)
+        .options(
+            selectinload(StoredFile.person_links).selectinload(StorageFilePersonLink.person),
+            selectinload(StoredFile.module_links),
+        )
+        .order_by(
+            func.coalesce(StoredFile.updated_at, StoredFile.created_at).desc(),
+            StoredFile.created_at.desc(),
+        )
+        .limit(file_limit)
+    )
+    out_files = [map_file_to_response(fi) for fi in selected_files_res.scalars().all()]
 
     default_host_repo = (
         "/var/repo/dev-sf.redepronta.com/uploads"
