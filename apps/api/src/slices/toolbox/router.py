@@ -14,9 +14,20 @@ from src.config import settings
 from src.core.database import get_db
 from src.slices.auth.dependencies import get_current_user
 from src.slices.auth.models import User
-from src.slices.toolbox import service
+from src.slices.toolbox import conta_azul_service, service
 from src.slices.toolbox.schemas import (
     ToolboxConnectionTestResponse,
+    ToolboxContaAzulOAuthAuthorizeRequest,
+    ToolboxContaAzulOAuthAuthorizeResponse,
+    ToolboxContaAzulOAuthConfigRead,
+    ToolboxContaAzulOAuthConfigUpsert,
+    ToolboxContaAzulPreviewRequest,
+    ToolboxContaAzulPreviewResponse,
+    ToolboxErpConnectionRead,
+    ToolboxErpConnectionTestResponse,
+    ToolboxErpImportItemRead,
+    ToolboxErpImportJobCreate,
+    ToolboxErpImportJobRead,
     ToolboxGoogleOAuthAuthorizeRequest,
     ToolboxGoogleOAuthAuthorizeResponse,
     ToolboxGoogleOAuthConfigRead,
@@ -257,3 +268,232 @@ async def trigger_delta_sync(
 ) -> ToolboxMailImportJobRead:
     _ = membership
     return await service.trigger_delta_sync(db, workspace_id, job_id)
+
+
+# ----------------------------------------------------------------------
+# Rotas Conta Azul (API v2)
+# ----------------------------------------------------------------------
+
+
+@router.get("/oauth/conta-azul/config", response_model=ToolboxContaAzulOAuthConfigRead)
+async def get_conta_azul_oauth_config(
+    workspace_id: uuid.UUID,
+    request: Request,
+    membership: Annotated[WorkspaceMember, Depends(_ADMIN_ROLES)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ToolboxContaAzulOAuthConfigRead:
+    _ = membership
+    return await conta_azul_service.get_conta_azul_oauth_config(db, workspace_id, request)
+
+
+@router.put("/oauth/conta-azul/config", response_model=ToolboxContaAzulOAuthConfigRead)
+async def upsert_conta_azul_oauth_config(
+    workspace_id: uuid.UUID,
+    payload: ToolboxContaAzulOAuthConfigUpsert,
+    request: Request,
+    current_user: Annotated[User, Depends(get_current_user)],
+    membership: Annotated[WorkspaceMember, Depends(_ADMIN_ROLES)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ToolboxContaAzulOAuthConfigRead:
+    _ = membership
+    return await conta_azul_service.upsert_conta_azul_oauth_config(
+        db, workspace_id, current_user.id, payload, request
+    )
+
+
+@router.post("/oauth/conta-azul/authorize", response_model=ToolboxContaAzulOAuthAuthorizeResponse)
+async def authorize_conta_azul_oauth(
+    workspace_id: uuid.UUID,
+    payload: ToolboxContaAzulOAuthAuthorizeRequest,
+    request: Request,
+    current_user: Annotated[User, Depends(get_current_user)],
+    membership: Annotated[WorkspaceMember, Depends(_ADMIN_ROLES)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ToolboxContaAzulOAuthAuthorizeResponse:
+    _ = membership
+    return await conta_azul_service.create_conta_azul_oauth_authorize(
+        db, workspace_id, current_user.id, payload, request
+    )
+
+
+@public_oauth_router.get("/oauth/conta-azul/callback")
+async def conta_azul_oauth_callback(
+    request: Request,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    code: str | None = Query(default=None),
+    state: str | None = Query(default=None),
+    error: str | None = Query(default=None),
+) -> RedirectResponse:
+    return_path, connection_id, err_reason = await conta_azul_service.complete_conta_azul_oauth_callback(
+        db,
+        code=code,
+        state=state,
+        error=error,
+        request=request,
+    )
+    base_front = settings.FRONTEND_URL.rstrip("/")
+    clean_path = return_path if return_path.startswith("/") else "/tools/conta-azul"
+    if err_reason:
+        qs = urlencode({"oauth": "error", "provider": "conta_azul", "reason": err_reason})
+    else:
+        qs = urlencode(
+            {
+                "oauth": "connected",
+                "provider": "conta_azul",
+                "connection_id": str(connection_id),
+            }
+        )
+    return RedirectResponse(url=f"{base_front}{clean_path}?{qs}", status_code=status.HTTP_302_FOUND)
+
+
+@router.get("/conta-azul/connections", response_model=list[ToolboxErpConnectionRead])
+async def list_conta_azul_connections(
+    workspace_id: uuid.UUID,
+    membership: Annotated[WorkspaceMember, Depends(_ADMIN_ROLES)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> list[ToolboxErpConnectionRead]:
+    _ = membership
+    return await conta_azul_service.list_conta_azul_connections(db, workspace_id)
+
+
+@router.post(
+    "/conta-azul/connections/{connection_id}/test",
+    response_model=ToolboxErpConnectionTestResponse,
+)
+async def test_conta_azul_connection(
+    workspace_id: uuid.UUID,
+    connection_id: uuid.UUID,
+    membership: Annotated[WorkspaceMember, Depends(_ADMIN_ROLES)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ToolboxErpConnectionTestResponse:
+    _ = membership
+    return await conta_azul_service.test_conta_azul_connection(db, workspace_id, connection_id)
+
+
+@router.delete(
+    "/conta-azul/connections/{connection_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+async def delete_conta_azul_connection(
+    workspace_id: uuid.UUID,
+    connection_id: uuid.UUID,
+    membership: Annotated[WorkspaceMember, Depends(_ADMIN_ROLES)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> Response:
+    _ = membership
+    await conta_azul_service.delete_conta_azul_connection(db, workspace_id, connection_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post(
+    "/conta-azul/connections/{connection_id}/preview",
+    response_model=ToolboxContaAzulPreviewResponse,
+)
+async def preview_conta_azul_import(
+    workspace_id: uuid.UUID,
+    connection_id: uuid.UUID,
+    payload: ToolboxContaAzulPreviewRequest,
+    membership: Annotated[WorkspaceMember, Depends(_ADMIN_ROLES)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ToolboxContaAzulPreviewResponse:
+    _ = membership
+    return await conta_azul_service.preview_conta_azul_import(
+        db, workspace_id, connection_id, payload.options
+    )
+
+
+@router.get("/conta-azul/jobs", response_model=list[ToolboxErpImportJobRead])
+async def list_conta_azul_jobs(
+    workspace_id: uuid.UUID,
+    membership: Annotated[WorkspaceMember, Depends(_ADMIN_ROLES)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> list[ToolboxErpImportJobRead]:
+    _ = membership
+    return await conta_azul_service.list_conta_azul_jobs(db, workspace_id)
+
+
+@router.post(
+    "/conta-azul/jobs",
+    response_model=ToolboxErpImportJobRead,
+    status_code=status.HTTP_201_CREATED,
+)
+async def create_conta_azul_job(
+    workspace_id: uuid.UUID,
+    payload: ToolboxErpImportJobCreate,
+    current_user: Annotated[User, Depends(get_current_user)],
+    membership: Annotated[WorkspaceMember, Depends(_ADMIN_ROLES)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ToolboxErpImportJobRead:
+    _ = membership
+    return await conta_azul_service.create_conta_azul_job(
+        db, workspace_id, current_user.id, payload
+    )
+
+
+@router.get("/conta-azul/jobs/{job_id}", response_model=ToolboxErpImportJobRead)
+async def get_conta_azul_job(
+    workspace_id: uuid.UUID,
+    job_id: uuid.UUID,
+    membership: Annotated[WorkspaceMember, Depends(_ADMIN_ROLES)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ToolboxErpImportJobRead:
+    _ = membership
+    return await conta_azul_service.get_conta_azul_job(db, workspace_id, job_id)
+
+
+@router.get("/conta-azul/jobs/{job_id}/errors", response_model=list[ToolboxErpImportItemRead])
+async def list_conta_azul_job_errors(
+    workspace_id: uuid.UUID,
+    job_id: uuid.UUID,
+    membership: Annotated[WorkspaceMember, Depends(_ADMIN_ROLES)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    limit: int = Query(default=100, ge=1, le=500),
+) -> list[ToolboxErpImportItemRead]:
+    _ = membership
+    return await conta_azul_service.list_conta_azul_job_errors(
+        db, workspace_id, job_id, limit=limit
+    )
+
+
+@router.post("/conta-azul/jobs/{job_id}/pause", response_model=ToolboxErpImportJobRead)
+async def pause_conta_azul_job(
+    workspace_id: uuid.UUID,
+    job_id: uuid.UUID,
+    membership: Annotated[WorkspaceMember, Depends(_ADMIN_ROLES)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ToolboxErpImportJobRead:
+    _ = membership
+    return await conta_azul_service.pause_conta_azul_job(db, workspace_id, job_id)
+
+
+@router.post("/conta-azul/jobs/{job_id}/resume", response_model=ToolboxErpImportJobRead)
+async def resume_conta_azul_job(
+    workspace_id: uuid.UUID,
+    job_id: uuid.UUID,
+    membership: Annotated[WorkspaceMember, Depends(_ADMIN_ROLES)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ToolboxErpImportJobRead:
+    _ = membership
+    return await conta_azul_service.resume_conta_azul_job(db, workspace_id, job_id)
+
+
+@router.post("/conta-azul/jobs/{job_id}/cancel", response_model=ToolboxErpImportJobRead)
+async def cancel_conta_azul_job(
+    workspace_id: uuid.UUID,
+    job_id: uuid.UUID,
+    membership: Annotated[WorkspaceMember, Depends(_ADMIN_ROLES)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ToolboxErpImportJobRead:
+    _ = membership
+    return await conta_azul_service.cancel_conta_azul_job(db, workspace_id, job_id)
+
+
+@router.post("/conta-azul/jobs/{job_id}/delta", response_model=ToolboxErpImportJobRead)
+async def trigger_conta_azul_delta_sync(
+    workspace_id: uuid.UUID,
+    job_id: uuid.UUID,
+    membership: Annotated[WorkspaceMember, Depends(_ADMIN_ROLES)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ToolboxErpImportJobRead:
+    _ = membership
+    return await conta_azul_service.trigger_conta_azul_delta_sync(db, workspace_id, job_id)

@@ -1140,8 +1140,27 @@ export const FinancasStatementView: React.FC = () => {
                       </td>
                       <td className="px-4 py-3 text-muted-foreground">{r.party_name}</td>
                       <td className="px-4 py-3 text-muted-foreground">
-                        <div className="truncate max-w-[180px]">{r.category_name}</div>
-                        <div className="text-[10px] opacity-75 truncate max-w-[180px]">
+                        <div
+                          className="truncate max-w-[200px]"
+                          title={
+                            Array.isArray(r.allocations) && r.allocations.length > 1
+                              ? r.allocations
+                                  .map(
+                                    (a: any) =>
+                                      `${a.category_name || a.cost_center_name || "Item"}: R$ ${formatBrl(a.amount)}`
+                                  )
+                                  .join(" | ")
+                              : undefined
+                          }
+                        >
+                          {r.category_name}
+                          {Array.isArray(r.allocations) && r.allocations.length > 1 && (
+                            <span className="ml-1 text-[10px] font-medium text-primary">
+                              (+{r.allocations.length - 1} rateios)
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-[10px] opacity-75 truncate max-w-[200px]">
                           {r.cost_center_name}
                         </div>
                       </td>

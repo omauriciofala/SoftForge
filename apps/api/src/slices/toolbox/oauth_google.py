@@ -53,7 +53,8 @@ async def resolve_effective_google_oauth_credentials(
     ws_cfg = (
         await session.scalars(
             select(ToolboxWorkspaceOAuthConfig).where(
-                ToolboxWorkspaceOAuthConfig.workspace_id == workspace_id
+                ToolboxWorkspaceOAuthConfig.workspace_id == workspace_id,
+                ToolboxWorkspaceOAuthConfig.provider == "google",
             )
         )
     ).first()

@@ -1,7 +1,8 @@
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   IconBrandGoogle,
+  IconBuildingBank,
   IconCheck,
   IconCopy,
   IconPlayerPlay,
@@ -12,6 +13,7 @@ import { ActionMenu, ActionMenuDivider, ActionMenuItem } from "@/components/ui/a
 import { Button } from "@/components/ui/button";
 import { DataTableCard, EmptyState } from "@/components/ui/data-table-card";
 import { Input } from "@/components/ui/input";
+import { ListingFilters } from "@/components/ui/page-header";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { Switch } from "@/components/ui/switch";
 import { formatProviderLabel, toolboxApi, toolboxKeys } from "../toolboxApi";
@@ -19,17 +21,28 @@ import { formatProviderLabel, toolboxApi, toolboxKeys } from "../toolboxApi";
 interface ConnectionsPanelProps {
   workspaceId: string;
   onStartImportFromConnection: (connectionId: string) => void;
+  onStartContaAzulImportFromConnection?: (connectionId: string) => void;
 }
 
 export const ConnectionsPanel: React.FC<ConnectionsPanelProps> = ({
   workspaceId,
   onStartImportFromConnection,
+  onStartContaAzulImportFromConnection,
 }) => {
   const queryClient = useQueryClient();
+  const [providerTab, setProviderTab] = useState("all");
+  const [search, setSearch] = useState("");
+
   const [clientId, setClientId] = useState("");
   const [clientSecret, setClientSecret] = useState("");
   const [oauthEnabled, setOauthEnabled] = useState(true);
   const [copiedUri, setCopiedUri] = useState(false);
+
+  const [caClientId, setCaClientId] = useState("");
+  const [caClientSecret, setCaClientSecret] = useState("");
+  const [caOauthEnabled, setCaOauthEnabled] = useState(true);
+  const [copiedCaUri, setCopiedCaUri] = useState(false);
+
   const [feedbackMsg, setFeedbackMsg] = useState<string | null>(null);
 
   const connectionsQuery = useQuery({
@@ -38,9 +51,21 @@ export const ConnectionsPanel: React.FC<ConnectionsPanelProps> = ({
     enabled: Boolean(workspaceId),
   });
 
+  const caConnectionsQuery = useQuery({
+    queryKey: toolboxKeys.contaAzulConnections(workspaceId),
+    queryFn: () => toolboxApi.listContaAzulConnections(workspaceId),
+    enabled: Boolean(workspaceId),
+  });
+
   const oauthConfigQuery = useQuery({
     queryKey: toolboxKeys.oauthConfig(workspaceId),
     queryFn: () => toolboxApi.getGoogleOAuthConfig(workspaceId),
+    enabled: Boolean(workspaceId),
+  });
+
+  const caOauthConfigQuery = useQuery({
+    queryKey: toolboxKeys.contaAzulOAuthConfig(workspaceId),
+    queryFn: () => toolboxApi.getContaAzulOAuthConfig(workspaceId),
     enabled: Boolean(workspaceId),
   });
 
@@ -58,7 +83,21 @@ export const ConnectionsPanel: React.FC<ConnectionsPanelProps> = ({
     },
   });
 
-  const testMutation = useMutation({
+  const saveCaOAuthMutation = useMutation({
+    mutationFn: () =>
+      toolboxApi.updateContaAzulOAuthConfig(workspaceId, {
+        client_id: caClientId.trim(),
+        client_secret: caClientSecret.trim() || undefined,
+        is_enabled: caOauthEnabled,
+      }),
+    onSuccess: () => {
+      setCaClientSecret("");
+      setFeedbackMsg("Configuração Conta Azul OAuth 2.0 salva com sucesso.");
+      queryClient.invalidateQueries({ queryKey: toolboxKeys.contaAzulOAuthConfig(workspaceId) });
+    },
+  });
+
+  const testMailMutation = useMutation({
     mutationFn: (connId: string) => toolboxApi.testConnection(workspaceId, connId),
     onSuccess: (res) => {
       setFeedbackMsg(res.message);
@@ -66,22 +105,81 @@ export const ConnectionsPanel: React.FC<ConnectionsPanelProps> = ({
     },
   });
 
-  const deleteMutation = useMutation({
+  const deleteMailMutation = useMutation({
     mutationFn: (connId: string) => toolboxApi.deleteConnection(workspaceId, connId),
     onSuccess: () => {
-      setFeedbackMsg("Conexão removida e credenciais apagadas com segurança.");
+      setFeedbackMsg("Conexão de e-mail removida e credenciais apagadas com segurança.");
       queryClient.invalidateQueries({ queryKey: toolboxKeys.connections(workspaceId) });
     },
   });
 
-  const connections = connectionsQuery.data || [];
+  const testCaMutation = useMutation({
+    mutationFn: (connId: string) => toolboxApi.testContaAzulConnection(workspaceId, connId),
+    onSuccess: (res) => {
+      setFeedbackMsg(res.message);
+      queryClient.invalidateQueries({ queryKey: toolboxKeys.contaAzulConnections(workspaceId) });
+    },
+  });
+
+  const deleteCaMutation = useMutation({
+    mutationFn: (connId: string) => toolboxApi.deleteContaAzulConnection(workspaceId, connId),
+    onSuccess: () => {
+      setFeedbackMsg("Conexão Conta Azul removida e tokens apagados com segurança.");
+      queryClient.invalidateQueries({ queryKey: toolboxKeys.contaAzulConnections(workspaceId) });
+    },
+  });
+
+  const mailConnections = connectionsQuery.data || [];
+  const caConnections = caConnectionsQuery.data || [];
   const oauthCfg = oauthConfigQuery.data;
+  const caOauthCfg = caOauthConfigQuery.data;
+
+  const unifiedRows = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    const all = [
+      ...mailConnections.map((c) => ({
+        kind: "email" as const,
+        id: c.id,
+        name: c.name,
+        subtitle: c.source_email,
+        provider: c.provider,
+        status: c.status,
+        metaLabel: `${c.folders.length} pasta(s)`,
+      })),
+      ...caConnections.map((c) => ({
+        kind: "conta_azul" as const,
+        id: c.id,
+        name: c.name,
+        subtitle: c.company_name || "API v2 Conta Azul",
+        provider: c.provider,
+        status: c.status,
+        metaLabel: "ERP Financeiro",
+      })),
+    ];
+    return all.filter((row) => {
+      if (providerTab === "email" && row.kind !== "email") return false;
+      if (providerTab === "conta_azul" && row.kind !== "conta_azul") return false;
+      if (!q) return true;
+      return (
+        row.name.toLowerCase().includes(q) ||
+        row.subtitle.toLowerCase().includes(q) ||
+        formatProviderLabel(row.provider).toLowerCase().includes(q)
+      );
+    });
+  }, [mailConnections, caConnections, providerTab, search]);
 
   const handleCopyRedirectUri = () => {
     if (!oauthCfg?.redirect_uri) return;
     navigator.clipboard?.writeText(oauthCfg.redirect_uri);
     setCopiedUri(true);
     setTimeout(() => setCopiedUri(false), 2000);
+  };
+
+  const handleCopyCaRedirectUri = () => {
+    if (!caOauthCfg?.redirect_uri) return;
+    navigator.clipboard?.writeText(caOauthCfg.redirect_uri);
+    setCopiedCaUri(true);
+    setTimeout(() => setCopiedCaUri(false), 2000);
   };
 
   return (
@@ -92,10 +190,23 @@ export const ConnectionsPanel: React.FC<ConnectionsPanelProps> = ({
         </div>
       )}
 
-      {connections.length === 0 ? (
+      <ListingFilters
+        searchValue={search}
+        onSearchChange={setSearch}
+        searchPlaceholder="Buscar por nome, e-mail ou empresa..."
+        tabs={[
+          { id: "all", label: "Todas", count: mailConnections.length + caConnections.length },
+          { id: "email", label: "E-mail", count: mailConnections.length },
+          { id: "conta_azul", label: "Conta Azul", count: caConnections.length },
+        ]}
+        activeTab={providerTab}
+        onTabChange={setProviderTab}
+      />
+
+      {unifiedRows.length === 0 ? (
         <EmptyState
           title="Nenhuma conexão autenticada"
-          description="Adicione uma conta Google Workspace via OAuth 2.0 ou IMAP + Senha de App para iniciar migrações."
+          description="Conecte uma conta Google/IMAP ou uma empresa do Conta Azul para iniciar importações."
         />
       ) : (
         <DataTableCard tableKey="toolbox-connections">
@@ -105,16 +216,16 @@ export const ConnectionsPanel: React.FC<ConnectionsPanelProps> = ({
                 <th className="px-4 py-2.5">Conexão</th>
                 <th className="px-4 py-2.5">Provedor</th>
                 <th className="px-4 py-2.5">Status</th>
-                <th className="px-4 py-2.5">Pastas</th>
+                <th className="px-4 py-2.5">Detalhes</th>
                 <th className="px-4 py-2.5 text-right">Ações</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border">
-              {connections.map((conn) => (
-                <tr key={conn.id} className="hover:bg-muted/30">
+              {unifiedRows.map((conn) => (
+                <tr key={`${conn.kind}-${conn.id}`} className="hover:bg-muted/30">
                   <td className="px-4 py-3">
                     <div className="font-medium text-foreground">{conn.name}</div>
-                    <div className="text-[11px] text-muted-foreground">{conn.source_email}</div>
+                    <div className="text-[11px] text-muted-foreground">{conn.subtitle}</div>
                   </td>
                   <td className="px-4 py-3 text-muted-foreground">
                     {formatProviderLabel(conn.provider)}
@@ -127,25 +238,43 @@ export const ConnectionsPanel: React.FC<ConnectionsPanelProps> = ({
                       {conn.status === "connected" ? "Conectado" : "Erro"}
                     </StatusBadge>
                   </td>
-                  <td className="px-4 py-3 text-muted-foreground">{conn.folders.length}</td>
+                  <td className="px-4 py-3 text-muted-foreground">{conn.metaLabel}</td>
                   <td className="px-4 py-3 text-right">
                     <ActionMenu>
                       <ActionMenuItem
                         icon={<IconPlayerPlay size={14} />}
                         label="Nova Importação"
-                        onClick={() => onStartImportFromConnection(conn.id)}
+                        onClick={() => {
+                          if (conn.kind === "conta_azul") {
+                            onStartContaAzulImportFromConnection?.(conn.id);
+                          } else {
+                            onStartImportFromConnection(conn.id);
+                          }
+                        }}
                       />
                       <ActionMenuItem
                         icon={<IconRefresh size={14} />}
                         label="Testar Conexão"
-                        onClick={() => testMutation.mutate(conn.id)}
+                        onClick={() => {
+                          if (conn.kind === "conta_azul") {
+                            testCaMutation.mutate(conn.id);
+                          } else {
+                            testMailMutation.mutate(conn.id);
+                          }
+                        }}
                       />
                       <ActionMenuDivider />
                       <ActionMenuItem
                         icon={<IconTrash size={14} />}
                         label="Excluir Credenciais"
                         variant="danger"
-                        onClick={() => deleteMutation.mutate(conn.id)}
+                        onClick={() => {
+                          if (conn.kind === "conta_azul") {
+                            deleteCaMutation.mutate(conn.id);
+                          } else {
+                            deleteMailMutation.mutate(conn.id);
+                          }
+                        }}
                       />
                     </ActionMenu>
                   </td>
@@ -156,6 +285,7 @@ export const ConnectionsPanel: React.FC<ConnectionsPanelProps> = ({
         </DataTableCard>
       )}
 
+      {/* Card 1: Google OAuth 2.0 */}
       <div className="rounded-lg border border-border bg-card p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-3">
           <div className="flex items-center gap-2.5">
@@ -200,7 +330,8 @@ export const ConnectionsPanel: React.FC<ConnectionsPanelProps> = ({
           </div>
           <div className="space-y-1">
             <label className="text-xs font-medium text-foreground">
-              Google Client Secret {oauthCfg?.workspace_override_configured ? "(opcional ao atualizar)" : ""}
+              Google Client Secret{" "}
+              {oauthCfg?.workspace_override_configured ? "(opcional ao atualizar)" : ""}
             </label>
             <Input
               type="password"
@@ -223,6 +354,79 @@ export const ConnectionsPanel: React.FC<ConnectionsPanelProps> = ({
             onClick={() => saveOAuthMutation.mutate()}
           >
             {saveOAuthMutation.isPending ? "Salvando..." : "Salvar"}
+          </Button>
+        </div>
+      </div>
+
+      {/* Card 2: Conta Azul OAuth 2.0 */}
+      <div className="rounded-lg border border-border bg-card p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-3">
+          <div className="flex items-center gap-2.5">
+            <IconBuildingBank size={20} className="text-primary" stroke={1.75} />
+            <div>
+              <h2 className="text-sm font-semibold text-foreground">
+                Credenciais Conta Azul OAuth 2.0 (API v2)
+              </h2>
+              <p className="text-xs text-muted-foreground">
+                Configure o Client ID e Secret do seu aplicativo no Portal de Desenvolvedores do Conta
+                Azul (ou use as credenciais globais do servidor).
+              </p>
+            </div>
+          </div>
+          <StatusBadge variant={caOauthCfg?.effective_configured ? "success" : "neutral"} dot>
+            {caOauthCfg?.effective_configured ? "Ativo" : "Não configurado"}
+          </StatusBadge>
+        </div>
+
+        {caOauthCfg?.redirect_uri && (
+          <div className="space-y-1">
+            <label className="text-xs font-medium text-foreground">
+              Redirect URI autorizada (copie para o Portal Conta Azul)
+            </label>
+            <div className="flex items-center gap-2">
+              <Input readOnly value={caOauthCfg.redirect_uri} className="font-mono text-xs" />
+              <Button type="button" variant="outline" size="sm" onClick={handleCopyCaRedirectUri}>
+                {copiedCaUri ? <IconCheck size={14} /> : <IconCopy size={14} />}
+              </Button>
+            </div>
+          </div>
+        )}
+
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div className="space-y-1">
+            <label className="text-xs font-medium text-foreground">Conta Azul Client ID</label>
+            <Input
+              placeholder={caOauthCfg?.client_id_preview || "Client ID do aplicativo Conta Azul"}
+              value={caClientId}
+              onChange={(e) => setCaClientId(e.target.value)}
+            />
+          </div>
+          <div className="space-y-1">
+            <label className="text-xs font-medium text-foreground">
+              Conta Azul Client Secret{" "}
+              {caOauthCfg?.workspace_override_configured ? "(opcional ao atualizar)" : ""}
+            </label>
+            <Input
+              type="password"
+              placeholder="Client Secret do aplicativo Conta Azul"
+              value={caClientSecret}
+              onChange={(e) => setCaClientSecret(e.target.value)}
+            />
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <label className="flex items-center gap-2 text-xs text-foreground">
+            <Switch checked={caOauthEnabled} onCheckedChange={setCaOauthEnabled} />
+            <span>Usar credenciais Conta Azul deste workspace</span>
+          </label>
+          <Button
+            type="button"
+            size="sm"
+            disabled={saveCaOAuthMutation.isPending || !caClientId.trim()}
+            onClick={() => saveCaOAuthMutation.mutate()}
+          >
+            {saveCaOAuthMutation.isPending ? "Salvando..." : "Salvar"}
           </Button>
         </div>
       </div>
