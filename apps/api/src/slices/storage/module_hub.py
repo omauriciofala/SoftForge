@@ -11,12 +11,13 @@ from __future__ import annotations
 
 import re
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import case, select
+from sqlalchemy import and_, case, exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.config import settings
@@ -181,6 +182,22 @@ CONTEXT_GROUP_LABELS: dict[str, str] = {
 }
 
 
+_MODULE_PREFIX_RULES: tuple[tuple[str, str], ...] = (
+    ("conversa", "conversa"),
+    ("whatsapp", "conversa"),
+    ("webmail", "email"),
+    ("email", "email"),
+    ("suprimentos", "suprimentos"),
+    ("tickets", "tickets"),
+    ("ticket_", "tickets"),
+    ("financas", "financas"),
+    ("pessoas", "pessoas"),
+    ("dev_task", "agentico"),
+    ("project", "projects"),
+    ("knowledge", "knowledge"),
+)
+
+
 def normalize_module_key(raw: str | None) -> str:
     """Converte qualquer alias ou entity_type em sua chave canônica de módulo."""
     if not raw or not str(raw).strip():
@@ -188,25 +205,40 @@ def normalize_module_key(raw: str | None) -> str:
     clean = str(raw).strip().lower()
     if clean in _ALIAS_TO_KEY:
         return _ALIAS_TO_KEY[clean]
-    for prefix, canonical in (
-        ("conversa", "conversa"),
-        ("whatsapp", "conversa"),
-        ("webmail", "email"),
-        ("email", "email"),
-        ("suprimentos", "suprimentos"),
-        ("tickets", "tickets"),
-        ("ticket_", "tickets"),
-        ("financas", "financas"),
-        ("pessoas", "pessoas"),
-        ("dev_task", "agentico"),
-        ("project", "projects"),
-        ("knowledge", "knowledge"),
-    ):
+    for prefix, canonical in _MODULE_PREFIX_RULES:
         if clean.startswith(prefix):
             return canonical
     if clean == "user_avatar":
         return ""
     return clean
+
+
+def expand_module_key_aliases(raw_key: str) -> list[str]:
+    """Retorna todas as chaves e aliases mapeados para o mesmo módulo canônico."""
+    clean = (raw_key or "").strip().lower()
+    if not clean:
+        return []
+    norm = normalize_module_key(clean) or clean
+    aliases = {norm, clean}
+    for alias, canonical in _ALIAS_TO_KEY.items():
+        if canonical == norm:
+            aliases.add(alias)
+    return sorted(aliases)
+
+
+def build_legacy_module_key_condition(column: Any, raw_key: str) -> Any:
+    """Constrói predicado SQL para entity_type legado equivalente a `normalize_module_key`."""
+    clean = (raw_key or "").strip().lower()
+    norm = normalize_module_key(clean) or clean
+    aliases = expand_module_key_aliases(clean)
+    col_lower = func.lower(func.coalesce(column, ""))
+    conds: list[Any] = [col_lower.in_(aliases)]
+    for prefix, canonical in _MODULE_PREFIX_RULES:
+        if canonical == norm:
+            conds.append(col_lower.like(f"{prefix}%"))
+    if norm == "general":
+        conds.append(col_lower == "")
+    return or_(*conds)
 
 
 def resolve_module_meta(module_key: str) -> tuple[str, str]:
@@ -251,6 +283,338 @@ def discover_installed_module_specs() -> list[CanonicalModuleSpec]:
             else:
                 installed.append(spec)
     return sorted(installed, key=lambda s: s.order)
+
+
+def _sort_datetime_ts(dt: datetime | None) -> float:
+    if dt is None:
+        return 0.0
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=UTC).timestamp()
+    return dt.timestamp()
+
+
+async def build_module_buckets_sql(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    current_user_id: uuid.UUID,
+    denied_folder_ids: set[uuid.UUID] | None = None,
+    extra_file_conditions: Sequence[Any] = (),
+) -> list[StorageModuleBucketSummary]:
+    """Agrega os buckets de `/arq/modulos` diretamente via SQL sem carregar `StoredFile` em memória."""
+    base_file_conds: list[Any] = [
+        StoredFile.workspace_id == workspace_id,
+        StoredFile.is_trashed.is_(False),
+        or_(
+            StoredFile.scope.is_(None),
+            StoredFile.scope != "personal",
+            StoredFile.uploaded_by_user_id == current_user_id,
+        ),
+    ]
+    if denied_folder_ids:
+        base_file_conds.append(
+            or_(
+                StoredFile.folder_id.is_(None),
+                StoredFile.folder_id.notin_(denied_folder_ids),
+            )
+        )
+    if extra_file_conditions:
+        base_file_conds.extend(extra_file_conditions)
+
+    # 1. Itens por contexto deduplicados por (module_key, context_group, context_id, file_id)
+    ctx_file_dedup = (
+        select(
+            StorageFileModuleLink.module_key.label("module_key"),
+            StorageFileModuleLink.context_group.label("context_group"),
+            StorageFileModuleLink.context_id.label("context_id"),
+            StoredFile.id.label("file_id"),
+            func.max(StorageFileModuleLink.context_label).label("context_label"),
+            func.max(StorageFileModuleLink.target_route).label("target_route"),
+            func.max(
+                func.coalesce(
+                    StorageFileModuleLink.occurred_at,
+                    StoredFile.updated_at,
+                    StoredFile.created_at,
+                )
+            ).label("act_at"),
+            func.max(StoredFile.file_size_bytes).label("file_size_bytes"),
+        )
+        .select_from(StorageFileModuleLink)
+        .join(StoredFile, StoredFile.id == StorageFileModuleLink.file_id)
+        .where(StorageFileModuleLink.workspace_id == workspace_id, *base_file_conds)
+        .group_by(
+            StorageFileModuleLink.module_key,
+            StorageFileModuleLink.context_group,
+            StorageFileModuleLink.context_id,
+            StoredFile.id,
+        )
+        .subquery()
+    )
+    ctx_rows = (
+        await session.execute(
+            select(
+                ctx_file_dedup.c.module_key,
+                ctx_file_dedup.c.context_group,
+                ctx_file_dedup.c.context_id,
+                func.max(ctx_file_dedup.c.context_label),
+                func.max(ctx_file_dedup.c.target_route),
+                func.count(ctx_file_dedup.c.file_id),
+                func.coalesce(func.sum(ctx_file_dedup.c.file_size_bytes), 0),
+                func.max(ctx_file_dedup.c.act_at),
+            ).group_by(
+                ctx_file_dedup.c.module_key,
+                ctx_file_dedup.c.context_group,
+                ctx_file_dedup.c.context_id,
+            )
+        )
+    ).all()
+
+    # 2. Totais deduplicados por módulo e por grupo
+    mod_file_dedup = (
+        select(
+            StorageFileModuleLink.module_key.label("module_key"),
+            StoredFile.id.label("file_id"),
+            func.max(StoredFile.file_size_bytes).label("file_size_bytes"),
+        )
+        .select_from(StorageFileModuleLink)
+        .join(StoredFile, StoredFile.id == StorageFileModuleLink.file_id)
+        .where(StorageFileModuleLink.workspace_id == workspace_id, *base_file_conds)
+        .group_by(StorageFileModuleLink.module_key, StoredFile.id)
+        .subquery()
+    )
+    mod_rows = (
+        await session.execute(
+            select(
+                mod_file_dedup.c.module_key,
+                func.count(mod_file_dedup.c.file_id),
+                func.coalesce(func.sum(mod_file_dedup.c.file_size_bytes), 0),
+            ).group_by(mod_file_dedup.c.module_key)
+        )
+    ).all()
+
+    grp_file_dedup = (
+        select(
+            StorageFileModuleLink.module_key.label("module_key"),
+            StorageFileModuleLink.context_group.label("context_group"),
+            StoredFile.id.label("file_id"),
+            func.max(StoredFile.file_size_bytes).label("file_size_bytes"),
+        )
+        .select_from(StorageFileModuleLink)
+        .join(StoredFile, StoredFile.id == StorageFileModuleLink.file_id)
+        .where(StorageFileModuleLink.workspace_id == workspace_id, *base_file_conds)
+        .group_by(
+            StorageFileModuleLink.module_key,
+            StorageFileModuleLink.context_group,
+            StoredFile.id,
+        )
+        .subquery()
+    )
+    grp_rows = (
+        await session.execute(
+            select(
+                grp_file_dedup.c.module_key,
+                grp_file_dedup.c.context_group,
+                func.count(grp_file_dedup.c.file_id),
+                func.coalesce(func.sum(grp_file_dedup.c.file_size_bytes), 0),
+            ).group_by(grp_file_dedup.c.module_key, grp_file_dedup.c.context_group)
+        )
+    ).all()
+
+    # Estruturas agregadas
+    mod_counts: dict[str, int] = {}
+    mod_bytes: dict[str, int] = {}
+    grp_counts: dict[tuple[str, str], int] = {}
+    grp_bytes: dict[tuple[str, str], int] = {}
+    ctx_map: dict[tuple[str, str, str], dict[str, Any]] = {}
+
+    for raw_mk, cnt, b_sum in mod_rows:
+        mk = normalize_module_key(raw_mk) or (raw_mk or "").strip().lower() or "general"
+        mod_counts[mk] = mod_counts.get(mk, 0) + int(cnt or 0)
+        mod_bytes[mk] = mod_bytes.get(mk, 0) + int(b_sum or 0)
+
+    for raw_mk, raw_cg, cnt, b_sum in grp_rows:
+        mk = normalize_module_key(raw_mk) or (raw_mk or "").strip().lower() or "general"
+        cg = (raw_cg or "entity").strip().lower() or "entity"
+        gk = (mk, cg)
+        grp_counts[gk] = grp_counts.get(gk, 0) + int(cnt or 0)
+        grp_bytes[gk] = grp_bytes.get(gk, 0) + int(b_sum or 0)
+
+    for raw_mk, raw_cg, raw_cid, c_label, t_route, cnt, b_sum, act_at in ctx_rows:
+        mk = normalize_module_key(raw_mk) or (raw_mk or "").strip().lower() or "general"
+        cg = (raw_cg or "entity").strip().lower() or "entity"
+        cid = (raw_cid or "").strip() or "general"
+        ck = (mk, cg, cid)
+        existing = ctx_map.get(ck)
+        if existing is None:
+            ctx_map[ck] = {
+                "context_label": (c_label or "").strip() or cid,
+                "target_route": t_route,
+                "files_count": int(cnt or 0),
+                "total_bytes": int(b_sum or 0),
+                "last_activity_at": act_at,
+            }
+        else:
+            existing["files_count"] += int(cnt or 0)
+            existing["total_bytes"] += int(b_sum or 0)
+            if c_label and (existing["context_label"] == cid):
+                existing["context_label"] = str(c_label).strip()
+            if t_route and not existing["target_route"]:
+                existing["target_route"] = t_route
+            if act_at and (
+                existing["last_activity_at"] is None
+                or _sort_datetime_ts(act_at) > _sort_datetime_ts(existing["last_activity_at"])
+            ):
+                existing["last_activity_at"] = act_at
+
+    # 3. Fallback leve apenas para registros legados sem linhas em storage_file_module_links
+    has_any_mod_link = exists(
+        select(StorageFileModuleLink.id).where(
+            StorageFileModuleLink.workspace_id == workspace_id,
+            StorageFileModuleLink.file_id == StoredFile.id,
+        )
+    )
+    legacy_rows = (
+        await session.execute(
+            select(
+                StoredFile.id,
+                StoredFile.file_size_bytes,
+                StoredFile.entity_type,
+                StoredFile.entity_id,
+                StoredFile.scope,
+                StoredFile.category,
+                StoredFile.metadata_json,
+                StoredFile.updated_at,
+                StoredFile.created_at,
+            ).where(
+                *base_file_conds,
+                ~has_any_mod_link,
+                or_(
+                    StoredFile.scope == "module",
+                    and_(
+                        StoredFile.entity_type.is_not(None),
+                        StoredFile.entity_type != "",
+                        func.lower(StoredFile.entity_type) != "user_avatar",
+                    ),
+                ),
+            )
+        )
+    ).all()
+
+    for _fid, f_size, e_type, e_id, _f_scope, f_cat, f_meta, f_upd, f_cre in legacy_rows:
+        if (e_type or "").strip().lower() == "user_avatar":
+            continue
+        mk, cg, c_label, t_route = infer_default_context_group_and_route(
+            raw_entity_type=e_type,
+            entity_id=e_id,
+            category=f_cat,
+            metadata_json=f_meta,
+        )
+        if not mk:
+            continue
+        cid = (e_id or "").strip() or (e_type or "").strip() or "general"
+        size_val = int(f_size or 0)
+        act_at = f_upd or f_cre
+
+        mod_counts[mk] = mod_counts.get(mk, 0) + 1
+        mod_bytes[mk] = mod_bytes.get(mk, 0) + size_val
+
+        gk = (mk, cg)
+        grp_counts[gk] = grp_counts.get(gk, 0) + 1
+        grp_bytes[gk] = grp_bytes.get(gk, 0) + size_val
+
+        ck = (mk, cg, cid)
+        existing = ctx_map.get(ck)
+        if existing is None:
+            ctx_map[ck] = {
+                "context_label": c_label or cid,
+                "target_route": t_route,
+                "files_count": 1,
+                "total_bytes": size_val,
+                "last_activity_at": act_at,
+            }
+        else:
+            existing["files_count"] += 1
+            existing["total_bytes"] += size_val
+            if act_at and (
+                existing["last_activity_at"] is None
+                or _sort_datetime_ts(act_at) > _sort_datetime_ts(existing["last_activity_at"])
+            ):
+                existing["last_activity_at"] = act_at
+
+    # Agrupa items -> groups -> buckets
+    items_by_group: dict[tuple[str, str], list[StorageModuleContextItem]] = {}
+    for (mk, cg, cid), info in ctx_map.items():
+        items_by_group.setdefault((mk, cg), []).append(
+            StorageModuleContextItem(
+                context_group=cg,
+                context_group_label=resolve_context_group_label(cg),
+                context_id=cid,
+                context_label=info["context_label"],
+                target_route=info["target_route"],
+                files_count=info["files_count"],
+                total_bytes=info["total_bytes"],
+                last_activity_at=info["last_activity_at"],
+            )
+        )
+
+    groups_by_mod: dict[str, list[StorageModuleGroupSummary]] = {}
+    for (mk, cg), grp_cnt in grp_counts.items():
+        grp_items = sorted(
+            items_by_group.get((mk, cg), []),
+            key=lambda it: (
+                -_sort_datetime_ts(it.last_activity_at),
+                -it.files_count,
+                it.context_label.lower(),
+            ),
+        )
+        groups_by_mod.setdefault(mk, []).append(
+            StorageModuleGroupSummary(
+                context_group=cg,
+                context_group_label=resolve_context_group_label(cg),
+                files_count=grp_cnt,
+                total_bytes=grp_bytes.get((mk, cg), 0),
+                items=grp_items,
+            )
+        )
+    for mk in groups_by_mod:
+        groups_by_mod[mk].sort(
+            key=lambda g: (-g.files_count, g.context_group_label.lower())
+        )
+
+    installed_specs = discover_installed_module_specs()
+    installed_keys = {spec.key for spec in installed_specs}
+    buckets: list[StorageModuleBucketSummary] = []
+
+    for spec in installed_specs:
+        mk = spec.key
+        buckets.append(
+            StorageModuleBucketSummary(
+                module_key=mk,
+                module_slug=spec.slug,
+                module_label=spec.label,
+                files_count=mod_counts.get(mk, 0),
+                total_bytes=mod_bytes.get(mk, 0),
+                groups=groups_by_mod.get(mk, []),
+            )
+        )
+
+    extra_keys = sorted(
+        (mk for mk in mod_counts if mk not in installed_keys),
+        key=lambda mk: (-mod_counts[mk], resolve_module_meta(mk)[0].lower()),
+    )
+    for mk in extra_keys:
+        mod_label, mod_slug = resolve_module_meta(mk)
+        buckets.append(
+            StorageModuleBucketSummary(
+                module_key=mk,
+                module_slug=mod_slug,
+                module_label=mod_label,
+                files_count=mod_counts.get(mk, 0),
+                total_bytes=mod_bytes.get(mk, 0),
+                groups=groups_by_mod.get(mk, []),
+            )
+        )
+
+    return buckets
 
 
 def _sanitize_target_route(raw_route: Any) -> str | None:
