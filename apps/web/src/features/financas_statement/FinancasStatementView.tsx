@@ -340,15 +340,26 @@ export const FinancasStatementView: React.FC = () => {
     [accounts]
   );
 
+  const launchableCategories = useMemo(
+    () =>
+      categories.filter(
+        (c: any) =>
+          c.can_receive_entries !== false &&
+          c.category_type === (directDirection === "in" ? "income" : "expense")
+      ),
+    [categories, directDirection]
+  );
+
   const categoryOptions: SearchableOption[] = useMemo(
     () => [
       { value: "", label: "Sem categoria" },
-      ...categories.map((c) => ({
+      ...launchableCategories.map((c: any) => ({
         value: String(c.id),
-        label: `${c.code} - ${c.name}`,
+        label: `${c.code} - ${c.name}${c.parent_name ? ` (${c.parent_name})` : ""}`,
+        subtitle: c.full_path || undefined,
       })),
     ],
-    [categories]
+    [launchableCategories]
   );
 
   const costCenterOptions: SearchableOption[] = useMemo(
@@ -922,6 +933,7 @@ export const FinancasStatementView: React.FC = () => {
                       <option value="all">Todas as categorias</option>
                       {categories.map((cat: any) => (
                         <option key={cat.id} value={String(cat.id)}>
+                          {"— ".repeat(Math.max(0, (cat.level || 1) - 1))}
                           {cat.code ? `${cat.code} - ` : ""}
                           {cat.name}
                         </option>

@@ -130,6 +130,12 @@ class FinancasCategoryResponse(BaseModel):
     entries_count: int = 0
     subcategories_count: int = 0
     total_amount: float = 0.0
+    level: int = 1
+    is_leaf: bool = True
+    can_receive_entries: bool = True
+    full_path: str = ""
+    consolidated_entries_count: int = 0
+    consolidated_total_amount: float = 0.0
 
 
 class FinancasCostCenterCreate(BaseModel):

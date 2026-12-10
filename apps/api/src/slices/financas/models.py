@@ -1,7 +1,7 @@
 import uuid
 from typing import Any
 
-from sqlalchemy import JSON, Boolean, Float, ForeignKey, Integer, String, Text, Uuid
+from sqlalchemy import JSON, Boolean, Float, ForeignKey, Index, Integer, String, Text, Uuid
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.core.database import Base
@@ -45,6 +45,9 @@ class FinancasCategory(Base):
     """Plano de Contas Hierárquico — Categorias Financeiras (Receitas 1.x e Despesas 2.x)."""
 
     __tablename__ = "financas_categories"
+    __table_args__ = (
+        Index("ix_financas_categories_ws_parent", "workspace_id", "parent_id"),
+    )
 
     workspace_id: Mapped[uuid.UUID] = mapped_column(
         Uuid(as_uuid=True),
