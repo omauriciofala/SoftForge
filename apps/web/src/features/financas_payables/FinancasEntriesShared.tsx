@@ -289,7 +289,8 @@ export const FinancasEntriesWorkspace: React.FC<FinancasEntriesWorkspaceProps> =
     setDescription("");
     setDocumentNumber("");
     setPartyId(parties[0]?.id ? String(parties[0].id) : "");
-    setCategoryId(categories[0]?.id ? String(categories[0].id) : "");
+    const firstLeafCategory = categories.find((c: any) => c.can_receive_entries !== false);
+    setCategoryId(firstLeafCategory?.id ? String(firstLeafCategory.id) : "");
     setCostCenterId(costCenters[0]?.id ? String(costCenters[0].id) : "");
     const defAcc = accounts.find((a) => a.is_default) || accounts[0];
     setAccountId(defAcc ? String(defAcc.id) : "");
@@ -553,15 +554,26 @@ export const FinancasEntriesWorkspace: React.FC<FinancasEntriesWorkspaceProps> =
     [accounts]
   );
 
+  const launchableCategories = useMemo(
+    () =>
+      categories.filter(
+        (c: any) =>
+          c.can_receive_entries !== false ||
+          (editingEntryId && String(c.id) === String(categoryId))
+      ),
+    [categories, editingEntryId, categoryId]
+  );
+
   const categoryOptions: SearchableOption[] = useMemo(
     () => [
       { value: "", label: "Selecionar Categoria..." },
-      ...categories.map((c) => ({
+      ...launchableCategories.map((c: any) => ({
         value: String(c.id),
-        label: `${c.code} - ${c.name}`,
+        label: `${c.code} - ${c.name}${c.parent_name ? ` (${c.parent_name})` : ""}`,
+        subtitle: c.full_path || undefined,
       })),
     ],
-    [categories]
+    [launchableCategories]
   );
 
   const costCenterOptions: SearchableOption[] = useMemo(
@@ -1394,6 +1406,7 @@ export const FinancasEntriesWorkspace: React.FC<FinancasEntriesWorkspaceProps> =
                       <option value="all">Todas as categorias</option>
                       {categories.map((cat: any) => (
                         <option key={cat.id} value={String(cat.id)}>
+                          {"— ".repeat(Math.max(0, (cat.level || 1) - 1))}
                           {cat.code ? `${cat.code} - ` : ""}
                           {cat.name}
                         </option>
