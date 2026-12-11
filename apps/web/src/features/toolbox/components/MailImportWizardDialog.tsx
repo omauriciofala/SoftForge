@@ -148,7 +148,14 @@ export const MailImportWizardDialog: React.FC<MailImportWizardDialogProps> = ({
     }
   }, [open, initialConnectionId, initialStep]);
 
-  const connections = connectionsQuery.data || [];
+  const connections = useMemo(
+    () => (Array.isArray(connectionsQuery.data) ? connectionsQuery.data : []),
+    [connectionsQuery.data]
+  );
+  const targetAccounts = useMemo(
+    () => (Array.isArray(targetsQuery.data) ? targetsQuery.data : []),
+    [targetsQuery.data]
+  );
   const selectedConnection: ToolboxMailConnection | undefined = useMemo(
     () => connections.find((c) => c.id === selectedConnectionId),
     [connections, selectedConnectionId]
@@ -156,15 +163,14 @@ export const MailImportWizardDialog: React.FC<MailImportWizardDialogProps> = ({
 
   // Preseleciona caixa destino com mesmo e-mail quando disponível
   useEffect(() => {
-    const accounts = targetsQuery.data || [];
-    if (!selectedConnection || accounts.length === 0 || targetAccountId) return;
-    const exact = accounts.find(
+    if (!selectedConnection || targetAccounts.length === 0 || targetAccountId) return;
+    const exact = targetAccounts.find(
       (a) => a.email_address.toLowerCase() === selectedConnection.source_email.toLowerCase()
     );
     if (exact) {
       setTargetAccountId(exact.id);
     }
-  }, [selectedConnection, targetsQuery.data, targetAccountId]);
+  }, [selectedConnection, targetAccounts, targetAccountId]);
 
   const createImapMutation = useMutation({
     mutationFn: () => {
@@ -263,8 +269,11 @@ export const MailImportWizardDialog: React.FC<MailImportWizardDialogProps> = ({
     setImapSecurity(cfg.security);
   };
 
-  const folders = testResult?.folders || selectedConnection?.folders || [];
-  const targetAccounts = targetsQuery.data || [];
+  const folders = Array.isArray(testResult?.folders)
+    ? testResult.folders
+    : Array.isArray(selectedConnection?.folders)
+      ? selectedConnection.folders
+      : [];
   const selectedTarget = targetAccounts.find((a) => a.id === targetAccountId);
 
   const toggleLabelSelection = (labelName: string) => {

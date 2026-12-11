@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  IconAlertTriangle,
   IconBrandGoogle,
   IconBuildingBank,
   IconCheck,
@@ -16,7 +17,12 @@ import { Input } from "@/components/ui/input";
 import { ListingFilters } from "@/components/ui/page-header";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { Switch } from "@/components/ui/switch";
-import { formatProviderLabel, toolboxApi, toolboxKeys } from "../toolboxApi";
+import {
+  formatProviderLabel,
+  getToolboxErrorMessage,
+  toolboxApi,
+  toolboxKeys,
+} from "../toolboxApi";
 
 interface ConnectionsPanelProps {
   workspaceId: string;
@@ -129,10 +135,28 @@ export const ConnectionsPanel: React.FC<ConnectionsPanelProps> = ({
     },
   });
 
-  const mailConnections = connectionsQuery.data || [];
-  const caConnections = caConnectionsQuery.data || [];
+  const mailConnections = useMemo(
+    () => (Array.isArray(connectionsQuery.data) ? connectionsQuery.data : []),
+    [connectionsQuery.data]
+  );
+  const caConnections = useMemo(
+    () => (Array.isArray(caConnectionsQuery.data) ? caConnectionsQuery.data : []),
+    [caConnectionsQuery.data]
+  );
   const oauthCfg = oauthConfigQuery.data;
   const caOauthCfg = caOauthConfigQuery.data;
+
+  const firstError =
+    connectionsQuery.error ||
+    caConnectionsQuery.error ||
+    oauthConfigQuery.error ||
+    caOauthConfigQuery.error;
+  const hasLoadError =
+    connectionsQuery.isError ||
+    caConnectionsQuery.isError ||
+    oauthConfigQuery.isError ||
+    caOauthConfigQuery.isError;
+  const connectionsBlocked = connectionsQuery.isError && caConnectionsQuery.isError;
 
   const unifiedRows = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -144,7 +168,7 @@ export const ConnectionsPanel: React.FC<ConnectionsPanelProps> = ({
         subtitle: c.source_email,
         provider: c.provider,
         status: c.status,
-        metaLabel: `${c.folders.length} pasta(s)`,
+        metaLabel: `${Array.isArray(c.folders) ? c.folders.length : 0} pasta(s)`,
       })),
       ...caConnections.map((c) => ({
         kind: "conta_azul" as const,
@@ -203,12 +227,42 @@ export const ConnectionsPanel: React.FC<ConnectionsPanelProps> = ({
         onTabChange={setProviderTab}
       />
 
-      {unifiedRows.length === 0 ? (
+      {hasLoadError && (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2.5 text-xs text-destructive"
+        >
+          <div className="flex items-center gap-2">
+            <IconAlertTriangle size={16} className="shrink-0" />
+            <span>
+              {getToolboxErrorMessage(
+                firstError,
+                "Não foi possível carregar as conexões e configurações OAuth."
+              )}
+            </span>
+          </div>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              if (connectionsQuery.isError) connectionsQuery.refetch();
+              if (caConnectionsQuery.isError) caConnectionsQuery.refetch();
+              if (oauthConfigQuery.isError) oauthConfigQuery.refetch();
+              if (caOauthConfigQuery.isError) caOauthConfigQuery.refetch();
+            }}
+          >
+            Tentar novamente
+          </Button>
+        </div>
+      )}
+
+      {!connectionsBlocked && unifiedRows.length === 0 ? (
         <EmptyState
           title="Nenhuma conexão autenticada"
           description="Conecte uma conta Google/IMAP ou uma empresa do Conta Azul para iniciar importações."
         />
-      ) : (
+      ) : connectionsBlocked && unifiedRows.length === 0 ? null : (
         <DataTableCard tableKey="toolbox-connections">
           <table className="w-full text-left text-xs">
             <thead className="border-b border-border bg-muted/40 text-[11px] uppercase text-muted-foreground">

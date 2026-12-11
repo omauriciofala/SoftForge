@@ -140,7 +140,10 @@ export const ContaAzulImportWizardDialog: React.FC<ContaAzulImportWizardDialogPr
     enabled: open && Boolean(workspaceId),
   });
 
-  const connections = connectionsQuery.data || [];
+  const connections = useMemo(
+    () => (Array.isArray(connectionsQuery.data) ? connectionsQuery.data : []),
+    [connectionsQuery.data]
+  );
   const oauthConfigured = Boolean(oauthCfgQuery.data?.effective_configured);
 
   useEffect(() => {
