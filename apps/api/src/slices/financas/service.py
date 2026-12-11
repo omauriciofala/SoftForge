@@ -1,11 +1,12 @@
 import calendar
 import random
+import re
 import uuid
 from datetime import date, datetime, timedelta
 from typing import Any
 
 from fastapi import HTTPException, status
-from sqlalchemy import func, or_, select
+from sqlalchemy import delete, exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.slices.brasilapi.service import lookup_cnpj
@@ -20,6 +21,7 @@ from src.slices.financas.models import (
     FinancasCategory,
     FinancasCostCenter,
     FinancasEntry,
+    FinancasEntryAllocation,
     FinancasParty,
     FinancasPaymentMethod,
     FinancasSettlement,
@@ -39,6 +41,7 @@ from src.slices.financas.schemas import (
     FinancasCostCenterUpdate,
     FinancasDirectMovementRequest,
     FinancasEntriesListResponse,
+    FinancasEntryAllocationInput,
     FinancasEntryCreate,
     FinancasEntryUpdate,
     FinancasPartyCreate,
@@ -234,30 +237,18 @@ async def ensure_financas_defaults(db: AsyncSession, workspace_id: uuid.UUID) ->
         )
     )
     if not existing_cat:
-        default_categories = [
-            # Receitas (1.x)
-            ("1.01", "Receita de Serviços e Mensalidades", "income", "Faturamento recorrente e contratos ativos."),
-            ("1.02", "Projetos, Implantações e Consultoria", "income", "Receitas de escopo fechado e ativação."),
-            ("1.03", "Venda de Produtos e Equipamentos", "income", "Comercialização de materiais e ativos."),
-            ("1.04", "Rendimentos Financeiros", "income", "Juros ativos, aplicações e descontos obtidos."),
-            ("1.05", "Outras Receitas Operacionais", "income", "Reembolsos, recuperações e entradas diversas."),
-            # Despesas (2.x)
-            ("2.01", "Folha de Pagamento, Encargos e Benefícios", "expense", "Salários, FGTS, INSS, vale-refeição e plano de saúde."),
-            ("2.02", "Fornecedores, Insumos e Terceirizados", "expense", "Prestadores PJ, materiais de operação e parceiros."),
-            ("2.03", "Infraestrutura, Aluguel, Energia e Telecom", "expense", "Aluguel, condomínio, energia elétrica, água e links."),
-            ("2.04", "Softwares, Cloud, APIs e Licenças", "expense", "Hospedagem cloud, WhatsApp API, ERPs e assinaturas."),
-            ("2.05", "Marketing, Tráfego Pago e Comercial", "expense", "Meta Ads, Google Ads, comissões e brindes."),
-            ("2.06", "Frota, Combustível e Deslocamentos", "expense", "Abastecimento, manutenção preventiva, hospedagens e viagens."),
-            ("2.07", "Impostos, Taxas e Tributos (DAS / ISS / IRPJ)", "expense", "Tributos federais, estaduais e municipais."),
-            ("2.08", "Tarifas Bancárias, Juros e IOF", "expense", "Taxas de boleto/PIX, manutenção de conta e encargos."),
-        ]
-        for code, name, cat_type, desc in default_categories:
+        code_to_id: dict[str, uuid.UUID] = {}
+        for code, name, cat_type, parent_code, desc in DEFAULT_HIERARCHICAL_CATEGORIES:
+            cat_id = uuid.uuid4()
+            code_to_id[code] = cat_id
             db.add(
                 FinancasCategory(
+                    id=cat_id,
                     workspace_id=workspace_id,
                     code=code,
                     name=name,
                     category_type=cat_type,
+                    parent_id=code_to_id.get(parent_code) if parent_code else None,
                     description=desc,
                     status=True,
                 )
@@ -668,31 +659,308 @@ async def transfer_between_accounts(
 # =============================================================================
 
 
-async def list_categories(
+DEFAULT_HIERARCHICAL_CATEGORIES: tuple[tuple[str, str, str, str | None, str], ...] = (
+    # Receitas (1.x)
+    ("1.1", "RECEITAS OPERACIONAIS", "income", None, "Entradas operacionais principais do negócio."),
+    ("1.1.01", "SERVIÇOS E RECORRÊNCIA", "income", "1.1", "Faturamento recorrente, contratos e serviços."),
+    ("1.1.01.01", "Mensalidades e Contratos", "income", "1.1.01", "Faturamento recorrente e assinaturas ativas."),
+    ("1.1.01.02", "Projetos, Implantações e Consultoria", "income", "1.1.01", "Receitas de escopo fechado e ativações."),
+    ("1.1.02", "VENDAS DE PRODUTOS", "income", "1.1", "Comercialização de materiais, hardware e mercadorias."),
+    ("1.1.02.01", "Venda de Produtos e Equipamentos", "income", "1.1.02", "Venda direta de equipamentos e insumos."),
+    ("1.2", "RECEITAS FINANCEIRAS E OUTRAS", "income", None, "Juros, rendimentos e entradas não operacionais."),
+    ("1.2.01", "RECEITAS FINANCEIRAS", "income", "1.2", "Ganhos sobre aplicações, juros e descontos."),
+    ("1.2.01.01", "Rendimentos de Aplicações", "income", "1.2.01", "Rentabilidade de contas remuneradas e CDBs."),
+    ("1.2.01.02", "Juros e Multas Recebidos", "income", "1.2.01", "Encargos recebidos por atraso de clientes."),
+    ("1.2.01.03", "Descontos Obtidos", "income", "1.2.01", "Descontos financeiros concedidos por fornecedores."),
+    ("1.2.02", "OUTRAS ENTRADAS", "income", "1.2", "Reembolsos, recuperações e créditos diversos."),
+    ("1.2.02.01", "Reembolsos e Recuperações", "income", "1.2.02", "Estornos, devoluções e ressarcimentos."),
+    # Despesas (2.x)
+    ("2.1", "CUSTOS DIRETOS / VARIÁVEIS", "expense", None, "Custos ligados diretamente à entrega e faturamento."),
+    ("2.1.01", "FORNECEDORES E OPERAÇÃO", "expense", "2.1", "Prestadores, materiais e parceiros operacionais."),
+    ("2.1.01.01", "Insumos e Materiais", "expense", "2.1.01", "Compras de materiais de operação e estoque."),
+    ("2.1.01.02", "Serviços Terceirizados / PJ", "expense", "2.1.01", "Prestadores PJ e mão de obra terceirizada."),
+    ("2.1.02", "IMPOSTOS SOBRE FATURAMENTO", "expense", "2.1", "Tributos incidentes sobre receita e serviços."),
+    ("2.1.02.01", "Impostos, Taxas e Tributos (DAS / ISS / IRPJ)", "expense", "2.1.02", "Tributos federais, estaduais e municipais."),
+    ("2.2", "DESPESAS COM PESSOAL E SÓCIOS", "expense", None, "Folha de pagamento, pró-labore, benefícios e encargos."),
+    ("2.2.01", "SALÁRIOS E PRÓ-LABORE", "expense", "2.2", "Remuneração mensal de colaboradores e sócios."),
+    ("2.2.01.01", "Salários Mensais", "expense", "2.2.01", "Folha salarial regular de colaboradores."),
+    ("2.2.01.02", "Adiantamento Salarial (Vale)", "expense", "2.2.01", "Adiantamentos quinzenais de salário."),
+    ("2.2.01.03", "13º Salário", "expense", "2.2.01", "Parcelas e provisões de décimo terceiro salário."),
+    ("2.2.01.04", "Férias e 1/3 Constitucional", "expense", "2.2.01", "Pagamento de férias e adicional constitucional."),
+    ("2.2.01.05", "Pró-Labore", "expense", "2.2.01", "Retiradas mensais dos sócios administradores."),
+    ("2.2.02", "BENEFÍCIOS E ENCARGOS", "expense", "2.2", "Benefícios trabalhistas e guias previdenciárias."),
+    ("2.2.02.01", "Vale Refeição / Alimentação (VR / VA)", "expense", "2.2.02", "Recargas de vale-refeição e alimentação."),
+    ("2.2.02.02", "Vale Transporte (VT)", "expense", "2.2.02", "Recargas de vale-transporte e auxílio deslocamento."),
+    ("2.2.02.03", "FGTS, INSS e Encargos Trabalhistas", "expense", "2.2.02", "Guias mensais de FGTS, INSS e encargos sociais."),
+    ("2.3", "DESPESAS ADMINISTRATIVAS E INFRAESTRUTURA", "expense", None, "Despesas fixas de operação, TI, estrutura e frota."),
+    ("2.3.01", "OCUPAÇÃO E UTILIDADES", "expense", "2.3", "Despesas de imóveis, energia e conectividade."),
+    ("2.3.01.01", "Aluguel e Condomínio", "expense", "2.3.01", "Locação de sede, IPTU e taxa condominial."),
+    ("2.3.01.02", "Energia Elétrica, Água e Telecom", "expense", "2.3.01", "Contas de consumo e links de internet/telefonia."),
+    ("2.3.02", "TECNOLOGIA E SOFTWARES", "expense", "2.3", "Sistemas, nuvem e assinaturas digitais."),
+    ("2.3.02.01", "Cloud, Hospedagem e APIs", "expense", "2.3.02", "Servidores cloud, WhatsApp API, IA e domínios."),
+    ("2.3.02.02", "Licenças de Software e ERPs", "expense", "2.3.02", "Assinaturas de softwares corporativos e ferramentas."),
+    ("2.3.03", "FROTA E DESLOCAMENTOS", "expense", "2.3", "Mobilidade urbana, manutenção veicular e viagens."),
+    ("2.3.03.01", "Combustível e Manutenção de Frota", "expense", "2.3.03", "Abastecimentos, revisões e seguros veiculares."),
+    ("2.3.03.02", "Viagens e Hospedagens", "expense", "2.3.03", "Passagens, diárias e deslocamentos a serviço."),
+    ("2.4", "DESPESAS COMERCIAIS E MARKETING", "expense", None, "Investimentos em aquisição de clientes e vendas."),
+    ("2.4.01", "MARKETING E VENDAS", "expense", "2.4", "Mídia paga, comissões comerciais e eventos."),
+    ("2.4.01.01", "Tráfego Pago e Anúncios", "expense", "2.4.01", "Campanhas em Meta Ads, Google Ads e divulgação."),
+    ("2.4.01.02", "Comissões e Eventos", "expense", "2.4.01", "Comissionamento de vendas, brindes e feiras."),
+    ("2.5", "DESPESAS FINANCEIRAS", "expense", None, "Custos bancários e encargos financeiros."),
+    ("2.5.01", "BANCOS E ENCARGOS", "expense", "2.5", "Tarifas de conta, boletos, juros e IOF."),
+    ("2.5.01.01", "Tarifas Bancárias, Boletos e PIX", "expense", "2.5.01", "Tarifas de manutenção de conta e compensação."),
+    ("2.5.01.02", "Juros, Multas e IOF", "expense", "2.5.01", "Encargos por atraso e impostos sobre operações."),
+)
+
+
+def _category_code_sort_key(code: str, name: str) -> tuple[Any, ...]:
+    """Chave de ordenação natural por segmentos numéricos do código (ex.: 2.2 antes de 2.10)."""
+    parts: list[tuple[int, int, str]] = []
+    for tok in re.findall(r"\d+|[a-zA-Z]+", (code or "").strip()):
+        if tok.isdigit():
+            parts.append((0, int(tok), ""))
+        else:
+            parts.append((1, 0, tok.lower()))
+    return (tuple(parts), (name or "").strip().lower())
+
+
+def _build_category_tree_context(
+    all_cats: list[FinancasCategory],
+) -> tuple[
+    dict[uuid.UUID, FinancasCategory],
+    dict[uuid.UUID, list[FinancasCategory]],
+    dict[uuid.UUID, int],
+    dict[uuid.UUID, str],
+]:
+    by_id = {c.id: c for c in all_cats}
+    children_map: dict[uuid.UUID, list[FinancasCategory]] = {c.id: [] for c in all_cats}
+    for c in all_cats:
+        if c.parent_id and c.parent_id in by_id and c.parent_id != c.id:
+            children_map[c.parent_id].append(c)
+
+    for cid in children_map:
+        children_map[cid].sort(key=lambda item: _category_code_sort_key(item.code, item.name))
+
+    level_map: dict[uuid.UUID, int] = {}
+    full_path_map: dict[uuid.UUID, str] = {}
+    for c in all_cats:
+        chain_names: list[str] = []
+        curr: FinancasCategory | None = c
+        visited: set[uuid.UUID] = set()
+        while curr is not None and curr.id not in visited:
+            visited.add(curr.id)
+            chain_names.append(curr.name)
+            curr = by_id.get(curr.parent_id) if curr.parent_id else None
+        level_map[c.id] = len(chain_names)
+        full_path_map[c.id] = " › ".join(reversed(chain_names))
+
+    return by_id, children_map, level_map, full_path_map
+
+
+def _get_subtree_height(
+    category_id: uuid.UUID,
+    children_map: dict[uuid.UUID, list[FinancasCategory]],
+    visited: set[uuid.UUID] | None = None,
+) -> int:
+    seen = visited if visited is not None else set()
+    if category_id in seen:
+        return 1
+    seen.add(category_id)
+    children = children_map.get(category_id, [])
+    if not children:
+        return 1
+    return 1 + max(_get_subtree_height(ch.id, children_map, seen) for ch in children)
+
+
+async def _get_category_descendant_ids(
+    db: AsyncSession,
+    workspace_id: uuid.UUID,
+    category_id: uuid.UUID,
+) -> list[uuid.UUID]:
+    """Retorna `[category_id, ...descendentes]` para expansão automática de filtros por Grupo/Subgrupo."""
+    rows = (
+        await db.execute(
+            select(FinancasCategory.id, FinancasCategory.parent_id).where(
+                FinancasCategory.workspace_id == workspace_id
+            )
+        )
+    ).all()
+    children_map: dict[uuid.UUID, list[uuid.UUID]] = {}
+    for cid, pid in rows:
+        if pid is not None and pid != cid:
+            children_map.setdefault(pid, []).append(cid)
+
+    result: list[uuid.UUID] = []
+    seen: set[uuid.UUID] = set()
+    queue: list[uuid.UUID] = [category_id]
+    while queue:
+        curr = queue.pop(0)
+        if curr in seen:
+            continue
+        seen.add(curr)
+        result.append(curr)
+        queue.extend(children_map.get(curr, []))
+    return result
+
+
+async def _assert_leaf_category(
+    db: AsyncSession,
+    workspace_id: uuid.UUID,
+    category_id: uuid.UUID | None,
+) -> None:
+    """Garante que lançamentos financeiros sejam vinculados apenas a categorias folha (sem subcategorias)."""
+    if category_id is None:
+        return
+    cat = await db.scalar(
+        select(FinancasCategory).where(
+            FinancasCategory.id == category_id,
+            FinancasCategory.workspace_id == workspace_id,
+        )
+    )
+    if not cat:
+        raise HTTPException(status_code=404, detail="Categoria financeira não encontrada.")
+
+    children_count = await db.scalar(
+        select(func.count(FinancasCategory.id)).where(
+            FinancasCategory.workspace_id == workspace_id,
+            FinancasCategory.parent_id == category_id,
+        )
+    )
+    if int(children_count or 0) > 0:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f'A categoria "{cat.code} - {cat.name}" é sintética (grupo/subgrupo). Selecione uma categoria folha para registrar lançamentos.',
+        )
+
+
+async def _validate_category_hierarchy(
+    db: AsyncSession,
+    workspace_id: uuid.UUID,
+    *,
+    code: str,
+    category_type: str,
+    parent_id: uuid.UUID | None,
+    exclude_category_id: uuid.UUID | None = None,
+) -> None:
+    """Valida código único, natureza consistente, anti-ciclo, limite de 3 níveis e proteção do pai com lançamentos."""
+    clean_code = code.strip()
+    if not clean_code:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="O código da categoria financeira é obrigatório.",
+        )
+
+    dup_stmt = select(FinancasCategory.id).where(
+        FinancasCategory.workspace_id == workspace_id,
+        func.lower(FinancasCategory.code) == clean_code.lower(),
+    )
+    if exclude_category_id is not None:
+        dup_stmt = dup_stmt.where(FinancasCategory.id != exclude_category_id)
+    if await db.scalar(dup_stmt) is not None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f'Já existe uma categoria financeira com o código "{clean_code}".',
+        )
+
+    all_cats = list(
+        (
+            await db.scalars(
+                select(FinancasCategory).where(FinancasCategory.workspace_id == workspace_id)
+            )
+        ).all()
+    )
+    by_id, children_map, level_map, _ = _build_category_tree_context(all_cats)
+
+    if exclude_category_id is not None and exclude_category_id in by_id:
+        existing = by_id[exclude_category_id]
+        if category_type != existing.category_type and children_map.get(exclude_category_id):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Não é possível alterar a natureza (receita/despesa) de uma categoria que possui subcategorias.",
+            )
+
+    if parent_id is None:
+        return
+
+    parent = by_id.get(parent_id)
+    if not parent:
+        raise HTTPException(status_code=404, detail="Categoria pai não encontrada.")
+
+    if parent.category_type != category_type:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="A subcategoria deve possuir a mesma natureza (receita/despesa) da categoria pai.",
+        )
+
+    if exclude_category_id is not None:
+        if parent_id == exclude_category_id:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Uma categoria não pode ser vinculada como subcategoria dela mesma.",
+            )
+        curr: FinancasCategory | None = parent
+        visited: set[uuid.UUID] = set()
+        while curr is not None and curr.id not in visited:
+            if curr.id == exclude_category_id:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Movimentação inválida: não é permitido criar ciclo na hierarquia de categorias.",
+                )
+            visited.add(curr.id)
+            curr = by_id.get(curr.parent_id) if curr.parent_id else None
+
+    parent_level = level_map.get(parent_id, 1)
+    moving_height = _get_subtree_height(exclude_category_id, children_map) if exclude_category_id else 1
+    if parent_level + moving_height > 3:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="A hierarquia de categorias suporta no máximo 3 níveis (Grupo › Subgrupo › Categoria).",
+        )
+
+    parent_entries = await db.scalar(
+        select(func.count(FinancasEntry.id)).where(
+            FinancasEntry.workspace_id == workspace_id,
+            FinancasEntry.category_id == parent_id,
+            FinancasEntry.status != "cancelled",
+        )
+    )
+    parent_allocs = await db.scalar(
+        select(func.count(FinancasEntryAllocation.id))
+        .join(FinancasEntry, FinancasEntry.id == FinancasEntryAllocation.entry_id)
+        .where(
+            FinancasEntryAllocation.workspace_id == workspace_id,
+            FinancasEntryAllocation.category_id == parent_id,
+            FinancasEntry.status != "cancelled",
+        )
+    )
+    total_parent_links = int(parent_entries or 0) + int(parent_allocs or 0)
+    if total_parent_links > 0:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f'Não é possível criar subcategorias sob "{parent.code} - {parent.name}" pois ela já possui {total_parent_links} lançamento(s) vinculado(s).',
+        )
+
+
+async def _build_enriched_categories(
     db: AsyncSession,
     workspace_id: uuid.UUID,
     category_type: str | None = None,
     q: str | None = None,
 ) -> list[FinancasCategoryResponse]:
-    await ensure_financas_defaults(db, workspace_id)
-
-    stmt = select(FinancasCategory).where(FinancasCategory.workspace_id == workspace_id)
-    if category_type in ("income", "expense"):
-        stmt = stmt.where(FinancasCategory.category_type == category_type)
-    if q and q.strip():
-        like = f"%{q.strip()}%"
-        stmt = stmt.where(
-            or_(
-                FinancasCategory.code.ilike(like),
-                FinancasCategory.name.ilike(like),
-                FinancasCategory.description.ilike(like),
+    all_cats = list(
+        (
+            await db.scalars(
+                select(FinancasCategory).where(FinancasCategory.workspace_id == workspace_id)
             )
+        ).all()
+    )
+    by_id, children_map, level_map, full_path_map = _build_category_tree_context(all_cats)
+
+    has_alloc_subq = exists(
+        select(FinancasEntryAllocation.id).where(
+            FinancasEntryAllocation.entry_id == FinancasEntry.id
         )
-    stmt = stmt.order_by(FinancasCategory.code.asc(), FinancasCategory.name.asc())
-    cats = list((await db.scalars(stmt)).all())
-
-    all_cats_map = {c.id: c.name for c in cats}
-
+    )
     usage_stmt = (
         select(
             FinancasEntry.category_id,
@@ -703,6 +971,7 @@ async def list_categories(
             FinancasEntry.workspace_id == workspace_id,
             FinancasEntry.status != "cancelled",
             FinancasEntry.category_id.is_not(None),
+            ~has_alloc_subq,
         )
         .group_by(FinancasEntry.category_id)
     )
@@ -710,10 +979,86 @@ async def list_categories(
     cnt_map = {cid: int(cnt or 0) for cid, cnt, _ in usage_rows if cid}
     amt_map = {cid: round(float(amt or 0.0), 2) for cid, _, amt in usage_rows if cid}
 
-    sub_cnt_map: dict[uuid.UUID, int] = {}
-    for c in cats:
-        if c.parent_id:
-            sub_cnt_map[c.parent_id] = sub_cnt_map.get(c.parent_id, 0) + 1
+    alloc_usage_stmt = (
+        select(
+            FinancasEntryAllocation.category_id,
+            func.count(func.distinct(FinancasEntryAllocation.entry_id)),
+            func.coalesce(func.sum(FinancasEntryAllocation.amount), 0.0),
+        )
+        .join(FinancasEntry, FinancasEntry.id == FinancasEntryAllocation.entry_id)
+        .where(
+            FinancasEntryAllocation.workspace_id == workspace_id,
+            FinancasEntry.status != "cancelled",
+            FinancasEntryAllocation.category_id.is_not(None),
+        )
+        .group_by(FinancasEntryAllocation.category_id)
+    )
+    for cid, cnt, amt in (await db.execute(alloc_usage_stmt)).all():
+        if not cid:
+            continue
+        cnt_map[cid] = cnt_map.get(cid, 0) + int(cnt or 0)
+        amt_map[cid] = round(amt_map.get(cid, 0.0) + float(amt or 0.0), 2)
+
+    # Consolidação bottom-up dos filhos para os pais (nível 3 -> 2 -> 1)
+    cons_cnt: dict[uuid.UUID, int] = {}
+    cons_amt: dict[uuid.UUID, float] = {}
+    for cat in sorted(all_cats, key=lambda item: level_map.get(item.id, 1), reverse=True):
+        children = children_map.get(cat.id, [])
+        c_cnt = cnt_map.get(cat.id, 0) + sum(cons_cnt.get(ch.id, 0) for ch in children)
+        c_amt = amt_map.get(cat.id, 0.0) + sum(cons_amt.get(ch.id, 0.0) for ch in children)
+        cons_cnt[cat.id] = c_cnt
+        cons_amt[cat.id] = round(c_amt, 2)
+
+    eligible = [
+        c
+        for c in all_cats
+        if category_type not in ("income", "expense") or c.category_type == category_type
+    ]
+    eligible_ids = {c.id for c in eligible}
+
+    if q and q.strip():
+        ql = q.strip().lower()
+        keep_ids: set[uuid.UUID] = set()
+        for c in eligible:
+            if (
+                ql in (c.code or "").lower()
+                or ql in (c.name or "").lower()
+                or ql in (c.description or "").lower()
+            ):
+                curr: FinancasCategory | None = c
+                visited: set[uuid.UUID] = set()
+                while curr is not None and curr.id not in visited:
+                    if curr.id in eligible_ids:
+                        keep_ids.add(curr.id)
+                    visited.add(curr.id)
+                    curr = by_id.get(curr.parent_id) if curr.parent_id else None
+        visible_ids = keep_ids
+    else:
+        visible_ids = eligible_ids
+
+    # Ordenação hierárquica em profundidade (pai seguido imediatamente pelos filhos ordenados)
+    roots = sorted(
+        (
+            by_id[cid]
+            for cid in visible_ids
+            if by_id[cid].parent_id is None or by_id[cid].parent_id not in visible_ids
+        ),
+        key=lambda item: _category_code_sort_key(item.code, item.name),
+    )
+    ordered: list[FinancasCategory] = []
+    emitted: set[uuid.UUID] = set()
+
+    def _visit(node: FinancasCategory) -> None:
+        if node.id in emitted:
+            return
+        emitted.add(node.id)
+        ordered.append(node)
+        for ch in children_map.get(node.id, []):
+            if ch.id in visible_ids:
+                _visit(ch)
+
+    for root in roots:
+        _visit(root)
 
     return [
         FinancasCategoryResponse(
@@ -723,15 +1068,31 @@ async def list_categories(
             name=c.name,
             category_type=c.category_type,
             parent_id=c.parent_id,
-            parent_name=all_cats_map.get(c.parent_id) if c.parent_id else None,
+            parent_name=by_id[c.parent_id].name if c.parent_id and c.parent_id in by_id else None,
             status=c.status,
             description=c.description,
             entries_count=cnt_map.get(c.id, 0),
-            subcategories_count=sub_cnt_map.get(c.id, 0),
+            subcategories_count=len(children_map.get(c.id, [])),
             total_amount=amt_map.get(c.id, 0.0),
+            level=level_map.get(c.id, 1),
+            is_leaf=len(children_map.get(c.id, [])) == 0,
+            can_receive_entries=len(children_map.get(c.id, [])) == 0 and bool(c.status),
+            full_path=full_path_map.get(c.id, c.name),
+            consolidated_entries_count=cons_cnt.get(c.id, 0),
+            consolidated_total_amount=cons_amt.get(c.id, 0.0),
         )
-        for c in cats
+        for c in ordered
     ]
+
+
+async def list_categories(
+    db: AsyncSession,
+    workspace_id: uuid.UUID,
+    category_type: str | None = None,
+    q: str | None = None,
+) -> list[FinancasCategoryResponse]:
+    await ensure_financas_defaults(db, workspace_id)
+    return await _build_enriched_categories(db, workspace_id, category_type=category_type, q=q)
 
 
 async def create_category(
@@ -739,28 +1100,37 @@ async def create_category(
     workspace_id: uuid.UUID,
     payload: FinancasCategoryCreate,
 ) -> FinancasCategoryResponse:
+    await ensure_financas_defaults(db, workspace_id)
+    cat_type = "income" if payload.category_type == "income" else "expense"
+    clean_code = payload.code.strip()
+    clean_name = payload.name.strip()
+    if not clean_name:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="O nome da categoria financeira é obrigatório.",
+        )
+
+    await _validate_category_hierarchy(
+        db,
+        workspace_id,
+        code=clean_code,
+        category_type=cat_type,
+        parent_id=payload.parent_id,
+    )
+
     cat = FinancasCategory(
         workspace_id=workspace_id,
-        code=payload.code.strip(),
-        name=payload.name.strip(),
-        category_type="income" if payload.category_type == "income" else "expense",
+        code=clean_code,
+        name=clean_name,
+        category_type=cat_type,
         parent_id=payload.parent_id,
         status=payload.status,
         description=(payload.description or "").strip() or None,
     )
     db.add(cat)
     await db.commit()
-    await db.refresh(cat)
-    return FinancasCategoryResponse(
-        id=cat.id,
-        workspace_id=cat.workspace_id,
-        code=cat.code,
-        name=cat.name,
-        category_type=cat.category_type,
-        parent_id=cat.parent_id,
-        status=cat.status,
-        description=cat.description,
-    )
+    enriched = await _build_enriched_categories(db, workspace_id)
+    return next(item for item in enriched if item.id == cat.id)
 
 
 async def update_category(
@@ -778,20 +1148,43 @@ async def update_category(
     if not cat:
         raise HTTPException(status_code=404, detail="Categoria financeira não encontrada.")
 
-    for field, val in payload.model_dump(exclude_unset=True).items():
-        setattr(cat, field, val)
-    await db.commit()
-    await db.refresh(cat)
-    return FinancasCategoryResponse(
-        id=cat.id,
-        workspace_id=cat.workspace_id,
-        code=cat.code,
-        name=cat.name,
-        category_type=cat.category_type,
-        parent_id=cat.parent_id,
-        status=cat.status,
-        description=cat.description,
+    data = payload.model_dump(exclude_unset=True)
+    next_code = str(data.get("code") if data.get("code") is not None else cat.code).strip()
+    next_name = str(data.get("name") if data.get("name") is not None else cat.name).strip()
+    if not next_name:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="O nome da categoria financeira é obrigatório.",
+        )
+    raw_type = data.get("category_type")
+    next_type = (
+        ("income" if raw_type == "income" else "expense")
+        if raw_type is not None
+        else cat.category_type
     )
+    next_parent_id = data["parent_id"] if "parent_id" in data else cat.parent_id
+
+    await _validate_category_hierarchy(
+        db,
+        workspace_id,
+        code=next_code,
+        category_type=next_type,
+        parent_id=next_parent_id,
+        exclude_category_id=cat.id,
+    )
+
+    cat.code = next_code
+    cat.name = next_name
+    cat.category_type = next_type
+    cat.parent_id = next_parent_id
+    if "status" in data and data["status"] is not None:
+        cat.status = bool(data["status"])
+    if "description" in data:
+        cat.description = (str(data["description"]).strip() or None) if data["description"] is not None else None
+
+    await db.commit()
+    enriched = await _build_enriched_categories(db, workspace_id)
+    return next(item for item in enriched if item.id == cat.id)
 
 
 async def delete_category(
@@ -808,16 +1201,35 @@ async def delete_category(
     if not cat:
         raise HTTPException(status_code=404, detail="Categoria financeira não encontrada.")
 
-    linked = await db.scalar(
+    children_count = await db.scalar(
+        select(func.count(FinancasCategory.id)).where(
+            FinancasCategory.workspace_id == workspace_id,
+            FinancasCategory.parent_id == category_id,
+        )
+    )
+    if int(children_count or 0) > 0:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f'Não é possível excluir "{cat.name}" pois possui {children_count} subcategoria(s) vinculada(s). Exclua ou mova as subcategorias primeiro.',
+        )
+
+    linked_entries = await db.scalar(
         select(func.count(FinancasEntry.id)).where(
             FinancasEntry.workspace_id == workspace_id,
             FinancasEntry.category_id == category_id,
         )
     )
-    if (linked or 0) > 0:
+    linked_allocs = await db.scalar(
+        select(func.count(FinancasEntryAllocation.id)).where(
+            FinancasEntryAllocation.workspace_id == workspace_id,
+            FinancasEntryAllocation.category_id == category_id,
+        )
+    )
+    linked = int(linked_entries or 0) + int(linked_allocs or 0)
+    if linked > 0:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f'Não é possível excluir a categoria "{cat.name}" pois possui {linked} lançamento(s) vinculado(s).',
+            detail=f'Não é possível excluir a categoria "{cat.name}" pois possui {linked} lançamento(s) vinculado(s). Você pode inativá-la.',
         )
     await db.delete(cat)
     await db.commit()
@@ -849,6 +1261,11 @@ async def list_cost_centers(
     stmt = stmt.order_by(FinancasCostCenter.code.asc(), FinancasCostCenter.name.asc())
     ccs = list((await db.scalars(stmt)).all())
 
+    has_alloc_subq = exists(
+        select(FinancasEntryAllocation.id).where(
+            FinancasEntryAllocation.entry_id == FinancasEntry.id
+        )
+    )
     usage_stmt = (
         select(
             FinancasEntry.cost_center_id,
@@ -860,6 +1277,7 @@ async def list_cost_centers(
             FinancasEntry.workspace_id == workspace_id,
             FinancasEntry.status != "cancelled",
             FinancasEntry.cost_center_id.is_not(None),
+            ~has_alloc_subq,
         )
         .group_by(FinancasEntry.cost_center_id, FinancasEntry.entry_type)
     )
@@ -869,6 +1287,30 @@ async def list_cost_centers(
     inc_map: dict[uuid.UUID, float] = {}
 
     for cc_id, entry_type, cnt, amt in usage_rows:
+        if not cc_id:
+            continue
+        cnt_map[cc_id] = cnt_map.get(cc_id, 0) + int(cnt or 0)
+        if entry_type == "receivable":
+            inc_map[cc_id] = inc_map.get(cc_id, 0.0) + float(amt or 0.0)
+        elif entry_type == "payable":
+            exp_map[cc_id] = exp_map.get(cc_id, 0.0) + float(amt or 0.0)
+
+    alloc_cc_stmt = (
+        select(
+            FinancasEntryAllocation.cost_center_id,
+            FinancasEntry.entry_type,
+            func.count(func.distinct(FinancasEntryAllocation.entry_id)),
+            func.coalesce(func.sum(FinancasEntryAllocation.amount), 0.0),
+        )
+        .join(FinancasEntry, FinancasEntry.id == FinancasEntryAllocation.entry_id)
+        .where(
+            FinancasEntryAllocation.workspace_id == workspace_id,
+            FinancasEntry.status != "cancelled",
+            FinancasEntryAllocation.cost_center_id.is_not(None),
+        )
+        .group_by(FinancasEntryAllocation.cost_center_id, FinancasEntry.entry_type)
+    )
+    for cc_id, entry_type, cnt, amt in (await db.execute(alloc_cc_stmt)).all():
         if not cc_id:
             continue
         cnt_map[cc_id] = cnt_map.get(cc_id, 0) + int(cnt or 0)
@@ -960,13 +1402,20 @@ async def delete_cost_center(
     if not cc:
         raise HTTPException(status_code=404, detail="Centro de custo não encontrado.")
 
-    linked = await db.scalar(
+    linked_entries = await db.scalar(
         select(func.count(FinancasEntry.id)).where(
             FinancasEntry.workspace_id == workspace_id,
             FinancasEntry.cost_center_id == cost_center_id,
         )
     )
-    if (linked or 0) > 0:
+    linked_allocs = await db.scalar(
+        select(func.count(FinancasEntryAllocation.id)).where(
+            FinancasEntryAllocation.workspace_id == workspace_id,
+            FinancasEntryAllocation.cost_center_id == cost_center_id,
+        )
+    )
+    linked = int(linked_entries or 0) + int(linked_allocs or 0)
+    if linked > 0:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f'Não é possível excluir o centro de custo "{cc.name}" pois possui {linked} lançamento(s) vinculado(s).',
@@ -1265,6 +1714,177 @@ async def _recalculate_entry_totals(
 # =============================================================================
 
 
+async def _validate_and_normalize_allocations(
+    db: AsyncSession,
+    workspace_id: uuid.UUID,
+    original_amount: float,
+    allocations: list[FinancasEntryAllocationInput] | None,
+) -> tuple[list[dict[str, Any]], uuid.UUID | None, uuid.UUID | None]:
+    """Valida linhas de rateio múltiplo, garante categorias-folha e soma igual ao valor original."""
+    if not allocations:
+        return [], None, None
+
+    total_expected = round(float(original_amount or 0.0), 2)
+    if total_expected <= 0:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="O valor do título deve ser positivo para aplicar rateio.",
+        )
+
+    normalized: list[dict[str, Any]] = []
+    seen_categories: set[uuid.UUID] = set()
+    sum_amount = 0.0
+
+    for idx, item in enumerate(allocations, start=1):
+        amt = round(float(item.amount or 0.0), 2)
+        if amt <= 0:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Linha {idx} do rateio deve possuir valor maior que zero.",
+            )
+        if item.category_id is None and item.cost_center_id is None:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Linha {idx} do rateio deve informar ao menos uma categoria ou um centro de custo.",
+            )
+        if item.category_id is not None and item.category_id not in seen_categories:
+            await _assert_leaf_category(db, workspace_id, item.category_id)
+            seen_categories.add(item.category_id)
+        if item.cost_center_id is not None:
+            cc_exists = await db.scalar(
+                select(FinancasCostCenter.id).where(
+                    FinancasCostCenter.id == item.cost_center_id,
+                    FinancasCostCenter.workspace_id == workspace_id,
+                )
+            )
+            if not cc_exists:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"Centro de custo da linha {idx} do rateio não encontrado.",
+                )
+
+        pct = (
+            round(float(item.percentage), 4)
+            if item.percentage is not None
+            else round((amt / total_expected) * 100.0, 4)
+        )
+        sum_amount = round(sum_amount + amt, 2)
+        normalized.append(
+            {
+                "category_id": item.category_id,
+                "cost_center_id": item.cost_center_id,
+                "amount": amt,
+                "percentage": pct,
+                "observations": (item.observations or "").strip() or None,
+            }
+        )
+
+    if abs(sum_amount - total_expected) > 0.02:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                f"A soma do rateio (R$ {sum_amount:.2f}) deve ser igual ao valor do título "
+                f"(R$ {total_expected:.2f})."
+            ),
+        )
+
+    primary = max(normalized, key=lambda row: row["amount"])
+    return normalized, primary["category_id"], primary["cost_center_id"]
+
+
+def _scale_allocations_for_amount(
+    normalized: list[dict[str, Any]],
+    target_amount: float,
+) -> list[dict[str, Any]]:
+    """Escala proporcionalmente um rateio validado para o valor de uma parcela específica."""
+    if not normalized:
+        return []
+    total_base = sum(float(item["amount"]) for item in normalized) or 1.0
+    target = round(float(target_amount), 2)
+    scaled: list[dict[str, Any]] = []
+    acc = 0.0
+    for idx, item in enumerate(normalized):
+        ratio = float(item["amount"]) / total_base
+        if idx == len(normalized) - 1:
+            part_amt = round(target - acc, 2)
+        else:
+            part_amt = round(target * ratio, 2)
+            acc = round(acc + part_amt, 2)
+        pct = round((part_amt / target) * 100.0, 4) if target > 0 else 0.0
+        scaled.append(
+            {
+                "category_id": item["category_id"],
+                "cost_center_id": item["cost_center_id"],
+                "amount": part_amt,
+                "percentage": pct,
+                "observations": item["observations"],
+            }
+        )
+    return scaled
+
+
+async def _load_allocations_by_entry(
+    db: AsyncSession,
+    entry_ids: list[uuid.UUID],
+    cat_map: dict[uuid.UUID, dict[str, Any]],
+    cc_map: dict[uuid.UUID, dict[str, Any]],
+) -> dict[uuid.UUID, list[dict[str, Any]]]:
+    if not entry_ids:
+        return {}
+    rows = list(
+        (
+            await db.scalars(
+                select(FinancasEntryAllocation)
+                .where(FinancasEntryAllocation.entry_id.in_(entry_ids))
+                .order_by(FinancasEntryAllocation.amount.desc(), FinancasEntryAllocation.created_at.asc())
+            )
+        ).all()
+    )
+    by_entry: dict[uuid.UUID, list[dict[str, Any]]] = {}
+    for row in rows:
+        cat_info = cat_map.get(row.category_id) if row.category_id else None
+        cc_info = cc_map.get(row.cost_center_id) if row.cost_center_id else None
+        by_entry.setdefault(row.entry_id, []).append(
+            {
+                "id": str(row.id),
+                "category_id": str(row.category_id) if row.category_id else None,
+                "category_code": cat_info["code"] if cat_info else None,
+                "category_name": cat_info["name"] if cat_info else None,
+                "cost_center_id": str(row.cost_center_id) if row.cost_center_id else None,
+                "cost_center_code": cc_info["code"] if cc_info else None,
+                "cost_center_name": cc_info["name"] if cc_info else None,
+                "amount": round(float(row.amount or 0.0), 2),
+                "percentage": round(float(row.percentage), 2) if row.percentage is not None else None,
+                "observations": row.observations,
+            }
+        )
+    return by_entry
+
+
+def _category_filter_clause(workspace_id: uuid.UUID, cat_ids: list[uuid.UUID]) -> Any:
+    return or_(
+        FinancasEntry.category_id.in_(cat_ids),
+        FinancasEntry.id.in_(
+            select(FinancasEntryAllocation.entry_id).where(
+                FinancasEntryAllocation.workspace_id == workspace_id,
+                FinancasEntryAllocation.category_id.in_(cat_ids),
+            )
+        ),
+    )
+
+
+def _cost_center_filter_clause(workspace_id: uuid.UUID, cost_center_id: uuid.UUID) -> Any:
+    return or_(
+        FinancasEntry.cost_center_id == cost_center_id,
+        FinancasEntry.id.in_(
+            select(FinancasEntryAllocation.entry_id).where(
+                FinancasEntryAllocation.workspace_id == workspace_id,
+                FinancasEntryAllocation.cost_center_id == cost_center_id,
+            )
+        ),
+    )
+
+
 async def _build_entry_rows(
     db: AsyncSession,
     entries: list[FinancasEntry],
@@ -1277,6 +1897,7 @@ async def _build_entry_rows(
     pm_map = {uuid.UUID(pm["id"]): pm for pm in deps["payment_methods"]}
 
     entry_ids = [e.id for e in entries]
+    allocations_by_entry = await _load_allocations_by_entry(db, entry_ids, cat_map, cc_map)
     settlements_by_entry: dict[uuid.UUID, list[dict[str, Any]]] = {}
     if entry_ids:
         s_rows = list(
@@ -1357,6 +1978,10 @@ async def _build_entry_rows(
                 "installment_total": e.installment_total,
                 "tags": e.tags_json or [],
                 "observations": e.observations,
+                "allocations": allocations_by_entry.get(e.id, []),
+                "allocations_count": len(allocations_by_entry.get(e.id, [])),
+                "has_allocations": len(allocations_by_entry.get(e.id, [])) > 0,
+                "has_multiple_allocations": len(allocations_by_entry.get(e.id, [])) > 1,
                 "settlements": settlements_by_entry.get(e.id, []),
                 "settlements_count": len(settlements_by_entry.get(e.id, [])),
             }
@@ -1549,6 +2174,7 @@ async def create_person_entry(
         party_document=party.document,
         category_id=payload.category_id,
         cost_center_id=payload.cost_center_id,
+        allocations=payload.allocations,
         account_id=payload.account_id,
         payment_method_id=payload.payment_method_id,
         competence_date=payload.competence_date,
@@ -1592,9 +2218,10 @@ async def list_entries(
     if account_id:
         stmt = stmt.where(FinancasEntry.account_id == account_id)
     if category_id:
-        stmt = stmt.where(FinancasEntry.category_id == category_id)
+        cat_ids = await _get_category_descendant_ids(db, workspace_id, category_id)
+        stmt = stmt.where(_category_filter_clause(workspace_id, cat_ids))
     if cost_center_id:
-        stmt = stmt.where(FinancasEntry.cost_center_id == cost_center_id)
+        stmt = stmt.where(_cost_center_filter_clause(workspace_id, cost_center_id))
     if party_id:
         stmt = stmt.where(FinancasEntry.party_id == party_id)
     if q and q.strip():
@@ -1683,6 +2310,20 @@ async def create_entry(
     payload: FinancasEntryCreate,
 ) -> dict[str, Any]:
     await ensure_financas_defaults(db, workspace_id)
+    normalized_allocs: list[dict[str, Any]] = []
+    entry_category_id = payload.category_id
+    entry_cost_center_id = payload.cost_center_id
+    if payload.allocations:
+        normalized_allocs, primary_cat_id, primary_cc_id = await _validate_and_normalize_allocations(
+            db,
+            workspace_id,
+            float(payload.original_amount),
+            payload.allocations,
+        )
+        entry_category_id = primary_cat_id
+        entry_cost_center_id = primary_cc_id
+    else:
+        await _assert_leaf_category(db, workspace_id, payload.category_id)
     entry_type = "receivable" if payload.entry_type == "receivable" else "payable"
 
     party_name = (payload.party_name or "").strip() or None
@@ -1760,8 +2401,8 @@ async def create_entry(
             party_id=payload.party_id,
             party_name=party_name,
             party_document=party_document,
-            category_id=payload.category_id,
-            cost_center_id=payload.cost_center_id,
+            category_id=entry_category_id,
+            cost_center_id=entry_cost_center_id,
             account_id=payload.account_id,
             payment_method_id=payload.payment_method_id,
             competence_date=item_comp,
@@ -1784,6 +2425,23 @@ async def create_entry(
         created_entries.append(entry)
 
     await db.flush()
+
+    if normalized_allocs:
+        for created_entry in created_entries:
+            scaled = _scale_allocations_for_amount(normalized_allocs, float(created_entry.original_amount))
+            for item in scaled:
+                db.add(
+                    FinancasEntryAllocation(
+                        workspace_id=workspace_id,
+                        entry_id=created_entry.id,
+                        category_id=item["category_id"],
+                        cost_center_id=item["cost_center_id"],
+                        amount=item["amount"],
+                        percentage=item["percentage"],
+                        observations=item["observations"],
+                    )
+                )
+        await db.flush()
 
     if payload.settle_now and created_entries:
         first_entry = created_entries[0]
@@ -1848,6 +2506,8 @@ async def update_entry(
         raise HTTPException(status_code=404, detail="Título não encontrado.")
 
     data = payload.model_dump(exclude_unset=True)
+    allocations_provided = "allocations" in data
+    data.pop("allocations", None)
     if "tag_ids" in data:
         tag_ids = data.pop("tag_ids") or []
         all_tags = list(
@@ -1871,8 +2531,74 @@ async def update_entry(
             entry.party_name = party.trade_name or party.name
             entry.party_document = party.document
 
+    if not allocations_provided and "category_id" in data and data["category_id"] is not None:
+        await _assert_leaf_category(db, workspace_id, data["category_id"])
+
+    raw_orig_amount = data.get("original_amount")
+    effective_amount = float(
+        raw_orig_amount if raw_orig_amount is not None else (entry.original_amount or 0.0)
+    )
+    normalized_allocs: list[dict[str, Any]] = []
+    if allocations_provided and payload.allocations:
+        normalized_allocs, primary_cat_id, primary_cc_id = await _validate_and_normalize_allocations(
+            db,
+            workspace_id,
+            effective_amount,
+            payload.allocations,
+        )
+        data["category_id"] = primary_cat_id
+        data["cost_center_id"] = primary_cc_id
+
     for k, v in data.items():
         setattr(entry, k, v)
+
+    if allocations_provided:
+        await db.execute(
+            delete(FinancasEntryAllocation).where(
+                FinancasEntryAllocation.workspace_id == workspace_id,
+                FinancasEntryAllocation.entry_id == entry.id,
+            )
+        )
+        for item in normalized_allocs:
+            db.add(
+                FinancasEntryAllocation(
+                    workspace_id=workspace_id,
+                    entry_id=entry.id,
+                    category_id=item["category_id"],
+                    cost_center_id=item["cost_center_id"],
+                    amount=item["amount"],
+                    percentage=item["percentage"],
+                    observations=item["observations"],
+                )
+            )
+    elif "original_amount" in data:
+        existing_allocs = list(
+            (
+                await db.scalars(
+                    select(FinancasEntryAllocation).where(
+                        FinancasEntryAllocation.workspace_id == workspace_id,
+                        FinancasEntryAllocation.entry_id == entry.id,
+                    )
+                )
+            ).all()
+        )
+        if existing_allocs:
+            scaled = _scale_allocations_for_amount(
+                [
+                    {
+                        "category_id": row.category_id,
+                        "cost_center_id": row.cost_center_id,
+                        "amount": float(row.amount or 0.0),
+                        "percentage": row.percentage,
+                        "observations": row.observations,
+                    }
+                    for row in existing_allocs
+                ],
+                effective_amount,
+            )
+            for row, next_vals in zip(existing_allocs, scaled, strict=True):
+                row.amount = next_vals["amount"]
+                row.percentage = next_vals["percentage"]
 
     await db.flush()
     await _recalculate_entry_totals(db, workspace_id, entry)
@@ -2054,6 +2780,9 @@ async def create_direct_movement(
     if not acc:
         raise HTTPException(status_code=404, detail="Conta selecionada não encontrada.")
 
+    await ensure_financas_defaults(db, workspace_id)
+    await _assert_leaf_category(db, workspace_id, payload.category_id)
+
     is_in = payload.direction == "in"
     entry_type = "receivable" if is_in else "payable"
     mov_date = (payload.movement_date or date.today().isoformat())[:10]
@@ -2180,9 +2909,10 @@ async def get_statement(
     if account_id:
         mov_stmt = mov_stmt.where(FinancasSettlement.account_id == account_id)
     if category_id:
-        mov_stmt = mov_stmt.where(FinancasEntry.category_id == category_id)
+        cat_ids = await _get_category_descendant_ids(db, workspace_id, category_id)
+        mov_stmt = mov_stmt.where(_category_filter_clause(workspace_id, cat_ids))
     if cost_center_id:
-        mov_stmt = mov_stmt.where(FinancasEntry.cost_center_id == cost_center_id)
+        mov_stmt = mov_stmt.where(_cost_center_filter_clause(workspace_id, cost_center_id))
     if direction == "in":
         mov_stmt = mov_stmt.where(FinancasEntry.entry_type.in_(["receivable", "transfer_in"]))
     elif direction == "out":
@@ -2207,6 +2937,9 @@ async def get_statement(
     cc_map = {uuid.UUID(cc["id"]): cc for cc in deps["cost_centers"]}
     acc_map = {uuid.UUID(a["id"]): a for a in deps["accounts"]}
     pm_map = {uuid.UUID(pm["id"]): pm for pm in deps["payment_methods"]}
+
+    stmt_entry_ids = list({e.id for _, e in pairs})
+    allocations_by_entry = await _load_allocations_by_entry(db, stmt_entry_ids, cat_map, cc_map)
 
     running_balance = opening_balance
     total_in = 0.0
@@ -2252,6 +2985,8 @@ async def get_statement(
                 "amount": amt,
                 "running_balance": running_balance,
                 "observations": s.observations,
+                "allocations": allocations_by_entry.get(e.id, []),
+                "allocations_count": len(allocations_by_entry.get(e.id, [])),
             }
         )
 
@@ -2336,6 +3071,10 @@ async def get_cash_flow(
     pm_map = {uuid.UUID(pm["id"]): pm for pm in deps["payment_methods"]}
 
     movements: list[dict[str, Any]] = []
+    cf_cat_ids_set: set[str] | None = None
+    if category_id:
+        cf_cat_ids = await _get_category_descendant_ids(db, workspace_id, category_id)
+        cf_cat_ids_set = {str(cid) for cid in cf_cat_ids}
 
     # 1. Realizados
     if regime in ("all", "realized") and situation in ("all", "realized"):
@@ -2352,9 +3091,9 @@ async def get_cash_flow(
         if account_id:
             r_stmt = r_stmt.where(FinancasSettlement.account_id == account_id)
         if category_id:
-            r_stmt = r_stmt.where(FinancasEntry.category_id == category_id)
+            r_stmt = r_stmt.where(_category_filter_clause(workspace_id, cf_cat_ids))
         if cost_center_id:
-            r_stmt = r_stmt.where(FinancasEntry.cost_center_id == cost_center_id)
+            r_stmt = r_stmt.where(_cost_center_filter_clause(workspace_id, cost_center_id))
         if direction == "in":
             r_stmt = r_stmt.where(FinancasEntry.entry_type.in_(["receivable", "transfer_in"]))
         elif direction == "out":
@@ -2368,8 +3107,28 @@ async def get_cash_flow(
                     FinancasEntry.party_name.ilike(like),
                 )
             )
-        for s, e in (await db.execute(r_stmt)).all():
+        r_pairs = (await db.execute(r_stmt)).all()
+        r_allocs_by_entry = await _load_allocations_by_entry(
+            db, list({e.id for _, e in r_pairs}), cat_map, cc_map
+        )
+        for s, e in r_pairs:
             is_in = e.entry_type in ("receivable", "transfer_in")
+            e_allocs = r_allocs_by_entry.get(e.id, [])
+            base_amt = round(float(s.net_amount or 0), 2)
+            if e_allocs and (cf_cat_ids_set is not None or cost_center_id is not None):
+                matching_sum = sum(
+                    float(a["amount"] or 0.0)
+                    for a in e_allocs
+                    if (cf_cat_ids_set is None or a["category_id"] in cf_cat_ids_set)
+                    and (cost_center_id is None or a["cost_center_id"] == str(cost_center_id))
+                )
+                orig_total = float(e.original_amount or 0.0)
+                mov_amt = round(base_amt * (matching_sum / orig_total), 2) if orig_total > 0 else 0.0
+                if mov_amt <= 0:
+                    continue
+            else:
+                mov_amt = base_amt
+
             acc_info = acc_map.get(s.account_id)
             cat_info = cat_map.get(e.category_id) if e.category_id else None
             cc_info = cc_map.get(e.cost_center_id) if e.cost_center_id else None
@@ -2394,7 +3153,9 @@ async def get_cash_flow(
                     "account_id": str(s.account_id),
                     "account_name": acc_info["name"] if acc_info else "Conta Financeira",
                     "payment_method_name": pm_info["name"] if pm_info else "--",
-                    "amount": round(float(s.net_amount or 0), 2),
+                    "amount": mov_amt,
+                    "allocations": e_allocs,
+                    "allocations_count": len(e_allocs),
                 }
             )
 
@@ -2410,9 +3171,9 @@ async def get_cash_flow(
         if account_id:
             p_stmt = p_stmt.where(FinancasEntry.account_id == account_id)
         if category_id:
-            p_stmt = p_stmt.where(FinancasEntry.category_id == category_id)
+            p_stmt = p_stmt.where(_category_filter_clause(workspace_id, cf_cat_ids))
         if cost_center_id:
-            p_stmt = p_stmt.where(FinancasEntry.cost_center_id == cost_center_id)
+            p_stmt = p_stmt.where(_cost_center_filter_clause(workspace_id, cost_center_id))
         if direction == "in":
             p_stmt = p_stmt.where(FinancasEntry.entry_type == "receivable")
         elif direction == "out":
@@ -2432,8 +3193,28 @@ async def get_cash_flow(
                     FinancasEntry.party_name.ilike(like),
                 )
             )
-        for e in (await db.scalars(p_stmt)).all():
+        p_entries = list((await db.scalars(p_stmt)).all())
+        p_allocs_by_entry = await _load_allocations_by_entry(
+            db, [e.id for e in p_entries], cat_map, cc_map
+        )
+        for e in p_entries:
             is_in = e.entry_type == "receivable"
+            e_allocs = p_allocs_by_entry.get(e.id, [])
+            base_amt = round(float(e.balance_amount or 0), 2)
+            if e_allocs and (cf_cat_ids_set is not None or cost_center_id is not None):
+                matching_sum = sum(
+                    float(a["amount"] or 0.0)
+                    for a in e_allocs
+                    if (cf_cat_ids_set is None or a["category_id"] in cf_cat_ids_set)
+                    and (cost_center_id is None or a["cost_center_id"] == str(cost_center_id))
+                )
+                orig_total = float(e.original_amount or 0.0)
+                mov_amt = round(base_amt * (matching_sum / orig_total), 2) if orig_total > 0 else 0.0
+                if mov_amt <= 0:
+                    continue
+            else:
+                mov_amt = base_amt
+
             acc_info = acc_map.get(e.account_id) if e.account_id else None
             cat_info = cat_map.get(e.category_id) if e.category_id else None
             cc_info = cc_map.get(e.cost_center_id) if e.cost_center_id else None
@@ -2462,7 +3243,9 @@ async def get_cash_flow(
                     "account_id": str(e.account_id) if e.account_id else None,
                     "account_name": acc_info["name"] if acc_info else "A definir na baixa",
                     "payment_method_name": pm_info["name"] if pm_info else "--",
-                    "amount": round(float(e.balance_amount or 0), 2),
+                    "amount": mov_amt,
+                    "allocations": e_allocs,
+                    "allocations_count": len(e_allocs),
                 }
             )
 

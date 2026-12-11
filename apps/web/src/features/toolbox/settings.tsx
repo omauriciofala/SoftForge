@@ -1,4 +1,4 @@
-import { IconMail, IconPlugConnected } from "@tabler/icons-react";
+import { IconBuildingBank, IconMail, IconPlugConnected } from "@tabler/icons-react";
 import type { SliceSettingsContribution } from "@/features/settings-registry";
 
 export const SLICE_SETTINGS: SliceSettingsContribution = {
@@ -12,9 +12,16 @@ export const SLICE_SETTINGS: SliceSettingsContribution = {
       icon: IconMail,
     },
     {
+      id: "toolbox-conta-azul",
+      title: "Importar Conta Azul",
+      description: "Migração assistida via OAuth 2.0 (API v2) para Pessoas, Contas, Categorias, Rateios e Baixas.",
+      href: "/tools/conta-azul",
+      icon: IconBuildingBank,
+    },
+    {
       id: "toolbox-conexoes",
-      title: "Conexões & Google OAuth",
-      description: "Credenciais salvas cifradas e configuração de Client ID/Secret do Google Workspace.",
+      title: "Central de Conexões & OAuth",
+      description: "Credenciais salvas cifradas e configuração de Client ID/Secret (Google e Conta Azul).",
       href: "/tools/conexoes",
       icon: IconPlugConnected,
     },
@@ -26,9 +33,14 @@ export const SLICE_SETTINGS: SliceSettingsContribution = {
       href: "/mail/config/contas",
     },
     {
-      title: "Domínios & DKIM (Webmail)",
-      description: "Configure o domínio e consulte registros MX, SPF, DKIM e DMARC para o cutover.",
-      href: "/mail/config/dominios",
+      title: "Contas Financeiras (Finanças)",
+      description: "Confira as contas conciliadas após a importação do Conta Azul.",
+      href: "/fin/contas",
+    },
+    {
+      title: "Cadastro de Pessoas",
+      description: "Visualize clientes e fornecedores importados e vinculados ao Financeiro.",
+      href: "/pessoas/todas",
     },
   ],
 };

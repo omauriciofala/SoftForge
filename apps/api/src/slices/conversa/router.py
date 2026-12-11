@@ -57,6 +57,7 @@ from src.slices.conversa.schemas import (
     ConversaLeadResponse,
     ConversaLeadStageMoveRequest,
     ConversaLeadUpdate,
+    ConversaMessageByRefResponse,
     ConversaMessageDetailsUpdate,
     ConversaMessageReactionRequest,
     ConversaMessageReactionResponse,
@@ -128,6 +129,7 @@ from src.slices.conversa.service import (
     forward_conversa_messages,
     get_contact_by_id,
     get_conversa_sidebar_summary,
+    get_message_by_ref,
     get_or_create_agent_config,
     get_results_summary,
     get_sticker_library,
@@ -565,6 +567,21 @@ async def get_thread_by_ref_endpoint(
 ) -> ConversaThreadResponse:
     _ = membership
     return await get_thread_by_ref(session, workspace_id, code_or_id)
+
+
+@router.get(
+    "/workspaces/{workspace_id}/conversa/messages/by-ref/{code_or_id}",
+    response_model=ConversaMessageByRefResponse,
+    summary="Obter mensagem 1:1 ou de grupo pelo código curto MSG-XXXXXX ou UUID",
+)
+async def get_message_by_ref_endpoint(
+    workspace_id: uuid.UUID,
+    code_or_id: Annotated[str, Path(min_length=1, max_length=64)],
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.VIEWER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> ConversaMessageByRefResponse:
+    _ = membership
+    return await get_message_by_ref(session, workspace_id, code_or_id)
 
 
 @router.patch(

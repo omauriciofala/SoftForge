@@ -157,7 +157,8 @@ async def get_google_oauth_config(
     ws_cfg = (
         await session.scalars(
             select(ToolboxWorkspaceOAuthConfig).where(
-                ToolboxWorkspaceOAuthConfig.workspace_id == workspace_id
+                ToolboxWorkspaceOAuthConfig.workspace_id == workspace_id,
+                ToolboxWorkspaceOAuthConfig.provider == "google",
             )
         )
     ).first()
@@ -190,7 +191,8 @@ async def upsert_google_oauth_config(
     ws_cfg = (
         await session.scalars(
             select(ToolboxWorkspaceOAuthConfig).where(
-                ToolboxWorkspaceOAuthConfig.workspace_id == workspace_id
+                ToolboxWorkspaceOAuthConfig.workspace_id == workspace_id,
+                ToolboxWorkspaceOAuthConfig.provider == "google",
             )
         )
     ).first()

@@ -128,6 +128,107 @@ export interface ToolboxMailImportItem {
   created_at: string;
 }
 
+export interface ToolboxContaAzulOAuthConfig {
+  server_configured: boolean;
+  workspace_override_configured: boolean;
+  effective_configured: boolean;
+  client_id_preview?: string | null;
+  is_enabled: boolean;
+  redirect_uri: string;
+}
+
+export interface ToolboxContaAzulOAuthConfigUpsert {
+  client_id: string;
+  client_secret?: string;
+  is_enabled: boolean;
+}
+
+export interface ToolboxContaAzulOAuthAuthorizeResponse {
+  authorization_url: string;
+  redirect_uri: string;
+}
+
+export interface ToolboxErpConnection {
+  id: string;
+  workspace_id: string;
+  provider: string;
+  name: string;
+  external_company_id?: string | null;
+  company_name?: string | null;
+  company_document?: string | null;
+  has_credentials: boolean;
+  status: string;
+  last_tested_at?: string | null;
+  last_error?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ToolboxErpConnectionTestResponse {
+  ok: boolean;
+  message: string;
+  accounts_count: number;
+}
+
+export interface ToolboxContaAzulImportOptions {
+  import_pessoas: boolean;
+  import_accounts: boolean;
+  import_categories: boolean;
+  import_cost_centers: boolean;
+  import_payables: boolean;
+  import_receivables: boolean;
+  period_mode: "last_year" | "all" | "custom";
+  date_from?: string | null;
+  date_to?: string | null;
+  status_filter: "all" | "open" | "paid";
+  conflict_mode: "create_only" | "upsert_imported";
+  reconcile_balances: boolean;
+}
+
+export interface ToolboxContaAzulPreviewResponse {
+  counts: Record<string, number>;
+  total_estimated: number;
+  date_from: string;
+  date_to: string;
+}
+
+export interface ToolboxErpImportJob {
+  id: string;
+  workspace_id: string;
+  connection_id?: string | null;
+  connection_name?: string | null;
+  provider: string;
+  status: ToolboxJobStatus | string;
+  options: ToolboxContaAzulImportOptions;
+  stats_by_entity: Record<string, Record<string, number>>;
+  total_discovered: number;
+  processed_count: number;
+  created_count: number;
+  updated_count: number;
+  skipped_count: number;
+  failed_count: number;
+  progress_percent: number;
+  current_stage?: string | null;
+  last_error?: string | null;
+  started_at?: string | null;
+  finished_at?: string | null;
+  heartbeat_at?: string | null;
+  runs_count: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ToolboxErpImportItem {
+  id: string;
+  entity_type: string;
+  external_id: string;
+  display_label?: string | null;
+  local_id?: string | null;
+  status: string;
+  error_message?: string | null;
+  created_at: string;
+}
+
 export const toolboxKeys = {
   all: (wsId: string) => ["toolbox", wsId] as const,
   oauthConfig: (wsId: string) => [...toolboxKeys.all(wsId), "oauth-config"] as const,
@@ -136,6 +237,13 @@ export const toolboxKeys = {
   jobs: (wsId: string) => [...toolboxKeys.all(wsId), "jobs"] as const,
   jobDetail: (wsId: string, jobId: string) => [...toolboxKeys.jobs(wsId), jobId] as const,
   jobErrors: (wsId: string, jobId: string) => [...toolboxKeys.jobDetail(wsId, jobId), "errors"] as const,
+  contaAzulOAuthConfig: (wsId: string) => [...toolboxKeys.all(wsId), "ca-oauth-config"] as const,
+  contaAzulConnections: (wsId: string) => [...toolboxKeys.all(wsId), "ca-connections"] as const,
+  contaAzulJobs: (wsId: string) => [...toolboxKeys.all(wsId), "ca-jobs"] as const,
+  contaAzulJobDetail: (wsId: string, jobId: string) =>
+    [...toolboxKeys.contaAzulJobs(wsId), jobId] as const,
+  contaAzulJobErrors: (wsId: string, jobId: string) =>
+    [...toolboxKeys.contaAzulJobDetail(wsId, jobId), "errors"] as const,
 };
 
 export const toolboxApi = {
@@ -270,6 +378,130 @@ export const toolboxApi = {
     );
     return res.data;
   },
+
+  async getContaAzulOAuthConfig(wsId: string): Promise<ToolboxContaAzulOAuthConfig> {
+    const res = await AXIOS_INSTANCE.get<ToolboxContaAzulOAuthConfig>(
+      `/workspaces/${wsId}/toolbox/oauth/conta-azul/config`
+    );
+    return res.data;
+  },
+
+  async updateContaAzulOAuthConfig(
+    wsId: string,
+    payload: ToolboxContaAzulOAuthConfigUpsert
+  ): Promise<ToolboxContaAzulOAuthConfig> {
+    const res = await AXIOS_INSTANCE.put<ToolboxContaAzulOAuthConfig>(
+      `/workspaces/${wsId}/toolbox/oauth/conta-azul/config`,
+      payload
+    );
+    return res.data;
+  },
+
+  async authorizeContaAzulOAuth(
+    wsId: string,
+    payload: { connection_name?: string; return_path?: string }
+  ): Promise<ToolboxContaAzulOAuthAuthorizeResponse> {
+    const res = await AXIOS_INSTANCE.post<ToolboxContaAzulOAuthAuthorizeResponse>(
+      `/workspaces/${wsId}/toolbox/oauth/conta-azul/authorize`,
+      payload
+    );
+    return res.data;
+  },
+
+  async listContaAzulConnections(wsId: string): Promise<ToolboxErpConnection[]> {
+    const res = await AXIOS_INSTANCE.get<ToolboxErpConnection[]>(
+      `/workspaces/${wsId}/toolbox/conta-azul/connections`
+    );
+    return res.data;
+  },
+
+  async testContaAzulConnection(
+    wsId: string,
+    connectionId: string
+  ): Promise<ToolboxErpConnectionTestResponse> {
+    const res = await AXIOS_INSTANCE.post<ToolboxErpConnectionTestResponse>(
+      `/workspaces/${wsId}/toolbox/conta-azul/connections/${connectionId}/test`
+    );
+    return res.data;
+  },
+
+  async deleteContaAzulConnection(wsId: string, connectionId: string): Promise<void> {
+    await AXIOS_INSTANCE.delete(
+      `/workspaces/${wsId}/toolbox/conta-azul/connections/${connectionId}`
+    );
+  },
+
+  async previewContaAzulImport(
+    wsId: string,
+    connectionId: string,
+    options: ToolboxContaAzulImportOptions
+  ): Promise<ToolboxContaAzulPreviewResponse> {
+    const res = await AXIOS_INSTANCE.post<ToolboxContaAzulPreviewResponse>(
+      `/workspaces/${wsId}/toolbox/conta-azul/connections/${connectionId}/preview`,
+      { options }
+    );
+    return res.data;
+  },
+
+  async listContaAzulJobs(wsId: string): Promise<ToolboxErpImportJob[]> {
+    const res = await AXIOS_INSTANCE.get<ToolboxErpImportJob[]>(
+      `/workspaces/${wsId}/toolbox/conta-azul/jobs`
+    );
+    return res.data;
+  },
+
+  async getContaAzulJob(wsId: string, jobId: string): Promise<ToolboxErpImportJob> {
+    const res = await AXIOS_INSTANCE.get<ToolboxErpImportJob>(
+      `/workspaces/${wsId}/toolbox/conta-azul/jobs/${jobId}`
+    );
+    return res.data;
+  },
+
+  async listContaAzulJobErrors(wsId: string, jobId: string): Promise<ToolboxErpImportItem[]> {
+    const res = await AXIOS_INSTANCE.get<ToolboxErpImportItem[]>(
+      `/workspaces/${wsId}/toolbox/conta-azul/jobs/${jobId}/errors`
+    );
+    return res.data;
+  },
+
+  async createContaAzulJob(
+    wsId: string,
+    payload: { connection_id: string; options: ToolboxContaAzulImportOptions }
+  ): Promise<ToolboxErpImportJob> {
+    const res = await AXIOS_INSTANCE.post<ToolboxErpImportJob>(
+      `/workspaces/${wsId}/toolbox/conta-azul/jobs`,
+      payload
+    );
+    return res.data;
+  },
+
+  async pauseContaAzulJob(wsId: string, jobId: string): Promise<ToolboxErpImportJob> {
+    const res = await AXIOS_INSTANCE.post<ToolboxErpImportJob>(
+      `/workspaces/${wsId}/toolbox/conta-azul/jobs/${jobId}/pause`
+    );
+    return res.data;
+  },
+
+  async resumeContaAzulJob(wsId: string, jobId: string): Promise<ToolboxErpImportJob> {
+    const res = await AXIOS_INSTANCE.post<ToolboxErpImportJob>(
+      `/workspaces/${wsId}/toolbox/conta-azul/jobs/${jobId}/resume`
+    );
+    return res.data;
+  },
+
+  async cancelContaAzulJob(wsId: string, jobId: string): Promise<ToolboxErpImportJob> {
+    const res = await AXIOS_INSTANCE.post<ToolboxErpImportJob>(
+      `/workspaces/${wsId}/toolbox/conta-azul/jobs/${jobId}/cancel`
+    );
+    return res.data;
+  },
+
+  async deltaSyncContaAzulJob(wsId: string, jobId: string): Promise<ToolboxErpImportJob> {
+    const res = await AXIOS_INSTANCE.post<ToolboxErpImportJob>(
+      `/workspaces/${wsId}/toolbox/conta-azul/jobs/${jobId}/delta`
+    );
+    return res.data;
+  },
 };
 
 export function formatBytesCompact(bytes: number): string {
@@ -292,6 +524,8 @@ export function formatProviderLabel(provider: string): string {
       return "Gmail / Workspace IMAP";
     case "imap":
       return "IMAP Padrão";
+    case "conta_azul":
+      return "Conta Azul (API v2)";
     default:
       return provider;
   }

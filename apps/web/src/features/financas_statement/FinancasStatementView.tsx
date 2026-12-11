@@ -340,15 +340,26 @@ export const FinancasStatementView: React.FC = () => {
     [accounts]
   );
 
+  const launchableCategories = useMemo(
+    () =>
+      categories.filter(
+        (c: any) =>
+          c.can_receive_entries !== false &&
+          c.category_type === (directDirection === "in" ? "income" : "expense")
+      ),
+    [categories, directDirection]
+  );
+
   const categoryOptions: SearchableOption[] = useMemo(
     () => [
       { value: "", label: "Sem categoria" },
-      ...categories.map((c) => ({
+      ...launchableCategories.map((c: any) => ({
         value: String(c.id),
-        label: `${c.code} - ${c.name}`,
+        label: `${c.code} - ${c.name}${c.parent_name ? ` (${c.parent_name})` : ""}`,
+        subtitle: c.full_path || undefined,
       })),
     ],
-    [categories]
+    [launchableCategories]
   );
 
   const costCenterOptions: SearchableOption[] = useMemo(
@@ -922,6 +933,7 @@ export const FinancasStatementView: React.FC = () => {
                       <option value="all">Todas as categorias</option>
                       {categories.map((cat: any) => (
                         <option key={cat.id} value={String(cat.id)}>
+                          {"— ".repeat(Math.max(0, (cat.level || 1) - 1))}
                           {cat.code ? `${cat.code} - ` : ""}
                           {cat.name}
                         </option>
@@ -1128,8 +1140,27 @@ export const FinancasStatementView: React.FC = () => {
                       </td>
                       <td className="px-4 py-3 text-muted-foreground">{r.party_name}</td>
                       <td className="px-4 py-3 text-muted-foreground">
-                        <div className="truncate max-w-[180px]">{r.category_name}</div>
-                        <div className="text-[10px] opacity-75 truncate max-w-[180px]">
+                        <div
+                          className="truncate max-w-[200px]"
+                          title={
+                            Array.isArray(r.allocations) && r.allocations.length > 1
+                              ? r.allocations
+                                  .map(
+                                    (a: any) =>
+                                      `${a.category_name || a.cost_center_name || "Item"}: R$ ${formatBrl(a.amount)}`
+                                  )
+                                  .join(" | ")
+                              : undefined
+                          }
+                        >
+                          {r.category_name}
+                          {Array.isArray(r.allocations) && r.allocations.length > 1 && (
+                            <span className="ml-1 text-[10px] font-medium text-primary">
+                              (+{r.allocations.length - 1} rateios)
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-[10px] opacity-75 truncate max-w-[200px]">
                           {r.cost_center_name}
                         </div>
                       </td>

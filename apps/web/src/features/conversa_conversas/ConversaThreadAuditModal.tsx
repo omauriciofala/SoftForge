@@ -57,7 +57,12 @@ import {
   buildFriendlyMediaFilename,
   downloadChatMediaFile,
 } from "@/features/conversa_inbox/components/chatMediaPresentation";
-import { ChatBubbleHoverMenu } from "@/features/conversa_inbox/components/chatReplyAndMentionUtils";
+import {
+  ChatBubbleHoverMenu,
+  formatMessageCode,
+  resolveCopyableMessageText,
+  useChatBubbleCopyFeedback,
+} from "@/features/conversa_inbox/components/chatReplyAndMentionUtils";
 import { useExclusiveMediaPlayback } from "@/features/conversa_inbox/components/exclusiveMediaPlayback";
 import {
   getChatBubbleSurfaceClass,
@@ -101,6 +106,7 @@ export interface AuditThreadDetail {
 
 interface AuditMessageItem {
   id: string;
+  code?: string | null;
   thread_id: string;
   direction: "inbound" | "outbound";
   sender_type: string;
@@ -123,6 +129,8 @@ interface AuditMessageItem {
   delivered_at?: string | null;
   read_at?: string | null;
   played_at?: string | null;
+  transcription_text?: string | null;
+  transcription_status?: string | null;
   created_at: string;
 }
 
@@ -221,6 +229,7 @@ export const ConversaThreadAuditModal: React.FC<ConversaThreadAuditModalProps> =
   const [searchQuery, setSearchQuery] = useState("");
   const [directionFilter, setDirectionFilter] = useState<DirectionFilter>("all");
   const [copiedField, setCopiedField] = useState<"code" | "link" | "uuid" | null>(null);
+  const { copyMessageText, copyMessageId, getFeedbackLabel } = useChatBubbleCopyFeedback();
 
   const [isGalleryOpen, setIsGalleryOpen] = useState(false);
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
@@ -367,6 +376,8 @@ export const ConversaThreadAuditModal: React.FC<ConversaThreadAuditModalProps> =
       if (!q) return true;
       return (
         (m.body || "").toLowerCase().includes(q) ||
+        (m.code || "").toLowerCase().includes(q) ||
+        formatMessageCode(m).toLowerCase().includes(q) ||
         (m.sender_name || "").toLowerCase().includes(q) ||
         (m.stored_file_code || "").toLowerCase().includes(q) ||
         formatFullTimestamp(m.created_at).toLowerCase().includes(q)
@@ -814,7 +825,7 @@ export const ConversaThreadAuditModal: React.FC<ConversaThreadAuditModalProps> =
 
                   <div className="w-full sm:w-72">
                     <ClearableInput
-                      placeholder="Buscar mensagem, autor, ARQ-XXXX ou data..."
+                      placeholder="Buscar mensagem, MSG-XXXXXX, autor, ARQ-XXXX ou data..."
                       value={searchQuery}
                       onChange={(e) => setSearchQuery(e.target.value)}
                       onClear={() => setSearchQuery("")}
@@ -864,6 +875,20 @@ export const ConversaThreadAuditModal: React.FC<ConversaThreadAuditModalProps> =
                       const studioChildren = entry.messages.filter(
                         (child) => child.stored_file_id && !child.media_deleted
                       );
+                      const albumCode = formatMessageCode(primary);
+                      const albumCodesList = entry.messages
+                        .map(formatMessageCode)
+                        .filter(Boolean);
+                      const albumCodeTitle =
+                        albumCodesList.length > 1
+                          ? `Copiar ID ${albumCode} (álbum: ${albumCodesList.join(", ")})`
+                          : albumCode
+                            ? `Copiar ID ${albumCode}`
+                            : undefined;
+                      const albumCopyText = resolveCopyableMessageText({
+                        messageType: "image",
+                        sharedCaption: entry.sharedCaption,
+                      });
 
                       return (
                         <React.Fragment key={primary.id}>
@@ -891,6 +916,14 @@ export const ConversaThreadAuditModal: React.FC<ConversaThreadAuditModalProps> =
                               )}
                             >
                               <ChatBubbleHoverMenu
+                                onCopyMessage={
+                                  albumCopyText
+                                    ? () => copyMessageText(primary.id, albumCopyText)
+                                    : undefined
+                                }
+                                onCopyMessageId={
+                                  albumCode ? () => copyMessageId(primary.id, albumCode) : undefined
+                                }
                                 onOpenStorageStudio={
                                   studioChildren.length > 0
                                     ? () =>
@@ -979,6 +1012,12 @@ export const ConversaThreadAuditModal: React.FC<ConversaThreadAuditModalProps> =
                                 deliveredAt={entry.lastMessage.delivered_at}
                                 readAt={entry.lastMessage.read_at}
                                 playedAt={entry.lastMessage.played_at}
+                                messageCode={albumCode || null}
+                                messageCodeTitle={albumCodeTitle}
+                                onCopyMessageCode={
+                                  albumCode ? () => copyMessageId(primary.id, albumCode) : undefined
+                                }
+                                copiedFeedbackLabel={getFeedbackLabel(primary.id)}
                               />
                             </div>
                           </div>
@@ -1006,6 +1045,15 @@ export const ConversaThreadAuditModal: React.FC<ConversaThreadAuditModalProps> =
                     const shouldRenderBody = isDoc
                       ? Boolean(docMeta?.caption)
                       : Boolean(singleMediaCaption);
+                    const msgCode = formatMessageCode(m);
+                    const msgCopyText = resolveCopyableMessageText({
+                      messageType: m.message_type,
+                      body: m.body,
+                      caption: singleMediaCaption,
+                      docCaption: docMeta?.caption,
+                      transcriptionStatus: m.transcription_status,
+                      transcriptionText: m.transcription_text,
+                    });
 
                     return (
                       <React.Fragment key={m.id}>
@@ -1026,6 +1074,12 @@ export const ConversaThreadAuditModal: React.FC<ConversaThreadAuditModalProps> =
                             )}
                           >
                             <ChatBubbleHoverMenu
+                              onCopyMessage={
+                                msgCopyText ? () => copyMessageText(m.id, msgCopyText) : undefined
+                              }
+                              onCopyMessageId={
+                                msgCode ? () => copyMessageId(m.id, msgCode) : undefined
+                              }
                               onDownload={
                                 m.media_url &&
                                 !m.media_deleted &&
@@ -1197,6 +1251,11 @@ export const ConversaThreadAuditModal: React.FC<ConversaThreadAuditModalProps> =
                               readAt={m.read_at}
                               playedAt={m.played_at}
                               isAudio={m.message_type === "audio"}
+                              messageCode={msgCode || null}
+                              onCopyMessageCode={
+                                msgCode ? () => copyMessageId(m.id, msgCode) : undefined
+                              }
+                              copiedFeedbackLabel={getFeedbackLabel(m.id)}
                             />
                           </div>
                         </div>

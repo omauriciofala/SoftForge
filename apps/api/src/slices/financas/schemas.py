@@ -130,6 +130,12 @@ class FinancasCategoryResponse(BaseModel):
     entries_count: int = 0
     subcategories_count: int = 0
     total_amount: float = 0.0
+    level: int = 1
+    is_leaf: bool = True
+    can_receive_entries: bool = True
+    full_path: str = ""
+    consolidated_entries_count: int = 0
+    consolidated_total_amount: float = 0.0
 
 
 class FinancasCostCenterCreate(BaseModel):
@@ -202,6 +208,27 @@ class FinancasTagResponse(BaseModel):
     status: bool
 
 
+class FinancasEntryAllocationInput(BaseModel):
+    category_id: uuid.UUID | None = None
+    cost_center_id: uuid.UUID | None = None
+    amount: float = Field(..., gt=0)
+    percentage: float | None = Field(default=None, ge=0, le=100)
+    observations: str | None = None
+
+
+class FinancasEntryAllocationResponse(BaseModel):
+    id: uuid.UUID
+    category_id: uuid.UUID | None = None
+    category_code: str | None = None
+    category_name: str | None = None
+    cost_center_id: uuid.UUID | None = None
+    cost_center_code: str | None = None
+    cost_center_name: str | None = None
+    amount: float
+    percentage: float | None = None
+    observations: str | None = None
+
+
 class FinancasEntryCreate(BaseModel):
     entry_type: str = "payable"  # payable | receivable
     description: str = Field(..., min_length=1, max_length=220)
@@ -211,6 +238,7 @@ class FinancasEntryCreate(BaseModel):
     party_document: str | None = None
     category_id: uuid.UUID | None = None
     cost_center_id: uuid.UUID | None = None
+    allocations: list[FinancasEntryAllocationInput] | None = None
     account_id: uuid.UUID | None = None
     payment_method_id: uuid.UUID | None = None
     competence_date: str | None = None
@@ -234,6 +262,7 @@ class FinancasEntryUpdate(BaseModel):
     party_document: str | None = None
     category_id: uuid.UUID | None = None
     cost_center_id: uuid.UUID | None = None
+    allocations: list[FinancasEntryAllocationInput] | None = None
     account_id: uuid.UUID | None = None
     payment_method_id: uuid.UUID | None = None
     competence_date: str | None = None
@@ -300,6 +329,7 @@ class FinancasPersonEntryCreate(BaseModel):
     document_number: str | None = None
     category_id: uuid.UUID | None = None
     cost_center_id: uuid.UUID | None = None
+    allocations: list[FinancasEntryAllocationInput] | None = None
     account_id: uuid.UUID | None = None
     payment_method_id: uuid.UUID | None = None
     competence_date: str | None = None

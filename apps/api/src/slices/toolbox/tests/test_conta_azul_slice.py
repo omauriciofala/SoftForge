@@ -1,0 +1,602 @@
+"""Testes automatizados da integração Conta Azul (API v2) no App ToolBox."""
+# ruff: noqa: ARG001, ARG002
+
+from __future__ import annotations
+
+import json
+import time
+import uuid
+from typing import Any
+
+import httpx
+import pytest
+from httpx import AsyncClient
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from src.config import settings
+from src.slices.financas.models import (
+    FinancasCategory,
+    FinancasEntry,
+    FinancasEntryAllocation,
+    FinancasSettlement,
+)
+from src.slices.financas.service import list_accounts_overview
+from src.slices.pessoas.models import PessoasPerson
+from src.slices.toolbox import conta_azul_service
+from src.slices.toolbox.connectors.conta_azul_api import ContaAzulClient
+from src.slices.toolbox.crypto import decrypt_json, encrypt_json
+from src.slices.toolbox.models import ToolboxErpConnection
+
+
+async def _register_and_create_ws(client: AsyncClient, suffix: str) -> tuple[str, dict[str, str], str]:
+    email = f"ca_{suffix}_{uuid.uuid4().hex[:6]}@softforge.dev"
+    reg = await client.post(
+        "/api/v1/auth/register",
+        json={"email": email, "password": "Password123!", "full_name": f"CA Tester {suffix}"},
+    )
+    assert reg.status_code == 201
+    login = await client.post(
+        "/api/v1/auth/login",
+        json={"email": email, "password": "Password123!"},
+    )
+    assert login.status_code == 200
+    headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+    ws = await client.post(
+        "/api/v1/workspaces",
+        json={"name": f"WS Conta Azul {suffix}"},
+        headers=headers,
+    )
+    assert ws.status_code == 201
+    return ws.json()["id"], headers, reg.json()["id"]
+
+
+def _build_mock_conta_azul_transport(state: dict[str, Any]) -> httpx.MockTransport:
+    def _handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        state["calls"].append((request.method, path, dict(request.url.params)))
+
+        # Token OAuth exchange / refresh
+        if path.endswith("/oauth2/token") or path.endswith("/oauth/token"):
+            body = request.content.decode("utf-8", errors="ignore")
+            if "grant_type=refresh_token" in body:
+                state["refresh_calls"] += 1
+                return httpx.Response(
+                    200,
+                    json={
+                        "access_token": "ca-access-refreshed",
+                        "refresh_token": "ca-refresh-rotated",
+                        "expires_in": 3600,
+                        "token_type": "Bearer",
+                    },
+                )
+            return httpx.Response(
+                200,
+                json={
+                    "access_token": "ca-access-1",
+                    "refresh_token": "ca-refresh-1",
+                    "expires_in": 3600,
+                    "token_type": "Bearer",
+                },
+            )
+
+        # Simula 401 na primeira chamada quando testado
+        if state.get("trigger_401_once"):
+            state["trigger_401_once"] = False
+            return httpx.Response(401, json={"error": "token_expired"})
+
+        # Simula 429 com Retry-After uma vez
+        if state.get("trigger_429_once"):
+            state["trigger_429_once"] = False
+            return httpx.Response(429, headers={"Retry-After": "0.01"}, json={"error": "rate_limit"})
+
+        if path == "/v1/pessoas":
+            return httpx.Response(
+                200,
+                json={
+                    "itens": state["pessoas"],
+                    "itens_totais": len(state["pessoas"]),
+                },
+            )
+
+        if path == "/v1/conta-financeira":
+            return httpx.Response(
+                200,
+                json={
+                    "itens": state["accounts"],
+                    "itens_totais": len(state["accounts"]),
+                },
+            )
+
+        if path.startswith("/v1/conta-financeira/") and path.endswith("/saldo-atual"):
+            acc_id = path.split("/")[3]
+            return httpx.Response(
+                200,
+                json={"saldo_atual": state["balances"].get(acc_id, 0.0)},
+            )
+
+        if path in ("/v1/categorias", "/v1/financeiro/categorias"):
+            return httpx.Response(
+                200,
+                json={
+                    "itens": state["categories"],
+                    "itens_totais": len(state["categories"]),
+                },
+            )
+
+        if path in ("/v1/centro-de-custo", "/v1/financeiro/centros-de-custo"):
+            return httpx.Response(
+                200,
+                json={
+                    "itens": state["cost_centers"],
+                    "itens_totais": len(state["cost_centers"]),
+                },
+            )
+
+        if path == "/v1/financeiro/eventos-financeiros/contas-a-pagar/buscar":
+            return httpx.Response(
+                200,
+                json={
+                    "itens": state["payables"],
+                    "itens_totais": len(state["payables"]),
+                },
+            )
+
+        if path == "/v1/financeiro/eventos-financeiros/contas-a-receber/buscar":
+            return httpx.Response(
+                200,
+                json={
+                    "itens": state["receivables"],
+                    "itens_totais": len(state["receivables"]),
+                },
+            )
+
+        if path.startswith("/v1/financeiro/eventos-financeiros/parcelas/"):
+            pid = path.rsplit("/", 1)[-1]
+            detail = state["parcela_details"].get(pid)
+            if detail:
+                return httpx.Response(200, json=detail)
+            return httpx.Response(404, json={"message": "not found"})
+
+        return httpx.Response(404, json={"message": f"unhandled {path}"})
+
+    return httpx.MockTransport(_handler)
+
+
+def _default_mock_dataset() -> dict[str, Any]:
+    return {
+        "calls": [],
+        "refresh_calls": 0,
+        "trigger_401_once": False,
+        "trigger_429_once": False,
+        "pessoas": [
+            {
+                "id": "ca-pes-1",
+                "nome": "Empresa Fornecedora Alfa Ltda",
+                "nome_fantasia": "Alfa Tech",
+                "cnpj": "12.345.678/0001-99",
+                "tipo_pessoa": "JURIDICA",
+                "perfis": ["Fornecedor"],
+                "email": "financeiro@alfatech.com.br",
+                "telefone_celular": "11999990001",
+                "endereco": {
+                    "cep": "01001000",
+                    "logradouro": "Av Paulista",
+                    "numero": "1000",
+                    "cidade": "São Paulo",
+                    "estado": "SP",
+                },
+            },
+            {
+                "id": "ca-pes-2",
+                "nome": "Maria Cliente Silva",
+                "cpf": "123.456.789-01",
+                "tipo_pessoa": "FISICA",
+                "perfis": ["Cliente"],
+                "email": "maria@cliente.com",
+            },
+        ],
+        "accounts": [
+            {
+                "id": "ca-acc-1",
+                "nome": "Banco Itaú Empresarial",
+                "tipo": "CONTA_CORRENTE",
+                "codigo_banco": "341",
+                "banco": "Itaú Unibanco",
+                "agencia": "0001",
+                "numero_conta": "98765-4",
+                "empresa": "Minha Empresa Modelo",
+                "ativo": True,
+            },
+            {
+                "id": "ca-acc-2",
+                "nome": "Caixinha Escritório",
+                "tipo": "CAIXINHA",
+                "ativo": True,
+            },
+        ],
+        "balances": {
+            # Conta ca-acc-1 terá 1 baixa recebida de +500 e 1 baixa paga de -200 => líquido +300
+            # Saldo atual no Conta Azul = 1300.00 => initial_balance deve conciliar para 1000.00
+            "ca-acc-1": 1300.00,
+            "ca-acc-2": 250.00,
+        },
+        "categories": [
+            {"id": "ca-cat-1", "nome": "Despesas Operacionais CA", "tipo": "DESPESA", "codigo": "2.9"},
+            {
+                "id": "ca-cat-2",
+                "nome": "Infraestrutura",
+                "tipo": "DESPESA",
+                "codigo": "2.9.01",
+                "categoria_pai": "ca-cat-1",
+            },
+            {
+                "id": "ca-cat-3",
+                "nome": "Cloud & Servidores",
+                "tipo": "DESPESA",
+                "codigo": "2.9.01.01",
+                "categoria_pai": "ca-cat-2",
+            },
+            {
+                # 4º nível intencional para testar achatamento seguro para 3 níveis
+                "id": "ca-cat-4",
+                "nome": "AWS Produção",
+                "tipo": "DESPESA",
+                "codigo": "2.9.01.01.01",
+                "categoria_pai": "ca-cat-3",
+            },
+            {
+                "id": "ca-cat-5",
+                "nome": "Energia & Telecom",
+                "tipo": "DESPESA",
+                "codigo": "2.9.01.02",
+                "categoria_pai": "ca-cat-2",
+            },
+            {"id": "ca-cat-rec", "nome": "Receita Serviços CA", "tipo": "RECEITA", "codigo": "1.9"},
+        ],
+        "cost_centers": [
+            {"id": "ca-cc-1", "nome": "Tecnologia", "codigo": "CC-TECH"},
+            {"id": "ca-cc-2", "nome": "Administrativo", "codigo": "CC-ADM"},
+        ],
+        "payables": [
+            {
+                "id": "ca-pag-1",
+                "descricao": "Fatura Cloud + Link Dedicado",
+                "data_vencimento": "2026-11-15",
+                "valor": 200.0,
+            }
+        ],
+        "receivables": [
+            {
+                "id": "ca-rec-1",
+                "descricao": "Contrato Mensal Maria",
+                "data_vencimento": "2026-11-20",
+                "valor": 500.0,
+            }
+        ],
+        "parcela_details": {
+            "ca-pag-1": {
+                "id": "ca-pag-1",
+                "descricao": "Fatura Cloud + Link Dedicado",
+                "data_vencimento": "2026-11-15",
+                "data_competencia": "2026-11-01",
+                "numero_documento": "NF-901",
+                "valor_composicao": {"valor_bruto": 200.0},
+                "fornecedor": {"id": "ca-pes-1", "nome": "Empresa Fornecedora Alfa Ltda"},
+                "conta_financeira": {"id": "ca-acc-1"},
+                "rateios": [
+                    {"id_categoria": "ca-cat-4", "id_centro_custo": "ca-cc-1", "valor": 140.0},
+                    {"id_categoria": "ca-cat-5", "id_centro_custo": "ca-cc-2", "valor": 60.0},
+                ],
+                "baixas": [
+                    {
+                        "id": "ca-baixa-p1",
+                        "data_pagamento": "2026-11-15",
+                        "conta_financeira": {"id": "ca-acc-1"},
+                        "metodo_pagamento": "PIX",
+                        "valor_composicao": {"valor_bruto": 200.0, "valor_liquido": 200.0},
+                    }
+                ],
+            },
+            "ca-rec-1": {
+                "id": "ca-rec-1",
+                "descricao": "Contrato Mensal Maria",
+                "data_vencimento": "2026-11-20",
+                "data_competencia": "2026-11-01",
+                "numero_documento": "REC-55",
+                "valor_composicao": {"valor_bruto": 500.0},
+                "cliente": {"id": "ca-pes-2", "nome": "Maria Cliente Silva"},
+                "conta_financeira": {"id": "ca-acc-1"},
+                "rateios": [
+                    {"id_categoria": "ca-cat-rec", "id_centro_custo": "ca-cc-1", "valor": 500.0}
+                ],
+                "baixas": [
+                    {
+                        "id": "ca-baixa-r1",
+                        "data_pagamento": "2026-11-20",
+                        "conta_financeira": {"id": "ca-acc-1"},
+                        "metodo_pagamento": "Boleto",
+                        "valor_composicao": {"valor_bruto": 500.0, "valor_liquido": 500.0},
+                    }
+                ],
+            },
+        },
+    }
+
+
+@pytest.mark.asyncio
+async def test_conta_azul_oauth_config_coexists_with_google_and_rbac(
+    client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ws_id, headers, _ = await _register_and_create_ws(client, "oauth")
+    monkeypatch.setattr(settings, "CONTA_AZUL_CLIENT_ID", "")
+    monkeypatch.setattr(settings, "CONTA_AZUL_CLIENT_SECRET", "")
+
+    # Salva override Google e Conta Azul no mesmo workspace sem conflito
+    g_put = await client.put(
+        f"/api/v1/workspaces/{ws_id}/toolbox/oauth/google/config",
+        json={"client_id": "google-cid-12345", "client_secret": "g-secret", "is_enabled": True},
+        headers=headers,
+    )
+    assert g_put.status_code == 200
+
+    ca_put = await client.put(
+        f"/api/v1/workspaces/{ws_id}/toolbox/oauth/conta-azul/config",
+        json={"client_id": "ca-cid-98765", "client_secret": "ca-secret", "is_enabled": True},
+        headers=headers,
+    )
+    assert ca_put.status_code == 200
+    assert ca_put.json()["workspace_override_configured"] is True
+    assert "/toolbox/oauth/conta-azul/callback" in ca_put.json()["redirect_uri"]
+
+    # URL de autorização gerada corretamente
+    auth_res = await client.post(
+        f"/api/v1/workspaces/{ws_id}/toolbox/oauth/conta-azul/authorize",
+        json={"connection_name": "Empresa Teste CA", "return_path": "/tools/conta-azul"},
+        headers=headers,
+    )
+    assert auth_res.status_code == 200
+    assert "client_id=ca-cid-98765" in auth_res.json()["authorization_url"]
+
+    # RBAC: outro usuário sem papel ADMIN no workspace recebe 403
+    _, headers2, _ = await _register_and_create_ws(client, "other")
+    forbidden = await client.get(
+        f"/api/v1/workspaces/{ws_id}/toolbox/conta-azul/jobs",
+        headers=headers2,
+    )
+    assert forbidden.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_conta_azul_client_auto_refresh_401_and_backoff_429(
+    db_session: AsyncSession,
+) -> None:
+    state = _default_mock_dataset()
+    state["trigger_401_once"] = True
+    state["trigger_429_once"] = True
+    transport = _build_mock_conta_azul_transport(state)
+
+    persisted: list[dict[str, Any]] = []
+
+    async def _on_refresh(bundle: dict[str, Any]) -> None:
+        persisted.append(bundle)
+
+    ca = ContaAzulClient(
+        access_token="expired-token",
+        refresh_token="ca-refresh-1",
+        expires_at=int(time.time()) + 3600,
+        client_id="cid",
+        client_secret="csec",
+        on_tokens_refreshed=_on_refresh,
+        transport=transport,
+        base_backoff=0.001,
+    )
+    items, total = await ca.list_pessoas(page=1, page_size=50)
+    assert total == 2
+    assert len(items) == 2
+    assert state["refresh_calls"] == 1
+    assert len(persisted) == 1
+    assert persisted[0]["access_token"] == "ca-access-refreshed"
+    assert persisted[0]["refresh_token"] == "ca-refresh-rotated"
+
+
+@pytest.mark.asyncio
+async def test_conta_azul_end_to_end_import_allocations_reconcile_and_idempotency(
+    client: AsyncClient,
+    db_session: AsyncSession,
+) -> None:
+    ws_id, headers, user_id = await _register_and_create_ws(client, "e2e")
+    ws_uuid = uuid.UUID(ws_id)
+
+    # Configura credenciais OAuth do workspace
+    put_cfg = await client.put(
+        f"/api/v1/workspaces/{ws_id}/toolbox/oauth/conta-azul/config",
+        json={"client_id": "ca-cid-e2e", "client_secret": "ca-secret-e2e", "is_enabled": True},
+        headers=headers,
+    )
+    assert put_cfg.status_code == 200
+
+    # Simula pré-existência de Maria Cliente Silva no App Pessoas por CPF para validar match inteligente
+    pre_person = PessoasPerson(
+        workspace_id=ws_uuid,
+        code=1,
+        name="MARIA CLIENTE LOCAL",
+        slug=f"maria-local-{uuid.uuid4().hex[:6]}",
+        doc_num="12345678901",
+        person_type="PF",
+        is_customer=True,
+    )
+    db_session.add(pre_person)
+    await db_session.commit()
+
+    # Cria conexão Conta Azul com tokens cifrados
+    conn = ToolboxErpConnection(
+        workspace_id=ws_uuid,
+        provider="conta_azul",
+        name="Minha Empresa CA",
+        credentials_encrypted=encrypt_json(
+            {
+                "access_token": "ca-access-1",
+                "refresh_token": "ca-refresh-1",
+                "expires_at": int(time.time()) + 3600,
+            }
+        ),
+        status="connected",
+    )
+    db_session.add(conn)
+    await db_session.commit()
+    await db_session.refresh(conn)
+
+    # Executa job via service + motor em lotes com MockTransport
+    state = _default_mock_dataset()
+    transport = _build_mock_conta_azul_transport(state)
+
+    # Preview rápido
+    conn_test = await conta_azul_service.test_conta_azul_connection(
+        db_session, ws_uuid, conn.id, transport=transport
+    )
+    assert conn_test.ok is True
+    assert conn_test.accounts_count == 2
+
+    from src.slices.toolbox.schemas import ToolboxContaAzulImportOptions, ToolboxErpImportJobCreate
+
+    opts = ToolboxContaAzulImportOptions(
+        period_mode="all",
+        conflict_mode="create_only",
+        reconcile_balances=True,
+    )
+    preview = await conta_azul_service.preview_conta_azul_import(
+        db_session, ws_uuid, conn.id, opts, transport=transport
+    )
+    assert preview.counts["pessoas"] == 2
+    assert preview.counts["payables"] == 1
+    assert preview.counts["receivables"] == 1
+
+    created_job = await conta_azul_service.create_conta_azul_job(
+        db_session,
+        ws_uuid,
+        uuid.UUID(user_id),
+        ToolboxErpImportJobCreate(connection_id=conn.id, options=opts),
+        enqueue=False,
+    )
+
+    for _ in range(20):
+        res = await conta_azul_service.process_conta_azul_import_batch(
+            db_session,
+            job_id=created_job.id,
+            transport=transport,
+        )
+        if not res["continue"]:
+            break
+
+    final_job = await conta_azul_service.get_conta_azul_job(db_session, ws_uuid, created_job.id)
+    assert final_job.status == "completed"
+    assert final_job.failed_count == 0
+
+    # Verifica Pessoas + match por CPF + vínculo automático em FinancasParty
+    persons = list(
+        (await db_session.scalars(select(PessoasPerson).where(PessoasPerson.workspace_id == ws_uuid))).all()
+    )
+    assert len(persons) == 2  # Maria foi vinculada, não duplicada!
+    alfa = next(p for p in persons if p.doc_num == "12345678000199")
+    assert alfa.is_supplier is True
+    assert alfa.financas_party_id is not None
+
+    # Verifica Categorias (4º nível achatado para no máximo 3 níveis)
+    cats = list(
+        (await db_session.scalars(select(FinancasCategory).where(FinancasCategory.workspace_id == ws_uuid))).all()
+    )
+    cat_by_id = {c.id: c for c in cats}
+    for cat in cats:
+        depth = 1
+        curr = cat
+        while curr.parent_id and curr.parent_id in cat_by_id:
+            depth += 1
+            curr = cat_by_id[curr.parent_id]
+        assert depth <= 3
+
+    # Verifica Títulos + Rateios (FinancasEntryAllocation) + Baixas (FinancasSettlement)
+    entries = list(
+        (await db_session.scalars(select(FinancasEntry).where(FinancasEntry.workspace_id == ws_uuid))).all()
+    )
+    assert len(entries) == 2
+    payable_entry = next(e for e in entries if e.entry_type == "payable")
+    assert payable_entry.status == "paid"
+    assert payable_entry.paid_amount == 200.0
+    allocs = list(
+        (
+            await db_session.scalars(
+                select(FinancasEntryAllocation).where(
+                    FinancasEntryAllocation.entry_id == payable_entry.id
+                )
+            )
+        ).all()
+    )
+    assert len(allocs) == 2
+    assert sorted(a.amount for a in allocs) == [60.0, 140.0]
+
+    # Verifica Conciliação Automática de Saldo (Itaú no CA = 1300, líquido baixas = +500 -200 = +300 => initial_balance = 1000)
+    overview = await list_accounts_overview(db_session, ws_uuid)
+    itau_acc = next(a for a in overview.rows if "Itaú" in a.name)
+    assert itau_acc.initial_balance == 1000.0
+    assert itau_acc.current_balance == 1300.0
+
+    # Idempotência: executa Delta Sync novamente e garante zero duplicatas
+    delta_job = await conta_azul_service.trigger_conta_azul_delta_sync(
+        db_session, ws_uuid, created_job.id, enqueue=False
+    )
+    for _ in range(20):
+        res = await conta_azul_service.process_conta_azul_import_batch(
+            db_session,
+            job_id=delta_job.id,
+            transport=transport,
+        )
+        if not res["continue"]:
+            break
+
+    entries_after = list(
+        (await db_session.scalars(select(FinancasEntry).where(FinancasEntry.workspace_id == ws_uuid))).all()
+    )
+    settlements_after = list(
+        (
+            await db_session.scalars(
+                select(FinancasSettlement).where(FinancasSettlement.workspace_id == ws_uuid)
+            )
+        ).all()
+    )
+    assert len(entries_after) == 2
+    assert len(settlements_after) == 2
+
+    # Controles HTTP de Pause / Cancel / Errors
+    job_http = await client.post(
+        f"/api/v1/workspaces/{ws_id}/toolbox/conta-azul/jobs",
+        json={"connection_id": str(conn.id), "options": {"import_pessoas": True}},
+        headers=headers,
+    )
+    assert job_http.status_code == 201
+    jid = job_http.json()["id"]
+
+    p_res = await client.post(
+        f"/api/v1/workspaces/{ws_id}/toolbox/conta-azul/jobs/{jid}/pause",
+        headers=headers,
+    )
+    assert p_res.status_code == 200
+    assert p_res.json()["status"] == "paused"
+
+    c_res = await client.post(
+        f"/api/v1/workspaces/{ws_id}/toolbox/conta-azul/jobs/{jid}/cancel",
+        headers=headers,
+    )
+    assert c_res.status_code == 200
+    assert c_res.json()["status"] == "cancelled"
+
+    e_res = await client.get(
+        f"/api/v1/workspaces/{ws_id}/toolbox/conta-azul/jobs/{jid}/errors",
+        headers=headers,
+    )
+    assert e_res.status_code == 200
+    assert isinstance(e_res.json(), list)
+
+    # Verifica que o token rotacionado ou credenciais permanecem cifrados
+    assert json.loads(json.dumps(decrypt_json(conn.credentials_encrypted)))["access_token"]

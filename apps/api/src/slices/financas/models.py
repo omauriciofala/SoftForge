@@ -1,7 +1,7 @@
 import uuid
 from typing import Any
 
-from sqlalchemy import JSON, Boolean, Float, ForeignKey, Integer, String, Text, Uuid
+from sqlalchemy import JSON, Boolean, Float, ForeignKey, Index, Integer, String, Text, Uuid
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.core.database import Base
@@ -45,6 +45,9 @@ class FinancasCategory(Base):
     """Plano de Contas Hierárquico — Categorias Financeiras (Receitas 1.x e Despesas 2.x)."""
 
     __tablename__ = "financas_categories"
+    __table_args__ = (
+        Index("ix_financas_categories_ws_parent", "workspace_id", "parent_id"),
+    )
 
     workspace_id: Mapped[uuid.UUID] = mapped_column(
         Uuid(as_uuid=True),
@@ -253,4 +256,41 @@ class FinancasSettlement(Base):
     discount_amount: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
     net_amount: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
     document_ref: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    observations: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class FinancasEntryAllocation(Base):
+    """Rateio proporcional de um título financeiro entre múltiplas categorias e/ou centros de custo."""
+
+    __tablename__ = "financas_entry_allocations"
+    __table_args__ = (
+        Index("ix_financas_allocations_ws_entry", "workspace_id", "entry_id"),
+    )
+
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    entry_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("financas_entries.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    category_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("financas_categories.id", ondelete="SET NULL"),
+        index=True,
+        nullable=True,
+    )
+    cost_center_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("financas_cost_centers.id", ondelete="SET NULL"),
+        index=True,
+        nullable=True,
+    )
+    amount: Mapped[float] = mapped_column(Float, nullable=False)
+    percentage: Mapped[float | None] = mapped_column(Float, nullable=True)
     observations: Mapped[str | None] = mapped_column(Text, nullable=True)

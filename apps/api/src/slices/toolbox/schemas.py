@@ -140,3 +140,127 @@ class ToolboxMailImportItemRead(BaseModel):
     error_message: str | None = None
     stalwart_email_id: str | None = None
     created_at: datetime
+
+
+# ----------------------------------------------------------------------
+# Schemas Conta Azul (API v2)
+# ----------------------------------------------------------------------
+
+
+class ToolboxContaAzulOAuthConfigRead(BaseModel):
+    server_configured: bool
+    workspace_override_configured: bool
+    effective_configured: bool
+    client_id_preview: str | None = None
+    is_enabled: bool = True
+    redirect_uri: str
+
+
+class ToolboxContaAzulOAuthConfigUpsert(BaseModel):
+    client_id: str = Field(min_length=4, max_length=255)
+    client_secret: str | None = Field(default=None, max_length=512)
+    is_enabled: bool = True
+
+
+class ToolboxContaAzulOAuthAuthorizeRequest(BaseModel):
+    connection_name: str | None = Field(default=None, max_length=160)
+    return_path: str = Field(default="/tools/conta-azul", max_length=255)
+
+
+class ToolboxContaAzulOAuthAuthorizeResponse(BaseModel):
+    authorization_url: str
+    redirect_uri: str
+
+
+class ToolboxErpConnectionRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    workspace_id: uuid.UUID
+    provider: str
+    name: str
+    external_company_id: str | None = None
+    company_name: str | None = None
+    company_document: str | None = None
+    has_credentials: bool
+    status: str
+    last_tested_at: datetime | None = None
+    last_error: str | None = None
+    created_at: datetime
+    updated_at: datetime
+
+
+class ToolboxErpConnectionTestResponse(BaseModel):
+    ok: bool
+    message: str
+    accounts_count: int = 0
+
+
+class ToolboxContaAzulImportOptions(BaseModel):
+    import_pessoas: bool = True
+    import_accounts: bool = True
+    import_categories: bool = True
+    import_cost_centers: bool = True
+    import_payables: bool = True
+    import_receivables: bool = True
+    period_mode: Literal["last_year", "all", "custom"] = "last_year"
+    date_from: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    date_to: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    status_filter: Literal["all", "open", "paid"] = "all"
+    conflict_mode: Literal["create_only", "upsert_imported"] = "create_only"
+    reconcile_balances: bool = True
+
+
+class ToolboxContaAzulPreviewRequest(BaseModel):
+    options: ToolboxContaAzulImportOptions = Field(default_factory=ToolboxContaAzulImportOptions)
+
+
+class ToolboxContaAzulPreviewResponse(BaseModel):
+    counts: dict[str, int]
+    total_estimated: int
+    date_from: str
+    date_to: str
+
+
+class ToolboxErpImportJobCreate(BaseModel):
+    connection_id: uuid.UUID
+    options: ToolboxContaAzulImportOptions = Field(default_factory=ToolboxContaAzulImportOptions)
+
+
+class ToolboxErpImportJobRead(BaseModel):
+    id: uuid.UUID
+    workspace_id: uuid.UUID
+    connection_id: uuid.UUID | None = None
+    connection_name: str | None = None
+    provider: str
+    status: str
+    options: ToolboxContaAzulImportOptions
+    stats_by_entity: dict[str, dict[str, int]] = Field(default_factory=dict)
+    total_discovered: int
+    processed_count: int
+    created_count: int
+    updated_count: int
+    skipped_count: int
+    failed_count: int
+    progress_percent: float
+    current_stage: str | None = None
+    last_error: str | None = None
+    started_at: datetime | None = None
+    finished_at: datetime | None = None
+    heartbeat_at: datetime | None = None
+    runs_count: int
+    created_at: datetime
+    updated_at: datetime
+
+
+class ToolboxErpImportItemRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    entity_type: str
+    external_id: str
+    display_label: str | None = None
+    local_id: uuid.UUID | None = None
+    status: str
+    error_message: str | None = None
+    created_at: datetime

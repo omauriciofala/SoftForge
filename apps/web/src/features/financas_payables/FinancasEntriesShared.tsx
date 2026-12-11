@@ -78,6 +78,22 @@ function todayBrDate(): string {
   return formatDateBr(new Date().toISOString().slice(0, 10));
 }
 
+function parseBrlNumber(raw: string): number {
+  const clean = String(raw || "").trim();
+  if (!clean) return 0;
+  if (clean.includes(",")) {
+    return parseFloat(clean.replace(/\./g, "").replace(",", ".")) || 0;
+  }
+  return parseFloat(clean) || 0;
+}
+
+interface EntryAllocationDraft {
+  category_id: string;
+  cost_center_id: string;
+  amount: string;
+  percentage: string;
+}
+
 function brDateToIso(br: string): string {
   const parts = String(br || "").trim().split("/");
   if (parts.length === 3 && parts[2].length === 4) {
@@ -183,6 +199,8 @@ export const FinancasEntriesWorkspace: React.FC<FinancasEntriesWorkspaceProps> =
   const [installmentValueMode, setInstallmentValueMode] = useState("repeat");
   const [settleNow, setSettleNow] = useState(false);
   const [observations, setObservations] = useState("");
+  const [useAllocations, setUseAllocations] = useState(false);
+  const [allocationLines, setAllocationLines] = useState<EntryAllocationDraft[]>([]);
   const [submitting, setSubmitting] = useState(false);
 
   // Cadastro rápido de Fornecedor / Cliente (com BrasilAPI CNPJ)
@@ -289,7 +307,8 @@ export const FinancasEntriesWorkspace: React.FC<FinancasEntriesWorkspaceProps> =
     setDescription("");
     setDocumentNumber("");
     setPartyId(parties[0]?.id ? String(parties[0].id) : "");
-    setCategoryId(categories[0]?.id ? String(categories[0].id) : "");
+    const firstLeafCategory = categories.find((c: any) => c.can_receive_entries !== false);
+    setCategoryId(firstLeafCategory?.id ? String(firstLeafCategory.id) : "");
     setCostCenterId(costCenters[0]?.id ? String(costCenters[0].id) : "");
     const defAcc = accounts.find((a) => a.is_default) || accounts[0];
     setAccountId(defAcc ? String(defAcc.id) : "");
@@ -304,6 +323,8 @@ export const FinancasEntriesWorkspace: React.FC<FinancasEntriesWorkspaceProps> =
     setInstallmentValueMode("repeat");
     setSettleNow(false);
     setObservations("");
+    setUseAllocations(false);
+    setAllocationLines([]);
     setSettlingEntry(null);
     setShowEntryForm(true);
   };
@@ -327,6 +348,23 @@ export const FinancasEntriesWorkspace: React.FC<FinancasEntriesWorkspaceProps> =
     );
     setOriginalAmount(formatBrl(row.original_amount));
     setObservations(row.observations || "");
+    if (Array.isArray(row.allocations) && row.allocations.length > 1) {
+      setUseAllocations(true);
+      setAllocationLines(
+        row.allocations.map((a: any) => ({
+          category_id: a.category_id || "",
+          cost_center_id: a.cost_center_id || "",
+          amount: formatBrl(a.amount),
+          percentage:
+            a.percentage !== null && a.percentage !== undefined
+              ? Number(a.percentage).toFixed(2).replace(".", ",")
+              : "",
+        }))
+      );
+    } else {
+      setUseAllocations(false);
+      setAllocationLines([]);
+    }
     setSettlingEntry(null);
     setShowEntryForm(true);
   };
@@ -391,11 +429,108 @@ export const FinancasEntriesWorkspace: React.FC<FinancasEntriesWorkspaceProps> =
     }
   };
 
+  const parsedEntryAmount = useMemo(() => parseBrlNumber(originalAmount), [originalAmount]);
+
+  const allocationSummary = useMemo(() => {
+    const sum = allocationLines.reduce((acc, line) => acc + parseBrlNumber(line.amount), 0);
+    const diff = Number((parsedEntryAmount - sum).toFixed(2));
+    return { sum: Number(sum.toFixed(2)), diff };
+  }, [allocationLines, parsedEntryAmount]);
+
+  const handleToggleAllocations = (checked: boolean) => {
+    setUseAllocations(checked);
+    if (checked && allocationLines.length === 0) {
+      const half = parsedEntryAmount > 0 ? parsedEntryAmount / 2 : 0;
+      const firstAmt = parsedEntryAmount > 0 ? Number(half.toFixed(2)) : 0;
+      const secondAmt = parsedEntryAmount > 0 ? Number((parsedEntryAmount - firstAmt).toFixed(2)) : 0;
+      setAllocationLines([
+        {
+          category_id: categoryId || "",
+          cost_center_id: costCenterId || "",
+          amount: firstAmt > 0 ? formatBrl(firstAmt) : "",
+          percentage: parsedEntryAmount > 0 ? "50,00" : "",
+        },
+        {
+          category_id: "",
+          cost_center_id: "",
+          amount: secondAmt > 0 ? formatBrl(secondAmt) : "",
+          percentage: parsedEntryAmount > 0 ? "50,00" : "",
+        },
+      ]);
+    }
+  };
+
+  const handleUpdateAllocationLine = (
+    idx: number,
+    field: keyof EntryAllocationDraft,
+    value: string
+  ) => {
+    setAllocationLines((prev) =>
+      prev.map((line, i) => {
+        if (i !== idx) return line;
+        const next = { ...line, [field]: value };
+        if (field === "amount" && parsedEntryAmount > 0) {
+          const lineAmt = parseBrlNumber(value);
+          next.percentage = ((lineAmt / parsedEntryAmount) * 100).toFixed(2).replace(".", ",");
+        } else if (field === "percentage" && parsedEntryAmount > 0) {
+          const pct = parseBrlNumber(value);
+          next.amount = formatBrl((parsedEntryAmount * pct) / 100);
+        }
+        return next;
+      })
+    );
+  };
+
   const handleSaveEntry = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!activeWorkspace || !description.trim()) return;
-    const amt = parseFloat(originalAmount.replace(/\./g, "").replace(",", ".")) || 0;
+    const amt = parseBrlNumber(originalAmount);
     if (amt <= 0) return;
+
+    let allocationsPayload:
+      | Array<{ category_id?: string; cost_center_id?: string; amount: number; percentage?: number }>
+      | undefined;
+
+    if (useAllocations) {
+      if (allocationLines.length === 0) {
+        setFeedback("Adicione ao menos uma linha no rateio.");
+        return;
+      }
+      const mapped: Array<{
+        category_id?: string;
+        cost_center_id?: string;
+        amount: number;
+        percentage?: number;
+      }> = [];
+      let sumAlloc = 0;
+      for (let i = 0; i < allocationLines.length; i += 1) {
+        const line = allocationLines[i];
+        const lineAmt = parseBrlNumber(line.amount);
+        if (lineAmt <= 0 || (!line.category_id && !line.cost_center_id)) {
+          setFeedback(
+            `Linha ${i + 1} do rateio deve informar categoria ou centro de custo e valor maior que zero.`
+          );
+          return;
+        }
+        const pct = parseBrlNumber(line.percentage);
+        sumAlloc += lineAmt;
+        mapped.push({
+          category_id: line.category_id || undefined,
+          cost_center_id: line.cost_center_id || undefined,
+          amount: Number(lineAmt.toFixed(2)),
+          percentage: pct > 0 ? Number(pct.toFixed(4)) : undefined,
+        });
+      }
+      if (Math.abs(sumAlloc - amt) > 0.02) {
+        setFeedback(
+          `A soma do rateio (R$ ${formatBrl(sumAlloc)}) deve ser igual ao valor do título (R$ ${formatBrl(amt)}).`
+        );
+        return;
+      }
+      allocationsPayload = mapped;
+    } else if (editingEntryId) {
+      allocationsPayload = [];
+    }
 
     setSubmitting(true);
     setFeedback(null);
@@ -409,8 +544,9 @@ export const FinancasEntriesWorkspace: React.FC<FinancasEntriesWorkspaceProps> =
             description: description.trim(),
             document_number: documentNumber.trim() || undefined,
             party_id: partyId || undefined,
-            category_id: categoryId || undefined,
-            cost_center_id: costCenterId || undefined,
+            category_id: useAllocations ? undefined : categoryId || undefined,
+            cost_center_id: useAllocations ? undefined : costCenterId || undefined,
+            allocations: allocationsPayload,
             account_id: accountId || undefined,
             payment_method_id: paymentMethodId || undefined,
             due_date: isoDue,
@@ -428,8 +564,9 @@ export const FinancasEntriesWorkspace: React.FC<FinancasEntriesWorkspaceProps> =
             description: description.trim(),
             document_number: documentNumber.trim() || undefined,
             party_id: partyId || undefined,
-            category_id: categoryId || undefined,
-            cost_center_id: costCenterId || undefined,
+            category_id: useAllocations ? undefined : categoryId || undefined,
+            cost_center_id: useAllocations ? undefined : costCenterId || undefined,
+            allocations: allocationsPayload,
             account_id: accountId || undefined,
             payment_method_id: paymentMethodId || undefined,
             due_date: isoDue,
@@ -553,15 +690,26 @@ export const FinancasEntriesWorkspace: React.FC<FinancasEntriesWorkspaceProps> =
     [accounts]
   );
 
+  const launchableCategories = useMemo(
+    () =>
+      categories.filter(
+        (c: any) =>
+          c.can_receive_entries !== false ||
+          (editingEntryId && String(c.id) === String(categoryId))
+      ),
+    [categories, editingEntryId, categoryId]
+  );
+
   const categoryOptions: SearchableOption[] = useMemo(
     () => [
       { value: "", label: "Selecionar Categoria..." },
-      ...categories.map((c) => ({
+      ...launchableCategories.map((c: any) => ({
         value: String(c.id),
-        label: `${c.code} - ${c.name}`,
+        label: `${c.code} - ${c.name}${c.parent_name ? ` (${c.parent_name})` : ""}`,
+        subtitle: c.full_path || undefined,
       })),
     ],
-    [categories]
+    [launchableCategories]
   );
 
   const costCenterOptions: SearchableOption[] = useMemo(
@@ -864,28 +1012,151 @@ export const FinancasEntriesWorkspace: React.FC<FinancasEntriesWorkspaceProps> =
                 />
               </div>
 
-              <div className="space-y-1">
-                <label className="text-xs font-normal text-muted-foreground">
-                  Categoria Financeira
-                </label>
-                <SearchableSelect
-                  options={categoryOptions}
-                  value={categoryId}
-                  onChange={setCategoryId}
-                  placeholder="Categoria..."
-                />
-              </div>
+              {!useAllocations && (
+                <>
+                  <div className="space-y-1">
+                    <label className="text-xs font-normal text-muted-foreground">
+                      Categoria Financeira
+                    </label>
+                    <SearchableSelect
+                      options={categoryOptions}
+                      value={categoryId}
+                      onChange={setCategoryId}
+                      placeholder="Categoria..."
+                    />
+                  </div>
 
-              <div className="space-y-1">
-                <label className="text-xs font-normal text-muted-foreground">
-                  Centro de Custo
-                </label>
-                <SearchableSelect
-                  options={costCenterOptions}
-                  value={costCenterId}
-                  onChange={setCostCenterId}
-                  placeholder="Centro de Custo..."
-                />
+                  <div className="space-y-1">
+                    <label className="text-xs font-normal text-muted-foreground">
+                      Centro de Custo
+                    </label>
+                    <SearchableSelect
+                      options={costCenterOptions}
+                      value={costCenterId}
+                      onChange={setCostCenterId}
+                      placeholder="Centro de Custo..."
+                    />
+                  </div>
+                </>
+              )}
+
+              <div className="md:col-span-4 rounded-lg border border-border bg-muted/20 p-3 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="text-xs font-semibold text-foreground">
+                      Ratear entre múltiplas categorias / centros de custo
+                    </div>
+                    <div className="text-[11px] text-muted-foreground">
+                      Distribua o valor total do título em múltiplas classificações proporcionais.
+                    </div>
+                  </div>
+                  <Switch checked={useAllocations} onCheckedChange={handleToggleAllocations} />
+                </div>
+
+                {useAllocations && (
+                  <div className="space-y-2 pt-1">
+                    {allocationLines.map((line, idx) => (
+                      <div
+                        key={`alloc-${idx}`}
+                        className="grid grid-cols-1 gap-2 md:grid-cols-12 items-end rounded-md border border-border bg-card p-2.5"
+                      >
+                        <div className="md:col-span-4 space-y-1">
+                          <label className="text-[11px] text-muted-foreground">Categoria</label>
+                          <SearchableSelect
+                            options={categoryOptions}
+                            value={line.category_id}
+                            onChange={(v) => handleUpdateAllocationLine(idx, "category_id", v)}
+                            placeholder="Categoria..."
+                          />
+                        </div>
+                        <div className="md:col-span-3 space-y-1">
+                          <label className="text-[11px] text-muted-foreground">Centro de Custo</label>
+                          <SearchableSelect
+                            options={costCenterOptions}
+                            value={line.cost_center_id}
+                            onChange={(v) => handleUpdateAllocationLine(idx, "cost_center_id", v)}
+                            placeholder="Centro de Custo..."
+                          />
+                        </div>
+                        <div className="md:col-span-2 space-y-1">
+                          <label className="text-[11px] text-muted-foreground">Valor (R$)</label>
+                          <ClearableInput
+                            value={line.amount}
+                            onChange={(e) => handleUpdateAllocationLine(idx, "amount", e.target.value)}
+                            onClear={() => handleUpdateAllocationLine(idx, "amount", "")}
+                            placeholder="0,00"
+                          />
+                        </div>
+                        <div className="md:col-span-2 space-y-1">
+                          <label className="text-[11px] text-muted-foreground">%</label>
+                          <ClearableInput
+                            value={line.percentage}
+                            onChange={(e) => handleUpdateAllocationLine(idx, "percentage", e.target.value)}
+                            onClear={() => handleUpdateAllocationLine(idx, "percentage", "")}
+                            placeholder="0,00"
+                          />
+                        </div>
+                        <div className="md:col-span-1 flex justify-end">
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            disabled={allocationLines.length <= 1}
+                            onClick={() =>
+                              setAllocationLines((prev) => prev.filter((_, i) => i !== idx))
+                            }
+                            aria-label="Remover linha de rateio"
+                          >
+                            <IconTrash className="h-4 w-4 text-destructive" />
+                          </Button>
+                        </div>
+                      </div>
+                    ))}
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() =>
+                          setAllocationLines((prev) => [
+                            ...prev,
+                            {
+                              category_id: "",
+                              cost_center_id: "",
+                              amount:
+                                allocationSummary.diff > 0 ? formatBrl(allocationSummary.diff) : "",
+                              percentage:
+                                parsedEntryAmount > 0 && allocationSummary.diff > 0
+                                  ? ((allocationSummary.diff / parsedEntryAmount) * 100)
+                                      .toFixed(2)
+                                      .replace(".", ",")
+                                  : "",
+                            },
+                          ])
+                        }
+                      >
+                        <IconPlus className="mr-1 h-3.5 w-3.5" />
+                        Adicionar linha
+                      </Button>
+
+                      <div className="flex flex-wrap items-center gap-3 text-xs font-mono">
+                        <span className="text-muted-foreground">
+                          Rateado: <strong className="text-foreground">R$ {formatBrl(allocationSummary.sum)}</strong>
+                        </span>
+                        <span
+                          className={
+                            Math.abs(allocationSummary.diff) <= 0.02
+                              ? "text-emerald-600 font-semibold"
+                              : "text-rose-600 font-semibold"
+                          }
+                        >
+                          Diferença: R$ {formatBrl(allocationSummary.diff)}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                )}
               </div>
 
               <div className="space-y-1">
@@ -1394,6 +1665,7 @@ export const FinancasEntriesWorkspace: React.FC<FinancasEntriesWorkspaceProps> =
                       <option value="all">Todas as categorias</option>
                       {categories.map((cat: any) => (
                         <option key={cat.id} value={String(cat.id)}>
+                          {"— ".repeat(Math.max(0, (cat.level || 1) - 1))}
                           {cat.code ? `${cat.code} - ` : ""}
                           {cat.name}
                         </option>
@@ -1637,11 +1909,28 @@ export const FinancasEntriesWorkspace: React.FC<FinancasEntriesWorkspaceProps> =
                         )}
                       </td>
                       <td className="px-4 py-3 text-muted-foreground">
-                        <div className="truncate max-w-[180px]">
+                        <div
+                          className="truncate max-w-[200px]"
+                          title={
+                            Array.isArray(r.allocations) && r.allocations.length > 1
+                              ? r.allocations
+                                  .map(
+                                    (a: any) =>
+                                      `${a.category_name || a.cost_center_name || "Item"}: R$ ${formatBrl(a.amount)}`
+                                  )
+                                  .join(" | ")
+                              : undefined
+                          }
+                        >
                           {r.category_code ? `${r.category_code} - ` : ""}
                           {r.category_name || "--"}
+                          {Array.isArray(r.allocations) && r.allocations.length > 1 && (
+                            <span className="ml-1 text-[10px] font-medium text-primary">
+                              (+{r.allocations.length - 1} rateios)
+                            </span>
+                          )}
                         </div>
-                        <div className="text-[10px] opacity-75 truncate max-w-[180px]">
+                        <div className="text-[10px] opacity-75 truncate max-w-[200px]">
                           {r.cost_center_code ? `${r.cost_center_code} - ` : ""}
                           {r.cost_center_name || "--"}
                         </div>

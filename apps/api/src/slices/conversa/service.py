@@ -78,6 +78,7 @@ from src.slices.conversa.schemas import (
     ConversaGroupAddParticipantsResponse,
     ConversaGroupCreate,
     ConversaGroupMessageCreate,
+    ConversaGroupMessageResponse,
     ConversaGroupOpenDirectChatRequest,
     ConversaGroupParticipantFailure,
     ConversaGroupParticipantInput,
@@ -91,6 +92,7 @@ from src.slices.conversa.schemas import (
     ConversaLeadStageEventResponse,
     ConversaLeadStageMoveRequest,
     ConversaLeadUpdate,
+    ConversaMessageByRefResponse,
     ConversaMessageDetailsUpdate,
     ConversaMessageReactionResponse,
     ConversaMessageTemplateCreate,
@@ -117,6 +119,7 @@ from src.slices.conversa.schemas import (
     ConversaTemplateUpdate,
     ConversaThreadCreate,
     ConversaThreadMessageCreate,
+    ConversaThreadMessageResponse,
     ConversaThreadResponse,
     ConversaThreadUpdate,
     ConversaTranscribeAudioRequest,
@@ -231,6 +234,56 @@ async def generate_unique_thread_code(
         if cand not in taken:
             return cand
     return f"CNV-{''.join(secrets.choice(alphabet) for _ in range(6))}"
+
+
+def format_message_code(msg: ConversaThreadMessage | ConversaWhatsAppGroupMessage) -> str:
+    """Retorna o código curto de referência da mensagem no formato MSG-XXXXXX."""
+    if getattr(msg, "code", None) and str(msg.code).strip():
+        return str(msg.code).strip().upper()
+    return f"MSG-{msg.id.hex[:6].upper()}"
+
+
+async def generate_unique_message_code(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    message_id: uuid.UUID | None = None,
+) -> str:
+    """Gera código curto único por Workspace no formato MSG-XXXXXX (6 hex), checando 1:1 e grupos."""
+    alphabet = "0123456789ABCDEF"
+    candidates: list[str] = []
+    if message_id:
+        hex_id = message_id.hex.upper()
+        for offset in (0, 6, 12, 18, 24):
+            candidates.append(f"MSG-{hex_id[offset : offset + 6]}")
+    for _ in range(16):
+        suffix = "".join(secrets.choice(alphabet) for _ in range(6))
+        candidates.append(f"MSG-{suffix}")
+
+    taken_thread = set(
+        (
+            await session.scalars(
+                select(ConversaThreadMessage.code).where(
+                    ConversaThreadMessage.workspace_id == workspace_id,
+                    ConversaThreadMessage.code.in_(candidates),
+                )
+            )
+        ).all()
+    )
+    taken_group = set(
+        (
+            await session.scalars(
+                select(ConversaWhatsAppGroupMessage.code).where(
+                    ConversaWhatsAppGroupMessage.workspace_id == workspace_id,
+                    ConversaWhatsAppGroupMessage.code.in_(candidates),
+                )
+            )
+        ).all()
+    )
+    taken = taken_thread | taken_group
+    for cand in candidates:
+        if cand not in taken:
+            return cand
+    return f"MSG-{''.join(secrets.choice(alphabet) for _ in range(8))}"
 
 
 def serialize_thread(
@@ -2067,6 +2120,124 @@ async def get_thread_by_ref(
     )
 
 
+async def get_message_by_ref(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    code_or_id: str,
+) -> ConversaMessageByRefResponse:
+    """Resolve uma mensagem 1:1 ou de grupo pelo código curto `MSG-XXXXXX` (ou `XXXXXX`) ou pelo `UUID`."""
+    raw = (code_or_id or "").strip()
+    if not raw:
+        raise NotFoundException(message="Mensagem não encontrada.")
+
+    thread_msg: ConversaThreadMessage | None = None
+    group_msg: ConversaWhatsAppGroupMessage | None = None
+
+    try:
+        parsed_uuid = uuid.UUID(raw)
+        thread_msg = await session.scalar(
+            select(ConversaThreadMessage).where(
+                ConversaThreadMessage.workspace_id == workspace_id,
+                ConversaThreadMessage.id == parsed_uuid,
+            )
+        )
+        if thread_msg is None:
+            group_msg = await session.scalar(
+                select(ConversaWhatsAppGroupMessage).where(
+                    ConversaWhatsAppGroupMessage.workspace_id == workspace_id,
+                    ConversaWhatsAppGroupMessage.id == parsed_uuid,
+                )
+            )
+    except ValueError:
+        upper = raw.upper().lstrip("#")
+        bare = upper[4:] if upper.startswith("MSG-") else upper
+        norm_code = f"MSG-{bare}"
+
+        thread_msg = await session.scalar(
+            select(ConversaThreadMessage).where(
+                ConversaThreadMessage.workspace_id == workspace_id,
+                ConversaThreadMessage.code == norm_code,
+            )
+        )
+        if thread_msg is None:
+            group_msg = await session.scalar(
+                select(ConversaWhatsAppGroupMessage).where(
+                    ConversaWhatsAppGroupMessage.workspace_id == workspace_id,
+                    ConversaWhatsAppGroupMessage.code == norm_code,
+                )
+            )
+
+        if thread_msg is None and group_msg is None and re.fullmatch(r"[0-9A-F]{6}", bare):
+            prefix = bare.lower()
+            thread_msg = await session.scalar(
+                select(ConversaThreadMessage)
+                .where(
+                    ConversaThreadMessage.workspace_id == workspace_id,
+                    or_(ConversaThreadMessage.code.is_(None), ConversaThreadMessage.code == ""),
+                    cast(ConversaThreadMessage.id, String).ilike(f"{prefix}%"),
+                )
+                .limit(1)
+            )
+            if thread_msg is None:
+                group_msg = await session.scalar(
+                    select(ConversaWhatsAppGroupMessage)
+                    .where(
+                        ConversaWhatsAppGroupMessage.workspace_id == workspace_id,
+                        or_(
+                            ConversaWhatsAppGroupMessage.code.is_(None),
+                            ConversaWhatsAppGroupMessage.code == "",
+                        ),
+                        cast(ConversaWhatsAppGroupMessage.id, String).ilike(f"{prefix}%"),
+                    )
+                    .limit(1)
+                )
+
+    if thread_msg is not None:
+        thread = await session.scalar(
+            select(ConversaThread).where(
+                ConversaThread.workspace_id == workspace_id,
+                ConversaThread.id == thread_msg.thread_id,
+            )
+        )
+        await _finalize_message_storage_enrichment(session, workspace_id, thread_msg)
+        default_in = thread.contact.name if thread and getattr(thread, "contact", None) else None
+        await _enrich_messages_with_quoted_siblings(
+            session,
+            workspace_id,
+            [thread_msg],
+            default_inbound_sender=default_in,
+        )
+        return ConversaMessageByRefResponse(
+            scope="thread",
+            code=format_message_code(thread_msg),
+            thread_id=thread_msg.thread_id,
+            thread_code=format_thread_code(thread) if thread else None,
+            thread_message=ConversaThreadMessageResponse.model_validate(thread_msg),
+        )
+
+    if group_msg is not None:
+        group = await session.scalar(
+            select(ConversaWhatsAppGroup).where(
+                ConversaWhatsAppGroup.workspace_id == workspace_id,
+                ConversaWhatsAppGroup.id == group_msg.group_id,
+            )
+        )
+        await _finalize_message_storage_enrichment(session, workspace_id, group_msg)
+        await _enrich_messages_with_quoted_siblings(session, workspace_id, [group_msg])
+        return ConversaMessageByRefResponse(
+            scope="group",
+            code=format_message_code(group_msg),
+            group_id=group_msg.group_id,
+            group_subject=group.subject if group else None,
+            group_message=ConversaGroupMessageResponse.model_validate(group_msg),
+        )
+
+    safe_ref = raw[:40]
+    raise NotFoundException(
+        message=f"Mensagem '{safe_ref}' não encontrada neste Workspace."
+    )
+
+
 def _collect_contact_identity_candidates(contact: ConversaContact | None) -> set[str]:
     """Extrai variantes de JID, telefone e LID para associar mensagens internas ao contato."""
     candidates: set[str] = set()
@@ -2326,6 +2497,7 @@ async def list_thread_messages(
             or_(
                 ConversaThreadMessage.body.ilike(pattern),
                 ConversaThreadMessage.transcription_text.ilike(pattern),
+                ConversaThreadMessage.code.ilike(pattern),
             )
         )
     stmt = stmt.order_by(ConversaThreadMessage.created_at.asc())
@@ -2923,7 +3095,11 @@ async def send_thread_message(
         effective_body = clean_body or f"[{req.message_type}]"
 
     now = datetime.now(UTC)
+    new_msg_id = uuid.uuid4()
+    new_msg_code = await generate_unique_message_code(session, workspace_id, new_msg_id)
     msg = ConversaThreadMessage(
+        id=new_msg_id,
+        code=new_msg_code,
         workspace_id=workspace_id,
         thread_id=thread.id,
         direction="outbound",
@@ -3166,7 +3342,11 @@ async def ingest_inbound_message(
         except Exception as exc:
             logger.warning(f"[Conversa->Storage] Falha não-bloqueante ao arquivar inbound: {exc}")
 
+    new_msg_id = uuid.uuid4()
+    new_msg_code = await generate_unique_message_code(session, workspace_id, new_msg_id)
     msg = ConversaThreadMessage(
+        id=new_msg_id,
+        code=new_msg_code,
         workspace_id=workspace_id,
         thread_id=thread.id,
         direction="inbound",
@@ -4659,6 +4839,7 @@ async def list_group_messages(
             or_(
                 ConversaWhatsAppGroupMessage.body.ilike(pattern),
                 ConversaWhatsAppGroupMessage.transcription_text.ilike(pattern),
+                ConversaWhatsAppGroupMessage.code.ilike(pattern),
             )
         )
     stmt = stmt.order_by(ConversaWhatsAppGroupMessage.created_at.asc())
@@ -5097,7 +5278,11 @@ async def create_group_message(
         effective_body = outbound_body or f"[{req.message_type}]"
 
     now = datetime.now(UTC)
+    new_msg_id = uuid.uuid4()
+    new_msg_code = await generate_unique_message_code(session, workspace_id, new_msg_id)
     msg = ConversaWhatsAppGroupMessage(
+        id=new_msg_id,
+        code=new_msg_code,
         workspace_id=workspace_id,
         group_id=group.id,
         sender_jid=req.sender_jid,
