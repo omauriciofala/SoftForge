@@ -12,11 +12,16 @@ import {
   IconX,
 } from "@tabler/icons-react";
 import { ActionMenu, ActionMenuDivider, ActionMenuItem } from "@/components/ui/action-menu";
+import { Button } from "@/components/ui/button";
 import { DataTableCard, EmptyState } from "@/components/ui/data-table-card";
 import { KpiCard, KpiGrid } from "@/components/ui/kpi-card";
 import { ListingFilters } from "@/components/ui/page-header";
 import { StatusBadge, type StatusBadgeVariant } from "@/components/ui/status-badge";
-import { toolboxApi, toolboxKeys, type ToolboxErpImportJob } from "../toolboxApi";
+import {
+  getToolboxErrorMessage,
+  toolboxApi,
+  toolboxKeys,
+} from "../toolboxApi";
 import { ContaAzulJobDetailDrawer } from "./ContaAzulJobDetailDrawer";
 
 interface ContaAzulJobsPanelProps {
@@ -54,7 +59,7 @@ export const ContaAzulJobsPanel: React.FC<ContaAzulJobsPanelProps> = ({ workspac
     queryFn: () => toolboxApi.listContaAzulJobs(workspaceId),
     enabled: Boolean(workspaceId),
     refetchInterval: (query) => {
-      const list = (query.state.data as ToolboxErpImportJob[] | undefined) || [];
+      const list = Array.isArray(query.state.data) ? query.state.data : [];
       const hasActive = list.some((j) => j.status === "pending" || j.status === "running");
       return hasActive ? 3000 : false;
     },
@@ -80,7 +85,10 @@ export const ContaAzulJobsPanel: React.FC<ContaAzulJobsPanelProps> = ({ workspac
     onSuccess: invalidate,
   });
 
-  const jobs = jobsQuery.data || [];
+  const jobs = useMemo(
+    () => (Array.isArray(jobsQuery.data) ? jobsQuery.data : []),
+    [jobsQuery.data]
+  );
 
   const stats = useMemo(() => {
     let running = 0;
@@ -159,12 +167,37 @@ export const ContaAzulJobsPanel: React.FC<ContaAzulJobsPanelProps> = ({ workspac
         onTabChange={setStatusTab}
       />
 
-      {filteredJobs.length === 0 ? (
+      {jobsQuery.isError && (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2.5 text-xs text-destructive"
+        >
+          <div className="flex items-center gap-2">
+            <IconAlertTriangle size={16} className="shrink-0" />
+            <span>
+              {getToolboxErrorMessage(
+                jobsQuery.error,
+                "Não foi possível carregar as importações do Conta Azul."
+              )}
+            </span>
+          </div>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => jobsQuery.refetch()}
+          >
+            Tentar novamente
+          </Button>
+        </div>
+      )}
+
+      {!jobsQuery.isError && filteredJobs.length === 0 ? (
         <EmptyState
           title="Nenhuma migração Conta Azul encontrada"
           description="Clique em 'Nova Importação Conta Azul' para conectar sua empresa via OAuth 2.0 e migrar Pessoas e Finanças."
         />
-      ) : (
+      ) : jobsQuery.isError && filteredJobs.length === 0 ? null : (
         <DataTableCard tableKey="toolbox-conta-azul-jobs">
           <table className="w-full text-left text-xs">
             <thead className="border-b border-border bg-muted/40 text-[11px] uppercase text-muted-foreground">
