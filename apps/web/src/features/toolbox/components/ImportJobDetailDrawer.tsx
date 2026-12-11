@@ -87,7 +87,7 @@ export const ImportJobDetailDrawer: React.FC<ImportJobDetailDrawerProps> = ({
   });
 
   const job = jobQuery.data;
-  const errors = errorsQuery.data || [];
+  const errors = Array.isArray(errorsQuery.data) ? errorsQuery.data : [];
   const meta = STATUS_META[job?.status || "pending"] || { label: job?.status || "", variant: "neutral" };
 
   return (

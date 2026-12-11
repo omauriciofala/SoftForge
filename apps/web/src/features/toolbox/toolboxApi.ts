@@ -246,10 +246,28 @@ export const toolboxKeys = {
     [...toolboxKeys.contaAzulJobDetail(wsId, jobId), "errors"] as const,
 };
 
+const toolboxBase = (wsId: string): string => `/api/v1/workspaces/${wsId}/toolbox`;
+
+export function getToolboxErrorMessage(error: unknown, fallback: string): string {
+  const err = error as {
+    response?: { status?: number; data?: { detail?: unknown; message?: unknown } };
+    message?: unknown;
+  };
+  const status = err?.response?.status;
+  if (status === 403) {
+    return "Acesso restrito a administradores do workspace. Solicite permissão de Administrador para gerenciar migrações no ToolBox.";
+  }
+  const detail = err?.response?.data?.detail;
+  if (typeof detail === "string" && detail.trim()) return detail.trim();
+  const message = err?.response?.data?.message;
+  if (typeof message === "string" && message.trim()) return message.trim();
+  return fallback;
+}
+
 export const toolboxApi = {
   async getGoogleOAuthConfig(wsId: string): Promise<ToolboxGoogleOAuthConfig> {
     const res = await AXIOS_INSTANCE.get<ToolboxGoogleOAuthConfig>(
-      `/workspaces/${wsId}/toolbox/oauth/google/config`
+      `${toolboxBase(wsId)}/oauth/google/config`
     );
     return res.data;
   },
@@ -259,7 +277,7 @@ export const toolboxApi = {
     payload: ToolboxGoogleOAuthConfigUpsert
   ): Promise<ToolboxGoogleOAuthConfig> {
     const res = await AXIOS_INSTANCE.put<ToolboxGoogleOAuthConfig>(
-      `/workspaces/${wsId}/toolbox/oauth/google/config`,
+      `${toolboxBase(wsId)}/oauth/google/config`,
       payload
     );
     return res.data;
@@ -270,7 +288,7 @@ export const toolboxApi = {
     payload: { connection_name?: string; return_path?: string }
   ): Promise<ToolboxGoogleOAuthAuthorizeResponse> {
     const res = await AXIOS_INSTANCE.post<ToolboxGoogleOAuthAuthorizeResponse>(
-      `/workspaces/${wsId}/toolbox/oauth/google/authorize`,
+      `${toolboxBase(wsId)}/oauth/google/authorize`,
       payload
     );
     return res.data;
@@ -278,7 +296,7 @@ export const toolboxApi = {
 
   async listConnections(wsId: string): Promise<ToolboxMailConnection[]> {
     const res = await AXIOS_INSTANCE.get<ToolboxMailConnection[]>(
-      `/workspaces/${wsId}/toolbox/connections`
+      `${toolboxBase(wsId)}/connections`
     );
     return res.data;
   },
@@ -288,14 +306,14 @@ export const toolboxApi = {
     payload: ToolboxImapConnectionCreate
   ): Promise<ToolboxMailConnection> {
     const res = await AXIOS_INSTANCE.post<ToolboxMailConnection>(
-      `/workspaces/${wsId}/toolbox/connections/imap`,
+      `${toolboxBase(wsId)}/connections/imap`,
       payload
     );
     return res.data;
   },
 
   async deleteConnection(wsId: string, connectionId: string): Promise<void> {
-    await AXIOS_INSTANCE.delete(`/workspaces/${wsId}/toolbox/connections/${connectionId}`);
+    await AXIOS_INSTANCE.delete(`${toolboxBase(wsId)}/connections/${connectionId}`);
   },
 
   async testConnection(
@@ -303,35 +321,35 @@ export const toolboxApi = {
     connectionId: string
   ): Promise<ToolboxConnectionTestResponse> {
     const res = await AXIOS_INSTANCE.post<ToolboxConnectionTestResponse>(
-      `/workspaces/${wsId}/toolbox/connections/${connectionId}/test`
+      `${toolboxBase(wsId)}/connections/${connectionId}/test`
     );
     return res.data;
   },
 
   async listTargetAccounts(wsId: string): Promise<ToolboxTargetAccount[]> {
     const res = await AXIOS_INSTANCE.get<ToolboxTargetAccount[]>(
-      `/workspaces/${wsId}/toolbox/target-accounts`
+      `${toolboxBase(wsId)}/target-accounts`
     );
     return res.data;
   },
 
   async listJobs(wsId: string): Promise<ToolboxMailImportJob[]> {
     const res = await AXIOS_INSTANCE.get<ToolboxMailImportJob[]>(
-      `/workspaces/${wsId}/toolbox/jobs`
+      `${toolboxBase(wsId)}/jobs`
     );
     return res.data;
   },
 
   async getJob(wsId: string, jobId: string): Promise<ToolboxMailImportJob> {
     const res = await AXIOS_INSTANCE.get<ToolboxMailImportJob>(
-      `/workspaces/${wsId}/toolbox/jobs/${jobId}`
+      `${toolboxBase(wsId)}/jobs/${jobId}`
     );
     return res.data;
   },
 
   async listJobErrors(wsId: string, jobId: string): Promise<ToolboxMailImportItem[]> {
     const res = await AXIOS_INSTANCE.get<ToolboxMailImportItem[]>(
-      `/workspaces/${wsId}/toolbox/jobs/${jobId}/errors`
+      `${toolboxBase(wsId)}/jobs/${jobId}/errors`
     );
     return res.data;
   },
@@ -345,7 +363,7 @@ export const toolboxApi = {
     }
   ): Promise<ToolboxMailImportJob> {
     const res = await AXIOS_INSTANCE.post<ToolboxMailImportJob>(
-      `/workspaces/${wsId}/toolbox/jobs`,
+      `${toolboxBase(wsId)}/jobs`,
       payload
     );
     return res.data;
@@ -353,35 +371,35 @@ export const toolboxApi = {
 
   async pauseJob(wsId: string, jobId: string): Promise<ToolboxMailImportJob> {
     const res = await AXIOS_INSTANCE.post<ToolboxMailImportJob>(
-      `/workspaces/${wsId}/toolbox/jobs/${jobId}/pause`
+      `${toolboxBase(wsId)}/jobs/${jobId}/pause`
     );
     return res.data;
   },
 
   async resumeJob(wsId: string, jobId: string): Promise<ToolboxMailImportJob> {
     const res = await AXIOS_INSTANCE.post<ToolboxMailImportJob>(
-      `/workspaces/${wsId}/toolbox/jobs/${jobId}/resume`
+      `${toolboxBase(wsId)}/jobs/${jobId}/resume`
     );
     return res.data;
   },
 
   async cancelJob(wsId: string, jobId: string): Promise<ToolboxMailImportJob> {
     const res = await AXIOS_INSTANCE.post<ToolboxMailImportJob>(
-      `/workspaces/${wsId}/toolbox/jobs/${jobId}/cancel`
+      `${toolboxBase(wsId)}/jobs/${jobId}/cancel`
     );
     return res.data;
   },
 
   async deltaSyncJob(wsId: string, jobId: string): Promise<ToolboxMailImportJob> {
     const res = await AXIOS_INSTANCE.post<ToolboxMailImportJob>(
-      `/workspaces/${wsId}/toolbox/jobs/${jobId}/delta`
+      `${toolboxBase(wsId)}/jobs/${jobId}/delta`
     );
     return res.data;
   },
 
   async getContaAzulOAuthConfig(wsId: string): Promise<ToolboxContaAzulOAuthConfig> {
     const res = await AXIOS_INSTANCE.get<ToolboxContaAzulOAuthConfig>(
-      `/workspaces/${wsId}/toolbox/oauth/conta-azul/config`
+      `${toolboxBase(wsId)}/oauth/conta-azul/config`
     );
     return res.data;
   },
@@ -391,7 +409,7 @@ export const toolboxApi = {
     payload: ToolboxContaAzulOAuthConfigUpsert
   ): Promise<ToolboxContaAzulOAuthConfig> {
     const res = await AXIOS_INSTANCE.put<ToolboxContaAzulOAuthConfig>(
-      `/workspaces/${wsId}/toolbox/oauth/conta-azul/config`,
+      `${toolboxBase(wsId)}/oauth/conta-azul/config`,
       payload
     );
     return res.data;
@@ -402,7 +420,7 @@ export const toolboxApi = {
     payload: { connection_name?: string; return_path?: string }
   ): Promise<ToolboxContaAzulOAuthAuthorizeResponse> {
     const res = await AXIOS_INSTANCE.post<ToolboxContaAzulOAuthAuthorizeResponse>(
-      `/workspaces/${wsId}/toolbox/oauth/conta-azul/authorize`,
+      `${toolboxBase(wsId)}/oauth/conta-azul/authorize`,
       payload
     );
     return res.data;
@@ -410,7 +428,7 @@ export const toolboxApi = {
 
   async listContaAzulConnections(wsId: string): Promise<ToolboxErpConnection[]> {
     const res = await AXIOS_INSTANCE.get<ToolboxErpConnection[]>(
-      `/workspaces/${wsId}/toolbox/conta-azul/connections`
+      `${toolboxBase(wsId)}/conta-azul/connections`
     );
     return res.data;
   },
@@ -420,14 +438,14 @@ export const toolboxApi = {
     connectionId: string
   ): Promise<ToolboxErpConnectionTestResponse> {
     const res = await AXIOS_INSTANCE.post<ToolboxErpConnectionTestResponse>(
-      `/workspaces/${wsId}/toolbox/conta-azul/connections/${connectionId}/test`
+      `${toolboxBase(wsId)}/conta-azul/connections/${connectionId}/test`
     );
     return res.data;
   },
 
   async deleteContaAzulConnection(wsId: string, connectionId: string): Promise<void> {
     await AXIOS_INSTANCE.delete(
-      `/workspaces/${wsId}/toolbox/conta-azul/connections/${connectionId}`
+      `${toolboxBase(wsId)}/conta-azul/connections/${connectionId}`
     );
   },
 
@@ -437,7 +455,7 @@ export const toolboxApi = {
     options: ToolboxContaAzulImportOptions
   ): Promise<ToolboxContaAzulPreviewResponse> {
     const res = await AXIOS_INSTANCE.post<ToolboxContaAzulPreviewResponse>(
-      `/workspaces/${wsId}/toolbox/conta-azul/connections/${connectionId}/preview`,
+      `${toolboxBase(wsId)}/conta-azul/connections/${connectionId}/preview`,
       { options }
     );
     return res.data;
@@ -445,21 +463,21 @@ export const toolboxApi = {
 
   async listContaAzulJobs(wsId: string): Promise<ToolboxErpImportJob[]> {
     const res = await AXIOS_INSTANCE.get<ToolboxErpImportJob[]>(
-      `/workspaces/${wsId}/toolbox/conta-azul/jobs`
+      `${toolboxBase(wsId)}/conta-azul/jobs`
     );
     return res.data;
   },
 
   async getContaAzulJob(wsId: string, jobId: string): Promise<ToolboxErpImportJob> {
     const res = await AXIOS_INSTANCE.get<ToolboxErpImportJob>(
-      `/workspaces/${wsId}/toolbox/conta-azul/jobs/${jobId}`
+      `${toolboxBase(wsId)}/conta-azul/jobs/${jobId}`
     );
     return res.data;
   },
 
   async listContaAzulJobErrors(wsId: string, jobId: string): Promise<ToolboxErpImportItem[]> {
     const res = await AXIOS_INSTANCE.get<ToolboxErpImportItem[]>(
-      `/workspaces/${wsId}/toolbox/conta-azul/jobs/${jobId}/errors`
+      `${toolboxBase(wsId)}/conta-azul/jobs/${jobId}/errors`
     );
     return res.data;
   },
@@ -469,7 +487,7 @@ export const toolboxApi = {
     payload: { connection_id: string; options: ToolboxContaAzulImportOptions }
   ): Promise<ToolboxErpImportJob> {
     const res = await AXIOS_INSTANCE.post<ToolboxErpImportJob>(
-      `/workspaces/${wsId}/toolbox/conta-azul/jobs`,
+      `${toolboxBase(wsId)}/conta-azul/jobs`,
       payload
     );
     return res.data;
@@ -477,28 +495,28 @@ export const toolboxApi = {
 
   async pauseContaAzulJob(wsId: string, jobId: string): Promise<ToolboxErpImportJob> {
     const res = await AXIOS_INSTANCE.post<ToolboxErpImportJob>(
-      `/workspaces/${wsId}/toolbox/conta-azul/jobs/${jobId}/pause`
+      `${toolboxBase(wsId)}/conta-azul/jobs/${jobId}/pause`
     );
     return res.data;
   },
 
   async resumeContaAzulJob(wsId: string, jobId: string): Promise<ToolboxErpImportJob> {
     const res = await AXIOS_INSTANCE.post<ToolboxErpImportJob>(
-      `/workspaces/${wsId}/toolbox/conta-azul/jobs/${jobId}/resume`
+      `${toolboxBase(wsId)}/conta-azul/jobs/${jobId}/resume`
     );
     return res.data;
   },
 
   async cancelContaAzulJob(wsId: string, jobId: string): Promise<ToolboxErpImportJob> {
     const res = await AXIOS_INSTANCE.post<ToolboxErpImportJob>(
-      `/workspaces/${wsId}/toolbox/conta-azul/jobs/${jobId}/cancel`
+      `${toolboxBase(wsId)}/conta-azul/jobs/${jobId}/cancel`
     );
     return res.data;
   },
 
   async deltaSyncContaAzulJob(wsId: string, jobId: string): Promise<ToolboxErpImportJob> {
     const res = await AXIOS_INSTANCE.post<ToolboxErpImportJob>(
-      `/workspaces/${wsId}/toolbox/conta-azul/jobs/${jobId}/delta`
+      `${toolboxBase(wsId)}/conta-azul/jobs/${jobId}/delta`
     );
     return res.data;
   },
