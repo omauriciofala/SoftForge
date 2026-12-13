@@ -1,5 +1,6 @@
 """Serviço e Despachante Central do Servidor MCP (Model Context Protocol) do SoftForge."""
 
+import asyncio
 import json
 import time
 import uuid
@@ -22,8 +23,89 @@ from src.slices.mcp.schemas import (
 from src.slices.workspaces.models import Workspace, WorkspaceMember, WorkspaceRole, WorkspaceSliceConfig
 
 MCP_SERVER_NAME = "softforge-mcp-server"
-MCP_SERVER_VERSION = "1.0.0"
-MCP_PROTOCOL_VERSION = "2024-11-05"
+MCP_SERVER_VERSION = "1.1.0"
+MCP_SUPPORTED_PROTOCOL_VERSIONS: tuple[str, ...] = (
+    "2025-11-25",
+    "2025-06-18",
+    "2025-03-26",
+    "2024-11-05",
+)
+MCP_PROTOCOL_VERSION = "2025-11-25"
+MCP_TOOL_TIMEOUT_SECONDS = 35.0
+
+
+def negotiate_protocol_version(requested: str | None) -> str:
+    """Negocia a versão do protocolo MCP preservando retrocompatibilidade com clientes legados."""
+    if requested is not None:
+        candidate = str(requested).strip()
+        if candidate in MCP_SUPPORTED_PROTOCOL_VERSIONS:
+            return candidate
+    return MCP_PROTOCOL_VERSION
+
+
+def build_tool_annotations(
+    tool_name: str,
+    required_scope: str,
+    override: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Gera hints oficiais MCP (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`)."""
+    is_read = required_scope == "read"
+    is_destructive = (not is_read) and tool_name.startswith(("delete_", "remove_", "fail_", "revoke_"))
+    is_idempotent = is_read or tool_name.startswith(("upsert_", "update_", "approve_", "return_"))
+    annotations: dict[str, Any] = {
+        "title": tool_name.replace("_", " ").title(),
+        "readOnlyHint": is_read,
+        "destructiveHint": is_destructive,
+        "idempotentHint": is_idempotent,
+        "openWorldHint": False,
+    }
+    if isinstance(override, dict):
+        annotations.update(override)
+    return annotations
+
+
+def normalize_input_schema(raw_schema: dict[str, Any] | None) -> dict[str, Any]:
+    """Garante um JSON Schema de entrada válido (`type: object`, `properties`, `required` coerente)."""
+    schema = dict(raw_schema or {})
+    schema["type"] = "object"
+    props = schema.get("properties")
+    if not isinstance(props, dict):
+        props = {}
+    schema["properties"] = props
+
+    if "required" in schema:
+        raw_req = schema.get("required")
+        if isinstance(raw_req, list):
+            cleaned_req = [str(k) for k in raw_req if isinstance(k, str) and k in props]
+            if cleaned_req:
+                schema["required"] = cleaned_req
+            else:
+                schema.pop("required", None)
+        else:
+            schema.pop("required", None)
+    return schema
+
+
+def has_mcp_tool_scope(
+    granted_scopes: list[str] | None,
+    slice_id: str,
+    required_scope: str,
+) -> bool:
+    """Valida escopos globais (`*`, `admin`, `read`, `write`) e granulares por fatia (`financas:read`, `financas:*`)."""
+    scopes = [str(s).strip().lower() for s in (granted_scopes or []) if str(s).strip()]
+    if "*" in scopes or "admin" in scopes:
+        return True
+
+    req = required_scope.strip().lower()
+    sl = slice_id.strip().lower()
+
+    if req in scopes or f"*:{req}" in scopes:
+        return True
+
+    if f"{sl}:{req}" in scopes or f"{sl}:*" in scopes:
+        return True
+
+    return False
 
 
 def collect_mcp_registry() -> tuple[list[McpSliceCatalogEntry], dict[str, tuple[McpToolDescriptor, Any]]]:
@@ -56,7 +138,8 @@ def collect_mcp_registry() -> tuple[list[McpSliceCatalogEntry], dict[str, tuple[
                 category=category,
                 description=str(raw.get("description") or ""),
                 required_scope=req_scope,
-                inputSchema=dict(raw.get("inputSchema") or {"type": "object", "properties": {}}),
+                inputSchema=normalize_input_schema(raw.get("inputSchema")),
+                annotations=build_tool_annotations(t_name, req_scope, raw.get("annotations")),
             )
             descriptors.append(desc)
             tool_map[t_name] = (desc, mod)
@@ -80,6 +163,8 @@ async def build_mcp_catalog(
     session: AsyncSession,
     workspace_id: uuid.UUID,
     endpoint_url: str = "/api/v1/mcp",
+    *,
+    filter_by_current_api_key: bool = False,
 ) -> McpCatalogResponse:
     """Retorna o catálogo de fatias e ferramentas MCP habilitadas para o workspace."""
     cfg_stmt = select(WorkspaceSliceConfig).where(WorkspaceSliceConfig.workspace_id == workspace_id)
@@ -88,6 +173,8 @@ async def build_mcp_catalog(
         c.slice_id for c in cfg_res.scalars().all() if not c.is_enabled
     }
 
+    api_key = get_current_api_key() if filter_by_current_api_key else None
+
     slice_entries, _ = collect_mcp_registry()
     active_slices: list[McpSliceCatalogEntry] = []
     all_tools: list[McpToolDescriptor] = []
@@ -95,8 +182,27 @@ async def build_mcp_catalog(
     for entry in slice_entries:
         if entry.slice_id in disabled_slices:
             continue
-        active_slices.append(entry)
-        all_tools.extend(entry.tools)
+
+        filtered_tools = entry.tools
+        if api_key is not None:
+            filtered_tools = [
+                t
+                for t in entry.tools
+                if has_mcp_tool_scope(api_key.scopes, entry.slice_id, t.required_scope)
+            ]
+        if not filtered_tools:
+            continue
+
+        scoped_entry = McpSliceCatalogEntry(
+            slice_id=entry.slice_id,
+            slice_label=entry.slice_label,
+            category=entry.category,
+            description=entry.description,
+            tools_count=len(filtered_tools),
+            tools=filtered_tools,
+        )
+        active_slices.append(scoped_entry)
+        all_tools.extend(filtered_tools)
 
     read_count = sum(1 for t in all_tools if t.required_scope == "read")
     write_count = sum(1 for t in all_tools if t.required_scope != "read")
@@ -182,9 +288,12 @@ async def verify_mcp_access_and_scope(
         if api_key.workspace_id and api_key.workspace_id != workspace_id:
             raise ForbiddenException(message="Chave de API não autorizada para este Workspace.")
         scopes = api_key.scopes or []
-        if required_scope not in scopes and "admin" not in scopes:
+        if not has_mcp_tool_scope(scopes, slice_id, required_scope):
             raise ForbiddenException(
-                message=f"A Chave de API utilizada não possui o escopo '{required_scope}' exigido por esta tool."
+                message=(
+                    f"A Chave de API utilizada não possui o escopo '{slice_id}:{required_scope}' "
+                    f"(ou '{required_scope}') exigido por esta tool."
+                )
             )
 
     cfg_stmt = select(WorkspaceSliceConfig).where(
@@ -238,13 +347,29 @@ async def execute_mcp_tool(
 
     t0 = time.perf_counter()
     try:
-        raw_result = await module.execute_slice_tool(
-            tool_name=tool_name,
-            arguments=args,
-            session=session,
-            workspace_id=workspace_id,
-            user=user,
+        raw_result = await asyncio.wait_for(
+            module.execute_slice_tool(
+                tool_name=tool_name,
+                arguments=args,
+                session=session,
+                workspace_id=workspace_id,
+                user=user,
+            ),
+            timeout=MCP_TOOL_TIMEOUT_SECONDS,
         )
+    except TimeoutError:
+        raw_result = {
+            "content": [
+                {
+                    "type": "text",
+                    "text": (
+                        f"Tempo limite excedido ({int(MCP_TOOL_TIMEOUT_SECONDS)}s) "
+                        f"ao executar '{tool_name}'."
+                    ),
+                }
+            ],
+            "isError": True,
+        }
     except AppException as exc:
         raw_result = {
             "content": [{"type": "text", "text": exc.message}],
@@ -269,6 +394,18 @@ async def execute_mcp_tool(
             except Exception:
                 parsed_json = None
 
+    structured_content: dict[str, Any] | None = None
+    if not is_error:
+        raw_structured = raw_result.get("structuredContent")
+        if isinstance(raw_structured, dict):
+            structured_content = raw_structured
+        elif isinstance(parsed_json, dict):
+            structured_content = parsed_json
+        elif isinstance(parsed_json, list):
+            structured_content = {"items": parsed_json, "count": len(parsed_json)}
+        elif parsed_json is not None:
+            structured_content = {"value": parsed_json}
+
     if descriptor.required_scope == "write" and not is_error:
         await log_audit_event(
             action=f"mcp.tool.{tool_name}",
@@ -287,4 +424,5 @@ async def execute_mcp_tool(
         duration_ms=duration_ms,
         content=content,
         parsed_json=parsed_json,
+        structured_content=structured_content,
     )

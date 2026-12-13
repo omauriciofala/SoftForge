@@ -98,7 +98,14 @@ export function McpServerView() {
   // Connect & API Key generator state
   const [generatingKey, setGeneratingKey] = useState<boolean>(false);
   const [generatedRawKey, setGeneratedRawKey] = useState<string | null>(null);
-  const [newKeyScopeMode, setNewKeyScopeMode] = useState<string>("read_write");
+  const [newKeyName, setNewKeyName] = useState<string>("Xará (Muse)");
+  const [newKeyScopeMode, setNewKeyScopeMode] = useState<string>("read_only");
+  const [newKeySliceMode, setNewKeySliceMode] = useState<"all" | "selected">("all");
+  const [selectedKeySlices, setSelectedKeySlices] = useState<string[]>([
+    "financas",
+    "conversa",
+    "pessoas",
+  ]);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   const loadCatalog = useCallback(async () => {
@@ -259,13 +266,37 @@ export function McpServerView() {
     }
   };
 
+  const toggleKeySlice = (sliceId: string) => {
+    setSelectedKeySlices((prev) =>
+      prev.includes(sliceId) ? prev.filter((item) => item !== sliceId) : [...prev, sliceId]
+    );
+  };
+
   const handleGenerateMcpApiKey = async () => {
     if (!currentWorkspace?.id) return;
     setGeneratingKey(true);
+    setExecError(null);
     try {
-      const scopes = newKeyScopeMode === "read_only" ? ["read"] : ["read", "write"];
+      let scopes: string[] = [];
+      if (newKeySliceMode === "selected") {
+        if (selectedKeySlices.length === 0) {
+          setExecError("Selecione ao menos uma fatia para gerar a chave com escopo granular.");
+          setGeneratingKey(false);
+          return;
+        }
+        selectedKeySlices.forEach((sliceId) => {
+          scopes.push(`${sliceId}:read`);
+          if (newKeyScopeMode !== "read_only") {
+            scopes.push(`${sliceId}:write`);
+          }
+        });
+      } else {
+        scopes = newKeyScopeMode === "read_only" ? ["read"] : ["read", "write"];
+      }
+
+      const fallbackName = `Agente MCP (${newKeyScopeMode === "read_only" ? "Leitura" : "Leitura + Escrita"})`;
       const res = await AXIOS_INSTANCE.post(`/api/v1/workspaces/${currentWorkspace.id}/api-keys`, {
-        name: `Agente MCP (${newKeyScopeMode === "read_only" ? "Leitura" : "Leitura + Escrita"})`,
+        name: newKeyName.trim() || fallbackName,
         scopes,
       });
       setGeneratedRawKey(res.data.raw_key);
@@ -333,10 +364,14 @@ opencode mcp add --global \\
 # 2. Ou via Bridge stdio local no servidor agy1 (mcp.servers.softforge em ~/.config/opencode/opencode.json)
 # "command": ["/usr/bin/python3", "/var/www/sf.redepronta.com/tools/bridges/sf-mcp.py"]`;
 
+  const museSnippet = `URL Streamable HTTP: ${endpointUrl}
+Header único:        Authorization: Bearer ${displayApiKey}
+Protocolos aceitos:  2025-11-25, 2025-06-18, 2025-03-26, 2024-11-05
+X-Workspace-Id:      Opcional (derivado automaticamente da chave)`;
+
   const curlSnippet = `curl -sS -X POST "${endpointUrl}" \\
   -H "Content-Type: application/json" \\
-  -H "X-API-Key: ${displayApiKey}" \\
-  -H "X-Workspace-Id: ${workspaceIdStr}" \\
+  -H "Authorization: Bearer ${displayApiKey}" \\
   -d '{
     "jsonrpc": "2.0",
     "id": 1,
@@ -920,28 +955,100 @@ opencode mcp add --global \\
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-4 pt-4">
-              <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
-                <div className="w-full sm:w-72">
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-3 md:items-end">
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-foreground">
+                    Nome da Chave
+                  </label>
+                  <ClearableInput
+                    value={newKeyName}
+                    onChange={(e) => setNewKeyName(e.target.value)}
+                    onClear={() => setNewKeyName("")}
+                    placeholder="Ex: Xará (Muse)"
+                  />
+                </div>
+                <div>
                   <label className="mb-1 block text-xs font-medium text-foreground">
                     Permissão do Agente
                   </label>
                   <SearchableSelect
                     options={[
                       {
-                        value: "read_write",
-                        label: "Leitura + Escrita (read, write)",
-                        subtitle: "Permite consultar e executar ações nas fatias",
-                      },
-                      {
                         value: "read_only",
                         label: "Somente Leitura (read)",
                         subtitle: "Bloqueia qualquer tool de mutação",
                       },
+                      {
+                        value: "read_write",
+                        label: "Leitura + Escrita (read, write)",
+                        subtitle: "Permite consultar e executar ações nas fatias",
+                      },
                     ]}
                     value={newKeyScopeMode}
-                    onChange={(val: string) => setNewKeyScopeMode(val || "read_write")}
+                    onChange={(val: string) => setNewKeyScopeMode(val || "read_only")}
                   />
                 </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-foreground">
+                    Escopo de Fatias
+                  </label>
+                  <SearchableSelect
+                    options={[
+                      {
+                        value: "all",
+                        label: "Todas as fatias",
+                        subtitle: "Acesso às fatias ativas do workspace",
+                      },
+                      {
+                        value: "selected",
+                        label: "Fatias selecionadas",
+                        subtitle: "Escopo granular (ex: financas:read)",
+                      },
+                    ]}
+                    value={newKeySliceMode}
+                    onChange={(val: string) =>
+                      setNewKeySliceMode(val === "selected" ? "selected" : "all")
+                    }
+                  />
+                </div>
+              </div>
+
+              {newKeySliceMode === "selected" && catalog && (
+                <div className="space-y-2 rounded-lg border border-border bg-muted/30 p-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-medium text-foreground">
+                      Fatias autorizadas ({selectedKeySlices.length})
+                    </span>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className="h-7 text-xs"
+                      onClick={() => setSelectedKeySlices(["financas", "conversa", "pessoas"])}
+                    >
+                      Preset Xará (Finanças, Conversa, Pessoas)
+                    </Button>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-4">
+                    {catalog.slices.map((slice) => (
+                      <label
+                        key={slice.slice_id}
+                        className="flex cursor-pointer items-center gap-2 rounded border border-border/70 bg-background px-2.5 py-1.5 text-xs hover:bg-muted/40"
+                      >
+                        <input
+                          type="checkbox"
+                          checked={selectedKeySlices.includes(slice.slice_id)}
+                          onChange={() => toggleKeySlice(slice.slice_id)}
+                          className="h-3.5 w-3.5 rounded border-border accent-primary"
+                        />
+                        <span className="truncate">{slice.slice_label}</span>
+                      </label>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center gap-3">
                 <Button
                   onClick={() => void handleGenerateMcpApiKey()}
                   disabled={generatingKey}
@@ -950,6 +1057,9 @@ opencode mcp add --global \\
                   <IconKey className="h-4 w-4" />
                   {generatingKey ? "Gerando Chave..." : "Gerar Chave de API para Agente"}
                 </Button>
+                {execError && (
+                  <span className="text-xs font-medium text-destructive">{execError}</span>
+                )}
               </div>
 
               {generatedRawKey && (
@@ -1124,7 +1234,41 @@ opencode mcp add --global \\
                 <div className="flex items-center justify-between">
                   <div>
                     <CardTitle className="text-base">
-                      6. Chamada Direta HTTP JSON-RPC 2.0 (cURL / M2M)
+                      6. Muse / Xará (Streamable HTTP — Credencial Única)
+                    </CardTitle>
+                    <CardDescription className="text-xs">
+                      Workspace derivado automaticamente da chave (sem necessidade de{" "}
+                      <code className="font-mono">X-Workspace-Id</code>).
+                    </CardDescription>
+                  </div>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => handleCopy("muse-snippet", museSnippet)}
+                    className="gap-1.5 text-xs"
+                  >
+                    {copiedId === "muse-snippet" ? (
+                      <IconCheck className="h-3.5 w-3.5 text-emerald-500" />
+                    ) : (
+                      <IconCopy className="h-3.5 w-3.5" />
+                    )}
+                    Copiar Config
+                  </Button>
+                </div>
+              </CardHeader>
+              <CardContent className="p-4">
+                <pre className="overflow-x-auto rounded-lg border border-border bg-muted/40 p-3 font-mono text-xs text-foreground">
+                  {museSnippet}
+                </pre>
+              </CardContent>
+            </Card>
+
+            <Card>
+              <CardHeader className="border-b border-border/60 pb-3">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <CardTitle className="text-base">
+                      7. Chamada Direta HTTP JSON-RPC 2.0 (cURL / M2M)
                     </CardTitle>
                     <CardDescription className="text-xs">
                       Qualquer agente externo pode invocar <code className="font-mono">POST /api/v1/mcp</code> via HTTPS.

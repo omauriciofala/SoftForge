@@ -21,6 +21,8 @@ SENSITIVE_KEY_PATTERNS = [
 ]
 
 BEARER_PATTERN = re.compile(r"Bearer\s+([A-Za-z0-9\-_\.=]+)", re.IGNORECASE)
+SF_API_KEY_PATTERN = re.compile(r"\bsf_(?:live|test)_[A-Za-z0-9_\-]{6,}\b")
+X_API_KEY_HEADER_PATTERN = re.compile(r"(X-API-Key\s*[:=]\s*)([^\s,;\"']+)", re.IGNORECASE)
 
 
 def sanitize_data(data: Any, depth: int = 0, max_depth: int = 5) -> Any:
@@ -42,8 +44,11 @@ def sanitize_data(data: Any, depth: int = 0, max_depth: int = 5) -> Any:
         return [sanitize_data(item, depth + 1, max_depth) for item in data]
 
     if isinstance(data, str):
-        # Mascara tokens Bearer em strings/headers
-        return BEARER_PATTERN.sub("Bearer [REDACTED]", data)
+        # Mascara tokens Bearer e chaves de API SoftForge em strings/headers
+        cleaned = BEARER_PATTERN.sub("Bearer [REDACTED]", data)
+        cleaned = SF_API_KEY_PATTERN.sub("sf_[REDACTED]", cleaned)
+        cleaned = X_API_KEY_HEADER_PATTERN.sub(r"\1[REDACTED]", cleaned)
+        return cleaned
 
     return data
 

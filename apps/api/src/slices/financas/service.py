@@ -101,6 +101,31 @@ def _resolve_period_bounds(
         return (p or df[:7], df[:10], dt[:10])
     if p == "all":
         return ("all", "2000-01-01", "2099-12-31")
+    if p == "this_month":
+        y, m = today.year, today.month
+        last_day = calendar.monthrange(y, m)[1]
+        return (f"{y:04d}-{m:02d}", f"{y:04d}-{m:02d}-01", f"{y:04d}-{m:02d}-{last_day:02d}")
+    if p == "last_month":
+        m = today.month - 1
+        y = today.year
+        if m == 0:
+            m = 12
+            y -= 1
+        last_day = calendar.monthrange(y, m)[1]
+        return (f"{y:04d}-{m:02d}", f"{y:04d}-{m:02d}-01", f"{y:04d}-{m:02d}-{last_day:02d}")
+    if p == "next_month":
+        m = today.month + 1
+        y = today.year
+        if m == 13:
+            m = 1
+            y += 1
+        last_day = calendar.monthrange(y, m)[1]
+        return (f"{y:04d}-{m:02d}", f"{y:04d}-{m:02d}-01", f"{y:04d}-{m:02d}-{last_day:02d}")
+    if p == "this_year":
+        return (f"{today.year:04d}", f"{today.year:04d}-01-01", f"{today.year:04d}-12-31")
+    if p == "last_year":
+        y = today.year - 1
+        return (f"{y:04d}", f"{y:04d}-01-01", f"{y:04d}-12-31")
     if len(p) == 4 and p.isdigit():
         return (p, f"{p}-01-01", f"{p}-12-31")
     if len(p) == 7 and p[4] == "-" and p[:4].isdigit() and p[5:7].isdigit():
@@ -3330,3 +3355,344 @@ async def get_cash_flow(
         },
         deps=deps,
     )
+
+
+async def list_upcoming_due_entries(
+    db: AsyncSession,
+    workspace_id: uuid.UUID,
+    *,
+    days_ahead: int = 7,
+    include_overdue: bool = True,
+    entry_type: str = "all",
+    account_id: uuid.UUID | None = None,
+    category_id: uuid.UUID | None = None,
+    cost_center_id: uuid.UUID | None = None,
+) -> dict[str, Any]:
+    """Lista títulos em aberto com vencimento próximo (e opcionalmente atrasados) ordenados por vencimento."""
+    await ensure_financas_defaults(db, workspace_id)
+    clamped_days = max(1, min(365, int(days_ahead)))
+    today = date.today()
+    today_iso = today.isoformat()
+    limit_iso = (today + timedelta(days=clamped_days)).isoformat()
+
+    allowed_types: tuple[str, ...] = ("payable", "receivable")
+    if entry_type in ("payable", "receivable"):
+        allowed_types = (entry_type,)
+
+    stmt = select(FinancasEntry).where(
+        FinancasEntry.workspace_id == workspace_id,
+        FinancasEntry.entry_type.in_(allowed_types),
+        FinancasEntry.status.in_(["pending", "partial"]),
+        FinancasEntry.due_date <= limit_iso,
+    )
+    if not include_overdue:
+        stmt = stmt.where(FinancasEntry.due_date >= today_iso)
+    if account_id:
+        stmt = stmt.where(FinancasEntry.account_id == account_id)
+    if category_id:
+        cat_ids = await _get_category_descendant_ids(db, workspace_id, category_id)
+        stmt = stmt.where(_category_filter_clause(workspace_id, cat_ids))
+    if cost_center_id:
+        stmt = stmt.where(_cost_center_filter_clause(workspace_id, cost_center_id))
+
+    stmt = stmt.order_by(FinancasEntry.due_date.asc(), FinancasEntry.created_at.desc())
+    entries = list((await db.scalars(stmt)).all())
+
+    deps = await get_form_dependencies(db, workspace_id)
+    rows = await _build_entry_rows(db, entries, deps, today_iso)
+
+    payable_total = 0.0
+    receivable_total = 0.0
+    overdue_count = 0
+    overdue_amount = 0.0
+    due_today_count = 0
+    due_today_amount = 0.0
+    upcoming_count = 0
+    upcoming_amount = 0.0
+
+    for row in rows:
+        due_str = str(row.get("due_date") or today_iso)[:10]
+        try:
+            days_until = (date.fromisoformat(due_str) - today).days
+        except ValueError:
+            days_until = 0
+        row["days_until_due"] = days_until
+        row["is_overdue"] = bool(days_until < 0)
+
+        bal = float(row.get("balance_amount") or 0.0)
+        if row.get("entry_type") == "payable":
+            payable_total += bal
+        else:
+            receivable_total += bal
+
+        if days_until < 0:
+            overdue_count += 1
+            overdue_amount += bal
+        elif days_until == 0:
+            due_today_count += 1
+            due_today_amount += bal
+        else:
+            upcoming_count += 1
+            upcoming_amount += bal
+
+    return {
+        "rows": rows,
+        "summary": {
+            "days_ahead": clamped_days,
+            "include_overdue": include_overdue,
+            "reference_date": today_iso,
+            "cutoff_date": limit_iso,
+            "total_count": len(rows),
+            "payable_total": round(payable_total, 2),
+            "receivable_total": round(receivable_total, 2),
+            "net_total": round(receivable_total - payable_total, 2),
+            "overdue_count": overdue_count,
+            "overdue_amount": round(overdue_amount, 2),
+            "due_today_count": due_today_count,
+            "due_today_amount": round(due_today_amount, 2),
+            "upcoming_count": upcoming_count,
+            "upcoming_amount": round(upcoming_amount, 2),
+        },
+        "filters": {
+            "days_ahead": clamped_days,
+            "include_overdue": include_overdue,
+            "entry_type": entry_type,
+            "account_id": str(account_id) if account_id else None,
+            "category_id": str(category_id) if category_id else None,
+            "cost_center_id": str(cost_center_id) if cost_center_id else None,
+        },
+    }
+
+
+async def get_dre_summary(
+    db: AsyncSession,
+    workspace_id: uuid.UUID,
+    *,
+    period: str | None = None,
+    date_from: str | None = None,
+    date_to: str | None = None,
+    regime: str = "competence",
+    cost_center_id: uuid.UUID | None = None,
+    include_subcategories: bool = True,
+) -> dict[str, Any]:
+    """Calcula a DRE Gerencial resumida (Receitas vs Despesas) por competência ou caixa."""
+    await ensure_financas_defaults(db, workspace_id)
+    resolved_period, bound_from, bound_to = _resolve_period_bounds(period, date_from, date_to)
+    norm_regime = "cash" if str(regime).strip().lower() == "cash" else "competence"
+
+    all_cats = list(
+        (
+            await db.scalars(
+                select(FinancasCategory).where(FinancasCategory.workspace_id == workspace_id)
+            )
+        ).all()
+    )
+    by_id, children_map, level_map, full_path_map = _build_category_tree_context(all_cats)
+
+    cat_totals: dict[uuid.UUID, float] = {}
+    cat_counts: dict[uuid.UUID, int] = {}
+    unclassified_revenues = 0.0
+    unclassified_expenses = 0.0
+    total_revenues = 0.0
+    total_expenses = 0.0
+    processed_records = 0
+
+    def _accumulate_bucket(
+        cat_id: uuid.UUID | None,
+        entry_type: str,
+        amount: float,
+    ) -> None:
+        nonlocal total_revenues, total_expenses, unclassified_revenues, unclassified_expenses
+        if amount <= 0:
+            return
+        is_revenue = entry_type == "receivable"
+        if is_revenue:
+            total_revenues += amount
+        else:
+            total_expenses += amount
+
+        if cat_id and cat_id in by_id:
+            cat_totals[cat_id] = round(cat_totals.get(cat_id, 0.0) + amount, 2)
+            cat_counts[cat_id] = cat_counts.get(cat_id, 0) + 1
+        elif is_revenue:
+            unclassified_revenues += amount
+        else:
+            unclassified_expenses += amount
+
+    if norm_regime == "cash":
+        stmt = (
+            select(FinancasSettlement, FinancasEntry)
+            .join(FinancasEntry, FinancasEntry.id == FinancasSettlement.entry_id)
+            .where(
+                FinancasSettlement.workspace_id == workspace_id,
+                FinancasSettlement.settlement_date >= bound_from,
+                FinancasSettlement.settlement_date <= bound_to,
+                FinancasEntry.status != "cancelled",
+                FinancasEntry.entry_type.in_(["payable", "receivable"]),
+            )
+        )
+        if cost_center_id:
+            stmt = stmt.where(_cost_center_filter_clause(workspace_id, cost_center_id))
+        pairs = (await db.execute(stmt)).all()
+        entry_ids = list({e.id for _, e in pairs})
+        alloc_rows = (
+            list(
+                (
+                    await db.scalars(
+                        select(FinancasEntryAllocation).where(
+                            FinancasEntryAllocation.entry_id.in_(entry_ids)
+                        )
+                    )
+                ).all()
+            )
+            if entry_ids
+            else []
+        )
+        allocs_by_entry: dict[uuid.UUID, list[FinancasEntryAllocation]] = {}
+        for al in alloc_rows:
+            allocs_by_entry.setdefault(al.entry_id, []).append(al)
+
+        for s, e in pairs:
+            base_amt = float(s.net_amount or 0.0)
+            if base_amt <= 0:
+                continue
+            e_allocs = allocs_by_entry.get(e.id, [])
+            if e_allocs:
+                orig_total = float(e.original_amount or 0.0)
+                if orig_total <= 0:
+                    orig_total = sum(float(a.amount or 0.0) for a in e_allocs)
+                if orig_total <= 0:
+                    continue
+                matched_any = False
+                for al in e_allocs:
+                    if cost_center_id and al.cost_center_id != cost_center_id:
+                        continue
+                    part = round(base_amt * (float(al.amount or 0.0) / orig_total), 2)
+                    _accumulate_bucket(al.category_id, e.entry_type, part)
+                    matched_any = True
+                if matched_any:
+                    processed_records += 1
+            else:
+                if cost_center_id and e.cost_center_id != cost_center_id:
+                    continue
+                _accumulate_bucket(e.category_id, e.entry_type, round(base_amt, 2))
+                processed_records += 1
+    else:
+        comp_stmt = select(FinancasEntry).where(
+            FinancasEntry.workspace_id == workspace_id,
+            FinancasEntry.competence_date >= bound_from,
+            FinancasEntry.competence_date <= bound_to,
+            FinancasEntry.status != "cancelled",
+            FinancasEntry.entry_type.in_(["payable", "receivable"]),
+        )
+        if cost_center_id:
+            comp_stmt = comp_stmt.where(_cost_center_filter_clause(workspace_id, cost_center_id))
+        entries = list((await db.scalars(comp_stmt)).all())
+        entry_ids = [e.id for e in entries]
+        alloc_rows = (
+            list(
+                (
+                    await db.scalars(
+                        select(FinancasEntryAllocation).where(
+                            FinancasEntryAllocation.entry_id.in_(entry_ids)
+                        )
+                    )
+                ).all()
+            )
+            if entry_ids
+            else []
+        )
+        allocs_by_entry = {}
+        for al in alloc_rows:
+            allocs_by_entry.setdefault(al.entry_id, []).append(al)
+
+        for e in entries:
+            e_allocs = allocs_by_entry.get(e.id, [])
+            if e_allocs:
+                matched_any = False
+                for al in e_allocs:
+                    if cost_center_id and al.cost_center_id != cost_center_id:
+                        continue
+                    _accumulate_bucket(al.category_id, e.entry_type, round(float(al.amount or 0.0), 2))
+                    matched_any = True
+                if matched_any:
+                    processed_records += 1
+            else:
+                if cost_center_id and e.cost_center_id != cost_center_id:
+                    continue
+                amt = float(e.original_amount or 0.0) + float(e.interest_amount or 0.0) - float(e.discount_amount or 0.0)
+                _accumulate_bucket(e.category_id, e.entry_type, round(max(0.0, amt), 2))
+                processed_records += 1
+
+    def _subtree_rollup(cat_id: uuid.UUID, seen: set[uuid.UUID] | None = None) -> tuple[float, int]:
+        visited = seen if seen is not None else set()
+        if cat_id in visited:
+            return 0.0, 0
+        visited.add(cat_id)
+        amt = cat_totals.get(cat_id, 0.0)
+        cnt = cat_counts.get(cat_id, 0)
+        for ch in children_map.get(cat_id, []):
+            c_amt, c_cnt = _subtree_rollup(ch.id, visited)
+            amt += c_amt
+            cnt += c_cnt
+        return round(amt, 2), cnt
+
+    def _build_branch(cat: FinancasCategory) -> dict[str, Any] | None:
+        total_amt, total_cnt = _subtree_rollup(cat.id)
+        if total_amt <= 0 and total_cnt == 0:
+            return None
+        node: dict[str, Any] = {
+            "category_id": str(cat.id),
+            "code": cat.code,
+            "name": cat.name,
+            "full_path": full_path_map.get(cat.id, cat.name),
+            "level": level_map.get(cat.id, 1),
+            "amount": total_amt,
+            "entries_count": total_cnt,
+        }
+        if include_subcategories:
+            children_nodes: list[dict[str, Any]] = []
+            for ch in children_map.get(cat.id, []):
+                ch_node = _build_branch(ch)
+                if ch_node is not None:
+                    children_nodes.append(ch_node)
+            if children_nodes:
+                node["subcategories"] = children_nodes
+        return node
+
+    roots = sorted(
+        [c for c in all_cats if c.parent_id is None or c.parent_id not in by_id],
+        key=lambda item: _category_code_sort_key(item.code, item.name),
+    )
+    revenue_groups: list[dict[str, Any]] = []
+    expense_groups: list[dict[str, Any]] = []
+    for root in roots:
+        branch = _build_branch(root)
+        if branch is None:
+            continue
+        if root.category_type == "income":
+            revenue_groups.append(branch)
+        else:
+            expense_groups.append(branch)
+
+    total_revenues = round(total_revenues, 2)
+    total_expenses = round(total_expenses, 2)
+    net_result = round(total_revenues - total_expenses, 2)
+    margin_pct = round((net_result / total_revenues) * 100.0, 2) if total_revenues > 0 else 0.0
+
+    return {
+        "period": resolved_period,
+        "date_from": bound_from,
+        "date_to": bound_to,
+        "regime": norm_regime,
+        "cost_center_id": str(cost_center_id) if cost_center_id else None,
+        "records_processed": processed_records,
+        "total_revenues": total_revenues,
+        "total_expenses": total_expenses,
+        "net_result": net_result,
+        "margin_pct": margin_pct,
+        "unclassified_revenues": round(unclassified_revenues, 2),
+        "unclassified_expenses": round(unclassified_expenses, 2),
+        "revenues": revenue_groups,
+        "expenses": expense_groups,
+    }
