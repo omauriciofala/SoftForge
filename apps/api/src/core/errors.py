@@ -2,11 +2,13 @@ from typing import Any
 
 from fastapi import FastAPI, Request, status
 from fastapi.encoders import jsonable_encoder
+from fastapi.exception_handlers import http_exception_handler as fastapi_http_exception_handler
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from src.core.i18n.translator import get_current_locale, t
-from src.core.logging import logger
+from src.core.logging import logger, redact_secrets
 
 
 class AppException(Exception):
@@ -123,6 +125,32 @@ class FeatureFlagDisabledException(AppException):
         self.flag_key = flag_key
 
 
+def _is_mcp_jsonrpc_path(request: Request) -> bool:
+    return request.url.path.rstrip("/") == "/api/v1/mcp"
+
+
+def _mcp_jsonrpc_error_response(
+    status_code: int,
+    rpc_code: int,
+    message: str,
+    headers: dict[str, str] | None = None,
+    req_id: Any = None,
+) -> JSONResponse:
+    return JSONResponse(
+        status_code=status_code,
+        content={
+            "jsonrpc": "2.0",
+            "id": req_id,
+            "error": {
+                "code": rpc_code,
+                "message": redact_secrets(message),
+            },
+        },
+        headers=headers,
+        media_type="application/json",
+    )
+
+
 def register_exception_handlers(app: FastAPI) -> None:
     """Registra manipuladores de exceções globais para respostas JSON padronizadas com suporte a i18n."""
 
@@ -152,6 +180,15 @@ def register_exception_handlers(app: FastAPI) -> None:
         if request_id and "X-Request-ID" not in response_headers:
             response_headers["X-Request-ID"] = request_id
 
+        if _is_mcp_jsonrpc_path(request):
+            rpc_code = -32001 if exc.status_code in (401, 403) else -32602 if exc.status_code == 400 else -32000
+            return _mcp_jsonrpc_error_response(
+                status_code=exc.status_code,
+                rpc_code=rpc_code,
+                message=message,
+                headers=response_headers,
+            )
+
         return JSONResponse(
             status_code=exc.status_code,
             content={
@@ -162,6 +199,20 @@ def register_exception_handlers(app: FastAPI) -> None:
             },
             headers=response_headers,
         )
+
+    @app.exception_handler(StarletteHTTPException)
+    async def starlette_http_exception_handler(
+        request: Request, exc: StarletteHTTPException
+    ) -> Response:
+        if _is_mcp_jsonrpc_path(request):
+            rpc_code = -32600 if exc.status_code in (400, 405) else -32001 if exc.status_code in (401, 403) else -32000
+            return _mcp_jsonrpc_error_response(
+                status_code=exc.status_code,
+                rpc_code=rpc_code,
+                message=str(exc.detail or "Erro HTTP na requisição MCP."),
+                headers=dict(exc.headers) if exc.headers else None,
+            )
+        return await fastapi_http_exception_handler(request, exc)
 
     @app.exception_handler(RequestValidationError)
     async def validation_exception_handler(
@@ -177,6 +228,19 @@ def register_exception_handlers(app: FastAPI) -> None:
             else "Invalid request data"
         )
 
+        headers = {
+            "Content-Language": locale,
+            **({"X-Request-ID": request_id} if request_id else {}),
+        }
+
+        if _is_mcp_jsonrpc_path(request):
+            return _mcp_jsonrpc_error_response(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                rpc_code=-32602,
+                message=msg,
+                headers=headers,
+            )
+
         return JSONResponse(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             content={
@@ -185,10 +249,7 @@ def register_exception_handlers(app: FastAPI) -> None:
                 "details": jsonable_encoder(exc.errors(), custom_encoder={BaseException: str}),
                 "request_id": request_id,
             },
-            headers={
-                "Content-Language": locale,
-                **({"X-Request-ID": request_id} if request_id else {}),
-            },
+            headers=headers,
         )
 
     @app.exception_handler(Exception)
@@ -253,6 +314,14 @@ def register_exception_handlers(app: FastAPI) -> None:
         }
         if request_id:
             headers["X-Request-ID"] = request_id
+
+        if _is_mcp_jsonrpc_path(request):
+            return _mcp_jsonrpc_error_response(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                rpc_code=-32603,
+                message=msg,
+                headers=headers,
+            )
 
         return JSONResponse(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,

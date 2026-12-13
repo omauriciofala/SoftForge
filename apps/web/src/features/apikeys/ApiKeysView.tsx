@@ -7,8 +7,26 @@ import { ColumnSelector } from "@/components/ui/column-selector";
 import { DataTableCard } from "@/components/ui/data-table-card";
 import { Input } from "@/components/ui/input";
 import { ListingHeader } from "@/components/ui/page-header";
+import { SearchableSelect } from "@/components/ui/searchable-select";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
 import { IconAlertTriangle, IconCheck, IconCopy } from "@tabler/icons-react";
+
+const AVAILABLE_MCP_SLICES: Array<{ id: string; label: string }> = [
+  { id: "financas", label: "Finanças" },
+  { id: "conversa", label: "Conversa / CRM" },
+  { id: "pessoas", label: "Pessoas" },
+  { id: "tickets", label: "Tickets" },
+  { id: "suprimentos", label: "Suprimentos" },
+  { id: "projects", label: "Projetos" },
+  { id: "knowledge", label: "Conhecimento" },
+  { id: "docs", label: "Docs" },
+  { id: "skills", label: "Skills" },
+  { id: "storage", label: "Drive / Storage" },
+  { id: "workspaces", label: "Workspaces" },
+  { id: "audit", label: "Auditoria" },
+  { id: "dev_tasks", label: "DevTasks" },
+  { id: "webmail", label: "Webmail" },
+];
 
 interface ApiKeyItem {
   id: string;
@@ -31,6 +49,7 @@ interface NewKeyCreated {
   name: string;
   raw_key: string;
   key_prefix: string;
+  scopes?: string[];
 }
 
 export const ApiKeysView: React.FC = () => {
@@ -39,6 +58,15 @@ export const ApiKeysView: React.FC = () => {
   const [loading, setLoading] = useState(false);
   const [isCreating, setIsCreating] = useState(false);
   const [newKeyName, setNewKeyName] = useState("");
+  const [accessMode, setAccessMode] = useState<"read" | "read_write">("read");
+  const [sliceMode, setSliceMode] = useState<"all" | "selected">("all");
+  const [selectedSlices, setSelectedSlices] = useState<string[]>([
+    "financas",
+    "conversa",
+    "pessoas",
+  ]);
+  const [expiresInDays, setExpiresInDays] = useState<string>("none");
+  const [createError, setCreateError] = useState<string | null>(null);
   const [createdKeyData, setCreatedKeyData] = useState<NewKeyCreated | null>(null);
   const [copied, setCopied] = useState(false);
 
@@ -68,17 +96,46 @@ export const ApiKeysView: React.FC = () => {
     fetchKeys();
   }, [activeWorkspace?.id]);
 
+  const toggleSlice = (sliceId: string) => {
+    setSelectedSlices((prev) =>
+      prev.includes(sliceId) ? prev.filter((item) => item !== sliceId) : [...prev, sliceId]
+    );
+  };
+
+  const resolveScopesPayload = (): string[] => {
+    if (sliceMode === "all") {
+      return accessMode === "read" ? ["read"] : ["read", "write"];
+    }
+    const result: string[] = [];
+    selectedSlices.forEach((sliceId) => {
+      result.push(`${sliceId}:read`);
+      if (accessMode === "read_write") {
+        result.push(`${sliceId}:write`);
+      }
+    });
+    return result;
+  };
+
   const handleCreateKey = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!activeWorkspace || !newKeyName.trim()) return;
+    setCreateError(null);
+
+    const scopes = resolveScopesPayload();
+    if (scopes.length === 0) {
+      setCreateError("Selecione ao menos uma fatia ou escolha 'Todas as fatias'.");
+      return;
+    }
+
+    const parsedDays = expiresInDays === "none" ? null : Number(expiresInDays);
 
     try {
       const res = await AXIOS_INSTANCE.post<NewKeyCreated>(
         `/api/v1/workspaces/${activeWorkspace.id}/api-keys`,
         {
-          name: newKeyName,
-          scopes: ["read", "write"],
-          expires_in_days: 90,
+          name: newKeyName.trim(),
+          scopes,
+          expires_in_days: Number.isFinite(parsedDays) && parsedDays ? parsedDays : null,
         }
       );
       setCreatedKeyData(res.data);
@@ -87,6 +144,7 @@ export const ApiKeysView: React.FC = () => {
       fetchKeys();
     } catch (err) {
       console.error("Erro ao gerar chave de API:", err);
+      setCreateError("Não foi possível gerar a chave de API.");
     }
   };
 
@@ -163,17 +221,137 @@ export const ApiKeysView: React.FC = () => {
             </CardDescription>
           </CardHeader>
           <CardContent>
-            <form onSubmit={handleCreateKey} className="space-y-4 max-w-lg">
+            <form onSubmit={handleCreateKey} className="space-y-4 max-w-2xl">
               <div>
-                <label className="text-xs font-normal text-muted-foreground">Nome Identificador</label>
+                <label className="text-xs font-medium text-foreground">Nome Identificador</label>
                 <Input
-                  placeholder="Ex: Agente Autônomo Claude / GitHub Actions"
+                  placeholder="Ex: Xará (Muse)"
                   value={newKeyName}
                   onChange={(e) => setNewKeyName(e.target.value)}
                   required
                   className="mt-1"
                 />
               </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-foreground">
+                    Nível de Acesso
+                  </label>
+                  <SearchableSelect
+                    options={[
+                      {
+                        value: "read",
+                        label: "Somente Leitura",
+                        subtitle: "Bloqueia qualquer operação de escrita",
+                      },
+                      {
+                        value: "read_write",
+                        label: "Leitura + Escrita",
+                        subtitle: "Permite consultas e ações",
+                      },
+                    ]}
+                    value={accessMode}
+                    onChange={(val: string) =>
+                      setAccessMode(val === "read_write" ? "read_write" : "read")
+                    }
+                  />
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-foreground">
+                    Abrangência de Fatias
+                  </label>
+                  <SearchableSelect
+                    options={[
+                      {
+                        value: "all",
+                        label: "Todas as fatias",
+                        subtitle: "Escopo global no workspace",
+                      },
+                      {
+                        value: "selected",
+                        label: "Fatias específicas",
+                        subtitle: "Restringe por módulo (ex: finanças)",
+                      },
+                    ]}
+                    value={sliceMode}
+                    onChange={(val: string) =>
+                      setSliceMode(val === "selected" ? "selected" : "all")
+                    }
+                  />
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-foreground">
+                    Validade
+                  </label>
+                  <SearchableSelect
+                    options={[
+                      { value: "none", label: "Sem expiração", subtitle: "Revogue quando quiser" },
+                      { value: "30", label: "30 dias", subtitle: "Expira automaticamente" },
+                      { value: "90", label: "90 dias", subtitle: "Expira automaticamente" },
+                      { value: "365", label: "365 dias", subtitle: "Expira automaticamente" },
+                    ]}
+                    value={expiresInDays}
+                    onChange={(val: string) => setExpiresInDays(val || "none")}
+                  />
+                </div>
+              </div>
+
+              {sliceMode === "selected" && (
+                <div className="space-y-2 rounded-lg border border-border bg-muted/30 p-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-medium text-foreground">
+                      Fatias autorizadas ({selectedSlices.length})
+                    </span>
+                    <div className="flex gap-2">
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        className="h-7 text-xs"
+                        onClick={() => setSelectedSlices(["financas", "conversa", "pessoas"])}
+                      >
+                        Preset Xará (Finanças, Conversa, Pessoas)
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        className="h-7 text-xs"
+                        onClick={() => setSelectedSlices([])}
+                      >
+                        Limpar
+                      </Button>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                    {AVAILABLE_MCP_SLICES.map((slice) => {
+                      const checked = selectedSlices.includes(slice.id);
+                      return (
+                        <label
+                          key={slice.id}
+                          className="flex cursor-pointer items-center gap-2 rounded border border-border/70 bg-background px-2.5 py-1.5 text-xs hover:bg-muted/40"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() => toggleSlice(slice.id)}
+                            className="h-3.5 w-3.5 rounded border-border accent-primary"
+                          />
+                          <span className="truncate">{slice.label}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {createError && (
+                <p className="text-xs font-medium text-destructive">{createError}</p>
+              )}
+
               <div className="flex gap-2">
                 <Button type="submit">Gerar Chave</Button>
                 <Button type="button" variant="outline" onClick={() => setIsCreating(false)}>
