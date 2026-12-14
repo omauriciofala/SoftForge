@@ -119,6 +119,10 @@ describe("JK5-FMQ — <ChatPdfViewerModal /> contínuo com pdfjs-dist", () => {
     });
 
     expect(screen.queryByTestId("chat-pdf-viewer-iframe")).toBeNull();
+    expect(screen.queryByTestId("chat-pdf-viewer-subheader")).toBeNull();
+    expect(screen.getByTestId("chat-pdf-viewer-toolbar")).toBeInTheDocument();
+    expect(screen.getByTestId("chat-pdf-viewer-footer")).toBeInTheDocument();
+    expect(screen.getByTestId("chat-pdf-page-input")).toHaveValue("1");
     expect(screen.getByTestId("chat-pdf-page-1")).toHaveStyle({ width: "800px", height: "1067px" });
     expect(screen.getByTestId("chat-pdf-page-2")).toHaveStyle({ width: "800px", height: "1067px" });
     expect(screen.getByTestId("chat-pdf-page-3")).toHaveStyle({ width: "800px", height: "1067px" });
@@ -229,5 +233,158 @@ describe("JK5-FMQ — <ChatPdfViewerModal /> contínuo com pdfjs-dist", () => {
     expect(abrirButtons.length).toBeGreaterThanOrEqual(1);
     fireEvent.click(abrirButtons[abrirButtons.length - 1]);
     expect(openSpy).toHaveBeenCalled();
+  });
+
+  it("navega por páginas via botões do rodapé e campo numérico sincronizado com o scroll", async () => {
+    const onClose = vi.fn();
+    const scrollToSpy = vi.fn();
+    Element.prototype.scrollTo = scrollToSpy;
+
+    render(
+      <ChatPdfViewerModal
+        open
+        onClose={onClose}
+        url="/api/v1/storage/files/doc-1/download"
+        fileName="proposta.pdf"
+        pageCount={3}
+      />
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("chat-pdf-viewer-pages")).toBeInTheDocument();
+    });
+
+    const pageInput = screen.getByTestId("chat-pdf-page-input") as HTMLInputElement;
+    const firstBtn = screen.getByRole("button", { name: "Primeira página" });
+    const prevBtn = screen.getByRole("button", { name: "Página anterior" });
+    const nextBtn = screen.getByRole("button", { name: "Próxima página" });
+    const lastBtn = screen.getByRole("button", { name: "Última página" });
+
+    expect(firstBtn).toBeDisabled();
+    expect(prevBtn).toBeDisabled();
+    expect(nextBtn).toBeEnabled();
+    expect(lastBtn).toBeEnabled();
+
+    fireEvent.click(nextBtn);
+    expect(screen.getByTestId("chat-pdf-page-indicator")).toHaveTextContent("Página 2 de 3");
+    expect(pageInput).toHaveValue("2");
+    expect(scrollToSpy).toHaveBeenCalled();
+
+    fireEvent.click(lastBtn);
+    expect(screen.getByTestId("chat-pdf-page-indicator")).toHaveTextContent("Página 3 de 3");
+    expect(pageInput).toHaveValue("3");
+    expect(nextBtn).toBeDisabled();
+    expect(lastBtn).toBeDisabled();
+
+    fireEvent.click(prevBtn);
+    expect(screen.getByTestId("chat-pdf-page-indicator")).toHaveTextContent("Página 2 de 3");
+    expect(pageInput).toHaveValue("2");
+
+    fireEvent.click(firstBtn);
+    expect(screen.getByTestId("chat-pdf-page-indicator")).toHaveTextContent("Página 1 de 3");
+    expect(pageInput).toHaveValue("1");
+
+    // Digitar página válida e confirmar com Enter
+    scrollToSpy.mockClear();
+    fireEvent.change(pageInput, { target: { value: "3" } });
+    fireEvent.keyDown(pageInput, { key: "Enter" });
+    expect(screen.getByTestId("chat-pdf-page-indicator")).toHaveTextContent("Página 3 de 3");
+    expect(pageInput).toHaveValue("3");
+    expect(scrollToSpy).toHaveBeenCalled();
+
+    // Digitar página fora do intervalo e confirmar no blur (clampa para 3)
+    fireEvent.change(pageInput, { target: { value: "99" } });
+    fireEvent.blur(pageInput);
+    expect(screen.getByTestId("chat-pdf-page-indicator")).toHaveTextContent("Página 3 de 3");
+    expect(pageInput).toHaveValue("3");
+
+    // Escape dentro do input restaura o valor sem fechar o modal
+    pageInput.focus();
+    fireEvent.change(pageInput, { target: { value: "2" } });
+    fireEvent.keyDown(pageInput, { key: "Escape" });
+    expect(pageInput).toHaveValue("3");
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("exibe rodapé sempre visível com botões e input desabilitados em PDF de 1 página", async () => {
+    mockGetDocument.mockImplementation(() => ({
+      promise: Promise.resolve({
+        numPages: 1,
+        destroy: mockDestroy,
+        getPage: vi.fn(async (pageNumber: number) => ({
+          pageNumber,
+          getViewport: ({ scale }: { scale: number }) => ({
+            width: 600 * scale,
+            height: 800 * scale,
+          }),
+          render: mockRender,
+        })),
+      }),
+      destroy: vi.fn(),
+    }));
+
+    render(
+      <ChatPdfViewerModal
+        open
+        onClose={vi.fn()}
+        url="/api/v1/storage/files/doc-single/download"
+        fileName="unico.pdf"
+        pageCount={1}
+      />
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("chat-pdf-viewer-pages")).toBeInTheDocument();
+    });
+
+    expect(screen.getByTestId("chat-pdf-viewer-footer")).toBeInTheDocument();
+    expect(screen.getByTestId("chat-pdf-page-indicator")).toHaveTextContent("Página 1 de 1");
+    expect(screen.getByTestId("chat-pdf-page-input")).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Primeira página" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Página anterior" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Próxima página" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Última página" })).toBeDisabled();
+  });
+
+  it("responde aos atalhos de teclado PageUp/PageDown e +/-/0 apenas fora de campos editáveis", async () => {
+    render(
+      <ChatPdfViewerModal
+        open
+        onClose={vi.fn()}
+        url="/api/v1/storage/files/doc-1/download"
+        fileName="proposta.pdf"
+        pageCount={3}
+      />
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("chat-pdf-viewer-pages")).toBeInTheDocument();
+    });
+
+    fireEvent.keyDown(window, { key: "PageDown" });
+    expect(screen.getByTestId("chat-pdf-page-indicator")).toHaveTextContent("Página 2 de 3");
+
+    fireEvent.keyDown(window, { key: "PageUp" });
+    expect(screen.getByTestId("chat-pdf-page-indicator")).toHaveTextContent("Página 1 de 3");
+
+    fireEvent.keyDown(window, { key: "+" });
+    expect(screen.getByRole("button", { name: "Ajustar à largura" })).toHaveTextContent("125%");
+
+    fireEvent.keyDown(window, { key: "-" });
+    expect(screen.getByRole("button", { name: "Ajustar à largura" })).toHaveTextContent("100%");
+
+    fireEvent.keyDown(window, { key: "=" });
+    expect(screen.getByRole("button", { name: "Ajustar à largura" })).toHaveTextContent("125%");
+
+    fireEvent.keyDown(window, { key: "0" });
+    expect(screen.getByRole("button", { name: "Ajustar à largura" })).toHaveTextContent("100%");
+
+    // Com foco no input de página, atalhos não alteram página nem zoom
+    const pageInput = screen.getByTestId("chat-pdf-page-input");
+    pageInput.focus();
+    fireEvent.keyDown(pageInput, { key: "+" });
+    fireEvent.keyDown(pageInput, { key: "PageDown" });
+    expect(screen.getByRole("button", { name: "Ajustar à largura" })).toHaveTextContent("100%");
+    expect(screen.getByTestId("chat-pdf-page-indicator")).toHaveTextContent("Página 1 de 3");
   });
 });
