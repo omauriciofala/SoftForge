@@ -1756,6 +1756,33 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     order: 3,
     showInSidebar: true,
     sidebarSection: "Migrações",
+    subNavSearchPlaceholder: "Filtrar serviço ou integração...",
+    subNav: [
+      {
+        id: "servicos",
+        label: "Serviços & Credenciais",
+        items: [
+          {
+            id: "todas",
+            title: "Visão Geral",
+            summary: "Todas as conexões autenticadas de E-mail e Conta Azul",
+            icon: IconPlugConnected,
+          },
+          {
+            id: "email",
+            title: "E-mail (Google & IMAP)",
+            summary: "Contas Gmail, Google Workspace, IMAP e credenciais Google OAuth 2.0",
+            icon: IconMail,
+          },
+          {
+            id: "conta-azul",
+            title: "Conta Azul",
+            summary: "Empresas conectadas e credenciais Conta Azul OAuth 2.0 (API v2)",
+            icon: IconBuildingBank,
+          },
+        ],
+      },
+    ],
   },
 };
 
@@ -2048,16 +2075,19 @@ export function getRegisteredFeatures(): RegisteredFeature[] {
     }
   }
 
-  // Propaga a view virtual `toolbox_conexoes` reutilizando o componente `ToolBoxView`
+  // Propaga as views virtuais do App `ToolBox` reutilizando o componente `ToolBoxView`
   const toolboxFeature = discovered.get("toolbox");
   if (toolboxFeature) {
-    const entry = FEATURE_CATALOG.toolbox_conexoes;
-    if (entry && !discovered.has("toolbox_conexoes")) {
-      discovered.set("toolbox_conexoes", {
-        ...entry,
-        appId: entry.appId || "toolbox",
-        Component: toolboxFeature.Component,
-      });
+    const virtualToolboxIds = ["toolbox_conta_azul", "toolbox_conexoes"];
+    for (const vId of virtualToolboxIds) {
+      const entry = FEATURE_CATALOG[vId];
+      if (entry && !discovered.has(vId)) {
+        discovered.set(vId, {
+          ...entry,
+          appId: entry.appId || "toolbox",
+          Component: toolboxFeature.Component,
+        });
+      }
     }
   }
 

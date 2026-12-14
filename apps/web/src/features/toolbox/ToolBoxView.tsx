@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { IconAlertCircle, IconCheck } from "@tabler/icons-react";
+import { IconAlertCircle, IconBuildingBank, IconCheck } from "@tabler/icons-react";
 import { useRouter } from "@/core/router";
+import { Button } from "@/components/ui/button";
 import { ListingHeader } from "@/components/ui/page-header";
 import { parseAppRouteSegments } from "@/features/registry";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
@@ -28,6 +29,18 @@ export const ToolBoxView: React.FC = () => {
     }
     return "importar-emails";
   }, [parsedRoute.sliceSegment]);
+
+  const activeConnectionService = useMemo<"todas" | "email" | "conta-azul">(() => {
+    if (activeSection !== "conexoes") return "todas";
+    const sub = (parsedRoute.subSegment || "").toLowerCase();
+    if (sub === "email" || sub === "google" || sub === "imap") {
+      return "email";
+    }
+    if (sub === "conta-azul" || sub === "contaazul") {
+      return "conta-azul";
+    }
+    return "todas";
+  }, [activeSection, parsedRoute.subSegment]);
 
   const [wizardOpen, setWizardOpen] = useState(false);
   const [wizardConnId, setWizardConnId] = useState<string | null>(null);
@@ -132,12 +145,40 @@ export const ToolBoxView: React.FC = () => {
   return (
     <div className="space-y-4">
       {activeSection === "conexoes" ? (
-        <ListingHeader
-          title="Conexões Salvas"
-          subtitle="Contas autenticadas e credenciais OAuth (Google e Conta Azul)."
-          primaryActionLabel="Conectar Conta"
-          onPrimaryAction={handleOpenNewWizard}
-        />
+        activeConnectionService === "email" ? (
+          <ListingHeader
+            title="Conexões de E-mail"
+            subtitle="Contas Gmail, Workspace, IMAP e credenciais Google OAuth 2.0."
+            primaryActionLabel="Conectar E-mail"
+            onPrimaryAction={handleOpenNewWizard}
+          />
+        ) : activeConnectionService === "conta-azul" ? (
+          <ListingHeader
+            title="Conexões Conta Azul"
+            subtitle="Empresas autorizadas e credenciais Conta Azul OAuth 2.0."
+            primaryActionLabel="Conectar Conta Azul"
+            onPrimaryAction={handleOpenNewCaWizard}
+          />
+        ) : (
+          <ListingHeader
+            title="Conexões Salvas"
+            subtitle="Visão geral das contas autenticadas de E-mail e Conta Azul."
+            actions={
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-8 gap-1.5 text-xs"
+                onClick={handleOpenNewCaWizard}
+              >
+                <IconBuildingBank size={15} stroke={1.75} />
+                <span>Conectar Conta Azul</span>
+              </Button>
+            }
+            primaryActionLabel="Conectar E-mail"
+            onPrimaryAction={handleOpenNewWizard}
+          />
+        )
       ) : activeSection === "conta-azul" ? (
         <ListingHeader
           title="Importar Conta Azul"
@@ -183,6 +224,7 @@ export const ToolBoxView: React.FC = () => {
       {activeSection === "conexoes" ? (
         <ConnectionsPanel
           workspaceId={wsId}
+          activeService={activeConnectionService}
           onStartImportFromConnection={handleOpenWizardForConnection}
           onStartContaAzulImportFromConnection={handleOpenCaWizardForConnection}
         />
