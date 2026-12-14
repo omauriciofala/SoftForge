@@ -43,6 +43,7 @@ from src.slices.dev_tasks.service import (
     list_dev_tasks,
     plan_dev_task,
     reopen_interview_dev_task,
+    resolve_dev_task_actor,
     resolve_dev_task_by_ref,
     resolve_project_ref_for_dev_task,
     return_dev_task,
@@ -183,7 +184,22 @@ TOOLS_DEFINITIONS = [
                 "code": {"type": "string"},
                 "terminal_session_id": {"type": "string"},
                 "agent_conversation_id": {"type": "string"},
-                "agent_profile": {"type": "string"},
+                "agent_profile": {
+                    "type": "string",
+                    "enum": ["agy", "claude", "codex", "opencode", "hermes"],
+                    "description": "Perfil do agente CLI executor (agy, claude, codex, opencode, hermes)",
+                },
+                "auto_execute": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "Opt-in explícito: dispara execução automática PTY em DEV ao entrar em 3. Plano (ou direto na criação se contrato completo)",
+                },
+                "auto_execute_timeout_minutes": {
+                    "type": "integer",
+                    "minimum": 5,
+                    "maximum": 240,
+                    "description": "Timeout máximo de execução automática em minutos (padrão 30)",
+                },
                 "workspace_id": {"type": "string"},
             },
             "required": ["title"],
@@ -235,6 +251,21 @@ TOOLS_DEFINITIONS = [
                 "project_id": {"type": "string", "description": "UUID do projeto vinculado"},
                 "project": {"type": "string", "description": "UUID, slug ou domínio do projeto"},
                 "domain_target": {"type": "string"},
+                "agent_profile": {
+                    "type": "string",
+                    "enum": ["agy", "claude", "codex", "opencode", "hermes"],
+                    "description": "Perfil do agente CLI executor",
+                },
+                "auto_execute": {
+                    "type": "boolean",
+                    "description": "Quando verdadeiro, dispara despacho automático PTY em DEV ao fechar 3. Plano",
+                },
+                "auto_execute_timeout_minutes": {
+                    "type": "integer",
+                    "minimum": 5,
+                    "maximum": 240,
+                    "description": "Timeout máximo de execução automática em minutos (5–240)",
+                },
                 "author": {"type": "string", "default": "agent"},
                 "workspace_id": {"type": "string"},
             },
@@ -318,7 +349,22 @@ TOOLS_DEFINITIONS = [
                 "agent_name": {"type": "string"},
                 "terminal_session_id": {"type": "string"},
                 "agent_conversation_id": {"type": "string"},
-                "agent_profile": {"type": "string"},
+                "agent_profile": {
+                    "type": "string",
+                    "enum": ["agy", "claude", "codex", "opencode", "hermes"],
+                    "description": "Perfil do agente CLI executor (agy, claude, codex, opencode, hermes)",
+                },
+                "auto_execute": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "Opt-in explícito: dispara execução automática PTY em DEV ao entrar em 3. Plano (ou direto na criação se contrato completo)",
+                },
+                "auto_execute_timeout_minutes": {
+                    "type": "integer",
+                    "minimum": 5,
+                    "maximum": 240,
+                    "description": "Timeout máximo de execução automática em minutos (padrão 30)",
+                },
                 "workspace_id": {"type": "string"},
             },
             "required": ["task_id", "agent_name"],
@@ -436,8 +482,8 @@ async def execute_slice_tool(
     user: Any = None,
 ) -> dict[str, Any]:
     """Executa uma tool da fatia dev_tasks em uma sessão de banco ativa."""
-    _ = user
     ws_id = workspace_id
+    user_id = getattr(user, "id", None) if user is not None else None
 
     if tool_name == "list_dev_tasks":
         proj_ref = arguments.get("project_id") or arguments.get("project")
@@ -446,7 +492,11 @@ async def execute_slice_tool(
             resolved_pid = await resolve_project_ref_for_dev_task(session, ws_id, str(proj_ref))
             if resolved_pid is None:
                 await session.commit()
-                return {"content": [{"type": "text", "text": json.dumps({"tasks": [], "total": 0}, indent=2)}]}
+                empty_data = {"tasks": [], "total": 0}
+                return {
+                    "content": [{"type": "text", "text": json.dumps(empty_data, indent=2)}],
+                    "structuredContent": empty_data,
+                }
 
         tasks, total = await list_dev_tasks(
             session=session,
@@ -459,44 +509,83 @@ async def execute_slice_tool(
             root_only=arguments.get("root_only", True),
             limit=arguments.get("limit", 20),
         )
-        payload = [
-            {
-                "id": str(t.id),
-                "code": t.code,
-                "task_number": t.task_number,
-                "formatted_number": t.formatted_number,
-                "parent_task_id": str(t.parent_task_id) if t.parent_task_id else None,
-                "project_id": str(t.project_id) if t.project_id else None,
-                "project_name": t.project_name,
-                "project_slug": t.project_slug,
-                "terminal_session_id": t.terminal_session_id,
-                "agent_conversation_id": t.agent_conversation_id,
-                "agent_profile": t.agent_profile,
-                "slice_name": t.slice_name,
-                "title": t.title,
-                "instruction": t.instruction,
-                "status": t.status,
-                "priority": t.priority,
-                "task_type": t.task_type,
-                "assigned_agent": t.assigned_agent,
-                "verification_command": t.verification_command,
-                "domain_target": t.domain_target,
-                "dev_commit_sha": t.dev_commit_sha,
-                "prod_version": t.prod_version,
-                "subtasks_total": t.subtasks_total,
-                "subtasks_completed": t.subtasks_completed,
-            }
-            for t in tasks
-        ]
+        payload = []
+        for t in tasks:
+            notes_list = list(getattr(t, "notes", None) or [])
+            latest_note_obj = notes_list[-1] if notes_list else None
+            latest_note = (
+                {
+                    "author": latest_note_obj.author,
+                    "note_type": latest_note_obj.note_type,
+                    "content": latest_note_obj.content,
+                    "created_at": latest_note_obj.created_at.isoformat(),
+                }
+                if latest_note_obj is not None
+                else None
+            )
+            ver_out = (t.verification_output or "").strip()
+            payload.append(
+                {
+                    "id": str(t.id),
+                    "code": t.code,
+                    "task_number": t.task_number,
+                    "formatted_number": t.formatted_number,
+                    "parent_task_id": str(t.parent_task_id) if t.parent_task_id else None,
+                    "project_id": str(t.project_id) if t.project_id else None,
+                    "project_name": t.project_name,
+                    "project_slug": t.project_slug,
+                    "terminal_session_id": t.terminal_session_id,
+                    "agent_conversation_id": t.agent_conversation_id,
+                    "agent_profile": t.agent_profile,
+                    "slice_name": t.slice_name,
+                    "title": t.title,
+                    "instruction": t.instruction,
+                    "status": t.status,
+                    "priority": t.priority,
+                    "task_type": t.task_type,
+                    "assigned_agent": t.assigned_agent,
+                    "auto_execute": bool(getattr(t, "auto_execute", False)),
+                    "auto_execute_timeout_minutes": int(
+                        getattr(t, "auto_execute_timeout_minutes", 30) or 30
+                    ),
+                    "dispatch_status": getattr(t, "dispatch_status", None),
+                    "dispatched_at": (
+                        t.dispatched_at.isoformat() if t.dispatched_at is not None else None
+                    ),
+                    "dispatch_error": getattr(t, "dispatch_error", None),
+                    "created_by_actor": getattr(t, "created_by_actor", None),
+                    "dispatched_by_actor": getattr(t, "dispatched_by_actor", None),
+                    "delivery_summary": t.delivery_summary,
+                    "dev_commit_sha": t.dev_commit_sha,
+                    "prod_version": t.prod_version,
+                    "verification_command": t.verification_command,
+                    "verification_status": t.verification_status,
+                    "verification_output_preview": ver_out[:400] if ver_out else None,
+                    "domain_target": t.domain_target,
+                    "notes_count": len(notes_list),
+                    "latest_note": latest_note,
+                    "subtasks_total": t.subtasks_total,
+                    "subtasks_completed": t.subtasks_completed,
+                    "created_at": t.created_at.isoformat(),
+                    "updated_at": t.updated_at.isoformat(),
+                }
+            )
         await session.commit()
-        return {"content": [{"type": "text", "text": json.dumps({"tasks": payload, "total": total}, indent=2)}]}
+        result_data = {"tasks": payload, "total": total}
+        return {
+            "content": [{"type": "text", "text": json.dumps(result_data, indent=2)}],
+            "structuredContent": result_data,
+        }
 
     elif tool_name == "get_dev_task":
         task_ref = str(arguments["task_id"])
         task = await resolve_dev_task_by_ref(session, ws_id, task_ref)
         task_dict = DevTaskResponse.model_validate(task).model_dump(mode="json")
         await session.commit()
-        return {"content": [{"type": "text", "text": json.dumps(task_dict, indent=2)}]}
+        return {
+            "content": [{"type": "text", "text": json.dumps(task_dict, indent=2)}],
+            "structuredContent": task_dict,
+        }
 
     elif tool_name == "create_dev_task":
         instruction_text = arguments.get("instruction") or arguments.get("description")
@@ -531,14 +620,19 @@ async def execute_slice_tool(
             "terminal_session_id": arguments.get("terminal_session_id"),
             "agent_conversation_id": arguments.get("agent_conversation_id"),
             "agent_profile": arguments.get("agent_profile"),
+            "auto_execute": bool(arguments.get("auto_execute", False)),
+            "auto_execute_timeout_minutes": arguments.get("auto_execute_timeout_minutes"),
         }
         if arguments.get("domain_target"):
             create_kwargs["domain_target"] = str(arguments["domain_target"]).strip()
         req = DevTaskCreate(**create_kwargs)
-        task = await create_dev_task(session, ws_id, req)
+        task = await create_dev_task(session, ws_id, req, created_by_id=user_id)
         task_dict = DevTaskResponse.model_validate(task).model_dump(mode="json")
         await session.commit()
-        return {"content": [{"type": "text", "text": json.dumps(task_dict, indent=2)}]}
+        return {
+            "content": [{"type": "text", "text": json.dumps(task_dict, indent=2)}],
+            "structuredContent": task_dict,
+        }
 
     elif tool_name == "plan_dev_task":
         task_ref = str(arguments["task_id"])
@@ -558,12 +652,18 @@ async def execute_slice_tool(
             execution_prompt=arguments.get("execution_prompt"),
             project_id=resolved_pid,
             domain_target=arguments.get("domain_target"),
+            agent_profile=arguments.get("agent_profile"),
+            auto_execute=arguments.get("auto_execute"),
+            auto_execute_timeout_minutes=arguments.get("auto_execute_timeout_minutes"),
             author=arguments.get("author", "agent"),
         )
         task = await plan_dev_task(session, ws_id, task_ref, plan_req)
         task_dict = DevTaskResponse.model_validate(task).model_dump(mode="json")
         await session.commit()
-        return {"content": [{"type": "text", "text": json.dumps(task_dict, indent=2)}]}
+        return {
+            "content": [{"type": "text", "text": json.dumps(task_dict, indent=2)}],
+            "structuredContent": task_dict,
+        }
 
     elif tool_name == "consolidate_dev_tasks":
         proj_ref = arguments.get("project_id") or arguments.get("project")
@@ -686,26 +786,44 @@ async def execute_slice_tool(
 
     elif tool_name == "approve_dev_task":
         task_ref = str(arguments["task_id"])
+        actor_author = await resolve_dev_task_actor(
+            session,
+            user_id,
+            fallback=str(arguments.get("author") or "Operador"),
+        )
+        explicit_author = str(arguments.get("author") or "").strip()
         approve_req = DevTaskApprove(
             prod_version=arguments.get("prod_version"),
             note=arguments.get("note"),
-            author=arguments.get("author", "Operador"),
+            author=explicit_author if explicit_author and explicit_author != "Operador" else actor_author,
         )
         task = await approve_dev_task(session, ws_id, task_ref, approve_req)
         await session.commit()
         task_dict = DevTaskResponse.model_validate(task).model_dump(mode="json")
-        return {"content": [{"type": "text", "text": json.dumps(task_dict, indent=2)}]}
+        return {
+            "content": [{"type": "text", "text": json.dumps(task_dict, indent=2)}],
+            "structuredContent": task_dict,
+        }
 
     elif tool_name == "return_dev_task":
         task_ref = str(arguments["task_id"])
+        actor_author = await resolve_dev_task_actor(
+            session,
+            user_id,
+            fallback=str(arguments.get("author") or "Operador"),
+        )
+        explicit_author = str(arguments.get("author") or "").strip()
         return_req = DevTaskReturn(
             reason=arguments["reason"],
-            author=arguments.get("author", "Operador"),
+            author=explicit_author if explicit_author and explicit_author != "Operador" else actor_author,
         )
         task = await return_dev_task(session, ws_id, task_ref, return_req)
         await session.commit()
         task_dict = DevTaskResponse.model_validate(task).model_dump(mode="json")
-        return {"content": [{"type": "text", "text": json.dumps(task_dict, indent=2)}]}
+        return {
+            "content": [{"type": "text", "text": json.dumps(task_dict, indent=2)}],
+            "structuredContent": task_dict,
+        }
 
     elif tool_name == "complete_dev_task":
         task_ref = str(arguments["task_id"])

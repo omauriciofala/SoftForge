@@ -98,7 +98,21 @@ export function McpServerView() {
   // Connect & API Key generator state
   const [generatingKey, setGeneratingKey] = useState<boolean>(false);
   const [generatedRawKey, setGeneratedRawKey] = useState<string | null>(null);
-  const [newKeyScopeMode, setNewKeyScopeMode] = useState<string>("read_write");
+  const [newKeyName, setNewKeyName] = useState<string>("Xará (Muse)");
+  const [newKeyScopeMode, setNewKeyScopeMode] = useState<string>("read_only");
+  const [newKeySliceMode, setNewKeySliceMode] = useState<"all" | "selected">("all");
+  const [selectedKeySlices, setSelectedKeySlices] = useState<string[]>([
+    "financas",
+    "conversa",
+    "pessoas",
+    "dev_tasks",
+  ]);
+  const [sliceAccessMap, setSliceAccessMap] = useState<Record<string, "read" | "read_write">>({
+    financas: "read",
+    conversa: "read",
+    pessoas: "read",
+    dev_tasks: "read_write",
+  });
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   const loadCatalog = useCallback(async () => {
@@ -259,13 +273,78 @@ export function McpServerView() {
     }
   };
 
+  const toggleKeySlice = (sliceId: string) => {
+    setSelectedKeySlices((prev) => {
+      if (prev.includes(sliceId)) {
+        return prev.filter((item) => item !== sliceId);
+      }
+      setSliceAccessMap((mapPrev) => ({
+        ...mapPrev,
+        [sliceId]:
+          mapPrev[sliceId] ?? (newKeyScopeMode === "read_only" ? "read" : "read_write"),
+      }));
+      return [...prev, sliceId];
+    });
+  };
+
+  const setKeySliceAccess = (sliceId: string, mode: "read" | "read_write") => {
+    setSliceAccessMap((prev) => ({ ...prev, [sliceId]: mode }));
+  };
+
+  const applyXaraPreset = () => {
+    setNewKeyName("Xará (Muse)");
+    setNewKeySliceMode("selected");
+    setNewKeyScopeMode("read_write");
+    setSelectedKeySlices(["financas", "conversa", "pessoas", "dev_tasks"]);
+    setSliceAccessMap({
+      financas: "read",
+      conversa: "read",
+      pessoas: "read",
+      dev_tasks: "read_write",
+    });
+  };
+
+  const handleGlobalScopeModeChange = (val: string) => {
+    const next = val || "read_only";
+    setNewKeyScopeMode(next);
+    const mapped: "read" | "read_write" = next === "read_only" ? "read" : "read_write";
+    setSliceAccessMap((prev) => {
+      const updated = { ...prev };
+      selectedKeySlices.forEach((sliceId) => {
+        updated[sliceId] = mapped;
+      });
+      return updated;
+    });
+  };
+
   const handleGenerateMcpApiKey = async () => {
     if (!currentWorkspace?.id) return;
     setGeneratingKey(true);
+    setExecError(null);
     try {
-      const scopes = newKeyScopeMode === "read_only" ? ["read"] : ["read", "write"];
+      let scopes: string[] = [];
+      if (newKeySliceMode === "selected") {
+        if (selectedKeySlices.length === 0) {
+          setExecError("Selecione ao menos uma fatia para gerar a chave com escopo granular.");
+          setGeneratingKey(false);
+          return;
+        }
+        selectedKeySlices.forEach((sliceId) => {
+          const mode =
+            sliceAccessMap[sliceId] ??
+            (newKeyScopeMode === "read_only" ? "read" : "read_write");
+          scopes.push(`${sliceId}:read`);
+          if (mode === "read_write") {
+            scopes.push(`${sliceId}:write`);
+          }
+        });
+      } else {
+        scopes = newKeyScopeMode === "read_only" ? ["read"] : ["read", "write"];
+      }
+
+      const fallbackName = `Agente MCP (${newKeyScopeMode === "read_only" ? "Leitura" : "Leitura + Escrita"})`;
       const res = await AXIOS_INSTANCE.post(`/api/v1/workspaces/${currentWorkspace.id}/api-keys`, {
-        name: `Agente MCP (${newKeyScopeMode === "read_only" ? "Leitura" : "Leitura + Escrita"})`,
+        name: newKeyName.trim() || fallbackName,
         scopes,
       });
       setGeneratedRawKey(res.data.raw_key);
@@ -301,9 +380,9 @@ export function McpServerView() {
     2
   );
 
-  const claudeCliSnippet = `# 1. Transporte HTTP direto (qualquer ambiente)
+  const claudeCliSnippet = `# 1. Transporte HTTP direto (padrão canônico POST /api/v1/mcp + Bearer)
 claude mcp add -s user --transport http softforge "${endpointUrl}" \\
-  --header "X-API-Key: ${displayApiKey}" \\
+  --header "Authorization: Bearer ${displayApiKey}" \\
   --header "X-Workspace-Id: ${workspaceIdStr}"
 
 # 2. Ou via Bridge stdio local no servidor agy1
@@ -323,20 +402,25 @@ codex mcp add softforge \\
 # 2. Ou usando as credenciais locais (~/.config/sf-mcp/credentials.json)
 codex mcp add softforge -- /usr/bin/python3 /var/www/sf.redepronta.com/tools/bridges/sf-mcp.py`;
 
-  const openCodeCliSnippet = `# 1. Via endpoint HTTP remoto no OpenCode CLI (~/.config/opencode/opencode.json)
+  const openCodeCliSnippet = `# 1. Via endpoint HTTP remoto no OpenCode CLI (padrão canônico Bearer)
 opencode mcp add --global \\
   --url "${endpointUrl}" \\
-  --header "X-API-Key=${displayApiKey}" \\
+  --header "Authorization=Bearer ${displayApiKey}" \\
   --header "X-Workspace-Id=${workspaceIdStr}" \\
   softforge
 
 # 2. Ou via Bridge stdio local no servidor agy1 (mcp.servers.softforge em ~/.config/opencode/opencode.json)
 # "command": ["/usr/bin/python3", "/var/www/sf.redepronta.com/tools/bridges/sf-mcp.py"]`;
 
+  const museSnippet = `URL Streamable HTTP: ${endpointUrl}
+Header canônico:     Authorization: Bearer ${displayApiKey}
+Protocolos aceitos:  2025-11-25, 2025-06-18, 2025-03-26, 2024-11-05
+X-Workspace-Id:      Opcional (derivado automaticamente da chave)
+Retrocompatibilidade: X-API-Key continua aceito para clientes legados`;
+
   const curlSnippet = `curl -sS -X POST "${endpointUrl}" \\
   -H "Content-Type: application/json" \\
-  -H "X-API-Key: ${displayApiKey}" \\
-  -H "X-Workspace-Id: ${workspaceIdStr}" \\
+  -H "Authorization: Bearer ${displayApiKey}" \\
   -d '{
     "jsonrpc": "2.0",
     "id": 1,
@@ -920,28 +1004,145 @@ opencode mcp add --global \\
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-4 pt-4">
-              <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
-                <div className="w-full sm:w-72">
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-3 md:items-end">
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-foreground">
+                    Nome da Chave
+                  </label>
+                  <ClearableInput
+                    value={newKeyName}
+                    onChange={(e) => setNewKeyName(e.target.value)}
+                    onClear={() => setNewKeyName("")}
+                    placeholder="Ex: Xará (Muse)"
+                  />
+                </div>
+                <div>
                   <label className="mb-1 block text-xs font-medium text-foreground">
                     Permissão do Agente
                   </label>
                   <SearchableSelect
                     options={[
                       {
-                        value: "read_write",
-                        label: "Leitura + Escrita (read, write)",
-                        subtitle: "Permite consultar e executar ações nas fatias",
-                      },
-                      {
                         value: "read_only",
                         label: "Somente Leitura (read)",
                         subtitle: "Bloqueia qualquer tool de mutação",
                       },
+                      {
+                        value: "read_write",
+                        label: "Leitura + Escrita (read, write)",
+                        subtitle: "Permite consultar e executar ações nas fatias",
+                      },
                     ]}
                     value={newKeyScopeMode}
-                    onChange={(val: string) => setNewKeyScopeMode(val || "read_write")}
+                    onChange={handleGlobalScopeModeChange}
                   />
                 </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-foreground">
+                    Escopo de Fatias
+                  </label>
+                  <SearchableSelect
+                    options={[
+                      {
+                        value: "all",
+                        label: "Todas as fatias",
+                        subtitle: "Acesso às fatias ativas do workspace",
+                      },
+                      {
+                        value: "selected",
+                        label: "Fatias selecionadas",
+                        subtitle: "Escopo granular (ex: financas:read)",
+                      },
+                    ]}
+                    value={newKeySliceMode}
+                    onChange={(val: string) =>
+                      setNewKeySliceMode(val === "selected" ? "selected" : "all")
+                    }
+                  />
+                </div>
+              </div>
+
+              {newKeySliceMode === "selected" && catalog && (
+                <div className="space-y-3 rounded-lg border border-border bg-muted/30 p-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-medium text-foreground">
+                      Fatias autorizadas ({selectedKeySlices.length}) — permissão individual por fatia
+                    </span>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="h-7 text-xs"
+                        onClick={applyXaraPreset}
+                      >
+                        Xará (Muse) — Leitura Negócio + DevTasks
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        className="h-7 text-xs"
+                        onClick={() => setSelectedKeySlices([])}
+                      >
+                        Limpar
+                      </Button>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 md:grid-cols-3">
+                    {catalog.slices.map((slice) => {
+                      const checked = selectedKeySlices.includes(slice.slice_id);
+                      const sliceModeValue =
+                        sliceAccessMap[slice.slice_id] ??
+                        (newKeyScopeMode === "read_only" ? "read" : "read_write");
+                      return (
+                        <div
+                          key={slice.slice_id}
+                          className="flex items-center justify-between gap-2 rounded border border-border/70 bg-background px-2.5 py-1.5 text-xs"
+                        >
+                          <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() => toggleKeySlice(slice.slice_id)}
+                              className="h-3.5 w-3.5 shrink-0 rounded border-border accent-primary"
+                            />
+                            <span className="truncate">{slice.slice_label}</span>
+                          </label>
+                          {checked && (
+                            <div className="flex shrink-0 items-center rounded border border-border bg-muted/40 p-0.5 text-[11px]">
+                              <button
+                                type="button"
+                                onClick={() => setKeySliceAccess(slice.slice_id, "read")}
+                                className={`rounded px-1.5 py-0.5 transition-colors ${
+                                  sliceModeValue === "read"
+                                    ? "bg-background font-medium text-foreground shadow-xs"
+                                    : "text-muted-foreground hover:text-foreground"
+                                }`}
+                              >
+                                Leitura
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setKeySliceAccess(slice.slice_id, "read_write")}
+                                className={`rounded px-1.5 py-0.5 transition-colors ${
+                                  sliceModeValue === "read_write"
+                                    ? "bg-primary font-medium text-primary-foreground shadow-xs"
+                                    : "text-muted-foreground hover:text-foreground"
+                                }`}
+                              >
+                                Leitura + Escrita
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center gap-3">
                 <Button
                   onClick={() => void handleGenerateMcpApiKey()}
                   disabled={generatingKey}
@@ -950,6 +1151,9 @@ opencode mcp add --global \\
                   <IconKey className="h-4 w-4" />
                   {generatingKey ? "Gerando Chave..." : "Gerar Chave de API para Agente"}
                 </Button>
+                {execError && (
+                  <span className="text-xs font-medium text-destructive">{execError}</span>
+                )}
               </div>
 
               {generatedRawKey && (
@@ -1124,10 +1328,46 @@ opencode mcp add --global \\
                 <div className="flex items-center justify-between">
                   <div>
                     <CardTitle className="text-base">
-                      6. Chamada Direta HTTP JSON-RPC 2.0 (cURL / M2M)
+                      6. Muse / Xará (Streamable HTTP — Credencial Única)
                     </CardTitle>
                     <CardDescription className="text-xs">
-                      Qualquer agente externo pode invocar <code className="font-mono">POST /api/v1/mcp</code> via HTTPS.
+                      Workspace derivado automaticamente da chave (sem necessidade de{" "}
+                      <code className="font-mono">X-Workspace-Id</code>).
+                    </CardDescription>
+                  </div>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => handleCopy("muse-snippet", museSnippet)}
+                    className="gap-1.5 text-xs"
+                  >
+                    {copiedId === "muse-snippet" ? (
+                      <IconCheck className="h-3.5 w-3.5 text-emerald-500" />
+                    ) : (
+                      <IconCopy className="h-3.5 w-3.5" />
+                    )}
+                    Copiar Config
+                  </Button>
+                </div>
+              </CardHeader>
+              <CardContent className="p-4">
+                <pre className="overflow-x-auto rounded-lg border border-border bg-muted/40 p-3 font-mono text-xs text-foreground">
+                  {museSnippet}
+                </pre>
+              </CardContent>
+            </Card>
+
+            <Card>
+              <CardHeader className="border-b border-border/60 pb-3">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <CardTitle className="text-base">
+                      7. Chamada Direta HTTP JSON-RPC 2.0 (cURL / M2M)
+                    </CardTitle>
+                    <CardDescription className="text-xs">
+                      Qualquer agente externo pode invocar <code className="font-mono">POST /api/v1/mcp</code> com{" "}
+                      <code className="font-mono">Authorization: Bearer</code> via HTTPS ({" "}
+                      <code className="font-mono">X-API-Key</code> mantido apenas para compatibilidade legada).
                     </CardDescription>
                   </div>
                   <Button

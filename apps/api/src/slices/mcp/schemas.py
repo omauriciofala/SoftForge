@@ -3,7 +3,7 @@
 import uuid
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 class McpToolDescriptor(BaseModel):
@@ -14,6 +14,7 @@ class McpToolDescriptor(BaseModel):
     description: str
     required_scope: str = "read"
     inputSchema: dict[str, Any] = Field(default_factory=dict)
+    annotations: dict[str, Any] = Field(default_factory=dict)
 
 
 class McpSliceCatalogEntry(BaseModel):
@@ -52,10 +53,20 @@ class McpToolExecuteResponse(BaseModel):
     duration_ms: float
     content: list[dict[str, Any]]
     parsed_json: Any | None = None
+    structured_content: dict[str, Any] | None = None
 
 
 class JsonRpcRequest(BaseModel):
     jsonrpc: str = "2.0"
     id: str | int | None = None
     method: str
-    params: dict[str, Any] = Field(default_factory=dict)
+    params: dict[str, Any] | None = Field(default_factory=dict)
+
+    @field_validator("params", mode="before")
+    @classmethod
+    def _coerce_null_params(cls, value: Any) -> dict[str, Any]:
+        if value is None:
+            return {}
+        if isinstance(value, dict):
+            return value
+        raise ValueError("Parâmetro 'params' deve ser um objeto JSON ou null.")

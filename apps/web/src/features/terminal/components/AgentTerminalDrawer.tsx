@@ -86,7 +86,13 @@ const DRAWER_AGENTS: DrawerAgentDefinition[] = [
 interface AgentSettingItemDto {
   agent_profile: AgentExecutorId;
   is_enabled: boolean;
+  available?: boolean;
+  unavailable_reason?: string | null;
 }
+
+type AgentAvailabilityMap = Partial<
+  Record<AgentExecutorId, { available: boolean; unavailable_reason?: string | null }>
+>;
 
 type AgentVisibilityMap = Record<AgentExecutorId, boolean>;
 
@@ -128,6 +134,7 @@ export const AgentTerminalDrawer: React.FC<AgentTerminalDrawerProps> = ({
   const [agentVisibility, setAgentVisibility] = useState<AgentVisibilityMap>(
     DEFAULT_VISIBILITY_MAP
   );
+  const [agentAvailability, setAgentAvailability] = useState<AgentAvailabilityMap>({});
   const [hasLoadedSettings, setHasLoadedSettings] = useState(false);
   const [isSavingSettings, setIsSavingSettings] = useState(false);
   const [settingsError, setSettingsError] = useState<string | null>(null);
@@ -180,6 +187,15 @@ export const AgentTerminalDrawer: React.FC<AgentTerminalDrawerProps> = ({
   const spawnAgentSession = useCallback(
     async (agentId: AgentExecutorId) => {
       if (!workspaceId) return;
+      const avail = agentAvailability[agentId];
+      if (avail && avail.available === false) {
+        setErrorsByAgent((prev) => ({
+          ...prev,
+          [agentId]:
+            avail.unavailable_reason || `Agente '${agentId}' indisponível no host agy1.`,
+        }));
+        return;
+      }
       if (sessionsRef.current[agentId] || spawningRef.current[agentId]) {
         return;
       }
@@ -221,7 +237,7 @@ export const AgentTerminalDrawer: React.FC<AgentTerminalDrawerProps> = ({
         setSpawningAgents((prev) => ({ ...prev, [agentId]: false }));
       }
     },
-    [workspaceId]
+    [workspaceId, agentAvailability]
   );
 
   // Carrega configurações de visibilidade dos agentes ao abrir o drawer
@@ -244,16 +260,26 @@ export const AgentTerminalDrawer: React.FC<AgentTerminalDrawerProps> = ({
         );
         if (cancelled) return;
         const map: AgentVisibilityMap = { ...DEFAULT_VISIBILITY_MAP };
+        const availMap: AgentAvailabilityMap = {};
         for (const item of res.data?.items || []) {
           if (item.agent_profile in map) {
             map[item.agent_profile] = Boolean(item.is_enabled);
+            availMap[item.agent_profile] = {
+              available: item.available !== false,
+              unavailable_reason: item.unavailable_reason ?? null,
+            };
           }
         }
         setAgentVisibility(map);
+        setAgentAvailability(availMap);
         const firstEnabled =
-          map.opencode !== false
+          map.opencode !== false && availMap.opencode?.available !== false
             ? "opencode"
-            : DRAWER_AGENTS.find((a) => map[a.id] !== false)?.id || "opencode";
+            : DRAWER_AGENTS.find(
+                (a) => map[a.id] !== false && availMap[a.id]?.available !== false
+              )?.id ||
+              DRAWER_AGENTS.find((a) => map[a.id] !== false)?.id ||
+              "opencode";
         setActiveAgent(firstEnabled);
         setHasLoadedSettings(true);
       } catch {
@@ -821,6 +847,8 @@ export const AgentTerminalDrawer: React.FC<AgentTerminalDrawerProps> = ({
                       {DRAWER_AGENTS.map((agent) => {
                         const isEnabled = agentVisibility[agent.id] !== false;
                         const isLastEnabled = isEnabled && enabledAgents.length <= 1;
+                        const avail = agentAvailability[agent.id];
+                        const isUnavailable = avail?.available === false;
                         const IconComp = getProfileIcon(agent.id);
                         return (
                           <div
@@ -839,9 +867,16 @@ export const AgentTerminalDrawer: React.FC<AgentTerminalDrawerProps> = ({
                                       (Padrão)
                                     </span>
                                   )}
+                                  {isUnavailable && (
+                                    <span className="ml-1.5 text-[10px] font-medium text-destructive">
+                                      (Indisponível no host)
+                                    </span>
+                                  )}
                                 </div>
                                 <p className="text-[11px] text-muted-foreground mt-0.5">
-                                  {agent.description}
+                                  {isUnavailable && avail?.unavailable_reason
+                                    ? avail.unavailable_reason
+                                    : agent.description}
                                 </p>
                               </div>
                             </div>

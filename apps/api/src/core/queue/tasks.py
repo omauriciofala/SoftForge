@@ -350,6 +350,20 @@ async def sweep_stalled_toolbox_imports_task(ctx: dict[str, Any]) -> dict[str, A
         }
 
 
+async def sweep_auto_dispatch_and_timeouts_task(ctx: dict[str, Any]) -> dict[str, Any]:
+    """Watchdog cron de DevTasks: detecta timeouts (blocked) e drena fila de auto_execute."""
+    try:
+        from src.slices.dev_tasks.service import sweep_auto_dispatch_and_timeouts
+    except ImportError:
+        return {"status": "slice_unavailable"}
+
+    session_maker = ctx.get("session_maker", AsyncSessionLocal)
+    async with session_maker() as session:
+        result = await sweep_auto_dispatch_and_timeouts(session=session)
+        await session.commit()
+        return result
+
+
 
 
 

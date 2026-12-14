@@ -2,11 +2,14 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   IconAlertCircle,
   IconArrowForwardUp,
+  IconChevronLeft,
+  IconChevronRight,
+  IconChevronsLeft,
+  IconChevronsRight,
   IconDownload,
   IconExternalLink,
   IconFileTypePdf,
   IconLoader2,
-  IconMaximize,
   IconRefresh,
   IconZoomIn,
   IconZoomOut,
@@ -204,11 +207,14 @@ export const ChatPdfViewerModal: React.FC<ChatPdfViewerModalProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [zoom, setZoom] = useState<number>(1);
   const [currentPage, setCurrentPage] = useState<number>(1);
+  const [pageInput, setPageInput] = useState<string>("1");
   const [availableWidth, setAvailableWidth] = useState<number>(DEFAULT_FALLBACK_WIDTH);
   const [retryNonce, setRetryNonce] = useState<number>(0);
 
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const pageElementsRef = useRef<Map<number, HTMLDivElement>>(new Map());
+  const pageInputRef = useRef<HTMLInputElement | null>(null);
+  const skipNextBlurRef = useRef<boolean>(false);
   const rawBytesRef = useRef<Uint8Array | null>(null);
 
   const registerPageElement = useCallback(
@@ -228,6 +234,19 @@ export const ChatPdfViewerModal: React.FC<ChatPdfViewerModalProps> = ({
   );
 
   const effectiveTotalPages = pdfDoc?.numPages ?? pagesMeta.length ?? pageCount ?? 0;
+  const clampedCurrentPage =
+    effectiveTotalPages > 0 ? Math.min(Math.max(currentPage, 1), effectiveTotalPages) : 0;
+
+  useEffect(() => {
+    if (!open || clampedCurrentPage <= 0) {
+      setPageInput("1");
+      return;
+    }
+    if (typeof document !== "undefined" && document.activeElement === pageInputRef.current) {
+      return;
+    }
+    setPageInput(String(clampedCurrentPage));
+  }, [open, clampedCurrentPage]);
 
   const subtitle = useMemo(() => {
     const parts: string[] = [];
@@ -459,6 +478,107 @@ export const ChatPdfViewerModal: React.FC<ChatPdfViewerModalProps> = ({
     setZoom((prev) => Math.min(MAX_ZOOM, Number((prev + ZOOM_STEP).toFixed(2))));
   }, []);
 
+  const goToPage = useCallback(
+    (targetPage: number) => {
+      if (effectiveTotalPages <= 0) return;
+      const clamped = Math.min(Math.max(Math.trunc(targetPage), 1), effectiveTotalPages);
+      setCurrentPage(clamped);
+      setPageInput(String(clamped));
+
+      const container = scrollContainerRef.current;
+      const el = pageElementsRef.current.get(clamped);
+      if (container && el) {
+        const targetTop = Math.max(0, el.offsetTop - container.offsetTop - 16);
+        if (typeof container.scrollTo === "function") {
+          container.scrollTo({ top: targetTop, behavior: "smooth" });
+        } else {
+          container.scrollTop = targetTop;
+        }
+      }
+    },
+    [effectiveTotalPages]
+  );
+
+  const commitPageInput = useCallback(() => {
+    if (skipNextBlurRef.current) {
+      skipNextBlurRef.current = false;
+      return;
+    }
+    const parsed = Number.parseInt(pageInput.trim(), 10);
+    if (Number.isFinite(parsed)) {
+      goToPage(parsed);
+      return;
+    }
+    setPageInput(String(clampedCurrentPage || 1));
+  }, [pageInput, goToPage, clampedCurrentPage]);
+
+  useEffect(() => {
+    if (!open || typeof window === "undefined") return;
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (e.key === "Escape" && target === pageInputRef.current) {
+        e.preventDefault();
+        e.stopPropagation();
+        const isFocused = document.activeElement === pageInputRef.current;
+        skipNextBlurRef.current = isFocused;
+        setPageInput(String(clampedCurrentPage || 1));
+        pageInputRef.current?.blur();
+        return;
+      }
+
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+
+      if (loading || Boolean(error) || effectiveTotalPages <= 0) {
+        return;
+      }
+
+      if (e.key === "PageDown") {
+        if (clampedCurrentPage < effectiveTotalPages) {
+          e.preventDefault();
+          goToPage(clampedCurrentPage + 1);
+        }
+      } else if (e.key === "PageUp") {
+        if (clampedCurrentPage > 1) {
+          e.preventDefault();
+          goToPage(clampedCurrentPage - 1);
+        }
+      } else if (e.key === "+" || e.key === "=") {
+        e.preventDefault();
+        handleZoomIn();
+      } else if (e.key === "-") {
+        e.preventDefault();
+        handleZoomOut();
+      } else if (e.key === "0") {
+        e.preventDefault();
+        handleZoomReset();
+      }
+    };
+
+    window.addEventListener("keydown", handleKeyDown, true);
+    return () => window.removeEventListener("keydown", handleKeyDown, true);
+  }, [
+    open,
+    loading,
+    error,
+    effectiveTotalPages,
+    clampedCurrentPage,
+    goToPage,
+    handleZoomIn,
+    handleZoomOut,
+    handleZoomReset,
+  ]);
+
+  const hasFileActions = Boolean(authUrl || onDownload || onForward);
+
   return (
     <Modal
       open={open}
@@ -468,19 +588,62 @@ export const ChatPdfViewerModal: React.FC<ChatPdfViewerModalProps> = ({
       title={fileName || "Documento PDF"}
       subtitle={subtitle}
       icon={<IconFileTypePdf size={18} />}
-      bodyClassName="p-0 flex flex-col overflow-hidden"
+      bodyClassName="p-0 flex flex-col overflow-hidden min-h-0"
       headerActions={
-        <div className="flex items-center gap-1.5">
+        <div data-testid="chat-pdf-viewer-toolbar" className="flex items-center gap-1.5">
+          <div className="flex items-center rounded-md border border-border bg-muted/40 p-0.5">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={handleZoomOut}
+              disabled={loading || Boolean(error) || zoom <= MIN_ZOOM}
+              aria-label="Diminuir zoom"
+              title="Diminuir zoom (-)"
+              className="h-7 w-7 p-0"
+            >
+              <IconZoomOut size={14} />
+            </Button>
+            <Button
+              type="button"
+              variant={zoom === 1 ? "secondary" : "ghost"}
+              size="sm"
+              onClick={handleZoomReset}
+              disabled={loading || Boolean(error)}
+              aria-label="Ajustar à largura"
+              title="Ajustar à largura (100%)"
+              className="h-7 min-w-[48px] px-2 font-mono text-[11px] tabular-nums"
+            >
+              {Math.round(zoom * 100)}%
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={handleZoomIn}
+              disabled={loading || Boolean(error) || zoom >= MAX_ZOOM}
+              aria-label="Aumentar zoom"
+              title="Aumentar zoom (+)"
+              className="h-7 w-7 p-0"
+            >
+              <IconZoomIn size={14} />
+            </Button>
+          </div>
+
+          {hasFileActions && <span aria-hidden="true" className="mx-0.5 h-5 w-px bg-border" />}
+
           {authUrl && (
             <Button
               type="button"
               variant="outline"
               size="sm"
               onClick={handleOpenNewTab}
-              className="gap-1.5"
+              aria-label="Abrir"
+              title="Abrir em nova aba"
+              className="h-8 gap-1.5 px-2 lg:px-2.5"
             >
               <IconExternalLink size={14} />
-              <span>Abrir</span>
+              <span className="hidden lg:inline">Abrir</span>
             </Button>
           )}
           {onDownload && (
@@ -489,10 +652,12 @@ export const ChatPdfViewerModal: React.FC<ChatPdfViewerModalProps> = ({
               variant="outline"
               size="sm"
               onClick={onDownload}
-              className="gap-1.5"
+              aria-label="Baixar"
+              title="Baixar PDF"
+              className="h-8 gap-1.5 px-2 lg:px-2.5"
             >
               <IconDownload size={14} />
-              <span>Baixar</span>
+              <span className="hidden lg:inline">Baixar</span>
             </Button>
           )}
           {onForward && (
@@ -504,72 +669,129 @@ export const ChatPdfViewerModal: React.FC<ChatPdfViewerModalProps> = ({
                 onClose();
                 onForward();
               }}
-              className="gap-1.5"
+              aria-label="Encaminhar"
+              title="Encaminhar PDF"
+              className="h-8 gap-1.5 px-2 lg:px-2.5"
             >
               <IconArrowForwardUp size={14} />
-              <span>Encaminhar</span>
+              <span className="hidden lg:inline">Encaminhar</span>
             </Button>
           )}
         </div>
       }
-      subHeader={
+      footer={
         <div
-          data-testid="chat-pdf-viewer-subheader"
-          className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 text-xs"
+          data-testid="chat-pdf-viewer-footer"
+          className="flex w-full items-center justify-center gap-1.5 text-xs"
         >
-          <span
-            data-testid="chat-pdf-page-indicator"
-            className="font-mono text-xs text-muted-foreground tabular-nums"
-          >
-            {loading
-              ? "Carregando documento..."
-              : error
-              ? "Falha ao renderizar"
-              : effectiveTotalPages > 0
-              ? `Página ${Math.min(Math.max(currentPage, 1), effectiveTotalPages)} de ${effectiveTotalPages}`
-              : "Documento PDF"}
-          </span>
+          {loading ? (
+            <span
+              data-testid="chat-pdf-page-indicator"
+              className="font-mono text-xs text-muted-foreground tabular-nums"
+            >
+              Carregando documento...
+            </span>
+          ) : error ? (
+            <span
+              data-testid="chat-pdf-page-indicator"
+              className="font-mono text-xs text-muted-foreground tabular-nums"
+            >
+              Falha ao renderizar
+            </span>
+          ) : effectiveTotalPages > 0 ? (
+            <>
+              <span
+                data-testid="chat-pdf-page-indicator"
+                aria-live="polite"
+                className="sr-only"
+              >
+                {`Página ${clampedCurrentPage} de ${effectiveTotalPages}`}
+              </span>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => goToPage(1)}
+                disabled={clampedCurrentPage <= 1 || effectiveTotalPages <= 1}
+                aria-label="Primeira página"
+                title="Primeira página"
+                className="h-7 w-7 p-0"
+              >
+                <IconChevronsLeft size={14} />
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => goToPage(clampedCurrentPage - 1)}
+                disabled={clampedCurrentPage <= 1 || effectiveTotalPages <= 1}
+                aria-label="Página anterior"
+                title="Página anterior (PageUp)"
+                className="h-7 w-7 p-0"
+              >
+                <IconChevronLeft size={14} />
+              </Button>
 
-          <div className="flex items-center gap-1">
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={handleZoomOut}
-              disabled={loading || Boolean(error) || zoom <= MIN_ZOOM}
-              aria-label="Diminuir zoom"
-              title="Diminuir zoom"
-              className="h-7 w-7 p-0"
+              <div className="flex items-center gap-1.5 px-1 font-mono text-xs text-muted-foreground tabular-nums">
+                <span aria-hidden="true">Página</span>
+                <input
+                  ref={pageInputRef}
+                  type="text"
+                  inputMode="numeric"
+                  aria-label="Ir para página"
+                  data-testid="chat-pdf-page-input"
+                  value={pageInput}
+                  disabled={effectiveTotalPages <= 1}
+                  onChange={(e) => {
+                    skipNextBlurRef.current = false;
+                    setPageInput(e.target.value.replace(/[^0-9]/g, ""));
+                  }}
+                  onBlur={commitPageInput}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      commitPageInput();
+                      pageInputRef.current?.blur();
+                    }
+                  }}
+                  className="h-7 w-12 rounded-md border border-input bg-background px-1.5 text-center font-mono text-xs text-foreground tabular-nums focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60"
+                />
+                <span aria-hidden="true">de {effectiveTotalPages}</span>
+              </div>
+
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => goToPage(clampedCurrentPage + 1)}
+                disabled={clampedCurrentPage >= effectiveTotalPages || effectiveTotalPages <= 1}
+                aria-label="Próxima página"
+                title="Próxima página (PageDown)"
+                className="h-7 w-7 p-0"
+              >
+                <IconChevronRight size={14} />
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => goToPage(effectiveTotalPages)}
+                disabled={clampedCurrentPage >= effectiveTotalPages || effectiveTotalPages <= 1}
+                aria-label="Última página"
+                title="Última página"
+                className="h-7 w-7 p-0"
+              >
+                <IconChevronsRight size={14} />
+              </Button>
+            </>
+          ) : (
+            <span
+              data-testid="chat-pdf-page-indicator"
+              className="font-mono text-xs text-muted-foreground tabular-nums"
             >
-              <IconZoomOut size={14} />
-            </Button>
-            <Button
-              type="button"
-              variant={zoom === 1 ? "secondary" : "outline"}
-              size="sm"
-              onClick={handleZoomReset}
-              disabled={loading || Boolean(error)}
-              aria-label="Ajustar à largura"
-              title="Ajustar à largura (100%)"
-              className="h-7 px-2.5 text-[11px] gap-1 tabular-nums"
-            >
-              <IconMaximize size={13} />
-              <span>{Math.round(zoom * 100)}%</span>
-              <span className="hidden sm:inline">· Ajustar à largura</span>
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={handleZoomIn}
-              disabled={loading || Boolean(error) || zoom >= MAX_ZOOM}
-              aria-label="Aumentar zoom"
-              title="Aumentar zoom"
-              className="h-7 w-7 p-0"
-            >
-              <IconZoomIn size={14} />
-            </Button>
-          </div>
+              Documento PDF
+            </span>
+          )}
         </div>
       }
     >
@@ -577,12 +799,12 @@ export const ChatPdfViewerModal: React.FC<ChatPdfViewerModalProps> = ({
         ref={scrollContainerRef}
         onScroll={handleScroll}
         data-testid="chat-pdf-viewer-scroll"
-        className="flex-1 min-h-[78vh] overflow-y-auto bg-muted/40 px-4 py-4"
+        className="flex-1 min-h-0 overflow-y-auto bg-muted/40 px-4 py-4"
       >
         {loading && (
           <div
             data-testid="chat-pdf-viewer-loading"
-            className="flex min-h-[70vh] flex-col items-center justify-center gap-2 text-xs text-muted-foreground"
+            className="flex min-h-[60vh] flex-col items-center justify-center gap-2 text-xs text-muted-foreground"
           >
             <IconLoader2 className="h-6 w-6 animate-spin text-primary" />
             <span>Carregando PDF...</span>
@@ -624,7 +846,7 @@ export const ChatPdfViewerModal: React.FC<ChatPdfViewerModalProps> = ({
         )}
 
         {!loading && !error && pdfDoc && pagesMeta.length > 0 && (
-          <div data-testid="chat-pdf-viewer-pages" className="space-y-4 pb-4">
+          <div data-testid="chat-pdf-viewer-pages" className="space-y-4 pb-4 min-h-[65vh]">
             {pagesMeta.map((meta) => (
               <PdfPageCanvas
                 key={meta.pageNumber}

@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { getRegisteredFeatures, resolveFeatureBySlug } from "@/features/registry";
 import { ToolBoxView } from "../ToolBoxView";
 import { toolboxApi } from "../toolboxApi";
 
@@ -263,5 +264,106 @@ describe("ToolBox — Rotas /api/v1, Resiliência e Telas", () => {
       expect(screen.getByText("Nenhuma importação encontrada")).toBeTruthy();
     });
     htmlView.unmount();
+  });
+
+  it("propaga toolbox, toolbox_conta_azul e toolbox_conexoes (com subNav) no registry na ordem 1 -> 2 -> 3", () => {
+    const features = getRegisteredFeatures();
+    const toolboxFeatures = features.filter((f) => f.appId === "toolbox");
+    expect(toolboxFeatures.map((f) => ({ id: f.id, slug: f.slug, order: f.order }))).toEqual([
+      { id: "toolbox", slug: "importar-emails", order: 1 },
+      { id: "toolbox_conta_azul", slug: "conta-azul", order: 2 },
+      { id: "toolbox_conexoes", slug: "conexoes", order: 3 },
+    ]);
+
+    expect(resolveFeatureBySlug("conta-azul", features, "toolbox")?.id).toBe("toolbox_conta_azul");
+    const conexoesMeta = resolveFeatureBySlug("conexoes", features, "toolbox");
+    expect(conexoesMeta?.id).toBe("toolbox_conexoes");
+    expect(conexoesMeta?.subNav?.[0]?.items.map((item) => item.id)).toEqual([
+      "todas",
+      "email",
+      "conta-azul",
+    ]);
+  });
+
+  it("separa Visão Geral, E-mail (+ Google OAuth) e Conta Azul (+ Conta Azul OAuth) nas sub-rotas de /tools/conexoes", async () => {
+    mockGet.mockImplementation(async (url: string) => {
+      if (url.endsWith("/oauth/google/config")) {
+        return {
+          data: {
+            server_configured: false,
+            workspace_override_configured: false,
+            effective_configured: false,
+            is_enabled: true,
+            redirect_uri: "https://sf.redepronta.com/api/v1/toolbox/oauth/google/callback",
+          },
+        };
+      }
+      if (url.endsWith("/oauth/conta-azul/config")) {
+        return {
+          data: {
+            server_configured: false,
+            workspace_override_configured: false,
+            effective_configured: false,
+            is_enabled: true,
+            redirect_uri: "https://sf.redepronta.com/api/v1/toolbox/oauth/conta-azul/callback",
+          },
+        };
+      }
+      return { data: [] };
+    });
+
+    // 1. /tools/conexoes/todas: lista unificada sem cards OAuth empilhados
+    mockSegments = ["tools", "conexoes", "todas"];
+    const viewAll = renderToolBox();
+    expect(screen.getByText("Conexões Salvas")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Conectar E-mail" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Conectar Conta Azul" })).toBeTruthy();
+    await waitFor(() => {
+      expect(mockGet).toHaveBeenCalledWith("/api/v1/workspaces/ws-tb-1/toolbox/connections");
+      expect(mockGet).toHaveBeenCalledWith(
+        "/api/v1/workspaces/ws-tb-1/toolbox/conta-azul/connections"
+      );
+    });
+    expect(screen.queryByText("Credenciais Google OAuth 2.0 do Workspace")).toBeNull();
+    expect(screen.queryByText("Credenciais Conta Azul OAuth 2.0 (API v2)")).toBeNull();
+    viewAll.unmount();
+
+    // 2. /tools/conexoes/email: apenas E-mail + Google OAuth
+    mockGet.mockClear();
+    mockSegments = ["tools", "conexoes", "email"];
+    const viewMail = renderToolBox();
+    expect(screen.getByText("Conexões de E-mail")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Conectar E-mail" })).toBeTruthy();
+    await waitFor(() => {
+      expect(mockGet).toHaveBeenCalledWith("/api/v1/workspaces/ws-tb-1/toolbox/connections");
+      expect(mockGet).toHaveBeenCalledWith(
+        "/api/v1/workspaces/ws-tb-1/toolbox/oauth/google/config"
+      );
+    });
+    expect(screen.getByText("Credenciais Google OAuth 2.0 do Workspace")).toBeTruthy();
+    expect(screen.queryByText("Credenciais Conta Azul OAuth 2.0 (API v2)")).toBeNull();
+    expect(mockGet).not.toHaveBeenCalledWith(
+      "/api/v1/workspaces/ws-tb-1/toolbox/conta-azul/connections"
+    );
+    viewMail.unmount();
+
+    // 3. /tools/conexoes/conta-azul: apenas Conta Azul + Conta Azul OAuth
+    mockGet.mockClear();
+    mockSegments = ["tools", "conexoes", "conta-azul"];
+    const viewCa = renderToolBox();
+    expect(screen.getByText("Conexões Conta Azul")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Conectar Conta Azul" })).toBeTruthy();
+    await waitFor(() => {
+      expect(mockGet).toHaveBeenCalledWith(
+        "/api/v1/workspaces/ws-tb-1/toolbox/conta-azul/connections"
+      );
+      expect(mockGet).toHaveBeenCalledWith(
+        "/api/v1/workspaces/ws-tb-1/toolbox/oauth/conta-azul/config"
+      );
+    });
+    expect(screen.getByText("Credenciais Conta Azul OAuth 2.0 (API v2)")).toBeTruthy();
+    expect(screen.queryByText("Credenciais Google OAuth 2.0 do Workspace")).toBeNull();
+    expect(mockGet).not.toHaveBeenCalledWith("/api/v1/workspaces/ws-tb-1/toolbox/connections");
+    viewCa.unmount();
   });
 });

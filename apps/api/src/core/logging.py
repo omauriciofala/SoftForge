@@ -12,6 +12,9 @@ _QUERY_SECRET_RE = re.compile(
     r"([?&](?:token|access_token|refresh_token|apikey|api_key|secret)=)([^&\s\"']+)",
     re.IGNORECASE,
 )
+_SF_KEY_RE = re.compile(r"\bsf_(?:live|test)_[A-Za-z0-9_\-]{6,}\b")
+_BEARER_RE = re.compile(r"(Bearer\s+)([A-Za-z0-9\-_\.=]+)", re.IGNORECASE)
+_X_API_KEY_RE = re.compile(r"(X-API-Key\s*[:=]\s*)([^\s,;\"']+)", re.IGNORECASE)
 
 
 def redact_url_query_secrets(text: str) -> str:
@@ -19,6 +22,23 @@ def redact_url_query_secrets(text: str) -> str:
     if not text or ("=" not in text):
         return text
     return _QUERY_SECRET_RE.sub(r"\1[REDACTED]", text)
+
+
+def redact_secrets(text: str) -> str:
+    """Mascara chaves de API SoftForge (`sf_live_*`), headers Bearer/X-API-Key e query strings sensíveis."""
+    if not text:
+        return text
+    cleaned = redact_url_query_secrets(text)
+    cleaned = _BEARER_RE.sub(r"\1[REDACTED]", cleaned)
+    cleaned = _X_API_KEY_RE.sub(r"\1[REDACTED]", cleaned)
+    cleaned = _SF_KEY_RE.sub("sf_[REDACTED]", cleaned)
+    return cleaned
+
+
+def _redact_log_record(record: Any) -> None:
+    msg = record.get("message")
+    if isinstance(msg, str):
+        record["message"] = redact_secrets(msg)
 
 
 class InterceptHandler(logging.Handler):
@@ -37,14 +57,15 @@ class InterceptHandler(logging.Handler):
             frame = frame.f_back
             depth += 1
 
-        safe_msg = redact_url_query_secrets(record.getMessage())
+        safe_msg = redact_secrets(record.getMessage())
         logger.opt(depth=depth, exception=record.exc_info).log(level, safe_msg)
 
 
 def setup_logging() -> None:
     """Configura o sistema de logging do projeto."""
-    # Remove handlers padrão
+    # Remove handlers padrão e registra patcher global de redação de segredos
     logger.remove()
+    logger.configure(patcher=_redact_log_record)
 
     if settings.LOG_FORMAT == "json":
         # Formato JSON para produção (fácil de analisar por agentes e ferramentas)
@@ -83,7 +104,7 @@ def setup_logging() -> None:
             record = message.record
             recorder.record(
                 level=record["level"].name,
-                message=record["message"],
+                message=redact_secrets(record["message"]),
                 module=record["name"],
                 line=record["line"],
             )
@@ -97,4 +118,4 @@ def setup_logging() -> None:
         logging.getLogger(uvicorn_logger).propagate = False
 
 
-__all__ = ["logger", "setup_logging"]
+__all__ = ["logger", "redact_secrets", "setup_logging"]

@@ -11,6 +11,7 @@ import {
   writeCachedPublicBranding,
 } from "./core/theme";
 import { AuthProvider, useAuth } from "./features/auth/AuthContext";
+import { AppVersionUpdateBanner } from "./components/AppVersionUpdateBanner";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { useGlobalSaveShortcut } from "./components/ui/button";
 import { AuthForms } from "./features/auth/AuthForms";
@@ -297,6 +298,7 @@ const AppContent: React.FC = () => {
     <WorkspaceProvider>
       <ThemeProvider>
         <AuthenticatedShell onOpenDocs={openDocs} />
+        <AppVersionUpdateBanner />
       </ThemeProvider>
     </WorkspaceProvider>
   );

@@ -19,6 +19,10 @@ class TerminalProfileInfo(BaseModel):
     default_cwd: str = Field(..., description="Diretório de trabalho inicial padrão")
     badge: str = Field(..., description="Rótulo curto de categoria (Agente IA, Host Linux, Container)")
     available: bool = Field(True, description="Indica se o perfil está disponível neste ambiente")
+    unavailable_reason: str | None = Field(
+        default=None,
+        description="Motivo objetivo da indisponibilidade quando available=False",
+    )
 
 
 class TerminalAllowedCwd(BaseModel):
@@ -214,6 +218,14 @@ class TerminalAgentSettingItem(BaseModel):
     )
     is_enabled: bool = Field(
         ..., description="Indica se o agente está habilitado e visível no drawer do workspace"
+    )
+    available: bool = Field(
+        default=True,
+        description="Indica se o executável do perfil está disponível na ponte PTY do host",
+    )
+    unavailable_reason: str | None = Field(
+        default=None,
+        description="Motivo objetivo quando available=False",
     )
 
 
