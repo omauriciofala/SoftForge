@@ -70,6 +70,7 @@ KNOWN_SLICES: list[str] = [
     "themes",
     "design_system",
     "profile",
+    "carroz",
 ]
 
 APP_LABELS: dict[str, str] = {
@@ -83,6 +84,7 @@ APP_LABELS: dict[str, str] = {
     "arquivos": "Arquivos",
     "toolbox": "ToolBox",
     "agentico": "Agêntico",
+    "carroz": "Carroz",
 }
 
 SLICE_APP_MAP: dict[str, str] = {
@@ -101,6 +103,7 @@ SLICE_APP_MAP: dict[str, str] = {
     "knowledge": "agentico",
     "mcp": "agentico",
     "terminal": "agentico",
+    "carroz": "carroz",
 }
 
 
