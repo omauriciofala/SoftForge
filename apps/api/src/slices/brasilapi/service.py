@@ -14,6 +14,9 @@ from src.slices.brasilapi.schemas import (
     BrasilApiContactEnrichRequest,
     BrasilApiDddResponse,
     BrasilApiFeriadoItem,
+    BrasilApiFipeBrandItem,
+    BrasilApiFipeModelItem,
+    BrasilApiFipePriceItem,
     BrasilApiIbgeMunicipioItem,
     BrasilApiIbgeUfItem,
     BrasilApiSocioItem,
@@ -212,6 +215,13 @@ def get_brasilapi_status() -> BrasilApiStatusResponse:
                 "endpoint": "/api/v1/brasilapi/ibge/uf",
                 "ttl": "30d",
                 "description": "Unidades Federativas e códigos oficiais IBGE de todos os municípios.",
+            },
+            {
+                "id": "fipe",
+                "name": "Tabela FIPE (Veículos)",
+                "endpoint": "/api/v1/brasilapi/fipe/preco/{codigo_fipe}",
+                "ttl": "6h",
+                "description": "Marcas, modelos e valores de referência da Tabela FIPE para carros, motos e caminhões.",
             },
         ],
     )
@@ -521,6 +531,177 @@ async def lookup_ibge_municipios(uf: str) -> list[BrasilApiIbgeMunicipioItem]:
     if items:
         _cache_set(cache_key, items, ttl_seconds=86400 * 30)
     return [BrasilApiIbgeMunicipioItem(**m) for m in items]
+
+
+_FIPE_ALLOWED_TYPES = {"carros", "motos", "caminhoes"}
+_FIPE_CACHE_TTL_SECONDS = 6 * 3600
+
+
+def _validate_fipe_vehicle_type(vehicle_type: str) -> str:
+    clean = (vehicle_type or "").strip().lower()
+    if clean not in _FIPE_ALLOWED_TYPES:
+        raise AppException(
+            message="Tipo de veículo FIPE inválido. Use 'carros', 'motos' ou 'caminhoes'.",
+            status_code=400,
+            code="INVALID_FIPE_TYPE",
+        )
+    return clean
+
+
+def _parse_brl_price_to_cents(raw_value: str | None) -> int | None:
+    if not raw_value:
+        return None
+    digits = "".join(ch for ch in str(raw_value) if ch.isdigit())
+    if not digits:
+        return None
+    try:
+        return int(digits)
+    except ValueError:
+        return None
+
+
+async def lookup_fipe_brands(vehicle_type: str) -> list[BrasilApiFipeBrandItem]:
+    clean_type = _validate_fipe_vehicle_type(vehicle_type)
+    cache_key = f"fipe:brands:{clean_type}"
+    cached = _cache_get(cache_key)
+    if cached is not None:
+        return [BrasilApiFipeBrandItem(**item) for item in cached]
+
+    try:
+        async with httpx.AsyncClient(timeout=12.0) as client:
+            resp = await client.get(f"{BRASILAPI_BASE_URL}/fipe/marcas/v1/{clean_type}")
+    except Exception as exc:
+        raise AppException(
+            message=f"Falha ao conectar na BrasilAPI (FIPE Marcas): {exc}",
+            status_code=502,
+            code="BRASILAPI_UNAVAILABLE",
+        ) from exc
+
+    if resp.status_code == 404:
+        raise NotFoundException(message=f"Marcas FIPE não encontradas para '{clean_type}'.")
+    if resp.status_code >= 400:
+        raise AppException(
+            message="Não foi possível consultar marcas FIPE na BrasilAPI.",
+            status_code=502,
+            code="FIPE_LOOKUP_FAILED",
+        )
+
+    raw = resp.json()
+    items = [
+        {"nome": str(row.get("nome") or "").strip(), "valor": str(row.get("valor") or "").strip()}
+        for row in (raw if isinstance(raw, list) else [])
+        if isinstance(row, dict) and row.get("nome") and row.get("valor")
+    ]
+    _cache_set(cache_key, items, ttl_seconds=_FIPE_CACHE_TTL_SECONDS)
+    return [BrasilApiFipeBrandItem(**item) for item in items]
+
+
+async def lookup_fipe_models(vehicle_type: str, brand_code: str) -> list[BrasilApiFipeModelItem]:
+    clean_type = _validate_fipe_vehicle_type(vehicle_type)
+    clean_brand = (brand_code or "").strip()
+    if not clean_brand:
+        raise AppException(
+            message="Código da marca FIPE é obrigatório.",
+            status_code=400,
+            code="INVALID_FIPE_BRAND",
+        )
+
+    cache_key = f"fipe:models:{clean_type}:{clean_brand}"
+    cached = _cache_get(cache_key)
+    if cached is not None:
+        return [BrasilApiFipeModelItem(**item) for item in cached]
+
+    try:
+        async with httpx.AsyncClient(timeout=12.0) as client:
+            resp = await client.get(
+                f"{BRASILAPI_BASE_URL}/fipe/veiculos/v1/{clean_type}/{clean_brand}"
+            )
+    except Exception as exc:
+        raise AppException(
+            message=f"Falha ao conectar na BrasilAPI (FIPE Veículos): {exc}",
+            status_code=502,
+            code="BRASILAPI_UNAVAILABLE",
+        ) from exc
+
+    if resp.status_code == 404:
+        raise NotFoundException(
+            message=f"Modelos FIPE não encontrados para marca '{clean_brand}'."
+        )
+    if resp.status_code >= 400:
+        raise AppException(
+            message="Não foi possível consultar modelos FIPE na BrasilAPI.",
+            status_code=502,
+            code="FIPE_LOOKUP_FAILED",
+        )
+
+    raw = resp.json()
+    items = [
+        {"modelo": str(row.get("modelo") or "").strip()}
+        for row in (raw if isinstance(raw, list) else [])
+        if isinstance(row, dict) and row.get("modelo")
+    ]
+    _cache_set(cache_key, items, ttl_seconds=_FIPE_CACHE_TTL_SECONDS)
+    return [BrasilApiFipeModelItem(**item) for item in items]
+
+
+async def lookup_fipe_price(fipe_code: str) -> list[BrasilApiFipePriceItem]:
+    clean_code = (fipe_code or "").strip()
+    if not clean_code:
+        raise AppException(
+            message="Código FIPE é obrigatório.",
+            status_code=400,
+            code="INVALID_FIPE_CODE",
+        )
+
+    cache_key = f"fipe:price:{clean_code}"
+    cached = _cache_get(cache_key)
+    if cached is not None:
+        return [BrasilApiFipePriceItem(**item) for item in cached]
+
+    try:
+        async with httpx.AsyncClient(timeout=12.0) as client:
+            resp = await client.get(f"{BRASILAPI_BASE_URL}/fipe/preco/v1/{clean_code}")
+    except Exception as exc:
+        raise AppException(
+            message=f"Falha ao conectar na BrasilAPI (FIPE Preço): {exc}",
+            status_code=502,
+            code="BRASILAPI_UNAVAILABLE",
+        ) from exc
+
+    if resp.status_code == 404:
+        raise NotFoundException(message=f"Código FIPE '{clean_code}' não encontrado.")
+    if resp.status_code >= 400:
+        raise AppException(
+            message="Não foi possível consultar o preço FIPE na BrasilAPI.",
+            status_code=502,
+            code="FIPE_LOOKUP_FAILED",
+        )
+
+    raw = resp.json()
+    items: list[dict[str, Any]] = []
+    for row in raw if isinstance(raw, list) else []:
+        if not isinstance(row, dict):
+            continue
+        valor_str = str(row.get("valor") or "").strip()
+        items.append(
+            {
+                "valor": valor_str,
+                "marca": str(row.get("marca") or "").strip(),
+                "modelo": str(row.get("modelo") or "").strip(),
+                "ano_modelo": int(row.get("anoModelo") or row.get("ano_modelo") or 0),
+                "combustivel": str(row.get("combustivel") or "").strip(),
+                "codigo_fipe": str(row.get("codigoFipe") or row.get("codigo_fipe") or clean_code).strip(),
+                "mes_referencia": str(row.get("mesReferencia") or row.get("mes_referencia") or "").strip(),
+                "tipo_veiculo": row.get("tipoVeiculo") if row.get("tipoVeiculo") is not None else row.get("tipo_veiculo"),
+                "sigla_combustivel": row.get("siglaCombustivel") or row.get("sigla_combustivel"),
+                "price_cents": _parse_brl_price_to_cents(valor_str),
+            }
+        )
+    if not items:
+        raise NotFoundException(message=f"Nenhum preço encontrado para o código FIPE '{clean_code}'.")
+
+    _cache_set(cache_key, items, ttl_seconds=_FIPE_CACHE_TTL_SECONDS)
+    return [BrasilApiFipePriceItem(**item) for item in items]
 
 
 async def enrich_conversa_contact_via_brasilapi(

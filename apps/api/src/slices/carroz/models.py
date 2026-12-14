@@ -1,0 +1,358 @@
+from __future__ import annotations
+
+import uuid
+from datetime import date, datetime
+
+from sqlalchemy import (
+    BigInteger,
+    Boolean,
+    Date,
+    DateTime,
+    ForeignKey,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+    Uuid,
+)
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from src.core.database import Base
+from src.slices.pessoas.models import PessoasPerson  # noqa: F401
+from src.slices.storage.models import StoredFile  # noqa: F401
+from src.slices.workspaces.models import Workspace  # noqa: F401
+
+
+class CarrozStore(Base):
+    """Revenda de veículos (tenant white-label) vinculada a um workspace."""
+
+    __tablename__ = "carroz_stores"
+    __table_args__ = (
+        UniqueConstraint("workspace_id", name="uq_carroz_stores_workspace_id"),
+        UniqueConstraint("slug", name="uq_carroz_stores_slug"),
+    )
+
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    name: Mapped[str] = mapped_column(String(140), nullable=False)
+    slug: Mapped[str] = mapped_column(String(120), index=True, nullable=False)
+    cnpj: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    whatsapp: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    phone: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    email: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    city: Mapped[str | None] = mapped_column(String(120), index=True, nullable=True)
+    state: Mapped[str | None] = mapped_column(String(10), index=True, nullable=True)
+    address: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    logo_file_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("stored_files.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    status: Mapped[str] = mapped_column(
+        String(20),
+        default="active",
+        index=True,
+        nullable=False,
+    )  # active | suspended
+    suspended_reason: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    is_marketplace_visible: Mapped[bool] = mapped_column(
+        Boolean,
+        default=True,
+        index=True,
+        nullable=False,
+    )
+
+    vehicles: Mapped[list[CarrozVehicle]] = relationship(
+        "CarrozVehicle",
+        back_populates="store",
+        cascade="all, delete-orphan",
+    )
+
+
+class CarrozVehicle(Base):
+    """Unidade automotiva no estoque da revenda."""
+
+    __tablename__ = "carroz_vehicles"
+    __table_args__ = (
+        UniqueConstraint("store_id", "slug", name="uq_carroz_vehicles_store_slug"),
+    )
+
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    store_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("carroz_stores.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    slug: Mapped[str] = mapped_column(String(180), index=True, nullable=False)
+    status: Mapped[str] = mapped_column(
+        String(20),
+        default="preparation",
+        index=True,
+        nullable=False,
+    )  # preparation | available | reserved | sold
+    vehicle_type: Mapped[str] = mapped_column(
+        String(20),
+        default="carros",
+        nullable=False,
+    )  # carros | motos | caminhoes
+    brand: Mapped[str] = mapped_column(String(80), index=True, nullable=False)
+    model: Mapped[str] = mapped_column(String(120), index=True, nullable=False)
+    version: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    manufacture_year: Mapped[int] = mapped_column(Integer, nullable=False)
+    model_year: Mapped[int] = mapped_column(Integer, index=True, nullable=False)
+    color: Mapped[str | None] = mapped_column(String(60), nullable=True)
+    fuel: Mapped[str | None] = mapped_column(String(60), nullable=True)
+    transmission: Mapped[str | None] = mapped_column(String(60), nullable=True)
+    mileage_km: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    plate: Mapped[str | None] = mapped_column(String(16), index=True, nullable=True)
+    renavam: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    chassis: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    fipe_code: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    fipe_price_cents: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    fipe_reference_month: Mapped[str | None] = mapped_column(String(60), nullable=True)
+    asking_price_cents: Mapped[int] = mapped_column(BigInteger, default=0, nullable=False)
+    acquisition_cost_cents: Mapped[int] = mapped_column(BigInteger, default=0, nullable=False)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    origin_sale_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        index=True,
+        nullable=True,
+    )
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    store: Mapped[CarrozStore] = relationship("CarrozStore", back_populates="vehicles")
+    photos: Mapped[list[CarrozVehiclePhoto]] = relationship(
+        "CarrozVehiclePhoto",
+        back_populates="vehicle",
+        cascade="all, delete-orphan",
+        order_by="CarrozVehiclePhoto.sort_order",
+    )
+    costs: Mapped[list[CarrozVehicleCost]] = relationship(
+        "CarrozVehicleCost",
+        back_populates="vehicle",
+        cascade="all, delete-orphan",
+    )
+
+
+class CarrozVehiclePhoto(Base):
+    """Foto vinculada ao veículo e armazenada via fatia Storage."""
+
+    __tablename__ = "carroz_vehicle_photos"
+
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    vehicle_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("carroz_vehicles.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    stored_file_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("stored_files.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    sort_order: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    is_cover: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+
+    vehicle: Mapped[CarrozVehicle] = relationship("CarrozVehicle", back_populates="photos")
+
+
+class CarrozVehicleCost(Base):
+    """Custo operacional vinculado a um veículo (preparação, documentação, outros)."""
+
+    __tablename__ = "carroz_vehicle_costs"
+
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    vehicle_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("carroz_vehicles.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    category: Mapped[str] = mapped_column(
+        String(30),
+        default="preparation",
+        index=True,
+        nullable=False,
+    )  # acquisition | preparation | documentation | other
+    description: Mapped[str] = mapped_column(String(200), nullable=False)
+    amount_cents: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    incurred_at: Mapped[date] = mapped_column(Date, default=date.today, nullable=False)
+    supplier_pessoa_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("pessoas_persons.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+
+    vehicle: Mapped[CarrozVehicle] = relationship("CarrozVehicle", back_populates="costs")
+
+
+class CarrozLead(Base):
+    """Lead interessado capturado pela vitrine ou cadastrado manualmente."""
+
+    __tablename__ = "carroz_leads"
+
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    store_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("carroz_stores.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    vehicle_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("carroz_vehicles.id", ondelete="SET NULL"),
+        index=True,
+        nullable=True,
+    )
+    pessoa_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("pessoas_persons.id", ondelete="SET NULL"),
+        index=True,
+        nullable=True,
+    )
+    name: Mapped[str] = mapped_column(String(160), nullable=False)
+    phone: Mapped[str] = mapped_column(String(40), nullable=False)
+    email: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    source: Mapped[str] = mapped_column(
+        String(20),
+        default="manual",
+        index=True,
+        nullable=False,
+    )  # marketplace | storefront | manual
+    stage: Mapped[str] = mapped_column(
+        String(20),
+        default="new",
+        index=True,
+        nullable=False,
+    )  # new | contacted | negotiation | won | lost
+
+
+class CarrozProposal(Base):
+    """Proposta comercial para um veículo, podendo incluir troca."""
+
+    __tablename__ = "carroz_proposals"
+
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    store_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("carroz_stores.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    vehicle_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("carroz_vehicles.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    lead_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("carroz_leads.id", ondelete="SET NULL"),
+        index=True,
+        nullable=True,
+    )
+    offered_price_cents: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    financing_requested: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    has_trade_in: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    trade_in_description: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    trade_in_year: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    trade_in_mileage_km: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    trade_in_estimated_cents: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    status: Mapped[str] = mapped_column(
+        String(20),
+        default="pending",
+        index=True,
+        nullable=False,
+    )  # pending | accepted | rejected | expired
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class CarrozSale(Base):
+    """Registro de fechamento de venda de veículo com comissão manual e troca opcional."""
+
+    __tablename__ = "carroz_sales"
+    __table_args__ = (
+        UniqueConstraint("vehicle_id", name="uq_carroz_sales_vehicle_id"),
+    )
+
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    store_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("carroz_stores.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    vehicle_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("carroz_vehicles.id", ondelete="RESTRICT"),
+        index=True,
+        nullable=False,
+    )
+    buyer_pessoa_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("pessoas_persons.id", ondelete="RESTRICT"),
+        index=True,
+        nullable=False,
+    )
+    seller_pessoa_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("pessoas_persons.id", ondelete="SET NULL"),
+        index=True,
+        nullable=True,
+    )
+    proposal_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("carroz_proposals.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    sale_price_cents: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    commission_cents: Mapped[int] = mapped_column(BigInteger, default=0, nullable=False)
+    payment_method: Mapped[str] = mapped_column(String(60), default="pix", nullable=False)
+    has_trade_in: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    trade_in_value_cents: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    trade_in_vehicle_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("carroz_vehicles.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    sold_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)

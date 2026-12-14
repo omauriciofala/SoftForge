@@ -80,6 +80,28 @@ class BrasilApiIbgeMunicipioItem(BaseModel):
     codigo_ibge: str
 
 
+class BrasilApiFipeBrandItem(BaseModel):
+    nome: str
+    valor: str
+
+
+class BrasilApiFipeModelItem(BaseModel):
+    modelo: str
+
+
+class BrasilApiFipePriceItem(BaseModel):
+    valor: str
+    marca: str
+    modelo: str
+    ano_modelo: int
+    combustivel: str
+    codigo_fipe: str
+    mes_referencia: str
+    tipo_veiculo: int | None = None
+    sigla_combustivel: str | None = None
+    price_cents: int | None = None
+
+
 class BrasilApiContactEnrichRequest(BaseModel):
     cnpj: str | None = Field(default=None, max_length=30)
     cep: str | None = Field(default=None, max_length=20)

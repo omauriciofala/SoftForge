@@ -14,6 +14,9 @@ from src.slices.brasilapi.schemas import (
     BrasilApiContactEnrichRequest,
     BrasilApiDddResponse,
     BrasilApiFeriadoItem,
+    BrasilApiFipeBrandItem,
+    BrasilApiFipeModelItem,
+    BrasilApiFipePriceItem,
     BrasilApiIbgeMunicipioItem,
     BrasilApiIbgeUfItem,
     BrasilApiStatusResponse,
@@ -26,6 +29,9 @@ from src.slices.brasilapi.service import (
     lookup_cnpj,
     lookup_ddd,
     lookup_feriados,
+    lookup_fipe_brands,
+    lookup_fipe_models,
+    lookup_fipe_price,
     lookup_ibge_municipios,
     lookup_ibge_ufs,
 )
@@ -135,6 +141,46 @@ async def brasilapi_ibge_municipios_endpoint(
 ) -> list[BrasilApiIbgeMunicipioItem]:
     _ = current_user
     return await lookup_ibge_municipios(uf)
+
+
+@router.get(
+    "/brasilapi/fipe/marcas/{tipo}",
+    response_model=list[BrasilApiFipeBrandItem],
+    summary="Listar marcas de veículos na Tabela FIPE",
+)
+async def brasilapi_fipe_marcas_endpoint(
+    tipo: str,
+    current_user: Annotated[User, Depends(get_current_user)],
+) -> list[BrasilApiFipeBrandItem]:
+    _ = current_user
+    return await lookup_fipe_brands(tipo)
+
+
+@router.get(
+    "/brasilapi/fipe/veiculos/{tipo}/{marca_codigo}",
+    response_model=list[BrasilApiFipeModelItem],
+    summary="Listar modelos de uma marca na Tabela FIPE",
+)
+async def brasilapi_fipe_veiculos_endpoint(
+    tipo: str,
+    marca_codigo: str,
+    current_user: Annotated[User, Depends(get_current_user)],
+) -> list[BrasilApiFipeModelItem]:
+    _ = current_user
+    return await lookup_fipe_models(tipo, marca_codigo)
+
+
+@router.get(
+    "/brasilapi/fipe/preco/{codigo_fipe}",
+    response_model=list[BrasilApiFipePriceItem],
+    summary="Consultar preços por código FIPE na Tabela FIPE",
+)
+async def brasilapi_fipe_preco_endpoint(
+    codigo_fipe: str,
+    current_user: Annotated[User, Depends(get_current_user)],
+) -> list[BrasilApiFipePriceItem]:
+    _ = current_user
+    return await lookup_fipe_price(codigo_fipe)
 
 
 @router.post(
