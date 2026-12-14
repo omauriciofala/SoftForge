@@ -13,5 +13,4 @@ export const FEATURE_META: Partial<FeatureMetadata> = {
   order: 1,
   showInSidebar: true,
   sidebarSection: "Revenda",
-  mobileReady: true,
 };
