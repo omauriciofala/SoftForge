@@ -279,6 +279,16 @@ export interface CarrozAdminStoreRow {
   created_at: string;
 }
 
+export interface CarrozPessoaOption {
+  id: string;
+  name: string;
+  doc_num?: string | null;
+  ct_whatsapp_phone?: string | null;
+  ct_main_email?: string | null;
+  is_customer?: boolean;
+  is_seller?: boolean;
+}
+
 export function isCarrozHostname(hostname?: string): boolean {
   const raw =
     hostname !== undefined
@@ -545,5 +555,11 @@ export const carrozApi = {
       `/api/v1/admin/carroz/stores/${storeId}/activate`
     );
     return res.data;
+  },
+  listPessoas: async (wsId: string): Promise<CarrozPessoaOption[]> => {
+    const res = await AXIOS_INSTANCE.get<{ persons: CarrozPessoaOption[] }>(
+      `/api/v1/workspaces/${wsId}/pessoas/bootstrap`
+    );
+    return res.data?.persons || [];
   },
 };
