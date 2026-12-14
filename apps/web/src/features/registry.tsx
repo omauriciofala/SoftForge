@@ -311,7 +311,6 @@ export const APP_CATALOG: Record<string, AppMetadata> = {
     description: "Gestão multi-tenant de revendas de veículos, Tabela FIPE, vitrine pública, leads, propostas e vendas.",
     icon: IconCar,
     order: 8.9,
-    mobileReady: true,
   },
   conta: {
     id: "conta",
@@ -1811,7 +1810,6 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     order: 1,
     showInSidebar: true,
     sidebarSection: "Revenda",
-    mobileReady: true,
   },
 };
 
