@@ -114,10 +114,13 @@ export const SnippetFormModal: React.FC<SnippetFormModalProps> = ({
                 {agentProfiles.map((prof) => {
                   const IconComp = getProfileIcon(prof.id);
                   const isSelected = snippetProfile === prof.id;
+                  const isUnavailable = prof.available === false;
                   return (
                     <button
                       key={prof.id}
                       type="button"
+                      disabled={isUnavailable}
+                      title={isUnavailable ? prof.unavailable_reason || "Indisponível no host" : undefined}
                       onClick={() => {
                         setSnippetProfile(prof.id);
                         if (!snippetCwd) {
@@ -126,9 +129,11 @@ export const SnippetFormModal: React.FC<SnippetFormModalProps> = ({
                       }}
                       className={cn(
                         "flex flex-col items-start rounded-lg border p-2.5 text-left transition",
-                        isSelected
-                          ? "border-primary bg-primary/12 text-foreground shadow-2xs"
-                          : "border-border bg-card text-foreground/85 hover:border-primary/40"
+                        isUnavailable
+                          ? "cursor-not-allowed border-border/60 bg-muted/40 opacity-60 text-muted-foreground"
+                          : isSelected
+                            ? "border-primary bg-primary/12 text-foreground shadow-2xs"
+                            : "border-border bg-card text-foreground/85 hover:border-primary/40"
                       )}
                     >
                       <div className="flex w-full items-center justify-between gap-1.5">
@@ -147,11 +152,13 @@ export const SnippetFormModal: React.FC<SnippetFormModalProps> = ({
                                     : prof.label}
                         </span>
                         <span className="rounded bg-primary/10 px-1.5 py-0.5 text-[9px] font-semibold text-primary">
-                          Agente IA
+                          {isUnavailable ? "Indisponível" : "Agente IA"}
                         </span>
                       </div>
                       <span className="mt-1 line-clamp-1 text-[10px] text-muted-foreground">
-                        Envia prompt/comando direto ao agente em tela
+                        {isUnavailable
+                          ? prof.unavailable_reason || "Binário indisponível no host agy1"
+                          : "Envia prompt/comando direto ao agente em tela"}
                       </span>
                     </button>
                   );
@@ -167,10 +174,13 @@ export const SnippetFormModal: React.FC<SnippetFormModalProps> = ({
                 {consoleProfiles.map((prof) => {
                   const IconComp = getProfileIcon(prof.id);
                   const isSelected = snippetProfile === prof.id;
+                  const isUnavailable = prof.available === false;
                   return (
                     <button
                       key={prof.id}
                       type="button"
+                      disabled={isUnavailable}
+                      title={isUnavailable ? prof.unavailable_reason || "Indisponível no host" : undefined}
                       onClick={() => {
                         setSnippetProfile(prof.id);
                         if (prof.id === "container_shell") {
@@ -179,9 +189,11 @@ export const SnippetFormModal: React.FC<SnippetFormModalProps> = ({
                       }}
                       className={cn(
                         "flex flex-col items-start rounded-lg border p-2.5 text-left transition",
-                        isSelected
-                          ? "border-primary bg-primary/12 text-foreground shadow-2xs"
-                          : "border-border bg-card text-foreground/85 hover:border-primary/40"
+                        isUnavailable
+                          ? "cursor-not-allowed border-border/60 bg-muted/40 opacity-60 text-muted-foreground"
+                          : isSelected
+                            ? "border-primary bg-primary/12 text-foreground shadow-2xs"
+                            : "border-border bg-card text-foreground/85 hover:border-primary/40"
                       )}
                     >
                       <div className="flex w-full items-center justify-between gap-1.5">
@@ -192,11 +204,13 @@ export const SnippetFormModal: React.FC<SnippetFormModalProps> = ({
                             : prof.label}
                         </span>
                         <span className="rounded border border-border bg-muted px-1.5 py-0.5 text-[9px] font-medium text-muted-foreground">
-                          Console
+                          {isUnavailable ? "Indisponível" : "Console"}
                         </span>
                       </div>
                       <span className="mt-1 line-clamp-1 text-[10px] text-muted-foreground">
-                        Executa comando shell no terminal do operador
+                        {isUnavailable
+                          ? prof.unavailable_reason || "Binário indisponível no host agy1"
+                          : "Executa comando shell no terminal do operador"}
                       </span>
                     </button>
                   );

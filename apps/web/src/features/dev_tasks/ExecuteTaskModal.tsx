@@ -27,6 +27,12 @@ interface CatalogCwdOption {
   label: string;
 }
 
+interface CatalogProfileAvailability {
+  id: string;
+  available?: boolean;
+  unavailable_reason?: string | null;
+}
+
 const AGENT_OPTIONS: {
   id: AgentExecutorProfile;
   label: string;
@@ -110,6 +116,9 @@ export const ExecuteTaskModal: React.FC<ExecuteTaskModalProps> = ({
   const [agentProfile, setAgentProfile] = useState<AgentExecutorProfile>("agy");
   const [cwd, setCwd] = useState<string>(preferredCwd);
   const [catalogCwds, setCatalogCwds] = useState<CatalogCwdOption[]>([]);
+  const [profileAvailability, setProfileAvailability] = useState<
+    Record<string, { available: boolean; unavailable_reason?: string | null }>
+  >({});
   const [extraInstruction, setExtraInstruction] = useState<string>("");
   const [resumeConversation, setResumeConversation] = useState<boolean>(true);
   const [autoOpen, setAutoOpen] = useState<boolean>(true);
@@ -137,24 +146,46 @@ export const ExecuteTaskModal: React.FC<ExecuteTaskModalProps> = ({
     let cancelled = false;
     void (async () => {
       try {
-        const res = await AXIOS_INSTANCE.get<{ allowed_cwds?: CatalogCwdOption[] }>(
-          `/api/v1/workspaces/${workspaceId}/terminal/catalog`
-        );
+        const res = await AXIOS_INSTANCE.get<{
+          allowed_cwds?: CatalogCwdOption[];
+          profiles?: CatalogProfileAvailability[];
+        }>(`/api/v1/workspaces/${workspaceId}/terminal/catalog`);
         if (cancelled) return;
         const devOptions = (res.data?.allowed_cwds || []).filter((item) =>
           isSafeProjectDevPath(item.path)
         );
         setCatalogCwds(devOptions);
+
+        const availMap: Record<string, { available: boolean; unavailable_reason?: string | null }> =
+          {};
+        for (const prof of res.data?.profiles || []) {
+          if (prof && prof.id) {
+            availMap[prof.id] = {
+              available: prof.available !== false,
+              unavailable_reason: prof.unavailable_reason ?? null,
+            };
+          }
+        }
+        setProfileAvailability(availMap);
+
+        const defaultProf = resolveDefaultAgentProfile(task?.agent_profile || task?.assigned_agent);
+        if (availMap[defaultProf] && availMap[defaultProf].available === false) {
+          const firstAvail = AGENT_OPTIONS.find((opt) => availMap[opt.id]?.available !== false);
+          if (firstAvail) {
+            setAgentProfile(firstAvail.id);
+          }
+        }
       } catch {
         if (!cancelled) {
           setCatalogCwds([]);
+          setProfileAvailability({});
         }
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, [open, workspaceId]);
+  }, [open, workspaceId, task?.agent_profile, task?.assigned_agent]);
 
   const cwdOptions = useMemo(() => {
     const map = new Map<string, CatalogCwdOption>();
@@ -192,6 +223,8 @@ export const ExecuteTaskModal: React.FC<ExecuteTaskModalProps> = ({
   const normalizedStatus = normalizeTaskStatus(task.status);
   const isRetry = normalizedStatus === "blocked" || normalizedStatus === "failed";
   const taskCode = task.code || task.formatted_number || `#${task.task_number}`;
+  const selectedAvailability = profileAvailability[agentProfile];
+  const isSelectedProfileUnavailable = selectedAvailability?.available === false;
 
   const handleConfirm = async () => {
     setSubmitting(true);
@@ -243,7 +276,7 @@ export const ExecuteTaskModal: React.FC<ExecuteTaskModalProps> = ({
             variant="default"
             size="sm"
             onClick={() => void handleConfirm()}
-            disabled={submitting}
+            disabled={submitting || isSelectedProfileUnavailable}
             className="gap-1.5"
           >
             <IconPlayerPlay size={14} />
@@ -348,24 +381,39 @@ export const ExecuteTaskModal: React.FC<ExecuteTaskModalProps> = ({
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
             {AGENT_OPTIONS.map((opt) => {
               const selected = agentProfile === opt.id;
+              const avail = profileAvailability[opt.id];
+              const isAvailable = avail ? avail.available !== false : true;
+              const unavailableReason = avail?.unavailable_reason || "Indisponível no host";
               return (
                 <button
                   key={opt.id}
                   type="button"
+                  disabled={!isAvailable}
                   onClick={() => setAgentProfile(opt.id)}
                   aria-pressed={selected}
+                  title={!isAvailable ? unavailableReason : opt.hint}
                   className={`rounded-md border px-3 py-2 text-left transition-colors ${
-                    selected
-                      ? "border-primary bg-primary/10 text-foreground"
-                      : "border-border bg-card text-muted-foreground hover:bg-muted/40 hover:text-foreground"
+                    !isAvailable
+                      ? "cursor-not-allowed border-border/60 bg-muted/40 text-muted-foreground opacity-60"
+                      : selected
+                        ? "border-primary bg-primary/10 text-foreground"
+                        : "border-border bg-card text-muted-foreground hover:bg-muted/40 hover:text-foreground"
                   }`}
                 >
                   <div className="font-semibold text-xs text-foreground">{opt.label}</div>
-                  <div className="text-[10px] font-mono text-muted-foreground">{opt.hint}</div>
+                  <div className="text-[10px] font-mono text-muted-foreground truncate">
+                    {!isAvailable ? unavailableReason : opt.hint}
+                  </div>
                 </button>
               );
             })}
           </div>
+          {isSelectedProfileUnavailable && (
+            <p className="text-[11px] text-destructive" role="alert">
+              {selectedAvailability?.unavailable_reason ||
+                "O perfil selecionado não possui binário disponível no host."}
+            </p>
+          )}
         </div>
 
         {/* Seleção do diretório DEV */}

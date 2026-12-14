@@ -64,7 +64,14 @@ export const ApiKeysView: React.FC = () => {
     "financas",
     "conversa",
     "pessoas",
+    "dev_tasks",
   ]);
+  const [sliceAccessMap, setSliceAccessMap] = useState<Record<string, "read" | "read_write">>({
+    financas: "read",
+    conversa: "read",
+    pessoas: "read",
+    dev_tasks: "read_write",
+  });
   const [expiresInDays, setExpiresInDays] = useState<string>("none");
   const [createError, setCreateError] = useState<string | null>(null);
   const [createdKeyData, setCreatedKeyData] = useState<NewKeyCreated | null>(null);
@@ -97,9 +104,47 @@ export const ApiKeysView: React.FC = () => {
   }, [activeWorkspace?.id]);
 
   const toggleSlice = (sliceId: string) => {
-    setSelectedSlices((prev) =>
-      prev.includes(sliceId) ? prev.filter((item) => item !== sliceId) : [...prev, sliceId]
-    );
+    setSelectedSlices((prev) => {
+      if (prev.includes(sliceId)) {
+        return prev.filter((item) => item !== sliceId);
+      }
+      setSliceAccessMap((mapPrev) => ({
+        ...mapPrev,
+        [sliceId]: mapPrev[sliceId] ?? accessMode,
+      }));
+      return [...prev, sliceId];
+    });
+  };
+
+  const setSliceAccess = (sliceId: string, mode: "read" | "read_write") => {
+    setSliceAccessMap((prev) => ({ ...prev, [sliceId]: mode }));
+  };
+
+  const applyXaraPreset = () => {
+    if (!newKeyName.trim()) {
+      setNewKeyName("Xará (Muse)");
+    }
+    setSliceMode("selected");
+    setAccessMode("read_write");
+    setSelectedSlices(["financas", "conversa", "pessoas", "dev_tasks"]);
+    setSliceAccessMap({
+      financas: "read",
+      conversa: "read",
+      pessoas: "read",
+      dev_tasks: "read_write",
+    });
+  };
+
+  const handleGlobalAccessModeChange = (val: string) => {
+    const next: "read" | "read_write" = val === "read_write" ? "read_write" : "read";
+    setAccessMode(next);
+    setSliceAccessMap((prev) => {
+      const updated = { ...prev };
+      selectedSlices.forEach((sliceId) => {
+        updated[sliceId] = next;
+      });
+      return updated;
+    });
   };
 
   const resolveScopesPayload = (): string[] => {
@@ -108,8 +153,9 @@ export const ApiKeysView: React.FC = () => {
     }
     const result: string[] = [];
     selectedSlices.forEach((sliceId) => {
+      const mode = sliceAccessMap[sliceId] ?? accessMode;
       result.push(`${sliceId}:read`);
-      if (accessMode === "read_write") {
+      if (mode === "read_write") {
         result.push(`${sliceId}:write`);
       }
     });
@@ -252,9 +298,7 @@ export const ApiKeysView: React.FC = () => {
                       },
                     ]}
                     value={accessMode}
-                    onChange={(val: string) =>
-                      setAccessMode(val === "read_write" ? "read_write" : "read")
-                    }
+                    onChange={handleGlobalAccessModeChange}
                   />
                 </div>
 
@@ -300,20 +344,20 @@ export const ApiKeysView: React.FC = () => {
               </div>
 
               {sliceMode === "selected" && (
-                <div className="space-y-2 rounded-lg border border-border bg-muted/30 p-3">
+                <div className="space-y-3 rounded-lg border border-border bg-muted/30 p-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="text-xs font-medium text-foreground">
-                      Fatias autorizadas ({selectedSlices.length})
+                      Fatias autorizadas ({selectedSlices.length}) — permissão individual por fatia
                     </span>
-                    <div className="flex gap-2">
+                    <div className="flex flex-wrap gap-2">
                       <Button
                         type="button"
-                        variant="ghost"
+                        variant="outline"
                         size="sm"
                         className="h-7 text-xs"
-                        onClick={() => setSelectedSlices(["financas", "conversa", "pessoas"])}
+                        onClick={applyXaraPreset}
                       >
-                        Preset Xará (Finanças, Conversa, Pessoas)
+                        Xará (Muse) — Leitura Negócio + DevTasks
                       </Button>
                       <Button
                         type="button"
@@ -326,22 +370,51 @@ export const ApiKeysView: React.FC = () => {
                       </Button>
                     </div>
                   </div>
-                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                     {AVAILABLE_MCP_SLICES.map((slice) => {
                       const checked = selectedSlices.includes(slice.id);
+                      const sliceModeValue = sliceAccessMap[slice.id] ?? accessMode;
                       return (
-                        <label
+                        <div
                           key={slice.id}
-                          className="flex cursor-pointer items-center gap-2 rounded border border-border/70 bg-background px-2.5 py-1.5 text-xs hover:bg-muted/40"
+                          className="flex items-center justify-between gap-2 rounded border border-border/70 bg-background px-2.5 py-1.5 text-xs"
                         >
-                          <input
-                            type="checkbox"
-                            checked={checked}
-                            onChange={() => toggleSlice(slice.id)}
-                            className="h-3.5 w-3.5 rounded border-border accent-primary"
-                          />
-                          <span className="truncate">{slice.label}</span>
-                        </label>
+                          <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() => toggleSlice(slice.id)}
+                              className="h-3.5 w-3.5 shrink-0 rounded border-border accent-primary"
+                            />
+                            <span className="truncate">{slice.label}</span>
+                          </label>
+                          {checked && (
+                            <div className="flex shrink-0 items-center rounded border border-border bg-muted/40 p-0.5 text-[11px]">
+                              <button
+                                type="button"
+                                onClick={() => setSliceAccess(slice.id, "read")}
+                                className={`rounded px-1.5 py-0.5 transition-colors ${
+                                  sliceModeValue === "read"
+                                    ? "bg-background font-medium text-foreground shadow-xs"
+                                    : "text-muted-foreground hover:text-foreground"
+                                }`}
+                              >
+                                Leitura
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setSliceAccess(slice.id, "read_write")}
+                                className={`rounded px-1.5 py-0.5 transition-colors ${
+                                  sliceModeValue === "read_write"
+                                    ? "bg-primary font-medium text-primary-foreground shadow-xs"
+                                    : "text-muted-foreground hover:text-foreground"
+                                }`}
+                              >
+                                Leitura + Escrita
+                              </button>
+                            </div>
+                          )}
+                        </div>
                       );
                     })}
                   </div>

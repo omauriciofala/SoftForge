@@ -3532,6 +3532,493 @@ async def test_claim_binds_caller_pty_session_for_agent_and_console(
     assert claimed_console.agent_profile is None
 
 
+@pytest.mark.asyncio
+async def test_auto_execute_hybrid_entry_claim_queue_dequeue_and_e2e_mcp(
+    client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Frentes 1 & 3 (J43-JH3): Caminho A/B auto_execute, fila 1-por-agente, claim idempotente e fluxo E2E MCP Bearer."""
+    headers, ws_id_str = await _setup_workspace(
+        client, f"auto_exec_{uuid.uuid4().hex[:6]}@softforge.com", "WS AutoExec"
+    )
+
+    spawned_calls: list[dict[str, object]] = []
+    live_sessions: dict[str, dict[str, object]] = {}
+
+    async def _fake_bridge_rpc(payload: dict[str, object], timeout: float = 5.0) -> dict[str, object]:
+        _ = timeout
+        cmd = payload.get("cmd")
+        if cmd == "profiles":
+            return {
+                "ok": True,
+                "profiles": [
+                    {"id": "agy", "available": True, "unavailable_reason": None},
+                    {"id": "claude", "available": True, "unavailable_reason": None},
+                    {"id": "codex", "available": True, "unavailable_reason": None},
+                    {"id": "opencode", "available": True, "unavailable_reason": None},
+                    {"id": "hermes", "available": True, "unavailable_reason": None},
+                ],
+                "allowed_cwds": [{"path": "/var/www/dev-sf.redepronta.com", "label": "DEV"}],
+            }
+        if cmd == "create":
+            spawned_calls.append(dict(payload))
+            sid = f"pty-auto-{len(spawned_calls)}"
+            sess = {
+                "id": sid,
+                "workspace_id": ws_id_str,
+                "user_id": str(payload.get("user_id") or uuid.uuid4()),
+                "user_email": str(payload.get("user_email") or "agent@softforge.com"),
+                "profile": str(payload.get("profile") or "agy"),
+                "title": str(payload.get("title") or sid),
+                "cwd": str(payload.get("cwd") or "/var/www/dev-sf.redepronta.com"),
+                "cols": int(payload.get("cols") or 120),
+                "rows": int(payload.get("rows") or 34),
+                "pid": 8100 + len(spawned_calls),
+                "is_alive": True,
+                "exit_code": None,
+                "created_at": 1700000000.0,
+                "last_activity_at": 1700000000.0,
+                "attached_clients": 0,
+            }
+            live_sessions[sid] = sess
+            return {"ok": True, "session": dict(sess)}
+        if cmd == "list":
+            return {"ok": True, "sessions": [dict(v) for v in live_sessions.values()]}
+        if cmd == "close":
+            sid = str(payload.get("session_id") or "")
+            live_sessions.pop(sid, None)
+            return {"ok": True}
+        return {"ok": True}
+
+    monkeypatch.setattr(terminal_service, "_bridge_rpc", _fake_bridge_rpc)
+
+    # Cria chave Xará com escopo granular e usa Authorization: Bearer no POST /api/v1/mcp
+    key_res = await client.post(
+        f"/api/v1/workspaces/{ws_id_str}/api-keys",
+        json={
+            "name": "Xará AutoExec",
+            "scopes": [
+                "financas:read",
+                "conversa:read",
+                "pessoas:read",
+                "dev_tasks:read",
+                "dev_tasks:write",
+            ],
+        },
+        headers=headers,
+    )
+    assert key_res.status_code == 201, key_res.text
+    xara_headers = {"Authorization": f"Bearer {key_res.json()['raw_key']}"}
+
+    # 1. Caminho A (1 chamada via MCP): create_dev_task com auto_execute=True + contrato completo
+    mcp_create_a = await client.post(
+        "/api/v1/mcp",
+        json={
+            "jsonrpc": "2.0",
+            "id": 101,
+            "method": "tools/call",
+            "params": {
+                "name": "create_dev_task",
+                "arguments": {
+                    "title": "Tarefa 1 E2E auto_execute",
+                    "slice_name": "dev_tasks",
+                    "assigned_agent": "agy",
+                    "agent_profile": "agy",
+                    "auto_execute": True,
+                    "auto_execute_timeout_minutes": 45,
+                    "plan_markdown": "## Plano E2E",
+                    "target_files": ["apps/api/src/slices/dev_tasks/service.py"],
+                    "acceptance_criteria": ["Executar sem clique humano"],
+                    "verification_command": "echo OK",
+                },
+            },
+        },
+        headers=xara_headers,
+    )
+    assert mcp_create_a.status_code == 200, mcp_create_a.text
+    create_a_sc = mcp_create_a.json()["result"]["structuredContent"]
+    task1_code = create_a_sc["code"]
+    assert create_a_sc["status"] == "in_progress"
+    assert create_a_sc["auto_execute"] is True
+    assert create_a_sc["dispatch_status"] == "dispatched"
+    assert create_a_sc["dispatched_at"] is not None
+    assert create_a_sc["created_by_actor"].startswith("api_key:Xará AutoExec")
+    assert len(spawned_calls) == 1
+
+    # 2. Claim idempotente pelo agente quando a tarefa já entrou em in_progress via auto_dispatch
+    mcp_claim = await client.post(
+        "/api/v1/mcp",
+        json={
+            "jsonrpc": "2.0",
+            "id": 102,
+            "method": "tools/call",
+            "params": {
+                "name": "claim_dev_task",
+                "arguments": {"task_id": task1_code, "agent_name": "antigravity"},
+            },
+        },
+        headers=xara_headers,
+    )
+    assert mcp_claim.status_code == 200
+    assert mcp_claim.json()["result"]["isError"] is False
+
+    # 3. Enfileiramento 1-por-agente (mesmo agente 'agy' ocupado com task1 -> task2 fica 'queued' em 'planned')
+    mcp_create_queued = await client.post(
+        "/api/v1/mcp",
+        json={
+            "jsonrpc": "2.0",
+            "id": 103,
+            "method": "tools/call",
+            "params": {
+                "name": "create_dev_task",
+                "arguments": {
+                    "title": "Tarefa 2 na fila do mesmo agente",
+                    "slice_name": "dev_tasks",
+                    "agent_profile": "agy",
+                    "auto_execute": True,
+                    "plan_markdown": "## Plano Fila",
+                    "target_files": ["apps/api/src/slices/dev_tasks/router.py"],
+                    "acceptance_criteria": ["Despachar após task 1"],
+                    "verification_command": "echo OK",
+                },
+            },
+        },
+        headers=xara_headers,
+    )
+    assert mcp_create_queued.status_code == 200
+    task2_sc = mcp_create_queued.json()["result"]["structuredContent"]
+    task2_code = task2_sc["code"]
+    assert task2_sc["status"] == "planned"
+    assert task2_sc["dispatch_status"] == "queued"
+    assert len(spawned_calls) == 1
+
+    # 4. Caminho B (2 etapas): criar draft com auto_execute=True -> interview -> plan em agente diferente ('claude') dispara na hora
+    res_b = await client.post(
+        f"/api/v1/workspaces/{ws_id_str}/dev-tasks",
+        json={
+            "title": "Tarefa 3 Caminho B auto_execute",
+            "slice_name": "dev_tasks",
+            "auto_execute": True,
+        },
+        headers=headers,
+    )
+    assert res_b.status_code == 201
+    task3_id = res_b.json()["id"]
+    assert res_b.json()["status"] == "draft"
+    assert (
+        await client.post(
+            f"/api/v1/workspaces/{ws_id_str}/dev-tasks/{task3_id}/confirm-new",
+            headers=headers,
+        )
+    ).status_code == 200
+    assert (
+        await client.post(
+            f"/api/v1/workspaces/{ws_id_str}/dev-tasks/{task3_id}/interview",
+            headers=headers,
+        )
+    ).status_code == 200
+    res_b_plan = await client.post(
+        f"/api/v1/workspaces/{ws_id_str}/dev-tasks/{task3_id}/plan",
+        json={
+            "plan_markdown": "## Plano Caminho B",
+            "target_files": ["b.py"],
+            "acceptance_criteria": ["Critério B"],
+            "verification_command": "echo OK",
+            "agent_profile": "claude",
+            "auto_execute": True,
+        },
+        headers=headers,
+    )
+    assert res_b_plan.status_code == 200, res_b_plan.text
+    assert res_b_plan.json()["status"] == "in_progress"
+    assert res_b_plan.json()["dispatch_status"] == "dispatched"
+    assert res_b_plan.json()["agent_profile"] == "claude"
+    assert len(spawned_calls) == 2
+
+    # 5. log_dev_task_progress + submit_dev_task em task1 move task1 -> review e desfila task2 automaticamente
+    mcp_prog = await client.post(
+        "/api/v1/mcp",
+        json={
+            "jsonrpc": "2.0",
+            "id": 104,
+            "method": "tools/call",
+            "params": {
+                "name": "log_dev_task_progress",
+                "arguments": {
+                    "task_id": task1_code,
+                    "author": "antigravity",
+                    "content": "Implementação concluída com verificação OK.",
+                },
+            },
+        },
+        headers=xara_headers,
+    )
+    assert mcp_prog.status_code == 200
+    assert mcp_prog.json()["result"]["isError"] is False
+
+    mcp_sub = await client.post(
+        "/api/v1/mcp",
+        json={
+            "jsonrpc": "2.0",
+            "id": 105,
+            "method": "tools/call",
+            "params": {
+                "name": "submit_dev_task",
+                "arguments": {
+                    "task_id": task1_code,
+                    "summary": "Entrega E2E validada.",
+                    "dev_commit_sha": "abc1234",
+                },
+            },
+        },
+        headers=xara_headers,
+    )
+    assert mcp_sub.status_code == 200, mcp_sub.text
+    assert mcp_sub.json()["result"]["isError"] is False
+    assert len(spawned_calls) == 3  # task2 foi desfilada e despachada!
+
+    # 6. Frente 3: get_dev_task & list_dev_tasks retornam structuredContent e campos enriquecidos
+    mcp_get1 = await client.post(
+        "/api/v1/mcp",
+        json={
+            "jsonrpc": "2.0",
+            "id": 106,
+            "method": "tools/call",
+            "params": {"name": "get_dev_task", "arguments": {"task_id": task1_code}},
+        },
+        headers=xara_headers,
+    )
+    t1_detail = mcp_get1.json()["result"]["structuredContent"]
+    assert t1_detail["status"] == "review"
+    assert t1_detail["dev_commit_sha"] == "abc1234"
+    assert t1_detail["verification_status"] == "passed"
+    assert isinstance(t1_detail["notes"], list) and len(t1_detail["notes"]) >= 2
+
+    mcp_get2 = await client.post(
+        "/api/v1/mcp",
+        json={
+            "jsonrpc": "2.0",
+            "id": 107,
+            "method": "tools/call",
+            "params": {"name": "get_dev_task", "arguments": {"task_id": task2_code}},
+        },
+        headers=xara_headers,
+    )
+    t2_detail = mcp_get2.json()["result"]["structuredContent"]
+    assert t2_detail["status"] == "in_progress"
+    assert t2_detail["dispatch_status"] == "dispatched"
+
+    mcp_list = await client.post(
+        "/api/v1/mcp",
+        json={
+            "jsonrpc": "2.0",
+            "id": 108,
+            "method": "tools/call",
+            "params": {"name": "list_dev_tasks", "arguments": {"limit": 10}},
+        },
+        headers=xara_headers,
+    )
+    list_sc = mcp_list.json()["result"]["structuredContent"]
+    assert list_sc["total"] >= 3
+    by_code = {item["code"]: item for item in list_sc["tasks"]}
+    assert by_code[task1_code]["created_by_actor"].startswith("api_key:Xará AutoExec")
+    assert by_code[task1_code]["dev_commit_sha"] == "abc1234"
+
+
+@pytest.mark.asyncio
+async def test_auto_execute_watchdog_kill_switch_and_safety_blocks(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Watchdog timeout -> blocked, kill switch pause/resume, bloqueio PROD e binário PTY ausente."""
+    from datetime import UTC, datetime, timedelta
+
+    from src.slices.dev_tasks import service as dev_tasks_service
+    from src.slices.dev_tasks.models import DevTask
+
+    headers, ws_id_str = await _setup_workspace(
+        client, f"auto_guard_{uuid.uuid4().hex[:6]}@softforge.com", "WS AutoGuard"
+    )
+
+    profiles_state = {"agy_avail": True, "opencode_avail": False}
+    closed_sessions: list[str] = []
+    spawn_count = 0
+
+    async def _fake_bridge_rpc(payload: dict[str, object], timeout: float = 5.0) -> dict[str, object]:
+        nonlocal spawn_count
+        _ = timeout
+        cmd = payload.get("cmd")
+        if cmd == "profiles":
+            return {
+                "ok": True,
+                "profiles": [
+                    {
+                        "id": "agy",
+                        "available": profiles_state["agy_avail"],
+                        "unavailable_reason": None if profiles_state["agy_avail"] else "agy ausente",
+                    },
+                    {
+                        "id": "opencode",
+                        "available": profiles_state["opencode_avail"],
+                        "unavailable_reason": None
+                        if profiles_state["opencode_avail"]
+                        else "Executável 'opencode' não encontrado no PATH configurado.",
+                    },
+                ],
+                "allowed_cwds": [{"path": "/var/www/dev-sf.redepronta.com", "label": "DEV"}],
+            }
+        if cmd == "create":
+            spawn_count += 1
+            sid = f"pty-watch-{spawn_count}"
+            return {
+                "ok": True,
+                "session": {
+                    "id": sid,
+                    "workspace_id": ws_id_str,
+                    "user_id": str(payload.get("user_id") or uuid.uuid4()),
+                    "user_email": str(payload.get("user_email") or "agent@softforge.com"),
+                    "profile": str(payload.get("profile") or "agy"),
+                    "title": str(payload.get("title") or sid),
+                    "cwd": str(payload.get("cwd") or "/var/www/dev-sf.redepronta.com"),
+                    "cols": int(payload.get("cols") or 120),
+                    "rows": int(payload.get("rows") or 34),
+                    "pid": 9200 + spawn_count,
+                    "is_alive": True,
+                    "exit_code": None,
+                    "created_at": 1700000000.0,
+                    "last_activity_at": 1700000000.0,
+                },
+            }
+        if cmd == "close":
+            closed_sessions.append(str(payload.get("session_id") or ""))
+            return {"ok": True}
+        return {"ok": True, "sessions": []}
+
+    monkeypatch.setattr(terminal_service, "_bridge_rpc", _fake_bridge_rpc)
+
+    # 1. Kill switch GET/PUT: pausar evita auto-dispatch -> dispatch_status='paused'
+    cfg_get = await client.get(
+        f"/api/v1/workspaces/{ws_id_str}/dev-tasks/auto-dispatch-settings",
+        headers=headers,
+    )
+    assert cfg_get.status_code == 200, cfg_get.text
+    assert cfg_get.json()["enabled"] is True
+
+    cfg_pause = await client.put(
+        f"/api/v1/workspaces/{ws_id_str}/dev-tasks/auto-dispatch-settings",
+        json={"enabled": False, "default_timeout_minutes": 15},
+        headers=headers,
+    )
+    assert cfg_pause.status_code == 200
+    assert cfg_pause.json()["effective_enabled"] is False
+    assert cfg_pause.json()["default_timeout_minutes"] == 15
+
+    paused_task = await _create_planned_root_task(
+        client,
+        ws_id_str,
+        headers,
+        title="Tarefa pausada no kill switch",
+        auto_execute=True,
+        plan_payload={
+            "plan_markdown": "## Pausa",
+            "target_files": ["a.py"],
+            "acceptance_criteria": ["OK"],
+            "verification_command": "echo OK",
+            "auto_execute": True,
+        },
+    )
+    assert paused_task["status"] == "planned"
+    assert paused_task["dispatch_status"] == "paused"
+    assert spawn_count == 0
+
+    # Retomar kill switch -> despacha automaticamente a tarefa pausada
+    cfg_resume = await client.put(
+        f"/api/v1/workspaces/{ws_id_str}/dev-tasks/auto-dispatch-settings",
+        json={"enabled": True},
+        headers=headers,
+    )
+    assert cfg_resume.status_code == 200
+    assert cfg_resume.json()["effective_enabled"] is True
+    assert spawn_count == 1
+
+    # 2. Watchdog timeout: força dispatched_at expirado -> move para blocked + timed_out + fecha PTY
+    row = (
+        await db_session.execute(select(DevTask).where(DevTask.id == uuid.UUID(paused_task["id"])))
+    ).scalar_one()
+    assert row.status == "in_progress"
+    row.dispatched_at = datetime.now(UTC) - timedelta(minutes=40)
+    await db_session.flush()
+
+    sweep_res = await dev_tasks_service.sweep_auto_dispatch_and_timeouts(db_session)
+    assert sweep_res["timed_out"] >= 1
+    await db_session.refresh(row)
+    assert row.status == "blocked"
+    assert row.dispatch_status == "timed_out"
+    assert "Timeout automático" in (row.dispatch_error or "")
+    assert "pty-watch-1" in closed_sessions
+
+    # 3. Perfil indisponível (opencode=False) -> blocked sem spawnar PTY
+    res_unavail = await client.post(
+        f"/api/v1/workspaces/{ws_id_str}/dev-tasks",
+        json={
+            "title": "Tarefa OpenCode ausente",
+            "initial_status": "new",
+            "agent_profile": "opencode",
+            "auto_execute": True,
+        },
+        headers=headers,
+    )
+    assert res_unavail.status_code == 201
+    t_unavail_id = res_unavail.json()["id"]
+    await client.post(f"/api/v1/workspaces/{ws_id_str}/dev-tasks/{t_unavail_id}/interview", headers=headers)
+    pl_unavail = await client.post(
+        f"/api/v1/workspaces/{ws_id_str}/dev-tasks/{t_unavail_id}/plan",
+        json={
+            "plan_markdown": "## OpenCode",
+            "target_files": ["a.py"],
+            "acceptance_criteria": ["OK"],
+            "verification_command": "echo OK",
+            "agent_profile": "opencode",
+            "auto_execute": True,
+        },
+        headers=headers,
+    )
+    assert pl_unavail.status_code == 200
+    assert pl_unavail.json()["status"] == "blocked"
+    assert pl_unavail.json()["dispatch_status"] == "blocked"
+    assert "opencode" in (pl_unavail.json()["dispatch_error"] or "").lower()
+    assert spawn_count == 1
+
+    # 4. Diretório PROD (domain_target não-dev com cwd PROD forçado via monkeypatch) -> blocked
+    monkeypatch.setattr(
+        dev_tasks_service,
+        "resolve_dev_cwd_for_task",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(
+            AppException(message="Uso de diretório PROD bloqueado no despacho autônomo.", status_code=400)
+        ),
+    )
+    prod_blk = await _create_planned_root_task(
+        client,
+        ws_id_str,
+        headers,
+        title="Tarefa PROD bloqueada",
+        auto_execute=True,
+        plan_payload={
+            "plan_markdown": "## PROD",
+            "target_files": ["a.py"],
+            "acceptance_criteria": ["OK"],
+            "verification_command": "echo OK",
+            "auto_execute": True,
+        },
+    )
+    assert prod_blk["status"] == "blocked"
+    assert prod_blk["dispatch_status"] == "blocked"
+    assert "prod" in (prod_blk["dispatch_error"] or "").lower()
+    assert spawn_count == 1
+
+
+
 
 
 

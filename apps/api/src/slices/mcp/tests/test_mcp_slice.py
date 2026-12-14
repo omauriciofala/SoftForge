@@ -685,3 +685,105 @@ async def test_mcp_all_tools_schemas_annotations_timeout_and_log_redaction(
     assert timeout_res.status_code == 200
     assert timeout_res.json()["result"]["isError"] is True
     assert "tempo limite" in timeout_res.json()["result"]["content"][0]["text"].lower()
+
+
+@pytest.mark.asyncio
+async def test_mcp_xara_granular_dev_tasks_write_without_global_write(
+    client: AsyncClient,
+) -> None:
+    """Frente 2 (J43-JH3): Chave Xará com dev_tasks:write cria/lista/lê DevTasks sem conceder write em outras fatias."""
+    import uuid as _uuid
+
+    email = f"xara_scope_{_uuid.uuid4().hex[:8]}@softforge.dev"
+    await client.post(
+        "/api/v1/auth/register",
+        json={"email": email, "password": "Password123!", "full_name": "Xará Tester"},
+    )
+    login = await client.post("/api/v1/auth/login", json={"email": email, "password": "Password123!"})
+    jwt_headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+    ws_res = await client.post("/api/v1/workspaces", json={"name": "WS Xará Granular"}, headers=jwt_headers)
+    ws_id = ws_res.json()["id"]
+
+    key_res = await client.post(
+        f"/api/v1/workspaces/{ws_id}/api-keys",
+        json={
+            "name": "Xará (Muse)",
+            "scopes": [
+                "financas:read",
+                "conversa:read",
+                "pessoas:read",
+                "dev_tasks:read",
+                "dev_tasks:write",
+            ],
+        },
+        headers=jwt_headers,
+    )
+    assert key_res.status_code == 201, key_res.text
+    xara_headers = {"Authorization": f"Bearer {key_res.json()['raw_key']}"}
+
+    # 1. Pode ler negócios e operar DevTasks (create_dev_task + list_dev_tasks + get_dev_task)
+    fin_res = await client.post(
+        "/api/v1/mcp",
+        json={
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {"name": "list_financas_accounts", "arguments": {}},
+        },
+        headers=xara_headers,
+    )
+    assert fin_res.status_code == 200
+    assert fin_res.json()["result"]["isError"] is False
+
+    dt_create = await client.post(
+        "/api/v1/mcp",
+        json={
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": {
+                "name": "create_dev_task",
+                "arguments": {
+                    "title": "Tarefa criada pela Xará",
+                    "slice_name": "dev_tasks",
+                },
+            },
+        },
+        headers=xara_headers,
+    )
+    assert dt_create.status_code == 200
+    assert dt_create.json()["result"]["isError"] is False
+    created_code = dt_create.json()["result"]["structuredContent"]["code"]
+
+    dt_get = await client.post(
+        "/api/v1/mcp",
+        json={
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "tools/call",
+            "params": {"name": "get_dev_task", "arguments": {"task_id": created_code}},
+        },
+        headers=xara_headers,
+    )
+    assert dt_get.status_code == 200
+    assert dt_get.json()["result"]["structuredContent"]["code"] == created_code
+
+    # 2. Continua bloqueada para escrita em outras fatias (ex.: Docs / Projetos)
+    for blocked_write_tool, blocked_args in (
+        ("upsert_docs_page", {"title": "Invasão"}),
+        ("create_project", {"name": "Bloqueado"}),
+    ):
+        blk = await client.post(
+            "/api/v1/mcp",
+            json={
+                "jsonrpc": "2.0",
+                "id": 4,
+                "method": "tools/call",
+                "params": {"name": blocked_write_tool, "arguments": blocked_args},
+            },
+            headers=xara_headers,
+        )
+        assert blk.status_code == 200
+        assert blk.json()["result"]["isError"] is True
+        assert "escopo" in blk.json()["result"]["content"][0]["text"].lower()
+

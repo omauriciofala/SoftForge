@@ -1259,8 +1259,40 @@ async def get_terminal_catalog(
 ) -> TerminalCatalogResponse:
     bridge_res = await _bridge_rpc({"cmd": "profiles"}, timeout=1.5)
     host_connected = bool(bridge_res and bridge_res.get("ok"))
+    raw_bridge_profiles = bridge_res.get("profiles") if host_connected and bridge_res else None
+    has_bridge_profile_list = isinstance(raw_bridge_profiles, list)
+    bridge_profiles_by_id: dict[str, dict[str, Any]] = (
+        {
+            str(item["id"]): item
+            for item in raw_bridge_profiles
+            if isinstance(item, dict) and item.get("id")
+        }
+        if isinstance(raw_bridge_profiles, list)
+        else {}
+    )
+
+    def _host_availability(profile_id: str) -> tuple[bool, str | None]:
+        if not host_connected:
+            return False, "Ponte PTY do host (sf-pty-bridge) desconectada."
+        if not has_bridge_profile_list:
+            return True, None
+        bp = bridge_profiles_by_id.get(profile_id)
+        if bp is None:
+            return False, f"Perfil '{profile_id}' não anunciado pela ponte PTY."
+        avail = bool(bp.get("available", True))
+        reason = str(bp.get("unavailable_reason") or "").strip() or None
+        if not avail and not reason:
+            reason = f"Binário do perfil '{profile_id}' indisponível no host."
+        return avail, reason if not avail else None
 
     default_root_cwd = _default_softforge_root_cwd()
+    hermes_avail, hermes_reason = _host_availability("hermes")
+    agy_avail, agy_reason = _host_availability("agy")
+    claude_avail, claude_reason = _host_availability("claude")
+    codex_avail, codex_reason = _host_availability("codex")
+    opencode_avail, opencode_reason = _host_availability("opencode")
+    host_bash_avail, host_bash_reason = _host_availability("host_bash")
+
     profiles: list[TerminalProfileInfo] = [
         TerminalProfileInfo(
             id="hermes",
@@ -1268,7 +1300,8 @@ async def get_terminal_catalog(
             description="Terminal interativo oficial do Hermes Agent (hermes --tui) conectado ao gateway local do agy1.",
             default_cwd=default_root_cwd,
             badge="Agente IA",
-            available=True,
+            available=hermes_avail,
+            unavailable_reason=hermes_reason,
         ),
         TerminalProfileInfo(
             id="agy",
@@ -1276,7 +1309,8 @@ async def get_terminal_catalog(
             description="Assistente de código Gemini / Antigravity CLI (agy) no servidor agy1 com suporte a ditado de voz (/voice).",
             default_cwd=default_root_cwd,
             badge="Agente IA",
-            available=True,
+            available=agy_avail,
+            unavailable_reason=agy_reason,
         ),
         TerminalProfileInfo(
             id="claude",
@@ -1284,7 +1318,8 @@ async def get_terminal_catalog(
             description="Agente autônomo Claude Code CLI (Anthropic) no servidor agy1 com suporte a CLAUDE.md, Skills e MCP.",
             default_cwd=default_root_cwd,
             badge="Agente IA",
-            available=True,
+            available=claude_avail,
+            unavailable_reason=claude_reason,
         ),
         TerminalProfileInfo(
             id="codex",
@@ -1292,7 +1327,8 @@ async def get_terminal_catalog(
             description="Agente autônomo OpenAI Codex CLI (codex) no servidor agy1 com suporte a AGENTS.md, Skills e MCP.",
             default_cwd=default_root_cwd,
             badge="Agente IA",
-            available=True,
+            available=codex_avail,
+            unavailable_reason=codex_reason,
         ),
         TerminalProfileInfo(
             id="opencode",
@@ -1300,7 +1336,8 @@ async def get_terminal_catalog(
             description="Agente autônomo OpenCode CLI (opencode) no servidor agy1 conectado ao serviço compartilhado com suporte a AGENTS.md, Skills e MCP.",
             default_cwd=default_root_cwd,
             badge="Agente IA",
-            available=True,
+            available=opencode_avail,
+            unavailable_reason=opencode_reason,
         ),
         TerminalProfileInfo(
             id="host_bash",
@@ -1308,7 +1345,8 @@ async def get_terminal_catalog(
             description="Shell Bash interativo do operador mol no servidor agy1 (acesso a herdr, docker, git e scripts).",
             default_cwd=default_root_cwd,
             badge="Host Linux",
-            available=True,
+            available=host_bash_avail,
+            unavailable_reason=host_bash_reason,
         ),
         TerminalProfileInfo(
             id="container_shell",
@@ -1317,6 +1355,7 @@ async def get_terminal_catalog(
             default_cwd="/app",
             badge="Container",
             available=True,
+            unavailable_reason=None,
         ),
     ]
 
@@ -1501,6 +1540,39 @@ async def list_terminal_sessions(
     return results
 
 
+async def assert_agent_profile_available(profile: str) -> TerminalProfileInfo:
+    """Garante que o perfil PTY solicitado possui binário disponível na ponte antes do spawn."""
+    if profile == "container_shell":
+        return TerminalProfileInfo(
+            id="container_shell",
+            label="Container Shell (API)",
+            description="Shell isolado dentro do container da API do SoftForge (/app).",
+            default_cwd="/app",
+            badge="Container",
+            available=True,
+            unavailable_reason=None,
+        )
+    catalog = await get_terminal_catalog()
+    match = next((p for p in catalog.profiles if p.id == profile), None)
+    if match is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Perfil de terminal inválido ou não catalogado: '{profile}'.",
+        )
+    if not match.available:
+        reason = match.unavailable_reason or "binário ausente no host."
+        if not catalog.host_bridge_connected:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail=f"Perfil '{profile}' indisponível: {reason}",
+            )
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Perfil '{profile}' indisponível: {reason}",
+        )
+    return match
+
+
 async def create_terminal_session(
     *,
     workspace_id: uuid.UUID,
@@ -1512,6 +1584,7 @@ async def create_terminal_session(
     ws_str = str(workspace_id)
 
     if req.profile != "container_shell":
+        await assert_agent_profile_available(req.profile)
         clean_resume_id = _validate_resume_conversation_id(req.resume_conversation_id)
         provisional_code: str | None = None
         resolved_title = req.title
@@ -1625,6 +1698,7 @@ async def spawn_agent_session_for_task(
     resume_conversation_id: str | None = None,
 ) -> TerminalSessionResponse:
     """Dispara sessão PTY limpa ou retomada do agente com prompt inicial e marcador opcional."""
+    await assert_agent_profile_available(profile)
     ws_str = str(workspace_id)
     clean_code = task_code.strip().upper()
     clean_resume_id = _validate_resume_conversation_id(resume_conversation_id)
@@ -2611,13 +2685,21 @@ async def get_terminal_agent_settings(
         )
     ).scalars().all()
     row_map = {r.agent_profile: bool(r.is_enabled) for r in rows}
-    items = [
-        TerminalAgentSettingItem(
-            agent_profile=prof,
-            is_enabled=row_map.get(prof, True),
+    catalog = await get_terminal_catalog()
+    catalog_map = {p.id: p for p in catalog.profiles}
+    items = []
+    for prof in DRAWER_AGENT_PROFILES:
+        info = catalog_map.get(prof)
+        avail = info.available if info else True
+        reason = info.unavailable_reason if info else None
+        items.append(
+            TerminalAgentSettingItem(
+                agent_profile=prof,
+                is_enabled=row_map.get(prof, True),
+                available=avail,
+                unavailable_reason=reason,
+            )
         )
-        for prof in DRAWER_AGENT_PROFILES
-    ]
     return TerminalAgentSettingsResponse(items=items)
 
 
@@ -2670,9 +2752,16 @@ async def update_terminal_agent_settings(
             row.updated_by_user_id = user_id
 
     await db.commit()
+    catalog = await get_terminal_catalog()
+    catalog_map = {p.id: p for p in catalog.profiles}
     return TerminalAgentSettingsResponse(
         items=[
-            TerminalAgentSettingItem(agent_profile=prof, is_enabled=next_state[prof])
+            TerminalAgentSettingItem(
+                agent_profile=prof,
+                is_enabled=next_state[prof],
+                available=catalog_map[prof].available if prof in catalog_map else True,
+                unavailable_reason=catalog_map[prof].unavailable_reason if prof in catalog_map else None,
+            )
             for prof in DRAWER_AGENT_PROFILES
         ]
     )

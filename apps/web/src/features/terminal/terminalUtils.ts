@@ -42,6 +42,7 @@ export interface TerminalProfileInfo {
   default_cwd: string;
   badge: string;
   available: boolean;
+  unavailable_reason?: string | null;
 }
 
 export interface TerminalAllowedCwd {

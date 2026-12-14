@@ -2,9 +2,11 @@ import enum
 import re
 import secrets
 import uuid
+from datetime import datetime
 from typing import Any
 
-from sqlalchemy import JSON, ForeignKey, Integer, String, Text, UniqueConstraint, Uuid
+import sqlalchemy as sa
+from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint, Uuid
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from src.core.database import Base
@@ -226,6 +228,18 @@ class DevTask(Base):
         return str(val) if val else None
 
     @property
+    def verification_status(self) -> str | None:
+        if self.status in (DevTaskStatus.REVIEW.value, DevTaskStatus.COMPLETED.value):
+            if self.verification_output is not None or self.verification_command:
+                return "passed"
+        if self.status in (DevTaskStatus.FAILED.value, DevTaskStatus.BLOCKED.value):
+            if self.verification_output:
+                return "failed"
+        if self.verification_command and self.verification_command.strip():
+            return "pending"
+        return None
+
+    @property
     def subtasks_total(self) -> int:
         cached = getattr(self, "_subtasks_total", None)
         if isinstance(cached, int):
@@ -253,6 +267,39 @@ class DevTask(Base):
     created_by_id: Mapped[uuid.UUID | None] = mapped_column(
         Uuid(as_uuid=True),
         ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    auto_execute: Mapped[bool] = mapped_column(
+        Boolean,
+        default=False,
+        server_default=sa.false(),
+        nullable=False,
+    )
+    auto_execute_timeout_minutes: Mapped[int] = mapped_column(
+        Integer,
+        default=30,
+        server_default="30",
+        nullable=False,
+    )
+    dispatch_status: Mapped[str | None] = mapped_column(
+        String(32),
+        index=True,
+        nullable=True,
+    )
+    dispatched_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+    dispatch_error: Mapped[str | None] = mapped_column(
+        Text,
+        nullable=True,
+    )
+    created_by_actor: Mapped[str | None] = mapped_column(
+        String(160),
+        nullable=True,
+    )
+    dispatched_by_actor: Mapped[str | None] = mapped_column(
+        String(160),
         nullable=True,
     )
 

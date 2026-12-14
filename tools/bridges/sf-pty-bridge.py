@@ -87,18 +87,60 @@ def load_bridge_config(config_path: Path | None = None) -> dict[str, Any]:
         return {}
 
 
-def _resolve_bin(candidate: str, fallback_names: tuple[str, ...] = ()) -> str:
+def _default_host_search_path(extra_path: str = "") -> str:
+    home_dir = os.environ.get("HOME") or str(Path.home())
+    parts = [
+        p.strip()
+        for p in [
+            extra_path,
+            str(Path(home_dir) / ".local" / "bin"),
+            str(Path(home_dir) / ".opencode" / "bin"),
+            os.environ.get("PATH", "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"),
+        ]
+        if p and p.strip()
+    ]
+    return ":".join(parts)
+
+
+def _check_binary_availability(
+    bin_value: str,
+    extra_path: str = "",
+) -> tuple[bool, str | None, str | None]:
+    """Valida existência e permissão de execução do binário de um perfil PTY."""
+    cleaned = (bin_value or "").strip()
+    if not cleaned:
+        return False, None, "Binário não configurado para este perfil."
+    expanded = os.path.expanduser(cleaned)
+    if os.path.isabs(expanded):
+        if not os.path.isfile(expanded):
+            return False, None, f"Binário não encontrado: {expanded}"
+        if not os.access(expanded, os.X_OK):
+            return False, None, f"Binário sem permissão de execução: {expanded}"
+        return True, expanded, None
+    search_path = _default_host_search_path(extra_path)
+    resolved = shutil.which(expanded, path=search_path)
+    if not resolved:
+        return False, None, f"Executável '{expanded}' não encontrado no PATH configurado."
+    return True, resolved, None
+
+
+def _resolve_bin(
+    candidate: str,
+    fallback_names: tuple[str, ...] = (),
+    extra_path: str = "",
+) -> str:
+    search_path = _default_host_search_path(extra_path)
     cleaned = (candidate or "").strip()
     if cleaned:
         expanded = os.path.expanduser(cleaned)
         if os.path.isabs(expanded):
             return expanded
-        found = shutil.which(expanded)
+        found = shutil.which(expanded, path=search_path)
         if found:
             return found
         return expanded
     for name in fallback_names:
-        found = shutil.which(name)
+        found = shutil.which(name, path=search_path)
         if found:
             return found
     return fallback_names[0] if fallback_names else ""
@@ -140,17 +182,21 @@ def _build_runtime_settings(cfg: dict[str, Any]) -> dict[str, Any]:
     elif isinstance(cfg.get("allowed_autonomous_cwds"), list):
         allowed_autonomous.update(str(p).strip() for p in cfg["allowed_autonomous_cwds"] if str(p).strip())
 
+    extra_path = (
+        os.environ.get("SOFTFORGE_EXTRA_PATH", "").strip()
+        or str(cfg.get("extra_path") or "")
+    )
     raw_profiles = cfg.get("profiles") if isinstance(cfg.get("profiles"), dict) else {}
 
     def _prof_bin(pid: str, env_var: str, default_bin: str) -> str:
         env_val = os.environ.get(env_var, "").strip()
         if env_val:
-            return _resolve_bin(env_val, (default_bin,))
+            return _resolve_bin(env_val, (default_bin,), extra_path=extra_path)
         meta = raw_profiles.get(pid) if isinstance(raw_profiles.get(pid), dict) else {}
         cfg_bin = str(meta.get("bin") or "").strip()
         if not cfg_bin and isinstance(meta.get("argv"), list) and meta["argv"]:
             cfg_bin = str(meta["argv"][0]).strip()
-        return _resolve_bin(cfg_bin, (default_bin,))
+        return _resolve_bin(cfg_bin, (default_bin,), extra_path=extra_path)
 
     def _prof_str(pid: str, field: str, default_val: str) -> str:
         meta = raw_profiles.get(pid) if isinstance(raw_profiles.get(pid), dict) else {}
@@ -1213,6 +1259,13 @@ class BridgeServer:
         if not profile_meta:
             raise ValueError(f"Perfil de terminal inválido: {profile}")
 
+        is_avail, resolved_bin, unavail_reason = _check_binary_availability(
+            str(profile_meta.get("bin") or ""),
+            _RUNTIME.get("extra_path", ""),
+        )
+        if not is_avail or not resolved_bin:
+            raise RuntimeError(f"Perfil '{profile}' indisponível: {unavail_reason or 'binário ausente.'}")
+
         prompt_clean = (initial_prompt or "").strip()
         rid = validate_conversation_id(resume_conversation_id)
         resolved_cwd = _resolve_safe_cwd(
@@ -1272,7 +1325,16 @@ class BridgeServer:
         hermes_home = os.environ.get("HERMES_HOME") or str(Path(home_dir) / ".hermes")
 
         base_path = os.environ.get("PATH", "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin")
-        path_parts = [p for p in [_RUNTIME["extra_path"], str(Path(home_dir) / ".local" / "bin"), base_path] if p]
+        path_parts = [
+            p
+            for p in [
+                _RUNTIME["extra_path"],
+                str(Path(home_dir) / ".local" / "bin"),
+                str(Path(home_dir) / ".opencode" / "bin"),
+                base_path,
+            ]
+            if p
+        ]
 
         env = os.environ.copy()
         env_updates = {
@@ -1614,10 +1676,16 @@ class BridgeServer:
 
         try:
             if cmd == "profiles":
-                public_profiles = [
-                    {k: v for k, v in meta.items() if k != "bin"}
-                    for meta in PROFILES.values()
-                ]
+                public_profiles = []
+                for meta in PROFILES.values():
+                    avail, _resolved, reason = _check_binary_availability(
+                        str(meta.get("bin") or ""),
+                        _RUNTIME.get("extra_path", ""),
+                    )
+                    entry = {k: v for k, v in meta.items() if k != "bin"}
+                    entry["available"] = avail
+                    entry["unavailable_reason"] = reason
+                    public_profiles.append(entry)
                 resp = {
                     "ok": True,
                     "profiles": public_profiles,
