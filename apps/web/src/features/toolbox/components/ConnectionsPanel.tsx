@@ -24,19 +24,22 @@ import {
   toolboxKeys,
 } from "../toolboxApi";
 
+export type ToolboxConnectionService = "todas" | "email" | "conta-azul";
+
 interface ConnectionsPanelProps {
   workspaceId: string;
+  activeService?: ToolboxConnectionService;
   onStartImportFromConnection: (connectionId: string) => void;
   onStartContaAzulImportFromConnection?: (connectionId: string) => void;
 }
 
 export const ConnectionsPanel: React.FC<ConnectionsPanelProps> = ({
   workspaceId,
+  activeService = "todas",
   onStartImportFromConnection,
   onStartContaAzulImportFromConnection,
 }) => {
   const queryClient = useQueryClient();
-  const [providerTab, setProviderTab] = useState("all");
   const [search, setSearch] = useState("");
 
   const [clientId, setClientId] = useState("");
@@ -51,28 +54,31 @@ export const ConnectionsPanel: React.FC<ConnectionsPanelProps> = ({
 
   const [feedbackMsg, setFeedbackMsg] = useState<string | null>(null);
 
+  const showMail = activeService === "todas" || activeService === "email";
+  const showContaAzul = activeService === "todas" || activeService === "conta-azul";
+
   const connectionsQuery = useQuery({
     queryKey: toolboxKeys.connections(workspaceId),
     queryFn: () => toolboxApi.listConnections(workspaceId),
-    enabled: Boolean(workspaceId),
+    enabled: Boolean(workspaceId) && showMail,
   });
 
   const caConnectionsQuery = useQuery({
     queryKey: toolboxKeys.contaAzulConnections(workspaceId),
     queryFn: () => toolboxApi.listContaAzulConnections(workspaceId),
-    enabled: Boolean(workspaceId),
+    enabled: Boolean(workspaceId) && showContaAzul,
   });
 
   const oauthConfigQuery = useQuery({
     queryKey: toolboxKeys.oauthConfig(workspaceId),
     queryFn: () => toolboxApi.getGoogleOAuthConfig(workspaceId),
-    enabled: Boolean(workspaceId),
+    enabled: Boolean(workspaceId) && activeService === "email",
   });
 
   const caOauthConfigQuery = useQuery({
     queryKey: toolboxKeys.contaAzulOAuthConfig(workspaceId),
     queryFn: () => toolboxApi.getContaAzulOAuthConfig(workspaceId),
-    enabled: Boolean(workspaceId),
+    enabled: Boolean(workspaceId) && activeService === "conta-azul",
   });
 
   const saveOAuthMutation = useMutation({
@@ -146,22 +152,25 @@ export const ConnectionsPanel: React.FC<ConnectionsPanelProps> = ({
   const oauthCfg = oauthConfigQuery.data;
   const caOauthCfg = caOauthConfigQuery.data;
 
-  const firstError =
-    connectionsQuery.error ||
-    caConnectionsQuery.error ||
-    oauthConfigQuery.error ||
-    caOauthConfigQuery.error;
-  const hasLoadError =
-    connectionsQuery.isError ||
-    caConnectionsQuery.isError ||
-    oauthConfigQuery.isError ||
-    caOauthConfigQuery.isError;
-  const connectionsBlocked = connectionsQuery.isError && caConnectionsQuery.isError;
+  const mailErr = showMail && connectionsQuery.isError ? connectionsQuery.error : null;
+  const caErr = showContaAzul && caConnectionsQuery.isError ? caConnectionsQuery.error : null;
+  const googleCfgErr =
+    activeService === "email" && oauthConfigQuery.isError ? oauthConfigQuery.error : null;
+  const caCfgErr =
+    activeService === "conta-azul" && caOauthConfigQuery.isError ? caOauthConfigQuery.error : null;
+  const firstError = mailErr || caErr || googleCfgErr || caCfgErr;
+  const hasLoadError = Boolean(firstError);
+  const connectionsBlocked =
+    activeService === "email"
+      ? connectionsQuery.isError
+      : activeService === "conta-azul"
+        ? caConnectionsQuery.isError
+        : connectionsQuery.isError && caConnectionsQuery.isError;
 
   const unifiedRows = useMemo(() => {
     const q = search.trim().toLowerCase();
     const all = [
-      ...mailConnections.map((c) => ({
+      ...(showMail ? mailConnections : []).map((c) => ({
         kind: "email" as const,
         id: c.id,
         name: c.name,
@@ -170,7 +179,7 @@ export const ConnectionsPanel: React.FC<ConnectionsPanelProps> = ({
         status: c.status,
         metaLabel: `${Array.isArray(c.folders) ? c.folders.length : 0} pasta(s)`,
       })),
-      ...caConnections.map((c) => ({
+      ...(showContaAzul ? caConnections : []).map((c) => ({
         kind: "conta_azul" as const,
         id: c.id,
         name: c.name,
@@ -181,8 +190,6 @@ export const ConnectionsPanel: React.FC<ConnectionsPanelProps> = ({
       })),
     ];
     return all.filter((row) => {
-      if (providerTab === "email" && row.kind !== "email") return false;
-      if (providerTab === "conta_azul" && row.kind !== "conta_azul") return false;
       if (!q) return true;
       return (
         row.name.toLowerCase().includes(q) ||
@@ -190,7 +197,7 @@ export const ConnectionsPanel: React.FC<ConnectionsPanelProps> = ({
         formatProviderLabel(row.provider).toLowerCase().includes(q)
       );
     });
-  }, [mailConnections, caConnections, providerTab, search]);
+  }, [showMail, showContaAzul, mailConnections, caConnections, search]);
 
   const handleCopyRedirectUri = () => {
     if (!oauthCfg?.redirect_uri) return;
@@ -217,14 +224,13 @@ export const ConnectionsPanel: React.FC<ConnectionsPanelProps> = ({
       <ListingFilters
         searchValue={search}
         onSearchChange={setSearch}
-        searchPlaceholder="Buscar por nome, e-mail ou empresa..."
-        tabs={[
-          { id: "all", label: "Todas", count: mailConnections.length + caConnections.length },
-          { id: "email", label: "E-mail", count: mailConnections.length },
-          { id: "conta_azul", label: "Conta Azul", count: caConnections.length },
-        ]}
-        activeTab={providerTab}
-        onTabChange={setProviderTab}
+        searchPlaceholder={
+          activeService === "email"
+            ? "Buscar conexão de e-mail..."
+            : activeService === "conta-azul"
+              ? "Buscar empresa Conta Azul..."
+              : "Buscar por nome, e-mail ou empresa..."
+        }
       />
 
       {hasLoadError && (
@@ -246,10 +252,12 @@ export const ConnectionsPanel: React.FC<ConnectionsPanelProps> = ({
             variant="outline"
             size="sm"
             onClick={() => {
-              if (connectionsQuery.isError) connectionsQuery.refetch();
-              if (caConnectionsQuery.isError) caConnectionsQuery.refetch();
-              if (oauthConfigQuery.isError) oauthConfigQuery.refetch();
-              if (caOauthConfigQuery.isError) caOauthConfigQuery.refetch();
+              if (showMail && connectionsQuery.isError) connectionsQuery.refetch();
+              if (showContaAzul && caConnectionsQuery.isError) caConnectionsQuery.refetch();
+              if (activeService === "email" && oauthConfigQuery.isError) oauthConfigQuery.refetch();
+              if (activeService === "conta-azul" && caOauthConfigQuery.isError) {
+                caOauthConfigQuery.refetch();
+              }
             }}
           >
             Tentar novamente
@@ -259,8 +267,20 @@ export const ConnectionsPanel: React.FC<ConnectionsPanelProps> = ({
 
       {!connectionsBlocked && unifiedRows.length === 0 ? (
         <EmptyState
-          title="Nenhuma conexão autenticada"
-          description="Conecte uma conta Google/IMAP ou uma empresa do Conta Azul para iniciar importações."
+          title={
+            activeService === "email"
+              ? "Nenhuma conexão de e-mail autenticada"
+              : activeService === "conta-azul"
+                ? "Nenhuma empresa Conta Azul conectada"
+                : "Nenhuma conexão autenticada"
+          }
+          description={
+            activeService === "email"
+              ? "Conecte uma conta Google Workspace, Gmail ou IMAP para iniciar importações de e-mail."
+              : activeService === "conta-azul"
+                ? "Conecte uma empresa via OAuth 2.0 para importar Pessoas e Finanças do Conta Azul."
+                : "Conecte uma conta Google/IMAP ou uma empresa do Conta Azul para iniciar importações."
+          }
         />
       ) : connectionsBlocked && unifiedRows.length === 0 ? null : (
         <DataTableCard tableKey="toolbox-connections">
@@ -339,151 +359,160 @@ export const ConnectionsPanel: React.FC<ConnectionsPanelProps> = ({
         </DataTableCard>
       )}
 
-      {/* Card 1: Google OAuth 2.0 */}
-      <div className="rounded-lg border border-border bg-card p-5 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-3">
-          <div className="flex items-center gap-2.5">
-            <IconBrandGoogle size={20} className="text-primary" stroke={1.75} />
-            <div>
-              <h2 className="text-sm font-semibold text-foreground">
-                Credenciais Google OAuth 2.0 do Workspace
-              </h2>
-              <p className="text-xs text-muted-foreground">
-                Configure um app OAuth próprio (ideal como app Interno no Google Workspace para evitar
-                verificação externa).
-              </p>
+      {activeService === "email" && (
+        <div className="rounded-lg border border-border bg-card p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-3">
+            <div className="flex items-center gap-2.5">
+              <IconBrandGoogle size={20} className="text-primary" stroke={1.75} />
+              <div>
+                <h2 className="text-sm font-semibold text-foreground">
+                  Credenciais Google OAuth 2.0 do Workspace
+                </h2>
+                <p className="text-xs text-muted-foreground">
+                  Configure um app OAuth próprio (ideal como app Interno no Google Workspace para
+                  evitar verificação externa).
+                </p>
+              </div>
+            </div>
+            <StatusBadge variant={oauthCfg?.effective_configured ? "success" : "neutral"} dot>
+              {oauthCfg?.effective_configured ? "Ativo" : "Não configurado"}
+            </StatusBadge>
+          </div>
+
+          {oauthCfg?.redirect_uri && (
+            <div className="space-y-1">
+              <label className="text-xs font-medium text-foreground">
+                Redirect URI autorizada (copie para o Google Cloud Console)
+              </label>
+              <div className="flex items-center gap-2">
+                <Input readOnly value={oauthCfg.redirect_uri} className="font-mono text-xs" />
+                <Button type="button" variant="outline" size="sm" onClick={handleCopyRedirectUri}>
+                  {copiedUri ? <IconCheck size={14} /> : <IconCopy size={14} />}
+                </Button>
+              </div>
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div className="space-y-1">
+              <label className="text-xs font-medium text-foreground">Google Client ID</label>
+              <Input
+                placeholder={
+                  oauthCfg?.client_id_preview || "123456789-xxxx.apps.googleusercontent.com"
+                }
+                value={clientId}
+                onChange={(e) => setClientId(e.target.value)}
+              />
+            </div>
+            <div className="space-y-1">
+              <label className="text-xs font-medium text-foreground">
+                Google Client Secret{" "}
+                {oauthCfg?.workspace_override_configured ? "(opcional ao atualizar)" : ""}
+              </label>
+              <Input
+                type="password"
+                placeholder="GOCSPX-..."
+                value={clientSecret}
+                onChange={(e) => setClientSecret(e.target.value)}
+              />
             </div>
           </div>
-          <StatusBadge variant={oauthCfg?.effective_configured ? "success" : "neutral"} dot>
-            {oauthCfg?.effective_configured ? "Ativo" : "Não configurado"}
-          </StatusBadge>
-        </div>
 
-        {oauthCfg?.redirect_uri && (
-          <div className="space-y-1">
-            <label className="text-xs font-medium text-foreground">
-              Redirect URI autorizada (copie para o Google Cloud Console)
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <label className="flex items-center gap-2 text-xs text-foreground">
+              <Switch checked={oauthEnabled} onCheckedChange={setOauthEnabled} />
+              <span>Usar credenciais OAuth deste workspace</span>
             </label>
-            <div className="flex items-center gap-2">
-              <Input readOnly value={oauthCfg.redirect_uri} className="font-mono text-xs" />
-              <Button type="button" variant="outline" size="sm" onClick={handleCopyRedirectUri}>
-                {copiedUri ? <IconCheck size={14} /> : <IconCopy size={14} />}
-              </Button>
+            <Button
+              type="button"
+              size="sm"
+              disabled={saveOAuthMutation.isPending || !clientId.trim()}
+              onClick={() => saveOAuthMutation.mutate()}
+            >
+              {saveOAuthMutation.isPending ? "Salvando..." : "Salvar"}
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {activeService === "conta-azul" && (
+        <div className="rounded-lg border border-border bg-card p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-3">
+            <div className="flex items-center gap-2.5">
+              <IconBuildingBank size={20} className="text-primary" stroke={1.75} />
+              <div>
+                <h2 className="text-sm font-semibold text-foreground">
+                  Credenciais Conta Azul OAuth 2.0 (API v2)
+                </h2>
+                <p className="text-xs text-muted-foreground">
+                  Configure o Client ID e Secret do seu aplicativo no Portal de Desenvolvedores do
+                  Conta Azul (ou use as credenciais globais do servidor).
+                </p>
+              </div>
+            </div>
+            <StatusBadge variant={caOauthCfg?.effective_configured ? "success" : "neutral"} dot>
+              {caOauthCfg?.effective_configured ? "Ativo" : "Não configurado"}
+            </StatusBadge>
+          </div>
+
+          {caOauthCfg?.redirect_uri && (
+            <div className="space-y-1">
+              <label className="text-xs font-medium text-foreground">
+                Redirect URI autorizada (copie para o Portal Conta Azul)
+              </label>
+              <div className="flex items-center gap-2">
+                <Input readOnly value={caOauthCfg.redirect_uri} className="font-mono text-xs" />
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={handleCopyCaRedirectUri}
+                >
+                  {copiedCaUri ? <IconCheck size={14} /> : <IconCopy size={14} />}
+                </Button>
+              </div>
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div className="space-y-1">
+              <label className="text-xs font-medium text-foreground">Conta Azul Client ID</label>
+              <Input
+                placeholder={caOauthCfg?.client_id_preview || "Client ID do aplicativo Conta Azul"}
+                value={caClientId}
+                onChange={(e) => setCaClientId(e.target.value)}
+              />
+            </div>
+            <div className="space-y-1">
+              <label className="text-xs font-medium text-foreground">
+                Conta Azul Client Secret{" "}
+                {caOauthCfg?.workspace_override_configured ? "(opcional ao atualizar)" : ""}
+              </label>
+              <Input
+                type="password"
+                placeholder="Client Secret do aplicativo Conta Azul"
+                value={caClientSecret}
+                onChange={(e) => setCaClientSecret(e.target.value)}
+              />
             </div>
           </div>
-        )}
 
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <div className="space-y-1">
-            <label className="text-xs font-medium text-foreground">Google Client ID</label>
-            <Input
-              placeholder={oauthCfg?.client_id_preview || "123456789-xxxx.apps.googleusercontent.com"}
-              value={clientId}
-              onChange={(e) => setClientId(e.target.value)}
-            />
-          </div>
-          <div className="space-y-1">
-            <label className="text-xs font-medium text-foreground">
-              Google Client Secret{" "}
-              {oauthCfg?.workspace_override_configured ? "(opcional ao atualizar)" : ""}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <label className="flex items-center gap-2 text-xs text-foreground">
+              <Switch checked={caOauthEnabled} onCheckedChange={setCaOauthEnabled} />
+              <span>Usar credenciais Conta Azul deste workspace</span>
             </label>
-            <Input
-              type="password"
-              placeholder="GOCSPX-..."
-              value={clientSecret}
-              onChange={(e) => setClientSecret(e.target.value)}
-            />
+            <Button
+              type="button"
+              size="sm"
+              disabled={saveCaOAuthMutation.isPending || !caClientId.trim()}
+              onClick={() => saveCaOAuthMutation.mutate()}
+            >
+              {saveCaOAuthMutation.isPending ? "Salvando..." : "Salvar"}
+            </Button>
           </div>
         </div>
-
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <label className="flex items-center gap-2 text-xs text-foreground">
-            <Switch checked={oauthEnabled} onCheckedChange={setOauthEnabled} />
-            <span>Usar credenciais OAuth deste workspace</span>
-          </label>
-          <Button
-            type="button"
-            size="sm"
-            disabled={saveOAuthMutation.isPending || !clientId.trim()}
-            onClick={() => saveOAuthMutation.mutate()}
-          >
-            {saveOAuthMutation.isPending ? "Salvando..." : "Salvar"}
-          </Button>
-        </div>
-      </div>
-
-      {/* Card 2: Conta Azul OAuth 2.0 */}
-      <div className="rounded-lg border border-border bg-card p-5 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-3">
-          <div className="flex items-center gap-2.5">
-            <IconBuildingBank size={20} className="text-primary" stroke={1.75} />
-            <div>
-              <h2 className="text-sm font-semibold text-foreground">
-                Credenciais Conta Azul OAuth 2.0 (API v2)
-              </h2>
-              <p className="text-xs text-muted-foreground">
-                Configure o Client ID e Secret do seu aplicativo no Portal de Desenvolvedores do Conta
-                Azul (ou use as credenciais globais do servidor).
-              </p>
-            </div>
-          </div>
-          <StatusBadge variant={caOauthCfg?.effective_configured ? "success" : "neutral"} dot>
-            {caOauthCfg?.effective_configured ? "Ativo" : "Não configurado"}
-          </StatusBadge>
-        </div>
-
-        {caOauthCfg?.redirect_uri && (
-          <div className="space-y-1">
-            <label className="text-xs font-medium text-foreground">
-              Redirect URI autorizada (copie para o Portal Conta Azul)
-            </label>
-            <div className="flex items-center gap-2">
-              <Input readOnly value={caOauthCfg.redirect_uri} className="font-mono text-xs" />
-              <Button type="button" variant="outline" size="sm" onClick={handleCopyCaRedirectUri}>
-                {copiedCaUri ? <IconCheck size={14} /> : <IconCopy size={14} />}
-              </Button>
-            </div>
-          </div>
-        )}
-
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <div className="space-y-1">
-            <label className="text-xs font-medium text-foreground">Conta Azul Client ID</label>
-            <Input
-              placeholder={caOauthCfg?.client_id_preview || "Client ID do aplicativo Conta Azul"}
-              value={caClientId}
-              onChange={(e) => setCaClientId(e.target.value)}
-            />
-          </div>
-          <div className="space-y-1">
-            <label className="text-xs font-medium text-foreground">
-              Conta Azul Client Secret{" "}
-              {caOauthCfg?.workspace_override_configured ? "(opcional ao atualizar)" : ""}
-            </label>
-            <Input
-              type="password"
-              placeholder="Client Secret do aplicativo Conta Azul"
-              value={caClientSecret}
-              onChange={(e) => setCaClientSecret(e.target.value)}
-            />
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <label className="flex items-center gap-2 text-xs text-foreground">
-            <Switch checked={caOauthEnabled} onCheckedChange={setCaOauthEnabled} />
-            <span>Usar credenciais Conta Azul deste workspace</span>
-          </label>
-          <Button
-            type="button"
-            size="sm"
-            disabled={saveCaOAuthMutation.isPending || !caClientId.trim()}
-            onClick={() => saveCaOAuthMutation.mutate()}
-          >
-            {saveCaOAuthMutation.isPending ? "Salvando..." : "Salvar"}
-          </Button>
-        </div>
-      </div>
+      )}
     </div>
   );
 };
