@@ -20,6 +20,8 @@ from src.slices.dev_tasks.schemas import (
     DevTaskAnswerQuestionRequest,
     DevTaskAnswerQuestionResponse,
     DevTaskApprove,
+    DevTaskAutoDispatchSettingsResponse,
+    DevTaskAutoDispatchSettingsUpdate,
     DevTaskClaim,
     DevTaskCompileInterviewRequest,
     DevTaskCompileInterviewResponse,
@@ -62,6 +64,7 @@ from src.slices.dev_tasks.service import (
     delete_dev_task,
     execute_dev_task,
     fail_dev_task,
+    get_auto_dispatch_settings,
     get_dev_task_stage_counts,
     list_dev_tasks,
     plan_dev_task,
@@ -74,6 +77,7 @@ from src.slices.dev_tasks.service import (
     start_interview_dev_task,
     start_interview_terminal_session,
     submit_dev_task,
+    update_auto_dispatch_settings,
     update_dev_task,
 )
 from src.slices.webhooks.service import trigger_webhook_event
@@ -222,6 +226,34 @@ async def consolidate(
         request=request,
     )
     return DevTaskResponse.model_validate(task)
+
+
+@router.get("/auto-dispatch-settings", response_model=DevTaskAutoDispatchSettingsResponse)
+async def read_auto_dispatch_settings(
+    workspace_id: uuid.UUID,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.VIEWER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> DevTaskAutoDispatchSettingsResponse:
+    _ = membership
+    return await get_auto_dispatch_settings(session, workspace_id)
+
+
+@router.put("/auto-dispatch-settings", response_model=DevTaskAutoDispatchSettingsResponse)
+async def write_auto_dispatch_settings(
+    workspace_id: uuid.UUID,
+    req: DevTaskAutoDispatchSettingsUpdate,
+    current_user: Annotated[User, Depends(get_current_user)],
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> DevTaskAutoDispatchSettingsResponse:
+    _ = membership
+    return await update_auto_dispatch_settings(
+        session,
+        workspace_id,
+        req,
+        actor_user_id=current_user.id,
+        actor_email=current_user.email,
+    )
 
 
 @router.get("/{task_id}", response_model=DevTaskResponse)

@@ -84,6 +84,16 @@ class DevTaskCreate(BaseModel):
     terminal_session_id: str | None = Field(default=None, max_length=64, description="UUID da sessão PTY do agente vinculada à tarefa")
     agent_conversation_id: str | None = Field(default=None, max_length=128, description="ID nativo da conversa do agente CLI para retomada")
     agent_profile: str | None = Field(default=None, max_length=32, description="Perfil do agente CLI dono da conversa (agy, claude, codex, opencode, hermes)")
+    auto_execute: bool = Field(
+        default=False,
+        description="Opt-in explícito: quando verdadeiro, dispara execução automática PTY em DEV ao entrar em 3. Plano",
+    )
+    auto_execute_timeout_minutes: int | None = Field(
+        default=None,
+        ge=5,
+        le=240,
+        description="Timeout máximo de execução automática em minutos (padrão do workspace: 30)",
+    )
 
     @field_validator("initial_status")
     @classmethod
@@ -124,6 +134,8 @@ class DevTaskUpdate(BaseModel):
     terminal_session_id: str | None = Field(default=None, max_length=64)
     agent_conversation_id: str | None = Field(default=None, max_length=128)
     agent_profile: str | None = Field(default=None, max_length=32)
+    auto_execute: bool | None = Field(default=None)
+    auto_execute_timeout_minutes: int | None = Field(default=None, ge=5, le=240)
 
     @model_validator(mode="before")
     @classmethod
@@ -167,6 +179,9 @@ class DevTaskPlan(BaseModel):
     project_id: uuid.UUID | None = Field(default=None, description="ID do projeto vinculado (opcional)")
     assistant_id: uuid.UUID | None = Field(default=None, description="ID do assistente de IA vinculado (opcional)")
     domain_target: str | None = Field(default=None, max_length=120, description="Domínio alvo no servidor")
+    agent_profile: str | None = Field(default=None, max_length=32, description="Perfil do agente CLI preferencial (agy, claude, codex, opencode, hermes)")
+    auto_execute: bool | None = Field(default=None, description="Atualiza flag opt-in auto_execute ao fechar 3. Plano")
+    auto_execute_timeout_minutes: int | None = Field(default=None, ge=5, le=240, description="Timeout opcional em minutos")
     author: str = Field(default="agent", min_length=1, max_length=100, description="Autor que fechou o plano")
 
 
@@ -303,12 +318,32 @@ class DevTaskResponse(BaseModel):
     git_branch: str | None
     assigned_agent: str | None
     created_by_id: uuid.UUID | None
+    auto_execute: bool = False
+    auto_execute_timeout_minutes: int = 30
+    dispatch_status: str | None = None
+    dispatched_at: datetime | None = None
+    dispatch_error: str | None = None
+    created_by_actor: str | None = None
+    dispatched_by_actor: str | None = None
+    verification_status: str | None = None
     created_at: datetime
     updated_at: datetime
     subtasks_total: int = 0
     subtasks_completed: int = 0
     subtasks: list[DevTaskSubtaskResponse] = []
     notes: list[DevTaskNoteResponse] = []
+
+
+class DevTaskAutoDispatchSettingsResponse(BaseModel):
+    enabled: bool = Field(description="Toggle do workspace para despacho automático opt-in")
+    default_timeout_minutes: int = Field(default=30, ge=5, le=240, description="Timeout padrão em minutos")
+    global_env_enabled: bool = Field(default=True, description="Flag global SOFTFORGE_AUTO_DISPATCH_ENABLED")
+    effective_enabled: bool = Field(description="Estado efetivo combinado (global AND workspace)")
+
+
+class DevTaskAutoDispatchSettingsUpdate(BaseModel):
+    enabled: bool | None = Field(default=None, description="Ativa ou pausa despacho automático no workspace")
+    default_timeout_minutes: int | None = Field(default=None, ge=5, le=240, description="Timeout padrão em minutos (5-240)")
 
 
 class DevTaskListResponse(BaseModel):

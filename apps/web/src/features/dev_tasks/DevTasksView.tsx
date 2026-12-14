@@ -12,6 +12,7 @@ import {
   IconListDetails,
   IconMessages,
   IconPencil,
+  IconPlayerPause,
   IconPlayerPlay,
   IconRefresh,
   IconRobot,
@@ -203,6 +204,14 @@ export interface DevTask {
   verification_output: string | null;
   git_branch: string | null;
   assigned_agent: string | null;
+  auto_execute?: boolean;
+  auto_execute_timeout_minutes?: number | null;
+  dispatch_status?: string | null;
+  dispatched_at?: string | null;
+  dispatch_error?: string | null;
+  created_by_actor?: string | null;
+  dispatched_by_actor?: string | null;
+  verification_status?: string | null;
   created_by_id: string | null;
   created_at: string;
   updated_at: string;
@@ -450,6 +459,13 @@ export const DevTasksView: React.FC = () => {
     agentRoute: string;
     agentProfile: string;
   } | null>(null);
+  const [autoDispatchSettings, setAutoDispatchSettings] = useState<{
+    enabled: boolean;
+    default_timeout_minutes: number;
+    global_env_enabled: boolean;
+    effective_enabled: boolean;
+  } | null>(null);
+  const [togglingAutoDispatch, setTogglingAutoDispatch] = useState(false);
 
   const fetchTasks = async () => {
     if (!activeWorkspace) return;
@@ -477,6 +493,59 @@ export const DevTasksView: React.FC = () => {
   useEffect(() => {
     void fetchTasks();
   }, [activeWorkspace?.id]);
+
+  useEffect(() => {
+    const role = (activeWorkspace?.role || "").trim().toLowerCase();
+    if (!activeWorkspace?.id || (role !== "owner" && role !== "admin")) {
+      setAutoDispatchSettings(null);
+      return;
+    }
+    let cancelled = false;
+    void (async () => {
+      try {
+        const res = await AXIOS_INSTANCE.get<{
+          enabled: boolean;
+          default_timeout_minutes: number;
+          global_env_enabled: boolean;
+          effective_enabled: boolean;
+        }>(`/api/v1/workspaces/${activeWorkspace.id}/dev-tasks/auto-dispatch-settings`);
+        if (!cancelled && res.data && typeof res.data.enabled === "boolean") {
+          setAutoDispatchSettings(res.data);
+        }
+      } catch {
+        if (!cancelled) {
+          setAutoDispatchSettings(null);
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [activeWorkspace?.id, activeWorkspace?.role]);
+
+  const handleToggleAutoDispatch = async () => {
+    if (!activeWorkspace?.id || !autoDispatchSettings || togglingAutoDispatch) return;
+    setTogglingAutoDispatch(true);
+    try {
+      const res = await AXIOS_INSTANCE.put<{
+        enabled: boolean;
+        default_timeout_minutes: number;
+        global_env_enabled: boolean;
+        effective_enabled: boolean;
+      }>(`/api/v1/workspaces/${activeWorkspace.id}/dev-tasks/auto-dispatch-settings`, {
+        enabled: !autoDispatchSettings.enabled,
+      });
+      setAutoDispatchSettings(res.data);
+      if (res.data.enabled) {
+        void fetchTasks();
+      }
+    } catch (err) {
+      console.error("Erro ao alternar despacho automático:", err);
+      setErrorMsg("Não foi possível atualizar o kill switch de auto-execução.");
+    } finally {
+      setTogglingAutoDispatch(false);
+    }
+  };
 
   useEffect(() => {
     if (!activeWorkspace?.id) {
@@ -1274,18 +1343,59 @@ export const DevTasksView: React.FC = () => {
         primaryActionLabel="Nova Tarefa"
         onPrimaryAction={openCreateDraftModal}
         actions={
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={fetchTasks}
-            disabled={loading}
-            className="h-8 text-xs gap-1.5"
-          >
-            <IconRefresh size={14} className={loading ? "animate-spin" : ""} />
-            <span>Atualizar</span>
-          </Button>
+          <div className="flex items-center gap-2">
+            {isWorkspaceAdmin && autoDispatchSettings && (
+              <Button
+                size="sm"
+                variant={autoDispatchSettings.effective_enabled ? "outline" : "destructive"}
+                onClick={() => void handleToggleAutoDispatch()}
+                disabled={togglingAutoDispatch}
+                data-testid="toggle-auto-dispatch-btn"
+                className="h-8 text-xs gap-1.5"
+                title="Pausar ou retomar disparo automático de tarefas auto_execute via PTY DEV"
+              >
+                {autoDispatchSettings.effective_enabled ? (
+                  <IconPlayerPause size={14} />
+                ) : (
+                  <IconPlayerPlay size={14} />
+                )}
+                <span>
+                  {togglingAutoDispatch
+                    ? "Salvando..."
+                    : autoDispatchSettings.effective_enabled
+                      ? "Auto-execução: Ativa"
+                      : "Auto-execução: Pausada"}
+                </span>
+              </Button>
+            )}
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={fetchTasks}
+              disabled={loading}
+              className="h-8 text-xs gap-1.5"
+            >
+              <IconRefresh size={14} className={loading ? "animate-spin" : ""} />
+              <span>Atualizar</span>
+            </Button>
+          </div>
         }
       />
+
+      {autoDispatchSettings && !autoDispatchSettings.effective_enabled && (
+        <div
+          role="status"
+          data-testid="auto-dispatch-paused-banner"
+          className="p-3 text-xs bg-amber-500/10 border border-amber-500/30 text-amber-900 dark:text-amber-200 rounded-md flex items-center gap-2"
+        >
+          <IconAlertTriangle size={15} className="text-amber-600 dark:text-amber-400 shrink-0" />
+          <span>
+            {!autoDispatchSettings.global_env_enabled
+              ? "Despacho automático bloqueado globalmente pelo servidor (SOFTFORGE_AUTO_DISPATCH_ENABLED=false)."
+              : "Despacho automático pausado neste workspace (kill switch). Novas tarefas com auto_execute ficarão em espera até serem retomadas."}
+          </span>
+        </div>
+      )}
 
       {errorMsg && (
         <div className="p-3 text-xs bg-destructive/10 border border-destructive/30 text-destructive rounded-md">
@@ -2291,10 +2401,37 @@ export const DevTasksView: React.FC = () => {
                     Prod: {selectedTask.prod_version}
                   </span>
                 )}
+                {selectedTask.auto_execute && (
+                  <span className="text-foreground">
+                    Auto-execução: Ativa ({selectedTask.auto_execute_timeout_minutes ?? 30} min)
+                  </span>
+                )}
+                {selectedTask.dispatch_status && (
+                  <span className="text-foreground">
+                    Despacho: {selectedTask.dispatch_status}
+                  </span>
+                )}
+                {selectedTask.created_by_actor && (
+                  <span>Criada por: {selectedTask.created_by_actor}</span>
+                )}
+                {selectedTask.dispatched_by_actor && (
+                  <span>Disparada por: {selectedTask.dispatched_by_actor}</span>
+                )}
               </div>
             </div>
 
             <div className="flex-1 overflow-y-auto p-5 space-y-5 text-xs">
+              {selectedTask.dispatch_error && (
+                <div
+                  role="alert"
+                  data-testid="drawer-dispatch-error"
+                  className="flex items-start gap-2 rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+                >
+                  <IconAlertTriangle size={15} className="mt-0.5 shrink-0" />
+                  <span>{selectedTask.dispatch_error}</span>
+                </div>
+              )}
+
               {actionError && (
                 <div className="p-2.5 text-xs bg-destructive/10 border border-destructive/30 text-destructive rounded-md">
                   {actionError}

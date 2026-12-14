@@ -105,7 +105,14 @@ export function McpServerView() {
     "financas",
     "conversa",
     "pessoas",
+    "dev_tasks",
   ]);
+  const [sliceAccessMap, setSliceAccessMap] = useState<Record<string, "read" | "read_write">>({
+    financas: "read",
+    conversa: "read",
+    pessoas: "read",
+    dev_tasks: "read_write",
+  });
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   const loadCatalog = useCallback(async () => {
@@ -267,9 +274,47 @@ export function McpServerView() {
   };
 
   const toggleKeySlice = (sliceId: string) => {
-    setSelectedKeySlices((prev) =>
-      prev.includes(sliceId) ? prev.filter((item) => item !== sliceId) : [...prev, sliceId]
-    );
+    setSelectedKeySlices((prev) => {
+      if (prev.includes(sliceId)) {
+        return prev.filter((item) => item !== sliceId);
+      }
+      setSliceAccessMap((mapPrev) => ({
+        ...mapPrev,
+        [sliceId]:
+          mapPrev[sliceId] ?? (newKeyScopeMode === "read_only" ? "read" : "read_write"),
+      }));
+      return [...prev, sliceId];
+    });
+  };
+
+  const setKeySliceAccess = (sliceId: string, mode: "read" | "read_write") => {
+    setSliceAccessMap((prev) => ({ ...prev, [sliceId]: mode }));
+  };
+
+  const applyXaraPreset = () => {
+    setNewKeyName("Xará (Muse)");
+    setNewKeySliceMode("selected");
+    setNewKeyScopeMode("read_write");
+    setSelectedKeySlices(["financas", "conversa", "pessoas", "dev_tasks"]);
+    setSliceAccessMap({
+      financas: "read",
+      conversa: "read",
+      pessoas: "read",
+      dev_tasks: "read_write",
+    });
+  };
+
+  const handleGlobalScopeModeChange = (val: string) => {
+    const next = val || "read_only";
+    setNewKeyScopeMode(next);
+    const mapped: "read" | "read_write" = next === "read_only" ? "read" : "read_write";
+    setSliceAccessMap((prev) => {
+      const updated = { ...prev };
+      selectedKeySlices.forEach((sliceId) => {
+        updated[sliceId] = mapped;
+      });
+      return updated;
+    });
   };
 
   const handleGenerateMcpApiKey = async () => {
@@ -285,8 +330,11 @@ export function McpServerView() {
           return;
         }
         selectedKeySlices.forEach((sliceId) => {
+          const mode =
+            sliceAccessMap[sliceId] ??
+            (newKeyScopeMode === "read_only" ? "read" : "read_write");
           scopes.push(`${sliceId}:read`);
-          if (newKeyScopeMode !== "read_only") {
+          if (mode === "read_write") {
             scopes.push(`${sliceId}:write`);
           }
         });
@@ -332,9 +380,9 @@ export function McpServerView() {
     2
   );
 
-  const claudeCliSnippet = `# 1. Transporte HTTP direto (qualquer ambiente)
+  const claudeCliSnippet = `# 1. Transporte HTTP direto (padrão canônico POST /api/v1/mcp + Bearer)
 claude mcp add -s user --transport http softforge "${endpointUrl}" \\
-  --header "X-API-Key: ${displayApiKey}" \\
+  --header "Authorization: Bearer ${displayApiKey}" \\
   --header "X-Workspace-Id: ${workspaceIdStr}"
 
 # 2. Ou via Bridge stdio local no servidor agy1
@@ -354,10 +402,10 @@ codex mcp add softforge \\
 # 2. Ou usando as credenciais locais (~/.config/sf-mcp/credentials.json)
 codex mcp add softforge -- /usr/bin/python3 /var/www/sf.redepronta.com/tools/bridges/sf-mcp.py`;
 
-  const openCodeCliSnippet = `# 1. Via endpoint HTTP remoto no OpenCode CLI (~/.config/opencode/opencode.json)
+  const openCodeCliSnippet = `# 1. Via endpoint HTTP remoto no OpenCode CLI (padrão canônico Bearer)
 opencode mcp add --global \\
   --url "${endpointUrl}" \\
-  --header "X-API-Key=${displayApiKey}" \\
+  --header "Authorization=Bearer ${displayApiKey}" \\
   --header "X-Workspace-Id=${workspaceIdStr}" \\
   softforge
 
@@ -365,9 +413,10 @@ opencode mcp add --global \\
 # "command": ["/usr/bin/python3", "/var/www/sf.redepronta.com/tools/bridges/sf-mcp.py"]`;
 
   const museSnippet = `URL Streamable HTTP: ${endpointUrl}
-Header único:        Authorization: Bearer ${displayApiKey}
+Header canônico:     Authorization: Bearer ${displayApiKey}
 Protocolos aceitos:  2025-11-25, 2025-06-18, 2025-03-26, 2024-11-05
-X-Workspace-Id:      Opcional (derivado automaticamente da chave)`;
+X-Workspace-Id:      Opcional (derivado automaticamente da chave)
+Retrocompatibilidade: X-API-Key continua aceito para clientes legados`;
 
   const curlSnippet = `curl -sS -X POST "${endpointUrl}" \\
   -H "Content-Type: application/json" \\
@@ -985,7 +1034,7 @@ X-Workspace-Id:      Opcional (derivado automaticamente da chave)`;
                       },
                     ]}
                     value={newKeyScopeMode}
-                    onChange={(val: string) => setNewKeyScopeMode(val || "read_only")}
+                    onChange={handleGlobalScopeModeChange}
                   />
                 </div>
                 <div>
@@ -1014,36 +1063,81 @@ X-Workspace-Id:      Opcional (derivado automaticamente da chave)`;
               </div>
 
               {newKeySliceMode === "selected" && catalog && (
-                <div className="space-y-2 rounded-lg border border-border bg-muted/30 p-3">
+                <div className="space-y-3 rounded-lg border border-border bg-muted/30 p-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="text-xs font-medium text-foreground">
-                      Fatias autorizadas ({selectedKeySlices.length})
+                      Fatias autorizadas ({selectedKeySlices.length}) — permissão individual por fatia
                     </span>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      className="h-7 text-xs"
-                      onClick={() => setSelectedKeySlices(["financas", "conversa", "pessoas"])}
-                    >
-                      Preset Xará (Finanças, Conversa, Pessoas)
-                    </Button>
-                  </div>
-                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-4">
-                    {catalog.slices.map((slice) => (
-                      <label
-                        key={slice.slice_id}
-                        className="flex cursor-pointer items-center gap-2 rounded border border-border/70 bg-background px-2.5 py-1.5 text-xs hover:bg-muted/40"
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="h-7 text-xs"
+                        onClick={applyXaraPreset}
                       >
-                        <input
-                          type="checkbox"
-                          checked={selectedKeySlices.includes(slice.slice_id)}
-                          onChange={() => toggleKeySlice(slice.slice_id)}
-                          className="h-3.5 w-3.5 rounded border-border accent-primary"
-                        />
-                        <span className="truncate">{slice.slice_label}</span>
-                      </label>
-                    ))}
+                        Xará (Muse) — Leitura Negócio + DevTasks
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        className="h-7 text-xs"
+                        onClick={() => setSelectedKeySlices([])}
+                      >
+                        Limpar
+                      </Button>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 md:grid-cols-3">
+                    {catalog.slices.map((slice) => {
+                      const checked = selectedKeySlices.includes(slice.slice_id);
+                      const sliceModeValue =
+                        sliceAccessMap[slice.slice_id] ??
+                        (newKeyScopeMode === "read_only" ? "read" : "read_write");
+                      return (
+                        <div
+                          key={slice.slice_id}
+                          className="flex items-center justify-between gap-2 rounded border border-border/70 bg-background px-2.5 py-1.5 text-xs"
+                        >
+                          <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() => toggleKeySlice(slice.slice_id)}
+                              className="h-3.5 w-3.5 shrink-0 rounded border-border accent-primary"
+                            />
+                            <span className="truncate">{slice.slice_label}</span>
+                          </label>
+                          {checked && (
+                            <div className="flex shrink-0 items-center rounded border border-border bg-muted/40 p-0.5 text-[11px]">
+                              <button
+                                type="button"
+                                onClick={() => setKeySliceAccess(slice.slice_id, "read")}
+                                className={`rounded px-1.5 py-0.5 transition-colors ${
+                                  sliceModeValue === "read"
+                                    ? "bg-background font-medium text-foreground shadow-xs"
+                                    : "text-muted-foreground hover:text-foreground"
+                                }`}
+                              >
+                                Leitura
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setKeySliceAccess(slice.slice_id, "read_write")}
+                                className={`rounded px-1.5 py-0.5 transition-colors ${
+                                  sliceModeValue === "read_write"
+                                    ? "bg-primary font-medium text-primary-foreground shadow-xs"
+                                    : "text-muted-foreground hover:text-foreground"
+                                }`}
+                              >
+                                Leitura + Escrita
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
                   </div>
                 </div>
               )}
@@ -1271,7 +1365,9 @@ X-Workspace-Id:      Opcional (derivado automaticamente da chave)`;
                       7. Chamada Direta HTTP JSON-RPC 2.0 (cURL / M2M)
                     </CardTitle>
                     <CardDescription className="text-xs">
-                      Qualquer agente externo pode invocar <code className="font-mono">POST /api/v1/mcp</code> via HTTPS.
+                      Qualquer agente externo pode invocar <code className="font-mono">POST /api/v1/mcp</code> com{" "}
+                      <code className="font-mono">Authorization: Bearer</code> via HTTPS ({" "}
+                      <code className="font-mono">X-API-Key</code> mantido apenas para compatibilidade legada).
                     </CardDescription>
                   </div>
                   <Button

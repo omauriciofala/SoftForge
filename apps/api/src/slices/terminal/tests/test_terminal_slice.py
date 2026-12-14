@@ -1036,6 +1036,106 @@ async def test_list_terminal_sessions_syncs_agent_conversation_id_and_preserves_
     assert res_task_after.json()["agent_profile"] == "codex"
 
 
+@pytest.mark.asyncio
+async def test_pty_bridge_binary_availability_and_enforcement(
+    client: AsyncClient,
+    auth_headers: dict[str, str],
+    test_workspace: dict,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path,
+) -> None:
+    """Frente 5 (J43-JH3): _check_binary_availability no bridge, catálogo/agent-settings e bloqueio pré-spawn."""
+    import importlib.util
+    from pathlib import Path
+
+    import src.slices.terminal.service as term_service
+
+    bridge_path = Path(__file__).resolve().parents[5] / "tools" / "bridges" / "sf-pty-bridge.py"
+    if bridge_path.exists():
+        spec = importlib.util.spec_from_file_location("sf_pty_bridge_test_mod", str(bridge_path))
+        assert spec and spec.loader
+        bridge_mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(bridge_mod)
+
+        # 1. Validação real do binário no host (~/.opencode/bin incluso)
+        ok_missing, _resolved_none, reason_missing = bridge_mod._check_binary_availability(
+            "/tmp/nao-existe-opencode-bin-999"
+        )
+        assert ok_missing is False
+        assert reason_missing is not None
+
+        fake_home = tmp_path / "home"
+        opencode_dir = fake_home / ".opencode" / "bin"
+        opencode_dir.mkdir(parents=True)
+        fake_bin = opencode_dir / "opencode"
+        fake_bin.write_text("#!/bin/sh\nexit 0\n")
+        fake_bin.chmod(0o755)
+        monkeypatch.setenv("HOME", str(fake_home))
+
+        ok_found, resolved_found, reason_found = bridge_mod._check_binary_availability("opencode")
+        assert ok_found is True
+        assert resolved_found == str(fake_bin)
+        assert reason_found is None
+
+    # 2. Catálogo, agent-settings e create_terminal_session respeitam available=False da ponte PTY
+    spawn_called = False
+
+    async def fake_bridge_rpc(payload: dict, timeout: float = 3.0) -> dict | None:
+        nonlocal spawn_called
+        _ = timeout
+        cmd = payload.get("cmd")
+        if cmd == "profiles":
+            return {
+                "ok": True,
+                "profiles": [
+                    {"id": "agy", "available": True, "unavailable_reason": None},
+                    {
+                        "id": "opencode",
+                        "available": False,
+                        "unavailable_reason": "Executável 'opencode' não encontrado no PATH configurado.",
+                    },
+                    {"id": "claude", "available": True, "unavailable_reason": None},
+                    {"id": "codex", "available": True, "unavailable_reason": None},
+                    {"id": "hermes", "available": True, "unavailable_reason": None},
+                ],
+                "allowed_cwds": [],
+            }
+        if cmd == "create":
+            spawn_called = True
+        return {"ok": True}
+
+    monkeypatch.setattr(term_service, "_bridge_rpc", fake_bridge_rpc)
+    ws_id = test_workspace["id"]
+
+    res_cat = await client.get(
+        f"/api/v1/workspaces/{ws_id}/terminal/catalog",
+        headers=auth_headers,
+    )
+    assert res_cat.status_code == 200
+    profs = {p["id"]: p for p in res_cat.json()["profiles"]}
+    assert profs["opencode"]["available"] is False
+    assert "opencode" in (profs["opencode"]["unavailable_reason"] or "").lower()
+    assert profs["agy"]["available"] is True
+
+    res_settings = await client.get(
+        f"/api/v1/workspaces/{ws_id}/terminal/agent-settings",
+        headers=auth_headers,
+    )
+    assert res_settings.status_code == 200
+    items = {it["agent_profile"]: it for it in res_settings.json()["items"]}
+    assert items["opencode"]["available"] is False
+    assert "opencode" in (items["opencode"]["unavailable_reason"] or "").lower()
+
+    res_spawn = await client.post(
+        f"/api/v1/workspaces/{ws_id}/terminal/sessions",
+        headers=auth_headers,
+        json={"profile": "opencode", "cols": 100, "rows": 30},
+    )
+    assert res_spawn.status_code == 400
+    assert spawn_called is False
+
+
+
 
 
 

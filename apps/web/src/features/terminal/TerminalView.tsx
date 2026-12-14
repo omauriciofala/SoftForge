@@ -581,6 +581,14 @@ export const TerminalView: React.FC = () => {
     ): Promise<TerminalSessionItem | null> => {
       if (!workspaceId) return null;
       const prof = profileOverride ?? getDefaultProfileForSlice(activeSlice);
+      const profMeta = catalog?.profiles.find((p) => p.id === prof);
+      if (profMeta && profMeta.available === false) {
+        setErrorMessage(
+          profMeta.unavailable_reason ||
+            `Perfil '${prof}' indisponível no host: binário não encontrado.`
+        );
+        return null;
+      }
       const cwd = cwdOverride || resolveDefaultCwdForProfile(prof);
       const isAgentProf = isAgentSessionProfile(prof);
       const sequentialTitle = isAgentProf
@@ -1584,7 +1592,11 @@ export const TerminalView: React.FC = () => {
             type="button"
             size="sm"
             variant="outline"
-            disabled={isSpawning}
+            disabled={
+              isSpawning ||
+              catalog?.profiles.find((p) => p.id === getDefaultProfileForSlice(activeSlice))
+                ?.available === false
+            }
             onClick={() =>
               void handleSpawnSession(getDefaultProfileForSlice(activeSlice))
             }
@@ -1962,21 +1974,36 @@ export const TerminalView: React.FC = () => {
                   )}
                 </p>
               </div>
-              <div className="pt-1">
-                <Button
-                  type="button"
-                  size="sm"
-                  disabled={isSpawning || isLoading}
-                  onClick={() =>
-                    void handleSpawnSession(getDefaultProfileForSlice(activeSlice))
-                  }
-                  className="h-8 px-4 text-xs"
-                >
-                  <IconPlus className="mr-1.5 h-3.5 w-3.5" />
-                  {isSpawning
-                    ? "Abrindo..."
-                    : getTerminalSpawnButtonLabel(activeSlice)}
-                </Button>
+              <div className="pt-1 space-y-2">
+                {(() => {
+                  const defaultProfId = getDefaultProfileForSlice(activeSlice);
+                  const defaultProfMeta = catalog?.profiles.find((p) => p.id === defaultProfId);
+                  const isProfUnavailable = defaultProfMeta?.available === false;
+                  return (
+                    <>
+                      {isProfUnavailable && (
+                        <p className="text-xs text-destructive" role="alert">
+                          {defaultProfMeta?.unavailable_reason ||
+                            `Perfil '${defaultProfId}' indisponível no host.`}
+                        </p>
+                      )}
+                      <Button
+                        type="button"
+                        size="sm"
+                        disabled={isSpawning || isLoading || isProfUnavailable}
+                        onClick={() =>
+                          void handleSpawnSession(defaultProfId)
+                        }
+                        className="h-8 px-4 text-xs"
+                      >
+                        <IconPlus className="mr-1.5 h-3.5 w-3.5" />
+                        {isSpawning
+                          ? "Abrindo..."
+                          : getTerminalSpawnButtonLabel(activeSlice)}
+                      </Button>
+                    </>
+                  );
+                })()}
               </div>
             </div>
           </div>

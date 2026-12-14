@@ -1,12 +1,14 @@
 import asyncio
+import logging
 import os
 import posixpath
 import re
 import uuid
 from collections.abc import Sequence
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+from fastapi import HTTPException
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import set_committed_value
@@ -14,6 +16,8 @@ from sqlalchemy.orm.attributes import set_committed_value
 from src.config import settings
 from src.core.errors import AppException, NotFoundException
 from src.core.security import get_password_hash
+from src.slices.apikeys.dependencies import get_current_api_key
+from src.slices.audit.service import log_audit_event
 from src.slices.auth.models import User
 from src.slices.dev_tasks.interview import (
     build_interview_bootstrap_prompt,
@@ -32,6 +36,8 @@ from src.slices.dev_tasks.models import (
 from src.slices.dev_tasks.schemas import (
     AgentExecutorProfile,
     DevTaskApprove,
+    DevTaskAutoDispatchSettingsResponse,
+    DevTaskAutoDispatchSettingsUpdate,
     DevTaskConsolidate,
     DevTaskCreate,
     DevTaskExecuteRequest,
@@ -50,10 +56,18 @@ from src.slices.dev_tasks.schemas import (
     DevTaskUpdate,
 )
 from src.slices.terminal.service import (
+    assert_agent_profile_available,
     rollback_spawned_agent_session,
     spawn_agent_session_for_task,
 )
-from src.slices.workspaces.models import Workspace, WorkspaceMember, WorkspaceRole
+from src.slices.workspaces.models import (
+    Workspace,
+    WorkspaceMember,
+    WorkspaceRole,
+    WorkspaceSliceConfig,
+)
+
+logger = logging.getLogger(__name__)
 
 
 def _collect_local_caller_pids() -> list[int]:
@@ -410,6 +424,127 @@ async def _validate_optional_assistant_id(
     return found_id
 
 
+async def _safe_audit_event(
+    *,
+    action: str,
+    resource_id: str | None,
+    workspace_id: uuid.UUID,
+    user_id: uuid.UUID | None = None,
+    user_email: str | None = None,
+) -> None:
+    try:
+        await log_audit_event(
+            action=action,
+            resource_type="dev_task",
+            resource_id=resource_id,
+            workspace_id=workspace_id,
+            user_id=user_id,
+            user_email=user_email,
+        )
+    except Exception as exc:
+        logger.warning("Falha não bloqueante ao registrar auditoria %s: %s", action, exc)
+
+
+async def resolve_dev_task_actor(
+    session: AsyncSession,
+    user_id: uuid.UUID | None = None,
+    *,
+    fallback: str | None = None,
+) -> str:
+    """Identifica o ator (API Key ou usuário JWT) para auditoria completa de DevTasks."""
+    api_key = get_current_api_key()
+    if api_key is not None:
+        return f"api_key:{api_key.name} [{api_key.key_prefix}]"[:160]
+    if user_id is not None:
+        user_email = (
+            await session.execute(select(User.email).where(User.id == user_id))
+        ).scalar_one_or_none()
+        if user_email and str(user_email).strip():
+            return str(user_email).strip()[:160]
+    cleaned = (fallback or "").strip()
+    return (cleaned or "system")[:160]
+
+
+async def get_auto_dispatch_settings(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+) -> DevTaskAutoDispatchSettingsResponse:
+    """Retorna a configuração efetiva de despacho automático (kill switch + timeout padrão)."""
+    cfg = (
+        await session.execute(
+            select(WorkspaceSliceConfig).where(
+                WorkspaceSliceConfig.workspace_id == workspace_id,
+                WorkspaceSliceConfig.slice_id == "dev_tasks",
+            )
+        )
+    ).scalar_one_or_none()
+    params = dict(cfg.custom_params or {}) if cfg and isinstance(cfg.custom_params, dict) else {}
+    raw_enabled = params.get("auto_dispatch_enabled", True)
+    ws_enabled = bool(raw_enabled) if raw_enabled is not None else True
+    raw_timeout = params.get("auto_dispatch_default_timeout_minutes", 30)
+    try:
+        default_timeout = max(5, min(240, int(raw_timeout)))
+    except (TypeError, ValueError):
+        default_timeout = 30
+    global_enabled = bool(getattr(settings, "SOFTFORGE_AUTO_DISPATCH_ENABLED", True))
+    return DevTaskAutoDispatchSettingsResponse(
+        enabled=ws_enabled,
+        default_timeout_minutes=default_timeout,
+        global_env_enabled=global_enabled,
+        effective_enabled=global_enabled and ws_enabled,
+    )
+
+
+async def update_auto_dispatch_settings(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    req: DevTaskAutoDispatchSettingsUpdate,
+    *,
+    actor_user_id: uuid.UUID | None = None,
+    actor_email: str | None = None,
+) -> DevTaskAutoDispatchSettingsResponse:
+    """Atualiza o kill switch / timeout padrão de despacho automático do workspace."""
+    cfg = (
+        await session.execute(
+            select(WorkspaceSliceConfig).where(
+                WorkspaceSliceConfig.workspace_id == workspace_id,
+                WorkspaceSliceConfig.slice_id == "dev_tasks",
+            )
+        )
+    ).scalar_one_or_none()
+    if cfg is None:
+        cfg = WorkspaceSliceConfig(
+            workspace_id=workspace_id,
+            slice_id="dev_tasks",
+            is_enabled=True,
+            custom_params={},
+        )
+        session.add(cfg)
+        await session.flush()
+
+    params = dict(cfg.custom_params or {}) if isinstance(cfg.custom_params, dict) else {}
+    if req.enabled is not None:
+        params["auto_dispatch_enabled"] = bool(req.enabled)
+    if req.default_timeout_minutes is not None:
+        params["auto_dispatch_default_timeout_minutes"] = max(
+            5, min(240, int(req.default_timeout_minutes))
+        )
+    cfg.custom_params = params
+    await session.flush()
+
+    updated_settings = await get_auto_dispatch_settings(session, workspace_id)
+    await _safe_audit_event(
+        action="dev_task.auto_dispatch_toggled",
+        resource_id=str(workspace_id),
+        workspace_id=workspace_id,
+        user_id=actor_user_id,
+        user_email=actor_email or ("enabled" if updated_settings.enabled else "paused"),
+    )
+    if updated_settings.effective_enabled:
+        await dispatch_queued_dev_tasks_for_workspace(session, workspace_id)
+    return updated_settings
+
+
 async def create_dev_task(
     session: AsyncSession,
     workspace_id: uuid.UUID,
@@ -549,6 +684,35 @@ async def create_dev_task(
         workspace_id,
         req.assistant_id,
     )
+    actor_label = await resolve_dev_task_actor(
+        session,
+        created_by_id,
+        fallback=req.assigned_agent,
+    )
+    ws_dispatch_cfg = await get_auto_dispatch_settings(session, workspace_id)
+    resolved_timeout = (
+        int(req.auto_execute_timeout_minutes)
+        if req.auto_execute_timeout_minutes is not None
+        else ws_dispatch_cfg.default_timeout_minutes
+    )
+    is_direct_auto_plan = bool(
+        parent_task is None
+        and req.auto_execute
+        and _has_complete_plan_contract(plan_md, target_files_clean, criteria_clean, verification_cmd)
+    )
+    resolved_self_eval = None
+    if is_direct_auto_plan:
+        resolved_status = DevTaskStatus.PLANNED.value
+        resolved_self_eval = evaluate_dev_task_readiness(
+            title=req.title,
+            instruction=instruction_text,
+            interview_summary=req.interview_summary,
+            plan_markdown=plan_md,
+            target_files=target_files_clean,
+            acceptance_criteria=criteria_clean,
+            verification_command=verification_cmd,
+            execution_prompt=exec_prompt,
+        ).model_dump(mode="json")
 
     task = DevTask(
         workspace_id=workspace_id,
@@ -566,6 +730,7 @@ async def create_dev_task(
         interview_summary=req.interview_summary,
         plan_markdown=plan_md,
         execution_prompt=exec_prompt,
+        self_evaluation=resolved_self_eval,
         domain_target=domain_target,
         task_type=req.task_type.value,
         priority=req.priority.value,
@@ -576,6 +741,9 @@ async def create_dev_task(
         git_branch=req.git_branch,
         assigned_agent=req.assigned_agent,
         created_by_id=created_by_id,
+        auto_execute=bool(req.auto_execute) if parent_task is None else False,
+        auto_execute_timeout_minutes=resolved_timeout,
+        created_by_actor=actor_label,
     )
     session.add(task)
     await session.flush()
@@ -589,6 +757,26 @@ async def create_dev_task(
         )
         session.add(parent_note)
         await session.flush()
+    elif is_direct_auto_plan:
+        plan_note = DevTaskNote(
+            task_id=task.id,
+            author=actor_label,
+            note_type=DevTaskNoteType.DECISION.value,
+            content=(
+                f"Tarefa {task.code} criada com auto_execute=true e contrato completo por '{actor_label}' "
+                "(3. Plano direto)."
+            ),
+        )
+        session.add(plan_note)
+        await session.flush()
+        await _safe_audit_event(
+            action="dev_task.created",
+            resource_id=str(task.id),
+            workspace_id=workspace_id,
+            user_id=created_by_id,
+            user_email=actor_label,
+        )
+        await try_auto_dispatch_dev_task(session, workspace_id, task, actor=actor_label)
 
     await session.refresh(task)
     await hydrate_dev_tasks_subtasks(session, workspace_id, [task])
@@ -878,6 +1066,10 @@ async def update_dev_task(
         task.agent_conversation_id = req.agent_conversation_id.strip() or None
     if req.agent_profile is not None:
         task.agent_profile = req.agent_profile.strip() or None
+    if req.auto_execute is not None:
+        task.auto_execute = bool(req.auto_execute)
+    if req.auto_execute_timeout_minutes is not None:
+        task.auto_execute_timeout_minutes = int(req.auto_execute_timeout_minutes)
 
     await session.flush()
     await session.refresh(task)
@@ -970,6 +1162,12 @@ async def plan_dev_task(
                 workspace_id,
                 req.assistant_id,
             )
+    if req.agent_profile is not None:
+        task.agent_profile = req.agent_profile.strip() or None
+    if req.auto_execute is not None:
+        task.auto_execute = bool(req.auto_execute)
+    if req.auto_execute_timeout_minutes is not None:
+        task.auto_execute_timeout_minutes = int(req.auto_execute_timeout_minutes)
     task.status = DevTaskStatus.PLANNED.value
     task.self_evaluation = evaluate_dev_task_readiness(
         title=task.title,
@@ -990,11 +1188,18 @@ async def plan_dev_task(
         content=(
             f"Contrato '3. Plano' fechado para {task.formatted_number} "
             f"({len(target_files_clean)} arquivos-alvo, {len(criteria_clean)} critérios). "
-            f"Aguardando comando 'executar {task.formatted_number}'."
+            + (
+                "Despacho automático opt-in (auto_execute=true) acionado."
+                if task.auto_execute and task.parent_task_id is None
+                else f"Aguardando comando 'executar {task.formatted_number}'."
+            )
         ),
     )
     session.add(note)
     await session.flush()
+    if task.auto_execute and task.parent_task_id is None:
+        actor_label = await resolve_dev_task_actor(session, fallback=req.author)
+        await try_auto_dispatch_dev_task(session, workspace_id, task, actor=actor_label)
     await session.refresh(task)
     await hydrate_dev_tasks_subtasks(session, workspace_id, [task])
     return task
@@ -1401,9 +1606,15 @@ async def claim_dev_task(
             status_code=400,
         )
 
-    is_same_agent_reclaim = (
-        task.status == DevTaskStatus.IN_PROGRESS.value
-        and (task.assigned_agent or "").strip().lower() == agent_name.strip().lower()
+    is_same_agent_reclaim = task.status == DevTaskStatus.IN_PROGRESS.value and (
+        (task.assigned_agent or "").strip().lower() == agent_name.strip().lower()
+        or task.dispatch_status == "dispatched"
+        or (terminal_session_id and task.terminal_session_id == terminal_session_id.strip())
+        or (
+            agent_profile
+            and task.agent_profile
+            and task.agent_profile.strip().lower() == agent_profile.strip().lower()
+        )
     )
     if task.status not in (
         DevTaskStatus.PLANNED.value,
@@ -1656,6 +1867,22 @@ async def submit_dev_task(
         session.add(note_review)
 
     await session.flush()
+    await _safe_audit_event(
+        action="dev_task.submitted",
+        resource_id=str(task.id),
+        workspace_id=workspace_id,
+        user_email=author,
+    )
+    if task.parent_task_id is None:
+        freed_profile = _resolve_agent_profile_for_resume(
+            None,
+            task.agent_profile,
+            task.assigned_agent,
+        )
+        try:
+            await dispatch_next_queued_dev_task(session, workspace_id, freed_profile)
+        except Exception as exc:
+            logger.warning("Falha não bloqueante ao avançar fila após submit %s: %s", task.code, exc)
     await session.refresh(task)
     await hydrate_dev_tasks_subtasks(session, workspace_id, [task])
     return task
@@ -1721,6 +1948,12 @@ async def approve_dev_task(
     )
     session.add(note)
     await session.flush()
+    await _safe_audit_event(
+        action="dev_task.approved",
+        resource_id=str(task.id),
+        workspace_id=workspace_id,
+        user_email=req.author or "Operador",
+    )
     await session.refresh(task)
     await hydrate_dev_tasks_subtasks(session, workspace_id, [task])
     return task
@@ -1751,6 +1984,9 @@ async def return_dev_task(
 
     task.status = DevTaskStatus.PLANNED.value
     task.terminal_session_id = None
+    task.dispatch_status = None
+    task.dispatched_at = None
+    task.dispatch_error = None
     task.updated_at = datetime.now(UTC)
 
     note = DevTaskNote(
@@ -1761,6 +1997,12 @@ async def return_dev_task(
     )
     session.add(note)
     await session.flush()
+    await _safe_audit_event(
+        action="dev_task.returned",
+        resource_id=str(task.id),
+        workspace_id=workspace_id,
+        user_email=req.author or "Operador",
+    )
     await session.refresh(task)
     await hydrate_dev_tasks_subtasks(session, workspace_id, [task])
     return task
@@ -1826,8 +2068,12 @@ async def fail_dev_task(
     blocker_details: str | None = None,
 ) -> DevTask:
     task = await resolve_dev_task_by_ref(session, workspace_id, task_id)
+    was_in_progress = task.status == DevTaskStatus.IN_PROGRESS.value
     new_status = DevTaskStatus.BLOCKED.value if is_blocked else DevTaskStatus.FAILED.value
     task.status = new_status
+    if is_blocked:
+        task.dispatch_status = "blocked"
+        task.dispatch_error = reason
 
     author = task.assigned_agent or "Agent"
     note_type = DevTaskNoteType.BLOCKER.value if is_blocked else DevTaskNoteType.DECISION.value
@@ -1843,6 +2089,16 @@ async def fail_dev_task(
     )
     session.add(note)
     await session.flush()
+    if was_in_progress and task.parent_task_id is None:
+        freed_profile = _resolve_agent_profile_for_resume(
+            None,
+            task.agent_profile,
+            task.assigned_agent,
+        )
+        try:
+            await dispatch_next_queued_dev_task(session, workspace_id, freed_profile)
+        except Exception as exc:
+            logger.warning("Falha não bloqueante ao avançar fila após fail %s: %s", task.code, exc)
     await session.refresh(task)
     await hydrate_dev_tasks_subtasks(session, workspace_id, [task])
     return task
@@ -2302,6 +2558,7 @@ async def execute_dev_task(
     *,
     user_id: uuid.UUID,
     user_email: str,
+    dispatch_source: str = "UI (/ia/tarefas)",
 ) -> DevTaskExecuteResponse:
     """Dispara sessão PTY limpa ou retomada para a tarefa, gravando marcador safety-gate e assumindo '4. Em Execução'."""
     task = await resolve_dev_task_by_ref(session, workspace_id, task_id)
@@ -2447,7 +2704,7 @@ async def execute_dev_task(
             author=user_email or "Operador",
             note_type=DevTaskNoteType.PROGRESS.value,
             content=(
-                f"Execução disparada via UI (/ia/tarefas): agente={req.agent_profile} ({assigned_agent}), "
+                f"Execução disparada via {dispatch_source}: agente={req.agent_profile} ({assigned_agent}), "
                 f"{mode_desc}, cwd={resolved_cwd}, session_id={spawned.id}."
             ),
         )
@@ -2711,3 +2968,427 @@ async def resume_dev_task_conversation(
         cwd=resolved_cwd,
         resumed_conversation_id=conv_id,
     )
+
+
+_PRIORITY_RANK: dict[str, int] = {
+    "urgent": 0,
+    "high": 1,
+    "medium": 2,
+    "low": 3,
+}
+
+
+def _extract_error_message(exc: Exception) -> str:
+    if isinstance(exc, AppException):
+        return exc.message
+    if isinstance(exc, HTTPException):
+        return str(exc.detail)
+    return str(exc)
+
+
+async def _resolve_auto_dispatch_user(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    task: DevTask,
+    actor: str | None = None,
+) -> tuple[uuid.UUID, str]:
+    if task.created_by_id is not None:
+        user_row = (
+            await session.execute(select(User).where(User.id == task.created_by_id))
+        ).scalar_one_or_none()
+        if user_row is not None:
+            return user_row.id, user_row.email
+    owner_row = (
+        await session.execute(
+            select(User)
+            .join(Workspace, Workspace.owner_id == User.id)
+            .where(Workspace.id == workspace_id)
+        )
+    ).scalar_one_or_none()
+    if owner_row is not None:
+        return owner_row.id, owner_row.email
+    return uuid.UUID(int=0), (actor or "auto_dispatch@softforge.local")
+
+
+async def _find_in_progress_task_for_profile(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    agent_profile: AgentExecutorProfile,
+    *,
+    exclude_task_id: uuid.UUID | None = None,
+) -> DevTask | None:
+    stmt = (
+        select(DevTask)
+        .where(
+            DevTask.workspace_id == workspace_id,
+            DevTask.parent_task_id.is_(None),
+            DevTask.status == DevTaskStatus.IN_PROGRESS.value,
+        )
+        .order_by(DevTask.updated_at.asc())
+    )
+    rows = (await session.execute(stmt)).scalars().all()
+    for candidate in rows:
+        if exclude_task_id is not None and candidate.id == exclude_task_id:
+            continue
+        prof = _resolve_agent_profile_for_resume(
+            None,
+            candidate.agent_profile,
+            candidate.assigned_agent,
+        )
+        if prof == agent_profile:
+            return candidate
+    return None
+
+
+async def try_auto_dispatch_dev_task(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    task: DevTask,
+    *,
+    actor: str | None = None,
+) -> DevTask:
+    """Executa despacho automático opt-in (auto_execute=True) em DEV com kill switch, fila 1-por-agente e validação PTY."""
+    if task.parent_task_id is not None or not task.auto_execute:
+        return task
+    if normalize_dev_task_status(task.status) != DevTaskStatus.PLANNED.value:
+        return task
+
+    agent_profile = _resolve_agent_profile_for_resume(
+        None,
+        task.agent_profile,
+        task.assigned_agent,
+    )
+    task.agent_profile = agent_profile
+    dispatch_cfg = await get_auto_dispatch_settings(session, workspace_id)
+    if not task.auto_execute_timeout_minutes or task.auto_execute_timeout_minutes < 5:
+        task.auto_execute_timeout_minutes = dispatch_cfg.default_timeout_minutes
+
+    if not dispatch_cfg.effective_enabled:
+        reason = "Despacho automático pausado (kill switch ativo)."
+        task.dispatch_status = "paused"
+        task.dispatch_error = reason
+        task.updated_at = datetime.now(UTC)
+        session.add(
+            DevTaskNote(
+                task_id=task.id,
+                author=actor or "auto_dispatch",
+                note_type=DevTaskNoteType.PROGRESS.value,
+                content=f"Despacho automático adiado para {task.code}: {reason}",
+            )
+        )
+        await session.flush()
+        return task
+
+    # 1. Validação real do binário/ponte PTY
+    try:
+        await assert_agent_profile_available(agent_profile)
+    except Exception as exc:
+        reason = _extract_error_message(exc)
+        task.status = DevTaskStatus.BLOCKED.value
+        task.dispatch_status = "blocked"
+        task.dispatch_error = reason
+        task.updated_at = datetime.now(UTC)
+        session.add(
+            DevTaskNote(
+                task_id=task.id,
+                author="auto_dispatch",
+                note_type=DevTaskNoteType.BLOCKER.value,
+                content=f"Despacho automático bloqueado para {task.code}: {reason}",
+            )
+        )
+        await session.flush()
+        await _safe_audit_event(
+            action="dev_task.auto_dispatch_blocked",
+            resource_id=str(task.id),
+            workspace_id=workspace_id,
+            user_email=actor or agent_profile,
+        )
+        return task
+
+    # 2. Validação estrita de diretório DEV (nunca PROD)
+    project_dev_path: str | None = None
+    project_prod_path: str | None = None
+    if task.project_id is not None:
+        try:
+            from src.slices.projects.models import Project
+
+            proj_paths = (
+                await session.execute(
+                    select(Project.dev_path, Project.prod_path).where(
+                        Project.workspace_id == workspace_id,
+                        Project.id == task.project_id,
+                    )
+                )
+            ).first()
+            if proj_paths:
+                project_dev_path, project_prod_path = proj_paths
+        except ImportError:
+            pass
+
+    try:
+        resolved_cwd = resolve_dev_cwd_for_task(
+            task.domain_target,
+            None,
+            project_dev_path=project_dev_path,
+            project_prod_path=project_prod_path,
+        )
+    except Exception as exc:
+        reason = _extract_error_message(exc)
+        task.status = DevTaskStatus.BLOCKED.value
+        task.dispatch_status = "blocked"
+        task.dispatch_error = reason
+        task.updated_at = datetime.now(UTC)
+        session.add(
+            DevTaskNote(
+                task_id=task.id,
+                author="auto_dispatch",
+                note_type=DevTaskNoteType.BLOCKER.value,
+                content=f"Despacho automático bloqueado (diretório não-DEV) para {task.code}: {reason}",
+            )
+        )
+        await session.flush()
+        await _safe_audit_event(
+            action="dev_task.auto_dispatch_blocked",
+            resource_id=str(task.id),
+            workspace_id=workspace_id,
+            user_email=actor or agent_profile,
+        )
+        return task
+
+    # 3. Concorrência máxima: 1 tarefa por agente ativo no workspace (fila automática)
+    busy_task = await _find_in_progress_task_for_profile(
+        session,
+        workspace_id,
+        agent_profile,
+        exclude_task_id=task.id,
+    )
+    if busy_task is not None:
+        task.dispatch_status = "queued"
+        task.dispatch_error = None
+        task.updated_at = datetime.now(UTC)
+        session.add(
+            DevTaskNote(
+                task_id=task.id,
+                author="auto_dispatch",
+                note_type=DevTaskNoteType.PROGRESS.value,
+                content=(
+                    f"Tarefa {task.code} enfileirada para '{agent_profile}' "
+                    f"(aguardando conclusão de {busy_task.formatted_number})."
+                ),
+            )
+        )
+        await session.flush()
+        await _safe_audit_event(
+            action="dev_task.auto_dispatch_queued",
+            resource_id=str(task.id),
+            workspace_id=workspace_id,
+            user_email=actor or agent_profile,
+        )
+        return task
+
+    # 4. Disparo efetivo em PTY DEV-only
+    user_id, user_email = await _resolve_auto_dispatch_user(session, workspace_id, task, actor=actor)
+    auto_extra = (
+        f"Despacho automático opt-in (auto_execute=true, solicitado por {actor or task.created_by_actor or 'MCP'}). "
+        f"Execute estritamente em DEV ({resolved_cwd}): ao iniciar confirme claim_dev_task('{task.code}', ...), "
+        "registre marcos via log_dev_task_progress, valide os guardrails, faça commit na branch dev e entregue "
+        f"em '5. Homologação' via submit_dev_task('{task.code}', ...). Nunca execute deploy em produção."
+    )
+    try:
+        exec_res = await execute_dev_task(
+            session,
+            workspace_id,
+            task.id,
+            DevTaskExecuteRequest(
+                agent_profile=agent_profile,
+                cwd=resolved_cwd,
+                skip_permissions=True,
+                extra_instruction=auto_extra,
+                resume_conversation=False,
+            ),
+            user_id=user_id,
+            user_email=user_email,
+            dispatch_source="auto_dispatch (MCP opt-in)",
+        )
+        task.dispatch_status = "dispatched"
+        task.dispatched_at = datetime.now(UTC)
+        task.dispatched_by_actor = (actor or "auto_dispatch")[:160]
+        task.dispatch_error = None
+        task.terminal_session_id = exec_res.session_id
+        task.updated_at = datetime.now(UTC)
+        await session.flush()
+        await _safe_audit_event(
+            action="dev_task.auto_dispatched",
+            resource_id=str(task.id),
+            workspace_id=workspace_id,
+            user_id=user_id if user_id != uuid.UUID(int=0) else None,
+            user_email=task.dispatched_by_actor,
+        )
+        return task
+    except Exception as exc:
+        reason = _extract_error_message(exc)
+        task.status = DevTaskStatus.BLOCKED.value
+        task.dispatch_status = "blocked"
+        task.dispatch_error = reason
+        task.updated_at = datetime.now(UTC)
+        session.add(
+            DevTaskNote(
+                task_id=task.id,
+                author="auto_dispatch",
+                note_type=DevTaskNoteType.BLOCKER.value,
+                content=f"Falha ao despachar sessão PTY automática para {task.code}: {reason}",
+            )
+        )
+        await session.flush()
+        await _safe_audit_event(
+            action="dev_task.auto_dispatch_blocked",
+            resource_id=str(task.id),
+            workspace_id=workspace_id,
+            user_email=actor or agent_profile,
+        )
+        return task
+
+
+async def dispatch_next_queued_dev_task(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    agent_profile: AgentExecutorProfile,
+) -> DevTask | None:
+    """Promove a próxima tarefa auto_execute em fila ('queued'/'paused'/None) para o agente livre."""
+    dispatch_cfg = await get_auto_dispatch_settings(session, workspace_id)
+    if not dispatch_cfg.effective_enabled:
+        return None
+    busy_task = await _find_in_progress_task_for_profile(session, workspace_id, agent_profile)
+    if busy_task is not None:
+        return None
+
+    stmt = (
+        select(DevTask)
+        .where(
+            DevTask.workspace_id == workspace_id,
+            DevTask.parent_task_id.is_(None),
+            DevTask.status == DevTaskStatus.PLANNED.value,
+            DevTask.auto_execute.is_(True),
+            or_(
+                DevTask.dispatch_status.is_(None),
+                DevTask.dispatch_status.in_(["queued", "paused"]),
+            ),
+        )
+        .order_by(DevTask.created_at.asc())
+    )
+    candidates = (await session.execute(stmt)).scalars().all()
+    matching = [
+        c
+        for c in candidates
+        if _resolve_agent_profile_for_resume(None, c.agent_profile, c.assigned_agent)
+        == agent_profile
+    ]
+    if not matching:
+        return None
+    matching.sort(key=lambda t: (_PRIORITY_RANK.get(t.priority, 2), t.created_at))
+    chosen = matching[0]
+    return await try_auto_dispatch_dev_task(
+        session,
+        workspace_id,
+        chosen,
+        actor="auto_dispatch:queue",
+    )
+
+
+async def dispatch_queued_dev_tasks_for_workspace(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+) -> list[DevTask]:
+    """Drena até 1 tarefa por agente livre dentro do workspace."""
+    dispatched: list[DevTask] = []
+    profiles_order: tuple[AgentExecutorProfile, ...] = (
+        "agy",
+        "claude",
+        "codex",
+        "opencode",
+        "hermes",
+    )
+    for prof in profiles_order:
+        res = await dispatch_next_queued_dev_task(
+            session,
+            workspace_id,
+            prof,
+        )
+        if res is not None and res.dispatch_status == "dispatched":
+            dispatched.append(res)
+    return dispatched
+
+
+async def sweep_auto_dispatch_and_timeouts(session: AsyncSession) -> dict[str, int]:
+    """Watchdog periódico: aplica timeout -> blocked com motivo claro e drena filas pendentes."""
+    now = datetime.now(UTC)
+    timed_out_count = 0
+    dispatched_count = 0
+
+    active_stmt = select(DevTask).where(
+        DevTask.parent_task_id.is_(None),
+        DevTask.status == DevTaskStatus.IN_PROGRESS.value,
+        DevTask.auto_execute.is_(True),
+        DevTask.dispatched_at.is_not(None),
+    )
+    active_tasks = (await session.execute(active_stmt)).scalars().all()
+    for task in active_tasks:
+        dispatched_at = task.dispatched_at
+        if dispatched_at is None:
+            continue
+        if dispatched_at.tzinfo is None:
+            dispatched_at = dispatched_at.replace(tzinfo=UTC)
+        timeout_minutes = max(5, int(task.auto_execute_timeout_minutes or 30))
+        if now - dispatched_at < timedelta(minutes=timeout_minutes):
+            continue
+
+        timeout_reason = f"Timeout automático após {timeout_minutes} min sem entrega."
+        if task.terminal_session_id:
+            try:
+                await rollback_spawned_agent_session(
+                    workspace_id=task.workspace_id,
+                    session_id=task.terminal_session_id,
+                    task_code=task.code,
+                )
+            except Exception as exc:
+                logger.warning(
+                    "Falha ao encerrar sessão PTY no timeout de %s: %s",
+                    task.code,
+                    exc,
+                )
+        await fail_dev_task(
+            session,
+            task.workspace_id,
+            task.id,
+            reason=timeout_reason,
+            is_blocked=True,
+        )
+        task.dispatch_status = "timed_out"
+        task.dispatch_error = timeout_reason
+        task.terminal_session_id = None
+        task.updated_at = now
+        await session.flush()
+        await _safe_audit_event(
+            action="dev_task.auto_dispatch_timeout",
+            resource_id=str(task.id),
+            workspace_id=task.workspace_id,
+            user_email=task.dispatched_by_actor or "auto_dispatch",
+        )
+        timed_out_count += 1
+
+    queued_ws_stmt = (
+        select(DevTask.workspace_id)
+        .where(
+            DevTask.parent_task_id.is_(None),
+            DevTask.status == DevTaskStatus.PLANNED.value,
+            DevTask.auto_execute.is_(True),
+            DevTask.dispatch_status == "queued",
+        )
+        .distinct()
+    )
+    ws_ids = list((await session.execute(queued_ws_stmt)).scalars().all())
+    for ws_id in ws_ids:
+        drained = await dispatch_queued_dev_tasks_for_workspace(session, ws_id)
+        dispatched_count += len(drained)
+
+    return {"timed_out": timed_out_count, "dispatched": dispatched_count}

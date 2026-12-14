@@ -142,6 +142,9 @@ class Settings(BaseSettings):
     STALWART_SMTP_PORT: int = 465
     STALWART_SMTP_SECURITY: str = "ssl"
 
+    # DevTasks — Despacho Automático Opt-In (Kill Switch Global)
+    SOFTFORGE_AUTO_DISPATCH_ENABLED: bool = True
+
     # Logging
     LOG_LEVEL: str = "DEBUG"
     LOG_FORMAT: Literal["colored", "json"] = "colored"
