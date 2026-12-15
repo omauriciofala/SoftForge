@@ -3581,7 +3581,7 @@ async def handle_webhook_event(
             "media_download_url": msg.media_url,
         }
         await _enrich_extra_sf_with_media(session, msg.media_url, extra_sf)
-        _dispatch_agentic_channel_hook(instance, event_type, data, extra_sf)
+        await _dispatch_agentic_channel_hook(session, instance, event_type, data, extra_sf)
 
         await fanout_instance_event(session, instance, event_type, data, extra_softforge=extra_sf)
         if msg.raw_media_info:
@@ -3827,7 +3827,7 @@ async def handle_webhook_event(
             "media_download_url": resolved_grp_url,
         }
         await _enrich_extra_sf_with_media(session, resolved_grp_url, grp_extra_sf)
-        _dispatch_agentic_channel_hook(instance, event_type, data, grp_extra_sf)
+        await _dispatch_agentic_channel_hook(session, instance, event_type, data, grp_extra_sf)
 
         await fanout_instance_event(
             session,
@@ -4829,20 +4829,91 @@ async def _enrich_extra_sf_with_media(
         pass
 
 
-def _dispatch_agentic_channel_hook(
+async def _dispatch_agentic_channel_hook(
+    session: AsyncSession,
     instance: WhatsAppInstance,
     event_type: str,
     gateway_data: dict[str, Any],
     extra_sf: dict[str, Any],
 ) -> None:
-    """Seam estruturado para o Objetivo 3 (Canal Agêntico via WhatsApp — preparado para futura ativação)."""
+    """Seam do Objetivo 3 (Canal Agêntico via WhatsApp): enfileira mensagens de grupos configurados."""
     if not getattr(instance, "enable_agentic", False):
         return
-    logger.debug(
-        f"[WhatsApp->Agentic] Evento preparado para Canal Agêntico "
-        f"[instance={instance.id}, event={event_type}, arq={extra_sf.get('stored_file_code')}]"
-    )
-    _ = gateway_data
+    if event_type != "whatsapp.group_message.received":
+        return
+
+    group_jid = str(extra_sf.get("group_jid") or gateway_data.get("group_jid") or "").strip().lower()
+    if not group_jid.endswith("@g.us"):
+        return
+
+    ext_msg_id = str(extra_sf.get("external_id") or gateway_data.get("message_id") or "").strip() or None
+
+    try:
+        from src.slices.dev_tasks.models import DevTaskWhatsAppGroup
+        from src.slices.dev_tasks.whatsapp_channel import (
+            AGENTIC_WA_CONTEXT_REF,
+            is_bot_outbound_or_processed,
+        )
+    except ImportError:
+        return
+
+    try:
+        group_id = (
+            await session.execute(
+                select(DevTaskWhatsAppGroup.id).where(
+                    DevTaskWhatsAppGroup.workspace_id == instance.workspace_id,
+                    DevTaskWhatsAppGroup.instance_id == instance.id,
+                    DevTaskWhatsAppGroup.group_jid == group_jid,
+                    DevTaskWhatsAppGroup.is_active.is_(True),
+                )
+            )
+        ).scalar_one_or_none()
+        if group_id is None:
+            return
+
+        if await is_bot_outbound_or_processed(
+            session,
+            group_id,
+            ext_msg_id,
+            context_ref=str(gateway_data.get("context_ref") or "").strip() or None,
+        ):
+            return
+
+        payload: dict[str, Any] = {
+            "external_id": ext_msg_id,
+            "message_id": gateway_data.get("message_id"),
+            "is_from_me": bool(gateway_data.get("is_from_me", False)),
+            "sender_jid": gateway_data.get("sender_jid"),
+            "sender_phone": gateway_data.get("sender_phone"),
+            "sender_name": gateway_data.get("sender_name"),
+            "content": gateway_data.get("content"),
+            "caption": gateway_data.get("caption"),
+            "media_type": gateway_data.get("media_type") or "text",
+            "media_url": extra_sf.get("media_download_url") or gateway_data.get("media_url"),
+            "media_download_url": extra_sf.get("media_download_url"),
+            "media_data": gateway_data.get("media_data"),
+            "media_mimetype": gateway_data.get("media_mimetype"),
+            "quoted_message_id": gateway_data.get("quoted_message_id"),
+            "quoted_text": gateway_data.get("quoted_text"),
+            "context_ref": gateway_data.get("context_ref")
+            or (AGENTIC_WA_CONTEXT_REF if gateway_data.get("context_ref") == AGENTIC_WA_CONTEXT_REF else None),
+        }
+
+        from src.core.queue import get_queue
+        from src.core.queue.client import FakeQueueClient
+
+        queue = await get_queue()
+        if not isinstance(queue, FakeQueueClient):
+            await session.commit()
+        await queue.enqueue(
+            "process_agentic_whatsapp_group_message_task",
+            workspace_id=str(instance.workspace_id),
+            instance_id=str(instance.id),
+            group_jid=group_jid,
+            payload=payload,
+        )
+    except Exception as exc:
+        logger.warning(f"[WhatsApp->Agentic] Falha não-bloqueante no hook agêntico: {exc}")
 
 
 async def _enqueue_pending_media_rescue_jobs(

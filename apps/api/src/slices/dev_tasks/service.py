@@ -7,6 +7,7 @@ import uuid
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 from fastapi import HTTPException
 from sqlalchemy import func, or_, select
@@ -780,7 +781,25 @@ async def create_dev_task(
 
     await session.refresh(task)
     await hydrate_dev_tasks_subtasks(session, workspace_id, [task])
+    if task.parent_task_id is None:
+        ev = "planned" if is_direct_auto_plan else "created"
+        await _notify_whatsapp(session, workspace_id, ev, task)
     return task
+
+
+async def _notify_whatsapp(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    event_type: str,
+    task: DevTask,
+    extra: dict[str, Any] | None = None,
+) -> None:
+    try:
+        from src.slices.dev_tasks.whatsapp_channel import enqueue_dev_task_whatsapp_notification
+
+        await enqueue_dev_task_whatsapp_notification(session, workspace_id, event_type, task, extra=extra)
+    except Exception as exc:
+        logger.warning("Falha não-bloqueante ao disparar notificação WhatsApp (%s): %s", event_type, exc)
 
 
 async def list_dev_tasks(
@@ -1202,6 +1221,8 @@ async def plan_dev_task(
         await try_auto_dispatch_dev_task(session, workspace_id, task, actor=actor_label)
     await session.refresh(task)
     await hydrate_dev_tasks_subtasks(session, workspace_id, [task])
+    if task.parent_task_id is None:
+        await _notify_whatsapp(session, workspace_id, "planned", task)
     return task
 
 
@@ -1522,6 +1543,8 @@ async def start_interview_dev_task(
     await session.flush()
     await session.refresh(task)
     await hydrate_dev_tasks_subtasks(session, workspace_id, [task])
+    if task.parent_task_id is None:
+        await _notify_whatsapp(session, workspace_id, "interview", task)
     return task
 
 
@@ -1662,6 +1685,8 @@ async def claim_dev_task(
     await session.flush()
     await session.refresh(task)
     await hydrate_dev_tasks_subtasks(session, workspace_id, [task])
+    if task.parent_task_id is None:
+        await _notify_whatsapp(session, workspace_id, "in_progress", task)
     return task
 
 
@@ -1681,6 +1706,14 @@ async def add_dev_task_note(
     session.add(note)
     await session.flush()
     await session.refresh(note)
+    if task.parent_task_id is None:
+        await _notify_whatsapp(
+            session,
+            workspace_id,
+            "note",
+            task,
+            extra={"note_type": note.note_type, "author": note.author, "content": note.content},
+        )
     return note
 
 
@@ -1885,6 +1918,8 @@ async def submit_dev_task(
             logger.warning("Falha não bloqueante ao avançar fila após submit %s: %s", task.code, exc)
     await session.refresh(task)
     await hydrate_dev_tasks_subtasks(session, workspace_id, [task])
+    if task.parent_task_id is None:
+        await _notify_whatsapp(session, workspace_id, "review", task)
     return task
 
 
@@ -1956,6 +1991,8 @@ async def approve_dev_task(
     )
     await session.refresh(task)
     await hydrate_dev_tasks_subtasks(session, workspace_id, [task])
+    if task.parent_task_id is None:
+        await _notify_whatsapp(session, workspace_id, "completed", task)
     return task
 
 
@@ -2056,6 +2093,8 @@ async def promote_release_tasks(
     for t in promoted:
         await session.refresh(t)
     await hydrate_dev_tasks_subtasks(session, workspace_id, promoted)
+    for t in promoted:
+        await _notify_whatsapp(session, workspace_id, "promoted", t, extra={"prod_version": version})
     return promoted
 
 
@@ -2101,6 +2140,9 @@ async def fail_dev_task(
             logger.warning("Falha não bloqueante ao avançar fila após fail %s: %s", task.code, exc)
     await session.refresh(task)
     await hydrate_dev_tasks_subtasks(session, workspace_id, [task])
+    if task.parent_task_id is None:
+        ev = "blocked" if is_blocked else "failed"
+        await _notify_whatsapp(session, workspace_id, ev, task, extra={"reason": reason})
     return task
 
 

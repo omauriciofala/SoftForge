@@ -334,3 +334,121 @@ class DevTaskNote(Base):
     content: Mapped[str] = mapped_column(Text, nullable=False)
 
     task: Mapped["DevTask"] = relationship("DevTask", back_populates="notes")
+
+
+DEV_TASK_WA_DEFAULT_EVENTS: tuple[str, ...] = (
+    "planned",
+    "review",
+    "blocked",
+    "failed",
+    "interview_question",
+)
+DEV_TASK_WA_ALL_EVENTS: tuple[str, ...] = (
+    "created",
+    "interview",
+    "interview_question",
+    "planned",
+    "in_progress",
+    "review",
+    "completed",
+    "blocked",
+    "failed",
+    "promoted",
+    "note",
+)
+
+
+class DevTaskWhatsAppGroup(Base):
+    """Grupo WhatsApp (@g.us) configurado para notificações e interação agêntica com Tarefas de IA."""
+
+    __tablename__ = "dev_task_whatsapp_groups"
+    __table_args__ = (
+        UniqueConstraint(
+            "workspace_id",
+            "instance_id",
+            "group_jid",
+            name="uq_dev_task_wa_groups_ws_inst_jid",
+        ),
+    )
+
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    instance_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        index=True,
+        nullable=False,
+    )
+    group_jid: Mapped[str] = mapped_column(String(120), index=True, nullable=False)
+    group_name: Mapped[str] = mapped_column(String(160), nullable=False)
+    assistant_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        index=True,
+        nullable=True,
+    )
+    is_active: Mapped[bool] = mapped_column(
+        Boolean,
+        default=True,
+        server_default=sa.true(),
+        index=True,
+        nullable=False,
+    )
+    notify_events: Mapped[list[str]] = mapped_column(
+        JSON,
+        default=lambda: list(DEV_TASK_WA_DEFAULT_EVENTS),
+        nullable=False,
+    )
+    allowed_sender_phones: Mapped[list[str]] = mapped_column(
+        JSON,
+        default=list,
+        nullable=False,
+    )
+    memory_window_size: Mapped[int] = mapped_column(
+        Integer,
+        default=12,
+        server_default="12",
+        nullable=False,
+    )
+    created_by_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        index=True,
+        nullable=True,
+    )
+
+
+class DevTaskWhatsAppMessageLink(Base):
+    """Vínculo entre mensagens WhatsApp (outbound/inbound), tarefas DevTask e confirmações pendentes."""
+
+    __tablename__ = "dev_task_whatsapp_message_links"
+    __table_args__ = (
+        sa.Index("ix_dev_task_wa_links_group_ext", "group_id", "external_message_id"),
+        sa.Index("ix_dev_task_wa_links_group_sender", "group_id", "sender_key"),
+    )
+
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    group_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("dev_task_whatsapp_groups.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    external_message_id: Mapped[str] = mapped_column(String(120), index=True, nullable=False)
+    direction: Mapped[str] = mapped_column(String(32), index=True, nullable=False)
+    task_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("dev_tasks.id", ondelete="SET NULL"),
+        index=True,
+        nullable=True,
+    )
+    task_code: Mapped[str | None] = mapped_column(String(16), index=True, nullable=True)
+    sender_key: Mapped[str | None] = mapped_column(String(120), index=True, nullable=True)
+    pending_confirmation_json: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)

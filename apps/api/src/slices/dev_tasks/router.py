@@ -52,6 +52,12 @@ from src.slices.dev_tasks.schemas import (
     DevTaskStageCountsResponse,
     DevTaskSubmit,
     DevTaskUpdate,
+    DevTaskWhatsAppAvailableGroupItem,
+    DevTaskWhatsAppGroupCreate,
+    DevTaskWhatsAppGroupResponse,
+    DevTaskWhatsAppGroupUpdate,
+    DevTaskWhatsAppTestSendRequest,
+    DevTaskWhatsAppTestSendResponse,
 )
 from src.slices.dev_tasks.service import (
     add_dev_task_note,
@@ -79,6 +85,14 @@ from src.slices.dev_tasks.service import (
     submit_dev_task,
     update_auto_dispatch_settings,
     update_dev_task,
+)
+from src.slices.dev_tasks.whatsapp_channel import (
+    create_whatsapp_group,
+    delete_whatsapp_group,
+    list_available_whatsapp_groups,
+    list_whatsapp_groups,
+    send_test_whatsapp_group_message,
+    update_whatsapp_group,
 )
 from src.slices.webhooks.service import trigger_webhook_event
 from src.slices.workspaces.dependencies import require_workspace_role
@@ -253,6 +267,84 @@ async def write_auto_dispatch_settings(
         req,
         actor_user_id=current_user.id,
         actor_email=current_user.email,
+    )
+
+
+@router.get("/whatsapp-groups", response_model=list[DevTaskWhatsAppGroupResponse])
+async def list_configured_whatsapp_groups(
+    workspace_id: uuid.UUID,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> list[DevTaskWhatsAppGroupResponse]:
+    _ = membership
+    return await list_whatsapp_groups(session, workspace_id)
+
+
+@router.get("/whatsapp-groups/available-groups", response_model=list[DevTaskWhatsAppAvailableGroupItem])
+async def list_discoverable_whatsapp_groups(
+    workspace_id: uuid.UUID,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+    instance_id: uuid.UUID = Query(..., description="ID da instância WhatsApp para consultar grupos"),
+) -> list[DevTaskWhatsAppAvailableGroupItem]:
+    _ = membership
+    return await list_available_whatsapp_groups(session, workspace_id, instance_id)
+
+
+@router.post("/whatsapp-groups", response_model=DevTaskWhatsAppGroupResponse, status_code=status.HTTP_201_CREATED)
+async def create_configured_whatsapp_group(
+    workspace_id: uuid.UUID,
+    req: DevTaskWhatsAppGroupCreate,
+    current_user: Annotated[User, Depends(get_current_user)],
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.OWNER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> DevTaskWhatsAppGroupResponse:
+    _ = membership
+    return await create_whatsapp_group(
+        session,
+        workspace_id,
+        req,
+        created_by_id=current_user.id,
+    )
+
+
+@router.patch("/whatsapp-groups/{group_id}", response_model=DevTaskWhatsAppGroupResponse)
+async def update_configured_whatsapp_group(
+    workspace_id: uuid.UUID,
+    group_id: uuid.UUID,
+    req: DevTaskWhatsAppGroupUpdate,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.OWNER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> DevTaskWhatsAppGroupResponse:
+    _ = membership
+    return await update_whatsapp_group(session, workspace_id, group_id, req)
+
+
+@router.delete("/whatsapp-groups/{group_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_configured_whatsapp_group(
+    workspace_id: uuid.UUID,
+    group_id: uuid.UUID,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.OWNER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> None:
+    _ = membership
+    await delete_whatsapp_group(session, workspace_id, group_id)
+
+
+@router.post("/whatsapp-groups/{group_id}/test", response_model=DevTaskWhatsAppTestSendResponse)
+async def test_configured_whatsapp_group(
+    workspace_id: uuid.UUID,
+    group_id: uuid.UUID,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.OWNER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+    req: DevTaskWhatsAppTestSendRequest | None = Body(default=None),
+) -> DevTaskWhatsAppTestSendResponse:
+    _ = membership
+    return await send_test_whatsapp_group_message(
+        session,
+        workspace_id,
+        group_id,
+        custom_message=req.message if req else None,
     )
 
 
