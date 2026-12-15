@@ -23,6 +23,7 @@ from src.slices.toolbox.schemas import (
     ToolboxContaAzulOAuthConfigUpsert,
     ToolboxContaAzulPreviewRequest,
     ToolboxContaAzulPreviewResponse,
+    ToolboxContaAzulRevertResponse,
     ToolboxErpConnectionRead,
     ToolboxErpConnectionTestResponse,
     ToolboxErpImportItemRead,
@@ -497,3 +498,14 @@ async def trigger_conta_azul_delta_sync(
 ) -> ToolboxErpImportJobRead:
     _ = membership
     return await conta_azul_service.trigger_conta_azul_delta_sync(db, workspace_id, job_id)
+
+
+@router.post("/conta-azul/jobs/{job_id}/revert", response_model=ToolboxContaAzulRevertResponse)
+async def revert_conta_azul_job(
+    workspace_id: uuid.UUID,
+    job_id: uuid.UUID,
+    membership: Annotated[WorkspaceMember, Depends(_ADMIN_ROLES)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ToolboxContaAzulRevertResponse:
+    _ = membership
+    return await conta_azul_service.revert_conta_azul_job(db, workspace_id, job_id)

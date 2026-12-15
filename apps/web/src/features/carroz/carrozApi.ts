@@ -1,0 +1,565 @@
+import { AXIOS_INSTANCE } from "@/lib/api-client";
+
+export type CarrozStoreStatus = "active" | "suspended";
+export type CarrozVehicleStatus = "preparation" | "available" | "reserved" | "sold";
+export type CarrozVehicleType = "carros" | "motos" | "caminhoes";
+export type CarrozCostCategory = "acquisition" | "preparation" | "documentation" | "other";
+export type CarrozLeadStage = "new" | "contacted" | "negotiation" | "won" | "lost";
+export type CarrozProposalStatus = "pending" | "accepted" | "rejected" | "expired";
+
+export interface CarrozStore {
+  id: string;
+  workspace_id: string;
+  name: string;
+  slug: string;
+  cnpj?: string | null;
+  whatsapp?: string | null;
+  phone?: string | null;
+  email?: string | null;
+  city?: string | null;
+  state?: string | null;
+  address?: string | null;
+  description?: string | null;
+  logo_file_id?: string | null;
+  logo_url?: string | null;
+  status: CarrozStoreStatus;
+  suspended_reason?: string | null;
+  is_marketplace_visible: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CarrozVehiclePhoto {
+  id: string;
+  vehicle_id: string;
+  stored_file_id: string;
+  sort_order: number;
+  is_cover: boolean;
+  url: string;
+  public_url?: string | null;
+  created_at: string;
+}
+
+export interface CarrozVehicleCost {
+  id: string;
+  workspace_id: string;
+  vehicle_id: string;
+  category: CarrozCostCategory;
+  description: string;
+  amount_cents: number;
+  incurred_at: string;
+  supplier_pessoa_id?: string | null;
+  created_at: string;
+}
+
+export interface CarrozVehicle {
+  id: string;
+  workspace_id: string;
+  store_id: string;
+  slug: string;
+  status: CarrozVehicleStatus;
+  vehicle_type: CarrozVehicleType;
+  brand: string;
+  model: string;
+  version?: string | null;
+  manufacture_year: number;
+  model_year: number;
+  color?: string | null;
+  fuel?: string | null;
+  transmission?: string | null;
+  mileage_km: number;
+  plate?: string | null;
+  renavam?: string | null;
+  chassis?: string | null;
+  fipe_code?: string | null;
+  fipe_price_cents?: number | null;
+  fipe_reference_month?: string | null;
+  asking_price_cents: number;
+  acquisition_cost_cents: number;
+  preparation_costs_cents: number;
+  total_cost_cents: number;
+  estimated_net_margin_cents: number;
+  description?: string | null;
+  origin_sale_id?: string | null;
+  published_at?: string | null;
+  photos: CarrozVehiclePhoto[];
+  cover_photo_url?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CarrozVehicleCostsSummary {
+  vehicle_id: string;
+  acquisition_cost_cents: number;
+  preparation_costs_cents: number;
+  total_cost_cents: number;
+  asking_price_cents: number;
+  estimated_net_margin_cents: number;
+  items: CarrozVehicleCost[];
+}
+
+export interface CarrozLead {
+  id: string;
+  workspace_id: string;
+  store_id: string;
+  vehicle_id?: string | null;
+  vehicle_label?: string | null;
+  pessoa_id?: string | null;
+  name: string;
+  phone: string;
+  email?: string | null;
+  message?: string | null;
+  source: string;
+  stage: CarrozLeadStage;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CarrozProposal {
+  id: string;
+  workspace_id: string;
+  store_id: string;
+  vehicle_id: string;
+  vehicle_label?: string | null;
+  lead_id?: string | null;
+  lead_name?: string | null;
+  offered_price_cents: number;
+  financing_requested: boolean;
+  has_trade_in: boolean;
+  trade_in_description?: string | null;
+  trade_in_year?: number | null;
+  trade_in_mileage_km?: number | null;
+  trade_in_estimated_cents?: number | null;
+  status: CarrozProposalStatus;
+  notes?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CarrozSale {
+  id: string;
+  workspace_id: string;
+  store_id: string;
+  vehicle_id: string;
+  vehicle_label?: string | null;
+  buyer_pessoa_id: string;
+  buyer_name?: string | null;
+  seller_pessoa_id?: string | null;
+  seller_name?: string | null;
+  proposal_id?: string | null;
+  sale_price_cents: number;
+  commission_cents: number;
+  total_cost_cents: number;
+  net_margin_cents: number;
+  payment_method: string;
+  has_trade_in: boolean;
+  trade_in_value_cents?: number | null;
+  trade_in_vehicle_id?: string | null;
+  trade_in_vehicle?: CarrozVehicle | null;
+  sold_at: string;
+  notes?: string | null;
+  created_at: string;
+}
+
+export interface FipeBrandItem {
+  nome: string;
+  valor: string;
+}
+
+export interface FipeModelItem {
+  modelo: string;
+}
+
+export interface FipePriceItem {
+  valor: string;
+  marca: string;
+  modelo: string;
+  ano_modelo: number;
+  combustivel: string;
+  codigo_fipe: string;
+  mes_referencia: string;
+  price_cents?: number | null;
+}
+
+export interface CarrozPublicStoreCard {
+  id: string;
+  name: string;
+  slug: string;
+  whatsapp?: string | null;
+  phone?: string | null;
+  city?: string | null;
+  state?: string | null;
+  address?: string | null;
+  description?: string | null;
+  logo_url?: string | null;
+  available_count: number;
+}
+
+export interface CarrozPublicVehicleCard {
+  id: string;
+  slug: string;
+  vehicle_type: string;
+  brand: string;
+  model: string;
+  version?: string | null;
+  manufacture_year: number;
+  model_year: number;
+  color?: string | null;
+  fuel?: string | null;
+  transmission?: string | null;
+  mileage_km: number;
+  fipe_price_cents?: number | null;
+  asking_price_cents: number;
+  cover_photo_url?: string | null;
+  store_name: string;
+  store_slug: string;
+  store_city?: string | null;
+  store_state?: string | null;
+  store_whatsapp?: string | null;
+  published_at?: string | null;
+}
+
+export interface CarrozPublicMarketplaceResponse {
+  total: number;
+  page: number;
+  page_size: number;
+  items: CarrozPublicVehicleCard[];
+  brands: string[];
+  states: string[];
+}
+
+export interface CarrozPublicStoreDetailResponse {
+  store: CarrozPublicStoreCard;
+  vehicles: CarrozPublicVehicleCard[];
+}
+
+export interface CarrozPublicVehicleDetailResponse {
+  vehicle: CarrozPublicVehicleCard;
+  fipe_code?: string | null;
+  fipe_reference_month?: string | null;
+  description?: string | null;
+  photos: string[];
+  store: CarrozPublicStoreCard;
+}
+
+export interface CarrozPublicSignupPayload {
+  full_name: string;
+  email: string;
+  password: string;
+  store_name: string;
+  store_slug?: string;
+  whatsapp?: string;
+  city?: string;
+  state?: string;
+  cnpj?: string;
+}
+
+export interface CarrozPublicSignupResponse {
+  access_token: string;
+  refresh_token: string;
+  token_type: string;
+  workspace_id: string;
+  workspace_slug: string;
+  store: CarrozStore;
+}
+
+export interface CarrozAdminStoreRow {
+  id: string;
+  workspace_id: string;
+  name: string;
+  slug: string;
+  city?: string | null;
+  state?: string | null;
+  whatsapp?: string | null;
+  status: CarrozStoreStatus;
+  suspended_reason?: string | null;
+  is_marketplace_visible: boolean;
+  vehicles_total: number;
+  available_total: number;
+  created_at: string;
+}
+
+export interface CarrozPessoaOption {
+  id: string;
+  name: string;
+  doc_num?: string | null;
+  ct_whatsapp_phone?: string | null;
+  ct_main_email?: string | null;
+  is_customer?: boolean;
+  is_seller?: boolean;
+}
+
+export function isCarrozHostname(hostname?: string): boolean {
+  const raw =
+    hostname !== undefined
+      ? hostname
+      : typeof window !== "undefined"
+        ? window.location.hostname
+        : "";
+  const clean = (raw || "").trim().toLowerCase().split(":")[0];
+  return clean.startsWith("carroz.") || clean.startsWith("dev-carroz.");
+}
+
+export function formatCurrencyBRL(cents: number | null | undefined): string {
+  const value = typeof cents === "number" && Number.isFinite(cents) ? cents / 100 : 0;
+  return new Intl.NumberFormat("pt-BR", {
+    style: "currency",
+    currency: "BRL",
+    minimumFractionDigits: 2,
+  }).format(value);
+}
+
+export function formatKm(km: number | null | undefined): string {
+  const value = typeof km === "number" && Number.isFinite(km) ? km : 0;
+  return `${new Intl.NumberFormat("pt-BR").format(value)} km`;
+}
+
+export const carrozApi = {
+  getStore: async (wsId: string): Promise<CarrozStore> => {
+    const res = await AXIOS_INSTANCE.get<CarrozStore>(`/api/v1/workspaces/${wsId}/carroz/store`);
+    return res.data;
+  },
+  updateStore: async (wsId: string, data: Partial<CarrozStore>): Promise<CarrozStore> => {
+    const res = await AXIOS_INSTANCE.put<CarrozStore>(
+      `/api/v1/workspaces/${wsId}/carroz/store`,
+      data
+    );
+    return res.data;
+  },
+  listVehicles: async (
+    wsId: string,
+    params?: { status?: string; q?: string; brand?: string }
+  ): Promise<CarrozVehicle[]> => {
+    const res = await AXIOS_INSTANCE.get<CarrozVehicle[]>(
+      `/api/v1/workspaces/${wsId}/carroz/vehicles`,
+      { params }
+    );
+    return res.data;
+  },
+  createVehicle: async (wsId: string, data: Record<string, unknown>): Promise<CarrozVehicle> => {
+    const res = await AXIOS_INSTANCE.post<CarrozVehicle>(
+      `/api/v1/workspaces/${wsId}/carroz/vehicles`,
+      data
+    );
+    return res.data;
+  },
+  updateVehicle: async (
+    wsId: string,
+    vehicleId: string,
+    data: Record<string, unknown>
+  ): Promise<CarrozVehicle> => {
+    const res = await AXIOS_INSTANCE.patch<CarrozVehicle>(
+      `/api/v1/workspaces/${wsId}/carroz/vehicles/${vehicleId}`,
+      data
+    );
+    return res.data;
+  },
+  deleteVehicle: async (wsId: string, vehicleId: string): Promise<void> => {
+    await AXIOS_INSTANCE.delete(`/api/v1/workspaces/${wsId}/carroz/vehicles/${vehicleId}`);
+  },
+  uploadVehiclePhoto: async (
+    wsId: string,
+    vehicleId: string,
+    file: File,
+    isCover = false
+  ): Promise<CarrozVehiclePhoto> => {
+    const form = new FormData();
+    form.append("file", file);
+    form.append("is_cover", String(isCover));
+    const res = await AXIOS_INSTANCE.post<CarrozVehiclePhoto>(
+      `/api/v1/workspaces/${wsId}/carroz/vehicles/${vehicleId}/photos`,
+      form
+    );
+    return res.data;
+  },
+  updateVehiclePhoto: async (
+    wsId: string,
+    vehicleId: string,
+    photoId: string,
+    data: { is_cover?: boolean; sort_order?: number }
+  ): Promise<CarrozVehiclePhoto> => {
+    const res = await AXIOS_INSTANCE.patch<CarrozVehiclePhoto>(
+      `/api/v1/workspaces/${wsId}/carroz/vehicles/${vehicleId}/photos/${photoId}`,
+      data
+    );
+    return res.data;
+  },
+  deleteVehiclePhoto: async (wsId: string, vehicleId: string, photoId: string): Promise<void> => {
+    await AXIOS_INSTANCE.delete(
+      `/api/v1/workspaces/${wsId}/carroz/vehicles/${vehicleId}/photos/${photoId}`
+    );
+  },
+  listVehicleCosts: async (wsId: string, vehicleId: string): Promise<CarrozVehicleCostsSummary> => {
+    const res = await AXIOS_INSTANCE.get<CarrozVehicleCostsSummary>(
+      `/api/v1/workspaces/${wsId}/carroz/vehicles/${vehicleId}/costs`
+    );
+    return res.data;
+  },
+  addVehicleCost: async (
+    wsId: string,
+    vehicleId: string,
+    data: { category: CarrozCostCategory; description: string; amount_cents: number; incurred_at?: string }
+  ): Promise<CarrozVehicleCost> => {
+    const res = await AXIOS_INSTANCE.post<CarrozVehicleCost>(
+      `/api/v1/workspaces/${wsId}/carroz/vehicles/${vehicleId}/costs`,
+      data
+    );
+    return res.data;
+  },
+  deleteVehicleCost: async (wsId: string, vehicleId: string, costId: string): Promise<void> => {
+    await AXIOS_INSTANCE.delete(
+      `/api/v1/workspaces/${wsId}/carroz/vehicles/${vehicleId}/costs/${costId}`
+    );
+  },
+  listLeads: async (
+    wsId: string,
+    params?: { stage?: string; q?: string }
+  ): Promise<CarrozLead[]> => {
+    const res = await AXIOS_INSTANCE.get<CarrozLead[]>(
+      `/api/v1/workspaces/${wsId}/carroz/leads`,
+      { params }
+    );
+    return res.data;
+  },
+  createLead: async (wsId: string, data: Record<string, unknown>): Promise<CarrozLead> => {
+    const res = await AXIOS_INSTANCE.post<CarrozLead>(
+      `/api/v1/workspaces/${wsId}/carroz/leads`,
+      data
+    );
+    return res.data;
+  },
+  updateLead: async (
+    wsId: string,
+    leadId: string,
+    data: Record<string, unknown>
+  ): Promise<CarrozLead> => {
+    const res = await AXIOS_INSTANCE.patch<CarrozLead>(
+      `/api/v1/workspaces/${wsId}/carroz/leads/${leadId}`,
+      data
+    );
+    return res.data;
+  },
+  deleteLead: async (wsId: string, leadId: string): Promise<void> => {
+    await AXIOS_INSTANCE.delete(`/api/v1/workspaces/${wsId}/carroz/leads/${leadId}`);
+  },
+  listProposals: async (wsId: string): Promise<CarrozProposal[]> => {
+    const res = await AXIOS_INSTANCE.get<CarrozProposal[]>(
+      `/api/v1/workspaces/${wsId}/carroz/proposals`
+    );
+    return res.data;
+  },
+  createProposal: async (wsId: string, data: Record<string, unknown>): Promise<CarrozProposal> => {
+    const res = await AXIOS_INSTANCE.post<CarrozProposal>(
+      `/api/v1/workspaces/${wsId}/carroz/proposals`,
+      data
+    );
+    return res.data;
+  },
+  updateProposal: async (
+    wsId: string,
+    proposalId: string,
+    data: Record<string, unknown>
+  ): Promise<CarrozProposal> => {
+    const res = await AXIOS_INSTANCE.patch<CarrozProposal>(
+      `/api/v1/workspaces/${wsId}/carroz/proposals/${proposalId}`,
+      data
+    );
+    return res.data;
+  },
+  listSales: async (wsId: string): Promise<CarrozSale[]> => {
+    const res = await AXIOS_INSTANCE.get<CarrozSale[]>(
+      `/api/v1/workspaces/${wsId}/carroz/sales`
+    );
+    return res.data;
+  },
+  sellVehicle: async (
+    wsId: string,
+    vehicleId: string,
+    data: Record<string, unknown>
+  ): Promise<CarrozSale> => {
+    const res = await AXIOS_INSTANCE.post<CarrozSale>(
+      `/api/v1/workspaces/${wsId}/carroz/vehicles/${vehicleId}/sell`,
+      data
+    );
+    return res.data;
+  },
+  getFipeBrands: async (tipo: CarrozVehicleType): Promise<FipeBrandItem[]> => {
+    const res = await AXIOS_INSTANCE.get<FipeBrandItem[]>(`/api/v1/brasilapi/fipe/marcas/${tipo}`);
+    return res.data;
+  },
+  getFipeModels: async (tipo: CarrozVehicleType, brandCode: string): Promise<FipeModelItem[]> => {
+    const res = await AXIOS_INSTANCE.get<FipeModelItem[]>(
+      `/api/v1/brasilapi/fipe/veiculos/${tipo}/${brandCode}`
+    );
+    return res.data;
+  },
+  getFipePrice: async (fipeCode: string): Promise<FipePriceItem[]> => {
+    const res = await AXIOS_INSTANCE.get<FipePriceItem[]>(
+      `/api/v1/brasilapi/fipe/preco/${encodeURIComponent(fipeCode)}`
+    );
+    return res.data;
+  },
+  getPublicMarketplace: async (
+    params?: Record<string, string | number | undefined>
+  ): Promise<CarrozPublicMarketplaceResponse> => {
+    const res = await AXIOS_INSTANCE.get<CarrozPublicMarketplaceResponse>(
+      "/api/v1/public/carroz/marketplace",
+      { params }
+    );
+    return res.data;
+  },
+  getPublicStore: async (slug: string): Promise<CarrozPublicStoreDetailResponse> => {
+    const res = await AXIOS_INSTANCE.get<CarrozPublicStoreDetailResponse>(
+      `/api/v1/public/carroz/stores/${encodeURIComponent(slug)}`
+    );
+    return res.data;
+  },
+  getPublicVehicle: async (
+    storeSlug: string,
+    vehicleSlug: string
+  ): Promise<CarrozPublicVehicleDetailResponse> => {
+    const res = await AXIOS_INSTANCE.get<CarrozPublicVehicleDetailResponse>(
+      `/api/v1/public/carroz/stores/${encodeURIComponent(storeSlug)}/vehicles/${encodeURIComponent(vehicleSlug)}`
+    );
+    return res.data;
+  },
+  sendPublicLead: async (data: Record<string, unknown>): Promise<{ lead_id: string }> => {
+    const res = await AXIOS_INSTANCE.post<{ lead_id: string }>(
+      "/api/v1/public/carroz/leads",
+      data
+    );
+    return res.data;
+  },
+  publicSignup: async (
+    payload: CarrozPublicSignupPayload
+  ): Promise<CarrozPublicSignupResponse> => {
+    const res = await AXIOS_INSTANCE.post<CarrozPublicSignupResponse>(
+      "/api/v1/public/carroz/signup",
+      payload
+    );
+    return res.data;
+  },
+  adminListStores: async (): Promise<CarrozAdminStoreRow[]> => {
+    const res = await AXIOS_INSTANCE.get<CarrozAdminStoreRow[]>("/api/v1/admin/carroz/stores");
+    return res.data;
+  },
+  adminSuspendStore: async (storeId: string, reason?: string): Promise<CarrozStore> => {
+    const res = await AXIOS_INSTANCE.post<CarrozStore>(
+      `/api/v1/admin/carroz/stores/${storeId}/suspend`,
+      { reason }
+    );
+    return res.data;
+  },
+  adminActivateStore: async (storeId: string): Promise<CarrozStore> => {
+    const res = await AXIOS_INSTANCE.post<CarrozStore>(
+      `/api/v1/admin/carroz/stores/${storeId}/activate`
+    );
+    return res.data;
+  },
+  listPessoas: async (wsId: string): Promise<CarrozPessoaOption[]> => {
+    const res = await AXIOS_INSTANCE.get<{ persons: CarrozPessoaOption[] }>(
+      `/api/v1/workspaces/${wsId}/pessoas/bootstrap`
+    );
+    return res.data?.persons || [];
+  },
+};

@@ -18,6 +18,7 @@ import {
   IconBuildingStore,
   IconBuildingWarehouse,
   IconCalendarEvent,
+  IconCar,
   IconCategory,
   IconChartBar,
   IconChartPie,
@@ -300,6 +301,16 @@ export const APP_CATALOG: Record<string, AppMetadata> = {
     icon: IconRobot,
     order: 9,
     mobileReady: true,
+  },
+  carroz: {
+    id: "carroz",
+    slug: "carroz",
+    aliases: ["carroz", "revenda", "veiculos", "loja"],
+    label: "Carroz",
+    subtitle: "Estoque, Vitrine & Vendas",
+    description: "Gestão multi-tenant de revendas de veículos, Tabela FIPE, vitrine pública, leads, propostas e vendas.",
+    icon: IconCar,
+    order: 8.9,
   },
   conta: {
     id: "conta",
@@ -1783,6 +1794,22 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
         ],
       },
     ],
+  },
+  // =========================================================================
+  // APP: Carroz (`appId: "carroz"` — rotas `/carroz/<slug>`)
+  // =========================================================================
+  carroz: {
+    id: "carroz",
+    appId: "carroz",
+    slug: "painel",
+    aliases: ["carroz", "estoque", "veiculos", "revenda"],
+    label: "Carroz",
+    icon: IconCar,
+    exportName: "CarrozView",
+    category: "addon",
+    order: 1,
+    showInSidebar: true,
+    sidebarSection: "Revenda",
   },
 };
 

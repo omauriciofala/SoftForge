@@ -82,7 +82,7 @@ describe("ToolBox — Rotas /api/v1, Resiliência e Telas", () => {
     cleanup();
   });
 
-  it("todos os 31 métodos de toolboxApi usam o prefixo /api/v1/workspaces/{wsId}/toolbox/", async () => {
+  it("todos os 32 métodos de toolboxApi usam o prefixo /api/v1/workspaces/{wsId}/toolbox/", async () => {
     mockGet.mockResolvedValue({ data: {} });
     mockPost.mockResolvedValue({ data: {} });
     mockPut.mockResolvedValue({ data: {} });
@@ -160,6 +160,7 @@ describe("ToolBox — Rotas /api/v1, Resiliência e Telas", () => {
     await toolboxApi.resumeContaAzulJob(wsId, jobId);
     await toolboxApi.cancelContaAzulJob(wsId, jobId);
     await toolboxApi.deltaSyncContaAzulJob(wsId, jobId);
+    await toolboxApi.revertContaAzulJob(wsId, jobId);
 
     const allUrls = [
       ...mockGet.mock.calls.map((c) => c[0]),
@@ -167,7 +168,7 @@ describe("ToolBox — Rotas /api/v1, Resiliência e Telas", () => {
       ...mockPut.mock.calls.map((c) => c[0]),
       ...mockDelete.mock.calls.map((c) => c[0]),
     ];
-    expect(allUrls).toHaveLength(31);
+    expect(allUrls).toHaveLength(32);
     for (const url of allUrls) {
       expect(typeof url).toBe("string");
       expect(url.startsWith(`/api/v1/workspaces/${wsId}/toolbox/`)).toBe(true);
@@ -365,5 +366,173 @@ describe("ToolBox — Rotas /api/v1, Resiliência e Telas", () => {
     expect(screen.queryByText("Credenciais Google OAuth 2.0 do Workspace")).toBeNull();
     expect(mockGet).not.toHaveBeenCalledWith("/api/v1/workspaces/ws-tb-1/toolbox/connections");
     viewCa.unmount();
+  });
+
+  it("wizard trava conciliação unilateral, envia novos toggles e exibe amostra na prévia; drawer permite reverter job", async () => {
+    const { ContaAzulImportWizardDialog } = await import(
+      "../components/ContaAzulImportWizardDialog"
+    );
+    const { ContaAzulJobDetailDrawer } = await import("../components/ContaAzulJobDetailDrawer");
+
+    mockGet.mockImplementation(async (url: string) => {
+      if (url.endsWith("/conta-azul/connections")) {
+        return {
+          data: [
+            {
+              id: "conn-ca-1",
+              workspace_id: "ws-tb-1",
+              provider: "conta_azul",
+              name: "Minha Empresa CA",
+              company_name: "Empresa CA",
+              has_credentials: true,
+              status: "connected",
+              created_at: "2026-12-14T00:00:00Z",
+              updated_at: "2026-12-14T00:00:00Z",
+            },
+          ],
+        };
+      }
+      if (url.endsWith("/oauth/conta-azul/config")) {
+        return {
+          data: {
+            server_configured: true,
+            workspace_override_configured: false,
+            effective_configured: true,
+            is_enabled: true,
+            redirect_uri: "https://sf.redepronta.com/api/v1/toolbox/oauth/conta-azul/callback",
+          },
+        };
+      }
+      if (url.endsWith("/conta-azul/jobs/job-ca-1")) {
+        return {
+          data: {
+            id: "job-ca-1",
+            workspace_id: "ws-tb-1",
+            connection_id: "conn-ca-1",
+            connection_name: "Minha Empresa CA",
+            provider: "conta_azul",
+            status: "completed",
+            options: {
+              import_pessoas: true,
+              import_accounts: true,
+              import_categories: true,
+              import_cost_centers: true,
+              import_payables: false,
+              import_receivables: true,
+              period_mode: "all",
+              status_filter: "all",
+              conflict_mode: "upsert_imported",
+              reconcile_balances: false,
+            },
+            stats_by_entity: {},
+            total_discovered: 5,
+            processed_count: 5,
+            created_count: 5,
+            updated_count: 0,
+            skipped_count: 0,
+            failed_count: 0,
+            progress_percent: 100,
+            runs_count: 1,
+            created_at: "2026-12-14T00:00:00Z",
+            updated_at: "2026-12-14T00:00:00Z",
+          },
+        };
+      }
+      return { data: [] };
+    });
+
+    mockPost.mockImplementation(async (url: string) => {
+      if (url.endsWith("/preview")) {
+        return {
+          data: {
+            counts: { receivables: 12 },
+            total_estimated: 12,
+            date_from: "2025-12-14",
+            date_to: "2027-12-14",
+            warnings: ["Conciliação automática desativada em importação unilateral."],
+            effective_reconcile_balances: false,
+            samples: {
+              receivables: [
+                {
+                  id: "p-1",
+                  description: "Mensalidade Exemplo",
+                  party_name: "Cliente XPTO",
+                  due_date: "2026-11-15",
+                  amount: 350.0,
+                  status: "EM_ABERTO",
+                },
+              ],
+            },
+          },
+        };
+      }
+      if (url.endsWith("/revert")) {
+        return {
+          data: {
+            job_id: "job-ca-1",
+            status: "reverted",
+            reverted_counts: { receivable: 5 },
+            total_reverted: 5,
+            skipped_modified_count: 0,
+            warnings: [],
+          },
+        };
+      }
+      return { data: {} };
+    });
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const wizardView = render(
+      <QueryClientProvider client={queryClient}>
+        <ContaAzulImportWizardDialog
+          open={true}
+          onClose={vi.fn()}
+          workspaceId="ws-tb-1"
+          initialConnectionId="conn-ca-1"
+          initialStep={2}
+        />
+      </QueryClientProvider>
+    );
+
+    // Desmarca Contas a Pagar deixando apenas Contas a Receber => trava conciliação unilateral
+    const payablesSwitch = screen.getByText("Contas a Pagar + Rateios + Baixas");
+    fireEvent.click(payablesSwitch);
+    expect(
+      screen.getByText(/Conciliação de saldo desativada ao importar apenas um lado/i)
+    ).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: /Gerar Prévia/i }));
+    await waitFor(() => {
+      expect(screen.getByText("Mensalidade Exemplo")).toBeTruthy();
+      expect(
+        screen.getByText("Conciliação automática desativada em importação unilateral.")
+      ).toBeTruthy();
+    });
+    wizardView.unmount();
+
+    // Testa botão Reverter Importação no drawer
+    const drawerView = render(
+      <QueryClientProvider client={queryClient}>
+        <ContaAzulJobDetailDrawer
+          workspaceId="ws-tb-1"
+          jobId="job-ca-1"
+          onClose={vi.fn()}
+        />
+      </QueryClientProvider>
+    );
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: /Reverter Importação/i })).toBeTruthy();
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Reverter Importação/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Confirmar Reversão/i }));
+    await waitFor(() => {
+      expect(mockPost).toHaveBeenCalledWith(
+        "/api/v1/workspaces/ws-tb-1/toolbox/conta-azul/jobs/job-ca-1/revert"
+      );
+      expect(screen.getByText(/Importação revertida: 5 registro/i)).toBeTruthy();
+    });
+    drawerView.unmount();
   });
 });

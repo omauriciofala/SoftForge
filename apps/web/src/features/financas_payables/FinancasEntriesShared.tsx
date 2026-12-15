@@ -6,6 +6,7 @@ import {
   IconChevronRight,
   IconClock,
   IconEdit,
+  IconExternalLink,
   IconHelpCircle,
   IconPlus,
   IconRefresh,
@@ -201,6 +202,8 @@ export const FinancasEntriesWorkspace: React.FC<FinancasEntriesWorkspaceProps> =
   const [observations, setObservations] = useState("");
   const [useAllocations, setUseAllocations] = useState(false);
   const [allocationLines, setAllocationLines] = useState<EntryAllocationDraft[]>([]);
+  const [editingExternalMeta, setEditingExternalMeta] = useState<Record<string, any> | null>(null);
+  const [editingExternalSource, setEditingExternalSource] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
   // Cadastro rápido de Fornecedor / Cliente (com BrasilAPI CNPJ)
@@ -217,6 +220,7 @@ export const FinancasEntriesWorkspace: React.FC<FinancasEntriesWorkspaceProps> =
   const [settlePrincipal, setSettlePrincipal] = useState("");
   const [settleInterest, setSettleInterest] = useState("0,00");
   const [settleDiscount, setSettleDiscount] = useState("0,00");
+  const [settleFee, setSettleFee] = useState("0,00");
   const [settleDocRef, setSettleDocRef] = useState("");
 
   const fetchEntries = useCallback(async () => {
@@ -325,12 +329,20 @@ export const FinancasEntriesWorkspace: React.FC<FinancasEntriesWorkspaceProps> =
     setObservations("");
     setUseAllocations(false);
     setAllocationLines([]);
+    setEditingExternalMeta(null);
+    setEditingExternalSource(null);
     setSettlingEntry(null);
     setShowEntryForm(true);
   };
 
   const handleOpenEditEntry = (row: any) => {
     setEditingEntryId(row.id);
+    setEditingExternalSource(row.external_source || null);
+    setEditingExternalMeta(
+      row.external_metadata && typeof row.external_metadata === "object"
+        ? row.external_metadata
+        : null
+    );
     setDescription(row.description || "");
     setDocumentNumber(row.document_number || "");
     setPartyId(row.party_id || "");
@@ -602,15 +614,25 @@ export const FinancasEntriesWorkspace: React.FC<FinancasEntriesWorkspaceProps> =
     setSettlePrincipal(formatBrl(row.balance_amount));
     setSettleInterest("0,00");
     setSettleDiscount("0,00");
+    setSettleFee("0,00");
     setSettleDocRef(row.document_number || "");
   };
+
+  const settleNetPreview = useMemo(() => {
+    const p = parseBrlNumber(settlePrincipal);
+    const i = parseBrlNumber(settleInterest);
+    const d = parseBrlNumber(settleDiscount);
+    const f = parseBrlNumber(settleFee);
+    return Math.max(0, Number((isPayable ? p + i + f - d : p + i - d - f).toFixed(2)));
+  }, [settlePrincipal, settleInterest, settleDiscount, settleFee, isPayable]);
 
   const handleSaveSettlement = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!activeWorkspace || !settlingEntry || !settleAccountId) return;
-    const principal = parseFloat(settlePrincipal.replace(/\./g, "").replace(",", ".")) || 0;
-    const interest = parseFloat(settleInterest.replace(/\./g, "").replace(",", ".")) || 0;
-    const discount = parseFloat(settleDiscount.replace(/\./g, "").replace(",", ".")) || 0;
+    const principal = parseBrlNumber(settlePrincipal);
+    const interest = parseBrlNumber(settleInterest);
+    const discount = parseBrlNumber(settleDiscount);
+    const fee = Math.max(0, parseBrlNumber(settleFee));
     if (principal <= 0) return;
 
     setSubmitting(true);
@@ -625,6 +647,7 @@ export const FinancasEntriesWorkspace: React.FC<FinancasEntriesWorkspaceProps> =
           principal_amount: principal,
           interest_amount: interest,
           discount_amount: discount,
+          fee_amount: fee,
           document_ref: settleDocRef.trim() || undefined,
         }
       );
@@ -742,6 +765,7 @@ export const FinancasEntriesWorkspace: React.FC<FinancasEntriesWorkspaceProps> =
       due_today: "Vencem hoje",
       partial: "Parciais",
       paid: isPayable ? "Pagos" : "Recebidos",
+      cancelled: "Cancelados",
     }),
     [isPayable]
   );
@@ -1260,6 +1284,49 @@ export const FinancasEntriesWorkspace: React.FC<FinancasEntriesWorkspaceProps> =
                 </>
               )}
 
+              {editingEntryId && editingExternalSource === "conta_azul" && editingExternalMeta && (
+                <div className="md:col-span-4 rounded-lg border border-border bg-muted/20 p-3 text-xs space-y-1.5">
+                  <div className="font-semibold text-foreground">
+                    Origem Conta Azul & Dados de Cobrança
+                  </div>
+                  <div className="flex flex-wrap gap-x-4 gap-y-1 text-muted-foreground">
+                    {editingExternalMeta.conta_azul_status && (
+                      <span>
+                        Status origem: <strong className="text-foreground">{String(editingExternalMeta.conta_azul_status)}</strong>
+                      </span>
+                    )}
+                    {editingExternalMeta.sale_number && (
+                      <span>
+                        Nº Venda/Contrato: <strong className="font-mono text-foreground">{String(editingExternalMeta.sale_number)}</strong>
+                      </span>
+                    )}
+                    {editingExternalMeta.our_number && (
+                      <span>
+                        Nosso número: <strong className="font-mono text-foreground">{String(editingExternalMeta.our_number)}</strong>
+                      </span>
+                    )}
+                    {editingExternalMeta.digitable_line && (
+                      <span className="font-mono">
+                        Linha digitável: {String(editingExternalMeta.digitable_line)}
+                      </span>
+                    )}
+                  </div>
+                  {editingExternalMeta.boleto_url && (
+                    <div>
+                      <a
+                        href={String(editingExternalMeta.boleto_url)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 text-primary hover:underline font-medium"
+                      >
+                        <IconExternalLink size={13} />
+                        Abrir boleto / cobrança no Conta Azul
+                      </a>
+                    </div>
+                  )}
+                </div>
+              )}
+
               {editingEntryId && (
                 <div className="md:col-span-4 pt-1">
                   <EntityAttachments
@@ -1350,6 +1417,16 @@ export const FinancasEntriesWorkspace: React.FC<FinancasEntriesWorkspaceProps> =
               </div>
               <div className="space-y-1">
                 <label className="text-xs font-normal text-muted-foreground">
+                  {isPayable ? "Taxa / Tarifa (+)" : "Taxa / Tarifa (-)"}
+                </label>
+                <ClearableInput
+                  value={settleFee}
+                  onChange={(e) => setSettleFee(e.target.value)}
+                  onClear={() => setSettleFee("0,00")}
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs font-normal text-muted-foreground">
                   Data da Baixa
                 </label>
                 <MaskedInput
@@ -1357,6 +1434,9 @@ export const FinancasEntriesWorkspace: React.FC<FinancasEntriesWorkspaceProps> =
                   value={settleDate}
                   onChange={(e) => setSettleDate(e.target.value)}
                 />
+                <div className="text-[11px] text-muted-foreground">
+                  Líquido no caixa: <strong className="font-mono text-foreground">R$ {formatBrl(settleNetPreview)}</strong>
+                </div>
               </div>
               <div className="md:col-span-6">
                 <EntityAttachments
@@ -1627,6 +1707,9 @@ export const FinancasEntriesWorkspace: React.FC<FinancasEntriesWorkspaceProps> =
                       <option value="paid">
                         {isPayable ? "Pagos" : "Recebidos"} ({metrics.paid_count})
                       </option>
+                      <option value="cancelled">
+                        Cancelados ({metrics.cancelled_count || 0})
+                      </option>
                     </select>
                   </div>
 
@@ -1880,6 +1963,7 @@ export const FinancasEntriesWorkspace: React.FC<FinancasEntriesWorkspaceProps> =
               <tbody className="divide-y divide-border/60">
                 {rows.map((r) => {
                   const isPaid = r.status === "paid";
+                  const isCancelled = r.status === "cancelled";
                   const isOverdue = r.is_overdue;
                   return (
                     <tr key={r.id} className="hover:bg-muted/30">
@@ -1894,12 +1978,19 @@ export const FinancasEntriesWorkspace: React.FC<FinancasEntriesWorkspaceProps> =
                         )}
                       </td>
                       <td className="px-4 py-3">
-                        <div className="font-semibold text-foreground">{r.description}</div>
+                        <div
+                          className={`font-semibold ${
+                            isCancelled ? "line-through text-muted-foreground" : "text-foreground"
+                          }`}
+                        >
+                          {r.description}
+                        </div>
                         <div className="font-mono text-[10px] text-muted-foreground">
                           {r.code}
                           {r.installment_total > 1
                             ? ` • Parcela ${r.installment_number}/${r.installment_total}`
                             : ""}
+                          {r.external_source === "conta_azul" ? " • Conta Azul" : ""}
                         </div>
                       </td>
                       <td className="px-4 py-3 text-muted-foreground">
@@ -1939,7 +2030,12 @@ export const FinancasEntriesWorkspace: React.FC<FinancasEntriesWorkspaceProps> =
                         R$ {formatBrl(r.original_amount)}
                       </td>
                       <td className="px-4 py-3 text-right font-mono text-emerald-600">
-                        R$ {formatBrl(r.paid_amount)}
+                        <div>R$ {formatBrl(r.paid_amount)}</div>
+                        {Number(r.fee_amount || 0) > 0 && (
+                          <div className="text-[10px] text-muted-foreground">
+                            Taxa: R$ {formatBrl(r.fee_amount)}
+                          </div>
+                        )}
                       </td>
                       <td
                         className={`px-4 py-3 text-right font-mono font-bold ${
@@ -1956,29 +2052,33 @@ export const FinancasEntriesWorkspace: React.FC<FinancasEntriesWorkspaceProps> =
                         <span className="inline-flex items-center gap-1.5 font-medium">
                           <span
                             className={`h-2 w-2 rounded-full ${
-                              isPaid
-                                ? "bg-emerald-500"
-                                : isOverdue
-                                  ? "bg-rose-500"
-                                  : r.status === "partial"
-                                    ? "bg-sky-500"
-                                    : "bg-amber-500"
+                              isCancelled
+                                ? "bg-muted-foreground/50"
+                                : isPaid
+                                  ? "bg-emerald-500"
+                                  : isOverdue
+                                    ? "bg-rose-500"
+                                    : r.status === "partial"
+                                      ? "bg-sky-500"
+                                      : "bg-amber-500"
                             }`}
                           />
-                          {isPaid
-                            ? isPayable
-                              ? "Pago"
-                              : "Recebido"
-                            : isOverdue
-                              ? "Vencido"
-                              : r.status === "partial"
-                                ? "Parcial"
-                                : "Em aberto"}
+                          {isCancelled
+                            ? "Cancelado"
+                            : isPaid
+                              ? isPayable
+                                ? "Pago"
+                                : "Recebido"
+                              : isOverdue
+                                ? "Vencido"
+                                : r.status === "partial"
+                                  ? "Parcial"
+                                  : "Em aberto"}
                         </span>
                       </td>
                       <td className="px-4 py-3 text-right">
                         <div className="inline-flex items-center justify-end gap-1">
-                          {!isPaid && (
+                          {!isPaid && !isCancelled && (
                             <Button
                               variant="outline"
                               size="sm"
@@ -1989,7 +2089,7 @@ export const FinancasEntriesWorkspace: React.FC<FinancasEntriesWorkspaceProps> =
                             </Button>
                           )}
                           <ActionMenu align="right" title={`Ações de ${r.code}`}>
-                            {!isPaid && (
+                            {!isPaid && !isCancelled && (
                               <ActionMenuItem
                                 icon={<IconCheck className="h-4 w-4" />}
                                 onClick={() => handleOpenSettlement(r)}

@@ -46,6 +46,8 @@ const DEFAULT_OPTIONS: ToolboxContaAzulImportOptions = {
   status_filter: "all",
   conflict_mode: "create_only",
   reconcile_balances: true,
+  import_cancelled: true,
+  replace_seed_catalogs: false,
 };
 
 const PERIOD_OPTIONS: SearchableOption[] = [
@@ -173,16 +175,22 @@ export const ContaAzulImportWizardDialog: React.FC<ContaAzulImportWizardDialogPr
     onError: (err) => setErrorMsg(extractErrorMsg(err, "Erro ao iniciar autorização OAuth.")),
   });
 
+  const isUnilateralFinancial = options.import_receivables !== options.import_payables;
+
   const effectiveOptions = useMemo<ToolboxContaAzulImportOptions>(() => {
+    const base = {
+      ...options,
+      reconcile_balances: isUnilateralFinancial ? false : options.reconcile_balances,
+    };
     if (options.period_mode !== "custom") {
-      return { ...options, date_from: null, date_to: null };
+      return { ...base, date_from: null, date_to: null };
     }
     return {
-      ...options,
+      ...base,
       date_from: brToIsoDate(dateFromBr),
       date_to: brToIsoDate(dateToBr),
     };
-  }, [options, dateFromBr, dateToBr]);
+  }, [options, dateFromBr, dateToBr, isUnilateralFinancial]);
 
   const previewMutation = useMutation({
     mutationFn: () =>
@@ -509,12 +517,47 @@ export const ContaAzulImportWizardDialog: React.FC<ContaAzulImportWizardDialogPr
                 />
               </div>
 
+              <div className="space-y-2">
+                <label className="flex items-center justify-between gap-2 rounded-md border border-border bg-card px-3 py-2 text-xs cursor-pointer">
+                  <span>Conciliar saldo inicial das contas automaticamente</span>
+                  <Switch
+                    checked={isUnilateralFinancial ? false : options.reconcile_balances}
+                    disabled={isUnilateralFinancial}
+                    onCheckedChange={(checked) =>
+                      setOptions((prev) => ({ ...prev, reconcile_balances: checked }))
+                    }
+                  />
+                </label>
+                {isUnilateralFinancial && (
+                  <p className="text-[11px] text-amber-600 dark:text-amber-400">
+                    Conciliação de saldo desativada ao importar apenas um lado (Receber ou Pagar) para evitar distorção do saldo inicial.
+                  </p>
+                )}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <label className="flex items-center justify-between gap-2 rounded-md border border-border bg-card px-3 py-2 text-xs cursor-pointer">
-                <span>Conciliar saldo inicial das contas automaticamente</span>
+                <span>Importar perdidos, cancelados e renegociados como Cancelados</span>
                 <Switch
-                  checked={options.reconcile_balances}
+                  checked={options.import_cancelled ?? true}
                   onCheckedChange={(checked) =>
-                    setOptions((prev) => ({ ...prev, reconcile_balances: checked }))
+                    setOptions((prev) => ({ ...prev, import_cancelled: checked }))
+                  }
+                />
+              </label>
+
+              <label className="flex items-center justify-between gap-2 rounded-md border border-border bg-card px-3 py-2 text-xs cursor-pointer">
+                <div>
+                  <div>Substituir cadastros padrão sem uso pelos do Conta Azul</div>
+                  <div className="text-[10px] text-muted-foreground">
+                    Remove contas, categorias e centros de custo seed sem lançamentos após importar os reais.
+                  </div>
+                </div>
+                <Switch
+                  checked={Boolean(options.replace_seed_catalogs)}
+                  onCheckedChange={(checked) =>
+                    setOptions((prev) => ({ ...prev, replace_seed_catalogs: checked }))
                   }
                 />
               </label>
@@ -549,15 +592,92 @@ export const ContaAzulImportWizardDialog: React.FC<ContaAzulImportWizardDialogPr
             </div>
 
             {previewData && (
-              <div className="rounded-lg border border-border divide-y divide-border bg-card">
-                {Object.entries(previewData.counts).map(([key, count]) => (
-                  <div key={key} className="flex items-center justify-between px-4 py-2.5 text-xs">
-                    <span className="text-foreground">{ENTITY_LABELS[key] || key}</span>
-                    <span className="font-mono font-semibold text-primary">
-                      {count.toLocaleString("pt-BR")}
-                    </span>
+              <div className="space-y-3">
+                {Array.isArray(previewData.warnings) && previewData.warnings.length > 0 && (
+                  <div className="space-y-1.5">
+                    {previewData.warnings.map((w, idx) => (
+                      <div
+                        key={idx}
+                        className="flex items-start gap-2 rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300"
+                      >
+                        <IconAlertCircle size={15} className="mt-0.5 shrink-0" />
+                        <span>{w}</span>
+                      </div>
+                    ))}
                   </div>
-                ))}
+                )}
+
+                <div className="rounded-lg border border-border divide-y divide-border bg-card">
+                  {Object.entries(previewData.counts).map(([key, count]) => (
+                    <div key={key} className="flex items-center justify-between px-4 py-2.5 text-xs">
+                      <span className="text-foreground">{ENTITY_LABELS[key] || key}</span>
+                      <span className="font-mono font-semibold text-primary">
+                        {count.toLocaleString("pt-BR")}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+
+                {previewData.samples &&
+                  Object.entries(previewData.samples).some(([, list]) => list && list.length > 0) && (
+                    <div className="space-y-2">
+                      <div className="text-xs font-semibold text-foreground">
+                        Amostra real localizada (até 5 registros por bloco)
+                      </div>
+                      <div className="max-h-56 overflow-y-auto rounded-lg border border-border bg-muted/20 divide-y divide-border text-[11px]">
+                        {Object.entries(previewData.samples)
+                          .filter(([, list]) => Array.isArray(list) && list.length > 0)
+                          .map(([key, list]) => (
+                            <div key={key} className="p-3 space-y-1.5">
+                              <div className="font-semibold text-foreground">
+                                {ENTITY_LABELS[key] || key}
+                              </div>
+                              <ul className="space-y-1 text-muted-foreground">
+                                {list.map((item, i) => {
+                                  const title = String(
+                                    item.description || item.name || item.id || "Registro"
+                                  );
+                                  const extra =
+                                    key === "receivables" || key === "payables"
+                                      ? [
+                                          item.party_name ? String(item.party_name) : null,
+                                          item.due_date ? String(item.due_date) : null,
+                                          typeof item.amount === "number"
+                                            ? `R$ ${item.amount.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}`
+                                            : null,
+                                          item.status ? String(item.status) : null,
+                                        ]
+                                          .filter(Boolean)
+                                          .join(" · ")
+                                      : [
+                                          item.account_type || item.type || item.document || null,
+                                          item.email || null,
+                                        ]
+                                          .filter(Boolean)
+                                          .map(String)
+                                          .join(" · ");
+                                  return (
+                                    <li
+                                      key={String(item.id || i)}
+                                      className="flex flex-wrap items-center justify-between gap-2"
+                                    >
+                                      <span className="text-foreground truncate max-w-[320px]">
+                                        {title}
+                                      </span>
+                                      {extra && (
+                                        <span className="font-mono text-[10px] text-muted-foreground">
+                                          {extra}
+                                        </span>
+                                      )}
+                                    </li>
+                                  );
+                                })}
+                              </ul>
+                            </div>
+                          ))}
+                      </div>
+                    </div>
+                  )}
               </div>
             )}
           </div>

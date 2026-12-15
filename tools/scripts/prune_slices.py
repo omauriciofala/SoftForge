@@ -52,6 +52,7 @@ OPTIONAL_SLICES: tuple[str, ...] = (
     "financas",
     "suprimentos",
     "tickets",
+    "carroz",
 )
 
 # Aliases aceitos em --keep (ex.: --keep conversa mapeia para whatsapp)
@@ -107,6 +108,9 @@ APP_OPTIONAL_SLICES: dict[str, tuple[str, ...]] = {
     "toolbox": (
         "toolbox",
     ),
+    "carroz": (
+        "carroz",
+    ),
 }
 
 # Pastas de frontend (apps/web/src/features/*) associadas a cada fatia opcional
@@ -123,6 +127,7 @@ SLICE_WEB_FEATURES: dict[str, tuple[str, ...]] = {
     "billing": ("billing",),
     "webmail": ("webmail",),
     "toolbox": ("toolbox",),
+    "carroz": ("carroz",),
     "whatsapp": (
         "whatsapp",
         "conversa_inbox",
@@ -213,6 +218,7 @@ MIGRATION_SLICE_MAP: dict[str, str] = {
     "0074_add_conversa_group_sender_stamp": "whatsapp",
     "0078_add_tickets_categories": "tickets",
     "0080_add_toolbox_mail_importer": "toolbox",
+    "0094_add_carroz_slice": "carroz",
 }
 
 # Skills exclusivas da instância-mãe sf.redepronta.com (removidas ao gerar fork derivado)

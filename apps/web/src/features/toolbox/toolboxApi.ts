@@ -8,7 +8,8 @@ export type ToolboxJobStatus =
   | "completed"
   | "completed_with_errors"
   | "failed"
-  | "cancelled";
+  | "cancelled"
+  | "reverted";
 
 export interface ToolboxFolderInfo {
   id: string;
@@ -183,6 +184,8 @@ export interface ToolboxContaAzulImportOptions {
   status_filter: "all" | "open" | "paid";
   conflict_mode: "create_only" | "upsert_imported";
   reconcile_balances: boolean;
+  import_cancelled?: boolean;
+  replace_seed_catalogs?: boolean;
 }
 
 export interface ToolboxContaAzulPreviewResponse {
@@ -190,6 +193,18 @@ export interface ToolboxContaAzulPreviewResponse {
   total_estimated: number;
   date_from: string;
   date_to: string;
+  samples?: Record<string, Array<Record<string, unknown>>>;
+  warnings?: string[];
+  effective_reconcile_balances?: boolean;
+}
+
+export interface ToolboxContaAzulRevertResponse {
+  job_id: string;
+  status: string;
+  reverted_counts: Record<string, number>;
+  total_reverted: number;
+  skipped_modified_count: number;
+  warnings: string[];
 }
 
 export interface ToolboxErpImportJob {
@@ -517,6 +532,13 @@ export const toolboxApi = {
   async deltaSyncContaAzulJob(wsId: string, jobId: string): Promise<ToolboxErpImportJob> {
     const res = await AXIOS_INSTANCE.post<ToolboxErpImportJob>(
       `${toolboxBase(wsId)}/conta-azul/jobs/${jobId}/delta`
+    );
+    return res.data;
+  },
+
+  async revertContaAzulJob(wsId: string, jobId: string): Promise<ToolboxContaAzulRevertResponse> {
+    const res = await AXIOS_INSTANCE.post<ToolboxContaAzulRevertResponse>(
+      `${toolboxBase(wsId)}/conta-azul/jobs/${jobId}/revert`
     );
     return res.data;
   },
