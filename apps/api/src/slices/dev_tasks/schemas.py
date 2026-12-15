@@ -598,3 +598,67 @@ class DevTaskAnswerQuestionResponse(BaseModel):
     compilation_markdown: str
     self_evaluation: DevTaskSelfEvaluationResponse
     answered_question: str
+
+
+class DevTaskWhatsAppGroupCreate(BaseModel):
+    instance_id: uuid.UUID
+    group_jid: str = Field(min_length=6, max_length=120)
+    group_name: str | None = Field(default=None, max_length=160)
+    assistant_id: uuid.UUID | None = None
+    is_active: bool = True
+    notify_events: list[str] | None = None
+    allowed_sender_phones: list[str] = Field(default_factory=list)
+    memory_window_size: int = Field(default=12, ge=4, le=30)
+
+
+class DevTaskWhatsAppGroupUpdate(BaseModel):
+    instance_id: uuid.UUID | None = None
+    group_jid: str | None = Field(default=None, min_length=6, max_length=120)
+    group_name: str | None = Field(default=None, max_length=160)
+    assistant_id: uuid.UUID | None = None
+    clear_assistant: bool = False
+    is_active: bool | None = None
+    notify_events: list[str] | None = None
+    allowed_sender_phones: list[str] | None = None
+    memory_window_size: int | None = Field(default=None, ge=4, le=30)
+
+
+class DevTaskWhatsAppGroupResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    workspace_id: uuid.UUID
+    instance_id: uuid.UUID
+    group_jid: str
+    group_name: str
+    assistant_id: uuid.UUID | None = None
+    is_active: bool
+    notify_events: list[str] = Field(default_factory=list)
+    allowed_sender_phones: list[str] = Field(default_factory=list)
+    memory_window_size: int = 12
+    created_by_id: uuid.UUID | None = None
+    created_at: datetime
+    updated_at: datetime
+    instance_name: str | None = None
+    instance_status: str | None = None
+    instance_enable_agentic: bool | None = None
+    assistant_name: str | None = None
+
+
+class DevTaskWhatsAppAvailableGroupItem(BaseModel):
+    jid: str
+    name: str
+    description: str = ""
+    participant_count: int = 0
+    already_registered: bool = False
+
+
+class DevTaskWhatsAppTestSendRequest(BaseModel):
+    message: str | None = Field(default=None, max_length=1000)
+
+
+class DevTaskWhatsAppTestSendResponse(BaseModel):
+    ok: bool
+    external_message_id: str | None = None
+    status: str
+    detail: str

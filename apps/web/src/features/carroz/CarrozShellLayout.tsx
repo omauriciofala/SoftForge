@@ -9,6 +9,7 @@ import {
   IconMenu2,
   IconShieldCheck,
   IconUsers,
+  IconWorldDownload,
   IconX,
 } from "@tabler/icons-react";
 import { useQuery } from "@tanstack/react-query";
@@ -21,6 +22,7 @@ import { CarrozView } from "./CarrozView";
 
 export type CarrozPanelSection =
   | "estoque"
+  | "vitrines"
   | "leads"
   | "propostas"
   | "vendas"
@@ -29,6 +31,7 @@ export type CarrozPanelSection =
 
 const VALID_SECTIONS = new Set<CarrozPanelSection>([
   "estoque",
+  "vitrines",
   "leads",
   "propostas",
   "vendas",
@@ -66,6 +69,7 @@ export const CarrozShellLayout: React.FC = () => {
     icon: React.ComponentType<any>;
   }> = [
     { id: "estoque", label: "Estoque", icon: IconCar },
+    { id: "vitrines", label: "Vitrines Externas", icon: IconWorldDownload },
     { id: "leads", label: "Leads", icon: IconUsers },
     { id: "propostas", label: "Propostas", icon: IconFileDescription },
     { id: "vendas", label: "Vendas", icon: IconCash },

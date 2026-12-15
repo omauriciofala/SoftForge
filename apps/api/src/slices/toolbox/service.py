@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.config import settings
 from src.core.errors import AppException, NotFoundException
 from src.core.queue import get_queue
+from src.slices.audit.service import log_audit_event
 from src.slices.toolbox.connectors import FetchedEmail
 from src.slices.toolbox.connectors.gmail_api import fetch_gmail_api_batch, list_gmail_labels
 from src.slices.toolbox.connectors.imap_connector import (
@@ -55,6 +56,7 @@ from src.slices.toolbox.schemas import (
     ToolboxMailImportJobCreate,
     ToolboxMailImportJobRead,
     ToolboxMailImportOptions,
+    ToolboxOAuthSecretRevealResponse,
     ToolboxTargetAccountItem,
 )
 
@@ -162,11 +164,14 @@ async def get_google_oauth_config(
             )
         )
     ).first()
+    has_workspace_secret = bool(
+        ws_cfg and (decrypt_secret(ws_cfg.client_secret_encrypted) or "").strip()
+    )
     ws_configured = bool(
         ws_cfg
         and ws_cfg.is_enabled
         and ws_cfg.client_id.strip()
-        and (decrypt_secret(ws_cfg.client_secret_encrypted) or "").strip()
+        and has_workspace_secret
     )
     effective_client_id = (
         ws_cfg.client_id if ws_configured and ws_cfg else (settings.GOOGLE_CLIENT_ID or None)
@@ -176,9 +181,45 @@ async def get_google_oauth_config(
         workspace_override_configured=ws_configured,
         effective_configured=server_configured or ws_configured,
         client_id_preview=_preview_client_id(effective_client_id),
+        has_workspace_secret=has_workspace_secret,
         is_enabled=ws_cfg.is_enabled if ws_cfg else True,
         redirect_uri=resolve_google_redirect_uri(request),
     )
+
+
+async def reveal_google_oauth_secret(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    user_id: uuid.UUID,
+    user_email: str | None,
+    request: Request | None = None,
+) -> ToolboxOAuthSecretRevealResponse:
+    """Descriptografa e retorna o Client Secret Google salvo exclusivamente no workspace."""
+    ws_cfg = (
+        await session.scalars(
+            select(ToolboxWorkspaceOAuthConfig).where(
+                ToolboxWorkspaceOAuthConfig.workspace_id == workspace_id,
+                ToolboxWorkspaceOAuthConfig.provider == "google",
+            )
+        )
+    ).first()
+    secret = (decrypt_secret(ws_cfg.client_secret_encrypted) or "").strip() if ws_cfg else ""
+    if ws_cfg is None or not secret:
+        raise AppException(
+            message="Nenhum Client Secret salvo para o Google OAuth neste workspace.",
+            status_code=404,
+            code="TOOLBOX_OAUTH_SECRET_NOT_FOUND",
+        )
+    await log_audit_event(
+        action="toolbox.google_oauth_secret.revealed",
+        resource_type="toolbox_oauth_config",
+        resource_id=str(ws_cfg.id),
+        workspace_id=workspace_id,
+        user_id=user_id,
+        user_email=user_email,
+        request=request,
+    )
+    return ToolboxOAuthSecretRevealResponse(client_secret=secret)
 
 
 async def upsert_google_oauth_config(

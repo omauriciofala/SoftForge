@@ -8,8 +8,10 @@ from src.config import settings
 from src.core.database import AsyncSessionLocal
 from src.core.queue.tasks import (
     cleanup_revoked_tokens,
+    dispatch_dev_task_whatsapp_notification_task,
     dispatch_webhook_task,
     dispatch_whatsapp_instance_webhook_task,
+    process_agentic_whatsapp_group_message_task,
     process_subscription_renewal,
     record_audit_log_task,
     record_system_incident_task,
@@ -19,6 +21,7 @@ from src.core.queue.tasks import (
     run_toolbox_email_import_batch_task,
     send_transactional_email,
     sweep_auto_dispatch_and_timeouts_task,
+    sweep_carroz_daily_external_syncs_task,
     sweep_inactive_conversa_sessions,
     sweep_stalled_toolbox_imports_task,
 )
@@ -51,11 +54,15 @@ class WorkerSettings:
         run_toolbox_email_import_batch_task,
         sweep_stalled_toolbox_imports_task,
         sweep_auto_dispatch_and_timeouts_task,
+        sweep_carroz_daily_external_syncs_task,
+        dispatch_dev_task_whatsapp_notification_task,
+        process_agentic_whatsapp_group_message_task,
     ]
 
     # Tarefa cron diária às 03:00 UTC + sweeps periódicos (mídias, conversas, toolbox e DevTasks watchdog)
     cron_jobs = [
         cron(cleanup_revoked_tokens, hour=3, minute=0),
+        cron(sweep_carroz_daily_external_syncs_task, hour=6, minute=0),
         cron(rescue_pending_whatsapp_media_sweep, minute={0, 15, 30, 45}),
         cron(sweep_inactive_conversa_sessions, minute={5, 20, 35, 50}),
         cron(sweep_stalled_toolbox_imports_task, minute={2, 7, 12, 17, 22, 27, 32, 37, 42, 47, 52, 57}),

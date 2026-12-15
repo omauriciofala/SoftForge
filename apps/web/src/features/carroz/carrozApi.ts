@@ -6,6 +6,66 @@ export type CarrozVehicleType = "carros" | "motos" | "caminhoes";
 export type CarrozCostCategory = "acquisition" | "preparation" | "documentation" | "other";
 export type CarrozLeadStage = "new" | "contacted" | "negotiation" | "won" | "lost";
 export type CarrozProposalStatus = "pending" | "accepted" | "rejected" | "expired";
+export type CarrozExternalSyncStatus =
+  | "pending"
+  | "queued"
+  | "running"
+  | "synced"
+  | "blocked_waf"
+  | "error";
+export type CarrozExternalAgentProfile = "agy" | "claude" | "codex" | "opencode" | "hermes";
+export type CarrozVehicleOriginFilter = "all" | "own" | "external";
+
+export interface CarrozExternalSourceSummary {
+  id: string;
+  name?: string | null;
+  whatsapp?: string | null;
+  phone?: string | null;
+  city?: string | null;
+  state?: string | null;
+  source_url: string;
+  platform_hint: string;
+}
+
+export interface CarrozExternalSource {
+  id: string;
+  workspace_id: string;
+  store_id: string;
+  source_url: string;
+  platform_hint: string;
+  name?: string | null;
+  whatsapp?: string | null;
+  phone?: string | null;
+  email?: string | null;
+  city?: string | null;
+  state?: string | null;
+  address?: string | null;
+  instagram_url?: string | null;
+  notes?: string | null;
+  sync_status: CarrozExternalSyncStatus;
+  sync_error?: string | null;
+  last_synced_at?: string | null;
+  vehicles_count: number;
+  auto_sync_daily: boolean;
+  agent_profile: CarrozExternalAgentProfile;
+  last_dev_task_id?: string | null;
+  last_dev_task_code?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CarrozExternalSourceBatchResponse {
+  created: CarrozExternalSource[];
+  skipped_urls: string[];
+  dispatched_task_codes: string[];
+}
+
+export interface CarrozExternalSyncDispatchResponse {
+  source: CarrozExternalSource;
+  dev_task_id?: string | null;
+  dev_task_code?: string | null;
+  dispatch_status: string;
+}
 
 export interface CarrozStore {
   id: string;
@@ -81,6 +141,11 @@ export interface CarrozVehicle {
   estimated_net_margin_cents: number;
   description?: string | null;
   origin_sale_id?: string | null;
+  external_source_id?: string | null;
+  external_id?: string | null;
+  external_url?: string | null;
+  last_seen_at?: string | null;
+  external_source_summary?: CarrozExternalSourceSummary | null;
   published_at?: string | null;
   photos: CarrozVehiclePhoto[];
   cover_photo_url?: string | null;
@@ -104,6 +169,8 @@ export interface CarrozLead {
   store_id: string;
   vehicle_id?: string | null;
   vehicle_label?: string | null;
+  vehicle_external_url?: string | null;
+  external_source_summary?: CarrozExternalSourceSummary | null;
   pessoa_id?: string | null;
   name: string;
   phone: string;
@@ -121,6 +188,8 @@ export interface CarrozProposal {
   store_id: string;
   vehicle_id: string;
   vehicle_label?: string | null;
+  vehicle_external_url?: string | null;
+  external_source_summary?: CarrozExternalSourceSummary | null;
   lead_id?: string | null;
   lead_name?: string | null;
   offered_price_cents: number;
@@ -328,11 +397,95 @@ export const carrozApi = {
   },
   listVehicles: async (
     wsId: string,
-    params?: { status?: string; q?: string; brand?: string }
+    params?: {
+      status?: string;
+      q?: string;
+      brand?: string;
+      origin?: CarrozVehicleOriginFilter;
+      external_source_id?: string;
+    }
   ): Promise<CarrozVehicle[]> => {
     const res = await AXIOS_INSTANCE.get<CarrozVehicle[]>(
       `/api/v1/workspaces/${wsId}/carroz/vehicles`,
       { params }
+    );
+    return res.data;
+  },
+  listExternalSources: async (wsId: string): Promise<CarrozExternalSource[]> => {
+    const res = await AXIOS_INSTANCE.get<CarrozExternalSource[]>(
+      `/api/v1/workspaces/${wsId}/carroz/external-sources`
+    );
+    return res.data;
+  },
+  createExternalSource: async (
+    wsId: string,
+    data: {
+      source_url: string;
+      name?: string | null;
+      whatsapp?: string | null;
+      phone?: string | null;
+      city?: string | null;
+      state?: string | null;
+      notes?: string | null;
+      auto_sync_daily?: boolean;
+      agent_profile?: CarrozExternalAgentProfile;
+      dispatch_now?: boolean;
+    }
+  ): Promise<CarrozExternalSource> => {
+    const res = await AXIOS_INSTANCE.post<CarrozExternalSource>(
+      `/api/v1/workspaces/${wsId}/carroz/external-sources`,
+      data
+    );
+    return res.data;
+  },
+  createExternalSourcesBatch: async (
+    wsId: string,
+    data: {
+      urls: string[];
+      agent_profile?: CarrozExternalAgentProfile;
+      auto_sync_daily?: boolean;
+      dispatch_now?: boolean;
+    }
+  ): Promise<CarrozExternalSourceBatchResponse> => {
+    const res = await AXIOS_INSTANCE.post<CarrozExternalSourceBatchResponse>(
+      `/api/v1/workspaces/${wsId}/carroz/external-sources/batch`,
+      data
+    );
+    return res.data;
+  },
+  updateExternalSource: async (
+    wsId: string,
+    sourceId: string,
+    data: Partial<CarrozExternalSource>
+  ): Promise<CarrozExternalSource> => {
+    const res = await AXIOS_INSTANCE.patch<CarrozExternalSource>(
+      `/api/v1/workspaces/${wsId}/carroz/external-sources/${sourceId}`,
+      data
+    );
+    return res.data;
+  },
+  deleteExternalSource: async (wsId: string, sourceId: string): Promise<void> => {
+    await AXIOS_INSTANCE.delete(`/api/v1/workspaces/${wsId}/carroz/external-sources/${sourceId}`);
+  },
+  syncExternalSource: async (
+    wsId: string,
+    sourceId: string,
+    data?: { agent_profile?: CarrozExternalAgentProfile }
+  ): Promise<CarrozExternalSyncDispatchResponse> => {
+    const res = await AXIOS_INSTANCE.post<CarrozExternalSyncDispatchResponse>(
+      `/api/v1/workspaces/${wsId}/carroz/external-sources/${sourceId}/sync`,
+      data || {}
+    );
+    return res.data;
+  },
+  assistedImportExternalSource: async (
+    wsId: string,
+    sourceId: string,
+    data: { raw_content: string; agent_profile?: CarrozExternalAgentProfile }
+  ): Promise<CarrozExternalSyncDispatchResponse> => {
+    const res = await AXIOS_INSTANCE.post<CarrozExternalSyncDispatchResponse>(
+      `/api/v1/workspaces/${wsId}/carroz/external-sources/${sourceId}/assisted-import`,
+      data
     );
     return res.data;
   },

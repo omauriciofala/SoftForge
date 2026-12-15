@@ -241,6 +241,7 @@ describe("Carroz — White-label, Vitrine Suíça Monocromática e Painel Tabler
     vi.spyOn(carrozApi, "listLeads").mockResolvedValue([]);
     vi.spyOn(carrozApi, "listProposals").mockResolvedValue([]);
     vi.spyOn(carrozApi, "listSales").mockResolvedValue([]);
+    vi.spyOn(carrozApi, "listExternalSources").mockResolvedValue([]);
 
     renderWithProviders(<CarrozView />, "/carroz/painel");
 
@@ -248,5 +249,176 @@ describe("Carroz — White-label, Vitrine Suíça Monocromática e Painel Tabler
       expect(screen.getByText(/Honda Civic Touring/)).toBeInTheDocument();
     });
     expect(screen.getByText("Disponível")).toBeInTheDocument();
+  });
+
+  it("renderiza aba Vitrines Externas, cadastro em lote, Importação Assistida WAF e Garagem de Origem nos leads", async () => {
+    vi.spyOn(carrozApi, "getStore").mockResolvedValue({
+      id: "st-1",
+      workspace_id: "ws-carroz-1",
+      name: "Prime Motors",
+      slug: "prime-motors",
+      status: "active",
+      is_marketplace_visible: true,
+      created_at: "2026-12-14T10:00:00Z",
+      updated_at: "2026-12-14T10:00:00Z",
+    });
+
+    vi.spyOn(carrozApi, "listVehicles").mockResolvedValue([
+      {
+        id: "veh-own",
+        workspace_id: "ws-carroz-1",
+        store_id: "st-1",
+        slug: "vw-polo-2023",
+        status: "available",
+        vehicle_type: "carros",
+        brand: "Volkswagen",
+        model: "Polo",
+        manufacture_year: 2023,
+        model_year: 2023,
+        mileage_km: 12000,
+        asking_price_cents: 8500000,
+        acquisition_cost_cents: 7600000,
+        preparation_costs_cents: 0,
+        total_cost_cents: 7600000,
+        estimated_net_margin_cents: 900000,
+        photos: [],
+        created_at: "2026-12-14T10:00:00Z",
+        updated_at: "2026-12-14T10:00:00Z",
+      },
+      {
+        id: "veh-ext",
+        workspace_id: "ws-carroz-1",
+        store_id: "st-1",
+        slug: "toyota-hilux-2024",
+        status: "available",
+        vehicle_type: "carros",
+        brand: "Toyota",
+        model: "Hilux",
+        manufacture_year: 2024,
+        model_year: 2024,
+        mileage_km: 15000,
+        asking_price_cents: 28900000,
+        acquisition_cost_cents: 0,
+        preparation_costs_cents: 0,
+        total_cost_cents: 0,
+        estimated_net_margin_cents: 28900000,
+        external_source_id: "src-meta",
+        external_url: "https://www.metaveiculositz.com.br/multipla/hilux",
+        external_source_summary: {
+          id: "src-meta",
+          name: "Meta Veículos Parceira",
+          whatsapp: "5599911112222",
+          city: "Imperatriz",
+          state: "MA",
+          source_url: "https://www.metaveiculositz.com.br/multipla",
+          platform_hint: "multipla",
+        },
+        photos: [],
+        created_at: "2026-12-14T10:00:00Z",
+        updated_at: "2026-12-14T10:00:00Z",
+      },
+    ]);
+
+    vi.spyOn(carrozApi, "listExternalSources").mockResolvedValue([
+      {
+        id: "src-meta",
+        workspace_id: "ws-carroz-1",
+        store_id: "st-1",
+        source_url: "https://www.metaveiculositz.com.br/multipla",
+        platform_hint: "multipla",
+        name: "Meta Veículos Parceira",
+        whatsapp: "5599911112222",
+        city: "Imperatriz",
+        state: "MA",
+        sync_status: "blocked_waf",
+        sync_error: "Site protegido por AWS WAF challenge.",
+        vehicles_count: 1,
+        auto_sync_daily: false,
+        agent_profile: "agy",
+        last_dev_task_id: "task-1",
+        last_dev_task_code: "MTR-001",
+        created_at: "2026-12-15T10:00:00Z",
+        updated_at: "2026-12-15T10:00:00Z",
+      },
+    ]);
+
+    vi.spyOn(carrozApi, "listLeads").mockResolvedValue([
+      {
+        id: "lead-ext-1",
+        workspace_id: "ws-carroz-1",
+        store_id: "st-1",
+        vehicle_id: "veh-ext",
+        vehicle_label: "Toyota Hilux 2024",
+        vehicle_external_url: "https://www.metaveiculositz.com.br/multipla/hilux",
+        external_source_summary: {
+          id: "src-meta",
+          name: "Meta Veículos Parceira",
+          whatsapp: "5599911112222",
+          city: "Imperatriz",
+          state: "MA",
+          source_url: "https://www.metaveiculositz.com.br/multipla",
+          platform_hint: "multipla",
+        },
+        name: "Marcos Interessado",
+        phone: "99988770000",
+        source: "storefront",
+        stage: "new",
+        created_at: "2026-12-15T10:00:00Z",
+        updated_at: "2026-12-15T10:00:00Z",
+      },
+    ]);
+    vi.spyOn(carrozApi, "listProposals").mockResolvedValue([]);
+    vi.spyOn(carrozApi, "listSales").mockResolvedValue([]);
+
+    const batchSpy = vi.spyOn(carrozApi, "createExternalSourcesBatch").mockResolvedValue({
+      created: [],
+      skipped_urls: [],
+      dispatched_task_codes: ["PCAR-01"],
+    });
+
+    renderWithProviders(<CarrozView />, "/carroz/painel");
+
+    await waitFor(() => {
+      expect(screen.getByText(/Volkswagen Polo/)).toBeInTheDocument();
+      expect(screen.getByText(/Toyota Hilux/)).toBeInTheDocument();
+    });
+
+    // Filtro de origem no Estoque
+    fireEvent.click(screen.getByRole("button", { name: "Estoque Próprio" }));
+    expect(screen.getByText(/Volkswagen Polo/)).toBeInTheDocument();
+    expect(screen.queryByText(/Toyota Hilux/)).not.toBeInTheDocument();
+
+    // Aba Vitrines Externas + Bloqueada WAF + Cadastro em Lote
+    const vitrinesTabBtn = screen
+      .getAllByRole("button", { name: "Vitrines Externas" })
+      .find((btn) => btn.className.includes("rounded px-2.5"));
+    expect(vitrinesTabBtn).toBeDefined();
+    fireEvent.click(vitrinesTabBtn!);
+
+    await waitFor(() => {
+      expect(screen.getByText("Meta Veículos Parceira")).toBeInTheDocument();
+      expect(screen.getAllByText("Bloqueada WAF").length).toBeGreaterThan(0);
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /Adicionar URLs/i }));
+    fireEvent.change(screen.getByPlaceholderText(/imperatrizveiculoss/i), {
+      target: { value: "https://pcarveiculos.com.br/Veiculos" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Cadastrar e Captar/i }));
+
+    await waitFor(() => {
+      expect(batchSpy).toHaveBeenCalledWith("ws-carroz-1", {
+        urls: ["https://pcarveiculos.com.br/Veiculos"],
+        agent_profile: "agy",
+        auto_sync_daily: false,
+        dispatch_now: true,
+      });
+    });
+
+    // Aba Leads exibindo Garagem de Origem privada
+    fireEvent.click(screen.getByRole("button", { name: "Leads" }));
+    await waitFor(() => {
+      expect(screen.getByText(/Garagem de Origem: Meta Veículos Parceira/i)).toBeInTheDocument();
+    });
   });
 });

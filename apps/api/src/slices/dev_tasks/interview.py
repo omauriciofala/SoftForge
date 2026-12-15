@@ -1178,6 +1178,19 @@ async def compile_dev_task_interview(
         await session.flush()
         await session.refresh(task)
         await hydrate_dev_tasks_subtasks(session, workspace_id, [task])
+        if task.parent_task_id is None and self_eval.open_questions:
+            try:
+                from src.slices.dev_tasks.whatsapp_channel import enqueue_dev_task_whatsapp_notification
+
+                await enqueue_dev_task_whatsapp_notification(
+                    session,
+                    workspace_id,
+                    "interview_question",
+                    task,
+                    extra={"open_questions": self_eval.open_questions},
+                )
+            except Exception:
+                pass
 
     return DevTaskCompileInterviewResponse(
         task=DevTaskResponse.model_validate(task),

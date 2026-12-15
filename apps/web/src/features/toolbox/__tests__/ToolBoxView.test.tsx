@@ -82,7 +82,7 @@ describe("ToolBox — Rotas /api/v1, Resiliência e Telas", () => {
     cleanup();
   });
 
-  it("todos os 32 métodos de toolboxApi usam o prefixo /api/v1/workspaces/{wsId}/toolbox/", async () => {
+  it("todos os 34 métodos de toolboxApi usam o prefixo /api/v1/workspaces/{wsId}/toolbox/", async () => {
     mockGet.mockResolvedValue({ data: {} });
     mockPost.mockResolvedValue({ data: {} });
     mockPut.mockResolvedValue({ data: {} });
@@ -110,6 +110,7 @@ describe("ToolBox — Rotas /api/v1, Resiliência e Telas", () => {
       client_secret: "sec",
       is_enabled: true,
     });
+    await toolboxApi.revealGoogleOAuthSecret(wsId);
     await toolboxApi.authorizeGoogleOAuth(wsId, { return_path: "/tools/importar-emails" });
     await toolboxApi.listConnections(wsId);
     await toolboxApi.createImapConnection(wsId, {
@@ -147,6 +148,7 @@ describe("ToolBox — Rotas /api/v1, Resiliência e Telas", () => {
       client_secret: "ca-sec",
       is_enabled: true,
     });
+    await toolboxApi.revealContaAzulOAuthSecret(wsId);
     await toolboxApi.authorizeContaAzulOAuth(wsId, { return_path: "/tools/conta-azul" });
     await toolboxApi.listContaAzulConnections(wsId);
     await toolboxApi.testContaAzulConnection(wsId, connId);
@@ -168,7 +170,7 @@ describe("ToolBox — Rotas /api/v1, Resiliência e Telas", () => {
       ...mockPut.mock.calls.map((c) => c[0]),
       ...mockDelete.mock.calls.map((c) => c[0]),
     ];
-    expect(allUrls).toHaveLength(32);
+    expect(allUrls).toHaveLength(34);
     for (const url of allUrls) {
       expect(typeof url).toBe("string");
       expect(url.startsWith(`/api/v1/workspaces/${wsId}/toolbox/`)).toBe(true);
@@ -534,5 +536,294 @@ describe("ToolBox — Rotas /api/v1, Resiliência e Telas", () => {
       expect(screen.getByText(/Importação revertida: 5 registro/i)).toBeTruthy();
     });
     drawerView.unmount();
+  });
+
+  it("refatora /tools/conexoes/conta-azul com olho no Client Secret, ativação, permissões, Testar API e busca condicional", async () => {
+    mockGet.mockImplementation(async (url: string) => {
+      if (url.endsWith("/conta-azul/connections")) {
+        return { data: [] };
+      }
+      if (url.endsWith("/oauth/conta-azul/config")) {
+        return {
+          data: {
+            server_configured: false,
+            workspace_override_configured: true,
+            effective_configured: true,
+            client_id: "ca-cid-saved-123",
+            client_id_preview: "ca-cid-sav…",
+            has_workspace_secret: true,
+            is_enabled: true,
+            redirect_uri: "https://sf.redepronta.com/api/v1/toolbox/oauth/conta-azul/callback",
+            capabilities: {
+              import_pessoas: true,
+              import_accounts: true,
+              import_categories: true,
+              import_cost_centers: true,
+              import_payables: true,
+              import_receivables: true,
+              allow_import: true,
+              allow_delta_sync: true,
+              allow_reconcile_balances: true,
+              allow_revert: true,
+            },
+          },
+        };
+      }
+      return { data: [] };
+    });
+    mockPost.mockImplementation(async (url: string) => {
+      if (url.endsWith("/oauth/conta-azul/secret/reveal")) {
+        return { data: { client_secret: "ca-secret-revelado-01" } };
+      }
+      return { data: {} };
+    });
+    mockPut.mockResolvedValue({
+      data: {
+        server_configured: false,
+        workspace_override_configured: true,
+        effective_configured: true,
+        client_id: "ca-cid-saved-123",
+        has_workspace_secret: true,
+        is_enabled: true,
+      },
+    });
+
+    mockSegments = ["tools", "conexoes", "conta-azul"];
+    const view = renderToolBox();
+
+    await waitFor(() => {
+      expect((screen.getByLabelText("Conta Azul Client ID") as HTMLInputElement).value).toBe(
+        "ca-cid-saved-123"
+      );
+    });
+
+    // Busca fica oculta quando não há empresas conectadas
+    expect(screen.queryByPlaceholderText("Buscar empresa Conta Azul...")).toBeNull();
+    expect(screen.getByText("Permissões da Integração Conta Azul")).toBeTruthy();
+    expect(screen.getByText("Módulos permitidos")).toBeTruthy();
+    expect(screen.getByText("Operações permitidas")).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Testar API/i })).toBeTruthy();
+
+    // Campo vazio com segredo salvo mostra placeholder mascarado e revela via POST ao clicar no olho
+    const secretInput = screen.getByPlaceholderText("•••••••••••• (salvo)") as HTMLInputElement;
+    expect(secretInput.type).toBe("password");
+
+    const eyeBtn = screen.getByRole("button", { name: "Exibir chave" });
+    fireEvent.click(eyeBtn);
+    await waitFor(() => {
+      expect(mockPost).toHaveBeenCalledWith(
+        "/api/v1/workspaces/ws-tb-1/toolbox/oauth/conta-azul/secret/reveal"
+      );
+      expect(secretInput.value).toBe("ca-secret-revelado-01");
+      expect(secretInput.type).toBe("text");
+    });
+
+    // Clicar no olho novamente sem editar limpa o campo e volta a password
+    fireEvent.click(screen.getByRole("button", { name: "Ocultar chave" }));
+    expect(secretInput.value).toBe("");
+    expect(secretInput.type).toBe("password");
+
+    // Digitar e alternar olho não faz nova chamada de rede
+    mockPost.mockClear();
+    fireEvent.change(secretInput, { target: { value: "novo-segredo-digitado" } });
+    fireEvent.click(screen.getByRole("button", { name: "Exibir chave" }));
+    expect(mockPost).not.toHaveBeenCalled();
+    expect(secretInput.type).toBe("text");
+
+    // Desmarca módulo Pessoas e operação Reversão de Importações e salva tudo em PUT único
+    fireEvent.click(screen.getByRole("switch", { name: "Pessoas" }));
+    fireEvent.click(screen.getByRole("switch", { name: "Reversão de Importações" }));
+    fireEvent.click(screen.getByRole("button", { name: "Salvar" }));
+
+    await waitFor(() => {
+      expect(mockPut).toHaveBeenCalledWith(
+        "/api/v1/workspaces/ws-tb-1/toolbox/oauth/conta-azul/config",
+        expect.objectContaining({
+          client_id: "ca-cid-saved-123",
+          client_secret: "novo-segredo-digitado",
+          is_enabled: true,
+          capabilities: expect.objectContaining({
+            import_pessoas: false,
+            allow_revert: false,
+            allow_import: true,
+          }),
+        })
+      );
+    });
+    expect(secretInput.value).toBe("");
+    expect(secretInput.type).toBe("password");
+    view.unmount();
+  });
+
+  it("exibe busca, testa API com banner e aplica olho no Google OAuth; Wizard e Drawer respeitam permissões", async () => {
+    const { ContaAzulImportWizardDialog } = await import(
+      "../components/ContaAzulImportWizardDialog"
+    );
+    const { ContaAzulJobDetailDrawer } = await import("../components/ContaAzulJobDetailDrawer");
+
+    mockGet.mockImplementation(async (url: string) => {
+      if (url.endsWith("/conta-azul/connections")) {
+        return {
+          data: [
+            {
+              id: "conn-ca-1",
+              workspace_id: "ws-tb-1",
+              provider: "conta_azul",
+              name: "Empresa Matriz CA",
+              company_name: "Matriz LTDA",
+              has_credentials: true,
+              status: "connected",
+              created_at: "2026-12-14T00:00:00Z",
+              updated_at: "2026-12-14T00:00:00Z",
+            },
+          ],
+        };
+      }
+      if (url.endsWith("/oauth/conta-azul/config")) {
+        return {
+          data: {
+            server_configured: false,
+            workspace_override_configured: true,
+            effective_configured: true,
+            client_id: "ca-cid-1",
+            has_workspace_secret: true,
+            is_enabled: true,
+            redirect_uri: "https://sf.redepronta.com/api/v1/toolbox/oauth/conta-azul/callback",
+            capabilities: {
+              import_pessoas: false,
+              import_accounts: true,
+              import_categories: true,
+              import_cost_centers: true,
+              import_payables: true,
+              import_receivables: true,
+              allow_import: true,
+              allow_delta_sync: true,
+              allow_reconcile_balances: true,
+              allow_revert: false,
+            },
+          },
+        };
+      }
+      if (url.endsWith("/oauth/google/config")) {
+        return {
+          data: {
+            server_configured: false,
+            workspace_override_configured: true,
+            effective_configured: true,
+            has_workspace_secret: true,
+            is_enabled: true,
+            redirect_uri: "https://sf.redepronta.com/api/v1/toolbox/oauth/google/callback",
+          },
+        };
+      }
+      if (url.endsWith("/conta-azul/jobs/job-ca-1")) {
+        return {
+          data: {
+            id: "job-ca-1",
+            workspace_id: "ws-tb-1",
+            connection_id: "conn-ca-1",
+            connection_name: "Empresa Matriz CA",
+            provider: "conta_azul",
+            status: "completed",
+            options: {},
+            stats_by_entity: {},
+            total_discovered: 1,
+            processed_count: 1,
+            created_count: 1,
+            updated_count: 0,
+            skipped_count: 0,
+            failed_count: 0,
+            progress_percent: 100,
+            runs_count: 1,
+            created_at: "2026-12-14T00:00:00Z",
+            updated_at: "2026-12-14T00:00:00Z",
+          },
+        };
+      }
+      return { data: [] };
+    });
+
+    mockPost.mockImplementation(async (url: string) => {
+      if (url.endsWith("/conta-azul/connections/conn-ca-1/test")) {
+        return {
+          data: {
+            ok: true,
+            message: "Conexão Conta Azul ativa (3 conta(s) financeira(s) localizada(s)).",
+            accounts_count: 3,
+          },
+        };
+      }
+      if (url.endsWith("/oauth/google/secret/reveal")) {
+        return { data: { client_secret: "GOCSPX-revelado-google" } };
+      }
+      return { data: {} };
+    });
+
+    // 1. Conta Azul com conexão: busca aparece e Testar API mostra banner
+    mockSegments = ["tools", "conexoes", "conta-azul"];
+    const caView = renderToolBox();
+    await waitFor(() => {
+      expect(screen.getByPlaceholderText("Buscar empresa Conta Azul...")).toBeTruthy();
+    });
+    const testBtn = screen.getByRole("button", { name: /Testar API/i });
+    await waitFor(() => expect((testBtn as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(testBtn);
+    await waitFor(() => {
+      expect(mockPost).toHaveBeenCalledWith(
+        "/api/v1/workspaces/ws-tb-1/toolbox/conta-azul/connections/conn-ca-1/test"
+      );
+      expect(
+        screen.getByText("Conexão Conta Azul ativa (3 conta(s) financeira(s) localizada(s)).")
+      ).toBeTruthy();
+    });
+    caView.unmount();
+
+    // 2. Google OAuth também possui botão de olho que revela segredo salvo
+    mockSegments = ["tools", "conexoes", "email"];
+    const gView = renderToolBox();
+    const gSecretInput = (await screen.findByPlaceholderText(
+      "•••••••••••• (salvo)"
+    )) as HTMLInputElement;
+    fireEvent.click(screen.getByRole("button", { name: "Exibir chave" }));
+    await waitFor(() => {
+      expect(mockPost).toHaveBeenCalledWith(
+        "/api/v1/workspaces/ws-tb-1/toolbox/oauth/google/secret/reveal"
+      );
+      expect(gSecretInput.value).toBe("GOCSPX-revelado-google");
+    });
+    gView.unmount();
+
+    // 3. Wizard desabilita módulo bloqueado e Drawer oculta Reverter quando allow_revert=false
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const wiz = render(
+      <QueryClientProvider client={qc}>
+        <ContaAzulImportWizardDialog
+          open={true}
+          onClose={vi.fn()}
+          workspaceId="ws-tb-1"
+          initialConnectionId="conn-ca-1"
+          initialStep={2}
+        />
+      </QueryClientProvider>
+    );
+    await waitFor(() => {
+      expect(screen.getByText("Desabilitado nas permissões")).toBeTruthy();
+    });
+    wiz.unmount();
+
+    const drw = render(
+      <QueryClientProvider client={qc}>
+        <ContaAzulJobDetailDrawer
+          workspaceId="ws-tb-1"
+          jobId="job-ca-1"
+          onClose={vi.fn()}
+        />
+      </QueryClientProvider>
+    );
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: /Sincronizar Delta/i })).toBeTruthy();
+    });
+    expect(screen.queryByRole("button", { name: /Reverter Importação/i })).toBeNull();
+    drw.unmount();
   });
 });
