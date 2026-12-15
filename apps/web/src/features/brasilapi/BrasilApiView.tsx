@@ -17,6 +17,7 @@ import { DataTableCard, EmptyState } from "@/components/ui/data-table-card";
 import { PageHeader } from "@/components/ui/page-header";
 import { SearchableSelect, type SearchableOption } from "@/components/ui/searchable-select";
 import { useRouter } from "@/core/router";
+import { parseAppRouteSegments } from "@/features/registry";
 
 export { FEATURE_META } from "./meta";
 
@@ -122,7 +123,7 @@ const UF_OPTIONS: SearchableOption[] = [
 
 export const BrasilApiView: React.FC = () => {
   const { segments } = useRouter();
-  const rawSub = segments[1];
+  const rawSub = parseAppRouteSegments(segments).subSegment?.toLowerCase();
   const resolvedSub: BrasilApiSubTab =
     rawSub === "cep-ddd" || rawSub === "feriados" || rawSub === "bancos-ibge"
       ? rawSub

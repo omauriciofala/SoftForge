@@ -135,7 +135,7 @@ describe("PrimarySidebarSections — Seções semânticas por objetivos (ZONA 1.
     ).toEqual([
       {
         label: "Integrações",
-        ids: ["webhooks", "brasilapi", "apikeys"],
+        ids: ["webhooks", "apikeys"],
       },
       { label: "Governança", ids: ["audit"] },
       {
@@ -243,6 +243,17 @@ describe("PrimarySidebarSections — Seções semânticas por objetivos (ZONA 1.
         ],
       },
       { label: "Acesso", ids: ["members"] },
+    ]);
+
+    const toolbox = getSidebarSectionsForApp("toolbox");
+    expect(
+      toolbox.map((s) => ({
+        label: s.label,
+        ids: s.items.map((i) => i.id),
+      }))
+    ).toEqual([
+      { label: "Migrações", ids: ["toolbox", "toolbox_conexoes"] },
+      { label: "Consultas", ids: ["brasilapi"] },
     ]);
 
     const financas = getSidebarSectionsForApp("financas");
