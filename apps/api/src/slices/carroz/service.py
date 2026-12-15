@@ -1,9 +1,18 @@
 from __future__ import annotations
 
+import ipaddress
+import logging
+import os
+import posixpath
+import socket
 import uuid
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
+from typing import Any
+from urllib.parse import urlparse, urlunparse
 
+import httpx
 from sqlalchemy import func, select
+from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -12,6 +21,7 @@ from src.core.slugs import generate_unique_slug, slugify_kebab
 from src.slices.auth.schemas import TokenResponse, UserRegisterRequest
 from src.slices.auth.service import create_tokens_for_user, create_user
 from src.slices.carroz.models import (
+    CarrozExternalSource,
     CarrozLead,
     CarrozProposal,
     CarrozSale,
@@ -22,6 +32,13 @@ from src.slices.carroz.models import (
 )
 from src.slices.carroz.schemas import (
     CarrozAdminStoreRow,
+    CarrozExternalSourceBatchCreate,
+    CarrozExternalSourceBatchResponse,
+    CarrozExternalSourceCreate,
+    CarrozExternalSourceResponse,
+    CarrozExternalSourceSummary,
+    CarrozExternalSourceUpdate,
+    CarrozExternalSyncDispatchResponse,
     CarrozLeadCreate,
     CarrozLeadResponse,
     CarrozLeadUpdate,
@@ -57,6 +74,8 @@ from src.slices.workspaces.models import Workspace
 from src.slices.workspaces.schemas import WorkspaceCreate
 from src.slices.workspaces.service import create_workspace
 
+logger = logging.getLogger(__name__)
+
 
 def _build_photo_response(photo: CarrozVehiclePhoto) -> CarrozVehiclePhotoResponse:
     return CarrozVehiclePhotoResponse(
@@ -79,6 +98,23 @@ def _compute_vehicle_financials(vehicle: CarrozVehicle) -> tuple[int, int, int]:
     return prep_costs, total_cost, margin
 
 
+def _format_external_source_summary(
+    source: CarrozExternalSource | None,
+) -> CarrozExternalSourceSummary | None:
+    if source is None:
+        return None
+    return CarrozExternalSourceSummary(
+        id=source.id,
+        name=source.name,
+        whatsapp=source.whatsapp,
+        phone=source.phone,
+        city=source.city,
+        state=source.state,
+        source_url=source.source_url,
+        platform_hint=source.platform_hint,
+    )
+
+
 def map_vehicle_to_response(vehicle: CarrozVehicle) -> CarrozVehicleResponse:
     photos_sorted = sorted(
         vehicle.photos or [],
@@ -87,6 +123,9 @@ def map_vehicle_to_response(vehicle: CarrozVehicle) -> CarrozVehicleResponse:
     photo_items = [_build_photo_response(p) for p in photos_sorted]
     prep_costs, total_cost, margin = _compute_vehicle_financials(vehicle)
     cover_url = photo_items[0].public_url if photo_items else None
+    ext_source: CarrozExternalSource | None = None
+    if "external_source" not in sa_inspect(vehicle).unloaded:
+        ext_source = vehicle.external_source
     return CarrozVehicleResponse(
         id=vehicle.id,
         workspace_id=vehicle.workspace_id,
@@ -116,6 +155,11 @@ def map_vehicle_to_response(vehicle: CarrozVehicle) -> CarrozVehicleResponse:
         estimated_net_margin_cents=margin,
         description=vehicle.description,
         origin_sale_id=vehicle.origin_sale_id,
+        external_source_id=vehicle.external_source_id,
+        external_id=vehicle.external_id,
+        external_url=vehicle.external_url,
+        last_seen_at=vehicle.last_seen_at,
+        external_source_summary=_format_external_source_summary(ext_source),
         published_at=vehicle.published_at,
         photos=photo_items,
         cover_photo_url=cover_url,
@@ -239,11 +283,16 @@ async def _load_vehicle_or_404(
 ) -> CarrozVehicle:
     stmt = (
         select(CarrozVehicle)
-        .options(selectinload(CarrozVehicle.photos), selectinload(CarrozVehicle.costs))
+        .options(
+            selectinload(CarrozVehicle.photos),
+            selectinload(CarrozVehicle.costs),
+            selectinload(CarrozVehicle.external_source),
+        )
         .where(
             CarrozVehicle.workspace_id == workspace_id,
             CarrozVehicle.id == vehicle_id,
         )
+        .execution_options(populate_existing=True)
     )
     vehicle = (await session.execute(stmt)).scalar_one_or_none()
     if not vehicle:
@@ -258,16 +307,28 @@ async def list_vehicles(
     status_filter: str | None = None,
     q: str | None = None,
     brand: str | None = None,
+    origin: str | None = None,
+    external_source_id: uuid.UUID | None = None,
 ) -> list[CarrozVehicle]:
     stmt = (
         select(CarrozVehicle)
-        .options(selectinload(CarrozVehicle.photos), selectinload(CarrozVehicle.costs))
+        .options(
+            selectinload(CarrozVehicle.photos),
+            selectinload(CarrozVehicle.costs),
+            selectinload(CarrozVehicle.external_source),
+        )
         .where(CarrozVehicle.workspace_id == workspace_id)
     )
     if status_filter and status_filter.strip():
         stmt = stmt.where(CarrozVehicle.status == status_filter.strip())
     if brand and brand.strip():
         stmt = stmt.where(func.lower(CarrozVehicle.brand) == brand.strip().lower())
+    if origin == "own":
+        stmt = stmt.where(CarrozVehicle.external_source_id.is_(None))
+    elif origin == "external":
+        stmt = stmt.where(CarrozVehicle.external_source_id.is_not(None))
+    if external_source_id is not None:
+        stmt = stmt.where(CarrozVehicle.external_source_id == external_source_id)
     if q and q.strip():
         term = f"%{q.strip().lower()}%"
         stmt = stmt.where(
@@ -632,7 +693,11 @@ async def list_leads(
     vehicles_map: dict[uuid.UUID, CarrozVehicle] = {}
     if veh_ids:
         v_rows = (
-            await session.execute(select(CarrozVehicle).where(CarrozVehicle.id.in_(veh_ids)))
+            await session.execute(
+                select(CarrozVehicle)
+                .options(selectinload(CarrozVehicle.external_source))
+                .where(CarrozVehicle.id.in_(veh_ids))
+            )
         ).scalars().all()
         vehicles_map = {v.id: v for v in v_rows}
 
@@ -644,6 +709,14 @@ async def list_leads(
             vehicle_id=ld.vehicle_id,
             vehicle_label=_format_vehicle_label(vehicles_map.get(ld.vehicle_id))
             if ld.vehicle_id
+            else None,
+            vehicle_external_url=vehicles_map[ld.vehicle_id].external_url
+            if ld.vehicle_id and ld.vehicle_id in vehicles_map
+            else None,
+            external_source_summary=_format_external_source_summary(
+                vehicles_map[ld.vehicle_id].external_source
+            )
+            if ld.vehicle_id and ld.vehicle_id in vehicles_map
             else None,
             pessoa_id=ld.pessoa_id,
             name=ld.name,
@@ -705,6 +778,10 @@ async def create_lead(
         store_id=lead.store_id,
         vehicle_id=lead.vehicle_id,
         vehicle_label=_format_vehicle_label(vehicle),
+        vehicle_external_url=vehicle.external_url if vehicle else None,
+        external_source_summary=_format_external_source_summary(vehicle.external_source)
+        if vehicle
+        else None,
         pessoa_id=lead.pessoa_id,
         name=lead.name,
         phone=lead.phone,
@@ -747,13 +824,21 @@ async def update_lead(
     await session.flush()
     await session.refresh(lead)
 
-    vehicle = await session.get(CarrozVehicle, lead.vehicle_id) if lead.vehicle_id else None
+    vehicle = (
+        await _load_vehicle_or_404(session, workspace_id, lead.vehicle_id)
+        if lead.vehicle_id
+        else None
+    )
     return CarrozLeadResponse(
         id=lead.id,
         workspace_id=lead.workspace_id,
         store_id=lead.store_id,
         vehicle_id=lead.vehicle_id,
         vehicle_label=_format_vehicle_label(vehicle),
+        vehicle_external_url=vehicle.external_url if vehicle else None,
+        external_source_summary=_format_external_source_summary(vehicle.external_source)
+        if vehicle
+        else None,
         pessoa_id=lead.pessoa_id,
         name=lead.name,
         phone=lead.phone,
@@ -803,7 +888,11 @@ async def list_proposals(
     leads_map: dict[uuid.UUID, CarrozLead] = {}
     if veh_ids:
         v_rows = (
-            await session.execute(select(CarrozVehicle).where(CarrozVehicle.id.in_(veh_ids)))
+            await session.execute(
+                select(CarrozVehicle)
+                .options(selectinload(CarrozVehicle.external_source))
+                .where(CarrozVehicle.id.in_(veh_ids))
+            )
         ).scalars().all()
         vehicles_map = {v.id: v for v in v_rows}
     if lead_ids:
@@ -819,6 +908,14 @@ async def list_proposals(
             store_id=pr.store_id,
             vehicle_id=pr.vehicle_id,
             vehicle_label=_format_vehicle_label(vehicles_map.get(pr.vehicle_id)),
+            vehicle_external_url=vehicles_map[pr.vehicle_id].external_url
+            if pr.vehicle_id in vehicles_map
+            else None,
+            external_source_summary=_format_external_source_summary(
+                vehicles_map[pr.vehicle_id].external_source
+            )
+            if pr.vehicle_id in vehicles_map
+            else None,
             lead_id=pr.lead_id,
             lead_name=leads_map[pr.lead_id].name if pr.lead_id and pr.lead_id in leads_map else None,
             offered_price_cents=pr.offered_price_cents,
@@ -880,6 +977,8 @@ async def create_proposal(
         store_id=proposal.store_id,
         vehicle_id=proposal.vehicle_id,
         vehicle_label=_format_vehicle_label(vehicle),
+        vehicle_external_url=vehicle.external_url,
+        external_source_summary=_format_external_source_summary(vehicle.external_source),
         lead_id=proposal.lead_id,
         lead_name=lead.name if lead else None,
         offered_price_cents=proposal.offered_price_cents,
@@ -918,7 +1017,7 @@ async def update_proposal(
     await session.flush()
     await session.refresh(proposal)
 
-    vehicle = await session.get(CarrozVehicle, proposal.vehicle_id)
+    vehicle = await _load_vehicle_or_404(session, workspace_id, proposal.vehicle_id)
     lead = await session.get(CarrozLead, proposal.lead_id) if proposal.lead_id else None
     return CarrozProposalResponse(
         id=proposal.id,
@@ -926,6 +1025,8 @@ async def update_proposal(
         store_id=proposal.store_id,
         vehicle_id=proposal.vehicle_id,
         vehicle_label=_format_vehicle_label(vehicle),
+        vehicle_external_url=vehicle.external_url,
+        external_source_summary=_format_external_source_summary(vehicle.external_source),
         lead_id=proposal.lead_id,
         lead_name=lead.name if lead else None,
         offered_price_cents=proposal.offered_price_cents,
@@ -1600,3 +1701,954 @@ async def admin_moderate_store(
 def ensure_superuser(is_superuser: bool) -> None:
     if not is_superuser:
         raise ForbiddenException(message="Ação restrita a administradores globais.")
+
+
+# ---------------------------------------------------------------------------
+# Vitrines Externas (Agêntico + MCP + Modo Intermediador Privado)
+# ---------------------------------------------------------------------------
+
+_MAX_EXTERNAL_VEHICLE_PHOTOS = 12
+_MAX_EXTERNAL_PHOTO_BYTES = 10 * 1024 * 1024
+_FORBIDDEN_HOST_SUFFIXES = (".localhost", ".local", ".internal")
+
+
+def _normalize_source_url(raw: str) -> str:
+    candidate = (raw or "").strip()
+    if not candidate:
+        raise AppException(message="Informe uma URL válida para a vitrine externa.", status_code=400)
+    if "://" not in candidate:
+        candidate = f"https://{candidate}"
+    parsed = urlparse(candidate)
+    if parsed.scheme.lower() not in ("http", "https") or not parsed.netloc:
+        raise AppException(
+            message=f"URL inválida para vitrine externa: {raw}",
+            status_code=400,
+            code="INVALID_EXTERNAL_SOURCE_URL",
+        )
+    clean_path = parsed.path or "/"
+    normalized = urlunparse(
+        (
+            parsed.scheme.lower(),
+            parsed.netloc.lower(),
+            clean_path,
+            parsed.params,
+            parsed.query,
+            "",
+        )
+    )
+    return normalized[:500]
+
+
+def _detect_platform_hint(url: str) -> str:
+    lower = url.lower()
+    if "/multipla" in lower:
+        return "multipla"
+    if "/veiculos" in lower:
+        return "autocerto"
+    if "/estoque" in lower:
+        return "autoconf"
+    return "generic"
+
+
+def _is_forbidden_ip(ip_obj: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    return (
+        ip_obj.is_private
+        or ip_obj.is_loopback
+        or ip_obj.is_link_local
+        or ip_obj.is_multicast
+        or ip_obj.is_reserved
+        or ip_obj.is_unspecified
+    )
+
+
+def _validate_external_image_url(url: str) -> str:
+    candidate = (url or "").strip()
+    parsed = urlparse(candidate)
+    if parsed.scheme.lower() not in ("http", "https") or not parsed.netloc:
+        raise AppException(
+            message=f"URL de imagem externa inválida: {url}",
+            status_code=400,
+            code="INVALID_EXTERNAL_IMAGE_URL",
+        )
+    hostname = (parsed.hostname or "").strip().lower()
+    if not hostname or hostname == "localhost" or hostname.endswith(_FORBIDDEN_HOST_SUFFIXES):
+        raise AppException(
+            message="URL de imagem bloqueada pela política anti-SSRF.",
+            status_code=400,
+            code="SSRF_BLOCKED_URL",
+        )
+
+    try:
+        ip_literal = ipaddress.ip_address(hostname)
+    except ValueError:
+        ip_literal = None
+
+    if ip_literal is not None:
+        if _is_forbidden_ip(ip_literal):
+            raise AppException(
+                message="Endereço IP privado/local bloqueado pela política anti-SSRF.",
+                status_code=400,
+                code="SSRF_BLOCKED_IP",
+            )
+    else:
+        try:
+            addr_infos = socket.getaddrinfo(hostname, None)
+            for info in addr_infos:
+                raw_ip = info[4][0]
+                if not raw_ip:
+                    continue
+                ip_resolved = ipaddress.ip_address(str(raw_ip).split("%")[0])
+                if _is_forbidden_ip(ip_resolved):
+                    raise AppException(
+                        message="Host resolve para endereço interno bloqueado pela política anti-SSRF.",
+                        status_code=400,
+                        code="SSRF_BLOCKED_DNS",
+                    )
+        except socket.gaierror:
+            pass
+
+    return candidate[:500]
+
+
+async def _download_external_photo_bytes(url: str) -> tuple[bytes, str, str] | None:
+    current_url = _validate_external_image_url(url)
+    async with httpx.AsyncClient(
+        timeout=15.0,
+        follow_redirects=False,
+        headers={"User-Agent": "SoftForgeCarrozBot/1.0 (+https://carroz.redepronta.com)"},
+    ) as client:
+        for _ in range(4):
+            current_url = _validate_external_image_url(current_url)
+            resp = await client.get(current_url)
+            if resp.status_code in (301, 302, 303, 307, 308):
+                location = resp.headers.get("location")
+                if not location:
+                    return None
+                from urllib.parse import urljoin
+
+                current_url = urljoin(current_url, location)
+                continue
+            if resp.status_code != 200:
+                return None
+            raw_ct = (resp.headers.get("content-type") or "").split(";")[0].strip().lower()
+            if not raw_ct.startswith("image/"):
+                return None
+            data = resp.content
+            if not data or len(data) > _MAX_EXTERNAL_PHOTO_BYTES:
+                return None
+            basename = posixpath.basename(urlparse(current_url).path) or "veiculo.jpg"
+            if "." not in basename:
+                ext = raw_ct.split("/", 1)[1].split("+")[0] or "jpg"
+                basename = f"veiculo.{ext}"
+            return data, basename[:120], raw_ct
+    return None
+
+
+async def _load_dev_task_codes_map(
+    session: AsyncSession,
+    task_ids: set[uuid.UUID],
+) -> dict[uuid.UUID, str]:
+    if not task_ids:
+        return {}
+    try:
+        from src.slices.dev_tasks.models import DevTask
+    except ImportError:
+        return {}
+    rows = (
+        await session.execute(select(DevTask.id, DevTask.code).where(DevTask.id.in_(task_ids)))
+    ).all()
+    return {row[0]: str(row[1]) for row in rows}
+
+
+def map_external_source_to_response(
+    source: CarrozExternalSource,
+    *,
+    last_dev_task_code: str | None = None,
+) -> CarrozExternalSourceResponse:
+    return CarrozExternalSourceResponse(
+        id=source.id,
+        workspace_id=source.workspace_id,
+        store_id=source.store_id,
+        source_url=source.source_url,
+        platform_hint=source.platform_hint,
+        name=source.name,
+        whatsapp=source.whatsapp,
+        phone=source.phone,
+        email=source.email,
+        city=source.city,
+        state=source.state,
+        address=source.address,
+        instagram_url=source.instagram_url,
+        notes=source.notes,
+        sync_status=source.sync_status,
+        sync_error=source.sync_error,
+        last_synced_at=source.last_synced_at,
+        vehicles_count=int(source.vehicles_count or 0),
+        auto_sync_daily=bool(source.auto_sync_daily),
+        agent_profile=source.agent_profile,
+        last_dev_task_id=source.last_dev_task_id,
+        last_dev_task_code=last_dev_task_code,
+        created_at=source.created_at,
+        updated_at=source.updated_at,
+    )
+
+
+async def list_external_sources(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+) -> list[CarrozExternalSourceResponse]:
+    stmt = (
+        select(CarrozExternalSource)
+        .where(CarrozExternalSource.workspace_id == workspace_id)
+        .order_by(CarrozExternalSource.created_at.desc())
+    )
+    rows = list((await session.execute(stmt)).scalars().all())
+    task_ids = {r.last_dev_task_id for r in rows if r.last_dev_task_id is not None}
+    codes_map = await _load_dev_task_codes_map(session, task_ids)
+    return [
+        map_external_source_to_response(
+            row,
+            last_dev_task_code=codes_map.get(row.last_dev_task_id) if row.last_dev_task_id else None,
+        )
+        for row in rows
+    ]
+
+
+async def get_external_source(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    source_id: uuid.UUID,
+) -> CarrozExternalSource:
+    stmt = select(CarrozExternalSource).where(
+        CarrozExternalSource.workspace_id == workspace_id,
+        CarrozExternalSource.id == source_id,
+    )
+    source = (await session.execute(stmt)).scalar_one_or_none()
+    if source is None:
+        raise NotFoundException(message="Vitrine externa não encontrada.")
+    return source
+
+
+def _build_external_capture_prompt(
+    source: CarrozExternalSource,
+    *,
+    assisted_content: str | None = None,
+) -> str:
+    store_label = source.name or urlparse(source.source_url).netloc or str(source.id)
+    lines = [
+        f"Capturar e sincronizar a Vitrine Externa '{store_label}' para o módulo Carroz (Modo Intermediador Privado).",
+        "",
+        "DADOS DA VITRINE:",
+        f"- source_id: {source.id}",
+        f"- source_url: {source.source_url}",
+        f"- platform_hint: {source.platform_hint}",
+        "",
+        "REGRAS INEGOCIÁVEIS:",
+        "1. NUNCA tente burlar, resolver ou contornar desafios anti-bot, CAPTCHA, Cloudflare Turnstile ou AWS WAF (ex.: status 202 com x-amzn-waf-action: challenge).",
+        "2. Se detectar proteção WAF/anti-bot sem conteúdo público acessível, chame imediatamente a tool MCP `reconcile_carroz_external_source` com:",
+        f'   source_id="{source.id}", seen_external_ids=[], complete_scan=False, sync_status="blocked_waf", sync_error="Site protegido por WAF/anti-bot. Use Importação Assistida colando o HTML/JSON do navegador."',
+        "   e encerre a tarefa.",
+        "3. Caso o acesso esteja livre (ou via conteúdo assistido abaixo):",
+        "   a) Extraia nome da loja, WhatsApp, telefone, e-mail, cidade, UF, endereço e Instagram.",
+        f'   b) Chame `upsert_carroz_external_source` com `source_id="{source.id}"` e `sync_status="running"`.',
+        "   c) Para cada veículo disponível, extraia `external_id` estável, `external_url` do anúncio, marca, modelo, versão, anos fab/mod, preço exato em centavos (`asking_price_cents`), km, cor, câmbio, combustível, descrição e até 12 URLs diretas de fotos (`photo_urls`).",
+        f'   d) Chame `upsert_carroz_external_vehicle` para cada veículo com `source_id="{source.id}"`.',
+        f'   e) Ao finalizar a varredura completa, chame `reconcile_carroz_external_source(source_id="{source.id}", seen_external_ids=[...], complete_scan=True, sync_status="synced")`.',
+    ]
+    if assisted_content:
+        clipped = assisted_content.strip()[:120_000]
+        lines.extend(
+            [
+                "",
+                "MODO IMPORTAÇÃO ASSISTIDA (CONTEÚDO FORNECIDO PELO OPERADOR):",
+                "Analise o snapshot HTML/texto/JSON colado abaixo em vez de tentar contornar o WAF no site remoto:",
+                "```text",
+                clipped,
+                "```",
+            ]
+        )
+    return "\n".join(lines)
+
+
+async def dispatch_external_source_sync(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    source_id: uuid.UUID,
+    *,
+    agent_profile: str | None = None,
+    actor_user_id: uuid.UUID | None = None,
+    assisted_content: str | None = None,
+) -> CarrozExternalSyncDispatchResponse:
+    source = await get_external_source(session, workspace_id, source_id)
+    resolved_profile = (agent_profile or source.agent_profile or "agy").strip().lower()
+    if resolved_profile not in ("agy", "claude", "codex", "opencode", "hermes"):
+        resolved_profile = "agy"
+
+    source.agent_profile = resolved_profile
+    source.sync_status = "queued"
+    source.sync_error = None
+
+    dev_task_id: uuid.UUID | None = None
+    dev_task_code: str | None = None
+    dispatch_status = "queued"
+
+    try:
+        from src.slices.dev_tasks.models import (
+            DevTask,
+            DevTaskPriority,
+            DevTaskStatus,
+            DevTaskType,
+            generate_random_task_code,
+        )
+        from src.slices.dev_tasks.service import dispatch_queued_dev_tasks_for_workspace
+
+        max_num = (
+            await session.execute(
+                select(func.coalesce(func.max(DevTask.task_number), 0)).where(
+                    DevTask.workspace_id == workspace_id
+                )
+            )
+        ).scalar_one()
+        next_number = int(max_num or 0) + 1
+        code = generate_random_task_code()
+
+        host_label = source.name or urlparse(source.source_url).netloc or source.source_url
+        mode_label = "Importação Assistida" if assisted_content else "Captação"
+        prompt = _build_external_capture_prompt(source, assisted_content=assisted_content)
+
+        task = DevTask(
+            workspace_id=workspace_id,
+            task_number=next_number,
+            code=code,
+            slice_name="carroz",
+            title=f"{mode_label} Vitrine Externa: {host_label}"[:200],
+            description=f"Sincronização automática da vitrine externa {source.source_url} ({source.platform_hint}).",
+            plan_markdown=(
+                f"1. Inspecionar `{source.source_url}` (ou conteúdo assistido).\n"
+                "2. Persistir dados privados da garagem via `upsert_carroz_external_source`.\n"
+                "3. Cadastrar/atualizar veículos e fotos locais via `upsert_carroz_external_vehicle`.\n"
+                "4. Conciliar estoque e concluir via `reconcile_carroz_external_source`."
+            ),
+            execution_prompt=prompt,
+            target_files=[],
+            acceptance_criteria=[
+                "Metadados privados da garagem atualizados em CarrozExternalSource.",
+                "Veículos captados publicados como available com até 12 fotos no Storage local.",
+                "Reconciliação concluída via reconcile_carroz_external_source.",
+            ],
+            verification_command="Operacional via MCP Carroz (reconcile_carroz_external_source)",
+            task_type=DevTaskType.CHORE.value,
+            priority=DevTaskPriority.MEDIUM.value,
+            status=DevTaskStatus.PLANNED.value,
+            auto_execute=True,
+            auto_execute_timeout_minutes=20,
+            dispatch_status="queued",
+            agent_profile=resolved_profile,
+            domain_target="sf.redepronta.com",
+            created_by_id=actor_user_id,
+            created_by_actor="carroz:external_sources",
+        )
+        session.add(task)
+        await session.flush()
+
+        source.last_dev_task_id = task.id
+        dev_task_id = task.id
+        dev_task_code = task.code
+
+        if os.getenv("TESTING") != "1":
+            try:
+                await dispatch_queued_dev_tasks_for_workspace(session, workspace_id)
+                await session.refresh(task)
+                dispatch_status = task.dispatch_status or "queued"
+            except Exception as exc:
+                logger.warning(
+                    "Falha não fatal ao despachar fila do Agêntico para vitrine %s: %s",
+                    source.id,
+                    exc,
+                )
+    except ImportError:
+        dispatch_status = "dev_tasks_unavailable"
+
+    session.add(source)
+    await session.flush()
+    await session.refresh(source)
+
+    return CarrozExternalSyncDispatchResponse(
+        source=map_external_source_to_response(source, last_dev_task_code=dev_task_code),
+        dev_task_id=dev_task_id,
+        dev_task_code=dev_task_code,
+        dispatch_status=dispatch_status,
+    )
+
+
+async def create_external_source(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    req: CarrozExternalSourceCreate,
+    *,
+    actor_user_id: uuid.UUID | None = None,
+) -> CarrozExternalSourceResponse:
+    store = await get_or_create_workspace_store(session, workspace_id)
+    normalized_url = _normalize_source_url(req.source_url)
+    existing = (
+        await session.execute(
+            select(CarrozExternalSource).where(
+                CarrozExternalSource.store_id == store.id,
+                func.rtrim(CarrozExternalSource.source_url, "/") == normalized_url.rstrip("/"),
+            )
+        )
+    ).scalar_one_or_none()
+    if existing is not None:
+        raise AppException(
+            message=f"A vitrine '{normalized_url}' já está cadastrada nesta revenda.",
+            status_code=409,
+            code="EXTERNAL_SOURCE_DUPLICATE",
+        )
+
+    source = CarrozExternalSource(
+        workspace_id=workspace_id,
+        store_id=store.id,
+        source_url=normalized_url,
+        platform_hint=_detect_platform_hint(normalized_url),
+        name=req.name,
+        whatsapp=req.whatsapp,
+        phone=req.phone,
+        email=req.email,
+        city=req.city,
+        state=req.state.upper()[:10] if req.state else None,
+        address=req.address,
+        instagram_url=req.instagram_url,
+        notes=req.notes,
+        sync_status="pending",
+        auto_sync_daily=req.auto_sync_daily,
+        agent_profile=req.agent_profile,
+    )
+    session.add(source)
+    await session.flush()
+    await session.refresh(source)
+
+    if req.dispatch_now:
+        res = await dispatch_external_source_sync(
+            session,
+            workspace_id,
+            source.id,
+            agent_profile=req.agent_profile,
+            actor_user_id=actor_user_id,
+        )
+        return res.source
+
+    return map_external_source_to_response(source)
+
+
+async def create_external_sources_batch(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    req: CarrozExternalSourceBatchCreate,
+    *,
+    actor_user_id: uuid.UUID | None = None,
+) -> CarrozExternalSourceBatchResponse:
+    store = await get_or_create_workspace_store(session, workspace_id)
+    existing_rows = (
+        await session.execute(
+            select(CarrozExternalSource.source_url).where(CarrozExternalSource.store_id == store.id)
+        )
+    ).scalars().all()
+    seen_keys = {u.rstrip("/") for u in existing_rows}
+
+    created_sources: list[CarrozExternalSource] = []
+    skipped_urls: list[str] = []
+
+    for raw_url in req.urls:
+        clean = (raw_url or "").strip()
+        if not clean:
+            continue
+        normalized_url = _normalize_source_url(clean)
+        dedup_key = normalized_url.rstrip("/")
+        if dedup_key in seen_keys:
+            skipped_urls.append(normalized_url)
+            continue
+        seen_keys.add(dedup_key)
+
+        src = CarrozExternalSource(
+            workspace_id=workspace_id,
+            store_id=store.id,
+            source_url=normalized_url,
+            platform_hint=_detect_platform_hint(normalized_url),
+            sync_status="pending",
+            auto_sync_daily=req.auto_sync_daily,
+            agent_profile=req.agent_profile,
+        )
+        session.add(src)
+        created_sources.append(src)
+
+    await session.flush()
+
+    created_responses: list[CarrozExternalSourceResponse] = []
+    dispatched_task_codes: list[str] = []
+
+    for src in created_sources:
+        await session.refresh(src)
+        if req.dispatch_now:
+            res = await dispatch_external_source_sync(
+                session,
+                workspace_id,
+                src.id,
+                agent_profile=req.agent_profile,
+                actor_user_id=actor_user_id,
+            )
+            created_responses.append(res.source)
+            if res.dev_task_code:
+                dispatched_task_codes.append(res.dev_task_code)
+        else:
+            created_responses.append(map_external_source_to_response(src))
+
+    return CarrozExternalSourceBatchResponse(
+        created=created_responses,
+        skipped_urls=skipped_urls,
+        dispatched_task_codes=dispatched_task_codes,
+    )
+
+
+async def update_external_source(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    source_id: uuid.UUID,
+    req: CarrozExternalSourceUpdate,
+) -> CarrozExternalSourceResponse:
+    source = await get_external_source(session, workspace_id, source_id)
+    data = req.model_dump(exclude_unset=True)
+    for field, val in data.items():
+        if field == "state" and isinstance(val, str):
+            val = val.strip().upper()[:10] or None
+        setattr(source, field, val)
+    session.add(source)
+    await session.flush()
+    await session.refresh(source)
+    codes_map = await _load_dev_task_codes_map(
+        session, {source.last_dev_task_id} if source.last_dev_task_id else set()
+    )
+    return map_external_source_to_response(
+        source,
+        last_dev_task_code=codes_map.get(source.last_dev_task_id)
+        if source.last_dev_task_id
+        else None,
+    )
+
+
+async def delete_external_source(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    source_id: uuid.UUID,
+) -> None:
+    source = await get_external_source(session, workspace_id, source_id)
+    await session.delete(source)
+    await session.flush()
+
+
+async def upsert_external_source_metadata(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    source_id: uuid.UUID,
+    *,
+    name: str | None = None,
+    whatsapp: str | None = None,
+    phone: str | None = None,
+    email: str | None = None,
+    city: str | None = None,
+    state: str | None = None,
+    address: str | None = None,
+    instagram_url: str | None = None,
+    platform_hint: str | None = None,
+    notes: str | None = None,
+    sync_status: str | None = None,
+    sync_error: str | None = None,
+) -> CarrozExternalSourceResponse:
+    source = await get_external_source(session, workspace_id, source_id)
+    updates: dict[str, Any] = {
+        "name": name,
+        "whatsapp": whatsapp,
+        "phone": phone,
+        "email": email,
+        "city": city,
+        "state": state,
+        "address": address,
+        "instagram_url": instagram_url,
+        "platform_hint": platform_hint,
+        "notes": notes,
+        "sync_status": sync_status,
+        "sync_error": sync_error,
+    }
+    for field, val in updates.items():
+        if val is None:
+            continue
+        clean = str(val).strip()
+        if not clean:
+            continue
+        if field == "state":
+            clean = clean.upper()[:10]
+        setattr(source, field, clean)
+
+    session.add(source)
+    await session.flush()
+    await session.refresh(source)
+    codes_map = await _load_dev_task_codes_map(
+        session, {source.last_dev_task_id} if source.last_dev_task_id else set()
+    )
+    return map_external_source_to_response(
+        source,
+        last_dev_task_code=codes_map.get(source.last_dev_task_id)
+        if source.last_dev_task_id
+        else None,
+    )
+
+
+async def _resolve_workspace_uploader_user_id(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    actor_user_id: uuid.UUID | None,
+) -> uuid.UUID:
+    if actor_user_id is not None:
+        return actor_user_id
+    ws = await session.get(Workspace, workspace_id)
+    if ws is not None:
+        return ws.owner_id
+    raise NotFoundException(message="Workspace não encontrado.")
+
+
+async def _recompute_external_source_count(
+    session: AsyncSession,
+    source: CarrozExternalSource,
+) -> int:
+    count_val = (
+        await session.execute(
+            select(func.count(CarrozVehicle.id)).where(
+                CarrozVehicle.external_source_id == source.id,
+                CarrozVehicle.status == "available",
+            )
+        )
+    ).scalar() or 0
+    source.vehicles_count = int(count_val)
+    session.add(source)
+    await session.flush()
+    return source.vehicles_count
+
+
+async def upsert_external_vehicle(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    source_id: uuid.UUID,
+    payload: dict[str, Any],
+    *,
+    actor_user_id: uuid.UUID | None = None,
+) -> tuple[CarrozVehicle, bool, int]:
+    source = await get_external_source(session, workspace_id, source_id)
+    ext_id = str(payload.get("external_id") or "").strip()[:160]
+    if not ext_id:
+        raise AppException(
+            message="Informe 'external_id' estável para o veículo captado.",
+            status_code=400,
+            code="EXTERNAL_ID_REQUIRED",
+        )
+
+    brand = str(payload.get("brand") or "").strip()[:80]
+    model = str(payload.get("model") or "").strip()[:120]
+    if not brand or not model:
+        raise AppException(
+            message="Informe marca e modelo do veículo captado.",
+            status_code=400,
+            code="BRAND_MODEL_REQUIRED",
+        )
+
+    manufacture_year = int(payload.get("manufacture_year") or datetime.now(UTC).year)
+    model_year = int(payload.get("model_year") or manufacture_year)
+    asking_price_cents = max(0, int(payload.get("asking_price_cents") or 0))
+    mileage_km = max(0, int(payload.get("mileage_km") or 0))
+
+    vehicle_type = str(payload.get("vehicle_type") or "carros").strip().lower()
+    if vehicle_type not in ("carros", "motos", "caminhoes"):
+        vehicle_type = "carros"
+
+    version = str(payload.get("version") or "").strip()[:160] or None
+    color = str(payload.get("color") or "").strip()[:60] or None
+    fuel = str(payload.get("fuel") or "").strip()[:60] or None
+    transmission = str(payload.get("transmission") or "").strip()[:60] or None
+    plate = str(payload.get("plate") or "").strip().upper()[:16] or None
+    description = str(payload.get("description") or "").strip()[:5000] or None
+    external_url = str(payload.get("external_url") or "").strip()[:500] or None
+
+    now = datetime.now(UTC)
+    existing_stmt = (
+        select(CarrozVehicle)
+        .options(
+            selectinload(CarrozVehicle.photos),
+            selectinload(CarrozVehicle.costs),
+            selectinload(CarrozVehicle.external_source),
+        )
+        .where(
+            CarrozVehicle.store_id == source.store_id,
+            CarrozVehicle.external_source_id == source.id,
+            CarrozVehicle.external_id == ext_id,
+        )
+    )
+    vehicle = (await session.execute(existing_stmt)).scalar_one_or_none()
+    created = False
+
+    if vehicle is None:
+        created = True
+        slug = await generate_unique_slug(
+            session,
+            CarrozVehicle,
+            raw_value=f"{brand}-{model}-{model_year}",
+            scope_filters=(CarrozVehicle.store_id == source.store_id,),
+            fallback="veiculo",
+            max_length=180,
+        )
+        vehicle = CarrozVehicle(
+            workspace_id=workspace_id,
+            store_id=source.store_id,
+            slug=slug,
+            status="available",
+            vehicle_type=vehicle_type,
+            brand=brand,
+            model=model,
+            version=version,
+            manufacture_year=manufacture_year,
+            model_year=model_year,
+            color=color,
+            fuel=fuel,
+            transmission=transmission,
+            mileage_km=mileage_km,
+            plate=plate,
+            asking_price_cents=asking_price_cents,
+            acquisition_cost_cents=0,
+            description=description,
+            external_source_id=source.id,
+            external_id=ext_id,
+            external_url=external_url,
+            last_seen_at=now,
+            published_at=now,
+        )
+        session.add(vehicle)
+        await session.flush()
+    else:
+        vehicle.brand = brand
+        vehicle.model = model
+        vehicle.vehicle_type = vehicle_type
+        vehicle.version = version
+        vehicle.manufacture_year = manufacture_year
+        vehicle.model_year = model_year
+        vehicle.asking_price_cents = asking_price_cents
+        vehicle.mileage_km = mileage_km
+        if color is not None:
+            vehicle.color = color
+        if fuel is not None:
+            vehicle.fuel = fuel
+        if transmission is not None:
+            vehicle.transmission = transmission
+        if plate is not None:
+            vehicle.plate = plate
+        if description is not None:
+            vehicle.description = description
+        if external_url is not None:
+            vehicle.external_url = external_url
+        vehicle.last_seen_at = now
+        if vehicle.status == "sold":
+            vehicle.status = "available"
+        if vehicle.published_at is None:
+            vehicle.published_at = now
+        session.add(vehicle)
+        await session.flush()
+
+    loaded_vehicle = await _load_vehicle_or_404(session, workspace_id, vehicle.id)
+    existing_photos = list(loaded_vehicle.photos or [])
+    existing_source_urls = {p.source_url for p in existing_photos if p.source_url}
+    remaining = max(0, _MAX_EXTERNAL_VEHICLE_PHOTOS - len(existing_photos))
+    next_order = max((p.sort_order for p in existing_photos), default=-1) + 1
+
+    raw_photo_urls = payload.get("photo_urls") or []
+    photos_added = 0
+    if isinstance(raw_photo_urls, list) and remaining > 0:
+        uploader_id = await _resolve_workspace_uploader_user_id(
+            session, workspace_id, actor_user_id
+        )
+        has_cover = any(p.is_cover for p in existing_photos)
+        for raw_purl in raw_photo_urls:
+            if remaining <= 0:
+                break
+            clean_purl = str(raw_purl or "").strip()[:500]
+            if not clean_purl or clean_purl in existing_source_urls:
+                continue
+            existing_source_urls.add(clean_purl)
+            try:
+                downloaded = await _download_external_photo_bytes(clean_purl)
+            except AppException as exc:
+                logger.warning("Foto externa ignorada (%s): %s", clean_purl, exc.message)
+                continue
+            except Exception as exc:
+                logger.warning("Falha ao baixar foto externa (%s): %s", clean_purl, exc)
+                continue
+
+            if downloaded is None:
+                continue
+            img_bytes, img_filename, img_ct = downloaded
+            stored_file = await upload_workspace_file(
+                session=session,
+                workspace_id=workspace_id,
+                user_id=uploader_id,
+                filename=img_filename,
+                content_type=img_ct,
+                data=img_bytes,
+                is_public=False,
+                entity_type="carroz_vehicle",
+                entity_id=str(loaded_vehicle.id),
+                category="vehicle_photo",
+                scope="module",
+                deduplicate_module_checksum=False,
+            )
+            is_cover_photo = not has_cover and photos_added == 0
+            photo = CarrozVehiclePhoto(
+                workspace_id=workspace_id,
+                vehicle_id=loaded_vehicle.id,
+                stored_file_id=stored_file.id,
+                sort_order=next_order,
+                is_cover=is_cover_photo,
+                source_url=clean_purl,
+            )
+            session.add(photo)
+            next_order += 1
+            photos_added += 1
+            remaining -= 1
+        await session.flush()
+
+    if source.sync_status in ("pending", "queued"):
+        source.sync_status = "running"
+    await _recompute_external_source_count(session, source)
+
+    final_vehicle = await _load_vehicle_or_404(session, workspace_id, loaded_vehicle.id)
+    return final_vehicle, created, photos_added
+
+
+async def reconcile_external_source(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    source_id: uuid.UUID,
+    *,
+    seen_external_ids: list[str] | None = None,
+    complete_scan: bool = True,
+    sync_status: str = "synced",
+    sync_error: str | None = None,
+) -> dict[str, Any]:
+    source = await get_external_source(session, workspace_id, source_id)
+    seen_clean = {str(x).strip() for x in (seen_external_ids or []) if str(x).strip()}
+    marked_sold = 0
+
+    if complete_scan and sync_status == "synced" and len(seen_clean) > 0:
+        active_vehicles = (
+            await session.execute(
+                select(CarrozVehicle).where(
+                    CarrozVehicle.external_source_id == source.id,
+                    CarrozVehicle.status.in_(["available", "preparation", "reserved"]),
+                )
+            )
+        ).scalars().all()
+        for veh in active_vehicles:
+            if veh.external_id and veh.external_id not in seen_clean:
+                veh.status = "sold"
+                session.add(veh)
+                marked_sold += 1
+        await session.flush()
+
+    vehicles_count = await _recompute_external_source_count(session, source)
+    source.sync_status = sync_status
+    source.sync_error = sync_error.strip() if sync_error else None
+    if sync_status == "synced":
+        source.last_synced_at = datetime.now(UTC)
+    session.add(source)
+
+    dev_task_status: str | None = None
+    if source.last_dev_task_id is not None:
+        try:
+            from src.slices.dev_tasks.models import (
+                DevTask,
+                DevTaskNote,
+                DevTaskNoteType,
+                DevTaskStatus,
+            )
+
+            task = await session.get(DevTask, source.last_dev_task_id)
+            if task is not None and task.workspace_id == workspace_id:
+                if sync_status == "synced":
+                    summary = (
+                        f"Vitrine sincronizada: {vehicles_count} veículos ativos, "
+                        f"{marked_sold} marcados como vendidos."
+                    )
+                    task.status = DevTaskStatus.COMPLETED.value
+                    task.dispatch_status = "completed"
+                    task.dispatch_error = None
+                    task.delivery_summary = summary
+                    session.add(
+                        DevTaskNote(
+                            task_id=task.id,
+                            author="carroz:mcp",
+                            note_type=DevTaskNoteType.PROGRESS.value,
+                            content=summary,
+                        )
+                    )
+                elif sync_status in ("blocked_waf", "error"):
+                    err_msg = (
+                        source.sync_error
+                        or "Vitrine bloqueada por proteção WAF/anti-bot ou falha de acesso."
+                    )
+                    task.status = DevTaskStatus.BLOCKED.value
+                    task.dispatch_status = "blocked"
+                    task.dispatch_error = err_msg
+                    session.add(
+                        DevTaskNote(
+                            task_id=task.id,
+                            author="carroz:mcp",
+                            note_type=DevTaskNoteType.BLOCKER.value,
+                            content=err_msg,
+                        )
+                    )
+                dev_task_status = task.status
+                session.add(task)
+        except ImportError:
+            pass
+
+    await session.flush()
+    return {
+        "source_id": str(source.id),
+        "sync_status": source.sync_status,
+        "sync_error": source.sync_error,
+        "vehicles_count": vehicles_count,
+        "marked_sold": marked_sold,
+        "dev_task_id": str(source.last_dev_task_id) if source.last_dev_task_id else None,
+        "dev_task_status": dev_task_status,
+    }
+
+
+async def sweep_daily_external_syncs(session: AsyncSession) -> dict[str, int]:
+    """Enfileira sincronizações diárias para Vitrines Externas com auto_sync_daily=True."""
+    cutoff = datetime.now(UTC) - timedelta(hours=20)
+    stmt = select(CarrozExternalSource).where(
+        CarrozExternalSource.auto_sync_daily.is_(True),
+        CarrozExternalSource.sync_status.notin_(["blocked_waf", "queued", "running"]),
+    )
+    sources = list((await session.execute(stmt)).scalars().all())
+    enqueued = 0
+    for src in sources:
+        last_at = src.last_synced_at
+        if last_at is not None:
+            if last_at.tzinfo is None:
+                last_at = last_at.replace(tzinfo=UTC)
+            if last_at > cutoff:
+                continue
+        await dispatch_external_source_sync(
+            session,
+            src.workspace_id,
+            src.id,
+            agent_profile=src.agent_profile,
+        )
+        enqueued += 1
+    await session.flush()
+    return {"enqueued": enqueued}

@@ -219,6 +219,7 @@ MIGRATION_SLICE_MAP: dict[str, str] = {
     "0078_add_tickets_categories": "tickets",
     "0080_add_toolbox_mail_importer": "toolbox",
     "0094_add_carroz_slice": "carroz",
+    "0096_add_carroz_external_sources": "carroz",
 }
 
 # Skills exclusivas da instância-mãe sf.redepronta.com (removidas ao gerar fork derivado)

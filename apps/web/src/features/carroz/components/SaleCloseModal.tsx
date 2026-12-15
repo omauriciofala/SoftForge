@@ -152,6 +152,21 @@ export const SaleCloseModal: React.FC<SaleCloseModalProps> = ({
       }
     >
       <form id="carroz-sale-form" onSubmit={handleSubmit} className="space-y-4">
+        {vehicle?.external_source_id && (
+          <div className="rounded-md border border-primary/30 bg-primary/5 px-3 py-2 text-xs">
+            <p className="font-semibold text-foreground">
+              Venda de Intermediação (Vitrine Externa)
+            </p>
+            <p className="text-[11px] text-muted-foreground mt-0.5">
+              Garagem parceira:{" "}
+              <strong className="text-foreground">
+                {vehicle.external_source_summary?.name || "Vitrine Externa"}
+              </strong>{" "}
+              — custo de aquisição zerado; informe abaixo a comissão fixa da intermediação.
+            </p>
+          </div>
+        )}
+
         {errorMsg && (
           <div className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
             {errorMsg}

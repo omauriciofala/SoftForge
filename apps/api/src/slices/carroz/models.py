@@ -9,6 +9,7 @@ from sqlalchemy import (
     Date,
     DateTime,
     ForeignKey,
+    Index,
     Integer,
     String,
     Text,
@@ -72,6 +73,66 @@ class CarrozStore(Base):
         back_populates="store",
         cascade="all, delete-orphan",
     )
+    external_sources: Mapped[list[CarrozExternalSource]] = relationship(
+        "CarrozExternalSource",
+        back_populates="store",
+        cascade="all, delete-orphan",
+    )
+
+
+class CarrozExternalSource(Base):
+    """Vitrine externa de garagem parceira captada via Agêntico (dados 100% privados)."""
+
+    __tablename__ = "carroz_external_sources"
+    __table_args__ = (
+        UniqueConstraint("store_id", "source_url", name="uq_carroz_external_sources_store_url"),
+    )
+
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    store_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("carroz_stores.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    source_url: Mapped[str] = mapped_column(String(500), nullable=False)
+    platform_hint: Mapped[str] = mapped_column(String(40), default="unknown", nullable=False)
+    name: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    whatsapp: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    phone: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    email: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    city: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    state: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    address: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    instagram_url: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    sync_status: Mapped[str] = mapped_column(
+        String(30),
+        default="pending",
+        index=True,
+        nullable=False,
+    )  # pending | queued | running | synced | blocked_waf | error
+    sync_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    last_synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    vehicles_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    auto_sync_daily: Mapped[bool] = mapped_column(Boolean, default=False, index=True, nullable=False)
+    agent_profile: Mapped[str] = mapped_column(String(30), default="agy", nullable=False)
+    last_dev_task_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        index=True,
+        nullable=True,
+    )
+
+    store: Mapped[CarrozStore] = relationship("CarrozStore", back_populates="external_sources")
+    vehicles: Mapped[list[CarrozVehicle]] = relationship(
+        "CarrozVehicle",
+        back_populates="external_source",
+    )
 
 
 class CarrozVehicle(Base):
@@ -80,6 +141,7 @@ class CarrozVehicle(Base):
     __tablename__ = "carroz_vehicles"
     __table_args__ = (
         UniqueConstraint("store_id", "slug", name="uq_carroz_vehicles_store_slug"),
+        Index("ix_carroz_vehicles_ext_source_ext_id", "external_source_id", "external_id"),
     )
 
     workspace_id: Mapped[uuid.UUID] = mapped_column(
@@ -129,9 +191,22 @@ class CarrozVehicle(Base):
         index=True,
         nullable=True,
     )
+    external_source_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("carroz_external_sources.id", ondelete="SET NULL"),
+        index=True,
+        nullable=True,
+    )
+    external_id: Mapped[str | None] = mapped_column(String(160), index=True, nullable=True)
+    external_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     store: Mapped[CarrozStore] = relationship("CarrozStore", back_populates="vehicles")
+    external_source: Mapped[CarrozExternalSource | None] = relationship(
+        "CarrozExternalSource",
+        back_populates="vehicles",
+    )
     photos: Mapped[list[CarrozVehiclePhoto]] = relationship(
         "CarrozVehiclePhoto",
         back_populates="vehicle",
@@ -170,6 +245,7 @@ class CarrozVehiclePhoto(Base):
     )
     sort_order: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     is_cover: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    source_url: Mapped[str | None] = mapped_column(String(500), index=True, nullable=True)
 
     vehicle: Mapped[CarrozVehicle] = relationship("CarrozVehicle", back_populates="photos")
 

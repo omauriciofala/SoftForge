@@ -1,0 +1,553 @@
+import React, { useState } from "react";
+import {
+  IconBrandWhatsapp,
+  IconClipboardText,
+  IconExternalLink,
+  IconPlus,
+  IconRefresh,
+  IconRobot,
+  IconTrash,
+  IconWorldDownload,
+} from "@tabler/icons-react";
+import { ActionMenu, ActionMenuItem } from "@/components/ui/action-menu";
+import { Button } from "@/components/ui/button";
+import { DataTableCard, EmptyState } from "@/components/ui/data-table-card";
+import { ListingFilters } from "@/components/ui/listing-filters";
+import { Modal } from "@/components/ui/modal";
+import { SearchableSelect } from "@/components/ui/searchable-select";
+import { StatusBadge, type StatusBadgeVariant } from "@/components/ui/status-badge";
+import { Switch } from "@/components/ui/switch";
+import {
+  carrozApi,
+  type CarrozExternalAgentProfile,
+  type CarrozExternalSource,
+  type CarrozExternalSyncStatus,
+} from "../carrozApi";
+
+const SYNC_STATUS_MAP: Record<
+  CarrozExternalSyncStatus,
+  { label: string; variant: StatusBadgeVariant }
+> = {
+  pending: { label: "Pendente", variant: "neutral" },
+  queued: { label: "Na fila", variant: "info" },
+  running: { label: "Captando", variant: "primary" },
+  synced: { label: "Sincronizada", variant: "success" },
+  blocked_waf: { label: "Bloqueada WAF", variant: "warning" },
+  error: { label: "Erro", variant: "danger" },
+};
+
+const AGENT_OPTIONS: Array<{ value: CarrozExternalAgentProfile; label: string; subtitle: string }> = [
+  { value: "agy", label: "Antigravity (agy)", subtitle: "Padrão recomendado" },
+  { value: "claude", label: "Claude Code", subtitle: "CLI Anthropic" },
+  { value: "codex", label: "Codex CLI", subtitle: "CLI OpenAI" },
+  { value: "opencode", label: "OpenCode", subtitle: "Multi-provider" },
+  { value: "hermes", label: "Hermes Agent", subtitle: "Pesquisa e web" },
+];
+
+export interface ExternalSourcesPanelProps {
+  workspaceId: string;
+  sources: CarrozExternalSource[];
+  onRefresh: () => void;
+  onNotice?: (message: string) => void;
+}
+
+export const ExternalSourcesPanel: React.FC<ExternalSourcesPanelProps> = ({
+  workspaceId,
+  sources,
+  onRefresh,
+  onNotice,
+}) => {
+  const [search, setSearch] = useState("");
+  const [statusFilter, setStatusFilter] = useState("all");
+
+  // Modal de cadastro em lote / unitário
+  const [batchModalOpen, setBatchModalOpen] = useState(false);
+  const [urlsText, setUrlsText] = useState("");
+  const [agentProfile, setAgentProfile] = useState<CarrozExternalAgentProfile>("agy");
+  const [autoSyncDaily, setAutoSyncDaily] = useState(false);
+  const [submittingBatch, setSubmittingBatch] = useState(false);
+  const [batchError, setBatchError] = useState<string | null>(null);
+
+  // Modal de Importação Assistida (HTML/JSON)
+  const [assistedTarget, setAssistedTarget] = useState<CarrozExternalSource | null>(null);
+  const [assistedContent, setAssistedContent] = useState("");
+  const [assistedAgent, setAssistedAgent] = useState<CarrozExternalAgentProfile>("agy");
+  const [submittingAssisted, setSubmittingAssisted] = useState(false);
+  const [assistedError, setAssistedError] = useState<string | null>(null);
+
+  // Modal de confirmação de exclusão
+  const [deleteTarget, setDeleteTarget] = useState<CarrozExternalSource | null>(null);
+  const [deleting, setDeleting] = useState(false);
+
+  const filtered = sources.filter((src) => {
+    if (statusFilter !== "all" && src.sync_status !== statusFilter) return false;
+    if (!search.trim()) return true;
+    const q = search.trim().toLowerCase();
+    return (
+      (src.name || "").toLowerCase().includes(q) ||
+      src.source_url.toLowerCase().includes(q) ||
+      src.platform_hint.toLowerCase().includes(q) ||
+      (src.city || "").toLowerCase().includes(q)
+    );
+  });
+
+  const handleBatchSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBatchError(null);
+    const urls = urlsText
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(Boolean);
+    if (urls.length === 0) {
+      setBatchError("Informe ao menos uma URL (uma por linha).");
+      return;
+    }
+    setSubmittingBatch(true);
+    try {
+      const res = await carrozApi.createExternalSourcesBatch(workspaceId, {
+        urls,
+        agent_profile: agentProfile,
+        auto_sync_daily: autoSyncDaily,
+        dispatch_now: true,
+      });
+      setBatchModalOpen(false);
+      setUrlsText("");
+      onNotice?.(
+        `${res.created.length} vitrine(s) cadastrada(s) e enfileirada(s) no App Agêntico.${
+          res.skipped_urls.length > 0 ? ` (${res.skipped_urls.length} duplicada(s) ignorada(s)).` : ""
+        }`
+      );
+      onRefresh();
+    } catch (err: any) {
+      setBatchError(
+        err?.response?.data?.detail ||
+          err?.response?.data?.message ||
+          "Erro ao cadastrar vitrines externas."
+      );
+    } finally {
+      setSubmittingBatch(false);
+    }
+  };
+
+  const handleSyncNow = async (source: CarrozExternalSource) => {
+    const res = await carrozApi.syncExternalSource(workspaceId, source.id, {
+      agent_profile: source.agent_profile,
+    });
+    onNotice?.(
+      `Sincronização enfileirada no App Agêntico${
+        res.dev_task_code ? ` (tarefa ${res.dev_task_code})` : ""
+      }.`
+    );
+    onRefresh();
+  };
+
+  const handleToggleDaily = async (source: CarrozExternalSource, nextValue: boolean) => {
+    await carrozApi.updateExternalSource(workspaceId, source.id, {
+      auto_sync_daily: nextValue,
+    });
+    onRefresh();
+  };
+
+  const handleAssistedSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!assistedTarget) return;
+    if (assistedContent.trim().length < 20) {
+      setAssistedError("Cole o conteúdo HTML, texto ou JSON completo da página (mínimo 20 caracteres).");
+      return;
+    }
+    setAssistedError(null);
+    setSubmittingAssisted(true);
+    try {
+      const res = await carrozApi.assistedImportExternalSource(workspaceId, assistedTarget.id, {
+        raw_content: assistedContent,
+        agent_profile: assistedAgent,
+      });
+      setAssistedTarget(null);
+      setAssistedContent("");
+      onNotice?.(
+        `Importação assistida enviada ao Agêntico${
+          res.dev_task_code ? ` (tarefa ${res.dev_task_code})` : ""
+        }.`
+      );
+      onRefresh();
+    } catch (err: any) {
+      setAssistedError(
+        err?.response?.data?.detail ||
+          err?.response?.data?.message ||
+          "Erro ao enviar importação assistida."
+      );
+    } finally {
+      setSubmittingAssisted(false);
+    }
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    try {
+      await carrozApi.deleteExternalSource(workspaceId, deleteTarget.id);
+      setDeleteTarget(null);
+      onNotice?.("Vitrine externa removida.");
+      onRefresh();
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  return (
+    <div className="space-y-4">
+      <ListingFilters
+        tabs={[
+          { id: "all", label: "Todas", count: sources.length },
+          {
+            id: "synced",
+            label: "Sincronizadas",
+            count: sources.filter((s) => s.sync_status === "synced").length,
+          },
+          {
+            id: "queued",
+            label: "Na fila",
+            count: sources.filter((s) => s.sync_status === "queued" || s.sync_status === "running").length,
+          },
+          {
+            id: "blocked_waf",
+            label: "Bloqueadas WAF",
+            count: sources.filter((s) => s.sync_status === "blocked_waf").length,
+          },
+        ]}
+        activeTab={statusFilter}
+        onTabChange={setStatusFilter}
+        searchValue={search}
+        onSearchChange={setSearch}
+        searchPlaceholder="Buscar garagem, URL ou cidade..."
+        tableKey="carroz-external-sources"
+        rightSlot={
+          <Button
+            size="sm"
+            className="h-8 gap-1.5 text-xs"
+            onClick={() => {
+              setBatchError(null);
+              setBatchModalOpen(true);
+            }}
+          >
+            <IconPlus size={14} />
+            <span>Adicionar URLs</span>
+          </Button>
+        }
+      />
+
+      <DataTableCard tableKey="carroz-external-sources">
+        {filtered.length === 0 ? (
+          <EmptyState
+            icon={<IconWorldDownload size={24} />}
+            title="Nenhuma vitrine externa cadastrada"
+            description="Cadastre uma ou várias URLs de garagens públicas para captar o estoque via App Agêntico."
+            actionLabel="Adicionar URLs"
+            onAction={() => setBatchModalOpen(true)}
+          />
+        ) : (
+          <table className="w-full text-xs">
+            <thead>
+              <tr className="border-b border-border text-left text-muted-foreground">
+                <th className="py-2 px-3 font-medium">Garagem de Origem</th>
+                <th className="py-2 px-3 font-medium">Contato Privado</th>
+                <th className="py-2 px-3 font-medium text-right">Veículos</th>
+                <th className="py-2 px-3 font-medium">Status</th>
+                <th className="py-2 px-3 font-medium">Sync Diário</th>
+                <th className="py-2 px-3 font-medium">Agêntico</th>
+                <th className="py-2 px-3 w-12" />
+              </tr>
+            </thead>
+            <tbody>
+              {filtered.map((src) => {
+                const statusInfo = SYNC_STATUS_MAP[src.sync_status] || SYNC_STATUS_MAP.pending;
+                const displayPhone = src.whatsapp || src.phone;
+                const cleanWa = (src.whatsapp || src.phone || "").replace(/\D/g, "");
+                return (
+                  <tr key={src.id} className="border-b border-border/60 last:border-0">
+                    <td className="py-2.5 px-3">
+                      <div className="font-medium text-foreground">
+                        {src.name || "Aguardando captação"}
+                      </div>
+                      <div className="flex items-center gap-2 text-[11px] text-muted-foreground mt-0.5">
+                        <a
+                          href={src.source_url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 hover:text-foreground truncate max-w-[260px]"
+                        >
+                          <span className="truncate">{src.source_url}</span>
+                          <IconExternalLink size={12} />
+                        </a>
+                        <span>· {src.platform_hint}</span>
+                      </div>
+                      {src.sync_error && (
+                        <p className="text-[11px] text-amber-600 mt-1 max-w-md">{src.sync_error}</p>
+                      )}
+                    </td>
+                    <td className="py-2.5 px-3">
+                      {displayPhone ? (
+                        <div className="flex items-center gap-2">
+                          <span className="tabular-nums">{displayPhone}</span>
+                          {cleanWa && (
+                            <a
+                              href={`https://wa.me/${cleanWa}`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              title="Chamar garagem no WhatsApp"
+                              className="text-emerald-600 hover:text-emerald-700"
+                            >
+                              <IconBrandWhatsapp size={15} />
+                            </a>
+                          )}
+                        </div>
+                      ) : (
+                        <span className="text-muted-foreground">-</span>
+                      )}
+                      {(src.city || src.state) && (
+                        <div className="text-[11px] text-muted-foreground">
+                          {[src.city, src.state].filter(Boolean).join(" - ")}
+                        </div>
+                      )}
+                    </td>
+                    <td className="py-2.5 px-3 text-right font-semibold tabular-nums">
+                      {src.vehicles_count}
+                    </td>
+                    <td className="py-2.5 px-3">
+                      <StatusBadge variant={statusInfo.variant} dot>
+                        {statusInfo.label}
+                      </StatusBadge>
+                    </td>
+                    <td className="py-2.5 px-3">
+                      <Switch
+                        checked={src.auto_sync_daily}
+                        onCheckedChange={(checked) => void handleToggleDaily(src, checked)}
+                      />
+                    </td>
+                    <td className="py-2.5 px-3">
+                      <div className="flex flex-col gap-0.5">
+                        <span className="text-[11px] text-muted-foreground">
+                          Agente: {src.agent_profile}
+                        </span>
+                        {src.last_dev_task_code && (
+                          <a
+                            href="/ia/tarefas"
+                            className="inline-flex items-center gap-1 text-[11px] text-primary hover:underline"
+                          >
+                            <IconRobot size={12} />
+                            <span>{src.last_dev_task_code}</span>
+                          </a>
+                        )}
+                      </div>
+                    </td>
+                    <td className="py-2.5 px-3 text-right">
+                      <ActionMenu>
+                        <ActionMenuItem
+                          icon={<IconRefresh size={14} />}
+                          onClick={() => void handleSyncNow(src)}
+                        >
+                          Sincronizar agora
+                        </ActionMenuItem>
+                        <ActionMenuItem
+                          icon={<IconClipboardText size={14} />}
+                          onClick={() => {
+                            setAssistedTarget(src);
+                            setAssistedContent("");
+                            setAssistedAgent(src.agent_profile || "agy");
+                            setAssistedError(null);
+                          }}
+                        >
+                          Importação Assistida (HTML/JSON)
+                        </ActionMenuItem>
+                        <ActionMenuItem
+                          icon={<IconTrash size={14} />}
+                          variant="danger"
+                          onClick={() => setDeleteTarget(src)}
+                        >
+                          Excluir
+                        </ActionMenuItem>
+                      </ActionMenu>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        )}
+      </DataTableCard>
+
+      {/* Modal Cadastro em Lote / Unitário */}
+      <Modal
+        open={batchModalOpen}
+        onClose={() => setBatchModalOpen(false)}
+        size="lg"
+        icon={<IconWorldDownload size={18} />}
+        title="Adicionar Vitrines Externas"
+        subtitle="Informe 1 ou mais URLs públicas de estoque (uma por linha). Cada URL gera uma tarefa no App Agêntico."
+        footer={
+          <div className="flex justify-end gap-2 w-full">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setBatchModalOpen(false)}
+            >
+              Cancelar
+            </Button>
+            <Button
+              type="submit"
+              form="carroz-batch-sources-form"
+              size="sm"
+              disabled={submittingBatch}
+            >
+              {submittingBatch ? "Enfileirando..." : "Cadastrar e Captar"}
+            </Button>
+          </div>
+        }
+      >
+        <form id="carroz-batch-sources-form" onSubmit={handleBatchSubmit} className="space-y-4">
+          {batchError && (
+            <div className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+              {batchError}
+            </div>
+          )}
+
+          <div>
+            <label className="block text-xs font-medium mb-1">URLs dos estoques externos</label>
+            <textarea
+              required
+              rows={6}
+              value={urlsText}
+              onChange={(e) => setUrlsText(e.target.value)}
+              placeholder={
+                "https://imperatrizveiculoss.com.br/estoque/\nhttps://pcarveiculos.com.br/Veiculos"
+              }
+              className="w-full rounded-md border border-input bg-background px-3 py-2 text-xs font-mono"
+            />
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
+            <div>
+              <label className="block text-xs font-medium mb-1">Agente executor</label>
+              <SearchableSelect
+                options={AGENT_OPTIONS}
+                value={agentProfile}
+                onChange={(val) => setAgentProfile(val as CarrozExternalAgentProfile)}
+              />
+            </div>
+
+            <div className="flex items-center justify-between rounded-md border border-border px-3 py-2">
+              <div>
+                <p className="text-xs font-medium">Sincronização diária automática</p>
+                <p className="text-[11px] text-muted-foreground">
+                  Opcional: atualiza o estoque uma vez por dia.
+                </p>
+              </div>
+              <Switch checked={autoSyncDaily} onCheckedChange={setAutoSyncDaily} />
+            </div>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Modal Importação Assistida */}
+      <Modal
+        open={Boolean(assistedTarget)}
+        onClose={() => setAssistedTarget(null)}
+        size="lg"
+        icon={<IconClipboardText size={18} />}
+        title="Importação Assistida (HTML / Texto / JSON)"
+        subtitle={
+          assistedTarget
+            ? `Cole o conteúdo copiado do navegador para ${assistedTarget.name || assistedTarget.source_url}`
+            : undefined
+        }
+        footer={
+          <div className="flex justify-end gap-2 w-full">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setAssistedTarget(null)}
+            >
+              Cancelar
+            </Button>
+            <Button
+              type="submit"
+              form="carroz-assisted-import-form"
+              size="sm"
+              disabled={submittingAssisted}
+            >
+              {submittingAssisted ? "Enviando..." : "Enviar para Agêntico"}
+            </Button>
+          </div>
+        }
+      >
+        <form id="carroz-assisted-import-form" onSubmit={handleAssistedSubmit} className="space-y-4">
+          {assistedError && (
+            <div className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+              {assistedError}
+            </div>
+          )}
+
+          <p className="text-xs text-muted-foreground">
+            Quando o site remoto usa proteção WAF/anti-bot, abra a vitrine no seu navegador, copie
+            o código-fonte HTML ou JSON da lista de veículos e cole abaixo para que o agente
+            processe sem contornar bloqueios.
+          </p>
+
+          <div>
+            <label className="block text-xs font-medium mb-1">Conteúdo HTML / Texto / JSON</label>
+            <textarea
+              required
+              rows={8}
+              value={assistedContent}
+              onChange={(e) => setAssistedContent(e.target.value)}
+              placeholder="Cole aqui o HTML da página de estoque ou JSON dos veículos..."
+              className="w-full rounded-md border border-input bg-background px-3 py-2 text-xs font-mono"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium mb-1">Agente executor</label>
+            <SearchableSelect
+              options={AGENT_OPTIONS}
+              value={assistedAgent}
+              onChange={(val) => setAssistedAgent(val as CarrozExternalAgentProfile)}
+            />
+          </div>
+        </form>
+      </Modal>
+
+      {/* Modal Confirmação de Exclusão */}
+      <Modal
+        open={Boolean(deleteTarget)}
+        onClose={() => setDeleteTarget(null)}
+        title="Excluir Vitrine Externa"
+        footer={
+          <div className="flex justify-end gap-2 w-full">
+            <Button type="button" variant="outline" size="sm" onClick={() => setDeleteTarget(null)}>
+              Cancelar
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              size="sm"
+              disabled={deleting}
+              onClick={() => void handleConfirmDelete()}
+            >
+              {deleting ? "Excluindo..." : "Excluir"}
+            </Button>
+          </div>
+        }
+      >
+        <p className="text-xs text-muted-foreground">
+          Deseja remover a vitrine{" "}
+          <strong className="text-foreground">
+            {deleteTarget?.name || deleteTarget?.source_url}
+          </strong>
+          ? Os veículos já importados permanecem no estoque sem vínculo com a vitrine removida.
+        </p>
+      </Modal>
+    </div>
+  );
+};

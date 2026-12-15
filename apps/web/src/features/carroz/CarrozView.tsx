@@ -23,13 +23,16 @@ import {
   formatCurrencyBRL,
   formatKm,
   type CarrozAdminStoreRow,
+  type CarrozExternalSource,
   type CarrozLead,
   type CarrozProposal,
   type CarrozSale,
   type CarrozStore,
   type CarrozVehicle,
+  type CarrozVehicleOriginFilter,
   type CarrozVehicleStatus,
 } from "./carrozApi";
+import { ExternalSourcesPanel } from "./components/ExternalSourcesPanel";
 import { CarrozLeadsPanel, CarrozProposalsPanel } from "./components/LeadsProposalsPanel";
 import { SaleCloseModal } from "./components/SaleCloseModal";
 import { VehicleCostsPanel } from "./components/VehicleCostsPanel";
@@ -39,6 +42,7 @@ export { FEATURE_META } from "./meta";
 
 export type CarrozPanelTab =
   | "estoque"
+  | "vitrines"
   | "leads"
   | "propostas"
   | "vendas"
@@ -78,6 +82,7 @@ export const CarrozView: React.FC<CarrozViewProps> = ({
   // Dados principais
   const [store, setStore] = useState<CarrozStore | null>(null);
   const [vehicles, setVehicles] = useState<CarrozVehicle[]>([]);
+  const [externalSources, setExternalSources] = useState<CarrozExternalSource[]>([]);
   const [leads, setLeads] = useState<CarrozLead[]>([]);
   const [proposals, setProposals] = useState<CarrozProposal[]>([]);
   const [sales, setSales] = useState<CarrozSale[]>([]);
@@ -86,6 +91,7 @@ export const CarrozView: React.FC<CarrozViewProps> = ({
 
   // Filtros de estoque
   const [statusFilter, setStatusFilter] = useState("all");
+  const [originFilter, setOriginFilter] = useState<CarrozVehicleOriginFilter>("all");
   const [search, setSearch] = useState("");
 
   // Modais
@@ -112,9 +118,10 @@ export const CarrozView: React.FC<CarrozViewProps> = ({
     if (!wsId) return;
     setLoading(true);
     try {
-      const [st, vehs, lds, props, sls] = await Promise.all([
+      const [st, vehs, extSrcs, lds, props, sls] = await Promise.all([
         carrozApi.getStore(wsId),
         carrozApi.listVehicles(wsId),
+        carrozApi.listExternalSources(wsId).catch(() => [] as CarrozExternalSource[]),
         carrozApi.listLeads(wsId),
         carrozApi.listProposals(wsId),
         carrozApi.listSales(wsId),
@@ -129,6 +136,7 @@ export const CarrozView: React.FC<CarrozViewProps> = ({
       setStoreDesc(st.description || "");
       setStoreVisible(st.is_marketplace_visible);
       setVehicles(vehs);
+      setExternalSources(extSrcs);
       setLeads(lds);
       setProposals(props);
       setSales(sls);
@@ -147,13 +155,16 @@ export const CarrozView: React.FC<CarrozViewProps> = ({
 
   const filteredVehicles = vehicles.filter((v) => {
     if (statusFilter !== "all" && v.status !== statusFilter) return false;
+    if (originFilter === "own" && v.external_source_id) return false;
+    if (originFilter === "external" && !v.external_source_id) return false;
     if (!search.trim()) return true;
     const q = search.trim().toLowerCase();
     return (
       v.brand.toLowerCase().includes(q) ||
       v.model.toLowerCase().includes(q) ||
       (v.version || "").toLowerCase().includes(q) ||
-      (v.plate || "").toLowerCase().includes(q)
+      (v.plate || "").toLowerCase().includes(q) ||
+      (v.external_source_summary?.name || "").toLowerCase().includes(q)
     );
   });
 
@@ -205,6 +216,7 @@ export const CarrozView: React.FC<CarrozViewProps> = ({
 
   const navButtons: Array<{ id: CarrozPanelTab; label: string }> = [
     { id: "estoque", label: "Estoque" },
+    { id: "vitrines", label: "Vitrines Externas" },
     { id: "leads", label: "Leads" },
     { id: "propostas", label: "Propostas" },
     { id: "vendas", label: "Vendas" },
@@ -286,6 +298,30 @@ export const CarrozView: React.FC<CarrozViewProps> = ({
             onSearchChange={setSearch}
             searchPlaceholder="Marca, modelo ou placa..."
             tableKey="carroz-vehicles"
+            rightSlot={
+              <div className="inline-flex h-8 items-center gap-0.5 rounded-md border border-border bg-muted/40 p-0.5">
+                {(
+                  [
+                    { id: "all", label: "Todos" },
+                    { id: "own", label: "Estoque Próprio" },
+                    { id: "external", label: "Vitrines Externas" },
+                  ] as Array<{ id: CarrozVehicleOriginFilter; label: string }>
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setOriginFilter(opt.id)}
+                    className={`h-full rounded px-2 text-[11px] font-medium transition-colors ${
+                      originFilter === opt.id
+                        ? "bg-background text-foreground shadow-2xs"
+                        : "text-muted-foreground hover:text-foreground"
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            }
           />
 
           <DataTableCard tableKey="carroz-vehicles">
@@ -319,8 +355,28 @@ export const CarrozView: React.FC<CarrozViewProps> = ({
                   {filteredVehicles.map((veh) => (
                     <tr key={veh.id} className="border-b border-border/60 last:border-0">
                       <td className="py-2 px-3 font-medium">
-                        {veh.brand} {veh.model}
-                        {veh.version ? ` ${veh.version}` : ""}
+                        <div>
+                          {veh.brand} {veh.model}
+                          {veh.version ? ` ${veh.version}` : ""}
+                        </div>
+                        {veh.external_source_id && (
+                          <div className="flex items-center gap-1.5 text-[11px] font-normal text-muted-foreground mt-0.5">
+                            <span>
+                              Origem: {veh.external_source_summary?.name || "Vitrine Externa"}
+                            </span>
+                            {veh.external_url && (
+                              <a
+                                href={veh.external_url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-0.5 text-primary hover:underline"
+                              >
+                                <span>Anúncio original</span>
+                                <IconExternalLink size={11} />
+                              </a>
+                            )}
+                          </div>
+                        )}
                       </td>
                       <td className="py-2 px-3 tabular-nums">
                         {veh.manufacture_year}/{veh.model_year}
@@ -399,6 +455,15 @@ export const CarrozView: React.FC<CarrozViewProps> = ({
             )}
           </DataTableCard>
         </>
+      )}
+
+      {activeTab === "vitrines" && (
+        <ExternalSourcesPanel
+          workspaceId={wsId}
+          sources={externalSources}
+          onRefresh={() => void loadAll()}
+          onNotice={setNotice}
+        />
       )}
 
       {activeTab === "leads" && (

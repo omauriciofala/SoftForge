@@ -14,6 +14,14 @@ from src.slices.auth.models import User
 from src.slices.carroz.schemas import (
     CarrozAdminStoreModerationRequest,
     CarrozAdminStoreRow,
+    CarrozAssistedImportRequest,
+    CarrozExternalSourceBatchCreate,
+    CarrozExternalSourceBatchResponse,
+    CarrozExternalSourceCreate,
+    CarrozExternalSourceResponse,
+    CarrozExternalSourceUpdate,
+    CarrozExternalSyncDispatchRequest,
+    CarrozExternalSyncDispatchResponse,
     CarrozLeadCreate,
     CarrozLeadResponse,
     CarrozLeadUpdate,
@@ -39,6 +47,7 @@ from src.slices.carroz.schemas import (
     CarrozVehiclePhotoUpdate,
     CarrozVehicleResponse,
     CarrozVehicleUpdate,
+    VehicleOriginFilter,
 )
 from src.slices.carroz.service import (
     _build_photo_response,
@@ -47,20 +56,25 @@ from src.slices.carroz.service import (
     admin_moderate_store,
     attach_or_upload_vehicle_photo,
     close_vehicle_sale,
+    create_external_source,
+    create_external_sources_batch,
     create_lead,
     create_proposal,
     create_public_lead,
     create_vehicle,
+    delete_external_source,
     delete_lead,
     delete_vehicle,
     delete_vehicle_cost,
     delete_vehicle_photo,
+    dispatch_external_source_sync,
     ensure_superuser,
     get_or_create_workspace_store,
     get_public_marketplace,
     get_public_store_detail,
     get_public_vehicle_detail,
     get_vehicle,
+    list_external_sources,
     list_leads,
     list_proposals,
     list_sales,
@@ -71,6 +85,7 @@ from src.slices.carroz.service import (
     public_signup_store,
     resolve_public_photo_file,
     resolve_public_store_logo_file,
+    update_external_source,
     update_lead,
     update_proposal,
     update_vehicle,
@@ -137,6 +152,8 @@ async def list_carroz_vehicles_endpoint(
     status_filter: str | None = Query(default=None, alias="status"),
     q: str | None = Query(default=None),
     brand: str | None = Query(default=None),
+    origin: VehicleOriginFilter | None = Query(default=None),
+    external_source_id: uuid.UUID | None = Query(default=None),
 ) -> list[CarrozVehicleResponse]:
     _ = membership
     vehicles = await list_vehicles(
@@ -145,6 +162,8 @@ async def list_carroz_vehicles_endpoint(
         status_filter=status_filter,
         q=q,
         brand=brand,
+        origin=origin,
+        external_source_id=external_source_id,
     )
     return [map_vehicle_to_response(v) for v in vehicles]
 
@@ -494,6 +513,141 @@ async def sell_carroz_vehicle_endpoint(
 ) -> CarrozSaleResponse:
     _ = membership
     return await close_vehicle_sale(session, workspace_id, vehicle_id, req)
+
+
+# ---------------------------------------------------------------------------
+# Vitrines Externas (Agêntico + Modo Intermediador Privado)
+# ---------------------------------------------------------------------------
+
+
+@router.get(
+    "/workspaces/{workspace_id}/carroz/external-sources",
+    response_model=list[CarrozExternalSourceResponse],
+    summary="Listar vitrines externas configuradas na revenda",
+)
+async def list_carroz_external_sources_endpoint(
+    workspace_id: uuid.UUID,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.VIEWER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> list[CarrozExternalSourceResponse]:
+    _ = membership
+    return await list_external_sources(session, workspace_id)
+
+
+@router.post(
+    "/workspaces/{workspace_id}/carroz/external-sources",
+    response_model=CarrozExternalSourceResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Cadastrar vitrine externa e enfileirar captação no App Agêntico",
+)
+async def create_carroz_external_source_endpoint(
+    workspace_id: uuid.UUID,
+    req: CarrozExternalSourceCreate,
+    current_user: Annotated[User, Depends(get_current_user)],
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> CarrozExternalSourceResponse:
+    _ = membership
+    return await create_external_source(
+        session, workspace_id, req, actor_user_id=current_user.id
+    )
+
+
+@router.post(
+    "/workspaces/{workspace_id}/carroz/external-sources/batch",
+    response_model=CarrozExternalSourceBatchResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Cadastrar várias vitrines externas em lote e disparar fila do Agêntico",
+)
+async def batch_carroz_external_sources_endpoint(
+    workspace_id: uuid.UUID,
+    req: CarrozExternalSourceBatchCreate,
+    current_user: Annotated[User, Depends(get_current_user)],
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> CarrozExternalSourceBatchResponse:
+    _ = membership
+    return await create_external_sources_batch(
+        session, workspace_id, req, actor_user_id=current_user.id
+    )
+
+
+@router.patch(
+    "/workspaces/{workspace_id}/carroz/external-sources/{source_id}",
+    response_model=CarrozExternalSourceResponse,
+    summary="Atualizar dados privados ou configurações de sincronização da vitrine externa",
+)
+async def update_carroz_external_source_endpoint(
+    workspace_id: uuid.UUID,
+    source_id: uuid.UUID,
+    req: CarrozExternalSourceUpdate,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> CarrozExternalSourceResponse:
+    _ = membership
+    return await update_external_source(session, workspace_id, source_id, req)
+
+
+@router.delete(
+    "/workspaces/{workspace_id}/carroz/external-sources/{source_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Remover vitrine externa",
+)
+async def delete_carroz_external_source_endpoint(
+    workspace_id: uuid.UUID,
+    source_id: uuid.UUID,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> None:
+    _ = membership
+    await delete_external_source(session, workspace_id, source_id)
+
+
+@router.post(
+    "/workspaces/{workspace_id}/carroz/external-sources/{source_id}/sync",
+    response_model=CarrozExternalSyncDispatchResponse,
+    summary="Enfileirar sincronização sob demanda da vitrine externa no App Agêntico",
+)
+async def sync_carroz_external_source_endpoint(
+    workspace_id: uuid.UUID,
+    source_id: uuid.UUID,
+    current_user: Annotated[User, Depends(get_current_user)],
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+    req: CarrozExternalSyncDispatchRequest | None = None,
+) -> CarrozExternalSyncDispatchResponse:
+    _ = membership
+    return await dispatch_external_source_sync(
+        session,
+        workspace_id,
+        source_id,
+        agent_profile=req.agent_profile if req else None,
+        actor_user_id=current_user.id,
+    )
+
+
+@router.post(
+    "/workspaces/{workspace_id}/carroz/external-sources/{source_id}/assisted-import",
+    response_model=CarrozExternalSyncDispatchResponse,
+    summary="Enviar HTML/JSON colado do navegador para importação assistida no Agêntico",
+)
+async def assisted_import_carroz_external_source_endpoint(
+    workspace_id: uuid.UUID,
+    source_id: uuid.UUID,
+    req: CarrozAssistedImportRequest,
+    current_user: Annotated[User, Depends(get_current_user)],
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> CarrozExternalSyncDispatchResponse:
+    _ = membership
+    return await dispatch_external_source_sync(
+        session,
+        workspace_id,
+        source_id,
+        agent_profile=req.agent_profile,
+        actor_user_id=current_user.id,
+        assisted_content=req.raw_content,
+    )
 
 
 # ---------------------------------------------------------------------------
