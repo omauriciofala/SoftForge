@@ -884,3 +884,251 @@ async def test_conta_azul_receivables_v2_schema_seed_replace_unilateral_lock_and
     remaining_entries = list((await db_session.scalars(select(FinancasEntry).where(FinancasEntry.workspace_id == ws_uuid))).all())
     assert len(remaining_entries) == 1
     assert remaining_entries[0].id == paid_e.id
+
+
+@pytest.mark.asyncio
+async def test_conta_azul_no_global_fallback_secret_reveal_audit_and_capabilities(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from src.core.errors import AppException
+    from src.slices.toolbox.schemas import (
+        ToolboxContaAzulCapabilities,
+        ToolboxContaAzulImportOptions,
+        ToolboxErpImportJobCreate,
+    )
+    from src.slices.workspaces.models import WorkspaceMember, WorkspaceRole
+
+    ws_id, owner_headers, _ = await _register_and_create_ws(client, "gov")
+    ws_uuid = uuid.UUID(ws_id)
+
+    # Credenciais globais no servidor NÃO devem vazar nem servir de fallback para Conta Azul
+    monkeypatch.setattr(settings, "CONTA_AZUL_CLIENT_ID", "env-global-ca-id")
+    monkeypatch.setattr(settings, "CONTA_AZUL_CLIENT_SECRET", "env-global-ca-secret")
+
+    cfg_before = await client.get(
+        f"/api/v1/workspaces/{ws_id}/toolbox/oauth/conta-azul/config",
+        headers=owner_headers,
+    )
+    assert cfg_before.status_code == 200
+    cfg_before_data = cfg_before.json()
+    assert cfg_before_data["server_configured"] is False
+    assert cfg_before_data["effective_configured"] is False
+    assert cfg_before_data["has_workspace_secret"] is False
+    assert cfg_before_data["is_enabled"] is False
+    assert cfg_before_data["capabilities"]["import_pessoas"] is True
+    assert cfg_before_data["capabilities"]["allow_revert"] is True
+
+    # Authorize falha sem override no workspace (sem fallback global)
+    auth_missing = await client.post(
+        f"/api/v1/workspaces/{ws_id}/toolbox/oauth/conta-azul/authorize",
+        json={"return_path": "/tools/conta-azul"},
+        headers=owner_headers,
+    )
+    assert auth_missing.status_code == 400
+    assert auth_missing.json()["error"] == "TOOLBOX_CONTA_AZUL_OAUTH_NOT_CONFIGURED"
+
+    # Reveal retorna 404 sem vazar credencial global do servidor
+    reveal_missing = await client.post(
+        f"/api/v1/workspaces/{ws_id}/toolbox/oauth/conta-azul/secret/reveal",
+        headers=owner_headers,
+    )
+    assert reveal_missing.status_code == 404
+    assert "env-global-ca-secret" not in reveal_missing.text
+
+    # Salva config do workspace com permissões restritas
+    caps_payload = ToolboxContaAzulCapabilities(
+        import_pessoas=False,
+        allow_import=True,
+        allow_delta_sync=False,
+        allow_reconcile_balances=False,
+        allow_revert=False,
+    ).model_dump()
+    put_res = await client.put(
+        f"/api/v1/workspaces/{ws_id}/toolbox/oauth/conta-azul/config",
+        json={
+            "client_id": "ws-ca-client-id-01",
+            "client_secret": "ws-ca-secret-999",
+            "is_enabled": True,
+            "capabilities": caps_payload,
+        },
+        headers=owner_headers,
+    )
+    assert put_res.status_code == 200
+    put_data = put_res.json()
+    assert put_data["client_id"] == "ws-ca-client-id-01"
+    assert put_data["has_workspace_secret"] is True
+    assert put_data["effective_configured"] is True
+    assert put_data["capabilities"]["import_pessoas"] is False
+    assert put_data["capabilities"]["allow_delta_sync"] is False
+    assert put_data["capabilities"]["allow_reconcile_balances"] is False
+    assert put_data["capabilities"]["allow_revert"] is False
+
+    # Spy na auditoria ao revelar segredo
+    audit_calls: list[dict[str, Any]] = []
+
+    async def _fake_audit(**kwargs: Any) -> str:
+        audit_calls.append(kwargs)
+        return "audit-job-1"
+
+    monkeypatch.setattr(conta_azul_service, "log_audit_event", _fake_audit)
+
+    reveal_ok = await client.post(
+        f"/api/v1/workspaces/{ws_id}/toolbox/oauth/conta-azul/secret/reveal",
+        headers=owner_headers,
+    )
+    assert reveal_ok.status_code == 200
+    assert reveal_ok.json()["client_secret"] == "ws-ca-secret-999"
+    assert reveal_ok.headers.get("cache-control") == "no-store"
+    assert reveal_ok.headers.get("pragma") == "no-cache"
+    assert len(audit_calls) == 1
+    assert audit_calls[0]["action"] == "toolbox.conta_azul_oauth_secret.revealed"
+
+    # RBAC: MEMBER recebe 403 e ADMIN recebe 200
+    _, member_headers, member_user_id = await _register_and_create_ws(client, "member")
+    db_session.add(
+        WorkspaceMember(
+            workspace_id=ws_uuid,
+            user_id=uuid.UUID(member_user_id),
+            role=WorkspaceRole.MEMBER,
+        )
+    )
+    await db_session.commit()
+
+    reveal_member = await client.post(
+        f"/api/v1/workspaces/{ws_id}/toolbox/oauth/conta-azul/secret/reveal",
+        headers=member_headers,
+    )
+    assert reveal_member.status_code == 403
+
+    _, admin_headers, admin_user_id = await _register_and_create_ws(client, "admin")
+    db_session.add(
+        WorkspaceMember(
+            workspace_id=ws_uuid,
+            user_id=uuid.UUID(admin_user_id),
+            role=WorkspaceRole.ADMIN,
+        )
+    )
+    await db_session.commit()
+    reveal_admin = await client.post(
+        f"/api/v1/workspaces/{ws_id}/toolbox/oauth/conta-azul/secret/reveal",
+        headers=admin_headers,
+    )
+    assert reveal_admin.status_code == 200
+    assert reveal_admin.json()["client_secret"] == "ws-ca-secret-999"
+
+    # Enforcement granular de módulos e operações
+    conn = ToolboxErpConnection(
+        workspace_id=ws_uuid,
+        provider="conta_azul",
+        name="Empresa Perm",
+        credentials_encrypted=encrypt_json(
+            {
+                "access_token": "ca-access-1",
+                "refresh_token": "ca-refresh-1",
+                "expires_at": int(time.time()) + 3600,
+            }
+        ),
+        status="connected",
+    )
+    db_session.add(conn)
+    await db_session.commit()
+    await db_session.refresh(conn)
+
+    state = _default_mock_dataset()
+    transport = _build_mock_conta_azul_transport(state)
+
+    with pytest.raises(AppException) as exc_pessoas:
+        await conta_azul_service.preview_conta_azul_import(
+            db_session,
+            ws_uuid,
+            conn.id,
+            ToolboxContaAzulImportOptions(import_pessoas=True),
+            transport=transport,
+        )
+    assert exc_pessoas.value.status_code == 403
+    assert exc_pessoas.value.code == "TOOLBOX_CONTA_AZUL_CAPABILITY_DISABLED"
+
+    preview_ok = await conta_azul_service.preview_conta_azul_import(
+        db_session,
+        ws_uuid,
+        conn.id,
+        ToolboxContaAzulImportOptions(import_pessoas=False, reconcile_balances=True),
+        transport=transport,
+    )
+    assert preview_ok.effective_reconcile_balances is False
+    assert any("Reconciliação de saldos desabilitada" in w for w in preview_ok.warnings)
+
+    job_blocked_reconcile = await client.post(
+        f"/api/v1/workspaces/{ws_id}/toolbox/conta-azul/jobs",
+        json={
+            "connection_id": str(conn.id),
+            "options": {"import_pessoas": False, "reconcile_balances": True},
+        },
+        headers=owner_headers,
+    )
+    assert job_blocked_reconcile.status_code == 403
+    assert job_blocked_reconcile.json()["error"] == "TOOLBOX_CONTA_AZUL_CAPABILITY_DISABLED"
+
+    created_job = await conta_azul_service.create_conta_azul_job(
+        db_session,
+        ws_uuid,
+        uuid.UUID(admin_user_id),
+        ToolboxErpImportJobCreate(
+            connection_id=conn.id,
+            options=ToolboxContaAzulImportOptions(
+                import_pessoas=False,
+                reconcile_balances=False,
+            ),
+        ),
+        enqueue=False,
+    )
+    delta_blocked = await client.post(
+        f"/api/v1/workspaces/{ws_id}/toolbox/conta-azul/jobs/{created_job.id}/delta",
+        headers=owner_headers,
+    )
+    assert delta_blocked.status_code == 403
+    assert delta_blocked.json()["error"] == "TOOLBOX_CONTA_AZUL_CAPABILITY_DISABLED"
+
+    revert_blocked = await client.post(
+        f"/api/v1/workspaces/{ws_id}/toolbox/conta-azul/jobs/{created_job.id}/revert",
+        headers=owner_headers,
+    )
+    assert revert_blocked.status_code == 403
+    assert revert_blocked.json()["error"] == "TOOLBOX_CONTA_AZUL_CAPABILITY_DISABLED"
+
+    # Desativa integração sem redigitar secret e verifica bloqueio completo
+    disable_res = await client.put(
+        f"/api/v1/workspaces/{ws_id}/toolbox/oauth/conta-azul/config",
+        json={"client_id": "ws-ca-client-id-01", "is_enabled": False},
+        headers=owner_headers,
+    )
+    assert disable_res.status_code == 200
+    assert disable_res.json()["is_enabled"] is False
+    assert disable_res.json()["effective_configured"] is False
+    assert disable_res.json()["has_workspace_secret"] is True
+
+    auth_disabled = await client.post(
+        f"/api/v1/workspaces/{ws_id}/toolbox/oauth/conta-azul/authorize",
+        json={"return_path": "/tools/conta-azul"},
+        headers=owner_headers,
+    )
+    assert auth_disabled.status_code == 403
+    assert auth_disabled.json()["error"] == "TOOLBOX_CONTA_AZUL_DISABLED"
+
+    test_disabled = await client.post(
+        f"/api/v1/workspaces/{ws_id}/toolbox/conta-azul/connections/{conn.id}/test",
+        headers=owner_headers,
+    )
+    assert test_disabled.status_code == 403
+    assert test_disabled.json()["error"] == "TOOLBOX_CONTA_AZUL_DISABLED"
+
+    # Reativa integração preservando o secret salvo
+    reenable_res = await client.put(
+        f"/api/v1/workspaces/{ws_id}/toolbox/oauth/conta-azul/config",
+        json={"client_id": "ws-ca-client-id-01", "is_enabled": True},
+        headers=owner_headers,
+    )
+    assert reenable_res.status_code == 200
+    assert reenable_res.json()["effective_configured"] is True

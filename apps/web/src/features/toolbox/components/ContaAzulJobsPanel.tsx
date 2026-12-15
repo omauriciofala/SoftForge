@@ -19,6 +19,7 @@ import { ListingFilters } from "@/components/ui/page-header";
 import { StatusBadge, type StatusBadgeVariant } from "@/components/ui/status-badge";
 import {
   getToolboxErrorMessage,
+  resolveContaAzulCapabilities,
   toolboxApi,
   toolboxKeys,
 } from "../toolboxApi";
@@ -66,6 +67,22 @@ export const ContaAzulJobsPanel: React.FC<ContaAzulJobsPanelProps> = ({ workspac
       return hasActive ? 3000 : false;
     },
   });
+
+  const oauthCfgQuery = useQuery({
+    queryKey: toolboxKeys.contaAzulOAuthConfig(workspaceId),
+    queryFn: () => toolboxApi.getContaAzulOAuthConfig(workspaceId),
+    enabled: Boolean(workspaceId),
+  });
+
+  const validOAuthCfg =
+    oauthCfgQuery.data &&
+    !Array.isArray(oauthCfgQuery.data) &&
+    typeof oauthCfgQuery.data === "object" &&
+    "redirect_uri" in oauthCfgQuery.data
+      ? oauthCfgQuery.data
+      : null;
+  const integrationDisabled = Boolean(validOAuthCfg && validOAuthCfg.is_enabled === false);
+  const caps = resolveContaAzulCapabilities(validOAuthCfg?.capabilities);
 
   const invalidate = () =>
     queryClient.invalidateQueries({ queryKey: toolboxKeys.contaAzulJobs(workspaceId) });
@@ -218,11 +235,16 @@ export const ContaAzulJobsPanel: React.FC<ContaAzulJobsPanelProps> = ({ workspac
                   variant: "neutral" as StatusBadgeVariant,
                 };
                 const canPause = job.status === "pending" || job.status === "running";
-                const canResume = job.status === "paused" || job.status === "failed";
+                const canResume =
+                  (job.status === "paused" || job.status === "failed") &&
+                  !integrationDisabled &&
+                  caps.allow_import;
                 const canDelta =
                   job.status !== "pending" &&
                   job.status !== "running" &&
-                  job.status !== "reverted";
+                  job.status !== "reverted" &&
+                  !integrationDisabled &&
+                  caps.allow_delta_sync;
                 const canCancel =
                   job.status !== "completed" &&
                   job.status !== "completed_with_errors" &&

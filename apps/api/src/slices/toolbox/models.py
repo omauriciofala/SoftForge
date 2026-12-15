@@ -45,6 +45,7 @@ class ToolboxWorkspaceOAuthConfig(Base):
     client_id: Mapped[str] = mapped_column(String(255), nullable=False)
     client_secret_encrypted: Mapped[str | None] = mapped_column(Text, nullable=True)
     is_enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    capabilities_json: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
     updated_by_id: Mapped[uuid.UUID | None] = mapped_column(
         Uuid(as_uuid=True),
         ForeignKey("users.id", ondelete="SET NULL"),

@@ -42,7 +42,7 @@ async def resolve_effective_conta_azul_oauth_credentials(
     session: AsyncSession,
     workspace_id: uuid.UUID,
 ) -> tuple[str, str, str]:
-    """Retorna `(client_id, client_secret, source)` priorizando override ativo do workspace."""
+    """Retorna `(client_id, client_secret, source)` exclusivamente da configuração ativa do workspace."""
     ws_cfg = (
         await session.scalars(
             select(ToolboxWorkspaceOAuthConfig).where(
@@ -51,22 +51,24 @@ async def resolve_effective_conta_azul_oauth_credentials(
             )
         )
     ).first()
-    if ws_cfg and ws_cfg.is_enabled and ws_cfg.client_id.strip():
+    if ws_cfg is not None and not ws_cfg.is_enabled:
+        raise AppException(
+            message=(
+                "A integração Conta Azul está desativada neste workspace. "
+                "Ative-a em /tools/conexoes/conta-azul."
+            ),
+            status_code=403,
+            code="TOOLBOX_CONTA_AZUL_DISABLED",
+        )
+    if ws_cfg is not None and ws_cfg.client_id.strip():
         secret = decrypt_secret(ws_cfg.client_secret_encrypted) or ""
         if secret.strip():
             return ws_cfg.client_id.strip(), secret.strip(), "workspace"
 
-    if settings.CONTA_AZUL_CLIENT_ID.strip() and settings.CONTA_AZUL_CLIENT_SECRET.strip():
-        return (
-            settings.CONTA_AZUL_CLIENT_ID.strip(),
-            settings.CONTA_AZUL_CLIENT_SECRET.strip(),
-            "server",
-        )
-
     raise AppException(
         message=(
-            "Conta Azul OAuth 2.0 não configurado. Configure Client ID e Client Secret "
-            "do Conta Azul em Conexões do ToolBox (/tools/conexoes)."
+            "Conta Azul OAuth 2.0 não configurado neste workspace. "
+            "Configure Client ID e Client Secret em /tools/conexoes/conta-azul."
         ),
         status_code=400,
         code="TOOLBOX_CONTA_AZUL_OAUTH_NOT_CONFIGURED",

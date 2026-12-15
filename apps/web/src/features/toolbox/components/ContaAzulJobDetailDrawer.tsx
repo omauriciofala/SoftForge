@@ -14,6 +14,7 @@ import { Modal } from "@/components/ui/modal";
 import { StatusBadge, type StatusBadgeVariant } from "@/components/ui/status-badge";
 import {
   getToolboxErrorMessage,
+  resolveContaAzulCapabilities,
   toolboxApi,
   toolboxKeys,
   type ToolboxContaAzulRevertResponse,
@@ -85,6 +86,12 @@ export const ContaAzulJobDetailDrawer: React.FC<ContaAzulJobDetailDrawerProps> =
     },
   });
 
+  const oauthCfgQuery = useQuery({
+    queryKey: toolboxKeys.contaAzulOAuthConfig(workspaceId),
+    queryFn: () => toolboxApi.getContaAzulOAuthConfig(workspaceId),
+    enabled: Boolean(workspaceId && jobId),
+  });
+
   const invalidateAll = () => {
     if (!jobId) return;
     queryClient.invalidateQueries({ queryKey: toolboxKeys.contaAzulJobs(workspaceId) });
@@ -124,10 +131,33 @@ export const ContaAzulJobDetailDrawer: React.FC<ContaAzulJobDetailDrawerProps> =
 
   const job = jobQuery.data;
   const errors = Array.isArray(errorsQuery.data) ? errorsQuery.data : [];
+  const validOAuthCfg =
+    oauthCfgQuery.data &&
+    !Array.isArray(oauthCfgQuery.data) &&
+    typeof oauthCfgQuery.data === "object" &&
+    "redirect_uri" in oauthCfgQuery.data
+      ? oauthCfgQuery.data
+      : null;
+  const integrationDisabled = Boolean(validOAuthCfg && validOAuthCfg.is_enabled === false);
+  const caps = resolveContaAzulCapabilities(validOAuthCfg?.capabilities);
+
+  const canResume = Boolean(
+    job && (job.status === "paused" || job.status === "failed") && !integrationDisabled && caps.allow_import
+  );
+  const canDelta = Boolean(
+    job &&
+      job.status !== "pending" &&
+      job.status !== "running" &&
+      job.status !== "reverted" &&
+      !integrationDisabled &&
+      caps.allow_delta_sync
+  );
   const canRevert = Boolean(
     job &&
       ["completed", "completed_with_errors", "failed", "cancelled"].includes(job.status) &&
-      job.created_count > 0
+      job.created_count > 0 &&
+      !integrationDisabled &&
+      caps.allow_revert
   );
   const meta = STATUS_META[job?.status || "pending"] || {
     label: job?.status || "",
@@ -164,7 +194,7 @@ export const ContaAzulJobDetailDrawer: React.FC<ContaAzulJobDetailDrawerProps> =
                   Pausar
                 </Button>
               )}
-              {(job.status === "paused" || job.status === "failed") && (
+              {canResume && (
                 <Button
                   type="button"
                   size="sm"
@@ -176,7 +206,7 @@ export const ContaAzulJobDetailDrawer: React.FC<ContaAzulJobDetailDrawerProps> =
                   Retomar
                 </Button>
               )}
-              {job.status !== "pending" && job.status !== "running" && job.status !== "reverted" && (
+              {canDelta && (
                 <Button
                   type="button"
                   size="sm"
