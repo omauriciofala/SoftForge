@@ -196,15 +196,26 @@ def _clean_str_list(items: Sequence[str] | None) -> list[str]:
     return [str(item).strip() for item in items if str(item).strip()]
 
 
+_OPERATIONAL_CARROZ_ACTOR = "carroz:external_sources"
+
+
+def _is_operational_carroz_task(task: DevTask) -> bool:
+    """Identifica tarefas operacionais de captação de vitrine externa do Carroz (sem edição de código/git)."""
+    return (getattr(task, "created_by_actor", None) or "").strip() == _OPERATIONAL_CARROZ_ACTOR
+
+
 def _has_complete_plan_contract(
     plan_markdown: str | None,
     target_files: Sequence[str] | None,
     acceptance_criteria: Sequence[str] | None,
     verification_command: str | None,
+    *,
+    allow_empty_target_files: bool = False,
 ) -> bool:
+    has_files = True if allow_empty_target_files else bool(_clean_str_list(target_files))
     return bool(
         (plan_markdown or "").strip()
-        and _clean_str_list(target_files)
+        and has_files
         and _clean_str_list(acceptance_criteria)
         and (verification_command or "").strip()
     )
@@ -2333,30 +2344,45 @@ def _build_suggested_execution_steps(
     task: DevTask,
     *,
     is_softforge: bool = True,
+    is_operational: bool = False,
 ) -> list[str]:
     """Deriva de 3 a 7 etapas curtas em PT-BR a partir de subtarefas ou critérios da tarefa."""
     code = (task.code or task.formatted_number or str(task.id)).strip().upper()
-    if is_softforge:
-        verify_step = "Validar testes e guardrails (sf audit-design e verify.py)"
-        submit_step = f"Commitar em dev ({code}) e entregar em 5. Homologação via dev_tasks.py submit {code}"
+    if is_operational:
+        tail_steps = ["Reconciliar estoque e encerrar via reconcile_carroz_external_source"]
+        empty_steps = [
+            "Inspecionar vitrine externa ou conteúdo assistido",
+            "Persistir dados da loja e veículos via MCP Carroz",
+        ]
+        single_prefix = "Inspecionar vitrine externa ou conteúdo assistido"
     else:
-        verify_step = "Executar verification_command definido no contrato"
-        submit_step = f"Commitar ({code}) na branch do repositório e entregar via MCP submit_dev_task"
+        if is_softforge:
+            verify_step = "Validar testes e guardrails (sf audit-design e verify.py)"
+            submit_step = f"Commitar em dev ({code}) e entregar em 5. Homologação via dev_tasks.py submit {code}"
+        else:
+            verify_step = "Executar verification_command definido no contrato"
+            submit_step = f"Commitar ({code}) na branch do repositório e entregar via MCP submit_dev_task"
+        tail_steps = [verify_step, submit_step]
+        empty_steps = [
+            "Inspecionar código e arquivos-alvo do plano",
+            "Implementar escopo planejado nos arquivos-alvo",
+        ]
+        single_prefix = "Inspecionar código e arquivos-alvo do plano"
 
-    subtasks = list(getattr(task, "subtasks", None) or [])
-    if subtasks:
-        sub_steps: list[str] = []
-        for sub in subtasks[:5]:
-            sub_code = (getattr(sub, "code", None) or getattr(sub, "formatted_number", None) or "").strip().upper()
-            sub_title = _truncate_step_label(getattr(sub, "title", "") or "", max_len=72)
-            if sub_code and sub_title:
-                sub_steps.append(f"{sub_code}: {sub_title}")
-            elif sub_title:
-                sub_steps.append(sub_title)
-            elif sub_code:
-                sub_steps.append(f"Executar subtarefa {sub_code}")
-        if sub_steps:
-            return [*sub_steps, verify_step, submit_step]
+        subtasks = list(getattr(task, "subtasks", None) or [])
+        if subtasks:
+            sub_steps: list[str] = []
+            for sub in subtasks[:5]:
+                sub_code = (getattr(sub, "code", None) or getattr(sub, "formatted_number", None) or "").strip().upper()
+                sub_title = _truncate_step_label(getattr(sub, "title", "") or "", max_len=72)
+                if sub_code and sub_title:
+                    sub_steps.append(f"{sub_code}: {sub_title}")
+                elif sub_title:
+                    sub_steps.append(sub_title)
+                elif sub_code:
+                    sub_steps.append(f"Executar subtarefa {sub_code}")
+            if sub_steps:
+                return [*sub_steps, *tail_steps]
 
     criteria: list[str] = []
     seen: set[str] = set()
@@ -2371,19 +2397,13 @@ def _build_suggested_execution_steps(
         criteria.append(label)
 
     if len(criteria) == 0:
-        core_steps = [
-            "Inspecionar código e arquivos-alvo do plano",
-            "Implementar escopo planejado nos arquivos-alvo",
-        ]
+        core_steps = empty_steps
     elif len(criteria) == 1:
-        core_steps = [
-            "Inspecionar código e arquivos-alvo do plano",
-            criteria[0],
-        ]
+        core_steps = [single_prefix, criteria[0]]
     else:
         core_steps = criteria[:5]
 
-    return [*core_steps, verify_step, submit_step]
+    return [*core_steps, *tail_steps]
 
 
 def build_execution_bootstrap_prompt(
@@ -2432,10 +2452,29 @@ def build_execution_bootstrap_prompt(
             homologation_note = note.content.strip()
             break
 
+    is_operational = _is_operational_carroz_task(task)
     tracker_tool = _AGENT_PROFILE_TO_STEP_TRACKER.get(agent_profile, "rastreador nativo de tarefas")
-    suggested_steps = _build_suggested_execution_steps(task, is_softforge=is_softforge)
+    suggested_steps = _build_suggested_execution_steps(
+        task,
+        is_softforge=is_softforge,
+        is_operational=is_operational,
+    )
 
-    if is_softforge:
+    if is_operational:
+        lines = [
+            f"Execute a tarefa operacional {code} — {task.title}",
+            f"Slice: {task.slice_name} | Agente: {agent_profile} | Modo: Operacional MCP (somente leitura do repositório)",
+            (
+                "Estado: tarefa assumida em '4. Em Execução' (in_progress) sem marcador de escrita do "
+                "safety-gate (edição de código no repositório permanece bloqueada)."
+            ),
+            "",
+            "Roteiro operacional obrigatório (MCP Carroz):",
+            "1. Siga estritamente as instruções do 'Prompt de Execução Curado' abaixo usando as tools MCP do Carroz (`upsert_carroz_external_source`, `upsert_carroz_external_vehicle`, `reconcile_carroz_external_source`).",
+            "2. NUNCA edite arquivos do repositório, NÃO execute `sf audit-design` ou `verify.py`, NÃO faça `git commit` e NÃO chame `submit_dev_task`.",
+            f"3. Encerre a tarefa chamando `reconcile_carroz_external_source(...)` (ou `fail_dev_task(task_id=\"{code}\", is_blocked=true, reason=\"<motivo>\")` em caso de erro inesperado antes da reconciliação).",
+        ]
+    elif is_softforge:
         lines = [
             f"Execute a tarefa SoftForge {code} — {task.title}",
             f"Slice: {task.slice_name} | Agente: {agent_profile} | Diretório DEV: {cwd} | Domínio: {domain_clean}",
@@ -2556,14 +2595,21 @@ def _build_resume_incremental_prompt(
     """Gera prompt enxuto e incremental ao retomar uma conversa TUI existente da DevTask."""
     code = (task.code or task.formatted_number or str(task.id)).strip().upper()
     normalized_status = normalize_dev_task_status(task.status) or task.status
+    is_operational = _is_operational_carroz_task(task)
     lines = [
         f"Retomando conversa da tarefa {code} — {task.title}",
         f"Agente: {agent_profile} | Diretório: {cwd} | Estágio atual: {normalized_status}",
     ]
     if normalized_status == DevTaskStatus.IN_PROGRESS.value:
-        lines.append(
-            f"Marcador ativo do safety-gate preservado ({code}.json). Continue a execução de onde parou até concluir e entregar via submit."
-        )
+        if is_operational:
+            lines.append(
+                "Modo Operacional MCP (somente leitura do repositório, sem marcador de escrita do safety-gate). "
+                "Continue a captação via tools MCP do Carroz até encerrar em `reconcile_carroz_external_source`."
+            )
+        else:
+            lines.append(
+                f"Marcador ativo do safety-gate preservado ({code}.json). Continue a execução de onde parou até concluir e entregar via submit."
+            )
 
     notes_list = list(getattr(task, "notes", None) or [])
     for note in reversed(notes_list):
@@ -2620,11 +2666,13 @@ async def execute_dev_task(
             status_code=400,
         )
 
+    is_operational = _is_operational_carroz_task(task)
     if not _has_complete_plan_contract(
         task.plan_markdown,
         task.target_files,
         task.acceptance_criteria,
         task.verification_command,
+        allow_empty_target_files=is_operational,
     ):
         raise AppException(
             message=(
@@ -2703,14 +2751,18 @@ async def execute_dev_task(
             project_prod_path=project_prod_path,
             project_obsidian_path=project_obsidian_path,
         )
-    marker_payload = {
-        "code": code,
-        "task_code": code,
-        "task_id": str(task.id),
-        "agent": assigned_agent,
-        "domain_target": task.domain_target or "sf.redepronta.com",
-        "target_files": list(task.target_files or []),
-    }
+    marker_payload = (
+        None
+        if is_operational
+        else {
+            "code": code,
+            "task_code": code,
+            "task_id": str(task.id),
+            "agent": assigned_agent,
+            "domain_target": task.domain_target or "sf.redepronta.com",
+            "target_files": list(task.target_files or []),
+        }
+    )
 
     spawned = await spawn_agent_session_for_task(
         workspace_id=workspace_id,
@@ -2941,6 +2993,7 @@ async def resume_dev_task_conversation(
 
     is_in_progress = normalized_status == DevTaskStatus.IN_PROGRESS.value
     is_interview = normalized_status == DevTaskStatus.INTERVIEW.value
+    is_operational = _is_operational_carroz_task(task)
     marker_payload = (
         {
             "code": code,
@@ -2950,7 +3003,7 @@ async def resume_dev_task_conversation(
             "domain_target": task.domain_target or "sf.redepronta.com",
             "target_files": list(task.target_files or []),
         }
-        if is_in_progress
+        if (is_in_progress and not is_operational)
         else None
     )
 
@@ -3230,12 +3283,21 @@ async def try_auto_dispatch_dev_task(
 
     # 4. Disparo efetivo em PTY DEV-only
     user_id, user_email = await _resolve_auto_dispatch_user(session, workspace_id, task, actor=actor)
-    auto_extra = (
-        f"Despacho automático opt-in (auto_execute=true, solicitado por {actor or task.created_by_actor or 'MCP'}). "
-        f"Execute estritamente em DEV ({resolved_cwd}): ao iniciar confirme claim_dev_task('{task.code}', ...), "
-        "registre marcos via log_dev_task_progress, valide os guardrails, faça commit na branch dev e entregue "
-        f"em '5. Homologação' via submit_dev_task('{task.code}', ...). Nunca execute deploy em produção."
-    )
+    if _is_operational_carroz_task(task):
+        auto_extra = (
+            f"Despacho automático operacional (auto_execute=true, solicitado por {actor or task.created_by_actor or 'carroz'}). "
+            "Execute exclusivamente via tools MCP do Carroz (`upsert_carroz_external_source`, "
+            "`upsert_carroz_external_vehicle`, `reconcile_carroz_external_source`) conforme o Prompt de Execução Curado. "
+            "NÃO edite arquivos do repositório, NÃO rode `verify.py` ou `sf audit-design`, NÃO faça `git commit` e "
+            f"NÃO chame `submit_dev_task`. Em caso de erro inesperado antes da reconciliação, chame `fail_dev_task('{task.code}', is_blocked=true, ...)`."
+        )
+    else:
+        auto_extra = (
+            f"Despacho automático opt-in (auto_execute=true, solicitado por {actor or task.created_by_actor or 'MCP'}). "
+            f"Execute estritamente em DEV ({resolved_cwd}): ao iniciar confirme claim_dev_task('{task.code}', ...), "
+            "registre marcos via log_dev_task_progress, valide os guardrails, faça commit na branch dev e entregue "
+            f"em '5. Homologação' via submit_dev_task('{task.code}', ...). Nunca execute deploy em produção."
+        )
     try:
         exec_res = await execute_dev_task(
             session,
