@@ -1706,3 +1706,582 @@ describe("App E-mail (`email` / `/mail/*`)", () => {
     });
   });
 });
+
+describe("Paginador de mensagens (setas laterais e atalhos ←/→)", () => {
+  afterEach(() => {
+    cleanup();
+    window.localStorage.clear();
+  });
+
+  function makeSummary(opts: {
+    threadId: string;
+    subject: string;
+    senderName: string;
+    senderEmail: string;
+    isUnread?: boolean;
+    accountId?: string;
+    receivedAt?: string;
+  }) {
+    const accId = opts.accountId || "acc-pessoal";
+    return {
+      thread_id: opts.threadId,
+      latest_email_id: `em-${opts.threadId}-latest`,
+      account_id: accId,
+      account_email: "mauricio@redepronta.com",
+      account_display_name: "Mauricio",
+      subject: opts.subject,
+      preview: `Preview ${opts.subject}`,
+      from_addresses: [{ name: opts.senderName, email: opts.senderEmail }],
+      to_addresses: [{ name: "Mauricio", email: "mauricio@redepronta.com" }],
+      received_at: opts.receivedAt || "2026-11-20T15:00:00Z",
+      sent_at: opts.receivedAt || "2026-11-20T15:00:00Z",
+      is_unread: opts.isUnread ?? false,
+      is_starred: false,
+      has_attachment: false,
+      message_count: 1,
+      mailbox_ids: ["mb-inbox"],
+      folder_roles: ["inbox"],
+      sender_person_id: null,
+      sender_person_name: null,
+    };
+  }
+
+  function makeMessage(opts: {
+    id: string;
+    threadId: string;
+    subject: string;
+    senderName: string;
+    senderEmail: string;
+    body: string;
+    receivedAt: string;
+    accountId?: string;
+  }) {
+    return {
+      id: opts.id,
+      thread_id: opts.threadId,
+      account_id: opts.accountId || "acc-pessoal",
+      account_email: "mauricio@redepronta.com",
+      subject: opts.subject,
+      from_addresses: [{ name: opts.senderName, email: opts.senderEmail }],
+      to_addresses: [{ name: "Mauricio", email: "mauricio@redepronta.com" }],
+      cc_addresses: [],
+      bcc_addresses: [],
+      reply_to_addresses: [],
+      received_at: opts.receivedAt,
+      sent_at: opts.receivedAt,
+      is_unread: false,
+      is_starred: false,
+      is_draft: false,
+      mailbox_ids: ["mb-inbox"],
+      html_body: `<p>${opts.body}</p>`,
+      text_body: opts.body,
+      attachments: [],
+      message_id_header: [`<${opts.id}@redepronta.com>`],
+      references: [],
+      sender_person_id: null,
+      sender_person_name: null,
+    };
+  }
+
+  function setupMockServer(opts?: {
+    initialThreads?: ReturnType<typeof makeSummary>[];
+    secondPageThreads?: ReturnType<typeof makeSummary>[];
+    threadDetails?: Record<string, ReturnType<typeof makeMessage>[]>;
+  }) {
+    let currentThreads = opts?.initialThreads || [
+      makeSummary({
+        threadId: "th-1",
+        subject: "Conversa Um",
+        senderName: "Alice",
+        senderEmail: "alice@ex.com",
+        isUnread: false,
+        receivedAt: "2026-11-20T18:00:00Z",
+      }),
+      makeSummary({
+        threadId: "th-2",
+        subject: "Conversa Dois",
+        senderName: "Bruno",
+        senderEmail: "bruno@ex.com",
+        isUnread: true,
+        receivedAt: "2026-11-20T17:00:00Z",
+      }),
+      makeSummary({
+        threadId: "th-3",
+        subject: "Conversa Tres",
+        senderName: "Carla",
+        senderEmail: "carla@ex.com",
+        isUnread: false,
+        receivedAt: "2026-11-20T16:00:00Z",
+      }),
+    ];
+
+    const detailsMap: Record<string, ReturnType<typeof makeMessage>[]> =
+      opts?.threadDetails || {
+        "th-1": [
+          makeMessage({
+            id: "em-1a",
+            threadId: "th-1",
+            subject: "Conversa Um",
+            senderName: "Alice",
+            senderEmail: "alice@ex.com",
+            body: "Msg 1a antiga",
+            receivedAt: "2026-11-20T17:50:00Z",
+          }),
+          makeMessage({
+            id: "em-1b",
+            threadId: "th-1",
+            subject: "Conversa Um",
+            senderName: "Alice",
+            senderEmail: "alice@ex.com",
+            body: "Msg 1b recente",
+            receivedAt: "2026-11-20T18:00:00Z",
+          }),
+        ],
+        "th-2": [
+          makeMessage({
+            id: "em-2a",
+            threadId: "th-2",
+            subject: "Conversa Dois",
+            senderName: "Bruno",
+            senderEmail: "bruno@ex.com",
+            body: "Msg 2a",
+            receivedAt: "2026-11-20T17:00:00Z",
+          }),
+        ],
+        "th-3": [
+          makeMessage({
+            id: "em-3a",
+            threadId: "th-3",
+            subject: "Conversa Tres",
+            senderName: "Carla",
+            senderEmail: "carla@ex.com",
+            body: "Msg 3a",
+            receivedAt: "2026-11-20T16:00:00Z",
+          }),
+        ],
+      };
+
+    const requestedLimits: number[] = [];
+    const getSpy = vi.spyOn(AXIOS_INSTANCE, "get").mockImplementation(async (url: string, config?: unknown) => {
+      if (url.endsWith("/webmail/state")) {
+        return {
+          data: {
+            configured: true,
+            total_unread: 1,
+            personal_unread: 1,
+            shared_unread: 0,
+            folder_unreads: { inbox: 1 },
+            personal_accounts: [
+              {
+                id: "acc-pessoal",
+                workspace_id: "ws-mail-1",
+                domain_id: "dom-1",
+                email_address: "mauricio@redepronta.com",
+                display_name: "Mauricio",
+                stalwart_account_id: "p1",
+                account_type: "personal",
+                owner_user_id: "u-owner",
+                person_id: null,
+                aliases: [],
+                quota_bytes: 0,
+                used_quota_bytes: 0,
+                is_active: true,
+                can_send: true,
+                can_manage: true,
+                unread_count: 1,
+                session_state: "s1",
+                effective_signature: null,
+                members: [],
+              },
+            ],
+            shared_accounts: [],
+            accounts: [
+              {
+                id: "acc-pessoal",
+                workspace_id: "ws-mail-1",
+                domain_id: "dom-1",
+                email_address: "mauricio@redepronta.com",
+                display_name: "Mauricio",
+                stalwart_account_id: "p1",
+                account_type: "personal",
+                owner_user_id: "u-owner",
+                person_id: null,
+                aliases: [],
+                quota_bytes: 0,
+                used_quota_bytes: 0,
+                is_active: true,
+                can_send: true,
+                can_manage: true,
+                unread_count: 1,
+                session_state: "s1",
+                effective_signature: null,
+                members: [],
+              },
+            ],
+            custom_mailboxes: [],
+            personal_smtp: {
+              is_configured: true,
+              is_enabled: true,
+              from_email: "mauricio@redepronta.com",
+              from_name: "Mauricio",
+              smtp_host: "mail.redepronta.com",
+              smtp_port: 465,
+              security: "ssl",
+              smtp_username: "mauricio@redepronta.com",
+              last_tested_at: null,
+              last_test_status: null,
+              last_test_error: null,
+            },
+          },
+        } as never;
+      }
+
+      if (url.endsWith("/webmail/contacts/joana-silva")) {
+        return {
+          data: {
+            id: "pes-joana",
+            slug: "joana-silva",
+            name: "Joana Silva",
+            profile_name: "Joana",
+            person_type: "PF",
+            email: "joana@empresa.com",
+            mobile_phone: null,
+            whatsapp_phone: null,
+            city: null,
+            state: null,
+            status: "active",
+          },
+        } as never;
+      }
+
+      if (url.endsWith("/webmail/contacts/joana-silva/threads")) {
+        return {
+          data: {
+            items: currentThreads,
+            total: currentThreads.length,
+            has_more: false,
+          },
+        } as never;
+      }
+
+      if (url.includes("/webmail/threads/")) {
+        const parts = url.split("/");
+        const threadId = parts[parts.length - 1];
+        const msgs = detailsMap[threadId] || [];
+        return {
+          data: {
+            thread_id: threadId,
+            account_id: "acc-pessoal",
+            account_email: "mauricio@redepronta.com",
+            subject: msgs[0]?.subject || threadId,
+            messages: msgs,
+          },
+        } as never;
+      }
+
+      if (url.includes("/webmail/threads")) {
+        const reqLimit = Number(
+          (config as { params?: { limit?: number } })?.params?.limit || 35
+        );
+        requestedLimits.push(reqLimit);
+        const hasMore = Boolean(opts?.secondPageThreads?.length) && reqLimit <= 35;
+        const items =
+          reqLimit > 35 && opts?.secondPageThreads
+            ? [...currentThreads, ...opts.secondPageThreads]
+            : currentThreads;
+        return {
+          data: {
+            items,
+            total: items.length + (hasMore ? 1 : 0),
+            has_more: hasMore,
+          },
+        } as never;
+      }
+
+      return { data: [] } as never;
+    });
+
+    const postSpy = vi
+      .spyOn(AXIOS_INSTANCE, "post")
+      .mockImplementation(async (_url: string, body?: unknown) => {
+        const payload = body as { action?: string; targets?: { email_ids?: string[] }[] };
+        if (
+          payload?.action === "archive" ||
+          payload?.action === "trash" ||
+          payload?.action === "spam"
+        ) {
+          const targetIds = new Set(payload.targets?.flatMap((t) => t.email_ids || []) || []);
+          currentThreads = currentThreads.filter((t) => {
+            const msgs = detailsMap[t.thread_id] || [];
+            return !msgs.some((m) => targetIds.has(m.id)) && !targetIds.has(t.latest_email_id);
+          });
+        }
+        return { data: { updated_count: 1, action: payload?.action || "ok" } } as never;
+      });
+
+    return { getSpy, postSpy, requestedLimits };
+  }
+
+  function renderWebmailAt(path = "/mail/inbox") {
+    window.history.replaceState(null, "", path);
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    return render(
+      <QueryClientProvider client={qc}>
+        <RouterProvider>
+          <WebmailView />
+        </RouterProvider>
+      </QueryClientProvider>
+    );
+  }
+
+  it("navega continuamente dentro da thread e entre conversas com setas laterais e atalhos ←/→ mantendo simetria e marcando como lida", async () => {
+    const { postSpy } = setupMockServer();
+    renderWebmailAt("/mail/inbox");
+
+    await waitFor(() => {
+      expect(screen.getByText("Conversa Um")).toBeInTheDocument();
+    });
+
+    // Abre a 1ª conversa (2 mensagens: em-1a antiga, em-1b recente)
+    fireEvent.click(screen.getByText("Conversa Um"));
+
+    // Inicia na mensagem mais recente (em-1b), sem seta anterior porque está no topo absoluto
+    await waitFor(() => {
+      expect(screen.getByTestId("webmail-message-card-em-1b")).toHaveAttribute(
+        "class",
+        expect.stringContaining("min-h-[420px]")
+      );
+      expect(screen.queryByTestId("webmail-nav-prev-btn")).not.toBeInTheDocument();
+      expect(screen.getByTestId("webmail-nav-next-btn")).toBeInTheDocument();
+    });
+
+    // → vai para a mensagem mais antiga dentro da mesma thread (em-1a)
+    fireEvent.keyDown(window, { key: "ArrowRight" });
+    await waitFor(() => {
+      expect(screen.getByTestId("webmail-message-card-em-1a")).toHaveAttribute(
+        "class",
+        expect.stringContaining("min-h-[420px]")
+      );
+      expect(screen.getByTestId("webmail-nav-prev-btn")).toBeInTheDocument();
+    });
+
+    // → na ponta da thread avança para Conversa Dois (não lida) e marca como lida
+    fireEvent.click(screen.getByTestId("webmail-nav-next-btn"));
+    await waitFor(() => {
+      expect(screen.getByTestId("webmail-message-card-em-2a")).toBeInTheDocument();
+    });
+    expect(postSpy).toHaveBeenCalledWith(
+      expect.stringContaining("/webmail/messages/actions"),
+      expect.objectContaining({
+        action: "mark_read",
+        targets: [{ account_id: "acc-pessoal", email_ids: ["em-th-2-latest"] }],
+      })
+    );
+
+    // ← volta para Conversa Um abrindo na mensagem mais antiga (em-1a — simetria exata)
+    fireEvent.keyDown(window, { key: "ArrowLeft" });
+    await waitFor(() => {
+      expect(screen.getByTestId("webmail-message-card-em-1a")).toHaveAttribute(
+        "class",
+        expect.stringContaining("min-h-[420px]")
+      );
+    });
+
+    // ← novamente retorna para a mais recente da Conversa Um (em-1b)
+    fireEvent.click(screen.getByTestId("webmail-nav-prev-btn"));
+    await waitFor(() => {
+      expect(screen.getByTestId("webmail-message-card-em-1b")).toHaveAttribute(
+        "class",
+        expect.stringContaining("min-h-[420px]")
+      );
+      expect(screen.queryByTestId("webmail-nav-prev-btn")).not.toBeInTheDocument();
+    });
+  });
+
+  it("oculta a seta direita na última mensagem absoluta quando has_more é false", async () => {
+    setupMockServer();
+    renderWebmailAt("/mail/inbox");
+
+    await waitFor(() => {
+      expect(screen.getByText("Conversa Tres")).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByText("Conversa Tres"));
+    await waitFor(() => {
+      expect(screen.getByTestId("webmail-message-card-em-3a")).toBeInTheDocument();
+      expect(screen.getByTestId("webmail-nav-prev-btn")).toBeInTheDocument();
+      expect(screen.queryByTestId("webmail-nav-next-btn")).not.toBeInTheDocument();
+    });
+  });
+
+  it("carrega automaticamente o próximo lote quando has_more é true ao avançar da última conversa carregada", async () => {
+    const page2Summary = makeSummary({
+      threadId: "th-4",
+      subject: "Conversa Quatro Lote 2",
+      senderName: "Daniel",
+      senderEmail: "daniel@ex.com",
+      isUnread: true,
+      receivedAt: "2026-11-20T15:00:00Z",
+    });
+    const { requestedLimits } = setupMockServer({
+      secondPageThreads: [page2Summary],
+      threadDetails: {
+        "th-1": [
+          makeMessage({
+            id: "em-1b",
+            threadId: "th-1",
+            subject: "Conversa Um",
+            senderName: "Alice",
+            senderEmail: "alice@ex.com",
+            body: "Msg 1b",
+            receivedAt: "2026-11-20T18:00:00Z",
+          }),
+        ],
+        "th-2": [
+          makeMessage({
+            id: "em-2a",
+            threadId: "th-2",
+            subject: "Conversa Dois",
+            senderName: "Bruno",
+            senderEmail: "bruno@ex.com",
+            body: "Msg 2a",
+            receivedAt: "2026-11-20T17:00:00Z",
+          }),
+        ],
+        "th-3": [
+          makeMessage({
+            id: "em-3a",
+            threadId: "th-3",
+            subject: "Conversa Tres",
+            senderName: "Carla",
+            senderEmail: "carla@ex.com",
+            body: "Msg 3a",
+            receivedAt: "2026-11-20T16:00:00Z",
+          }),
+        ],
+        "th-4": [
+          makeMessage({
+            id: "em-4a",
+            threadId: "th-4",
+            subject: "Conversa Quatro Lote 2",
+            senderName: "Daniel",
+            senderEmail: "daniel@ex.com",
+            body: "Msg 4a lote 2",
+            receivedAt: "2026-11-20T15:00:00Z",
+          }),
+        ],
+      },
+    });
+
+    renderWebmailAt("/mail/inbox");
+    await waitFor(() => {
+      expect(screen.getByText("Conversa Tres")).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByText("Conversa Tres"));
+    await waitFor(() => {
+      expect(screen.getByTestId("webmail-message-card-em-3a")).toBeInTheDocument();
+      expect(screen.getByTestId("webmail-nav-next-btn")).toBeInTheDocument();
+    });
+
+    fireEvent.keyDown(window, { key: "ArrowRight" });
+    await waitFor(() => {
+      expect(requestedLimits).toContain(70);
+      expect(screen.getByTestId("webmail-message-card-em-4a")).toBeInTheDocument();
+    });
+  });
+
+  it("ignora atalhos ←/→ quando o foco está no campo de busca, com tecla modificadora ou com o compositor aberto", async () => {
+    setupMockServer();
+    renderWebmailAt("/mail/inbox");
+
+    await waitFor(() => {
+      expect(screen.getByText("Conversa Um")).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByText("Conversa Um"));
+    await waitFor(() => {
+      expect(screen.getByTestId("webmail-message-card-em-1b")).toBeInTheDocument();
+    });
+
+    // Foco em input de busca
+    const searchInput = screen.getByPlaceholderText("Buscar assunto, remetente ou texto...");
+    fireEvent.keyDown(searchInput, { key: "ArrowRight" });
+    expect(screen.getByTestId("webmail-message-card-em-1b")).toHaveAttribute(
+      "class",
+      expect.stringContaining("min-h-[420px]")
+    );
+
+    // Tecla modificadora (Alt+ArrowRight)
+    fireEvent.keyDown(window, { key: "ArrowRight", altKey: true });
+    expect(screen.getByTestId("webmail-message-card-em-1b")).toHaveAttribute(
+      "class",
+      expect.stringContaining("min-h-[420px]")
+    );
+
+    // Compositor aberto desabilita atalhos
+    fireEvent.click(screen.getByRole("button", { name: /Escrever/i }));
+    await waitFor(() => {
+      expect(screen.getByText("Nova mensagem")).toBeInTheDocument();
+    });
+    fireEvent.keyDown(window, { key: "ArrowRight" });
+    expect(screen.getByTestId("webmail-message-card-em-1b")).toHaveAttribute(
+      "class",
+      expect.stringContaining("min-h-[420px]")
+    );
+  });
+
+  it("avança automaticamente para a próxima conversa ao Arquivar ou mover para Lixeira", async () => {
+    setupMockServer();
+    renderWebmailAt("/mail/inbox");
+
+    await waitFor(() => {
+      expect(screen.getByText("Conversa Um")).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByText("Conversa Um"));
+    await waitFor(() => {
+      expect(screen.getByTestId("webmail-message-card-em-1b")).toBeInTheDocument();
+    });
+
+    // Arquivar Conversa Um deve abrir Conversa Dois
+    fireEvent.click(screen.getByTitle("Arquivar conversa"));
+    await waitFor(() => {
+      expect(screen.getByTestId("webmail-message-card-em-2a")).toBeInTheDocument();
+    });
+
+    // Mover Conversa Dois para Lixeira deve abrir Conversa Tres
+    fireEvent.click(screen.getByTitle("Mover para Lixeira"));
+    await waitFor(() => {
+      expect(screen.getByTestId("webmail-message-card-em-3a")).toBeInTheDocument();
+    });
+  });
+
+  it("funciona com setas laterais e teclado no Histórico de Contato (/mail/contatos/:slug)", async () => {
+    setupMockServer();
+    renderWebmailAt("/mail/contatos/joana-silva");
+
+    await waitFor(() => {
+      expect(screen.getByTestId("webmail-contact-history-root")).toBeInTheDocument();
+      expect(screen.getByText("Conversa Dois")).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByText("Conversa Dois"));
+    await waitFor(() => {
+      expect(screen.getByTestId("webmail-message-card-em-2a")).toBeInTheDocument();
+      expect(screen.getByTestId("webmail-nav-prev-btn")).toBeInTheDocument();
+      expect(screen.getByTestId("webmail-nav-next-btn")).toBeInTheDocument();
+    });
+
+    fireEvent.keyDown(window, { key: "ArrowRight" });
+    await waitFor(() => {
+      expect(screen.getByTestId("webmail-message-card-em-3a")).toBeInTheDocument();
+      expect(screen.queryByTestId("webmail-nav-next-btn")).not.toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByTestId("webmail-nav-prev-btn"));
+    await waitFor(() => {
+      expect(screen.getByTestId("webmail-message-card-em-2a")).toBeInTheDocument();
+    });
+  });
+});
