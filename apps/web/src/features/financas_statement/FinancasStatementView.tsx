@@ -1169,7 +1169,14 @@ export const FinancasStatementView: React.FC = () => {
                           isIn ? "text-emerald-600" : "text-rose-600"
                         }`}
                       >
-                        {isIn ? "+" : "-"} R$ {formatBrl(r.amount)}
+                        <div>
+                          {isIn ? "+" : "-"} R$ {formatBrl(r.amount)}
+                        </div>
+                        {Number(r.fee_amount || 0) > 0 && (
+                          <div className="text-[10px] font-normal text-muted-foreground">
+                            Taxa: R$ {formatBrl(r.fee_amount)}
+                          </div>
+                        )}
                       </td>
                       <td
                         className={`px-4 py-3 text-right font-mono font-bold whitespace-nowrap ${

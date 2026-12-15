@@ -6,7 +6,9 @@ from pydantic import BaseModel, Field
 
 class FinancasAccountCreate(BaseModel):
     name: str = Field(..., min_length=1, max_length=120)
-    account_type: str = Field(default="checking")  # cash | checking | credit_card
+    account_type: str = Field(
+        default="checking"
+    )  # cash | checking | credit_card | savings | investment | digital_wallet
     bank_code: str | None = None
     bank_name: str | None = None
     agency: str | None = None
@@ -279,6 +281,7 @@ class FinancasSettlementCreate(BaseModel):
     principal_amount: float = Field(..., gt=0)
     interest_amount: float = 0.0
     discount_amount: float = 0.0
+    fee_amount: float = Field(default=0.0, ge=0.0)
     document_ref: str | None = None
     observations: str | None = None
 
