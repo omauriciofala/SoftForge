@@ -4018,6 +4018,157 @@ async def test_auto_execute_watchdog_kill_switch_and_safety_blocks(
     assert spawn_count == 1
 
 
+@pytest.mark.asyncio
+async def test_carroz_operational_task_auto_dispatch_allows_empty_target_files_and_protects_safety_gate(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """K4R-JKJ: Tarefas carroz:external_sources dispensam target_files, usam prompt operacional e active_task_marker=None."""
+    from src.slices.dev_tasks import service as dev_tasks_service
+    from src.slices.dev_tasks.models import DevTask, DevTaskStatus, generate_random_task_code
+    from src.slices.dev_tasks.schemas import DevTaskExecuteRequest
+
+    headers, ws_id_str = await _setup_workspace(
+        client, f"carroz_op_{uuid.uuid4().hex[:6]}@softforge.com", "WS Carroz Op"
+    )
+    ws_id = uuid.UUID(ws_id_str)
+
+    me_res = await client.get("/api/v1/auth/me", headers=headers)
+    assert me_res.status_code == 200
+    user_id = uuid.UUID(me_res.json()["id"])
+
+    spawned_calls: list[dict[str, object]] = []
+
+    async def _fake_bridge_rpc(payload: dict[str, object], timeout: float = 5.0) -> dict[str, object]:
+        _ = timeout
+        cmd = payload.get("cmd")
+        if cmd == "profiles":
+            return {
+                "ok": True,
+                "profiles": [
+                    {"id": "agy", "available": True, "unavailable_reason": None},
+                ],
+                "allowed_cwds": [{"path": "/var/www/dev-sf.redepronta.com", "label": "DEV"}],
+            }
+        if cmd == "create":
+            spawned_calls.append(dict(payload))
+            sid = f"pty-carroz-{len(spawned_calls)}"
+            return {
+                "ok": True,
+                "session": {
+                    "id": sid,
+                    "workspace_id": ws_id_str,
+                    "user_id": str(user_id),
+                    "user_email": "carroz@softforge.com",
+                    "profile": "agy",
+                    "title": str(payload.get("title") or sid),
+                    "cwd": str(payload.get("cwd") or "/var/www/dev-sf.redepronta.com"),
+                    "cols": 120,
+                    "rows": 34,
+                    "pid": 9100 + len(spawned_calls),
+                    "is_alive": True,
+                    "exit_code": None,
+                    "created_at": 1700000000.0,
+                    "last_activity_at": 1700000000.0,
+                    "attached_clients": 0,
+                },
+            }
+        if cmd == "list":
+            return {"ok": True, "sessions": []}
+        return {"ok": True}
+
+    monkeypatch.setattr(terminal_service, "_bridge_rpc", _fake_bridge_rpc)
+
+    op_task = DevTask(
+        workspace_id=ws_id,
+        task_number=101,
+        code=generate_random_task_code(),
+        slice_name="carroz",
+        title="Captação Vitrine Externa: exemplo.com.br",
+        description="Sincronização automática",
+        plan_markdown="1. Inspecionar vitrine.\n2. Reconciliar via MCP.",
+        execution_prompt="EXECUTAR CAPTAÇÃO CARROZ source_id=abc-123",
+        target_files=[],
+        acceptance_criteria=["Reconciliação concluída via reconcile_carroz_external_source."],
+        verification_command="Operacional via MCP Carroz (reconcile_carroz_external_source)",
+        status=DevTaskStatus.PLANNED.value,
+        auto_execute=True,
+        dispatch_status="queued",
+        agent_profile="agy",
+        domain_target="sf.redepronta.com",
+        created_by_id=user_id,
+        created_by_actor="carroz:external_sources",
+    )
+    db_session.add(op_task)
+    await db_session.flush()
+
+    dispatched = await dev_tasks_service.try_auto_dispatch_dev_task(
+        db_session, ws_id, op_task, actor="carroz:external_sources"
+    )
+    assert dispatched.status == DevTaskStatus.IN_PROGRESS.value
+    assert dispatched.dispatch_status == "dispatched"
+    assert len(spawned_calls) == 1
+
+    first_call = spawned_calls[0]
+    assert first_call.get("active_task_marker") is None
+    initial_prompt = str(first_call.get("initial_prompt") or "")
+    assert "Modo: Operacional MCP" in initial_prompt
+    assert "reconcile_carroz_external_source" in initial_prompt
+    assert "EXECUTAR CAPTAÇÃO CARROZ source_id=abc-123" in initial_prompt
+    assert "Roteiro determinístico obrigatório" not in initial_prompt
+    assert "valide os guardrails, faça commit na branch dev" not in initial_prompt
+
+    # Retomada de conversa também mantém active_task_marker=None e modo operacional
+    op_task.agent_conversation_id = "conv-carroz-123"
+    await db_session.flush()
+    resumed = await dev_tasks_service.resume_dev_task_conversation(
+        db_session,
+        ws_id,
+        op_task.id,
+        dev_tasks_service.DevTaskResumeConversationRequest(agent_profile="agy"),
+        user_id=user_id,
+        user_email="carroz@softforge.com",
+    )
+    assert resumed.resumed_conversation_id == "conv-carroz-123"
+    assert len(spawned_calls) == 2
+    assert spawned_calls[1].get("active_task_marker") is None
+    resume_prompt = str(spawned_calls[1].get("initial_prompt") or "")
+    assert "Modo Operacional MCP" in resume_prompt
+
+    # Regressão: tarefa comum de código com target_files=[] continua sendo rejeitada com HTTP 400
+    normal_task = DevTask(
+        workspace_id=ws_id,
+        task_number=102,
+        code=generate_random_task_code(),
+        slice_name="dev_tasks",
+        title="Tarefa comum sem target_files",
+        plan_markdown="## Plano",
+        target_files=[],
+        acceptance_criteria=["Critério 1"],
+        verification_command="echo OK",
+        status=DevTaskStatus.PLANNED.value,
+        domain_target="sf.redepronta.com",
+        created_by_id=user_id,
+        created_by_actor="antigravity",
+    )
+    db_session.add(normal_task)
+    await db_session.flush()
+
+    with pytest.raises(AppException) as exc_info:
+        await dev_tasks_service.execute_dev_task(
+            db_session,
+            ws_id,
+            normal_task.id,
+            DevTaskExecuteRequest(agent_profile="agy"),
+            user_id=user_id,
+            user_email="agent@softforge.com",
+        )
+    assert exc_info.value.status_code == 400
+    assert "target_files" in exc_info.value.message
+
+
+
 
 
 
