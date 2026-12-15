@@ -1,5 +1,13 @@
 import React, { useState } from "react";
-import { IconBrandWhatsapp, IconCash, IconCheck, IconPlus, IconTrash, IconX } from "@tabler/icons-react";
+import {
+  IconBrandWhatsapp,
+  IconCash,
+  IconCheck,
+  IconExternalLink,
+  IconPlus,
+  IconTrash,
+  IconX,
+} from "@tabler/icons-react";
 import { ActionMenu, ActionMenuItem } from "@/components/ui/action-menu";
 import { Button } from "@/components/ui/button";
 import { DataTableCard, EmptyState } from "@/components/ui/data-table-card";
@@ -149,7 +157,59 @@ export const CarrozLeadsPanel: React.FC<LeadsPanelProps> = ({
                 <tr key={lead.id} className="border-b border-border/60 last:border-0">
                   <td className="py-2 px-3 font-medium">{lead.name}</td>
                   <td className="py-2 px-3 tabular-nums">{lead.phone}</td>
-                  <td className="py-2 px-3">{lead.vehicle_label || "-"}</td>
+                  <td className="py-2 px-3">
+                    <div>{lead.vehicle_label || "-"}</div>
+                    {lead.external_source_summary && (
+                      <div className="mt-1 rounded border border-border bg-muted/30 px-2 py-1 text-[11px]">
+                        <div className="font-medium text-foreground">
+                          Garagem de Origem: {lead.external_source_summary.name || "Parceira"}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2 text-muted-foreground mt-0.5">
+                          {(lead.external_source_summary.whatsapp ||
+                            lead.external_source_summary.phone) && (
+                            <a
+                              href={`https://wa.me/${(
+                                lead.external_source_summary.whatsapp ||
+                                lead.external_source_summary.phone ||
+                                ""
+                              ).replace(/\D/g, "")}`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 text-emerald-700 hover:underline font-medium"
+                            >
+                              <IconBrandWhatsapp size={12} />
+                              <span>
+                                {lead.external_source_summary.whatsapp ||
+                                  lead.external_source_summary.phone}
+                              </span>
+                            </a>
+                          )}
+                          {(lead.external_source_summary.city ||
+                            lead.external_source_summary.state) && (
+                            <span>
+                              {[
+                                lead.external_source_summary.city,
+                                lead.external_source_summary.state,
+                              ]
+                                .filter(Boolean)
+                                .join(" - ")}
+                            </span>
+                          )}
+                          {lead.vehicle_external_url && (
+                            <a
+                              href={lead.vehicle_external_url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-0.5 text-primary hover:underline"
+                            >
+                              <span>Original</span>
+                              <IconExternalLink size={11} />
+                            </a>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                  </td>
                   <td className="py-2 px-3 capitalize">{lead.source}</td>
                   <td className="py-2 px-3">
                     <select
@@ -362,7 +422,35 @@ export const CarrozProposalsPanel: React.FC<ProposalsPanelProps> = ({
             <tbody>
               {filtered.map((pr) => (
                 <tr key={pr.id} className="border-b border-border/60 last:border-0">
-                  <td className="py-2 px-3 font-medium">{pr.vehicle_label || "-"}</td>
+                  <td className="py-2 px-3 font-medium">
+                    <div>{pr.vehicle_label || "-"}</div>
+                    {pr.external_source_summary && (
+                      <div className="mt-1 rounded border border-border bg-muted/30 px-2 py-1 text-[11px] font-normal">
+                        <span className="font-medium text-foreground">
+                          Garagem de Origem: {pr.external_source_summary.name || "Parceira"}
+                        </span>
+                        {(pr.external_source_summary.whatsapp ||
+                          pr.external_source_summary.phone) && (
+                          <a
+                            href={`https://wa.me/${(
+                              pr.external_source_summary.whatsapp ||
+                              pr.external_source_summary.phone ||
+                              ""
+                            ).replace(/\D/g, "")}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="ml-2 inline-flex items-center gap-1 text-emerald-700 hover:underline font-medium"
+                          >
+                            <IconBrandWhatsapp size={12} />
+                            <span>
+                              {pr.external_source_summary.whatsapp ||
+                                pr.external_source_summary.phone}
+                            </span>
+                          </a>
+                        )}
+                      </div>
+                    )}
+                  </td>
                   <td className="py-2 px-3">{pr.lead_name || "-"}</td>
                   <td className="py-2 px-3 text-right font-semibold tabular-nums">
                     {formatCurrencyBRL(pr.offered_price_cents)}

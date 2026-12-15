@@ -13,6 +13,9 @@ CarrozCostCategory = Literal["acquisition", "preparation", "documentation", "oth
 CarrozLeadSource = Literal["marketplace", "storefront", "manual"]
 CarrozLeadStage = Literal["new", "contacted", "negotiation", "won", "lost"]
 CarrozProposalStatus = Literal["pending", "accepted", "rejected", "expired"]
+ExternalSyncStatus = Literal["pending", "queued", "running", "synced", "blocked_waf", "error"]
+ExternalAgentProfile = Literal["agy", "claude", "codex", "opencode", "hermes"]
+VehicleOriginFilter = Literal["all", "own", "external"]
 
 
 def _clean_opt(val: str | None) -> str | None:
@@ -128,6 +131,137 @@ class CarrozVehicleCostResponse(BaseModel):
 
 
 # ---------------------------------------------------------------------------
+# Vitrines Externas (Privado — Modo Intermediador / Agêntico)
+# ---------------------------------------------------------------------------
+
+
+class CarrozExternalSourceSummary(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    name: str | None = None
+    whatsapp: str | None = None
+    phone: str | None = None
+    city: str | None = None
+    state: str | None = None
+    source_url: str
+    platform_hint: str
+
+
+class CarrozExternalSourceCreate(BaseModel):
+    source_url: str = Field(min_length=4, max_length=500)
+    name: str | None = Field(default=None, max_length=160)
+    whatsapp: str | None = Field(default=None, max_length=40)
+    phone: str | None = Field(default=None, max_length=40)
+    email: str | None = Field(default=None, max_length=255)
+    city: str | None = Field(default=None, max_length=120)
+    state: str | None = Field(default=None, max_length=10)
+    address: str | None = Field(default=None, max_length=255)
+    instagram_url: str | None = Field(default=None, max_length=255)
+    notes: str | None = Field(default=None, max_length=5000)
+    auto_sync_daily: bool = False
+    agent_profile: ExternalAgentProfile = "agy"
+    dispatch_now: bool = True
+
+    @field_validator("name", "whatsapp", "phone", "email", "city", "state", "address", "instagram_url", "notes")
+    @classmethod
+    def clean_ext_strings(cls, val: str | None) -> str | None:
+        return _clean_opt(val)
+
+
+class CarrozExternalSourceBatchCreate(BaseModel):
+    urls: list[str] = Field(min_length=1, max_length=50)
+    agent_profile: ExternalAgentProfile = "agy"
+    auto_sync_daily: bool = False
+    dispatch_now: bool = True
+
+
+class CarrozExternalSourceUpdate(BaseModel):
+    name: str | None = Field(default=None, max_length=160)
+    whatsapp: str | None = Field(default=None, max_length=40)
+    phone: str | None = Field(default=None, max_length=40)
+    email: str | None = Field(default=None, max_length=255)
+    city: str | None = Field(default=None, max_length=120)
+    state: str | None = Field(default=None, max_length=10)
+    address: str | None = Field(default=None, max_length=255)
+    instagram_url: str | None = Field(default=None, max_length=255)
+    notes: str | None = Field(default=None, max_length=5000)
+    platform_hint: str | None = Field(default=None, max_length=40)
+    sync_status: ExternalSyncStatus | None = None
+    sync_error: str | None = Field(default=None, max_length=5000)
+    auto_sync_daily: bool | None = None
+    agent_profile: ExternalAgentProfile | None = None
+
+    @field_validator(
+        "name",
+        "whatsapp",
+        "phone",
+        "email",
+        "city",
+        "state",
+        "address",
+        "instagram_url",
+        "notes",
+        "platform_hint",
+        "sync_error",
+    )
+    @classmethod
+    def clean_ext_opt_strings(cls, val: str | None) -> str | None:
+        return _clean_opt(val)
+
+
+class CarrozExternalSourceResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    workspace_id: uuid.UUID
+    store_id: uuid.UUID
+    source_url: str
+    platform_hint: str
+    name: str | None = None
+    whatsapp: str | None = None
+    phone: str | None = None
+    email: str | None = None
+    city: str | None = None
+    state: str | None = None
+    address: str | None = None
+    instagram_url: str | None = None
+    notes: str | None = None
+    sync_status: str
+    sync_error: str | None = None
+    last_synced_at: datetime | None = None
+    vehicles_count: int = 0
+    auto_sync_daily: bool = False
+    agent_profile: str = "agy"
+    last_dev_task_id: uuid.UUID | None = None
+    last_dev_task_code: str | None = None
+    created_at: datetime
+    updated_at: datetime
+
+
+class CarrozExternalSourceBatchResponse(BaseModel):
+    created: list[CarrozExternalSourceResponse]
+    skipped_urls: list[str]
+    dispatched_task_codes: list[str]
+
+
+class CarrozExternalSyncDispatchRequest(BaseModel):
+    agent_profile: ExternalAgentProfile | None = None
+
+
+class CarrozExternalSyncDispatchResponse(BaseModel):
+    source: CarrozExternalSourceResponse
+    dev_task_id: uuid.UUID | None = None
+    dev_task_code: str | None = None
+    dispatch_status: str
+
+
+class CarrozAssistedImportRequest(BaseModel):
+    raw_content: str = Field(min_length=20, max_length=2_000_000)
+    agent_profile: ExternalAgentProfile | None = None
+
+
+# ---------------------------------------------------------------------------
 # Veículos (Estoque)
 # ---------------------------------------------------------------------------
 
@@ -209,6 +343,11 @@ class CarrozVehicleResponse(BaseModel):
     estimated_net_margin_cents: int = 0
     description: str | None = None
     origin_sale_id: uuid.UUID | None = None
+    external_source_id: uuid.UUID | None = None
+    external_id: str | None = None
+    external_url: str | None = None
+    last_seen_at: datetime | None = None
+    external_source_summary: CarrozExternalSourceSummary | None = None
     published_at: datetime | None = None
     photos: list[CarrozVehiclePhotoResponse] = Field(default_factory=list)
     cover_photo_url: str | None = None
@@ -261,6 +400,8 @@ class CarrozLeadResponse(BaseModel):
     store_id: uuid.UUID
     vehicle_id: uuid.UUID | None = None
     vehicle_label: str | None = None
+    vehicle_external_url: str | None = None
+    external_source_summary: CarrozExternalSourceSummary | None = None
     pessoa_id: uuid.UUID | None = None
     name: str
     phone: str
@@ -305,6 +446,8 @@ class CarrozProposalResponse(BaseModel):
     store_id: uuid.UUID
     vehicle_id: uuid.UUID
     vehicle_label: str | None = None
+    vehicle_external_url: str | None = None
+    external_source_summary: CarrozExternalSourceSummary | None = None
     lead_id: uuid.UUID | None = None
     lead_name: str | None = None
     offered_price_cents: int

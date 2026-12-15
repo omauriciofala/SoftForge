@@ -364,6 +364,20 @@ async def sweep_auto_dispatch_and_timeouts_task(ctx: dict[str, Any]) -> dict[str
         return result
 
 
+async def sweep_carroz_daily_external_syncs_task(ctx: dict[str, Any]) -> dict[str, Any]:
+    """Cron diário que enfileira Vitrines Externas do Carroz marcadas com auto_sync_daily."""
+    try:
+        from src.slices.carroz.service import sweep_daily_external_syncs
+    except ImportError:
+        return {"status": "slice_unavailable"}
+
+    session_maker = ctx.get("session_maker", AsyncSessionLocal)
+    async with session_maker() as session:
+        result = await sweep_daily_external_syncs(session=session)
+        await session.commit()
+        return result
+
+
 
 
 

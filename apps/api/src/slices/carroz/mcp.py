@@ -12,10 +12,14 @@ from src.slices.carroz.schemas import CarrozVehicleCreate
 from src.slices.carroz.service import (
     create_vehicle,
     get_vehicle,
+    list_external_sources,
     list_leads,
     list_sales,
     list_vehicles,
     map_vehicle_to_response,
+    reconcile_external_source,
+    upsert_external_source_metadata,
+    upsert_external_vehicle,
 )
 
 SLICE_MCP_META = {
@@ -102,6 +106,107 @@ TOOLS_DEFINITIONS: list[dict[str, Any]] = [
             "properties": {},
         },
     },
+    {
+        "name": "list_carroz_external_sources",
+        "description": "Lista vitrines externas cadastradas na revenda com status de sincronização e tarefa no Agêntico.",
+        "required_scope": "read",
+        "inputSchema": {
+            "type": "object",
+            "properties": {},
+        },
+    },
+    {
+        "name": "upsert_carroz_external_source",
+        "description": "Atualiza os dados privados captados da garagem de origem de uma vitrine externa.",
+        "required_scope": "write",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "source_id": {"type": "string", "description": "UUID da vitrine externa"},
+                "name": {"type": "string", "description": "Nome da garagem parceira"},
+                "whatsapp": {"type": "string"},
+                "phone": {"type": "string"},
+                "email": {"type": "string"},
+                "city": {"type": "string"},
+                "state": {"type": "string"},
+                "address": {"type": "string"},
+                "instagram_url": {"type": "string"},
+                "platform_hint": {
+                    "type": "string",
+                    "description": "autoconf, autocerto, multipla ou generic",
+                },
+                "notes": {"type": "string"},
+                "sync_status": {
+                    "type": "string",
+                    "description": "running, synced, blocked_waf ou error",
+                },
+                "sync_error": {"type": "string"},
+            },
+            "required": ["source_id"],
+        },
+    },
+    {
+        "name": "upsert_carroz_external_vehicle",
+        "description": (
+            "Cadastra ou atualiza um veículo captado de vitrine externa, baixando até 12 fotos "
+            "para o Storage local com deduplicação por source_url e proteção SSRF."
+        ),
+        "required_scope": "write",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "source_id": {"type": "string", "description": "UUID da vitrine externa"},
+                "external_id": {"type": "string", "description": "Identificador estável do anúncio"},
+                "brand": {"type": "string"},
+                "model": {"type": "string"},
+                "manufacture_year": {"type": "integer"},
+                "model_year": {"type": "integer"},
+                "asking_price_cents": {"type": "integer"},
+                "vehicle_type": {"type": "string", "default": "carros"},
+                "version": {"type": "string"},
+                "color": {"type": "string"},
+                "fuel": {"type": "string"},
+                "transmission": {"type": "string"},
+                "mileage_km": {"type": "integer", "default": 0},
+                "plate": {"type": "string"},
+                "description": {"type": "string"},
+                "external_url": {"type": "string"},
+                "photo_urls": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Lista de até 12 URLs diretas das fotos em alta resolução",
+                },
+            },
+            "required": ["source_id", "external_id", "brand", "model"],
+        },
+    },
+    {
+        "name": "reconcile_carroz_external_source",
+        "description": (
+            "Concilia uma vitrine externa após a varredura: marca veículos ausentes como sold "
+            "(quando complete_scan=True e sync_status='synced'), recalcula contagem e conclui a tarefa."
+        ),
+        "required_scope": "write",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "source_id": {"type": "string", "description": "UUID da vitrine externa"},
+                "seen_external_ids": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "IDs externos encontrados nesta varredura",
+                },
+                "complete_scan": {"type": "boolean", "default": True},
+                "sync_status": {
+                    "type": "string",
+                    "default": "synced",
+                    "description": "synced, blocked_waf ou error",
+                },
+                "sync_error": {"type": "string"},
+            },
+            "required": ["source_id"],
+        },
+    },
 ]
 
 
@@ -130,7 +235,7 @@ async def execute_slice_tool(
     workspace_id: uuid.UUID,
     user: Any = None,
 ) -> dict[str, Any]:
-    _ = user
+    actor_user_id: uuid.UUID | None = getattr(user, "id", None) if user is not None else None
     if tool_name == "list_carroz_vehicles":
         rows = await list_vehicles(
             session,
@@ -186,5 +291,79 @@ async def execute_slice_tool(
     if tool_name == "list_carroz_sales":
         sales = await list_sales(session, workspace_id)
         return _text([s.model_dump(mode="json") for s in sales])
+
+    if tool_name == "list_carroz_external_sources":
+        sources = await list_external_sources(session, workspace_id)
+        return _text([s.model_dump(mode="json") for s in sources])
+
+    if tool_name == "upsert_carroz_external_source":
+        raw_sid = str(arguments.get("source_id") or "").strip()
+        try:
+            sid = uuid.UUID(raw_sid)
+        except ValueError:
+            return _error("UUID da vitrine externa inválido.")
+        updated = await upsert_external_source_metadata(
+            session,
+            workspace_id,
+            sid,
+            name=arguments.get("name"),
+            whatsapp=arguments.get("whatsapp"),
+            phone=arguments.get("phone"),
+            email=arguments.get("email"),
+            city=arguments.get("city"),
+            state=arguments.get("state"),
+            address=arguments.get("address"),
+            instagram_url=arguments.get("instagram_url"),
+            platform_hint=arguments.get("platform_hint"),
+            notes=arguments.get("notes"),
+            sync_status=arguments.get("sync_status"),
+            sync_error=arguments.get("sync_error"),
+        )
+        await session.commit()
+        return _text(updated.model_dump(mode="json"))
+
+    if tool_name == "upsert_carroz_external_vehicle":
+        raw_sid = str(arguments.get("source_id") or "").strip()
+        try:
+            sid = uuid.UUID(raw_sid)
+        except ValueError:
+            return _error("UUID da vitrine externa inválido.")
+        vehicle, created, photos_added = await upsert_external_vehicle(
+            session,
+            workspace_id,
+            sid,
+            arguments,
+            actor_user_id=actor_user_id,
+        )
+        await session.commit()
+        return _text(
+            {
+                "created": created,
+                "photos_added": photos_added,
+                "vehicle": map_vehicle_to_response(vehicle).model_dump(mode="json"),
+            }
+        )
+
+    if tool_name == "reconcile_carroz_external_source":
+        raw_sid = str(arguments.get("source_id") or "").strip()
+        try:
+            sid = uuid.UUID(raw_sid)
+        except ValueError:
+            return _error("UUID da vitrine externa inválido.")
+        seen_ids_raw = arguments.get("seen_external_ids")
+        seen_ids = (
+            [str(item) for item in seen_ids_raw] if isinstance(seen_ids_raw, list) else []
+        )
+        result = await reconcile_external_source(
+            session,
+            workspace_id,
+            sid,
+            seen_external_ids=seen_ids,
+            complete_scan=bool(arguments.get("complete_scan", True)),
+            sync_status=str(arguments.get("sync_status") or "synced"),
+            sync_error=arguments.get("sync_error"),
+        )
+        await session.commit()
+        return _text(result)
 
     return _error(f"Tool Carroz desconhecida: {tool_name}")
