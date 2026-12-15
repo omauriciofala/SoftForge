@@ -193,6 +193,13 @@ export interface ToolboxContaAzulOAuthAuthorizeResponse {
   redirect_uri: string;
 }
 
+export interface ToolboxContaAzulManualTokenCreate {
+  name: string;
+  access_token: string;
+  refresh_token?: string | null;
+  expires_in?: number;
+}
+
 export interface ToolboxErpConnection {
   id: string;
   workspace_id: string;
@@ -494,6 +501,20 @@ export const toolboxApi = {
   ): Promise<ToolboxContaAzulOAuthAuthorizeResponse> {
     const res = await AXIOS_INSTANCE.post<ToolboxContaAzulOAuthAuthorizeResponse>(
       `${toolboxBase(wsId)}/oauth/conta-azul/authorize`,
+      {
+        ...payload,
+        return_path: payload?.return_path || "/tools/conexoes/conta-azul",
+      }
+    );
+    return res.data;
+  },
+
+  async createContaAzulManualTokenConnection(
+    wsId: string,
+    payload: ToolboxContaAzulManualTokenCreate
+  ): Promise<ToolboxErpConnection> {
+    const res = await AXIOS_INSTANCE.post<ToolboxErpConnection>(
+      `${toolboxBase(wsId)}/conta-azul/connections/manual-token`,
       payload
     );
     return res.data;

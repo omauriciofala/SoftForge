@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { IconAlertCircle, IconBuildingBank, IconCheck } from "@tabler/icons-react";
 import { useRouter } from "@/core/router";
 import { Button } from "@/components/ui/button";
@@ -7,13 +8,14 @@ import { parseAppRouteSegments } from "@/features/registry";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
 import { ConnectionsPanel } from "./components/ConnectionsPanel";
 import { ContaAzulImportWizardDialog } from "./components/ContaAzulImportWizardDialog";
-import { ContaAzulJobsPanel } from "./components/ContaAzulJobsPanel";
 import { ImportJobsPanel } from "./components/ImportJobsPanel";
 import { MailImportWizardDialog } from "./components/MailImportWizardDialog";
+import { toolboxKeys } from "./toolboxApi";
 
 export { FEATURE_META } from "./meta";
 
 export const ToolBoxView: React.FC = () => {
+  const queryClient = useQueryClient();
   const { activeWorkspace } = useWorkspaces();
   const wsId = activeWorkspace?.id || "";
   const { segments, navigate } = useRouter();
@@ -42,13 +44,20 @@ export const ToolBoxView: React.FC = () => {
     return "todas";
   }, [activeSection, parsedRoute.subSegment]);
 
+  const [contaAzulTab, setContaAzulTab] = useState<"conexao" | "importacoes">(() => {
+    if (typeof window !== "undefined") {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get("tab") === "importacoes") return "importacoes";
+    }
+    return "conexao";
+  });
+
   const [wizardOpen, setWizardOpen] = useState(false);
   const [wizardConnId, setWizardConnId] = useState<string | null>(null);
   const [wizardInitialStep, setWizardInitialStep] = useState<1 | 2>(1);
 
   const [caWizardOpen, setCaWizardOpen] = useState(false);
   const [caWizardConnId, setCaWizardConnId] = useState<string | null>(null);
-  const [caWizardInitialStep, setCaWizardInitialStep] = useState<1 | 2>(1);
 
   const [oauthNotice, setOauthNotice] = useState<{
     kind: "success" | "error";
@@ -59,7 +68,19 @@ export const ToolBoxView: React.FC = () => {
     if (typeof window === "undefined") return;
     const params = new URLSearchParams(window.location.search);
     const oauthState = params.get("oauth");
-    if (!oauthState) return;
+
+    if (activeSection === "conta-azul" && !oauthState) {
+      const tabParam = params.get("tab") === "importacoes" ? "?tab=importacoes" : "";
+      navigate(`/tools/conexoes/conta-azul${tabParam}`);
+      return;
+    }
+
+    if (!oauthState) {
+      if (params.get("tab") === "importacoes") {
+        setContaAzulTab("importacoes");
+      }
+      return;
+    }
 
     const provider = params.get("provider") || "google";
     const connId = params.get("connection_id");
@@ -69,11 +90,12 @@ export const ToolBoxView: React.FC = () => {
       if (oauthState === "connected" && connId) {
         setOauthNotice({
           kind: "success",
-          text: "Empresa Conta Azul autorizada com sucesso! Escolha os módulos e o período para importar.",
+          text: "Empresa Conta Azul autorizada com sucesso! Você já pode testar a API ou iniciar uma importação.",
         });
-        setCaWizardConnId(connId);
-        setCaWizardInitialStep(2);
-        setCaWizardOpen(true);
+        setContaAzulTab("conexao");
+        if (wsId) {
+          queryClient.invalidateQueries({ queryKey: toolboxKeys.contaAzulConnections(wsId) });
+        }
       } else if (oauthState === "error") {
         setOauthNotice({
           kind: "error",
@@ -82,8 +104,8 @@ export const ToolBoxView: React.FC = () => {
       }
       const cleanPath = window.location.pathname;
       window.history.replaceState({}, "", cleanPath);
-      if (activeSection !== "conta-azul") {
-        navigate("/tools/conta-azul");
+      if (activeSection !== "conexoes" || activeConnectionService !== "conta-azul") {
+        navigate("/tools/conexoes/conta-azul");
       }
       return;
     }
@@ -108,7 +130,7 @@ export const ToolBoxView: React.FC = () => {
     if (activeSection === "conexoes") {
       navigate("/tools/importar-emails");
     }
-  }, [activeSection, navigate]);
+  }, [activeSection, activeConnectionService, navigate, queryClient, wsId]);
 
   const handleOpenNewWizard = () => {
     setWizardConnId(null);
@@ -122,15 +144,8 @@ export const ToolBoxView: React.FC = () => {
     setWizardOpen(true);
   };
 
-  const handleOpenNewCaWizard = () => {
-    setCaWizardConnId(null);
-    setCaWizardInitialStep(1);
-    setCaWizardOpen(true);
-  };
-
-  const handleOpenCaWizardForConnection = (connId: string) => {
-    setCaWizardConnId(connId);
-    setCaWizardInitialStep(2);
+  const handleOpenCaWizardForConnection = (connId?: string) => {
+    setCaWizardConnId(connId || null);
     setCaWizardOpen(true);
   };
 
@@ -142,22 +157,23 @@ export const ToolBoxView: React.FC = () => {
     );
   }
 
+  const effectiveService =
+    activeSection === "conta-azul" ? "conta-azul" : activeConnectionService;
+
   return (
     <div className="space-y-4">
-      {activeSection === "conexoes" ? (
-        activeConnectionService === "email" ? (
+      {activeSection === "conexoes" || activeSection === "conta-azul" ? (
+        effectiveService === "email" ? (
           <ListingHeader
             title="Conexões de E-mail"
             subtitle="Contas Gmail, Workspace, IMAP e credenciais Google OAuth 2.0."
             primaryActionLabel="Conectar E-mail"
             onPrimaryAction={handleOpenNewWizard}
           />
-        ) : activeConnectionService === "conta-azul" ? (
+        ) : effectiveService === "conta-azul" ? (
           <ListingHeader
-            title="Conexões Conta Azul"
-            subtitle="Empresas autorizadas e credenciais Conta Azul OAuth 2.0."
-            primaryActionLabel="Conectar Conta Azul"
-            onPrimaryAction={handleOpenNewCaWizard}
+            title="Conta Azul"
+            subtitle="Conexão API v2, permissões e importações de Pessoas e Finanças."
           />
         ) : (
           <ListingHeader
@@ -169,23 +185,16 @@ export const ToolBoxView: React.FC = () => {
                 variant="outline"
                 size="sm"
                 className="h-8 gap-1.5 text-xs"
-                onClick={handleOpenNewCaWizard}
+                onClick={() => navigate("/tools/conexoes/conta-azul")}
               >
                 <IconBuildingBank size={15} stroke={1.75} />
-                <span>Conectar Conta Azul</span>
+                <span>Conta Azul</span>
               </Button>
             }
             primaryActionLabel="Conectar E-mail"
             onPrimaryAction={handleOpenNewWizard}
           />
         )
-      ) : activeSection === "conta-azul" ? (
-        <ListingHeader
-          title="Importar Conta Azul"
-          subtitle="Migre Pessoas, Contas, Categorias, Rateios e Baixas da API v2."
-          primaryActionLabel="Nova Importação Conta Azul"
-          onPrimaryAction={handleOpenNewCaWizard}
-        />
       ) : (
         <ListingHeader
           title="Importar E-mails"
@@ -221,15 +230,15 @@ export const ToolBoxView: React.FC = () => {
         </div>
       )}
 
-      {activeSection === "conexoes" ? (
+      {activeSection === "conexoes" || activeSection === "conta-azul" ? (
         <ConnectionsPanel
           workspaceId={wsId}
-          activeService={activeConnectionService}
+          activeService={effectiveService}
+          activeContaAzulTab={contaAzulTab}
+          onContaAzulTabChange={setContaAzulTab}
           onStartImportFromConnection={handleOpenWizardForConnection}
           onStartContaAzulImportFromConnection={handleOpenCaWizardForConnection}
         />
-      ) : activeSection === "conta-azul" ? (
-        <ContaAzulJobsPanel workspaceId={wsId} />
       ) : (
         <ImportJobsPanel workspaceId={wsId} />
       )}
@@ -252,10 +261,10 @@ export const ToolBoxView: React.FC = () => {
         onClose={() => setCaWizardOpen(false)}
         workspaceId={wsId}
         initialConnectionId={caWizardConnId}
-        initialStep={caWizardInitialStep}
         onCreatedJob={() => {
-          if (activeSection !== "conta-azul") {
-            navigate("/tools/conta-azul");
+          setContaAzulTab("importacoes");
+          if (activeSection !== "conexoes" || activeConnectionService !== "conta-azul") {
+            navigate("/tools/conexoes/conta-azul?tab=importacoes");
           }
         }}
       />

@@ -1752,7 +1752,7 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     exportName: "ToolBoxView",
     category: "addon",
     order: 2,
-    showInSidebar: true,
+    showInSidebar: false,
     sidebarSection: "Migrações",
   },
   toolbox_conexoes: {
@@ -1788,7 +1788,7 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
           {
             id: "conta-azul",
             title: "Conta Azul",
-            summary: "Empresas conectadas e credenciais Conta Azul OAuth 2.0 (API v2)",
+            summary: "Conexão, permissões e importações do Conta Azul (API v2)",
             icon: IconBuildingBank,
           },
         ],
