@@ -17,6 +17,7 @@ from src.slices.auth.models import User
 from src.slices.toolbox import conta_azul_service, service
 from src.slices.toolbox.schemas import (
     ToolboxConnectionTestResponse,
+    ToolboxContaAzulManualTokenCreate,
     ToolboxContaAzulOAuthAuthorizeRequest,
     ToolboxContaAzulOAuthAuthorizeResponse,
     ToolboxContaAzulOAuthConfigRead,
@@ -368,7 +369,7 @@ async def conta_azul_oauth_callback(
         request=request,
     )
     base_front = settings.FRONTEND_URL.rstrip("/")
-    clean_path = return_path if return_path.startswith("/") else "/tools/conta-azul"
+    clean_path = return_path if return_path.startswith("/") else "/tools/conexoes/conta-azul"
     if err_reason:
         qs = urlencode({"oauth": "error", "provider": "conta_azul", "reason": err_reason})
     else:
@@ -390,6 +391,30 @@ async def list_conta_azul_connections(
 ) -> list[ToolboxErpConnectionRead]:
     _ = membership
     return await conta_azul_service.list_conta_azul_connections(db, workspace_id)
+
+
+@router.post(
+    "/conta-azul/connections/manual-token",
+    response_model=ToolboxErpConnectionRead,
+    status_code=status.HTTP_201_CREATED,
+)
+async def create_conta_azul_manual_token_connection(
+    workspace_id: uuid.UUID,
+    payload: ToolboxContaAzulManualTokenCreate,
+    request: Request,
+    current_user: Annotated[User, Depends(get_current_user)],
+    membership: Annotated[WorkspaceMember, Depends(_ADMIN_ROLES)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ToolboxErpConnectionRead:
+    _ = membership
+    return await conta_azul_service.create_conta_azul_manual_token_connection(
+        db,
+        workspace_id,
+        current_user.id,
+        payload,
+        user_email=current_user.email,
+        request=request,
+    )
 
 
 @router.post(

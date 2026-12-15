@@ -6,13 +6,10 @@ import {
   IconArrowRight,
   IconBuildingBank,
   IconCheck,
-  IconExternalLink,
   IconPlayerPlay,
   IconRefresh,
 } from "@tabler/icons-react";
-import { useRouter } from "@/core/router";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { MaskedInput } from "@/components/ui/masked-input";
 import { Modal } from "@/components/ui/modal";
 import { SearchableSelect, type SearchableOption } from "@/components/ui/searchable-select";
@@ -30,7 +27,6 @@ interface ContaAzulImportWizardDialogProps {
   onClose: () => void;
   workspaceId: string;
   initialConnectionId?: string | null;
-  initialStep?: 1 | 2;
   onCreatedJob?: (jobId: string) => void;
 }
 
@@ -106,15 +102,12 @@ export const ContaAzulImportWizardDialog: React.FC<ContaAzulImportWizardDialogPr
   onClose,
   workspaceId,
   initialConnectionId,
-  initialStep = 1,
   onCreatedJob,
 }) => {
-  const { navigate } = useRouter();
   const queryClient = useQueryClient();
 
-  const [step, setStep] = useState<1 | 2 | 3>(initialStep);
+  const [step, setStep] = useState<1 | 2>(1);
   const [selectedConnectionId, setSelectedConnectionId] = useState(initialConnectionId || "");
-  const [newConnName, setNewConnName] = useState("");
   const [options, setOptions] = useState<ToolboxContaAzulImportOptions>(DEFAULT_OPTIONS);
   const [dateFromBr, setDateFromBr] = useState("");
   const [dateToBr, setDateToBr] = useState("");
@@ -125,11 +118,11 @@ export const ContaAzulImportWizardDialog: React.FC<ContaAzulImportWizardDialogPr
     if (!open) return;
     setErrorMsg(null);
     setPreviewData(null);
-    setStep(initialStep);
+    setStep(1);
     if (initialConnectionId) {
       setSelectedConnectionId(initialConnectionId);
     }
-  }, [open, initialConnectionId, initialStep]);
+  }, [open, initialConnectionId]);
 
   const connectionsQuery = useQuery({
     queryKey: toolboxKeys.contaAzulConnections(workspaceId),
@@ -155,7 +148,6 @@ export const ContaAzulImportWizardDialog: React.FC<ContaAzulImportWizardDialogPr
       ? oauthCfgQuery.data
       : null;
   const oauthConfigured = Boolean(validOAuthCfg?.effective_configured);
-  const integrationExplicitlyDisabled = Boolean(validOAuthCfg && validOAuthCfg.is_enabled === false);
   const caps = useMemo(
     () => resolveContaAzulCapabilities(validOAuthCfg?.capabilities),
     [validOAuthCfg]
@@ -176,8 +168,10 @@ export const ContaAzulImportWizardDialog: React.FC<ContaAzulImportWizardDialogPr
   }, [open, caps]);
 
   useEffect(() => {
-    if (!open || selectedConnectionId || connections.length === 0) return;
-    setSelectedConnectionId(connections[0].id);
+    if (!open || connections.length === 0) return;
+    if (!selectedConnectionId || !connections.some((c) => c.id === selectedConnectionId)) {
+      setSelectedConnectionId(connections[0].id);
+    }
   }, [open, selectedConnectionId, connections]);
 
   const connectionOptions: SearchableOption[] = useMemo(
@@ -190,17 +184,10 @@ export const ContaAzulImportWizardDialog: React.FC<ContaAzulImportWizardDialogPr
     [connections]
   );
 
-  const authorizeMutation = useMutation({
-    mutationFn: () =>
-      toolboxApi.authorizeContaAzulOAuth(workspaceId, {
-        connection_name: newConnName.trim() || undefined,
-        return_path: "/tools/conta-azul",
-      }),
-    onSuccess: (res) => {
-      window.location.href = res.authorization_url;
-    },
-    onError: (err) => setErrorMsg(extractErrorMsg(err, "Erro ao iniciar autorização OAuth.")),
-  });
+  const selectedConnection = useMemo(
+    () => connections.find((c) => c.id === selectedConnectionId) || connections[0] || null,
+    [connections, selectedConnectionId]
+  );
 
   const isUnilateralFinancial = options.import_receivables !== options.import_payables;
   const effectiveReconcileBalances =
@@ -227,7 +214,7 @@ export const ContaAzulImportWizardDialog: React.FC<ContaAzulImportWizardDialogPr
     onSuccess: (data) => {
       setPreviewData(data);
       setErrorMsg(null);
-      setStep(3);
+      setStep(2);
     },
     onError: (err) => setErrorMsg(extractErrorMsg(err, "Não foi possível consultar prévia no Conta Azul.")),
   });
@@ -255,9 +242,8 @@ export const ContaAzulImportWizardDialog: React.FC<ContaAzulImportWizardDialogPr
     options.import_receivables;
 
   const stepLabels = [
-    { num: 1, title: "Conexão" },
-    { num: 2, title: "Escopo & Regras" },
-    { num: 3, title: "Prévia & Iniciar" },
+    { num: 1, title: "Escopo & Regras" },
+    { num: 2, title: "Prévia & Iniciar" },
   ];
 
   return (
@@ -266,7 +252,7 @@ export const ContaAzulImportWizardDialog: React.FC<ContaAzulImportWizardDialogPr
       onClose={onClose}
       size="lg"
       title="Assistente de Importação Conta Azul"
-      subtitle="Conecte sua empresa no Conta Azul (API v2) e importe Pessoas, Cadastros e Financeiro com conciliação de saldos."
+      subtitle="Escolha os módulos, período e regras de importação a partir da empresa conectada."
       headerActions={
         <div className="hidden sm:flex items-center gap-2 text-[11px]">
           {stepLabels.map((item, idx) => {
@@ -308,7 +294,7 @@ export const ContaAzulImportWizardDialog: React.FC<ContaAzulImportWizardDialogPr
                 type="button"
                 variant="outline"
                 size="sm"
-                onClick={() => setStep((s) => (s > 1 ? ((s - 1) as 1 | 2 | 3) : s))}
+                onClick={() => setStep(1)}
               >
                 <IconArrowLeft size={15} className="mr-1.5" />
                 Voltar
@@ -323,28 +309,20 @@ export const ContaAzulImportWizardDialog: React.FC<ContaAzulImportWizardDialogPr
               <Button
                 type="button"
                 size="sm"
-                disabled={!selectedConnectionId || !oauthConfigured || !caps.allow_import}
-                onClick={() => {
-                  setErrorMsg(null);
-                  setStep(2);
-                }}
-              >
-                Avançar
-                <IconArrowRight size={15} className="ml-1.5" />
-              </Button>
-            )}
-            {step === 2 && (
-              <Button
-                type="button"
-                size="sm"
-                disabled={!anyBlockSelected || !caps.allow_import || previewMutation.isPending}
+                disabled={
+                  !selectedConnectionId ||
+                  !oauthConfigured ||
+                  !caps.allow_import ||
+                  !anyBlockSelected ||
+                  previewMutation.isPending
+                }
                 onClick={() => previewMutation.mutate()}
               >
                 {previewMutation.isPending ? "Consultando Prévia..." : "Gerar Prévia"}
                 <IconArrowRight size={15} className="ml-1.5" />
               </Button>
             )}
-            {step === 3 && (
+            {step === 2 && (
               <Button
                 type="button"
                 size="sm"
@@ -369,10 +347,18 @@ export const ContaAzulImportWizardDialog: React.FC<ContaAzulImportWizardDialogPr
 
         {step === 1 && (
           <div className="space-y-4">
-            {connections.length > 0 && (
+            {connections.length === 0 ? (
+              <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-4 text-xs text-foreground space-y-1">
+                <div className="font-semibold">Nenhuma empresa Conta Azul conectada</div>
+                <p className="text-muted-foreground">
+                  Feche este assistente e conecte uma empresa na aba{" "}
+                  <strong>Conexão & Permissões</strong> antes de iniciar uma importação.
+                </p>
+              </div>
+            ) : connections.length > 1 ? (
               <div className="space-y-1.5">
                 <label className="text-xs font-medium text-foreground">
-                  Selecionar conexão Conta Azul existente
+                  Empresa Conta Azul
                 </label>
                 <SearchableSelect
                   options={connectionOptions}
@@ -381,86 +367,15 @@ export const ContaAzulImportWizardDialog: React.FC<ContaAzulImportWizardDialogPr
                   placeholder="Escolha uma empresa conectada..."
                 />
               </div>
-            )}
-
-            <div className="rounded-lg border border-border bg-muted/20 p-4 space-y-3">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <IconBuildingBank size={18} className="text-primary" />
-                  <div>
-                    <div className="text-xs font-semibold text-foreground">
-                      Conectar nova empresa Conta Azul via OAuth 2.0
-                    </div>
-                    <div className="text-[11px] text-muted-foreground">
-                      Você será redirecionado para autorizar o acesso seguro da API v2.
-                    </div>
-                  </div>
-                </div>
+            ) : selectedConnection ? (
+              <div className="flex items-center gap-2 rounded-md border border-border bg-muted/20 px-3 py-2 text-xs">
+                <IconBuildingBank size={16} className="text-primary shrink-0" />
+                <span>
+                  Empresa conectada: <strong>{selectedConnection.name}</strong>
+                </span>
               </div>
+            ) : null}
 
-              {!oauthConfigured ? (
-                <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-amber-500/30 bg-amber-500/10 p-3 text-xs">
-                  <span>
-                    {integrationExplicitlyDisabled
-                      ? "A integração Conta Azul está desativada neste workspace."
-                      : "Credenciais OAuth 2.0 do Conta Azul ainda não configuradas neste workspace."}
-                  </span>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    onClick={() => {
-                      onClose();
-                      navigate("/tools/conexoes/conta-azul");
-                    }}
-                  >
-                    Configurar em Conexões
-                    <IconExternalLink size={14} className="ml-1.5" />
-                  </Button>
-                </div>
-              ) : !caps.allow_import ? (
-                <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-amber-500/30 bg-amber-500/10 p-3 text-xs">
-                  <span>
-                    Importação de dados desabilitada nas permissões do Conta Azul deste workspace.
-                  </span>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    onClick={() => {
-                      onClose();
-                      navigate("/tools/conexoes/conta-azul");
-                    }}
-                  >
-                    Ajustar Permissões
-                    <IconExternalLink size={14} className="ml-1.5" />
-                  </Button>
-                </div>
-              ) : (
-                <div className="flex flex-col sm:flex-row gap-2">
-                  <Input
-                    value={newConnName}
-                    onChange={(e) => setNewConnName(e.target.value)}
-                    placeholder="Apelido da empresa (opcional, ex: Matriz Conta Azul)"
-                    className="flex-1"
-                  />
-                  <Button
-                    type="button"
-                    size="sm"
-                    disabled={authorizeMutation.isPending}
-                    onClick={() => authorizeMutation.mutate()}
-                  >
-                    <IconExternalLink size={14} className="mr-1.5" />
-                    {authorizeMutation.isPending ? "Redirecionando..." : "Conectar com Conta Azul"}
-                  </Button>
-                </div>
-              )}
-            </div>
-          </div>
-        )}
-
-        {step === 2 && (
-          <div className="space-y-4">
             <div className="space-y-2">
               <div className="text-xs font-semibold text-foreground">
                 Módulos para importar (em ordem automática de dependências)
@@ -478,61 +393,61 @@ export const ContaAzulImportWizardDialog: React.FC<ContaAzulImportWizardDialogPr
                 ).map(([key, label]) => {
                   const moduleAllowed = caps[key];
                   return (
-                    <label
+                    <div
                       key={key}
-                      className={`flex items-center justify-between gap-2 rounded-md border border-border bg-card px-3 py-2 text-xs ${
-                        moduleAllowed ? "cursor-pointer" : "cursor-not-allowed opacity-60"
-                      }`}
+                      className="rounded-md border border-border bg-muted/20 px-3 py-2"
                     >
-                      <div>
-                        <div>{label}</div>
-                        {!moduleAllowed && (
-                          <div className="text-[10px] text-muted-foreground">
-                            Desabilitado nas permissões
-                          </div>
-                        )}
-                      </div>
                       <Switch
-                        checked={moduleAllowed ? Boolean(options[key]) : false}
+                        checked={moduleAllowed && Boolean(options[key])}
                         disabled={!moduleAllowed}
                         onCheckedChange={(checked) =>
                           setOptions((prev) => ({ ...prev, [key]: checked }))
                         }
+                        label={moduleAllowed ? label : `${label} (bloqueado)`}
                       />
-                    </label>
+                    </div>
                   );
                 })}
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div className="space-y-1">
-                <label className="text-xs font-medium text-foreground">
-                  Período de vencimento dos lançamentos
-                </label>
+                <label className="text-xs font-medium text-foreground">Período</label>
                 <SearchableSelect
                   options={PERIOD_OPTIONS}
                   value={options.period_mode}
                   onChange={(val) =>
                     setOptions((prev) => ({
                       ...prev,
-                      period_mode: val as ToolboxContaAzulImportOptions["period_mode"],
+                      period_mode: (val as ToolboxContaAzulImportOptions["period_mode"]) || "last_year",
                     }))
                   }
                 />
               </div>
-
               <div className="space-y-1">
-                <label className="text-xs font-medium text-foreground">
-                  Status dos títulos
-                </label>
+                <label className="text-xs font-medium text-foreground">Situação</label>
                 <SearchableSelect
                   options={STATUS_OPTIONS}
                   value={options.status_filter}
                   onChange={(val) =>
                     setOptions((prev) => ({
                       ...prev,
-                      status_filter: val as ToolboxContaAzulImportOptions["status_filter"],
+                      status_filter: (val as ToolboxContaAzulImportOptions["status_filter"]) || "all",
+                    }))
+                  }
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs font-medium text-foreground">Conflitos</label>
+                <SearchableSelect
+                  options={CONFLICT_OPTIONS}
+                  value={options.conflict_mode}
+                  onChange={(val) =>
+                    setOptions((prev) => ({
+                      ...prev,
+                      conflict_mode:
+                        (val as ToolboxContaAzulImportOptions["conflict_mode"]) || "create_only",
                     }))
                   }
                 />
@@ -545,137 +460,98 @@ export const ContaAzulImportWizardDialog: React.FC<ContaAzulImportWizardDialogPr
                   <label className="text-xs font-medium text-foreground">Data inicial</label>
                   <MaskedInput
                     mask="date"
-                    value={dateFromBr}
-                    onChange={(e) => setDateFromBr(e.target.value)}
                     placeholder="DD/MM/AAAA"
+                    value={dateFromBr}
+                    onValueChange={setDateFromBr}
                   />
                 </div>
                 <div className="space-y-1">
                   <label className="text-xs font-medium text-foreground">Data final</label>
                   <MaskedInput
                     mask="date"
-                    value={dateToBr}
-                    onChange={(e) => setDateToBr(e.target.value)}
                     placeholder="DD/MM/AAAA"
+                    value={dateToBr}
+                    onValueChange={setDateToBr}
                   />
                 </div>
               </div>
             )}
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
-              <div className="space-y-1">
-                <label className="text-xs font-medium text-foreground">
-                  Política para registros já existentes
-                </label>
-                <SearchableSelect
-                  options={CONFLICT_OPTIONS}
-                  value={options.conflict_mode}
-                  onChange={(val) =>
-                    setOptions((prev) => ({
-                      ...prev,
-                      conflict_mode: val as ToolboxContaAzulImportOptions["conflict_mode"],
-                    }))
-                  }
-                />
-              </div>
-
-              <div className="space-y-2">
-                <label className="flex items-center justify-between gap-2 rounded-md border border-border bg-card px-3 py-2 text-xs cursor-pointer">
-                  <span>Conciliar saldo inicial das contas automaticamente</span>
-                  <Switch
-                    checked={effectiveReconcileBalances}
-                    disabled={isUnilateralFinancial || !caps.allow_reconcile_balances}
-                    onCheckedChange={(checked) =>
-                      setOptions((prev) => ({ ...prev, reconcile_balances: checked }))
-                    }
-                  />
-                </label>
-                {!caps.allow_reconcile_balances ? (
-                  <p className="text-[11px] text-amber-600 dark:text-amber-400">
-                    Reconciliação de saldos desabilitada nas permissões do Conta Azul deste workspace.
-                  </p>
-                ) : isUnilateralFinancial ? (
-                  <p className="text-[11px] text-amber-600 dark:text-amber-400">
-                    Conciliação de saldo desativada ao importar apenas um lado (Receber ou Pagar) para evitar distorção do saldo inicial.
-                  </p>
-                ) : null}
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              <label className="flex items-center justify-between gap-2 rounded-md border border-border bg-card px-3 py-2 text-xs cursor-pointer">
-                <span>Importar perdidos, cancelados e renegociados como Cancelados</span>
-                <Switch
-                  checked={options.import_cancelled ?? true}
-                  onCheckedChange={(checked) =>
-                    setOptions((prev) => ({ ...prev, import_cancelled: checked }))
-                  }
-                />
-              </label>
-
-              <label className="flex items-center justify-between gap-2 rounded-md border border-border bg-card px-3 py-2 text-xs cursor-pointer">
-                <div>
-                  <div>Substituir cadastros padrão sem uso pelos do Conta Azul</div>
-                  <div className="text-[10px] text-muted-foreground">
-                    Remove contas, categorias e centros de custo seed sem lançamentos após importar os reais.
-                  </div>
-                </div>
-                <Switch
-                  checked={Boolean(options.replace_seed_catalogs)}
-                  onCheckedChange={(checked) =>
-                    setOptions((prev) => ({ ...prev, replace_seed_catalogs: checked }))
-                  }
-                />
-              </label>
+            <div className="space-y-2 rounded-md border border-border bg-muted/20 p-3">
+              <Switch
+                checked={effectiveReconcileBalances}
+                disabled={!caps.allow_reconcile_balances || isUnilateralFinancial}
+                onCheckedChange={(checked) =>
+                  setOptions((prev) => ({ ...prev, reconcile_balances: checked }))
+                }
+                label="Conciliar saldos das contas financeiras"
+                description={
+                  !caps.allow_reconcile_balances
+                    ? "Desabilitado nas permissões do Conta Azul deste workspace."
+                    : isUnilateralFinancial
+                      ? "Desativado automaticamente em importação unilateral (somente Pagar ou somente Receber)."
+                      : "Ajusta o saldo inicial com base no saldo atual do Conta Azul e nas baixas importadas."
+                }
+              />
+              <Switch
+                checked={Boolean(options.import_cancelled)}
+                onCheckedChange={(checked) =>
+                  setOptions((prev) => ({ ...prev, import_cancelled: checked }))
+                }
+                label="Importar lançamentos cancelados/perdidos na aba Cancelados"
+              />
+              <Switch
+                checked={Boolean(options.replace_seed_catalogs)}
+                onCheckedChange={(checked) =>
+                  setOptions((prev) => ({ ...prev, replace_seed_catalogs: checked }))
+                }
+                label="Substituir cadastros padrão sem uso pelos do Conta Azul"
+              />
             </div>
           </div>
         )}
 
-        {step === 3 && (
+        {step === 2 && (
           <div className="space-y-4">
             <div className="flex items-center justify-between">
               <div>
                 <div className="text-xs font-semibold text-foreground">
-                  Prévia dos registros localizados no Conta Azul
+                  Prévia estimada no Conta Azul
                 </div>
                 {previewData && (
                   <div className="text-[11px] text-muted-foreground">
-                    Janela financeira: {previewData.date_from} até {previewData.date_to} · Estimativa total:{" "}
-                    <strong>{previewData.total_estimated.toLocaleString("pt-BR")}</strong> itens
+                    Período consultado: {previewData.date_from} até {previewData.date_to}
                   </div>
                 )}
               </div>
               <Button
                 type="button"
-                size="sm"
                 variant="outline"
+                size="sm"
                 disabled={previewMutation.isPending}
                 onClick={() => previewMutation.mutate()}
               >
                 <IconRefresh size={14} className="mr-1.5" />
-                Atualizar
+                Atualizar prévia
               </Button>
             </div>
 
             {previewData && (
               <div className="space-y-3">
-                {Array.isArray(previewData.warnings) && previewData.warnings.length > 0 && (
-                  <div className="space-y-1.5">
+                {previewData.warnings && previewData.warnings.length > 0 && (
+                  <div className="rounded-md border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-foreground space-y-1">
                     {previewData.warnings.map((w, idx) => (
-                      <div
-                        key={idx}
-                        className="flex items-start gap-2 rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300"
-                      >
-                        <IconAlertCircle size={15} className="mt-0.5 shrink-0" />
-                        <span>{w}</span>
-                      </div>
+                      <div key={idx}>{w}</div>
                     ))}
                   </div>
                 )}
 
-                <div className="rounded-lg border border-border divide-y divide-border bg-card">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   {Object.entries(previewData.counts).map(([key, count]) => (
-                    <div key={key} className="flex items-center justify-between px-4 py-2.5 text-xs">
+                    <div
+                      key={key}
+                      className="flex items-center justify-between rounded-md border border-border bg-card px-3 py-2 text-xs"
+                    >
                       <span className="text-foreground">{ENTITY_LABELS[key] || key}</span>
                       <span className="font-mono font-semibold text-primary">
                         {count.toLocaleString("pt-BR")}

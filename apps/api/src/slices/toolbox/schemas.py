@@ -188,7 +188,14 @@ class ToolboxContaAzulOAuthConfigUpsert(BaseModel):
 
 class ToolboxContaAzulOAuthAuthorizeRequest(BaseModel):
     connection_name: str | None = Field(default=None, max_length=160)
-    return_path: str = Field(default="/tools/conta-azul", max_length=255)
+    return_path: str = Field(default="/tools/conexoes/conta-azul", max_length=255)
+
+
+class ToolboxContaAzulManualTokenCreate(BaseModel):
+    name: str = Field(min_length=2, max_length=160)
+    access_token: str = Field(min_length=10, max_length=8000)
+    refresh_token: str | None = Field(default=None, max_length=8000)
+    expires_in: int = Field(default=3600, ge=60, le=31536000)
 
 
 class ToolboxContaAzulOAuthAuthorizeResponse(BaseModel):

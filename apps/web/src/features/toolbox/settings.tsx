@@ -13,9 +13,9 @@ export const SLICE_SETTINGS: SliceSettingsContribution = {
     },
     {
       id: "toolbox-conta-azul",
-      title: "Importar Conta Azul",
-      description: "Migração assistida via OAuth 2.0 (API v2) para Pessoas, Contas, Categorias, Rateios e Baixas.",
-      href: "/tools/conta-azul",
+      title: "Conta Azul (API v2)",
+      description: "Conexão direta, permissões granulares e importações assistidas para Pessoas e Finanças.",
+      href: "/tools/conexoes/conta-azul",
       icon: IconBuildingBank,
     },
     {

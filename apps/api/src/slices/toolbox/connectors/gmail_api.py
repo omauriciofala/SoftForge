@@ -42,7 +42,7 @@ async def _gmail_get_with_retry(
         if resp.status_code == 401:
             raise AppException(
                 message="Token Google expirado ou inválido.",
-                status_code=401,
+                status_code=422,
                 code="TOOLBOX_GMAIL_UNAUTHORIZED",
             )
         if resp.status_code in (429, 500, 502, 503, 504) and attempt < 3:

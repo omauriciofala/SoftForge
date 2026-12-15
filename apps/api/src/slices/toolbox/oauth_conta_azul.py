@@ -87,13 +87,13 @@ def build_conta_azul_authorize_url(
     workspace_id: uuid.UUID,
     user_id: uuid.UUID,
     connection_name: str | None = None,
-    return_path: str = "/tools/conta-azul",
+    return_path: str = "/tools/conexoes/conta-azul",
 ) -> str:
     """Constrói a URL de autorização OAuth 2.0 do Conta Azul com state HMAC assinado."""
     safe_return = (
         return_path.strip()
         if return_path and return_path.strip().startswith("/")
-        else "/tools/conta-azul"
+        else "/tools/conexoes/conta-azul"
     )
     state = sign_oauth_state(
         {
@@ -174,7 +174,7 @@ async def refresh_conta_azul_access_token(
     if not clean_refresh:
         raise AppException(
             message="Refresh token do Conta Azul ausente. Reconecte a empresa no ToolBox.",
-            status_code=401,
+            status_code=422,
             code="TOOLBOX_CONTA_AZUL_REFRESH_MISSING",
         )
 
@@ -192,7 +192,7 @@ async def refresh_conta_azul_access_token(
     if resp.status_code != 200:
         raise AppException(
             message="Sessão do Conta Azul expirada ou revogada. Reconecte a empresa no ToolBox.",
-            status_code=401,
+            status_code=422,
             code="TOOLBOX_CONTA_AZUL_REFRESH_FAILED",
         )
 
@@ -201,7 +201,7 @@ async def refresh_conta_azul_access_token(
     if not access_token:
         raise AppException(
             message="Resposta inválida ao renovar token do Conta Azul.",
-            status_code=401,
+            status_code=502,
             code="TOOLBOX_CONTA_AZUL_REFRESH_FAILED",
         )
 

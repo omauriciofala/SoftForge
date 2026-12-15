@@ -50,6 +50,7 @@ from src.slices.toolbox.oauth_conta_azul import (
 from src.slices.toolbox.schemas import (
     ToolboxContaAzulCapabilities,
     ToolboxContaAzulImportOptions,
+    ToolboxContaAzulManualTokenCreate,
     ToolboxContaAzulOAuthAuthorizeRequest,
     ToolboxContaAzulOAuthAuthorizeResponse,
     ToolboxContaAzulOAuthConfigRead,
@@ -410,12 +411,12 @@ async def complete_conta_azul_oauth_callback(
 ) -> tuple[str, uuid.UUID | None, str | None]:
     """Processa retorno OAuth do Conta Azul e retorna `(return_path, connection_id, error_reason)`."""
     if not state:
-        return "/tools/conta-azul", None, (error or "Parâmetro state ausente.")
+        return "/tools/conexoes/conta-azul", None, (error or "Parâmetro state ausente.")
 
     state_data = verify_oauth_state(state)
     workspace_id = uuid.UUID(str(state_data["workspace_id"]))
     user_id = uuid.UUID(str(state_data["user_id"]))
-    return_path = str(state_data.get("return_path") or "/tools/conta-azul")
+    return_path = str(state_data.get("return_path") or "/tools/conexoes/conta-azul")
     custom_name = str(state_data.get("connection_name") or "").strip()
 
     if error:
@@ -517,7 +518,7 @@ async def _build_conta_azul_client(
     if not access_token and not refresh_token:
         raise AppException(
             message="Credenciais OAuth da conexão Conta Azul estão vazias. Reconecte a empresa.",
-            status_code=401,
+            status_code=422,
             code="TOOLBOX_CONTA_AZUL_NO_CREDENTIALS",
         )
 
@@ -565,6 +566,92 @@ async def list_conta_azul_connections(
         )
     ).all()
     return [_serialize_erp_connection(row) for row in rows]
+
+
+async def create_conta_azul_manual_token_connection(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    user_id: uuid.UUID,
+    payload: ToolboxContaAzulManualTokenCreate,
+    *,
+    user_email: str | None = None,
+    request: Request | None = None,
+    transport: httpx.AsyncBaseTransport | None = None,
+) -> ToolboxErpConnectionRead:
+    """Valida um Bearer token manual na API v2 do Conta Azul e persiste a conexão criptografada."""
+    await ensure_conta_azul_enabled_and_capabilities(session, workspace_id)
+    client_id, client_secret, _ = await resolve_effective_conta_azul_oauth_credentials(
+        session, workspace_id
+    )
+
+    access_token = payload.access_token.strip()
+    if access_token.lower().startswith("bearer "):
+        access_token = access_token[7:].strip()
+    if len(access_token) < 10:
+        raise AppException(
+            message="Informe um Access Token Conta Azul válido.",
+            status_code=422,
+            code="TOOLBOX_CONTA_AZUL_INVALID_TOKEN",
+        )
+    refresh_token = (payload.refresh_token or "").strip()
+    expires_at = int(time.time()) + int(payload.expires_in or 3600)
+
+    client = ContaAzulClient(
+        access_token=access_token,
+        refresh_token=refresh_token,
+        expires_at=expires_at,
+        client_id=client_id,
+        client_secret=client_secret,
+        transport=transport,
+        base_backoff=0.01 if transport is not None else 0.5,
+    )
+    try:
+        info = await client.test_connection()
+    except Exception as exc:
+        detail = getattr(exc, "message", None) or str(exc)
+        raise AppException(
+            message=f"Token rejeitado pela API v2 do Conta Azul: {detail}",
+            status_code=400,
+            code="TOOLBOX_CONTA_AZUL_INVALID_TOKEN",
+        ) from exc
+
+    creds_payload = {
+        "access_token": access_token,
+        "refresh_token": refresh_token,
+        "expires_at": expires_at,
+        "token_type": "Bearer",
+        "auth_mode": "manual_token",
+    }
+    now = datetime.now(UTC)
+    conn = ToolboxErpConnection(
+        workspace_id=workspace_id,
+        created_by_id=user_id,
+        provider="conta_azul",
+        name=payload.name.strip()[:160],
+        company_name=str(info.get("company_name") or "API v2 Conta Azul (Token Manual)")[:255],
+        credentials_encrypted=encrypt_json(creds_payload),
+        status="connected",
+        last_tested_at=now,
+        last_error=None,
+        metadata_json={
+            "auth_mode": "manual_token",
+            "accounts_count": int(info.get("accounts_count") or 0),
+        },
+    )
+    session.add(conn)
+    await session.flush()
+    await log_audit_event(
+        action="toolbox.conta_azul.manual_token_connected",
+        resource_type="toolbox_erp_connection",
+        resource_id=str(conn.id),
+        workspace_id=workspace_id,
+        user_id=user_id,
+        user_email=user_email,
+        request=request,
+    )
+    await session.commit()
+    await session.refresh(conn)
+    return _serialize_erp_connection(conn)
 
 
 async def test_conta_azul_connection(
