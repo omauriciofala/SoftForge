@@ -481,3 +481,91 @@ async def test_toolbox_rbac_connections_oauth_and_job_lifecycle(
         f"/api/v1/workspaces/{ws_id}/toolbox/connections/{conn_data['id']}", headers=owner_headers
     )
     assert del_conn.status_code == 204
+
+
+@pytest.mark.asyncio
+async def test_google_oauth_secret_reveal_rbac_audit_and_no_global_leak(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from src.config import settings
+    from src.slices.workspaces.models import WorkspaceMember, WorkspaceRole
+
+    owner_headers, _ = await _register_and_login(
+        client, f"gsec-owner-{uuid.uuid4().hex[:6]}@sf.dev", "Owner Google"
+    )
+    ws_resp = await client.post(
+        "/api/v1/workspaces", json={"name": "WS Google Secret"}, headers=owner_headers
+    )
+    assert ws_resp.status_code == 201
+    ws_id = ws_resp.json()["id"]
+
+    monkeypatch.setattr(settings, "GOOGLE_CLIENT_ID", "global-google-cid")
+    monkeypatch.setattr(settings, "GOOGLE_CLIENT_SECRET", "global-google-secret")
+
+    cfg_before = await client.get(
+        f"/api/v1/workspaces/{ws_id}/toolbox/oauth/google/config",
+        headers=owner_headers,
+    )
+    assert cfg_before.status_code == 200
+    assert cfg_before.json()["has_workspace_secret"] is False
+
+    reveal_missing = await client.post(
+        f"/api/v1/workspaces/{ws_id}/toolbox/oauth/google/secret/reveal",
+        headers=owner_headers,
+    )
+    assert reveal_missing.status_code == 404
+    assert "global-google-secret" not in reveal_missing.text
+
+    put_res = await client.put(
+        f"/api/v1/workspaces/{ws_id}/toolbox/oauth/google/config",
+        headers=owner_headers,
+        json={
+            "client_id": "ws-google-cid.apps.googleusercontent.com",
+            "client_secret": "GOCSPX-ws-secret-777",
+            "is_enabled": True,
+        },
+    )
+    assert put_res.status_code == 200
+    assert put_res.json()["has_workspace_secret"] is True
+
+    audit_calls: list[dict[str, Any]] = []
+
+    async def _fake_audit(**kwargs: Any) -> str:
+        audit_calls.append(kwargs)
+        return "audit-google-1"
+
+    monkeypatch.setattr(toolbox_service, "log_audit_event", _fake_audit)
+
+    reveal_ok = await client.post(
+        f"/api/v1/workspaces/{ws_id}/toolbox/oauth/google/secret/reveal",
+        headers=owner_headers,
+    )
+    assert reveal_ok.status_code == 200
+    assert reveal_ok.json()["client_secret"] == "GOCSPX-ws-secret-777"
+    assert reveal_ok.headers.get("cache-control") == "no-store"
+    assert reveal_ok.headers.get("pragma") == "no-cache"
+    assert len(audit_calls) == 1
+    assert audit_calls[0]["action"] == "toolbox.google_oauth_secret.revealed"
+
+    member_headers, _ = await _register_and_login(
+        client, f"gsec-member-{uuid.uuid4().hex[:6]}@sf.dev", "Member Google"
+    )
+    me_resp = await client.get("/api/v1/auth/me", headers=member_headers)
+    assert me_resp.status_code == 200
+    member_id = me_resp.json()["id"]
+    db_session.add(
+        WorkspaceMember(
+            workspace_id=uuid.UUID(ws_id),
+            user_id=uuid.UUID(member_id),
+            role=WorkspaceRole.MEMBER,
+        )
+    )
+    await db_session.commit()
+
+    reveal_member = await client.post(
+        f"/api/v1/workspaces/{ws_id}/toolbox/oauth/google/secret/reveal",
+        headers=member_headers,
+    )
+    assert reveal_member.status_code == 403

@@ -19,9 +19,9 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from src.config import settings
 from src.core.errors import AppException, NotFoundException
 from src.core.queue import get_queue
+from src.slices.audit.service import log_audit_event
 from src.slices.toolbox.connectors.conta_azul_api import (
     ContaAzulClient,
     normalize_conta_azul_date,
@@ -48,6 +48,7 @@ from src.slices.toolbox.oauth_conta_azul import (
     resolve_effective_conta_azul_oauth_credentials,
 )
 from src.slices.toolbox.schemas import (
+    ToolboxContaAzulCapabilities,
     ToolboxContaAzulImportOptions,
     ToolboxContaAzulOAuthAuthorizeRequest,
     ToolboxContaAzulOAuthAuthorizeResponse,
@@ -60,6 +61,7 @@ from src.slices.toolbox.schemas import (
     ToolboxErpImportItemRead,
     ToolboxErpImportJobCreate,
     ToolboxErpImportJobRead,
+    ToolboxOAuthSecretRevealResponse,
 )
 
 CONTA_AZUL_BATCH_TASK_NAME = "run_toolbox_conta_azul_import_batch_task"
@@ -159,14 +161,38 @@ async def _enqueue_conta_azul_batch(job_id: uuid.UUID) -> None:
 # ----------------------------------------------------------------------
 
 
-async def get_conta_azul_oauth_config(
+_CONTA_AZUL_OPERATION_LABELS: dict[str, str] = {
+    "allow_import": "Importação de dados",
+    "allow_delta_sync": "Sincronização Delta",
+    "allow_reconcile_balances": "Reconciliação de saldos",
+    "allow_revert": "Reversão de importações",
+}
+
+_CONTA_AZUL_MODULE_LABELS: dict[str, str] = {
+    "import_pessoas": "Pessoas",
+    "import_accounts": "Contas Financeiras",
+    "import_categories": "Categorias",
+    "import_cost_centers": "Centros de Custo",
+    "import_payables": "Contas a Pagar",
+    "import_receivables": "Contas a Receber",
+}
+
+
+def parse_conta_azul_capabilities(raw: dict[str, Any] | None) -> ToolboxContaAzulCapabilities:
+    """Converte o JSON persistido de permissões do Conta Azul garantindo defaults seguros."""
+    if not isinstance(raw, dict):
+        return ToolboxContaAzulCapabilities()
+    return ToolboxContaAzulCapabilities.model_validate(raw)
+
+
+async def ensure_conta_azul_enabled_and_capabilities(
     session: AsyncSession,
     workspace_id: uuid.UUID,
-    request: Request | None = None,
-) -> ToolboxContaAzulOAuthConfigRead:
-    server_configured = bool(
-        settings.CONTA_AZUL_CLIENT_ID.strip() and settings.CONTA_AZUL_CLIENT_SECRET.strip()
-    )
+    *,
+    required_operations: tuple[str, ...] = (),
+    options: dict[str, Any] | None = None,
+) -> ToolboxContaAzulCapabilities:
+    """Valida se a integração Conta Azul está ativa no workspace e se as permissões solicitadas estão habilitadas."""
     ws_cfg = (
         await session.scalars(
             select(ToolboxWorkspaceOAuthConfig).where(
@@ -175,22 +201,76 @@ async def get_conta_azul_oauth_config(
             )
         )
     ).first()
-    ws_configured = bool(
-        ws_cfg
-        and ws_cfg.is_enabled
-        and ws_cfg.client_id.strip()
-        and (decrypt_secret(ws_cfg.client_secret_encrypted) or "").strip()
+    if ws_cfg is None:
+        raise AppException(
+            message="Configure e ative a integração Conta Azul neste workspace em /tools/conexoes/conta-azul.",
+            status_code=400,
+            code="TOOLBOX_CONTA_AZUL_OAUTH_NOT_CONFIGURED",
+        )
+    if not ws_cfg.is_enabled:
+        raise AppException(
+            message="A integração Conta Azul está desativada neste workspace.",
+            status_code=403,
+            code="TOOLBOX_CONTA_AZUL_DISABLED",
+        )
+    has_secret = bool((decrypt_secret(ws_cfg.client_secret_encrypted) or "").strip())
+    if not ws_cfg.client_id.strip() or not has_secret:
+        raise AppException(
+            message="Credenciais OAuth Conta Azul incompletas neste workspace.",
+            status_code=400,
+            code="TOOLBOX_CONTA_AZUL_OAUTH_NOT_CONFIGURED",
+        )
+
+    caps = parse_conta_azul_capabilities(ws_cfg.capabilities_json)
+    for op_key in required_operations:
+        if not getattr(caps, op_key, True):
+            label = _CONTA_AZUL_OPERATION_LABELS.get(op_key, op_key)
+            raise AppException(
+                message=f"A operação '{label}' está desabilitada nas configurações do Conta Azul deste workspace.",
+                status_code=403,
+                code="TOOLBOX_CONTA_AZUL_CAPABILITY_DISABLED",
+            )
+
+    if options is not None:
+        for mod_key, label in _CONTA_AZUL_MODULE_LABELS.items():
+            if bool(options.get(mod_key, False)) and not getattr(caps, mod_key, True):
+                raise AppException(
+                    message=f"O módulo '{label}' está desabilitado nas configurações do Conta Azul deste workspace.",
+                    status_code=403,
+                    code="TOOLBOX_CONTA_AZUL_CAPABILITY_DISABLED",
+                )
+
+    return caps
+
+
+async def get_conta_azul_oauth_config(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    request: Request | None = None,
+) -> ToolboxContaAzulOAuthConfigRead:
+    ws_cfg = (
+        await session.scalars(
+            select(ToolboxWorkspaceOAuthConfig).where(
+                ToolboxWorkspaceOAuthConfig.workspace_id == workspace_id,
+                ToolboxWorkspaceOAuthConfig.provider == "conta_azul",
+            )
+        )
+    ).first()
+    has_workspace_secret = bool(
+        ws_cfg and (decrypt_secret(ws_cfg.client_secret_encrypted) or "").strip()
     )
-    effective_client_id = (
-        ws_cfg.client_id if ws_configured and ws_cfg else (settings.CONTA_AZUL_CLIENT_ID or None)
-    )
+    saved_client_id = ws_cfg.client_id.strip() if ws_cfg and ws_cfg.client_id.strip() else None
+    ws_configured = bool(ws_cfg and ws_cfg.is_enabled and saved_client_id and has_workspace_secret)
     return ToolboxContaAzulOAuthConfigRead(
-        server_configured=server_configured,
+        server_configured=False,
         workspace_override_configured=ws_configured,
-        effective_configured=server_configured or ws_configured,
-        client_id_preview=_preview_client_id(effective_client_id),
-        is_enabled=ws_cfg.is_enabled if ws_cfg else True,
+        effective_configured=ws_configured,
+        client_id=saved_client_id,
+        client_id_preview=_preview_client_id(saved_client_id),
+        has_workspace_secret=has_workspace_secret,
+        is_enabled=ws_cfg.is_enabled if ws_cfg else False,
         redirect_uri=resolve_conta_azul_redirect_uri(request),
+        capabilities=parse_conta_azul_capabilities(ws_cfg.capabilities_json if ws_cfg else None),
     )
 
 
@@ -211,32 +291,92 @@ async def upsert_conta_azul_oauth_config(
     ).first()
     clean_client_id = payload.client_id.strip()
     clean_secret = (payload.client_secret or "").strip()
+    existing_secret = (
+        (decrypt_secret(ws_cfg.client_secret_encrypted) or "").strip() if ws_cfg else ""
+    )
+    effective_client_id = clean_client_id or (ws_cfg.client_id.strip() if ws_cfg else "")
 
-    if ws_cfg is None:
-        if not clean_secret:
+    if payload.is_enabled:
+        if len(effective_client_id) < 4:
             raise AppException(
-                message="Informe o Client Secret do Conta Azul ao criar a configuração.",
+                message="Informe o Client ID do Conta Azul (mínimo 4 caracteres) para ativar a integração.",
+                status_code=422,
+                code="TOOLBOX_OAUTH_CLIENT_ID_REQUIRED",
+            )
+        if not clean_secret and not existing_secret:
+            raise AppException(
+                message="Informe o Client Secret do Conta Azul para ativar a integração.",
                 status_code=422,
                 code="TOOLBOX_OAUTH_SECRET_REQUIRED",
             )
+
+    caps_dict = (
+        payload.capabilities.model_dump()
+        if payload.capabilities is not None
+        else (
+            parse_conta_azul_capabilities(ws_cfg.capabilities_json).model_dump()
+            if ws_cfg is not None
+            else ToolboxContaAzulCapabilities().model_dump()
+        )
+    )
+
+    if ws_cfg is None:
         ws_cfg = ToolboxWorkspaceOAuthConfig(
             workspace_id=workspace_id,
             provider="conta_azul",
-            client_id=clean_client_id,
-            client_secret_encrypted=encrypt_secret(clean_secret),
+            client_id=effective_client_id,
+            client_secret_encrypted=encrypt_secret(clean_secret) if clean_secret else None,
             is_enabled=payload.is_enabled,
+            capabilities_json=caps_dict,
             updated_by_id=user_id,
         )
         session.add(ws_cfg)
     else:
-        ws_cfg.client_id = clean_client_id
+        if clean_client_id:
+            ws_cfg.client_id = clean_client_id
         if clean_secret:
             ws_cfg.client_secret_encrypted = encrypt_secret(clean_secret)
         ws_cfg.is_enabled = payload.is_enabled
+        ws_cfg.capabilities_json = caps_dict
         ws_cfg.updated_by_id = user_id
 
     await session.commit()
     return await get_conta_azul_oauth_config(session, workspace_id, request)
+
+
+async def reveal_conta_azul_oauth_secret(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    user_id: uuid.UUID,
+    user_email: str | None,
+    request: Request | None = None,
+) -> ToolboxOAuthSecretRevealResponse:
+    """Descriptografa e retorna o Client Secret Conta Azul salvo exclusivamente no workspace."""
+    ws_cfg = (
+        await session.scalars(
+            select(ToolboxWorkspaceOAuthConfig).where(
+                ToolboxWorkspaceOAuthConfig.workspace_id == workspace_id,
+                ToolboxWorkspaceOAuthConfig.provider == "conta_azul",
+            )
+        )
+    ).first()
+    secret = (decrypt_secret(ws_cfg.client_secret_encrypted) or "").strip() if ws_cfg else ""
+    if ws_cfg is None or not secret:
+        raise AppException(
+            message="Nenhum Client Secret salvo para o Conta Azul neste workspace.",
+            status_code=404,
+            code="TOOLBOX_OAUTH_SECRET_NOT_FOUND",
+        )
+    await log_audit_event(
+        action="toolbox.conta_azul_oauth_secret.revealed",
+        resource_type="toolbox_oauth_config",
+        resource_id=str(ws_cfg.id),
+        workspace_id=workspace_id,
+        user_id=user_id,
+        user_email=user_email,
+        request=request,
+    )
+    return ToolboxOAuthSecretRevealResponse(client_secret=secret)
 
 
 async def create_conta_azul_oauth_authorize(
@@ -434,6 +574,7 @@ async def test_conta_azul_connection(
     *,
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> ToolboxErpConnectionTestResponse:
+    await ensure_conta_azul_enabled_and_capabilities(session, workspace_id)
     conn = await _get_erp_connection_or_404(session, workspace_id, connection_id)
     now = datetime.now(UTC)
     try:
@@ -486,14 +627,25 @@ async def preview_conta_azul_import(
     *,
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> ToolboxContaAzulPreviewResponse:
+    opts_dict = options.model_dump()
+    caps = await ensure_conta_azul_enabled_and_capabilities(
+        session,
+        workspace_id,
+        required_operations=("allow_import",),
+        options=opts_dict,
+    )
     conn = await _get_erp_connection_or_404(session, workspace_id, connection_id)
     client = await _build_conta_azul_client(session, conn, transport=transport)
-    opts_dict = options.model_dump()
     counts, samples = await client.preview_summary(opts_dict, sample_limit=5)
     date_from, date_to = resolve_conta_azul_date_bounds(opts_dict)
     warnings: list[str] = []
     effective_reconcile = bool(options.reconcile_balances)
-    if effective_reconcile and _is_unilateral_financial_scope(opts_dict):
+    if effective_reconcile and not caps.allow_reconcile_balances:
+        effective_reconcile = False
+        warnings.append(
+            "Reconciliação de saldos desabilitada nas permissões do Conta Azul deste workspace."
+        )
+    elif effective_reconcile and _is_unilateral_financial_scope(opts_dict):
         effective_reconcile = False
         warnings.append(
             "Conciliação automática de saldo desativada porque apenas um lado financeiro foi selecionado (Contas a Receber ou Contas a Pagar). Importe ambos juntos para conciliar o saldo inicial sem distorção."
@@ -624,8 +776,19 @@ async def create_conta_azul_job(
     *,
     enqueue: bool = True,
 ) -> ToolboxErpImportJobRead:
-    conn = await _get_erp_connection_or_404(session, workspace_id, payload.connection_id)
     opts = payload.options.model_dump()
+    req_ops: tuple[str, ...] = (
+        ("allow_import", "allow_reconcile_balances")
+        if payload.options.reconcile_balances
+        else ("allow_import",)
+    )
+    await ensure_conta_azul_enabled_and_capabilities(
+        session,
+        workspace_id,
+        required_operations=req_ops,
+        options=opts,
+    )
+    conn = await _get_erp_connection_or_404(session, workspace_id, payload.connection_id)
     stages = _build_stage_list(opts)
     if not stages:
         raise AppException(
@@ -679,6 +842,12 @@ async def resume_conta_azul_job(
     enqueue: bool = True,
 ) -> ToolboxErpImportJobRead:
     job = await _get_erp_job_or_404(session, workspace_id, job_id)
+    await ensure_conta_azul_enabled_and_capabilities(
+        session,
+        workspace_id,
+        required_operations=("allow_import",),
+        options=job.options_json or {},
+    )
     if job.status in ("paused", "failed"):
         job.status = "running"
         job.last_error = None
@@ -713,6 +882,12 @@ async def trigger_conta_azul_delta_sync(
     enqueue: bool = True,
 ) -> ToolboxErpImportJobRead:
     job = await _get_erp_job_or_404(session, workspace_id, job_id)
+    await ensure_conta_azul_enabled_and_capabilities(
+        session,
+        workspace_id,
+        required_operations=("allow_delta_sync",),
+        options=job.options_json or {},
+    )
     stages = _build_stage_list(job.options_json or {})
     job.status = "running"
     job.finished_at = None
@@ -2652,6 +2827,11 @@ async def revert_conta_azul_job(
     job_id: uuid.UUID,
 ) -> ToolboxContaAzulRevertResponse:
     """Reverte com segurança apenas registros criados por este job que não sofreram edição manual."""
+    await ensure_conta_azul_enabled_and_capabilities(
+        session,
+        workspace_id,
+        required_operations=("allow_revert",),
+    )
     job = await _get_erp_job_or_404(session, workspace_id, job_id)
     if job.status in ("pending", "running", "paused"):
         raise AppException(

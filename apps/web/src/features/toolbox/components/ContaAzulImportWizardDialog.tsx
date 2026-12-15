@@ -18,6 +18,7 @@ import { Modal } from "@/components/ui/modal";
 import { SearchableSelect, type SearchableOption } from "@/components/ui/searchable-select";
 import { Switch } from "@/components/ui/switch";
 import {
+  resolveContaAzulCapabilities,
   toolboxApi,
   toolboxKeys,
   type ToolboxContaAzulImportOptions,
@@ -146,7 +147,33 @@ export const ContaAzulImportWizardDialog: React.FC<ContaAzulImportWizardDialogPr
     () => (Array.isArray(connectionsQuery.data) ? connectionsQuery.data : []),
     [connectionsQuery.data]
   );
-  const oauthConfigured = Boolean(oauthCfgQuery.data?.effective_configured);
+  const validOAuthCfg =
+    oauthCfgQuery.data &&
+    !Array.isArray(oauthCfgQuery.data) &&
+    typeof oauthCfgQuery.data === "object" &&
+    "redirect_uri" in oauthCfgQuery.data
+      ? oauthCfgQuery.data
+      : null;
+  const oauthConfigured = Boolean(validOAuthCfg?.effective_configured);
+  const integrationExplicitlyDisabled = Boolean(validOAuthCfg && validOAuthCfg.is_enabled === false);
+  const caps = useMemo(
+    () => resolveContaAzulCapabilities(validOAuthCfg?.capabilities),
+    [validOAuthCfg]
+  );
+
+  useEffect(() => {
+    if (!open) return;
+    setOptions((prev) => ({
+      ...prev,
+      import_pessoas: caps.import_pessoas ? prev.import_pessoas : false,
+      import_accounts: caps.import_accounts ? prev.import_accounts : false,
+      import_categories: caps.import_categories ? prev.import_categories : false,
+      import_cost_centers: caps.import_cost_centers ? prev.import_cost_centers : false,
+      import_payables: caps.import_payables ? prev.import_payables : false,
+      import_receivables: caps.import_receivables ? prev.import_receivables : false,
+      reconcile_balances: caps.allow_reconcile_balances ? prev.reconcile_balances : false,
+    }));
+  }, [open, caps]);
 
   useEffect(() => {
     if (!open || selectedConnectionId || connections.length === 0) return;
@@ -176,11 +203,13 @@ export const ContaAzulImportWizardDialog: React.FC<ContaAzulImportWizardDialogPr
   });
 
   const isUnilateralFinancial = options.import_receivables !== options.import_payables;
+  const effectiveReconcileBalances =
+    caps.allow_reconcile_balances && !isUnilateralFinancial ? options.reconcile_balances : false;
 
   const effectiveOptions = useMemo<ToolboxContaAzulImportOptions>(() => {
     const base = {
       ...options,
-      reconcile_balances: isUnilateralFinancial ? false : options.reconcile_balances,
+      reconcile_balances: effectiveReconcileBalances,
     };
     if (options.period_mode !== "custom") {
       return { ...base, date_from: null, date_to: null };
@@ -190,7 +219,7 @@ export const ContaAzulImportWizardDialog: React.FC<ContaAzulImportWizardDialogPr
       date_from: brToIsoDate(dateFromBr),
       date_to: brToIsoDate(dateToBr),
     };
-  }, [options, dateFromBr, dateToBr, isUnilateralFinancial]);
+  }, [options, dateFromBr, dateToBr, effectiveReconcileBalances]);
 
   const previewMutation = useMutation({
     mutationFn: () =>
@@ -294,7 +323,7 @@ export const ContaAzulImportWizardDialog: React.FC<ContaAzulImportWizardDialogPr
               <Button
                 type="button"
                 size="sm"
-                disabled={!selectedConnectionId}
+                disabled={!selectedConnectionId || !oauthConfigured || !caps.allow_import}
                 onClick={() => {
                   setErrorMsg(null);
                   setStep(2);
@@ -308,7 +337,7 @@ export const ContaAzulImportWizardDialog: React.FC<ContaAzulImportWizardDialogPr
               <Button
                 type="button"
                 size="sm"
-                disabled={!anyBlockSelected || previewMutation.isPending}
+                disabled={!anyBlockSelected || !caps.allow_import || previewMutation.isPending}
                 onClick={() => previewMutation.mutate()}
               >
                 {previewMutation.isPending ? "Consultando Prévia..." : "Gerar Prévia"}
@@ -372,7 +401,9 @@ export const ContaAzulImportWizardDialog: React.FC<ContaAzulImportWizardDialogPr
               {!oauthConfigured ? (
                 <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-amber-500/30 bg-amber-500/10 p-3 text-xs">
                   <span>
-                    Credenciais OAuth 2.0 do Conta Azul ainda não configuradas neste workspace.
+                    {integrationExplicitlyDisabled
+                      ? "A integração Conta Azul está desativada neste workspace."
+                      : "Credenciais OAuth 2.0 do Conta Azul ainda não configuradas neste workspace."}
                   </span>
                   <Button
                     type="button"
@@ -380,10 +411,28 @@ export const ContaAzulImportWizardDialog: React.FC<ContaAzulImportWizardDialogPr
                     variant="outline"
                     onClick={() => {
                       onClose();
-                      navigate("/tools/conexoes");
+                      navigate("/tools/conexoes/conta-azul");
                     }}
                   >
                     Configurar em Conexões
+                    <IconExternalLink size={14} className="ml-1.5" />
+                  </Button>
+                </div>
+              ) : !caps.allow_import ? (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-amber-500/30 bg-amber-500/10 p-3 text-xs">
+                  <span>
+                    Importação de dados desabilitada nas permissões do Conta Azul deste workspace.
+                  </span>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      onClose();
+                      navigate("/tools/conexoes/conta-azul");
+                    }}
+                  >
+                    Ajustar Permissões
                     <IconExternalLink size={14} className="ml-1.5" />
                   </Button>
                 </div>
@@ -426,20 +475,33 @@ export const ContaAzulImportWizardDialog: React.FC<ContaAzulImportWizardDialogPr
                     ["import_payables", "Contas a Pagar + Rateios + Baixas"],
                     ["import_receivables", "Contas a Receber + Rateios + Baixas"],
                   ] as const
-                ).map(([key, label]) => (
-                  <label
-                    key={key}
-                    className="flex items-center justify-between gap-2 rounded-md border border-border bg-card px-3 py-2 text-xs cursor-pointer"
-                  >
-                    <span>{label}</span>
-                    <Switch
-                      checked={Boolean(options[key])}
-                      onCheckedChange={(checked) =>
-                        setOptions((prev) => ({ ...prev, [key]: checked }))
-                      }
-                    />
-                  </label>
-                ))}
+                ).map(([key, label]) => {
+                  const moduleAllowed = caps[key];
+                  return (
+                    <label
+                      key={key}
+                      className={`flex items-center justify-between gap-2 rounded-md border border-border bg-card px-3 py-2 text-xs ${
+                        moduleAllowed ? "cursor-pointer" : "cursor-not-allowed opacity-60"
+                      }`}
+                    >
+                      <div>
+                        <div>{label}</div>
+                        {!moduleAllowed && (
+                          <div className="text-[10px] text-muted-foreground">
+                            Desabilitado nas permissões
+                          </div>
+                        )}
+                      </div>
+                      <Switch
+                        checked={moduleAllowed ? Boolean(options[key]) : false}
+                        disabled={!moduleAllowed}
+                        onCheckedChange={(checked) =>
+                          setOptions((prev) => ({ ...prev, [key]: checked }))
+                        }
+                      />
+                    </label>
+                  );
+                })}
               </div>
             </div>
 
@@ -521,18 +583,22 @@ export const ContaAzulImportWizardDialog: React.FC<ContaAzulImportWizardDialogPr
                 <label className="flex items-center justify-between gap-2 rounded-md border border-border bg-card px-3 py-2 text-xs cursor-pointer">
                   <span>Conciliar saldo inicial das contas automaticamente</span>
                   <Switch
-                    checked={isUnilateralFinancial ? false : options.reconcile_balances}
-                    disabled={isUnilateralFinancial}
+                    checked={effectiveReconcileBalances}
+                    disabled={isUnilateralFinancial || !caps.allow_reconcile_balances}
                     onCheckedChange={(checked) =>
                       setOptions((prev) => ({ ...prev, reconcile_balances: checked }))
                     }
                   />
                 </label>
-                {isUnilateralFinancial && (
+                {!caps.allow_reconcile_balances ? (
+                  <p className="text-[11px] text-amber-600 dark:text-amber-400">
+                    Reconciliação de saldos desabilitada nas permissões do Conta Azul deste workspace.
+                  </p>
+                ) : isUnilateralFinancial ? (
                   <p className="text-[11px] text-amber-600 dark:text-amber-400">
                     Conciliação de saldo desativada ao importar apenas um lado (Receber ou Pagar) para evitar distorção do saldo inicial.
                   </p>
-                )}
+                ) : null}
               </div>
             </div>
 

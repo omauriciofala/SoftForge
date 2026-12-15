@@ -14,8 +14,13 @@ class ToolboxGoogleOAuthConfigRead(BaseModel):
     workspace_override_configured: bool
     effective_configured: bool
     client_id_preview: str | None = None
+    has_workspace_secret: bool = False
     is_enabled: bool = True
     redirect_uri: str
+
+
+class ToolboxOAuthSecretRevealResponse(BaseModel):
+    client_secret: str
 
 
 class ToolboxGoogleOAuthConfigUpsert(BaseModel):
@@ -147,19 +152,38 @@ class ToolboxMailImportItemRead(BaseModel):
 # ----------------------------------------------------------------------
 
 
+class ToolboxContaAzulCapabilities(BaseModel):
+    import_pessoas: bool = True
+    import_accounts: bool = True
+    import_categories: bool = True
+    import_cost_centers: bool = True
+    import_payables: bool = True
+    import_receivables: bool = True
+    allow_import: bool = True
+    allow_delta_sync: bool = True
+    allow_reconcile_balances: bool = True
+    allow_revert: bool = True
+
+
 class ToolboxContaAzulOAuthConfigRead(BaseModel):
     server_configured: bool
     workspace_override_configured: bool
     effective_configured: bool
+    client_id: str | None = None
     client_id_preview: str | None = None
+    has_workspace_secret: bool = False
     is_enabled: bool = True
     redirect_uri: str
+    capabilities: ToolboxContaAzulCapabilities = Field(
+        default_factory=ToolboxContaAzulCapabilities
+    )
 
 
 class ToolboxContaAzulOAuthConfigUpsert(BaseModel):
-    client_id: str = Field(min_length=4, max_length=255)
+    client_id: str = Field(default="", max_length=255)
     client_secret: str | None = Field(default=None, max_length=512)
     is_enabled: bool = True
+    capabilities: ToolboxContaAzulCapabilities | None = None
 
 
 class ToolboxContaAzulOAuthAuthorizeRequest(BaseModel):

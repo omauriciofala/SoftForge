@@ -23,8 +23,13 @@ export interface ToolboxGoogleOAuthConfig {
   workspace_override_configured: boolean;
   effective_configured: boolean;
   client_id_preview?: string | null;
+  has_workspace_secret?: boolean;
   is_enabled: boolean;
   redirect_uri: string;
+}
+
+export interface ToolboxOAuthSecretRevealResponse {
+  client_secret: string;
 }
 
 export interface ToolboxGoogleOAuthConfigUpsert {
@@ -129,19 +134,58 @@ export interface ToolboxMailImportItem {
   created_at: string;
 }
 
+export interface ToolboxContaAzulCapabilities {
+  import_pessoas: boolean;
+  import_accounts: boolean;
+  import_categories: boolean;
+  import_cost_centers: boolean;
+  import_payables: boolean;
+  import_receivables: boolean;
+  allow_import: boolean;
+  allow_delta_sync: boolean;
+  allow_reconcile_balances: boolean;
+  allow_revert: boolean;
+}
+
+export const DEFAULT_CONTA_AZUL_CAPABILITIES: ToolboxContaAzulCapabilities = {
+  import_pessoas: true,
+  import_accounts: true,
+  import_categories: true,
+  import_cost_centers: true,
+  import_payables: true,
+  import_receivables: true,
+  allow_import: true,
+  allow_delta_sync: true,
+  allow_reconcile_balances: true,
+  allow_revert: true,
+};
+
+export function resolveContaAzulCapabilities(
+  raw?: Partial<ToolboxContaAzulCapabilities> | null
+): ToolboxContaAzulCapabilities {
+  return {
+    ...DEFAULT_CONTA_AZUL_CAPABILITIES,
+    ...(raw || {}),
+  };
+}
+
 export interface ToolboxContaAzulOAuthConfig {
   server_configured: boolean;
   workspace_override_configured: boolean;
   effective_configured: boolean;
+  client_id?: string | null;
   client_id_preview?: string | null;
+  has_workspace_secret?: boolean;
   is_enabled: boolean;
   redirect_uri: string;
+  capabilities?: ToolboxContaAzulCapabilities;
 }
 
 export interface ToolboxContaAzulOAuthConfigUpsert {
   client_id: string;
   client_secret?: string;
   is_enabled: boolean;
+  capabilities?: ToolboxContaAzulCapabilities;
 }
 
 export interface ToolboxContaAzulOAuthAuthorizeResponse {
@@ -298,6 +342,13 @@ export const toolboxApi = {
     return res.data;
   },
 
+  async revealGoogleOAuthSecret(wsId: string): Promise<ToolboxOAuthSecretRevealResponse> {
+    const res = await AXIOS_INSTANCE.post<ToolboxOAuthSecretRevealResponse>(
+      `${toolboxBase(wsId)}/oauth/google/secret/reveal`
+    );
+    return res.data;
+  },
+
   async authorizeGoogleOAuth(
     wsId: string,
     payload: { connection_name?: string; return_path?: string }
@@ -426,6 +477,13 @@ export const toolboxApi = {
     const res = await AXIOS_INSTANCE.put<ToolboxContaAzulOAuthConfig>(
       `${toolboxBase(wsId)}/oauth/conta-azul/config`,
       payload
+    );
+    return res.data;
+  },
+
+  async revealContaAzulOAuthSecret(wsId: string): Promise<ToolboxOAuthSecretRevealResponse> {
+    const res = await AXIOS_INSTANCE.post<ToolboxOAuthSecretRevealResponse>(
+      `${toolboxBase(wsId)}/oauth/conta-azul/secret/reveal`
     );
     return res.data;
   },

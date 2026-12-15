@@ -38,6 +38,7 @@ from src.slices.toolbox.schemas import (
     ToolboxMailImportItemRead,
     ToolboxMailImportJobCreate,
     ToolboxMailImportJobRead,
+    ToolboxOAuthSecretRevealResponse,
     ToolboxTargetAccountItem,
 )
 from src.slices.workspaces.dependencies import require_workspace_role
@@ -81,6 +82,23 @@ async def upsert_google_oauth_config(
     _ = membership
     return await service.upsert_google_oauth_config(
         db, workspace_id, current_user.id, payload, request
+    )
+
+
+@router.post("/oauth/google/secret/reveal", response_model=ToolboxOAuthSecretRevealResponse)
+async def reveal_google_oauth_secret(
+    workspace_id: uuid.UUID,
+    request: Request,
+    response: Response,
+    current_user: Annotated[User, Depends(get_current_user)],
+    membership: Annotated[WorkspaceMember, Depends(_ADMIN_ROLES)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ToolboxOAuthSecretRevealResponse:
+    _ = membership
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Pragma"] = "no-cache"
+    return await service.reveal_google_oauth_secret(
+        db, workspace_id, current_user.id, current_user.email, request
     )
 
 
@@ -299,6 +317,23 @@ async def upsert_conta_azul_oauth_config(
     _ = membership
     return await conta_azul_service.upsert_conta_azul_oauth_config(
         db, workspace_id, current_user.id, payload, request
+    )
+
+
+@router.post("/oauth/conta-azul/secret/reveal", response_model=ToolboxOAuthSecretRevealResponse)
+async def reveal_conta_azul_oauth_secret(
+    workspace_id: uuid.UUID,
+    request: Request,
+    response: Response,
+    current_user: Annotated[User, Depends(get_current_user)],
+    membership: Annotated[WorkspaceMember, Depends(_ADMIN_ROLES)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ToolboxOAuthSecretRevealResponse:
+    _ = membership
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Pragma"] = "no-cache"
+    return await conta_azul_service.reveal_conta_azul_oauth_secret(
+        db, workspace_id, current_user.id, current_user.email, request
     )
 
 
