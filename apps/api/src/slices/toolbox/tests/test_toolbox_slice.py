@@ -3,9 +3,11 @@
 
 from __future__ import annotations
 
+import imaplib
 import uuid
 from typing import Any
 
+import httpx
 import pytest
 from httpx import AsyncClient
 from sqlalchemy import select
@@ -13,12 +15,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.errors import AppException
 from src.slices.toolbox import crypto as toolbox_crypto
+from src.slices.toolbox import oauth_google
 from src.slices.toolbox import service as toolbox_service
 from src.slices.toolbox.connectors import FetchedEmail
+from src.slices.toolbox.connectors.gmail_api import _gmail_get_with_retry
 from src.slices.toolbox.connectors.imap_connector import (
     decode_imap_utf7,
     imap_flags_to_jmap_keywords,
     imap_internaldate_to_iso,
+    normalize_imap_password,
     parse_gmail_labels,
 )
 from src.slices.toolbox.models import ToolboxMailConnection
@@ -569,3 +574,171 @@ async def test_google_oauth_secret_reveal_rbac_audit_and_no_global_leak(
         headers=member_headers,
     )
     assert reveal_member.status_code == 403
+
+
+def test_normalize_imap_password_for_gmail_app_password() -> None:
+    assert normalize_imap_password("imap.gmail.com", "fjdr bwyk gbiy ooop") == "fjdrbwykgbiyooop"
+    assert (
+        normalize_imap_password("IMAP.GOOGLEMAIL.COM", " abcd efgh ijkl mnop ")
+        == "abcdefghijklmnop"
+    )
+    assert normalize_imap_password("imap.gmail.com", "SenhaComum#2026") == "SenhaComum#2026"
+    assert (
+        normalize_imap_password("imap.zoho.com", "fjdr bwyk gbiy ooop")
+        == "fjdr bwyk gbiy ooop"
+    )
+
+
+@pytest.mark.asyncio
+async def test_imap_auth_failure_returns_422_and_normalizes_gmail_app_password(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    owner_headers, ws_id = await _register_and_login(
+        client,
+        f"imap422-{uuid.uuid4().hex[:6]}@sf.dev",
+        "Owner IMAP 422",
+        create_workspace=True,
+    )
+
+    class _FakeImapSslFail:
+        def __init__(self, host: str, port: int, ssl_context: Any = None, timeout: int = 25) -> None:
+            self.host = host
+            self.port = port
+
+        def login(self, user: str, password: str) -> tuple[str, list[bytes]]:
+            raise imaplib.IMAP4.error(b"[AUTHENTICATIONFAILED] Invalid credentials (Failure)")
+
+        def logout(self) -> tuple[str, list[bytes]]:
+            return "BYE", []
+
+    monkeypatch.setattr(imaplib, "IMAP4_SSL", _FakeImapSslFail)
+
+    fail_resp = await client.post(
+        f"/api/v1/workspaces/{ws_id}/toolbox/connections/imap",
+        headers=owner_headers,
+        json={
+            "name": "Gmail Workspace",
+            "provider": "gmail_imap",
+            "source_email": "milena@redepronta.com",
+            "password": "SenhaComum#2026",
+            "imap_host": "imap.gmail.com",
+            "imap_port": 993,
+            "imap_security": "ssl",
+            "test_on_create": True,
+        },
+    )
+    assert fail_resp.status_code == 422, fail_resp.text
+    fail_body = fail_resp.json()
+    assert fail_body["error"] == "TOOLBOX_IMAP_AUTH_FAILED"
+    assert "Senha de App" in fail_body["message"]
+
+    captured_passwords: list[str] = []
+
+    async def _fake_test_imap(**kwargs: Any) -> tuple[list[ToolboxFolderInfo], int, bool]:
+        captured_passwords.append(str(kwargs["password"]))
+        return (
+            [ToolboxFolderInfo(id="INBOX", name="INBOX", role="inbox", messages_total=1)],
+            1,
+            True,
+        )
+
+    monkeypatch.setattr(toolbox_service, "test_and_list_imap_folders", _fake_test_imap)
+
+    ok_resp = await client.post(
+        f"/api/v1/workspaces/{ws_id}/toolbox/connections/imap",
+        headers=owner_headers,
+        json={
+            "name": "Gmail App Password",
+            "provider": "gmail_imap",
+            "source_email": "milena@redepronta.com",
+            "password": "abcd efgh ijkl mnop",
+            "imap_host": "imap.gmail.com",
+            "imap_port": 993,
+            "imap_security": "ssl",
+            "test_on_create": True,
+        },
+    )
+    assert ok_resp.status_code == 201, ok_resp.text
+    assert captured_passwords == ["abcdefghijklmnop"]
+
+    db_conn = (
+        await db_session.scalars(
+            select(ToolboxMailConnection).where(
+                ToolboxMailConnection.id == uuid.UUID(ok_resp.json()["id"])
+            )
+        )
+    ).first()
+    assert db_conn is not None
+    decrypted = toolbox_crypto.decrypt_json(db_conn.credentials_encrypted or "")
+    assert decrypted["password"] == "abcdefghijklmnop"
+
+
+@pytest.mark.asyncio
+async def test_google_and_gmail_upstream_auth_failures_never_return_401(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def _handler_401(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(401, json={"error": {"message": "Invalid Credentials"}})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(_handler_401)) as fake_client:
+        with pytest.raises(AppException) as gmail_exc:
+            await _gmail_get_with_retry(
+                fake_client,
+                "https://gmail.googleapis.com/gmail/v1/users/me/labels",
+                "expired-token",
+            )
+    assert gmail_exc.value.status_code == 422
+    assert gmail_exc.value.code == "TOOLBOX_GMAIL_UNAUTHORIZED"
+
+    with pytest.raises(AppException) as missing_exc:
+        await oauth_google.refresh_google_access_token(
+            refresh_token="   ",
+            client_id="cid",
+            client_secret="sec",
+        )
+    assert missing_exc.value.status_code == 422
+    assert missing_exc.value.code == "TOOLBOX_GOOGLE_REFRESH_MISSING"
+
+    class _FakeHttpClient:
+        def __init__(self, status_code: int, payload: dict[str, Any]) -> None:
+            self._status = status_code
+            self._payload = payload
+
+        async def __aenter__(self) -> _FakeHttpClient:
+            return self
+
+        async def __aexit__(self, *args: Any) -> None:
+            return None
+
+        async def post(self, *args: Any, **kwargs: Any) -> httpx.Response:
+            return httpx.Response(self._status, json=self._payload)
+
+    monkeypatch.setattr(
+        httpx,
+        "AsyncClient",
+        lambda *_args, **_kwargs: _FakeHttpClient(400, {"error": "invalid_grant"}),
+    )
+    with pytest.raises(AppException) as revoked_exc:
+        await oauth_google.refresh_google_access_token(
+            refresh_token="refresh-123",
+            client_id="cid",
+            client_secret="sec",
+        )
+    assert revoked_exc.value.status_code == 422
+    assert revoked_exc.value.code == "TOOLBOX_GOOGLE_REFRESH_FAILED"
+
+    monkeypatch.setattr(
+        httpx,
+        "AsyncClient",
+        lambda *_args, **_kwargs: _FakeHttpClient(200, {"expires_in": 3600}),
+    )
+    with pytest.raises(AppException) as invalid_exc:
+        await oauth_google.refresh_google_access_token(
+            refresh_token="refresh-123",
+            client_id="cid",
+            client_secret="sec",
+        )
+    assert invalid_exc.value.status_code == 502
+    assert invalid_exc.value.code == "TOOLBOX_GOOGLE_REFRESH_FAILED"

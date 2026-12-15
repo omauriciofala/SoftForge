@@ -15,6 +15,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.config import settings
+from src.core.errors import AppException
 from src.slices.financas.models import (
     FinancasCategory,
     FinancasEntry,
@@ -23,7 +24,7 @@ from src.slices.financas.models import (
 )
 from src.slices.financas.service import list_accounts_overview
 from src.slices.pessoas.models import PessoasPerson
-from src.slices.toolbox import conta_azul_service
+from src.slices.toolbox import conta_azul_service, oauth_conta_azul
 from src.slices.toolbox.connectors.conta_azul_api import ContaAzulClient
 from src.slices.toolbox.crypto import decrypt_json, encrypt_json
 from src.slices.toolbox.models import ToolboxErpConnection
@@ -1132,3 +1133,55 @@ async def test_conta_azul_no_global_fallback_secret_reveal_audit_and_capabilitie
     )
     assert reenable_res.status_code == 200
     assert reenable_res.json()["effective_configured"] is True
+
+
+@pytest.mark.asyncio
+async def test_conta_azul_auth_failures_return_422_or_502_never_401(
+    db_session: AsyncSession,
+) -> None:
+    with pytest.raises(AppException) as missing_exc:
+        await oauth_conta_azul.refresh_conta_azul_access_token(
+            refresh_token="   ",
+            client_id="ca-cid",
+            client_secret="ca-sec",
+        )
+    assert missing_exc.value.status_code == 422
+    assert missing_exc.value.code == "TOOLBOX_CONTA_AZUL_REFRESH_MISSING"
+
+    revoked_transport = httpx.MockTransport(
+        lambda _req: httpx.Response(400, json={"error": "invalid_grant"})
+    )
+    with pytest.raises(AppException) as revoked_exc:
+        await oauth_conta_azul.refresh_conta_azul_access_token(
+            refresh_token="ca-refresh",
+            client_id="ca-cid",
+            client_secret="ca-sec",
+            transport=revoked_transport,
+        )
+    assert revoked_exc.value.status_code == 422
+    assert revoked_exc.value.code == "TOOLBOX_CONTA_AZUL_REFRESH_FAILED"
+
+    invalid_transport = httpx.MockTransport(
+        lambda _req: httpx.Response(200, json={"expires_in": 3600})
+    )
+    with pytest.raises(AppException) as invalid_exc:
+        await oauth_conta_azul.refresh_conta_azul_access_token(
+            refresh_token="ca-refresh",
+            client_id="ca-cid",
+            client_secret="ca-sec",
+            transport=invalid_transport,
+        )
+    assert invalid_exc.value.status_code == 502
+    assert invalid_exc.value.code == "TOOLBOX_CONTA_AZUL_REFRESH_FAILED"
+
+    empty_conn = ToolboxErpConnection(
+        workspace_id=uuid.uuid4(),
+        provider="conta_azul",
+        name="Sem Credenciais",
+        credentials_encrypted=encrypt_json({}),
+        status="connected",
+    )
+    with pytest.raises(AppException) as no_creds_exc:
+        await conta_azul_service._build_conta_azul_client(db_session, empty_conn)
+    assert no_creds_exc.value.status_code == 422
+    assert no_creds_exc.value.code == "TOOLBOX_CONTA_AZUL_NO_CREDENTIALS"

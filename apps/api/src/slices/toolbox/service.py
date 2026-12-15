@@ -21,6 +21,7 @@ from src.slices.toolbox.connectors import FetchedEmail
 from src.slices.toolbox.connectors.gmail_api import fetch_gmail_api_batch, list_gmail_labels
 from src.slices.toolbox.connectors.imap_connector import (
     fetch_imap_batch,
+    normalize_imap_password,
     test_and_list_imap_folders,
 )
 from src.slices.toolbox.crypto import (
@@ -413,6 +414,7 @@ async def create_imap_connection(
 ) -> ToolboxMailConnectionRead:
     clean_email = str(payload.source_email).strip().lower()
     clean_host = payload.imap_host.strip()
+    clean_password = normalize_imap_password(clean_host, payload.password)
     folders_data: list[dict[str, Any]] = []
     tested_at: datetime | None = None
 
@@ -422,7 +424,7 @@ async def create_imap_connection(
             port=payload.imap_port,
             security=payload.imap_security,
             email_addr=clean_email,
-            password=payload.password,
+            password=clean_password,
         )
         folders_data = [f.model_dump() for f in folders]
         tested_at = datetime.now(UTC)
@@ -436,7 +438,7 @@ async def create_imap_connection(
         imap_host=clean_host,
         imap_port=payload.imap_port,
         imap_security=payload.imap_security,
-        credentials_encrypted=encrypt_json({"password": payload.password}),
+        credentials_encrypted=encrypt_json({"password": clean_password}),
         status="connected",
         last_tested_at=tested_at,
         last_error=None,
@@ -525,12 +527,14 @@ async def test_connection(
                     status_code=400,
                     code="TOOLBOX_IMAP_CREDENTIALS_MISSING",
                 )
+            effective_host = conn.imap_host or "imap.gmail.com"
+            effective_password = normalize_imap_password(effective_host, password)
             folders, estimated, supports_gm = await test_and_list_imap_folders(
-                host=conn.imap_host or "imap.gmail.com",
+                host=effective_host,
                 port=conn.imap_port,
                 security=conn.imap_security,
                 email_addr=conn.source_email,
-                password=password,
+                password=effective_password,
             )
             mode_label = "Gmail X-GM-EXT-1" if supports_gm else "IMAP padrão"
             msg = f"Conexão {mode_label} validada ({len(folders)} pastas encontradas)."

@@ -826,4 +826,82 @@ describe("ToolBox — Rotas /api/v1, Resiliência e Telas", () => {
     expect(screen.queryByRole("button", { name: /Reverter Importação/i })).toBeNull();
     drw.unmount();
   });
+
+  it("exibe erro 422 orientado dentro do MailImportWizardDialog sem fechar o modal e limpa erro ao editar ou trocar modo", async () => {
+    const { MailImportWizardDialog } = await import("../components/MailImportWizardDialog");
+
+    mockGet.mockImplementation(async (url: string) => {
+      if (url.endsWith("/oauth/google/config")) {
+        return {
+          data: {
+            server_configured: false,
+            workspace_override_configured: false,
+            effective_configured: false,
+            is_enabled: true,
+            redirect_uri: "https://sf.redepronta.com/api/v1/toolbox/oauth/google/callback",
+          },
+        };
+      }
+      return { data: [] };
+    });
+
+    const orientedMsg =
+      "O Google Workspace/Gmail recusou a autenticação IMAP. Senhas comuns da conta Google não funcionam mais no IMAP: gere uma Senha de App de 16 caracteres.";
+    mockPost.mockRejectedValueOnce({
+      response: {
+        status: 422,
+        data: {
+          error: "TOOLBOX_IMAP_AUTH_FAILED",
+          message: orientedMsg,
+        },
+      },
+    });
+
+    const onClose = vi.fn();
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const wiz = render(
+      <QueryClientProvider client={qc}>
+        <MailImportWizardDialog open={true} onClose={onClose} workspaceId="ws-tb-1" />
+      </QueryClientProvider>
+    );
+
+    const emailInput = await screen.findByPlaceholderText("nome@empresa.com.br");
+    const passwordInput = screen.getByPlaceholderText("xxxx xxxx xxxx xxxx");
+    fireEvent.change(emailInput, { target: { value: "milena@redepronta.com" } });
+    fireEvent.change(passwordInput, { target: { value: "SenhaComum#2026" } });
+    fireEvent.click(screen.getByRole("button", { name: /Conectar & Testar/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText(orientedMsg)).toBeTruthy();
+    });
+    expect(onClose).not.toHaveBeenCalled();
+
+    // Editar senha limpa o erro exibido
+    fireEvent.change(passwordInput, { target: { value: "fjdr bwyk gbiy ooop" } });
+    await waitFor(() => {
+      expect(screen.queryByText(orientedMsg)).toBeNull();
+    });
+
+    // Novo erro exibido e limpo ao alternar para Google OAuth 2.0
+    mockPost.mockRejectedValueOnce({
+      response: {
+        status: 422,
+        data: {
+          error: "TOOLBOX_IMAP_AUTH_FAILED",
+          message: orientedMsg,
+        },
+      },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Conectar & Testar/i }));
+    await waitFor(() => {
+      expect(screen.getByText(orientedMsg)).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /Google OAuth 2\.0/i }));
+    await waitFor(() => {
+      expect(screen.queryByText(orientedMsg)).toBeNull();
+    });
+
+    wiz.unmount();
+  });
 });

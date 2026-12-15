@@ -23,6 +23,7 @@ import { SearchableSelect } from "@/components/ui/searchable-select";
 import { Switch } from "@/components/ui/switch";
 import {
   formatProviderLabel,
+  getToolboxErrorMessage,
   toolboxApi,
   toolboxKeys,
   type ToolboxConnectionTestResponse,
@@ -76,8 +77,13 @@ const IMAP_PRESETS: Record<
 };
 
 function extractErrorMsg(err: unknown, fallback: string): string {
-  const anyErr = err as { response?: { data?: { message?: string; detail?: string } }; message?: string };
-  return anyErr?.response?.data?.message || anyErr?.response?.data?.detail || anyErr?.message || fallback;
+  const apiMsg = getToolboxErrorMessage(err, "");
+  if (apiMsg) return apiMsg;
+  const anyErr = err as { response?: unknown; message?: string };
+  if (!anyErr?.response && typeof anyErr?.message === "string" && anyErr.message.trim()) {
+    return anyErr.message.trim();
+  }
+  return fallback;
 }
 
 export const MailImportWizardDialog: React.FC<MailImportWizardDialogProps> = ({
@@ -433,7 +439,10 @@ export const MailImportWizardDialog: React.FC<MailImportWizardDialogProps> = ({
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
               <button
                 type="button"
-                onClick={() => setAuthMode("imap")}
+                onClick={() => {
+                  setAuthMode("imap");
+                  setErrorMsg(null);
+                }}
                 className={`flex flex-col items-start gap-1 rounded-lg border p-3 text-left transition-colors ${
                   authMode === "imap"
                     ? "border-primary bg-primary/5"
@@ -449,7 +458,10 @@ export const MailImportWizardDialog: React.FC<MailImportWizardDialogProps> = ({
 
               <button
                 type="button"
-                onClick={() => setAuthMode("oauth")}
+                onClick={() => {
+                  setAuthMode("oauth");
+                  setErrorMsg(null);
+                }}
                 className={`flex flex-col items-start gap-1 rounded-lg border p-3 text-left transition-colors ${
                   authMode === "oauth"
                     ? "border-primary bg-primary/5"
@@ -465,7 +477,10 @@ export const MailImportWizardDialog: React.FC<MailImportWizardDialogProps> = ({
 
               <button
                 type="button"
-                onClick={() => setAuthMode("existing")}
+                onClick={() => {
+                  setAuthMode("existing");
+                  setErrorMsg(null);
+                }}
                 disabled={connections.length === 0}
                 className={`flex flex-col items-start gap-1 rounded-lg border p-3 text-left transition-colors disabled:opacity-50 ${
                   authMode === "existing"
@@ -519,7 +534,10 @@ export const MailImportWizardDialog: React.FC<MailImportWizardDialogProps> = ({
                       type="email"
                       placeholder="nome@empresa.com.br"
                       value={sourceEmail}
-                      onChange={(e) => setSourceEmail(e.target.value)}
+                      onChange={(e) => {
+                        setSourceEmail(e.target.value);
+                        if (errorMsg) setErrorMsg(null);
+                      }}
                     />
                   </div>
                   <div className="space-y-1">
@@ -530,7 +548,10 @@ export const MailImportWizardDialog: React.FC<MailImportWizardDialogProps> = ({
                       type="password"
                       placeholder="xxxx xxxx xxxx xxxx"
                       value={imapPassword}
-                      onChange={(e) => setImapPassword(e.target.value)}
+                      onChange={(e) => {
+                        setImapPassword(e.target.value);
+                        if (errorMsg) setErrorMsg(null);
+                      }}
                     />
                   </div>
                 </div>
@@ -563,8 +584,10 @@ export const MailImportWizardDialog: React.FC<MailImportWizardDialogProps> = ({
 
                 {imapPreset === "gmail" && (
                   <p className="text-[11px] text-muted-foreground">
-                    No Google Workspace, ative o acesso IMAP nas configurações do Gmail e gere uma{" "}
-                    <strong>Senha de App</strong> em Segurança da Conta Google (2FA ativo).
+                    A senha comum da conta Google não funciona no IMAP. No Google Workspace/Gmail,
+                    ative a verificação em 2 etapas (2FA) e o acesso IMAP nas configurações do Gmail,
+                    depois gere uma <strong>Senha de App de 16 caracteres</strong> em Segurança da
+                    Conta Google (espaços colados são removidos automaticamente).
                   </p>
                 )}
               </div>
