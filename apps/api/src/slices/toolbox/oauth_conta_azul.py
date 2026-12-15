@@ -87,13 +87,13 @@ def build_conta_azul_authorize_url(
     workspace_id: uuid.UUID,
     user_id: uuid.UUID,
     connection_name: str | None = None,
-    return_path: str = "/tools/conta-azul",
+    return_path: str = "/tools/conexoes/conta-azul",
 ) -> str:
     """Constrói a URL de autorização OAuth 2.0 do Conta Azul com state HMAC assinado."""
     safe_return = (
         return_path.strip()
         if return_path and return_path.strip().startswith("/")
-        else "/tools/conta-azul"
+        else "/tools/conexoes/conta-azul"
     )
     state = sign_oauth_state(
         {

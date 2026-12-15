@@ -360,13 +360,16 @@ async def test_conta_azul_oauth_config_coexists_with_google_and_rbac(
     assert ca_put.json()["workspace_override_configured"] is True
     assert "/toolbox/oauth/conta-azul/callback" in ca_put.json()["redirect_uri"]
 
-    # URL de autorização gerada corretamente
+    # URL de autorização gerada corretamente com Cognito oauth2/authorize e default /tools/conexoes/conta-azul
     auth_res = await client.post(
         f"/api/v1/workspaces/{ws_id}/toolbox/oauth/conta-azul/authorize",
-        json={"connection_name": "Empresa Teste CA", "return_path": "/tools/conta-azul"},
+        json={"connection_name": "Empresa Teste CA"},
         headers=headers,
     )
     assert auth_res.status_code == 200
+    assert auth_res.json()["authorization_url"].startswith(
+        "https://auth.contaazul.com/oauth2/authorize?"
+    )
     assert "client_id=ca-cid-98765" in auth_res.json()["authorization_url"]
 
     # RBAC: outro usuário sem papel ADMIN no workspace recebe 403
@@ -924,7 +927,7 @@ async def test_conta_azul_no_global_fallback_secret_reveal_audit_and_capabilitie
     # Authorize falha sem override no workspace (sem fallback global)
     auth_missing = await client.post(
         f"/api/v1/workspaces/{ws_id}/toolbox/oauth/conta-azul/authorize",
-        json={"return_path": "/tools/conta-azul"},
+        json={"return_path": "/tools/conexoes/conta-azul"},
         headers=owner_headers,
     )
     assert auth_missing.status_code == 400
@@ -1112,7 +1115,7 @@ async def test_conta_azul_no_global_fallback_secret_reveal_audit_and_capabilitie
 
     auth_disabled = await client.post(
         f"/api/v1/workspaces/{ws_id}/toolbox/oauth/conta-azul/authorize",
-        json={"return_path": "/tools/conta-azul"},
+        json={"return_path": "/tools/conexoes/conta-azul"},
         headers=owner_headers,
     )
     assert auth_disabled.status_code == 403
@@ -1185,3 +1188,146 @@ async def test_conta_azul_auth_failures_return_422_or_502_never_401(
         await conta_azul_service._build_conta_azul_client(db_session, empty_conn)
     assert no_creds_exc.value.status_code == 422
     assert no_creds_exc.value.code == "TOOLBOX_CONTA_AZUL_NO_CREDENTIALS"
+
+
+@pytest.mark.asyncio
+async def test_conta_azul_manual_token_connection_validation_rbac_and_oauth_url(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from src.slices.toolbox.schemas import ToolboxContaAzulManualTokenCreate
+
+    ws_id, owner_headers, owner_id = await _register_and_create_ws(client, "manual_tok")
+    ws_uuid = uuid.UUID(ws_id)
+    user_uuid = uuid.UUID(owner_id)
+
+    # Habilita integração Conta Azul no workspace
+    put_res = await client.put(
+        f"/api/v1/workspaces/{ws_id}/toolbox/oauth/conta-azul/config",
+        json={"client_id": "ca-manual-cid", "client_secret": "ca-manual-sec", "is_enabled": True},
+        headers=owner_headers,
+    )
+    assert put_res.status_code == 200
+
+    # OAuth authorize usa /oauth2/authorize e default /tools/conexoes/conta-azul
+    auth_res = await client.post(
+        f"/api/v1/workspaces/{ws_id}/toolbox/oauth/conta-azul/authorize",
+        json={"connection_name": "Empresa Cognito"},
+        headers=owner_headers,
+    )
+    assert auth_res.status_code == 200
+    assert auth_res.json()["authorization_url"].startswith(
+        "https://auth.contaazul.com/oauth2/authorize?"
+    )
+
+    seen_auth_headers: list[str] = []
+
+    def _manual_handler(request: httpx.Request) -> httpx.Response:
+        auth = request.headers.get("Authorization", "")
+        seen_auth_headers.append(auth)
+        if request.url.path == "/v1/conta-financeira":
+            if auth == "Bearer token-manual-valido":
+                return httpx.Response(
+                    200,
+                    json={
+                        "itens": [{"id": "acc-m1", "nome": "Banco Manual", "empresa": "Empresa Manual LTDA"}],
+                        "itens_totais": 1,
+                    },
+                )
+            return httpx.Response(401, json={"error": "invalid_token"})
+        return httpx.Response(404, json={"error": "not_found"})
+
+    mock_transport = httpx.MockTransport(_manual_handler)
+
+    # 1. Serviço direto rejeita token inválido sem gravar
+    with pytest.raises(AppException) as invalid_exc:
+        await conta_azul_service.create_conta_azul_manual_token_connection(
+            db_session,
+            ws_uuid,
+            user_uuid,
+            ToolboxContaAzulManualTokenCreate(
+                name="Token Inválido",
+                access_token="token-ruim",
+            ),
+            transport=mock_transport,
+        )
+    assert invalid_exc.value.status_code == 400
+    assert invalid_exc.value.code == "TOOLBOX_CONTA_AZUL_INVALID_TOKEN"
+
+    # 2. HTTP endpoint usa mock_transport no ContaAzulClient
+    real_client_cls = ContaAzulClient
+
+    class _PatchedContaAzulClient(real_client_cls):  # type: ignore[misc]
+        def __init__(self, **kwargs: Any) -> None:
+            if kwargs.get("transport") is None:
+                kwargs["transport"] = mock_transport
+            super().__init__(**kwargs)
+
+    monkeypatch.setattr(conta_azul_service, "ContaAzulClient", _PatchedContaAzulClient)
+
+    bad_http = await client.post(
+        f"/api/v1/workspaces/{ws_id}/toolbox/conta-azul/connections/manual-token",
+        json={"name": "Conexão Quebrada", "access_token": "Bearer token-invalido"},
+        headers=owner_headers,
+    )
+    assert bad_http.status_code == 400
+    assert bad_http.json()["error"] == "TOOLBOX_CONTA_AZUL_INVALID_TOKEN"
+
+    list_before = await client.get(
+        f"/api/v1/workspaces/{ws_id}/toolbox/conta-azul/connections",
+        headers=owner_headers,
+    )
+    assert list_before.status_code == 200
+    assert list_before.json() == []
+
+    # 3. Token válido (com prefixo "Bearer " removido automaticamente) persiste e conecta
+    ok_http = await client.post(
+        f"/api/v1/workspaces/{ws_id}/toolbox/conta-azul/connections/manual-token",
+        json={
+            "name": "Minha Empresa Manual",
+            "access_token": "Bearer token-manual-valido",
+            "refresh_token": "refresh-manual-opcional",
+            "expires_in": 7200,
+        },
+        headers=owner_headers,
+    )
+    assert ok_http.status_code == 201
+    created = ok_http.json()
+    assert created["provider"] == "conta_azul"
+    assert created["status"] == "connected"
+    assert created["name"] == "Minha Empresa Manual"
+    assert created["company_name"] == "Empresa Manual LTDA"
+    assert created["has_credentials"] is True
+    assert "Bearer token-manual-valido" in seen_auth_headers
+
+    conn_row = await db_session.scalar(
+        select(ToolboxErpConnection).where(ToolboxErpConnection.id == uuid.UUID(created["id"]))
+    )
+    assert conn_row is not None
+    decrypted = decrypt_json(conn_row.credentials_encrypted)
+    assert decrypted["access_token"] == "token-manual-valido"
+    assert decrypted["refresh_token"] == "refresh-manual-opcional"
+
+    # 4. RBAC multi-tenant: usuário de outro workspace recebe 403
+    _, other_headers, _ = await _register_and_create_ws(client, "manual_other")
+    forbidden = await client.post(
+        f"/api/v1/workspaces/{ws_id}/toolbox/conta-azul/connections/manual-token",
+        json={"name": "Invasor", "access_token": "Bearer token-manual-valido"},
+        headers=other_headers,
+    )
+    assert forbidden.status_code == 403
+
+    # 5. Integração desativada retorna 403 TOOLBOX_CONTA_AZUL_DISABLED
+    await client.put(
+        f"/api/v1/workspaces/{ws_id}/toolbox/oauth/conta-azul/config",
+        json={"client_id": "ca-manual-cid", "is_enabled": False},
+        headers=owner_headers,
+    )
+    disabled_res = await client.post(
+        f"/api/v1/workspaces/{ws_id}/toolbox/conta-azul/connections/manual-token",
+        json={"name": "Bloqueada", "access_token": "Bearer token-manual-valido"},
+        headers=owner_headers,
+    )
+    assert disabled_res.status_code == 403
+    assert disabled_res.json()["error"] == "TOOLBOX_CONTA_AZUL_DISABLED"

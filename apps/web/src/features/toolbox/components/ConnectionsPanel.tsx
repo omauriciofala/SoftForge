@@ -30,13 +30,17 @@ export type ToolboxConnectionService = "todas" | "email" | "conta-azul";
 interface ConnectionsPanelProps {
   workspaceId: string;
   activeService?: ToolboxConnectionService;
+  activeContaAzulTab?: "conexao" | "importacoes";
+  onContaAzulTabChange?: (tab: "conexao" | "importacoes") => void;
   onStartImportFromConnection: (connectionId: string) => void;
-  onStartContaAzulImportFromConnection?: (connectionId: string) => void;
+  onStartContaAzulImportFromConnection?: (connectionId?: string) => void;
 }
 
 export const ConnectionsPanel: React.FC<ConnectionsPanelProps> = ({
   workspaceId,
   activeService = "todas",
+  activeContaAzulTab = "conexao",
+  onContaAzulTabChange,
   onStartImportFromConnection,
   onStartContaAzulImportFromConnection,
 }) => {
@@ -44,6 +48,8 @@ export const ConnectionsPanel: React.FC<ConnectionsPanelProps> = ({
     return (
       <ContaAzulSettingsPanel
         workspaceId={workspaceId}
+        activeTab={activeContaAzulTab}
+        onTabChange={onContaAzulTabChange}
         onStartContaAzulImportFromConnection={onStartContaAzulImportFromConnection}
       />
     );

@@ -13,6 +13,7 @@ const mockDelete = vi.fn();
 const mockNavigate = vi.fn();
 
 let mockSegments: string[] = ["tools", "importar-emails"];
+let mockSearch = "";
 
 vi.mock("@/lib/api-client", () => ({
   AXIOS_INSTANCE: {
@@ -27,7 +28,7 @@ vi.mock("@/lib/api-client", () => ({
 vi.mock("@/core/router", () => ({
   useRouter: () => ({
     pathname: `/${mockSegments.join("/")}`,
-    search: "",
+    search: mockSearch,
     segments: mockSegments,
     navigate: mockNavigate,
   }),
@@ -70,6 +71,10 @@ function renderToolBox() {
 describe("ToolBox — Rotas /api/v1, Resiliência e Telas", () => {
   beforeEach(() => {
     mockSegments = ["tools", "importar-emails"];
+    mockSearch = "";
+    if (typeof window !== "undefined") {
+      window.history.replaceState({}, "", "/");
+    }
     mockGet.mockReset();
     mockPost.mockReset();
     mockPut.mockReset();
@@ -82,7 +87,7 @@ describe("ToolBox — Rotas /api/v1, Resiliência e Telas", () => {
     cleanup();
   });
 
-  it("todos os 34 métodos de toolboxApi usam o prefixo /api/v1/workspaces/{wsId}/toolbox/", async () => {
+  it("todos os 35 métodos de toolboxApi usam o prefixo /api/v1/workspaces/{wsId}/toolbox/", async () => {
     mockGet.mockResolvedValue({ data: {} });
     mockPost.mockResolvedValue({ data: {} });
     mockPut.mockResolvedValue({ data: {} });
@@ -149,7 +154,13 @@ describe("ToolBox — Rotas /api/v1, Resiliência e Telas", () => {
       is_enabled: true,
     });
     await toolboxApi.revealContaAzulOAuthSecret(wsId);
-    await toolboxApi.authorizeContaAzulOAuth(wsId, { return_path: "/tools/conta-azul" });
+    await toolboxApi.authorizeContaAzulOAuth(wsId, {
+      return_path: "/tools/conexoes/conta-azul",
+    });
+    await toolboxApi.createContaAzulManualTokenConnection(wsId, {
+      name: "Manual CA",
+      access_token: "tok-manual",
+    });
     await toolboxApi.listContaAzulConnections(wsId);
     await toolboxApi.testContaAzulConnection(wsId, connId);
     await toolboxApi.deleteContaAzulConnection(wsId, connId);
@@ -170,14 +181,14 @@ describe("ToolBox — Rotas /api/v1, Resiliência e Telas", () => {
       ...mockPut.mock.calls.map((c) => c[0]),
       ...mockDelete.mock.calls.map((c) => c[0]),
     ];
-    expect(allUrls).toHaveLength(34);
+    expect(allUrls).toHaveLength(35);
     for (const url of allUrls) {
       expect(typeof url).toBe("string");
       expect(url.startsWith(`/api/v1/workspaces/${wsId}/toolbox/`)).toBe(true);
     }
   });
 
-  it("renderiza /tools/importar-emails, /tools/conta-azul e /tools/conexoes com rotas /api/v1", async () => {
+  it("renderiza /tools/importar-emails, /tools/conexoes, /tools/conexoes/conta-azul?tab=importacoes e redireciona /tools/conta-azul", async () => {
     mockGet.mockImplementation(async (url: string) => {
       if (url.endsWith("/oauth/google/config") || url.endsWith("/oauth/conta-azul/config")) {
         return {
@@ -201,14 +212,29 @@ describe("ToolBox — Rotas /api/v1, Resiliência e Telas", () => {
     });
     view1.unmount();
 
+    // Rota legada /tools/conta-azul redireciona para /tools/conexoes/conta-azul
     mockSegments = ["tools", "conta-azul"];
+    const viewRedirect = renderToolBox();
+    await waitFor(() => {
+      expect(mockNavigate).toHaveBeenCalledWith("/tools/conexoes/conta-azul");
+    });
+    viewRedirect.unmount();
+
+    // /tools/conexoes/conta-azul?tab=importacoes abre diretamente a aba Importações
+    mockSegments = ["tools", "conexoes", "conta-azul"];
+    window.history.replaceState({}, "", "/tools/conexoes/conta-azul?tab=importacoes");
+    mockSearch = "?tab=importacoes";
     const view2 = renderToolBox();
-    expect(screen.getByText("Importar Conta Azul")).toBeTruthy();
+    expect(screen.getByText("Conta Azul")).toBeTruthy();
     await waitFor(() => {
       expect(mockGet).toHaveBeenCalledWith("/api/v1/workspaces/ws-tb-1/toolbox/conta-azul/jobs");
     });
+    expect(screen.getByText("Importações Conta Azul (API v2)")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Ir para Conexão" })).toBeTruthy();
     view2.unmount();
 
+    window.history.replaceState({}, "", "/tools/conexoes");
+    mockSearch = "";
     mockSegments = ["tools", "conexoes"];
     const view3 = renderToolBox();
     expect(screen.getByText("Conexões Salvas")).toBeTruthy();
@@ -221,14 +247,20 @@ describe("ToolBox — Rotas /api/v1, Resiliência e Telas", () => {
     view3.unmount();
   });
 
-  it("exibe banner de erro 403 com botão Tentar novamente nas 3 telas sem falso estado vazio", async () => {
+  it("exibe banner de erro 403 com botão Tentar novamente nas telas sem falso estado vazio", async () => {
     const err403 = Object.assign(new Error("Forbidden"), {
       response: { status: 403, data: { detail: "Forbidden" } },
     });
     mockGet.mockRejectedValue(err403);
 
-    for (const seg of ["importar-emails", "conta-azul", "conexoes"] as const) {
-      mockSegments = ["tools", seg];
+    const routeCases: string[][] = [
+      ["tools", "importar-emails"],
+      ["tools", "conexoes", "conta-azul"],
+      ["tools", "conexoes"],
+    ];
+
+    for (const segs of routeCases) {
+      mockSegments = segs;
       mockGet.mockClear();
       const view = renderToolBox();
       await waitFor(() => {
@@ -269,7 +301,7 @@ describe("ToolBox — Rotas /api/v1, Resiliência e Telas", () => {
     htmlView.unmount();
   });
 
-  it("propaga toolbox, toolbox_conta_azul e toolbox_conexoes (com subNav) no registry na ordem 1 -> 2 -> 3", () => {
+  it("oculta toolbox_conta_azul da sidebar e mantém toolbox_conexoes (com subNav) no registry", () => {
     const features = getRegisteredFeatures();
     const toolboxFeatures = features.filter((f) => f.appId === "toolbox");
     expect(toolboxFeatures.map((f) => ({ id: f.id, slug: f.slug, order: f.order }))).toEqual([
@@ -278,6 +310,7 @@ describe("ToolBox — Rotas /api/v1, Resiliência e Telas", () => {
       { id: "toolbox_conexoes", slug: "conexoes", order: 3 },
     ]);
 
+    expect(toolboxFeatures.find((f) => f.id === "toolbox_conta_azul")?.showInSidebar).toBe(false);
     expect(resolveFeatureBySlug("conta-azul", features, "toolbox")?.id).toBe("toolbox_conta_azul");
     const conexoesMeta = resolveFeatureBySlug("conexoes", features, "toolbox");
     expect(conexoesMeta?.id).toBe("toolbox_conexoes");
@@ -288,7 +321,7 @@ describe("ToolBox — Rotas /api/v1, Resiliência e Telas", () => {
     ]);
   });
 
-  it("separa Visão Geral, E-mail (+ Google OAuth) e Conta Azul (+ Conta Azul OAuth) nas sub-rotas de /tools/conexoes", async () => {
+  it("separa Visão Geral, E-mail (+ Google OAuth) e Conta Azul (2 abas: Conexão & Permissões e Importações)", async () => {
     mockGet.mockImplementation(async (url: string) => {
       if (url.endsWith("/oauth/google/config")) {
         return {
@@ -320,7 +353,7 @@ describe("ToolBox — Rotas /api/v1, Resiliência e Telas", () => {
     const viewAll = renderToolBox();
     expect(screen.getByText("Conexões Salvas")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Conectar E-mail" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Conectar Conta Azul" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Conta Azul" })).toBeTruthy();
     await waitFor(() => {
       expect(mockGet).toHaveBeenCalledWith("/api/v1/workspaces/ws-tb-1/toolbox/connections");
       expect(mockGet).toHaveBeenCalledWith(
@@ -350,12 +383,15 @@ describe("ToolBox — Rotas /api/v1, Resiliência e Telas", () => {
     );
     viewMail.unmount();
 
-    // 3. /tools/conexoes/conta-azul: apenas Conta Azul + Conta Azul OAuth
+    // 3. /tools/conexoes/conta-azul: 2 abas (Conexão & Permissões e Importações) + OAuth direto + Token manual
     mockGet.mockClear();
     mockSegments = ["tools", "conexoes", "conta-azul"];
     const viewCa = renderToolBox();
-    expect(screen.getByText("Conexões Conta Azul")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Conectar Conta Azul" })).toBeTruthy();
+    expect(screen.getByText("Conta Azul")).toBeTruthy();
+    expect(screen.getByTestId("conta-azul-tab-conexao")).toBeTruthy();
+    expect(screen.getByTestId("conta-azul-tab-importacoes")).toBeTruthy();
+    expect(screen.getByTestId("ca-authorize-direct-btn")).toBeTruthy();
+    expect(screen.getByTestId("ca-manual-token-toggle")).toBeTruthy();
     await waitFor(() => {
       expect(mockGet).toHaveBeenCalledWith(
         "/api/v1/workspaces/ws-tb-1/toolbox/conta-azul/connections"
@@ -364,9 +400,15 @@ describe("ToolBox — Rotas /api/v1, Resiliência e Telas", () => {
         "/api/v1/workspaces/ws-tb-1/toolbox/oauth/conta-azul/config"
       );
     });
-    expect(screen.getByText("Credenciais Conta Azul OAuth 2.0 (API v2)")).toBeTruthy();
+    expect(screen.getByText("Credenciais & Conexão Conta Azul (API v2)")).toBeTruthy();
     expect(screen.queryByText("Credenciais Google OAuth 2.0 do Workspace")).toBeNull();
     expect(mockGet).not.toHaveBeenCalledWith("/api/v1/workspaces/ws-tb-1/toolbox/connections");
+
+    fireEvent.click(screen.getByTestId("conta-azul-tab-importacoes"));
+    await waitFor(() => {
+      expect(mockGet).toHaveBeenCalledWith("/api/v1/workspaces/ws-tb-1/toolbox/conta-azul/jobs");
+    });
+    expect(screen.getByText("Importações Conta Azul (API v2)")).toBeTruthy();
     viewCa.unmount();
   });
 
@@ -493,7 +535,6 @@ describe("ToolBox — Rotas /api/v1, Resiliência e Telas", () => {
           onClose={vi.fn()}
           workspaceId="ws-tb-1"
           initialConnectionId="conn-ca-1"
-          initialStep={2}
         />
       </QueryClientProvider>
     );
@@ -502,10 +543,12 @@ describe("ToolBox — Rotas /api/v1, Resiliência e Telas", () => {
     const payablesSwitch = screen.getByText("Contas a Pagar + Rateios + Baixas");
     fireEvent.click(payablesSwitch);
     expect(
-      screen.getByText(/Conciliação de saldo desativada ao importar apenas um lado/i)
+      screen.getByText(/Desativado automaticamente em importação unilateral/i)
     ).toBeTruthy();
 
-    fireEvent.click(screen.getByRole("button", { name: /Gerar Prévia/i }));
+    const previewBtn = screen.getByRole("button", { name: /Gerar Prévia/i }) as HTMLButtonElement;
+    await waitFor(() => expect(previewBtn.disabled).toBe(false));
+    fireEvent.click(previewBtn);
     await waitFor(() => {
       expect(screen.getByText("Mensalidade Exemplo")).toBeTruthy();
       expect(
@@ -802,12 +845,11 @@ describe("ToolBox — Rotas /api/v1, Resiliência e Telas", () => {
           onClose={vi.fn()}
           workspaceId="ws-tb-1"
           initialConnectionId="conn-ca-1"
-          initialStep={2}
         />
       </QueryClientProvider>
     );
     await waitFor(() => {
-      expect(screen.getByText("Desabilitado nas permissões")).toBeTruthy();
+      expect(screen.getByText("Pessoas (Clientes / Fornecedores) (bloqueado)")).toBeTruthy();
     });
     wiz.unmount();
 
@@ -903,5 +945,96 @@ describe("ToolBox — Rotas /api/v1, Resiliência e Telas", () => {
     });
 
     wiz.unmount();
+  });
+
+  it("permite conectar com Token manual, inicia OAuth direto e mantém /tools/conexoes/conta-azul no callback sem abrir wizard", async () => {
+    mockGet.mockImplementation(async (url: string) => {
+      if (url.endsWith("/conta-azul/connections")) {
+        return { data: [] };
+      }
+      if (url.endsWith("/oauth/conta-azul/config")) {
+        return {
+          data: {
+            server_configured: false,
+            workspace_override_configured: true,
+            effective_configured: true,
+            client_id: "ca-cid-direct",
+            has_workspace_secret: true,
+            is_enabled: true,
+            redirect_uri: "https://sf.redepronta.com/api/v1/toolbox/oauth/conta-azul/callback",
+          },
+        };
+      }
+      return { data: [] };
+    });
+
+    mockPost.mockImplementation(async (url: string) => {
+      if (url.endsWith("/conta-azul/connections/manual-token")) {
+        return {
+          data: {
+            id: "conn-manual-1",
+            workspace_id: "ws-tb-1",
+            provider: "conta_azul",
+            name: "Empresa Token Manual",
+            company_name: "Empresa Manual LTDA",
+            has_credentials: true,
+            status: "connected",
+            created_at: "2026-12-15T00:00:00Z",
+            updated_at: "2026-12-15T00:00:00Z",
+          },
+        };
+      }
+      if (url.endsWith("/oauth/conta-azul/authorize")) {
+        return {
+          data: {
+            authorization_url: "https://auth.contaazul.com/oauth2/authorize?client_id=ca-cid-direct",
+            state: "st-1",
+            redirect_uri: "https://sf.redepronta.com/api/v1/toolbox/oauth/conta-azul/callback",
+          },
+        };
+      }
+      return { data: {} };
+    });
+
+    mockSegments = ["tools", "conexoes", "conta-azul"];
+    window.history.replaceState(
+      {},
+      "",
+      "/tools/conexoes/conta-azul?oauth=connected&provider=conta_azul&connection_id=conn-oauth-1"
+    );
+    mockSearch = "?oauth=connected&provider=conta_azul&connection_id=conn-oauth-1";
+    const view = renderToolBox();
+
+    // Callback OAuth permanece na aba Conexão & Permissões com banner e SEM abrir modal de importação
+    await waitFor(() => {
+      expect(screen.getByText(/Empresa Conta Azul autorizada com sucesso/i)).toBeTruthy();
+    });
+    expect(screen.queryByText(/Escopo & Regras/i)).toBeNull();
+
+    // Token manual expansível -> Validar e Conectar envia POST /manual-token
+    const manualToggle = screen.getByTestId("ca-manual-token-toggle") as HTMLButtonElement;
+    await waitFor(() => expect(manualToggle.disabled).toBe(false));
+    fireEvent.click(manualToggle);
+    const manualForm = screen.getByTestId("ca-manual-token-form");
+    expect(manualForm).toBeTruthy();
+
+    fireEvent.change(screen.getByLabelText("Nome da empresa"), {
+      target: { value: "Empresa Token Manual" },
+    });
+    fireEvent.change(screen.getByLabelText("Access Token"), {
+      target: { value: "Bearer tok-manual-123" },
+    });
+    fireEvent.click(screen.getByTestId("ca-manual-token-submit-btn"));
+
+    await waitFor(() => {
+      expect(mockPost).toHaveBeenCalledWith(
+        "/api/v1/workspaces/ws-tb-1/toolbox/conta-azul/connections/manual-token",
+        expect.objectContaining({
+          name: "Empresa Token Manual",
+          access_token: "Bearer tok-manual-123",
+        })
+      );
+    });
+    view.unmount();
   });
 });
