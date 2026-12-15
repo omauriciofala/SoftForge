@@ -40,6 +40,45 @@ _IGNORED_GMAIL_SYSTEM_LABELS = frozenset(
     }
 )
 
+_GMAIL_IMAP_HOSTS = frozenset({"imap.gmail.com", "imap.googlemail.com"})
+_GMAIL_APP_PASSWORD_RE = re.compile(r"^[A-Za-z]{16}$")
+
+
+def _is_gmail_imap_host(host: str) -> bool:
+    return (host or "").strip().lower() in _GMAIL_IMAP_HOSTS
+
+
+def normalize_imap_password(host: str, password: str) -> str:
+    """Remove espaços de Senhas de App de 16 letras coladas para Gmail / Google Workspace."""
+    if not password or not _is_gmail_imap_host(host):
+        return password
+    compact = re.sub(r"\s+", "", password)
+    if _GMAIL_APP_PASSWORD_RE.match(compact):
+        return compact
+    return password
+
+
+def _build_imap_auth_error_message(host: str, detail: str | None = None) -> str:
+    if _is_gmail_imap_host(host):
+        raw = (detail or "").lower()
+        if (
+            not raw
+            or "authenticationfailed" in raw
+            or "invalid credentials" in raw
+            or "application-specific password" in raw
+            or "web login required" in raw
+        ):
+            return (
+                "O Google Workspace/Gmail recusou a autenticação IMAP. "
+                "Senhas comuns da conta Google não funcionam mais no IMAP: "
+                "ative a verificação em 2 etapas e o acesso IMAP no Gmail, "
+                "gere uma Senha de App de 16 caracteres em myaccount.google.com/apppasswords "
+                "ou conecte via Google OAuth 2.0."
+            )
+    if detail:
+        return f"Falha de autenticação IMAP em {host}: {detail}"
+    return f"Credenciais IMAP recusadas pelo servidor {host}."
+
 
 def decode_imap_utf7(raw: str) -> str:
     """Decodifica nomes de pastas/marcadores codificados em IMAP Modified UTF-7 (RFC 3501)."""
@@ -186,17 +225,18 @@ def _open_imap_connection(
     password: str,
 ) -> imaplib.IMAP4:
     ctx = ssl.create_default_context()
+    effective_password = normalize_imap_password(host, password)
     try:
         if security == "starttls":
             conn: imaplib.IMAP4 = imaplib.IMAP4(host, port, timeout=25)
             conn.starttls(ssl_context=ctx)
         else:
             conn = imaplib.IMAP4_SSL(host, port, ssl_context=ctx, timeout=25)
-        typ, _ = conn.login(email_addr, password)
+        typ, _ = conn.login(email_addr, effective_password)
         if typ != "OK":
             raise AppException(
-                message="Credenciais IMAP recusadas pelo servidor.",
-                status_code=401,
+                message=_build_imap_auth_error_message(host),
+                status_code=422,
                 code="TOOLBOX_IMAP_AUTH_FAILED",
             )
         return conn
@@ -204,8 +244,8 @@ def _open_imap_connection(
         raise
     except imaplib.IMAP4.error as exc:
         raise AppException(
-            message=f"Falha de autenticação IMAP em {host}: {exc}",
-            status_code=401,
+            message=_build_imap_auth_error_message(host, str(exc)),
+            status_code=422,
             code="TOOLBOX_IMAP_AUTH_FAILED",
         ) from exc
     except OSError as exc:

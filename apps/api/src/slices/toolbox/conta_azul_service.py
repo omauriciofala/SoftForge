@@ -517,7 +517,7 @@ async def _build_conta_azul_client(
     if not access_token and not refresh_token:
         raise AppException(
             message="Credenciais OAuth da conexão Conta Azul estão vazias. Reconecte a empresa.",
-            status_code=401,
+            status_code=422,
             code="TOOLBOX_CONTA_AZUL_NO_CREDENTIALS",
         )
 

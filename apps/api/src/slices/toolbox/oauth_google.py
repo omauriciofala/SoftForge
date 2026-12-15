@@ -181,7 +181,7 @@ async def refresh_google_access_token(
     if not refresh_token.strip():
         raise AppException(
             message="Refresh token Google ausente. Reconecte a conta Google no ToolBox.",
-            status_code=401,
+            status_code=422,
             code="TOOLBOX_GOOGLE_REFRESH_MISSING",
         )
     async with httpx.AsyncClient(timeout=20.0) as client:
@@ -197,7 +197,7 @@ async def refresh_google_access_token(
     if resp.status_code != 200:
         raise AppException(
             message="Sessão Google expirada ou revogada. Reconecte a conta no ToolBox.",
-            status_code=401,
+            status_code=422,
             code="TOOLBOX_GOOGLE_REFRESH_FAILED",
         )
     data = resp.json()
@@ -205,7 +205,7 @@ async def refresh_google_access_token(
     if not access_token:
         raise AppException(
             message="Resposta inválida ao renovar token do Google.",
-            status_code=401,
+            status_code=502,
             code="TOOLBOX_GOOGLE_REFRESH_FAILED",
         )
     return {
