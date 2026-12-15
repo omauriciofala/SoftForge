@@ -8,13 +8,15 @@ import type { FeatureMetadata } from "@/features/registry";
 
 export const FEATURE_META: Partial<FeatureMetadata> = {
   id: "brasilapi",
-  slug: "brasilapi",
-  aliases: ["brasil-api", "dados-publicos", "receita"],
+  appId: "toolbox",
+  slug: "br",
+  aliases: ["brasilapi", "brasil-api", "dados-publicos", "receita"],
   label: "BrasilAPI",
   icon: IconMapPin,
   category: "core",
-  order: 75,
+  order: 10,
   showInSidebar: true,
+  sidebarSection: "Consultas",
   subNavSearchPlaceholder: "Filtrar consulta BrasilAPI...",
   subNav: [
     {

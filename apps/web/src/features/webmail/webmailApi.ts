@@ -472,6 +472,7 @@ export const webmailKeys = {
       q: string;
       unreadOnly: boolean;
       hasAttachment: boolean;
+      limit?: number;
     }
   ) => ["webmail", workspaceId, "threads", params] as const,
   smtpConfig: (workspaceId: string) => ["webmail", workspaceId, "smtp-config"] as const,

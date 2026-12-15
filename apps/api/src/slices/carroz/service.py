@@ -2060,6 +2060,15 @@ async def dispatch_external_source_sync(
                 await dispatch_queued_dev_tasks_for_workspace(session, workspace_id)
                 await session.refresh(task)
                 dispatch_status = task.dispatch_status or "queued"
+                if (
+                    task.status in (DevTaskStatus.BLOCKED.value, DevTaskStatus.FAILED.value)
+                    or task.dispatch_status == "blocked"
+                ):
+                    source.sync_status = "error"
+                    source.sync_error = (
+                        task.dispatch_error
+                        or "Falha ao despachar tarefa automática de captação."
+                    )
             except Exception as exc:
                 logger.warning(
                     "Falha não fatal ao despachar fila do Agêntico para vitrine %s: %s",
@@ -2566,6 +2575,7 @@ async def reconcile_external_source(
     session.add(source)
 
     dev_task_status: str | None = None
+    reconciled_task = None
     if source.last_dev_task_id is not None:
         try:
             from src.slices.dev_tasks.models import (
@@ -2577,6 +2587,7 @@ async def reconcile_external_source(
 
             task = await session.get(DevTask, source.last_dev_task_id)
             if task is not None and task.workspace_id == workspace_id:
+                now = datetime.now(UTC)
                 if sync_status == "synced":
                     summary = (
                         f"Vitrine sincronizada: {vehicles_count} veículos ativos, "
@@ -2586,6 +2597,7 @@ async def reconcile_external_source(
                     task.dispatch_status = "completed"
                     task.dispatch_error = None
                     task.delivery_summary = summary
+                    task.updated_at = now
                     session.add(
                         DevTaskNote(
                             task_id=task.id,
@@ -2602,6 +2614,7 @@ async def reconcile_external_source(
                     task.status = DevTaskStatus.BLOCKED.value
                     task.dispatch_status = "blocked"
                     task.dispatch_error = err_msg
+                    task.updated_at = now
                     session.add(
                         DevTaskNote(
                             task_id=task.id,
@@ -2611,11 +2624,36 @@ async def reconcile_external_source(
                         )
                     )
                 dev_task_status = task.status
+                reconciled_task = task
                 session.add(task)
         except ImportError:
             pass
 
     await session.flush()
+
+    if (
+        reconciled_task is not None
+        and sync_status in ("synced", "blocked_waf", "error")
+        and os.getenv("TESTING") != "1"
+    ):
+        try:
+            from src.slices.dev_tasks.service import (
+                _resolve_agent_profile_for_resume,
+                dispatch_next_queued_dev_task,
+            )
+
+            freed_profile = _resolve_agent_profile_for_resume(
+                None,
+                reconciled_task.agent_profile,
+                reconciled_task.assigned_agent,
+            )
+            await dispatch_next_queued_dev_task(session, workspace_id, freed_profile)
+        except Exception as exc:
+            logger.warning(
+                "Falha não bloqueante ao avançar fila após reconcile da vitrine %s: %s",
+                source.id,
+                exc,
+            )
     return {
         "source_id": str(source.id),
         "sync_status": source.sync_status,

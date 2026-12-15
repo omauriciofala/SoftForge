@@ -373,3 +373,92 @@ async def test_carroz_external_source_waf_blocked_and_assisted_import(
     # Sweep diário ignora fontes blocked_waf ou já na fila
     sweep_res = await carroz_service.sweep_daily_external_syncs(db_session)
     assert sweep_res["enqueued"] == 0
+
+
+@pytest.mark.asyncio
+async def test_carroz_external_source_dispatch_error_sync_and_reconcile_drains_queue(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """K4R-JKJ: Bloqueio no auto_dispatch sincroniza sync_status='error' e reconcile drena fila."""
+    from sqlalchemy import select
+
+    from src.slices.dev_tasks import service as dev_tasks_service
+    from src.slices.dev_tasks.models import DevTaskStatus
+
+    ws_id_str, headers = await _setup_workspace(client, "errsync")
+    ws_id = uuid.UUID(ws_id_str)
+
+    create_resp = await client.post(
+        f"/api/v1/workspaces/{ws_id_str}/carroz/external-sources",
+        json={
+            "source_url": "https://www.scuderiaveiculositz.com.br/Veiculos",
+            "agent_profile": "agy",
+            "auto_sync_daily": False,
+            "dispatch_now": False,
+        },
+        headers=headers,
+    )
+    assert create_resp.status_code == 201
+    source_id = uuid.UUID(create_resp.json()["id"])
+
+    async def _fake_blocked_dispatch(session: AsyncSession, target_ws_id: uuid.UUID) -> list[DevTask]:
+        rows = (
+            await session.execute(
+                select(DevTask).where(
+                    DevTask.workspace_id == target_ws_id,
+                    DevTask.created_by_actor == "carroz:external_sources",
+                )
+            )
+        ).scalars().all()
+        for t in rows:
+            t.status = DevTaskStatus.BLOCKED.value
+            t.dispatch_status = "blocked"
+            t.dispatch_error = "Perfil 'agy' indisponível na ponte PTY."
+            session.add(t)
+        await session.flush()
+        return []
+
+    monkeypatch.delenv("TESTING", raising=False)
+    monkeypatch.setattr(
+        dev_tasks_service,
+        "dispatch_queued_dev_tasks_for_workspace",
+        _fake_blocked_dispatch,
+    )
+
+    err_res = await carroz_service.dispatch_external_source_sync(
+        db_session,
+        ws_id,
+        source_id,
+        agent_profile="agy",
+    )
+    assert err_res.dispatch_status == "blocked"
+    assert err_res.source.sync_status == "error"
+    assert err_res.source.sync_error == "Perfil 'agy' indisponível na ponte PTY."
+
+    # 2. Ao reconciliar a vitrine, aciona dispatch_next_queued_dev_task para o perfil liberado
+    drained_calls: list[tuple[uuid.UUID, str]] = []
+
+    async def _fake_next_queued(
+        session: AsyncSession,
+        target_ws_id: uuid.UUID,
+        agent_profile: str,
+    ) -> DevTask | None:
+        _ = session
+        drained_calls.append((target_ws_id, agent_profile))
+        return None
+
+    monkeypatch.setattr(dev_tasks_service, "dispatch_next_queued_dev_task", _fake_next_queued)
+
+    rec_res = await carroz_service.reconcile_external_source(
+        db_session,
+        ws_id,
+        source_id,
+        seen_external_ids=["scud-1"],
+        complete_scan=True,
+        sync_status="synced",
+    )
+    assert rec_res["dev_task_status"] == "completed"
+    assert drained_calls == [(ws_id, "agy")]
+

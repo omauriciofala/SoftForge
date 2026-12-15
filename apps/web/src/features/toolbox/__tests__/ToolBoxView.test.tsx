@@ -1,7 +1,13 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { getRegisteredFeatures, resolveFeatureBySlug } from "@/features/registry";
+import {
+  getFeatureBasePath,
+  getRegisteredFeatures,
+  parseAppRouteSegments,
+  resolveFeatureBySlug,
+} from "@/features/registry";
+import { BrasilApiView } from "@/features/brasilapi/BrasilApiView";
 import { ToolBoxView } from "../ToolBoxView";
 import { toolboxApi } from "../toolboxApi";
 
@@ -301,13 +307,14 @@ describe("ToolBox — Rotas /api/v1, Resiliência e Telas", () => {
     htmlView.unmount();
   });
 
-  it("oculta toolbox_conta_azul da sidebar e mantém toolbox_conexoes (com subNav) no registry", () => {
+  it("oculta toolbox_conta_azul da sidebar, mantém toolbox_conexoes (com subNav) e posiciona brasilapi em Consultas", () => {
     const features = getRegisteredFeatures();
     const toolboxFeatures = features.filter((f) => f.appId === "toolbox");
     expect(toolboxFeatures.map((f) => ({ id: f.id, slug: f.slug, order: f.order }))).toEqual([
       { id: "toolbox", slug: "importar-emails", order: 1 },
       { id: "toolbox_conta_azul", slug: "conta-azul", order: 2 },
       { id: "toolbox_conexoes", slug: "conexoes", order: 3 },
+      { id: "brasilapi", slug: "br", order: 10 },
     ]);
 
     expect(toolboxFeatures.find((f) => f.id === "toolbox_conta_azul")?.showInSidebar).toBe(false);
@@ -319,6 +326,13 @@ describe("ToolBox — Rotas /api/v1, Resiliência e Telas", () => {
       "email",
       "conta-azul",
     ]);
+
+    const brasilapiMeta = resolveFeatureBySlug("br", features);
+    expect(brasilapiMeta?.id).toBe("brasilapi");
+    expect(brasilapiMeta?.appId).toBe("toolbox");
+    expect(brasilapiMeta?.sidebarSection).toBe("Consultas");
+    expect(resolveFeatureBySlug("brasilapi", features)?.id).toBe("brasilapi");
+    expect(getFeatureBasePath(brasilapiMeta!, "cnpj")).toBe("/tools/br/cnpj");
   });
 
   it("separa Visão Geral, E-mail (+ Google OAuth) e Conta Azul (2 abas: Conexão & Permissões e Importações)", async () => {
@@ -1036,5 +1050,26 @@ describe("ToolBox — Rotas /api/v1, Resiliência e Telas", () => {
       );
     });
     view.unmount();
+  });
+
+  it("resolve sub-abas de BrasilApiView sob /tools/br/* e parseAppRouteSegments preserva rota legada /br/*", () => {
+    const features = getRegisteredFeatures();
+    const parsedLegacy = parseAppRouteSegments(["br", "cnpj"]);
+    expect(parsedLegacy.isAppRoute).toBe(false);
+    expect(resolveFeatureBySlug(parsedLegacy.sliceSegment, features)?.appId).toBe("toolbox");
+
+    const cases: Array<[string[], string]> = [
+      [["tools", "br", "cnpj"], "Consultar CNPJ na Receita Federal (BrasilAPI v1)"],
+      [["tools", "br", "cep-ddd"], "Consulta CEP v2 (Multi-Provider + Coordenadas GPS)"],
+      [["tools", "br", "feriados"], "Calendário de Feriados Nacionais (Integrado à Agenda do Conversa)"],
+      [["tools", "br", "bancos-ibge"], "Catálogo de Bancos Brasileiros (COMPE & ISPB)"],
+    ];
+
+    for (const [segs, expectedHeading] of cases) {
+      mockSegments = segs;
+      const view = render(<BrasilApiView />);
+      expect(screen.getByText(expectedHeading)).toBeTruthy();
+      view.unmount();
+    }
   });
 });
