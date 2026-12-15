@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import re
 import time
 from collections.abc import Awaitable, Callable
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any
 
 import httpx
@@ -15,6 +16,33 @@ from src.core.errors import AppException
 from src.slices.toolbox.oauth_conta_azul import refresh_conta_azul_access_token
 
 TokenRefreshCallback = Callable[[dict[str, Any]], Awaitable[None]]
+
+
+def normalize_conta_azul_date(raw: Any) -> str | None:
+    """Normaliza datas da API Conta Azul (`DD/MM/YYYY`, `YYYY-MM-DD` ou ISO timestamp) para `YYYY-MM-DD`."""
+    if raw is None:
+        return None
+    text = str(raw).strip()
+    if not text:
+        return None
+    br_match = re.match(r"^(\d{2})/(\d{2})/(\d{4})", text)
+    if br_match:
+        day, month, year = br_match.groups()
+        try:
+            return date(int(year), int(month), int(day)).isoformat()
+        except ValueError:
+            return None
+    iso_match = re.match(r"^(\d{4})-(\d{2})-(\d{2})", text)
+    if iso_match:
+        year, month, day = iso_match.groups()
+        try:
+            return date(int(year), int(month), int(day)).isoformat()
+        except ValueError:
+            return None
+    try:
+        return datetime.fromisoformat(text.replace("Z", "+00:00")).date().isoformat()
+    except ValueError:
+        return None
 
 
 def _extract_paginated(payload: Any) -> tuple[list[dict[str, Any]], int]:
@@ -63,6 +91,7 @@ class ContaAzulClient:
         max_retries: int = 4,
         base_backoff: float = 0.5,
         max_backoff: float = 10.0,
+        min_request_interval: float | None = None,
     ) -> None:
         self.access_token = access_token
         self.refresh_token = refresh_token
@@ -75,6 +104,11 @@ class ContaAzulClient:
         self.max_retries = max(1, int(max_retries))
         self.base_backoff = max(0.0, float(base_backoff))
         self.max_backoff = max(0.0, float(max_backoff))
+        if min_request_interval is None:
+            self.min_request_interval = 0.0 if transport is not None else 0.12
+        else:
+            self.min_request_interval = max(0.0, float(min_request_interval))
+        self._last_request_ts: float = 0.0
 
     async def _refresh_tokens(self) -> None:
         bundle = await refresh_conta_azul_access_token(
@@ -111,6 +145,12 @@ class ContaAzulClient:
 
         async with httpx.AsyncClient(timeout=25.0, transport=self.transport) as client:
             for attempt in range(self.max_retries + 1):
+                if self.min_request_interval > 0:
+                    elapsed = time.monotonic() - self._last_request_ts
+                    if elapsed < self.min_request_interval:
+                        await asyncio.sleep(self.min_request_interval - elapsed)
+                    self._last_request_ts = time.monotonic()
+
                 resp = await client.request(
                     method,
                     url,
@@ -246,7 +286,7 @@ class ContaAzulClient:
             "data_vencimento_ate": date_to,
         }
         if status_filter == "open":
-            params["status"] = "EM_ABERTO"
+            params["status"] = ["EM_ABERTO", "ATRASADO", "RECEBIDO_PARCIAL"]
         elif status_filter == "paid":
             params["status"] = "QUITADO"
         data = await self._request(
@@ -272,7 +312,7 @@ class ContaAzulClient:
             "data_vencimento_ate": date_to,
         }
         if status_filter == "open":
-            params["status"] = "EM_ABERTO"
+            params["status"] = ["EM_ABERTO", "ATRASADO", "RECEBIDO_PARCIAL"]
         elif status_filter == "paid":
             params["status"] = "QUITADO"
         data = await self._request(
@@ -289,6 +329,20 @@ class ContaAzulClient:
         )
         return data if isinstance(data, dict) else {}
 
+    async def list_parcela_baixas(self, parcela_id: str) -> list[dict[str, Any]]:
+        """Consulta baixas de uma parcela via endpoint dedicado da API v2."""
+        try:
+            data = await self._request(
+                "GET",
+                f"/v1/financeiro/eventos-financeiros/parcelas/{parcela_id}/baixa",
+            )
+        except AppException as exc:
+            if exc.status_code == 404:
+                return []
+            raise
+        items, _ = _extract_paginated(data)
+        return items
+
     async def test_connection(self) -> dict[str, Any]:
         accounts, total = await self.list_contas_financeiras(page=1, page_size=5)
         company_name = None
@@ -301,42 +355,112 @@ class ContaAzulClient:
             "company_name": company_name,
         }
 
-    async def preview_counts(self, options: dict[str, Any]) -> dict[str, int]:
+    async def preview_summary(
+        self,
+        options: dict[str, Any],
+        *,
+        sample_limit: int = 5,
+    ) -> tuple[dict[str, int], dict[str, list[dict[str, Any]]]]:
         counts: dict[str, int] = {}
+        samples: dict[str, list[dict[str, Any]]] = {}
         date_from, date_to = resolve_conta_azul_date_bounds(options)
         status_filter = str(options.get("status_filter") or "all")
+        limit = max(1, min(10, int(sample_limit)))
 
         if options.get("import_pessoas", True):
-            _, total = await self.list_pessoas(page=1, page_size=1)
+            items, total = await self.list_pessoas(page=1, page_size=limit)
             counts["pessoas"] = total
+            samples["pessoas"] = [
+                {
+                    "id": str(it.get("id") or ""),
+                    "name": str(it.get("nome") or it.get("razao_social") or "").strip(),
+                    "document": str(it.get("cnpj") or it.get("cpf") or it.get("documento") or "").strip() or None,
+                    "email": str(it.get("email") or it.get("email_principal") or "").strip() or None,
+                }
+                for it in items[:limit]
+            ]
         if options.get("import_accounts", True):
-            _, total = await self.list_contas_financeiras(page=1, page_size=1)
+            items, total = await self.list_contas_financeiras(page=1, page_size=limit)
             counts["accounts"] = total
+            samples["accounts"] = [
+                {
+                    "id": str(it.get("id") or ""),
+                    "name": str(it.get("nome") or it.get("descricao") or "").strip(),
+                    "account_type": str(it.get("tipo") or it.get("tipo_conta") or "").strip() or "CONTA_CORRENTE",
+                    "active": bool(it.get("ativo", True)),
+                }
+                for it in items[:limit]
+            ]
         if options.get("import_categories", True):
-            _, total = await self.list_categorias(page=1, page_size=1)
+            items, total = await self.list_categorias(page=1, page_size=limit)
             counts["categories"] = total
+            samples["categories"] = [
+                {
+                    "id": str(it.get("id") or ""),
+                    "name": str(it.get("nome") or it.get("descricao") or "").strip(),
+                    "type": str(it.get("tipo") or "").strip() or "DESPESA",
+                    "code": str(it.get("codigo") or "").strip() or None,
+                }
+                for it in items[:limit]
+            ]
         if options.get("import_cost_centers", True):
-            _, total = await self.list_centros_de_custo(page=1, page_size=1)
+            items, total = await self.list_centros_de_custo(page=1, page_size=limit)
             counts["cost_centers"] = total
+            samples["cost_centers"] = [
+                {
+                    "id": str(it.get("id") or ""),
+                    "name": str(it.get("nome") or it.get("descricao") or "").strip(),
+                    "code": str(it.get("codigo") or "").strip() or None,
+                }
+                for it in items[:limit]
+            ]
         if options.get("import_payables", True):
-            _, total = await self.list_contas_a_pagar(
+            items, total = await self.list_contas_a_pagar(
                 date_from=date_from,
                 date_to=date_to,
                 status_filter=status_filter,
                 page=1,
-                page_size=1,
+                page_size=limit,
             )
             counts["payables"] = total
+            samples["payables"] = [_sanitize_parcela_sample(it) for it in items[:limit]]
         if options.get("import_receivables", True):
-            _, total = await self.list_contas_a_receber(
+            items, total = await self.list_contas_a_receber(
                 date_from=date_from,
                 date_to=date_to,
                 status_filter=status_filter,
                 page=1,
-                page_size=1,
+                page_size=limit,
             )
             counts["receivables"] = total
+            samples["receivables"] = [_sanitize_parcela_sample(it) for it in items[:limit]]
+        return counts, samples
+
+    async def preview_counts(self, options: dict[str, Any]) -> dict[str, int]:
+        counts, _ = await self.preview_summary(options, sample_limit=1)
         return counts
+
+
+def _sanitize_parcela_sample(item: dict[str, Any]) -> dict[str, Any]:
+    party = item.get("cliente") or item.get("fornecedor") or item.get("pessoa") or {}
+    raw_evento = item.get("evento")
+    evento: dict[str, Any] = raw_evento if isinstance(raw_evento, dict) else {}
+    raw_val = item.get("valor_composicao") or item.get("valor") or item.get("total") or 0.0
+    if isinstance(raw_val, dict):
+        raw_val = raw_val.get("valor_bruto") or raw_val.get("valor_liquido") or 0.0
+    rateios = evento.get("rateio") or item.get("rateios") or item.get("categorias") or []
+    first_cat = None
+    if isinstance(rateios, list) and rateios and isinstance(rateios[0], dict):
+        first_cat = rateios[0].get("nome_categoria") or (rateios[0].get("categoria") or {}).get("nome")
+    return {
+        "id": str(item.get("id") or item.get("id_parcela") or ""),
+        "description": str(item.get("descricao") or evento.get("descricao") or "").strip(),
+        "party_name": str(party.get("nome") or "").strip() if isinstance(party, dict) else None,
+        "due_date": normalize_conta_azul_date(item.get("data_vencimento")) or str(item.get("data_vencimento") or ""),
+        "amount": round(float(raw_val or 0.0), 2),
+        "status": str(item.get("status") or "").strip() or None,
+        "category_name": str(first_cat).strip() if first_cat else None,
+    }
 
 
 def resolve_conta_azul_date_bounds(options: dict[str, Any]) -> tuple[str, str]:

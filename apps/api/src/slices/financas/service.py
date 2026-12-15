@@ -16,6 +16,7 @@ try:
     from src.slices.pessoas.models import PessoasPerson
 except ModuleNotFoundError:  # pragma: no cover - quando pessoas é podada
     PessoasPerson = None  # type: ignore[assignment,misc]
+
 from src.slices.financas.models import (
     FinancasAccount,
     FinancasCategory,
@@ -56,13 +57,25 @@ from src.slices.financas.schemas import (
     FinancasTransferRequest,
 )
 
+VALID_ACCOUNT_TYPES = (
+    "cash",
+    "checking",
+    "credit_card",
+    "savings",
+    "investment",
+    "digital_wallet",
+)
+
 
 def _account_type_label(account_type: str) -> str:
-    if account_type == "cash":
-        return "Dinheiro / Caixa Físico"
-    if account_type == "credit_card":
-        return "Cartão de Crédito"
-    return "Conta Corrente"
+    labels = {
+        "cash": "Dinheiro / Caixa Físico",
+        "credit_card": "Cartão de Crédito",
+        "savings": "Poupança",
+        "investment": "Investimento",
+        "digital_wallet": "Carteira Digital",
+    }
+    return labels.get(account_type, "Conta Corrente")
 
 
 def _advance_date_iso(base_iso: str, steps: int, frequency: str) -> str:
@@ -396,7 +409,7 @@ async def list_accounts_overview(
             count_cash += 1
             if acc.status:
                 total_cash += current_balance
-        elif acc.account_type == "checking":
+        elif acc.account_type in ("checking", "savings", "investment", "digital_wallet"):
             count_checking += 1
             if acc.status:
                 total_checking += current_balance
@@ -471,7 +484,7 @@ async def create_account(
         for item in existing_defaults:
             item.is_default = False
 
-    acc_type = payload.account_type if payload.account_type in ("cash", "checking", "credit_card") else "checking"
+    acc_type = payload.account_type if payload.account_type in VALID_ACCOUNT_TYPES else "checking"
     acc = FinancasAccount(
         workspace_id=workspace_id,
         name=payload.name.strip(),
@@ -529,6 +542,8 @@ async def update_account(
             o.is_default = False
 
     for field, val in payload.model_dump(exclude_unset=True).items():
+        if field == "account_type" and val not in VALID_ACCOUNT_TYPES:
+            continue
         setattr(acc, field, val)
 
     await db.commit()
@@ -1713,8 +1728,18 @@ async def _recalculate_entry_totals(
     sum_principal = sum(float(s.principal_amount or 0.0) for s in settlements)
     sum_interest = sum(float(s.interest_amount or 0.0) for s in settlements)
     sum_discount = sum(float(s.discount_amount or 0.0) for s in settlements)
+    sum_fee = sum(float(s.fee_amount or 0.0) for s in settlements)
     sum_net = sum(float(s.net_amount or 0.0) for s in settlements)
     last_date = settlements[-1].settlement_date if settlements else None
+
+    if entry.status == "cancelled":
+        entry.discount_amount = round(sum_discount, 2)
+        entry.interest_amount = round(sum_interest, 2)
+        entry.fee_amount = round(sum_fee, 2)
+        entry.paid_amount = round(sum_net, 2)
+        entry.balance_amount = 0.0
+        entry.last_settlement_date = last_date
+        return
 
     original = float(entry.original_amount or 0.0)
     balance = max(0.0, round(original - sum_principal, 2))
@@ -1728,6 +1753,7 @@ async def _recalculate_entry_totals(
 
     entry.discount_amount = round(sum_discount, 2)
     entry.interest_amount = round(sum_interest, 2)
+    entry.fee_amount = round(sum_fee, 2)
     entry.paid_amount = round(sum_net, 2)
     entry.balance_amount = balance
     entry.status = new_status
@@ -1949,6 +1975,7 @@ async def _build_entry_rows(
                     "principal_amount": round(float(s.principal_amount or 0), 2),
                     "interest_amount": round(float(s.interest_amount or 0), 2),
                     "discount_amount": round(float(s.discount_amount or 0), 2),
+                    "fee_amount": round(float(s.fee_amount or 0), 2),
                     "net_amount": round(float(s.net_amount or 0), 2),
                     "document_ref": s.document_ref,
                     "observations": s.observations,
@@ -1990,6 +2017,7 @@ async def _build_entry_rows(
                 "original_amount": round(float(e.original_amount or 0), 2),
                 "discount_amount": round(float(e.discount_amount or 0), 2),
                 "interest_amount": round(float(e.interest_amount or 0), 2),
+                "fee_amount": round(float(e.fee_amount or 0), 2),
                 "paid_amount": round(float(e.paid_amount or 0), 2),
                 "balance_amount": round(float(e.balance_amount or 0), 2),
                 "status": e.status,
@@ -2003,6 +2031,8 @@ async def _build_entry_rows(
                 "installment_total": e.installment_total,
                 "tags": e.tags_json or [],
                 "observations": e.observations,
+                "external_source": e.external_source,
+                "external_metadata": e.external_metadata_json or {},
                 "allocations": allocations_by_entry.get(e.id, []),
                 "allocations_count": len(allocations_by_entry.get(e.id, [])),
                 "has_allocations": len(allocations_by_entry.get(e.id, [])) > 0,
@@ -2236,7 +2266,6 @@ async def list_entries(
     stmt = select(FinancasEntry).where(
         FinancasEntry.workspace_id == workspace_id,
         FinancasEntry.entry_type == entry_type,
-        FinancasEntry.status != "cancelled",
         FinancasEntry.due_date >= date_from,
         FinancasEntry.due_date <= date_to,
     )
@@ -2262,38 +2291,45 @@ async def list_entries(
 
     stmt = stmt.order_by(FinancasEntry.due_date.asc(), FinancasEntry.created_at.desc())
     all_period_entries = list((await db.scalars(stmt)).all())
+    active_entries = [e for e in all_period_entries if e.status != "cancelled"]
+    cancelled_entries = [e for e in all_period_entries if e.status == "cancelled"]
 
-    # Métricas antes do filtro de aba de status
-    total_count = len(all_period_entries)
+    # Métricas antes do filtro de aba de status (sobre títulos ativos)
+    total_count = len(active_entries)
     total_amount = round(
-        sum(float(e.original_amount or 0) + float(e.interest_amount or 0) - float(e.discount_amount or 0) for e in all_period_entries),
+        sum(
+            float(e.original_amount or 0) + float(e.interest_amount or 0) - float(e.discount_amount or 0)
+            for e in active_entries
+        ),
         2,
     )
-    paid_amount = round(sum(float(e.paid_amount or 0) for e in all_period_entries), 2)
-    open_amount = round(sum(float(e.balance_amount or 0) for e in all_period_entries), 2)
+    paid_amount = round(sum(float(e.paid_amount or 0) for e in active_entries), 2)
+    open_amount = round(sum(float(e.balance_amount or 0) for e in active_entries), 2)
     overdue_entries = [
-        e for e in all_period_entries if e.status in ("pending", "partial") and e.due_date < today_iso
+        e for e in active_entries if e.status in ("pending", "partial") and e.due_date < today_iso
     ]
     due_today_entries = [
-        e for e in all_period_entries if e.status in ("pending", "partial") and e.due_date == today_iso
+        e for e in active_entries if e.status in ("pending", "partial") and e.due_date == today_iso
     ]
-    pending_count = sum(1 for e in all_period_entries if e.status == "pending")
-    partial_count = sum(1 for e in all_period_entries if e.status == "partial")
-    paid_count = sum(1 for e in all_period_entries if e.status == "paid")
+    pending_count = sum(1 for e in active_entries if e.status == "pending")
+    partial_count = sum(1 for e in active_entries if e.status == "partial")
+    paid_count = sum(1 for e in active_entries if e.status == "paid")
 
     # Filtra pela aba ativa
     if status_tab == "open":
-        filtered_entries = [e for e in all_period_entries if e.status in ("pending", "partial")]
+        filtered_entries = [e for e in active_entries if e.status in ("pending", "partial")]
     elif status_tab == "overdue":
         filtered_entries = overdue_entries
     elif status_tab == "due_today":
         filtered_entries = due_today_entries
     elif status_tab == "partial":
-        filtered_entries = [e for e in all_period_entries if e.status == "partial"]
+        filtered_entries = [e for e in active_entries if e.status == "partial"]
     elif status_tab == "paid":
-        filtered_entries = [e for e in all_period_entries if e.status == "paid"]
+        filtered_entries = [e for e in active_entries if e.status == "paid"]
+    elif status_tab == "cancelled":
+        filtered_entries = cancelled_entries
     else:
-        filtered_entries = all_period_entries
+        filtered_entries = active_entries
 
     deps = await get_form_dependencies(db, workspace_id)
     rows = await _build_entry_rows(db, filtered_entries, deps, today_iso)
@@ -2313,6 +2349,7 @@ async def list_entries(
             "partial_count": partial_count,
             "paid_count": paid_count,
             "open_count": pending_count + partial_count,
+            "cancelled_count": len(cancelled_entries),
         },
         filters={
             "period": resolved_period,
@@ -2705,6 +2742,7 @@ async def register_settlement(
     principal = round(float(payload.principal_amount), 2)
     interest = max(0.0, round(float(payload.interest_amount or 0.0), 2))
     discount = max(0.0, round(float(payload.discount_amount or 0.0), 2))
+    fee = max(0.0, round(float(payload.fee_amount or 0.0), 2))
     current_balance = round(float(entry.balance_amount or 0.0), 2)
 
     if principal > (current_balance + 0.05):
@@ -2718,7 +2756,10 @@ async def register_settlement(
     if abs(principal - current_balance) <= 0.05:
         principal = current_balance
 
-    net_amount = max(0.0, round(principal + interest - discount, 2))
+    if entry.entry_type in ("receivable", "transfer_in"):
+        net_amount = max(0.0, round(principal + interest - discount - fee, 2))
+    else:
+        net_amount = max(0.0, round(principal + interest + fee - discount, 2))
     s_date = (payload.settlement_date or date.today().isoformat())[:10]
 
     settlement = FinancasSettlement(
@@ -2730,6 +2771,7 @@ async def register_settlement(
         principal_amount=principal,
         interest_amount=interest,
         discount_amount=discount,
+        fee_amount=fee,
         net_amount=net_amount,
         document_ref=(payload.document_ref or "").strip() or None,
         observations=(payload.observations or "").strip() or None,
@@ -3007,6 +3049,7 @@ async def get_statement(
                 "principal_amount": round(float(s.principal_amount or 0), 2),
                 "interest_amount": round(float(s.interest_amount or 0), 2),
                 "discount_amount": round(float(s.discount_amount or 0), 2),
+                "fee_amount": round(float(s.fee_amount or 0), 2),
                 "amount": amt,
                 "running_balance": running_balance,
                 "observations": s.observations,

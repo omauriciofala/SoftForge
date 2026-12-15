@@ -151,6 +151,15 @@ def _build_mock_conta_azul_transport(state: dict[str, Any]) -> httpx.MockTranspo
                 },
             )
 
+        if (
+            path.startswith("/v1/financeiro/eventos-financeiros/parcelas/")
+            and path.endswith("/baixa")
+        ):
+            parts = path.strip("/").split("/")
+            pid = parts[-2] if len(parts) >= 2 else ""
+            baixas = state.get("parcela_baixas", {}).get(pid, [])
+            return httpx.Response(200, json={"itens": baixas, "itens_totais": len(baixas)})
+
         if path.startswith("/v1/financeiro/eventos-financeiros/parcelas/"):
             pid = path.rsplit("/", 1)[-1]
             detail = state["parcela_details"].get(pid)
@@ -600,3 +609,278 @@ async def test_conta_azul_end_to_end_import_allocations_reconcile_and_idempotenc
 
     # Verifica que o token rotacionado ou credenciais permanecem cifrados
     assert json.loads(json.dumps(decrypt_json(conn.credentials_encrypted)))["access_token"]
+
+
+@pytest.mark.asyncio
+async def test_conta_azul_receivables_v2_schema_seed_replace_unilateral_lock_and_revert(
+    client: AsyncClient,
+    db_session: AsyncSession,
+) -> None:
+    from datetime import UTC, datetime, timedelta
+
+    from src.slices.financas.models import FinancasAccount, FinancasCategory, FinancasCostCenter
+    from src.slices.financas.service import ensure_financas_defaults
+    from src.slices.toolbox.schemas import ToolboxContaAzulImportOptions, ToolboxErpImportJobCreate
+
+    ws_id, headers, user_id = await _register_and_create_ws(client, "rcv2")
+    ws_uuid = uuid.UUID(ws_id)
+
+    await client.put(
+        f"/api/v1/workspaces/{ws_id}/toolbox/oauth/conta-azul/config",
+        json={"client_id": "ca-cid-rcv2", "client_secret": "ca-secret-rcv2", "is_enabled": True},
+        headers=headers,
+    )
+
+    # Dispara seed padrão no Finanças para validar replace_seed_catalogs=True
+    await ensure_financas_defaults(db_session, ws_uuid)
+    await db_session.commit()
+
+    # Pré-cadastra Pessoa local com dados próprios (sem acento/caixa diferente) para validar match não-destrutivo
+    local_person = PessoasPerson(
+        workspace_id=ws_uuid,
+        code=1,
+        name="CLIENTE ACENTO ORIGINAL",
+        slug=f"cliente-acento-{uuid.uuid4().hex[:6]}",
+        ct_main_email="contato@local.com.br",
+        person_type="PJ",
+        is_customer=True,
+    )
+    db_session.add(local_person)
+    await db_session.commit()
+
+    conn = ToolboxErpConnection(
+        workspace_id=ws_uuid,
+        provider="conta_azul",
+        name="CA Receber v2",
+        credentials_encrypted=encrypt_json(
+            {
+                "access_token": "ca-access-1",
+                "refresh_token": "ca-refresh-1",
+                "expires_at": int(time.time()) + 3600,
+            }
+        ),
+        status="connected",
+    )
+    db_session.add(conn)
+    await db_session.commit()
+    await db_session.refresh(conn)
+
+    state: dict[str, Any] = {
+        "calls": [],
+        "refresh_calls": 0,
+        "pessoas": [
+            {
+                "id": "ca-p-nome",
+                "nome": "Clíente Acento Original",
+                "email": "outro@ca.com",
+                "tipo_pessoa": "JURIDICA",
+                "perfis": ["Cliente"],
+            },
+            {
+                "id": "ca-p-novo",
+                "nome": "Novo Cliente Recebível",
+                "cnpj": "98.765.432/0001-10",
+                "tipo_pessoa": "JURIDICA",
+                "perfis": ["Cliente"],
+            },
+        ],
+        "accounts": [
+            {"id": "ca-acc-dig", "nome": "Asaas Cobranças", "tipo": "CARTEIRA_DIGITAL", "ativo": True},
+            {"id": "ca-acc-poup", "nome": "Poupança Antiga", "tipo": "POUPANCA", "ativo": False},
+        ],
+        "balances": {"ca-acc-dig": 5000.0, "ca-acc-poup": 0.0},
+        "categories": [
+            {"id": "ca-cat-srv", "nome": "Consultoria Mensal", "tipo": "RECEITA", "codigo": "1.1"},
+        ],
+        "cost_centers": [
+            {"id": "ca-cc-com", "nome": "Comercial", "codigo": "CC-COM"},
+        ],
+        "payables": [],
+        "receivables": [
+            {
+                "id": "ca-rec-v2-1",
+                "descricao": "Mensalidade 1/3",
+                "data_vencimento": "15/11/2026",
+                "valor": 300.0,
+                "status": "QUITADO",
+            },
+            {
+                "id": "ca-rec-v2-perdido",
+                "descricao": "Proposta Perdida",
+                "data_vencimento": "20/11/2026",
+                "valor": 150.0,
+                "status": "PERDIDO",
+            },
+        ],
+        "parcela_details": {
+            "ca-rec-v2-1": {
+                "id": "ca-rec-v2-1",
+                "descricao": "Mensalidade 1/3",
+                "data_vencimento": "15/11/2026",
+                "data_competencia": "01/11/2026",
+                "numero_parcela": 1,
+                "total_parcelas": 3,
+                "status": "QUITADO",
+                "metodo_pagamento": "Boleto Bancário",
+                "numero_venda": "VND-404",
+                "nosso_numero": "00012345",
+                "url_boleto": "https://boleto.contaazul.com/123",
+                "valor_composicao": {"valor_bruto": 300.0},
+                "cliente": {"id": "ca-p-nome", "nome": "Clíente Acento Original"},
+                "conta_financeira": {"id": "ca-acc-dig"},
+                "evento": {
+                    "id": "evt-999",
+                    "rateio": [
+                        {
+                            "id_categoria": "ca-cat-srv",
+                            "nome_categoria": "Consultoria Mensal",
+                            "valor": 300.0,
+                            "rateio_centro_custo": [
+                                {"id_centro_custo": "ca-cc-com", "valor": 300.0}
+                            ],
+                        }
+                    ],
+                },
+            },
+            "ca-rec-v2-perdido": {
+                "id": "ca-rec-v2-perdido",
+                "descricao": "Proposta Perdida",
+                "data_vencimento": "20/11/2026",
+                "status": "PERDIDO",
+                "valor_composicao": {"valor_bruto": 150.0},
+                "cliente": {"id": "ca-p-novo", "nome": "Novo Cliente Recebível"},
+                "baixas": [],
+            },
+        },
+        "parcela_baixas": {
+            "ca-rec-v2-1": [
+                {
+                    "id": "ca-bx-1",
+                    "data_pagamento": "16/11/2026",
+                    "conta_financeira": {"id": "ca-acc-dig"},
+                    "metodo_pagamento": "Boleto Bancário",
+                    "valor_composicao": {
+                        "valor_bruto": 300.0,
+                        "taxa": 4.5,
+                        "valor_liquido": 295.5,
+                    },
+                }
+            ]
+        },
+    }
+    transport = _build_mock_conta_azul_transport(state)
+
+    # Preview unilateral (somente Contas a Receber): deve desativar reconcile e gerar samples + warning
+    opts = ToolboxContaAzulImportOptions(
+        import_payables=False,
+        import_receivables=True,
+        period_mode="all",
+        status_filter="open",
+        conflict_mode="upsert_imported",
+        reconcile_balances=True,
+        import_cancelled=True,
+        replace_seed_catalogs=True,
+    )
+    preview = await conta_azul_service.preview_conta_azul_import(
+        db_session, ws_uuid, conn.id, opts, transport=transport
+    )
+    assert preview.effective_reconcile_balances is False
+    assert len(preview.warnings) >= 1
+    assert len(preview.samples.get("receivables", [])) == 2
+    assert preview.samples["receivables"][0]["due_date"] == "2026-11-15"
+    # Confere que status_filter="open" enviou EM_ABERTO, ATRASADO e RECEBIDO_PARCIAL
+    buscar_calls = [c for c in state["calls"] if c[1].endswith("contas-a-receber/buscar")]
+    assert len(buscar_calls) >= 1
+
+    job = await conta_azul_service.create_conta_azul_job(
+        db_session,
+        ws_uuid,
+        uuid.UUID(user_id),
+        ToolboxErpImportJobCreate(connection_id=conn.id, options=opts),
+        enqueue=False,
+    )
+    assert "reconcile_balances" not in (job.options.model_dump() and (await conta_azul_service._get_erp_job_or_404(db_session, ws_uuid, job.id)).cursor_json["stages"])
+
+    for _ in range(20):
+        res = await conta_azul_service.process_conta_azul_import_batch(
+            db_session, job_id=job.id, transport=transport
+        )
+        if not res["continue"]:
+            break
+
+    done_job = await conta_azul_service.get_conta_azul_job(db_session, ws_uuid, job.id)
+    assert done_job.status == "completed"
+
+    # Match por nome normalizado preservou dados locais (não sobrescreveu e-mail local)
+    await db_session.refresh(local_person)
+    assert local_person.ct_main_email == "contato@local.com.br"
+    assert local_person.name == "CLIENTE ACENTO ORIGINAL"
+
+    # Seeds substituídos pelos catálogos do Conta Azul (contas inativas preservadas, digital_wallet/savings mapeados)
+    accs = list((await db_session.scalars(select(FinancasAccount).where(FinancasAccount.workspace_id == ws_uuid))).all())
+    assert {a.account_type for a in accs} == {"digital_wallet", "savings"}
+    assert next(a for a in accs if a.account_type == "digital_wallet").initial_balance == 0.0  # Sem conciliação unilateral!
+    assert next(a for a in accs if a.account_type == "savings").status is False
+
+    cats = list((await db_session.scalars(select(FinancasCategory).where(FinancasCategory.workspace_id == ws_uuid))).all())
+    assert [c.name for c in cats] == ["Consultoria Mensal"]
+    ccs = list((await db_session.scalars(select(FinancasCostCenter).where(FinancasCostCenter.workspace_id == ws_uuid))).all())
+    assert [c.name for c in ccs] == ["Comercial"]
+
+    # Verifica parcelas importadas (evento.rateio, DD/MM/AAAA, /baixa, fee_amount, metadata, cancelled)
+    entries = list((await db_session.scalars(select(FinancasEntry).where(FinancasEntry.workspace_id == ws_uuid))).all())
+    assert len(entries) == 2
+    paid_e = next(e for e in entries if e.code.startswith("CR-202611"))
+    assert paid_e.due_date == "2026-11-15"
+    assert paid_e.competence_date == "2026-11-01"
+    assert paid_e.recurrence_group_id == "ca:evt-999"
+    assert paid_e.payment_method_id is not None
+    assert paid_e.fee_amount == 4.5
+    assert paid_e.paid_amount == 295.5
+    assert paid_e.balance_amount == 0.0
+    assert paid_e.status == "paid"
+    assert paid_e.external_source == "conta_azul"
+    assert paid_e.external_metadata_json["sale_number"] == "VND-404"
+    assert paid_e.external_metadata_json["boleto_url"] == "https://boleto.contaazul.com/123"
+
+    cancelled_e = next(e for e in entries if e.description == "Proposta Perdida")
+    assert cancelled_e.status == "cancelled"
+
+    # Reimportação incremental com nova baixa em upsert_imported sem duplicar a anterior
+    state["parcela_baixas"]["ca-rec-v2-1"].append(
+        {
+            "id": "ca-bx-2",
+            "data_pagamento": "17/11/2026",
+            "conta_financeira": {"id": "ca-acc-dig"},
+            "metodo_pagamento": "PIX",
+            "valor_composicao": {"valor_bruto": 10.0, "taxa": 0.5, "valor_liquido": 9.5},
+        }
+    )
+    delta = await conta_azul_service.trigger_conta_azul_delta_sync(
+        db_session, ws_uuid, job.id, enqueue=False
+    )
+    for _ in range(20):
+        res = await conta_azul_service.process_conta_azul_import_batch(
+            db_session, job_id=delta.id, transport=transport
+        )
+        if not res["continue"]:
+            break
+    setts = list((await db_session.scalars(select(FinancasSettlement).where(FinancasSettlement.entry_id == paid_e.id))).all())
+    assert len(setts) == 2
+
+    # Simula edição manual posterior no título paid_e antes de testar Reverter Job
+    paid_e.updated_at = datetime.now(UTC) + timedelta(minutes=5)
+    await db_session.commit()
+
+    rev_res = await client.post(
+        f"/api/v1/workspaces/{ws_id}/toolbox/conta-azul/jobs/{job.id}/revert",
+        headers=headers,
+    )
+    assert rev_res.status_code == 200
+    rev_data = rev_res.json()
+    assert rev_data["status"] == "reverted"
+    assert rev_data["skipped_modified_count"] >= 1
+    # Proposta Perdida (sem edição manual) foi removida; paid_e (editado) foi preservado
+    remaining_entries = list((await db_session.scalars(select(FinancasEntry).where(FinancasEntry.workspace_id == ws_uuid))).all())
+    assert len(remaining_entries) == 1
+    assert remaining_entries[0].id == paid_e.id

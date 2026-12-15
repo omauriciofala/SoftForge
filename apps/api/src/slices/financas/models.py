@@ -24,7 +24,7 @@ class FinancasAccount(Base):
         default="checking",
         index=True,
         nullable=False,
-    )  # cash | checking | credit_card
+    )  # cash | checking | credit_card | savings | investment | digital_wallet
     bank_code: Mapped[str | None] = mapped_column(String(20), nullable=True)
     bank_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
     agency: Mapped[str | None] = mapped_column(String(30), nullable=True)
@@ -200,6 +200,7 @@ class FinancasEntry(Base):
     original_amount: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
     discount_amount: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
     interest_amount: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    fee_amount: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
     paid_amount: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
     balance_amount: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
     status: Mapped[str] = mapped_column(
@@ -220,6 +221,8 @@ class FinancasEntry(Base):
     installment_total: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
     tags_json: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list, nullable=False)
     observations: Mapped[str | None] = mapped_column(Text, nullable=True)
+    external_source: Mapped[str | None] = mapped_column(String(40), index=True, nullable=True)
+    external_metadata_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
 
 
 class FinancasSettlement(Base):
@@ -254,6 +257,7 @@ class FinancasSettlement(Base):
     principal_amount: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
     interest_amount: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
     discount_amount: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    fee_amount: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
     net_amount: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
     document_ref: Mapped[str | None] = mapped_column(String(80), nullable=True)
     observations: Mapped[str | None] = mapped_column(Text, nullable=True)

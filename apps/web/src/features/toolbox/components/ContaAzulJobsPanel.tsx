@@ -36,6 +36,7 @@ const JOB_STATUS_BADGE: Record<string, { label: string; variant: StatusBadgeVari
   completed_with_errors: { label: "Concluído c/ ressalvas", variant: "warning" },
   failed: { label: "Falhou", variant: "danger" },
   cancelled: { label: "Cancelado", variant: "neutral" },
+  reverted: { label: "Revertido", variant: "neutral" },
 };
 
 const STAGE_LABEL: Record<string, string> = {
@@ -43,6 +44,7 @@ const STAGE_LABEL: Record<string, string> = {
   accounts: "Contas Financeiras",
   categories: "Categorias / Plano de Contas",
   cost_centers: "Centros de Custo",
+  cleanup_seed_catalogs: "Limpeza de Cadastros Padrão",
   payables: "Contas a Pagar & Rateios",
   receivables: "Contas a Receber & Baixas",
   reconcile_balances: "Conciliação de Saldos",
@@ -217,11 +219,15 @@ export const ContaAzulJobsPanel: React.FC<ContaAzulJobsPanelProps> = ({ workspac
                 };
                 const canPause = job.status === "pending" || job.status === "running";
                 const canResume = job.status === "paused" || job.status === "failed";
-                const canDelta = job.status !== "pending" && job.status !== "running";
+                const canDelta =
+                  job.status !== "pending" &&
+                  job.status !== "running" &&
+                  job.status !== "reverted";
                 const canCancel =
                   job.status !== "completed" &&
                   job.status !== "completed_with_errors" &&
-                  job.status !== "cancelled";
+                  job.status !== "cancelled" &&
+                  job.status !== "reverted";
 
                 return (
                   <tr key={job.id} className="hover:bg-muted/30">

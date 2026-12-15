@@ -4,9 +4,12 @@ import {
   IconCash,
   IconCreditCard,
   IconEdit,
+  IconPigMoney,
   IconPlus,
   IconRefresh,
   IconTrash,
+  IconTrendingUp,
+  IconWallet,
 } from "@tabler/icons-react";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
 import { ActionMenu, ActionMenuItem, ActionMenuSeparator } from "@/components/ui/action-menu";
@@ -24,12 +27,18 @@ export { FEATURE_META } from "./meta";
 const ACCOUNT_TYPE_FILTER_OPTIONS: SearchableOption[] = [
   { value: "all", label: "Todos os tipos de conta" },
   { value: "checking", label: "Conta Corrente Bancária" },
+  { value: "savings", label: "Poupança" },
+  { value: "investment", label: "Investimento" },
+  { value: "digital_wallet", label: "Carteira Digital" },
   { value: "cash", label: "Dinheiro / Caixa Físico" },
   { value: "credit_card", label: "Cartão de Crédito" },
 ];
 
 const ACCOUNT_TYPE_OPTIONS: SearchableOption[] = [
   { value: "checking", label: "Conta Corrente Bancária" },
+  { value: "savings", label: "Poupança" },
+  { value: "investment", label: "Investimento" },
+  { value: "digital_wallet", label: "Carteira Digital" },
   { value: "cash", label: "Dinheiro / Caixa Físico" },
   { value: "credit_card", label: "Cartão de Crédito" },
 ];
@@ -549,6 +558,12 @@ export const FinancasAccountsView: React.FC = () => {
                           <IconCash className="h-3.5 w-3.5 text-emerald-600" />
                         ) : acc.account_type === "credit_card" ? (
                           <IconCreditCard className="h-3.5 w-3.5 text-purple-600" />
+                        ) : acc.account_type === "savings" ? (
+                          <IconPigMoney className="h-3.5 w-3.5 text-sky-600" />
+                        ) : acc.account_type === "investment" ? (
+                          <IconTrendingUp className="h-3.5 w-3.5 text-amber-600" />
+                        ) : acc.account_type === "digital_wallet" ? (
+                          <IconWallet className="h-3.5 w-3.5 text-indigo-600" />
                         ) : (
                           <IconBuildingBank className="h-3.5 w-3.5 text-sky-600" />
                         )}

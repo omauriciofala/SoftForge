@@ -1,7 +1,8 @@
-import React from "react";
+import React, { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   IconAlertTriangle,
+  IconArrowBackUp,
   IconPlayerPause,
   IconPlayerPlay,
   IconRefresh,
@@ -11,7 +12,13 @@ import { Button } from "@/components/ui/button";
 import { DataTableCard, EmptyState } from "@/components/ui/data-table-card";
 import { Modal } from "@/components/ui/modal";
 import { StatusBadge, type StatusBadgeVariant } from "@/components/ui/status-badge";
-import { toolboxApi, toolboxKeys, type ToolboxErpImportJob } from "../toolboxApi";
+import {
+  getToolboxErrorMessage,
+  toolboxApi,
+  toolboxKeys,
+  type ToolboxContaAzulRevertResponse,
+  type ToolboxErpImportJob,
+} from "../toolboxApi";
 
 interface ContaAzulJobDetailDrawerProps {
   workspaceId: string;
@@ -27,6 +34,7 @@ const STATUS_META: Record<string, { label: string; variant: StatusBadgeVariant }
   completed_with_errors: { label: "Concluído c/ ressalvas", variant: "warning" },
   failed: { label: "Falhou", variant: "danger" },
   cancelled: { label: "Cancelado", variant: "neutral" },
+  reverted: { label: "Revertido", variant: "neutral" },
 };
 
 const ENTITY_NAMES: Record<string, string> = {
@@ -37,6 +45,8 @@ const ENTITY_NAMES: Record<string, string> = {
   payable: "Contas a Pagar",
   receivable: "Contas a Receber",
   balance_reconciliation: "Conciliação de Saldos",
+  seed_cleanup: "Limpeza de Cadastros Seed",
+  reverted: "Registros Revertidos",
 };
 
 export const ContaAzulJobDetailDrawer: React.FC<ContaAzulJobDetailDrawerProps> = ({
@@ -45,6 +55,15 @@ export const ContaAzulJobDetailDrawer: React.FC<ContaAzulJobDetailDrawerProps> =
   onClose,
 }) => {
   const queryClient = useQueryClient();
+  const [confirmRevert, setConfirmRevert] = useState(false);
+  const [revertResult, setRevertResult] = useState<ToolboxContaAzulRevertResponse | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setConfirmRevert(false);
+    setRevertResult(null);
+    setActionError(null);
+  }, [jobId]);
 
   const jobQuery = useQuery({
     queryKey: toolboxKeys.contaAzulJobDetail(workspaceId, jobId || ""),
@@ -89,9 +108,27 @@ export const ContaAzulJobDetailDrawer: React.FC<ContaAzulJobDetailDrawerProps> =
     mutationFn: () => toolboxApi.deltaSyncContaAzulJob(workspaceId, jobId!),
     onSuccess: invalidateAll,
   });
+  const revertMutation = useMutation({
+    mutationFn: () => toolboxApi.revertContaAzulJob(workspaceId, jobId!),
+    onSuccess: (res) => {
+      setConfirmRevert(false);
+      setRevertResult(res);
+      setActionError(null);
+      invalidateAll();
+    },
+    onError: (err) => {
+      setConfirmRevert(false);
+      setActionError(getToolboxErrorMessage(err, "Falha ao reverter importação."));
+    },
+  });
 
   const job = jobQuery.data;
   const errors = Array.isArray(errorsQuery.data) ? errorsQuery.data : [];
+  const canRevert = Boolean(
+    job &&
+      ["completed", "completed_with_errors", "failed", "cancelled"].includes(job.status) &&
+      job.created_count > 0
+  );
   const meta = STATUS_META[job?.status || "pending"] || {
     label: job?.status || "",
     variant: "neutral",
@@ -139,7 +176,7 @@ export const ContaAzulJobDetailDrawer: React.FC<ContaAzulJobDetailDrawerProps> =
                   Retomar
                 </Button>
               )}
-              {job.status !== "pending" && job.status !== "running" && (
+              {job.status !== "pending" && job.status !== "running" && job.status !== "reverted" && (
                 <Button
                   type="button"
                   size="sm"
@@ -151,9 +188,21 @@ export const ContaAzulJobDetailDrawer: React.FC<ContaAzulJobDetailDrawerProps> =
                   Sincronizar Delta
                 </Button>
               )}
+              {canRevert && !confirmRevert && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setConfirmRevert(true)}
+                >
+                  <IconArrowBackUp size={14} className="mr-1.5 text-destructive" />
+                  Reverter Importação
+                </Button>
+              )}
               {job.status !== "completed" &&
                 job.status !== "completed_with_errors" &&
-                job.status !== "cancelled" && (
+                job.status !== "cancelled" &&
+                job.status !== "reverted" && (
                   <Button
                     type="button"
                     size="sm"
@@ -193,6 +242,58 @@ export const ContaAzulJobDetailDrawer: React.FC<ContaAzulJobDetailDrawerProps> =
               <div className="text-base font-bold text-destructive">{job.failed_count}</div>
             </div>
           </div>
+
+          {confirmRevert && (
+            <div className="rounded-md border border-destructive/30 bg-destructive/10 p-3 text-xs space-y-2">
+              <div className="font-semibold text-destructive">
+                Confirmar reversão desta importação?
+              </div>
+              <p className="text-muted-foreground">
+                Serão removidos apenas os registros criados por este job que não sofreram alterações ou baixas manuais após a importação.
+              </p>
+              <div className="flex items-center justify-end gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => setConfirmRevert(false)}
+                >
+                  Cancelar
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="destructive"
+                  disabled={revertMutation.isPending}
+                  onClick={() => revertMutation.mutate()}
+                >
+                  {revertMutation.isPending ? "Revertendo..." : "Confirmar Reversão"}
+                </Button>
+              </div>
+            </div>
+          )}
+
+          {revertResult && (
+            <div className="rounded-md border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs space-y-1">
+              <div className="font-semibold text-emerald-700 dark:text-emerald-300">
+                Importação revertida: {revertResult.total_reverted} registro(s) removido(s)
+                {revertResult.skipped_modified_count > 0
+                  ? ` · ${revertResult.skipped_modified_count} preservado(s) por edição manual`
+                  : ""}.
+              </div>
+              {revertResult.warnings.map((w, idx) => (
+                <div key={idx} className="text-muted-foreground">
+                  {w}
+                </div>
+              ))}
+            </div>
+          )}
+
+          {actionError && (
+            <div className="rounded-md border border-destructive/30 bg-destructive/10 p-3 text-xs text-destructive">
+              {actionError}
+            </div>
+          )}
 
           {job.last_error && (
             <div className="flex items-start gap-2 rounded-md border border-destructive/30 bg-destructive/10 p-3 text-xs text-destructive">

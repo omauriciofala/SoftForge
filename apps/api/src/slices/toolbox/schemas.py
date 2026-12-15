@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
@@ -209,6 +209,8 @@ class ToolboxContaAzulImportOptions(BaseModel):
     status_filter: Literal["all", "open", "paid"] = "all"
     conflict_mode: Literal["create_only", "upsert_imported"] = "create_only"
     reconcile_balances: bool = True
+    import_cancelled: bool = True
+    replace_seed_catalogs: bool = False
 
 
 class ToolboxContaAzulPreviewRequest(BaseModel):
@@ -220,6 +222,18 @@ class ToolboxContaAzulPreviewResponse(BaseModel):
     total_estimated: int
     date_from: str
     date_to: str
+    samples: dict[str, list[dict[str, Any]]] = Field(default_factory=dict)
+    warnings: list[str] = Field(default_factory=list)
+    effective_reconcile_balances: bool = True
+
+
+class ToolboxContaAzulRevertResponse(BaseModel):
+    job_id: uuid.UUID
+    status: str
+    reverted_counts: dict[str, int] = Field(default_factory=dict)
+    total_reverted: int = 0
+    skipped_modified_count: int = 0
+    warnings: list[str] = Field(default_factory=list)
 
 
 class ToolboxErpImportJobCreate(BaseModel):

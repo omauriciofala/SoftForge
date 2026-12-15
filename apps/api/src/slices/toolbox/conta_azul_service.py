@@ -7,6 +7,7 @@ import importlib
 import json
 import re
 import time
+import unicodedata
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -23,6 +24,7 @@ from src.core.errors import AppException, NotFoundException
 from src.core.queue import get_queue
 from src.slices.toolbox.connectors.conta_azul_api import (
     ContaAzulClient,
+    normalize_conta_azul_date,
     resolve_conta_azul_date_bounds,
 )
 from src.slices.toolbox.crypto import (
@@ -52,6 +54,7 @@ from src.slices.toolbox.schemas import (
     ToolboxContaAzulOAuthConfigRead,
     ToolboxContaAzulOAuthConfigUpsert,
     ToolboxContaAzulPreviewResponse,
+    ToolboxContaAzulRevertResponse,
     ToolboxErpConnectionRead,
     ToolboxErpConnectionTestResponse,
     ToolboxErpImportItemRead,
@@ -107,7 +110,7 @@ def _serialize_erp_job(
     opts = ToolboxContaAzulImportOptions(**(job.options_json or {}))
     total = int(job.total_discovered or 0)
     processed = int(job.processed_count or 0)
-    if job.status in ("completed", "completed_with_errors"):
+    if job.status in ("completed", "completed_with_errors", "reverted"):
         progress = 100.0
     elif total > 0:
         progress = round(min(99.5, (processed / total) * 100.0), 1)
@@ -469,6 +472,12 @@ async def delete_conta_azul_connection(
     await session.commit()
 
 
+def _is_unilateral_financial_scope(options: dict[str, Any]) -> bool:
+    return bool(options.get("import_receivables", True)) != bool(
+        options.get("import_payables", True)
+    )
+
+
 async def preview_conta_azul_import(
     session: AsyncSession,
     workspace_id: uuid.UUID,
@@ -480,13 +489,23 @@ async def preview_conta_azul_import(
     conn = await _get_erp_connection_or_404(session, workspace_id, connection_id)
     client = await _build_conta_azul_client(session, conn, transport=transport)
     opts_dict = options.model_dump()
-    counts = await client.preview_counts(opts_dict)
+    counts, samples = await client.preview_summary(opts_dict, sample_limit=5)
     date_from, date_to = resolve_conta_azul_date_bounds(opts_dict)
+    warnings: list[str] = []
+    effective_reconcile = bool(options.reconcile_balances)
+    if effective_reconcile and _is_unilateral_financial_scope(opts_dict):
+        effective_reconcile = False
+        warnings.append(
+            "Conciliação automática de saldo desativada porque apenas um lado financeiro foi selecionado (Contas a Receber ou Contas a Pagar). Importe ambos juntos para conciliar o saldo inicial sem distorção."
+        )
     return ToolboxContaAzulPreviewResponse(
         counts=counts,
         total_estimated=sum(counts.values()),
         date_from=date_from,
         date_to=date_to,
+        samples=samples,
+        warnings=warnings,
+        effective_reconcile_balances=effective_reconcile,
     )
 
 
@@ -505,14 +524,24 @@ def _build_stage_list(options: dict[str, Any]) -> list[str]:
         stages.append("categories")
     if options.get("import_cost_centers", True):
         stages.append("cost_centers")
+    if options.get("replace_seed_catalogs", False) and (
+        options.get("import_accounts", True)
+        or options.get("import_categories", True)
+        or options.get("import_cost_centers", True)
+    ):
+        stages.append("cleanup_seed_catalogs")
     if options.get("import_payables", True):
         stages.append("payables")
     if options.get("import_receivables", True):
         stages.append("receivables")
-    if options.get("reconcile_balances", True) and (
-        options.get("import_accounts", True)
-        or options.get("import_payables", True)
-        or options.get("import_receivables", True)
+    if (
+        options.get("reconcile_balances", True)
+        and not _is_unilateral_financial_scope(options)
+        and (
+            options.get("import_accounts", True)
+            or options.get("import_payables", True)
+            or options.get("import_receivables", True)
+        )
     ):
         stages.append("reconcile_balances")
     return stages
@@ -708,6 +737,16 @@ def _digits_only(value: str | None) -> str:
     return re.sub(r"\D", "", str(value or ""))
 
 
+def _normalize_name(value: str | None) -> str:
+    raw = str(value or "").strip()
+    if not raw:
+        return ""
+    decomposed = unicodedata.normalize("NFKD", raw)
+    no_accents = "".join(ch for ch in decomposed if not unicodedata.combining(ch))
+    cleaned = re.sub(r"[^a-z0-9]+", " ", no_accents.lower()).strip()
+    return cleaned
+
+
 def _payload_hash(payload: dict[str, Any]) -> str:
     serialized = json.dumps(payload, sort_keys=True, ensure_ascii=False, default=str)
     return hashlib.sha256(serialized.encode("utf-8")).hexdigest()[:32]
@@ -856,6 +895,127 @@ async def _ensure_financas_party_for_person(
     return party
 
 
+async def _find_existing_person_match(
+    session: AsyncSession,
+    *,
+    workspace_id: uuid.UUID,
+    connection_id: uuid.UUID,
+    external_id: str | None,
+    doc_digits: str | None,
+    email: str | None,
+    raw_name: str | None,
+    PessoasPerson: Any,
+) -> tuple[Any | None, bool]:
+    """Busca PessoasPerson por link externo, CPF/CNPJ, e-mail ou nome normalizado.
+
+    Retorna `(person, matched_by_link)`.
+    """
+    if external_id:
+        link = await _find_external_link(
+            session, workspace_id, connection_id, "person", external_id
+        )
+        if link is not None:
+            person = await session.scalar(
+                select(PessoasPerson).where(
+                    PessoasPerson.id == link.local_id,
+                    PessoasPerson.workspace_id == workspace_id,
+                )
+            )
+            if person is not None:
+                return person, True
+
+    if doc_digits:
+        person = await session.scalar(
+            select(PessoasPerson).where(
+                PessoasPerson.workspace_id == workspace_id,
+                PessoasPerson.doc_num == doc_digits,
+            )
+        )
+        if person is not None:
+            return person, False
+
+    if email:
+        person = await session.scalar(
+            select(PessoasPerson).where(
+                PessoasPerson.workspace_id == workspace_id,
+                func.lower(PessoasPerson.ct_main_email) == email.lower(),
+            )
+        )
+        if person is not None:
+            return person, False
+
+    norm_target = _normalize_name(raw_name)
+    if norm_target:
+        candidates = list(
+            (
+                await session.scalars(
+                    select(PessoasPerson).where(PessoasPerson.workspace_id == workspace_id)
+                )
+            ).all()
+        )
+        for cand in candidates:
+            if _normalize_name(cand.name) == norm_target or (
+                cand.profile_name and _normalize_name(cand.profile_name) == norm_target
+            ):
+                return cand, False
+
+    return None, False
+
+
+async def _create_person_from_payload(
+    session: AsyncSession,
+    *,
+    workspace_id: uuid.UUID,
+    raw_name: str,
+    trade_name: str | None = None,
+    doc_digits: str | None = None,
+    person_type: str = "PF",
+    is_customer: bool = True,
+    is_supplier: bool = False,
+    is_carrier: bool = False,
+    email: str | None = None,
+    phone: str | None = None,
+    landline: str | None = None,
+    addr: dict[str, Any] | None = None,
+    active: bool = True,
+    PessoasPerson: Any,
+) -> Any:
+    max_code = await session.scalar(
+        select(func.coalesce(func.max(PessoasPerson.code), 0)).where(
+            PessoasPerson.workspace_id == workspace_id
+        )
+    )
+    next_code = int(max_code or 0) + 1
+    slug_base = re.sub(r"[^a-z0-9]+", "-", raw_name.lower()).strip("-")[:140] or "pessoa"
+    addr = addr or {}
+    person = PessoasPerson(
+        workspace_id=workspace_id,
+        code=next_code,
+        name=raw_name[:255],
+        slug=f"{slug_base}-{uuid.uuid4().hex[:6]}",
+        profile_name=(trade_name or raw_name).strip()[:255],
+        doc_num=doc_digits[:20] if doc_digits else None,
+        person_type=person_type,
+        status="active" if active else "inactive",
+        is_customer=is_customer,
+        is_supplier=is_supplier,
+        is_carrier=is_carrier,
+        ct_main_email=email[:255] if email else None,
+        ct_mobile_phone=phone[:40] if phone else None,
+        ct_landline_phone=landline[:40] if landline else None,
+        addr_postcode=str(addr.get("cep") or "")[:20] or None,
+        addr_street=str(addr.get("logradouro") or addr.get("rua") or "")[:255] or None,
+        addr_number=str(addr.get("numero") or "")[:40] or None,
+        addr_complement=str(addr.get("complemento") or "")[:255] or None,
+        addr_neighborhood=str(addr.get("bairro") or "")[:120] or None,
+        addr_city=str(addr.get("cidade") or "")[:120] or None,
+        addr_state=str(addr.get("estado") or addr.get("uf") or "")[:10] or None,
+    )
+    session.add(person)
+    await session.flush()
+    return person
+
+
 async def _import_pessoa_item(
     session: AsyncSession,
     *,
@@ -911,36 +1071,26 @@ async def _import_pessoa_item(
     assert conn_id is not None
 
     ext_hash = _payload_hash(item)
-    link = await _find_external_link(session, ws_id, conn_id, "person", ext_id)
-    person = None
-    if link is not None:
-        person = await session.scalar(
-            select(PessoasPerson).where(
-                PessoasPerson.id == link.local_id,
-                PessoasPerson.workspace_id == ws_id,
-            )
-        )
-
-    matched_existing = False
-    if person is None and doc_digits:
-        person = await session.scalar(
-            select(PessoasPerson).where(
-                PessoasPerson.workspace_id == ws_id,
-                PessoasPerson.doc_num == doc_digits,
-            )
-        )
-        matched_existing = person is not None
-    if person is None and email:
-        person = await session.scalar(
-            select(PessoasPerson).where(
-                PessoasPerson.workspace_id == ws_id,
-                func.lower(PessoasPerson.ct_main_email) == email,
-            )
-        )
-        matched_existing = person is not None
+    person, matched_by_link = await _find_existing_person_match(
+        session,
+        workspace_id=ws_id,
+        connection_id=conn_id,
+        external_id=ext_id,
+        doc_digits=doc_digits,
+        email=email,
+        raw_name=raw_name,
+        PessoasPerson=PessoasPerson,
+    )
 
     if person is not None:
-        if conflict_mode == "create_only":
+        # Match com Pessoa pré-existente no SoftForge (CPF/CNPJ, e-mail ou nome) nunca sobrescreve dados locais
+        if not matched_by_link or conflict_mode == "create_only":
+            if is_customer and not person.is_customer:
+                person.is_customer = True
+            if is_supplier and not person.is_supplier:
+                person.is_supplier = True
+            if is_carrier and not person.is_carrier:
+                person.is_carrier = True
             await _ensure_financas_party_for_person(
                 session, workspace_id=ws_id, person=person, fin_models=fin_models
             )
@@ -961,7 +1111,7 @@ async def _import_pessoa_item(
                 display_label=raw_name,
                 local_id=person.id,
                 status="skipped",
-                error_message="Registro já existente vinculado." if matched_existing else None,
+                error_message="Registro já existente vinculado." if not matched_by_link else None,
             )
             return
 
@@ -1011,38 +1161,23 @@ async def _import_pessoa_item(
         )
         return
 
-    max_code = await session.scalar(
-        select(func.coalesce(func.max(PessoasPerson.code), 0)).where(
-            PessoasPerson.workspace_id == ws_id
-        )
-    )
-    next_code = int(max_code or 0) + 1
-    slug_base = re.sub(r"[^a-z0-9]+", "-", raw_name.lower()).strip("-")[:140] or "pessoa"
-    person = PessoasPerson(
+    person = await _create_person_from_payload(
+        session,
         workspace_id=ws_id,
-        code=next_code,
-        name=raw_name[:255],
-        slug=f"{slug_base}-{uuid.uuid4().hex[:6]}",
-        profile_name=(str(item.get("nome_fantasia") or raw_name).strip())[:255],
-        doc_num=doc_digits[:20] if doc_digits else None,
+        raw_name=raw_name,
+        trade_name=str(item.get("nome_fantasia") or raw_name),
+        doc_digits=doc_digits,
         person_type=person_type,
-        status="active" if item.get("ativo", True) else "inactive",
         is_customer=is_customer,
         is_supplier=is_supplier,
         is_carrier=is_carrier,
-        ct_main_email=email[:255] if email else None,
-        ct_mobile_phone=phone[:40] if phone else None,
-        ct_landline_phone=landline[:40] if landline else None,
-        addr_postcode=str(addr.get("cep") or "")[:20] or None,
-        addr_street=str(addr.get("logradouro") or addr.get("rua") or "")[:255] or None,
-        addr_number=str(addr.get("numero") or "")[:40] or None,
-        addr_complement=str(addr.get("complemento") or "")[:255] or None,
-        addr_neighborhood=str(addr.get("bairro") or "")[:120] or None,
-        addr_city=str(addr.get("cidade") or "")[:120] or None,
-        addr_state=str(addr.get("estado") or addr.get("uf") or "")[:10] or None,
+        email=email,
+        phone=phone,
+        landline=landline,
+        addr=addr,
+        active=bool(item.get("ativo", True)),
+        PessoasPerson=PessoasPerson,
     )
-    session.add(person)
-    await session.flush()
     await _ensure_financas_party_for_person(
         session, workspace_id=ws_id, person=person, fin_models=fin_models
     )
@@ -1066,6 +1201,25 @@ async def _import_pessoa_item(
     )
 
 
+def _map_conta_azul_account_type(raw_type_value: Any) -> str:
+    raw_type = str(raw_type_value or "").upper()
+    if "CAIX" in raw_type or "DINHEIR" in raw_type or "ESPEC" in raw_type:
+        if "CAIXINHA" in raw_type:
+            return "cash"
+        return "cash"
+    if "CART" in raw_type and "CRED" in raw_type:
+        return "credit_card"
+    if "CARTAO" in raw_type and "CARTEIRA" not in raw_type:
+        return "credit_card"
+    if "POUP" in raw_type:
+        return "savings"
+    if "INVEST" in raw_type or "APLIC" in raw_type:
+        return "investment"
+    if any(tok in raw_type for tok in ("CARTEIR", "DIGITAL", "PAGAMENT", "COBRANC")):
+        return "digital_wallet"
+    return "checking"
+
+
 async def _import_account_item(
     session: AsyncSession,
     *,
@@ -1080,13 +1234,7 @@ async def _import_account_item(
     if not ext_id or not name:
         raise ValueError("Conta financeira sem ID ou nome.")
 
-    raw_type = str(item.get("tipo") or item.get("tipo_conta") or "").upper()
-    if "CAIX" in raw_type or "DINHEIR" in raw_type or "ESPEC" in raw_type:
-        acc_type = "cash"
-    elif "CART" in raw_type:
-        acc_type = "credit_card"
-    else:
-        acc_type = "checking"
+    acc_type = _map_conta_azul_account_type(item.get("tipo") or item.get("tipo_conta"))
 
     ws_id = job.workspace_id
     conn_id = job.connection_id
@@ -1578,6 +1726,222 @@ async def _resolve_or_create_payment_method(
     return uuid.UUID(str(pm.id))
 
 
+async def _resolve_parcela_party(
+    session: AsyncSession,
+    *,
+    job: ToolboxErpImportJob,
+    party_obj: dict[str, Any],
+    entry_type: str,
+    pessoas_models: Any,
+    fin_models: Any,
+) -> tuple[uuid.UUID | None, str | None, str | None]:
+    """Resolve ou cria Pessoa + FinancasParty a partir do cliente/fornecedor da parcela sem sobrescrever locais."""
+    PessoasPerson = pessoas_models.PessoasPerson
+    ws_id = job.workspace_id
+    conn_id = job.connection_id
+    assert conn_id is not None
+
+    if not isinstance(party_obj, dict) or not (party_obj.get("id") or party_obj.get("nome")):
+        return None, None, None
+
+    p_ext_id = str(party_obj.get("id") or "").strip() or None
+    p_name = str(party_obj.get("nome") or party_obj.get("razao_social") or "").strip()
+    p_doc = _digits_only(
+        str(
+            party_obj.get("cpf_cnpj")
+            or party_obj.get("cnpj")
+            or party_obj.get("cpf")
+            or party_obj.get("documento")
+            or ""
+        )
+    ) or None
+    p_email = str(party_obj.get("email") or "").strip().lower() or None
+
+    person, _ = await _find_existing_person_match(
+        session,
+        workspace_id=ws_id,
+        connection_id=conn_id,
+        external_id=p_ext_id,
+        doc_digits=p_doc,
+        email=p_email,
+        raw_name=p_name or None,
+        PessoasPerson=PessoasPerson,
+    )
+    if person is not None:
+        if entry_type == "receivable" and not person.is_customer:
+            person.is_customer = True
+        if entry_type == "payable" and not person.is_supplier:
+            person.is_supplier = True
+        party = await _ensure_financas_party_for_person(
+            session, workspace_id=ws_id, person=person, fin_models=fin_models
+        )
+        if p_ext_id:
+            await _upsert_external_link(
+                session,
+                workspace_id=ws_id,
+                connection_id=conn_id,
+                entity_type="person",
+                external_id=p_ext_id,
+                local_id=person.id,
+                ext_hash=_payload_hash(party_obj),
+            )
+        return party.id, party.trade_name or party.name, party.document
+
+    if not p_name:
+        return None, None, None
+
+    person = await _create_person_from_payload(
+        session,
+        workspace_id=ws_id,
+        raw_name=p_name,
+        trade_name=p_name,
+        doc_digits=p_doc,
+        person_type="PJ" if (p_doc and len(p_doc) == 14) else "PF",
+        is_customer=entry_type == "receivable",
+        is_supplier=entry_type == "payable",
+        email=p_email,
+        PessoasPerson=PessoasPerson,
+    )
+    party = await _ensure_financas_party_for_person(
+        session, workspace_id=ws_id, person=person, fin_models=fin_models
+    )
+    if p_ext_id:
+        await _upsert_external_link(
+            session,
+            workspace_id=ws_id,
+            connection_id=conn_id,
+            entity_type="person",
+            external_id=p_ext_id,
+            local_id=person.id,
+            ext_hash=_payload_hash(party_obj),
+        )
+    session.add(
+        ToolboxErpImportItem(
+            workspace_id=ws_id,
+            job_id=job.id,
+            entity_type="person",
+            external_id=(p_ext_id or f"parcela-person:{person.id}")[:160],
+            display_label=p_name[:255],
+            local_id=person.id,
+            status="created",
+        )
+    )
+    return party.id, party.trade_name or party.name, party.document
+
+
+async def _resolve_category_local_id(
+    session: AsyncSession,
+    *,
+    workspace_id: uuid.UUID,
+    connection_id: uuid.UUID,
+    cat_ext_id: str,
+    cat_name: str | None,
+    fin_models: Any,
+) -> uuid.UUID | None:
+    FinancasCategory = fin_models.FinancasCategory
+    if cat_ext_id:
+        c_lk = await _find_external_link(
+            session, workspace_id, connection_id, "category", cat_ext_id
+        )
+        if c_lk is not None:
+            return await _ensure_leaf_category_id(
+                session, workspace_id, c_lk.local_id, fin_models
+            )
+    if cat_name:
+        norm = _normalize_name(cat_name)
+        if norm:
+            cats = list(
+                (
+                    await session.scalars(
+                        select(FinancasCategory).where(FinancasCategory.workspace_id == workspace_id)
+                    )
+                ).all()
+            )
+            for c in cats:
+                if _normalize_name(c.name) == norm:
+                    return await _ensure_leaf_category_id(session, workspace_id, c.id, fin_models)
+    return None
+
+
+async def _resolve_cost_center_local_id(
+    session: AsyncSession,
+    *,
+    workspace_id: uuid.UUID,
+    connection_id: uuid.UUID,
+    cc_ext_id: str,
+    cc_name: str | None,
+    fin_models: Any,
+) -> uuid.UUID | None:
+    FinancasCostCenter = fin_models.FinancasCostCenter
+    if cc_ext_id:
+        cc_lk = await _find_external_link(
+            session, workspace_id, connection_id, "cost_center", cc_ext_id
+        )
+        if cc_lk is not None:
+            return uuid.UUID(str(cc_lk.local_id))
+    if cc_name:
+        norm = _normalize_name(cc_name)
+        if norm:
+            ccs = list(
+                (
+                    await session.scalars(
+                        select(FinancasCostCenter).where(FinancasCostCenter.workspace_id == workspace_id)
+                    )
+                ).all()
+            )
+            for cc in ccs:
+                if _normalize_name(cc.name) == norm:
+                    return uuid.UUID(str(cc.id))
+    return None
+
+
+def _extract_conta_azul_metadata(
+    detail: dict[str, Any],
+    evento_obj: dict[str, Any],
+    ext_id: str,
+    ca_status: str,
+) -> dict[str, Any]:
+    raw_venda = detail.get("venda")
+    venda: dict[str, Any] = raw_venda if isinstance(raw_venda, dict) else {}
+    raw_contrato = detail.get("contrato")
+    contrato: dict[str, Any] = raw_contrato if isinstance(raw_contrato, dict) else {}
+    raw_cobranca = detail.get("cobranca")
+    cobranca: dict[str, Any] = raw_cobranca if isinstance(raw_cobranca, dict) else {}
+    meta: dict[str, Any] = {
+        "conta_azul_parcela_id": ext_id,
+    }
+    evento_id = str(evento_obj.get("id") or detail.get("id_evento") or "").strip()
+    if evento_id:
+        meta["conta_azul_evento_id"] = evento_id
+    if ca_status:
+        meta["conta_azul_status"] = ca_status
+    sale_number = (
+        detail.get("numero_venda")
+        or venda.get("numero")
+        or contrato.get("numero")
+        or evento_obj.get("numero")
+    )
+    if sale_number:
+        meta["sale_number"] = str(sale_number).strip()[:80]
+    our_number = detail.get("nosso_numero") or cobranca.get("nosso_numero")
+    if our_number:
+        meta["our_number"] = str(our_number).strip()[:80]
+    digitable_line = detail.get("linha_digitavel") or cobranca.get("linha_digitavel")
+    if digitable_line:
+        meta["digitable_line"] = str(digitable_line).strip()[:120]
+    boleto_url = (
+        detail.get("url_boleto")
+        or detail.get("link_boleto")
+        or detail.get("link_cobranca")
+        or detail.get("url_cobranca")
+        or cobranca.get("url")
+        or cobranca.get("link")
+    )
+    if boleto_url:
+        meta["boleto_url"] = str(boleto_url).strip()[:500]
+    return meta
+
+
 async def _import_financial_parcela(
     session: AsyncSession,
     *,
@@ -1593,16 +1957,18 @@ async def _import_financial_parcela(
     FinancasAccount = fin_models.FinancasAccount
     FinancasEntry = fin_models.FinancasEntry
     FinancasEntryAllocation = fin_models.FinancasEntryAllocation
-    FinancasParty = fin_models.FinancasParty
     FinancasSettlement = fin_models.FinancasSettlement
-    PessoasPerson = pessoas_models.PessoasPerson
 
     ext_id = str(summary_item.get("id") or summary_item.get("id_parcela") or "").strip()
     if not ext_id:
         raise ValueError("Parcela financeira sem ID externo.")
 
     detail = dict(summary_item)
-    if "rateios" not in detail or "baixas" not in detail:
+    evento_raw = detail.get("evento")
+    has_rateios = "rateios" in detail or (
+        isinstance(evento_raw, dict) and "rateio" in evento_raw
+    )
+    if not has_rateios or "baixas" not in detail:
         try:
             fetched_detail = await client.get_parcela_detail(ext_id)
             if fetched_detail:
@@ -1614,22 +1980,59 @@ async def _import_financial_parcela(
     ws_id = job.workspace_id
     conn_id = job.connection_id
     assert conn_id is not None
+    opts = dict(job.options_json or {})
+    import_cancelled = bool(opts.get("import_cancelled", True))
     ext_hash = _payload_hash(detail)
     entity_type = "payable" if entry_type == "payable" else "receivable"
+    raw_evento_obj = detail.get("evento")
+    evento_obj: dict[str, Any] = raw_evento_obj if isinstance(raw_evento_obj, dict) else {}
+
+    ca_status = str(detail.get("status") or summary_item.get("status") or "").strip().upper()
+    is_cancelled_parcela = ca_status in (
+        "PERDIDO",
+        "CANCELADO",
+        "RENEGOCIADO",
+        "EXCLUIDO",
+        "CANCELLED",
+    )
 
     description = str(
         detail.get("descricao")
-        or detail.get("evento", {}).get("descricao")
+        or evento_obj.get("descricao")
         or ("Conta a Pagar Conta Azul" if entry_type == "payable" else "Conta a Receber Conta Azul")
     ).strip()[:220]
-    due_date = str(detail.get("data_vencimento") or summary_item.get("data_vencimento") or "")[:10]
-    if not due_date:
-        due_date = datetime.now(UTC).date().isoformat()
-    comp_date = str(
-        detail.get("data_competencia") or detail.get("evento", {}).get("data_competencia") or due_date
-    )[:10]
 
-    raw_total = detail.get("valor_composicao") or detail.get("valor") or detail.get("total") or 0.0
+    if is_cancelled_parcela and not import_cancelled:
+        _record_item(
+            session,
+            job=job,
+            entity_type=entity_type,
+            external_id=ext_id,
+            display_label=description,
+            local_id=None,
+            status="skipped",
+            error_message=f"Título {ca_status.lower()} ignorado conforme configuração.",
+        )
+        return
+
+    due_date = (
+        normalize_conta_azul_date(detail.get("data_vencimento") or summary_item.get("data_vencimento"))
+        or datetime.now(UTC).date().isoformat()
+    )
+    comp_date = (
+        normalize_conta_azul_date(
+            detail.get("data_competencia") or evento_obj.get("data_competencia")
+        )
+        or due_date
+    )
+
+    raw_total = (
+        detail.get("valor_composicao")
+        or detail.get("valor")
+        or detail.get("total")
+        or detail.get("valor_pago")
+        or 0.0
+    )
     if isinstance(raw_total, dict):
         raw_total = raw_total.get("valor_bruto") or raw_total.get("valor_liquido") or 0.0
     original_amount = round(float(raw_total or 0.0), 2)
@@ -1646,55 +2049,18 @@ async def _import_financial_parcela(
         )
         return
 
-    # 1. Resolve Favorecido / Cliente
-    party_id: uuid.UUID | None = None
-    party_name: str | None = None
-    party_doc: str | None = None
+    # 1. Resolve Favorecido / Cliente (match não-destrutivo em Pessoas + FinancasParty)
     party_obj = detail.get("fornecedor") or detail.get("cliente") or detail.get("pessoa") or {}
-    if isinstance(party_obj, dict) and party_obj.get("id"):
-        p_ext_id = str(party_obj["id"]).strip()
-        p_link = await _find_external_link(session, ws_id, conn_id, "person", p_ext_id)
-        if p_link is not None:
-            person = await session.scalar(
-                select(PessoasPerson).where(
-                    PessoasPerson.id == p_link.local_id,
-                    PessoasPerson.workspace_id == ws_id,
-                )
-            )
-            if person is not None:
-                party = await _ensure_financas_party_for_person(
-                    session, workspace_id=ws_id, person=person, fin_models=fin_models
-                )
-                party_id = party.id
-                party_name = party.trade_name or party.name
-                party_doc = party.document
-        if party_id is None and party_obj.get("nome"):
-            p_name = str(party_obj["nome"]).strip()[:160]
-            p_doc = _digits_only(str(party_obj.get("cpf_cnpj") or party_obj.get("documento") or "")) or None
-            party = await session.scalar(
-                select(FinancasParty).where(
-                    FinancasParty.workspace_id == ws_id,
-                    func.lower(FinancasParty.name) == p_name.lower(),
-                )
-            )
-            if party is None:
-                party = FinancasParty(
-                    workspace_id=ws_id,
-                    name=p_name,
-                    trade_name=p_name,
-                    person_type="PJ" if (p_doc and len(p_doc) == 14) else "PF",
-                    document=p_doc,
-                    is_supplier=entry_type == "payable",
-                    is_customer=entry_type == "receivable",
-                    status=True,
-                )
-                session.add(party)
-                await session.flush()
-            party_id = party.id
-            party_name = party.trade_name or party.name
-            party_doc = party.document
+    party_id, party_name, party_doc = await _resolve_parcela_party(
+        session,
+        job=job,
+        party_obj=party_obj if isinstance(party_obj, dict) else {},
+        entry_type=entry_type,
+        pessoas_models=pessoas_models,
+        fin_models=fin_models,
+    )
 
-    # 2. Conta Financeira prevista
+    # 2. Conta Financeira prevista e Forma de Pagamento
     default_acc = await session.scalar(
         select(FinancasAccount)
         .where(FinancasAccount.workspace_id == ws_id, FinancasAccount.status.is_(True))
@@ -1708,38 +2074,106 @@ async def _import_financial_parcela(
         if acc_link is not None:
             entry_account_id = acc_link.local_id
 
-    # 3. Resolve Rateios (FinancasEntryAllocation)
-    raw_rateios = detail.get("rateios") or detail.get("categorias") or []
+    entry_pm_id = await _resolve_or_create_payment_method(
+        session,
+        ws_id,
+        detail.get("metodo_pagamento") or evento_obj.get("metodo_pagamento"),
+        fin_models,
+    )
+
+    # 3. Resolve Rateios (schema API v2 `evento.rateio` + `rateio_centro_custo` e fallback `rateios`)
+    raw_rateios = (
+        evento_obj.get("rateio")
+        or evento_obj.get("rateios")
+        or detail.get("rateio")
+        or detail.get("rateios")
+        or detail.get("categorias")
+        or []
+    )
     allocs_resolved: list[dict[str, Any]] = []
     if isinstance(raw_rateios, list):
         for r_item in raw_rateios:
             if not isinstance(r_item, dict):
                 continue
             r_amt = round(float(r_item.get("valor") or r_item.get("amount") or 0.0), 2)
-            if r_amt <= 0:
-                continue
             r_cat_ext = str(
                 r_item.get("id_categoria")
                 or (r_item.get("categoria") or {}).get("id")
                 or ""
             ).strip()
+            r_cat_name = str(
+                r_item.get("nome_categoria")
+                or (r_item.get("categoria") or {}).get("nome")
+                or ""
+            ).strip() or None
+            r_cat_id = await _resolve_category_local_id(
+                session,
+                workspace_id=ws_id,
+                connection_id=conn_id,
+                cat_ext_id=r_cat_ext,
+                cat_name=r_cat_name,
+                fin_models=fin_models,
+            )
+
+            nested_ccs = r_item.get("rateio_centro_custo") or r_item.get("centros_de_custo")
+            if isinstance(nested_ccs, list) and nested_ccs:
+                for cc_item in nested_ccs:
+                    if not isinstance(cc_item, dict):
+                        continue
+                    cc_amt = round(float(cc_item.get("valor") or 0.0), 2)
+                    if cc_amt <= 0 and r_amt > 0:
+                        cc_amt = round(r_amt / len(nested_ccs), 2)
+                    if cc_amt <= 0:
+                        continue
+                    cc_ext = str(
+                        cc_item.get("id_centro_custo")
+                        or (cc_item.get("centro_de_custo") or {}).get("id")
+                        or ""
+                    ).strip()
+                    cc_name = str(
+                        cc_item.get("nome_centro_custo")
+                        or (cc_item.get("centro_de_custo") or {}).get("nome")
+                        or ""
+                    ).strip() or None
+                    cc_id = await _resolve_cost_center_local_id(
+                        session,
+                        workspace_id=ws_id,
+                        connection_id=conn_id,
+                        cc_ext_id=cc_ext,
+                        cc_name=cc_name,
+                        fin_models=fin_models,
+                    )
+                    if r_cat_id is None and cc_id is None:
+                        continue
+                    allocs_resolved.append(
+                        {
+                            "category_id": r_cat_id,
+                            "cost_center_id": cc_id,
+                            "amount": cc_amt,
+                        }
+                    )
+                continue
+
+            if r_amt <= 0:
+                continue
             r_cc_ext = str(
                 r_item.get("id_centro_custo")
                 or (r_item.get("centro_de_custo") or {}).get("id")
                 or ""
             ).strip()
-            r_cat_id: uuid.UUID | None = None
-            r_cc_id: uuid.UUID | None = None
-            if r_cat_ext:
-                c_lk = await _find_external_link(session, ws_id, conn_id, "category", r_cat_ext)
-                if c_lk is not None:
-                    r_cat_id = await _ensure_leaf_category_id(
-                        session, ws_id, c_lk.local_id, fin_models
-                    )
-            if r_cc_ext:
-                cc_lk = await _find_external_link(session, ws_id, conn_id, "cost_center", r_cc_ext)
-                if cc_lk is not None:
-                    r_cc_id = cc_lk.local_id
+            r_cc_name = str(
+                r_item.get("nome_centro_custo")
+                or (r_item.get("centro_de_custo") or {}).get("nome")
+                or ""
+            ).strip() or None
+            r_cc_id = await _resolve_cost_center_local_id(
+                session,
+                workspace_id=ws_id,
+                connection_id=conn_id,
+                cc_ext_id=r_cc_ext,
+                cc_name=r_cc_name,
+                fin_models=fin_models,
+            )
             if r_cat_id is None and r_cc_id is None:
                 continue
             allocs_resolved.append(
@@ -1768,18 +2202,26 @@ async def _import_financial_parcela(
             detail.get("id_categoria") or (detail.get("categoria") or {}).get("id") or ""
         ).strip()
         if direct_cat_ext:
-            c_lk = await _find_external_link(session, ws_id, conn_id, "category", direct_cat_ext)
-            if c_lk is not None:
-                primary_cat_id = await _ensure_leaf_category_id(
-                    session, ws_id, c_lk.local_id, fin_models
-                )
+            primary_cat_id = await _resolve_category_local_id(
+                session,
+                workspace_id=ws_id,
+                connection_id=conn_id,
+                cat_ext_id=direct_cat_ext,
+                cat_name=None,
+                fin_models=fin_models,
+            )
         direct_cc_ext = str(
             detail.get("id_centro_custo") or (detail.get("centro_de_custo") or {}).get("id") or ""
         ).strip()
         if direct_cc_ext:
-            cc_lk = await _find_external_link(session, ws_id, conn_id, "cost_center", direct_cc_ext)
-            if cc_lk is not None:
-                primary_cc_id = cc_lk.local_id
+            primary_cc_id = await _resolve_cost_center_local_id(
+                session,
+                workspace_id=ws_id,
+                connection_id=conn_id,
+                cc_ext_id=direct_cc_ext,
+                cc_name=None,
+                fin_models=fin_models,
+            )
 
     # 4. Cria ou Atualiza FinancasEntry
     link = await _find_external_link(session, ws_id, conn_id, entity_type, ext_id)
@@ -1805,9 +2247,16 @@ async def _import_financial_parcela(
         return
 
     doc_number = str(detail.get("numero_documento") or detail.get("nota_fiscal") or "").strip() or None
-    obs = str(detail.get("observacao") or "").strip() or None
+    obs = str(detail.get("observacao") or evento_obj.get("observacao") or "").strip() or None
     installment_num = int(detail.get("indice") or detail.get("numero_parcela") or 1)
     installment_tot = max(installment_num, int(detail.get("total_parcelas") or 1))
+    evento_id = str(evento_obj.get("id") or detail.get("id_evento") or "").strip() or None
+    rec_group_id = (
+        f"ca:{evento_id}"[:50]
+        if evento_id and (installment_tot > 1 or evento_obj.get("recorrente"))
+        else None
+    )
+    ext_meta = _extract_conta_azul_metadata(detail, evento_obj, ext_id, ca_status)
     prefix = "CP" if entry_type == "payable" else "CR"
 
     outcome = "created"
@@ -1825,15 +2274,19 @@ async def _import_financial_parcela(
             category_id=primary_cat_id,
             cost_center_id=primary_cc_id,
             account_id=entry_account_id,
+            payment_method_id=entry_pm_id,
             competence_date=comp_date,
             due_date=due_date,
             original_amount=original_amount,
-            balance_amount=original_amount,
-            status="pending",
+            balance_amount=0.0 if is_cancelled_parcela else original_amount,
+            status="cancelled" if is_cancelled_parcela else "pending",
             recurrence_type="installment" if installment_tot > 1 else "single",
+            recurrence_group_id=rec_group_id,
             installment_number=installment_num,
             installment_total=installment_tot,
             observations=obs,
+            external_source="conta_azul",
+            external_metadata_json=ext_meta,
         )
         session.add(entry)
         await session.flush()
@@ -1847,10 +2300,21 @@ async def _import_financial_parcela(
         entry.category_id = primary_cat_id
         entry.cost_center_id = primary_cc_id
         entry.account_id = entry_account_id or entry.account_id
+        entry.payment_method_id = entry_pm_id or entry.payment_method_id
         entry.competence_date = comp_date
         entry.due_date = due_date
         entry.original_amount = original_amount
+        entry.recurrence_type = "installment" if installment_tot > 1 else entry.recurrence_type
+        entry.recurrence_group_id = rec_group_id or entry.recurrence_group_id
+        entry.installment_number = installment_num
+        entry.installment_total = installment_tot
         entry.observations = obs or entry.observations
+        entry.external_source = "conta_azul"
+        entry.external_metadata_json = ext_meta
+        if is_cancelled_parcela:
+            entry.status = "cancelled"
+        elif entry.status == "cancelled":
+            entry.status = "pending"
         await session.execute(
             delete(FinancasEntryAllocation).where(
                 FinancasEntryAllocation.workspace_id == ws_id,
@@ -1870,80 +2334,141 @@ async def _import_financial_parcela(
             )
         )
 
-    # 5. Baixas (FinancasSettlement)
-    raw_baixas = detail.get("baixas") or []
-    if isinstance(raw_baixas, list):
-        for idx, b_item in enumerate(raw_baixas):
-            if not isinstance(b_item, dict):
-                continue
-            b_ext_id = str(b_item.get("id") or f"{ext_id}:b:{idx}").strip()
-            b_link = await _find_external_link(session, ws_id, conn_id, "settlement", b_ext_id)
-            if b_link is not None:
-                continue
+    # 5. Baixas (FinancasSettlement) — embutidas ou via endpoint dedicado /parcelas/{id}/baixa
+    raw_baixas = detail.get("baixas")
+    if (not isinstance(raw_baixas, list) or len(raw_baixas) == 0) and (
+        ca_status in ("QUITADO", "PAGO", "RECEBIDO", "RECEBIDO_PARCIAL", "ACQUITTED")
+        or float(detail.get("valor_pago") or 0.0) > 0.0
+    ):
+        raw_baixas = await client.list_parcela_baixas(ext_id)
+    if not isinstance(raw_baixas, list):
+        raw_baixas = []
 
-            raw_b_comp = b_item.get("valor_composicao")
-            b_comp: dict[str, Any] = raw_b_comp if isinstance(raw_b_comp, dict) else {}
-            principal = round(
-                float(
-                    b_comp.get("valor_bruto")
-                    or b_item.get("valor_pago")
-                    or b_item.get("valor")
-                    or 0.0
-                ),
-                2,
-            )
-            interest = round(
-                float(b_comp.get("juros") or 0.0) + float(b_comp.get("multa") or 0.0),
-                2,
-            )
-            discount = round(float(b_comp.get("desconto") or 0.0), 2)
-            net = round(
-                float(b_comp.get("valor_liquido") or max(0.0, principal + interest - discount)),
-                2,
-            )
-            if principal <= 0 and net <= 0:
-                continue
-            if principal <= 0:
-                principal = net
+    for idx, b_item in enumerate(raw_baixas):
+        if not isinstance(b_item, dict):
+            continue
+        b_ext_id = str(b_item.get("id") or f"{ext_id}:b:{idx}").strip()
+        b_hash = _payload_hash(b_item)
+        b_link = await _find_external_link(session, ws_id, conn_id, "settlement", b_ext_id)
 
-            b_acc_id = entry_account_id
-            b_acc_raw = b_item.get("conta_financeira") or b_item.get("id_conta_financeira")
-            b_acc_ext = str(b_acc_raw.get("id") if isinstance(b_acc_raw, dict) else b_acc_raw or "").strip()
-            if b_acc_ext:
-                b_acc_lk = await _find_external_link(session, ws_id, conn_id, "account", b_acc_ext)
-                if b_acc_lk is not None:
-                    b_acc_id = b_acc_lk.local_id
-            if b_acc_id is None:
-                continue
+        raw_b_comp = b_item.get("valor_composicao")
+        b_comp: dict[str, Any] = raw_b_comp if isinstance(raw_b_comp, dict) else {}
+        principal = round(
+            float(
+                b_comp.get("valor_bruto")
+                or b_item.get("valor_pago")
+                or b_item.get("valor")
+                or 0.0
+            ),
+            2,
+        )
+        interest = round(
+            float(b_comp.get("juros") or 0.0) + float(b_comp.get("multa") or 0.0),
+            2,
+        )
+        discount = round(float(b_comp.get("desconto") or 0.0), 2)
+        fee = max(
+            0.0,
+            round(
+                float(b_comp.get("taxa") or b_item.get("taxa") or b_item.get("valor_taxa") or 0.0),
+                2,
+            ),
+        )
+        raw_net = b_comp.get("valor_liquido") or b_item.get("valor_liquido")
+        if raw_net is not None:
+            net = round(float(raw_net), 2)
+        elif entry_type == "receivable":
+            net = round(max(0.0, principal + interest - discount - fee), 2)
+        else:
+            net = round(max(0.0, principal + interest + fee - discount), 2)
 
-            pm_id = await _resolve_or_create_payment_method(
-                session, ws_id, b_item.get("metodo_pagamento"), fin_models
-            )
-            b_date = str(b_item.get("data_pagamento") or due_date)[:10]
-            settlement = FinancasSettlement(
+        if principal <= 0 and net <= 0:
+            continue
+        if principal <= 0:
+            principal = net
+
+        b_acc_id = entry_account_id
+        b_acc_raw = b_item.get("conta_financeira") or b_item.get("id_conta_financeira")
+        b_acc_ext = str(b_acc_raw.get("id") if isinstance(b_acc_raw, dict) else b_acc_raw or "").strip()
+        if b_acc_ext:
+            b_acc_lk = await _find_external_link(session, ws_id, conn_id, "account", b_acc_ext)
+            if b_acc_lk is not None:
+                b_acc_id = b_acc_lk.local_id
+        if b_acc_id is None:
+            continue
+
+        pm_id = await _resolve_or_create_payment_method(
+            session, ws_id, b_item.get("metodo_pagamento"), fin_models
+        )
+        b_date = (
+            normalize_conta_azul_date(b_item.get("data_pagamento"))
+            or due_date
+        )
+
+        if b_link is not None:
+            if conflict_mode == "upsert_imported" and b_link.external_hash != b_hash:
+                existing_s = await session.scalar(
+                    select(FinancasSettlement).where(
+                        FinancasSettlement.id == b_link.local_id,
+                        FinancasSettlement.workspace_id == ws_id,
+                    )
+                )
+                if existing_s is not None:
+                    existing_s.account_id = b_acc_id
+                    existing_s.payment_method_id = pm_id
+                    existing_s.settlement_date = b_date
+                    existing_s.principal_amount = principal
+                    existing_s.interest_amount = interest
+                    existing_s.discount_amount = discount
+                    existing_s.fee_amount = fee
+                    existing_s.net_amount = net
+                    await _upsert_external_link(
+                        session,
+                        workspace_id=ws_id,
+                        connection_id=conn_id,
+                        entity_type="settlement",
+                        external_id=b_ext_id,
+                        local_id=existing_s.id,
+                        ext_hash=b_hash,
+                    )
+            continue
+
+        settlement = FinancasSettlement(
+            workspace_id=ws_id,
+            entry_id=entry.id,
+            account_id=b_acc_id,
+            payment_method_id=pm_id,
+            settlement_date=b_date,
+            principal_amount=principal,
+            interest_amount=interest,
+            discount_amount=discount,
+            fee_amount=fee,
+            net_amount=net,
+            document_ref=doc_number[:80] if doc_number else None,
+            observations=f"Baixa importada do Conta Azul (ID {b_ext_id}).",
+        )
+        session.add(settlement)
+        await session.flush()
+        await _upsert_external_link(
+            session,
+            workspace_id=ws_id,
+            connection_id=conn_id,
+            entity_type="settlement",
+            external_id=b_ext_id,
+            local_id=settlement.id,
+            ext_hash=b_hash,
+        )
+        session.add(
+            ToolboxErpImportItem(
                 workspace_id=ws_id,
-                entry_id=entry.id,
-                account_id=b_acc_id,
-                payment_method_id=pm_id,
-                settlement_date=b_date,
-                principal_amount=principal,
-                interest_amount=interest,
-                discount_amount=discount,
-                net_amount=net,
-                document_ref=doc_number[:80] if doc_number else None,
-                observations=f"Baixa importada do Conta Azul (ID {b_ext_id}).",
-            )
-            session.add(settlement)
-            await session.flush()
-            await _upsert_external_link(
-                session,
-                workspace_id=ws_id,
-                connection_id=conn_id,
+                job_id=job.id,
                 entity_type="settlement",
-                external_id=b_ext_id,
+                external_id=b_ext_id[:160],
+                display_label=f"Baixa {description}"[:255],
                 local_id=settlement.id,
-                ext_hash=_payload_hash(b_item),
+                status="created",
             )
+        )
 
     await session.flush()
     await fin_service._recalculate_entry_totals(session, ws_id, entry)
@@ -1964,6 +2489,495 @@ async def _import_financial_parcela(
         display_label=description,
         local_id=entry.id,
         status=outcome,
+    )
+
+
+async def _cleanup_unused_seed_catalogs(
+    session: AsyncSession,
+    *,
+    job: ToolboxErpImportJob,
+    opts: dict[str, Any],
+    fin_models: Any,
+) -> None:
+    """Remove cadastros padrão (seed) sem lançamentos após importar os reais do Conta Azul."""
+    FinancasAccount = fin_models.FinancasAccount
+    FinancasCategory = fin_models.FinancasCategory
+    FinancasCostCenter = fin_models.FinancasCostCenter
+    FinancasEntry = fin_models.FinancasEntry
+    FinancasEntryAllocation = fin_models.FinancasEntryAllocation
+    FinancasSettlement = fin_models.FinancasSettlement
+
+    ws_id = job.workspace_id
+    conn_id = job.connection_id
+    assert conn_id is not None
+
+    async def _linked_ids(entity_type: str) -> set[uuid.UUID]:
+        rows = (
+            await session.scalars(
+                select(ToolboxErpExternalLink.local_id).where(
+                    ToolboxErpExternalLink.workspace_id == ws_id,
+                    ToolboxErpExternalLink.connection_id == conn_id,
+                    ToolboxErpExternalLink.entity_type == entity_type,
+                )
+            )
+        ).all()
+        return {uuid.UUID(str(rid)) for rid in rows}
+
+    removed_accounts = 0
+    if opts.get("import_accounts", True):
+        linked_acc = await _linked_ids("account")
+        if linked_acc:
+            used_acc = {
+                *(
+                    await session.scalars(
+                        select(FinancasEntry.account_id).where(
+                            FinancasEntry.workspace_id == ws_id,
+                            FinancasEntry.account_id.is_not(None),
+                        )
+                    )
+                ).all(),
+                *(
+                    await session.scalars(
+                        select(FinancasSettlement.account_id).where(
+                            FinancasSettlement.workspace_id == ws_id,
+                        )
+                    )
+                ).all(),
+            }
+            accs = list(
+                (
+                    await session.scalars(
+                        select(FinancasAccount).where(FinancasAccount.workspace_id == ws_id)
+                    )
+                ).all()
+            )
+            for acc in accs:
+                if acc.id not in linked_acc and acc.id not in used_acc:
+                    await session.delete(acc)
+                    removed_accounts += 1
+
+    removed_categories = 0
+    if opts.get("import_categories", True):
+        linked_cats = await _linked_ids("category")
+        if linked_cats:
+            used_cats = {
+                *(
+                    await session.scalars(
+                        select(FinancasEntry.category_id).where(
+                            FinancasEntry.workspace_id == ws_id,
+                            FinancasEntry.category_id.is_not(None),
+                        )
+                    )
+                ).all(),
+                *(
+                    await session.scalars(
+                        select(FinancasEntryAllocation.category_id).where(
+                            FinancasEntryAllocation.workspace_id == ws_id,
+                            FinancasEntryAllocation.category_id.is_not(None),
+                        )
+                    )
+                ).all(),
+            }
+            for _ in range(5):
+                cats = list(
+                    (
+                        await session.scalars(
+                            select(FinancasCategory).where(FinancasCategory.workspace_id == ws_id)
+                        )
+                    ).all()
+                )
+                parent_ids = {c.parent_id for c in cats if c.parent_id is not None}
+                deleted_in_pass = 0
+                for cat in cats:
+                    if (
+                        cat.id not in linked_cats
+                        and cat.id not in used_cats
+                        and cat.id not in parent_ids
+                    ):
+                        await session.delete(cat)
+                        removed_categories += 1
+                        deleted_in_pass += 1
+                await session.flush()
+                if deleted_in_pass == 0:
+                    break
+
+    removed_ccs = 0
+    if opts.get("import_cost_centers", True):
+        linked_ccs = await _linked_ids("cost_center")
+        if linked_ccs:
+            used_ccs = {
+                *(
+                    await session.scalars(
+                        select(FinancasEntry.cost_center_id).where(
+                            FinancasEntry.workspace_id == ws_id,
+                            FinancasEntry.cost_center_id.is_not(None),
+                        )
+                    )
+                ).all(),
+                *(
+                    await session.scalars(
+                        select(FinancasEntryAllocation.cost_center_id).where(
+                            FinancasEntryAllocation.workspace_id == ws_id,
+                            FinancasEntryAllocation.cost_center_id.is_not(None),
+                        )
+                    )
+                ).all(),
+            }
+            ccs = list(
+                (
+                    await session.scalars(
+                        select(FinancasCostCenter).where(FinancasCostCenter.workspace_id == ws_id)
+                    )
+                ).all()
+            )
+            for cc in ccs:
+                if cc.id not in linked_ccs and cc.id not in used_ccs:
+                    await session.delete(cc)
+                    removed_ccs += 1
+
+    total_removed = removed_accounts + removed_categories + removed_ccs
+    stats = dict(job.stats_by_entity_json or {})
+    stats["seed_cleanup"] = {
+        "created": 0,
+        "updated": total_removed,
+        "skipped": 0,
+        "failed": 0,
+    }
+    job.stats_by_entity_json = stats
+
+
+async def revert_conta_azul_job(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    job_id: uuid.UUID,
+) -> ToolboxContaAzulRevertResponse:
+    """Reverte com segurança apenas registros criados por este job que não sofreram edição manual."""
+    job = await _get_erp_job_or_404(session, workspace_id, job_id)
+    if job.status in ("pending", "running", "paused"):
+        raise AppException(
+            message="Cancele ou aguarde o término da importação antes de revertê-la.",
+            status_code=400,
+            code="TOOLBOX_CONTA_AZUL_JOB_ACTIVE",
+        )
+    if job.status == "reverted":
+        raise AppException(
+            message="Esta importação já foi revertida anteriormente.",
+            status_code=400,
+            code="TOOLBOX_CONTA_AZUL_ALREADY_REVERTED",
+        )
+
+    pessoas_models = _load_slice_module("src.slices.pessoas.models", "Pessoas")
+    fin_models = _load_slice_module("src.slices.financas.models", "Finanças")
+    fin_service = _load_slice_module("src.slices.financas.service", "Finanças")
+    FinancasAccount = fin_models.FinancasAccount
+    FinancasCategory = fin_models.FinancasCategory
+    FinancasCostCenter = fin_models.FinancasCostCenter
+    FinancasEntry = fin_models.FinancasEntry
+    FinancasEntryAllocation = fin_models.FinancasEntryAllocation
+    FinancasParty = fin_models.FinancasParty
+    FinancasSettlement = fin_models.FinancasSettlement
+    PessoasPerson = pessoas_models.PessoasPerson
+
+    created_items = list(
+        (
+            await session.scalars(
+                select(ToolboxErpImportItem).where(
+                    ToolboxErpImportItem.workspace_id == workspace_id,
+                    ToolboxErpImportItem.job_id == job.id,
+                    ToolboxErpImportItem.status == "created",
+                    ToolboxErpImportItem.local_id.is_not(None),
+                )
+            )
+        ).all()
+    )
+
+    by_type: dict[str, list[ToolboxErpImportItem]] = {}
+    for it in created_items:
+        by_type.setdefault(it.entity_type, []).append(it)
+
+    created_settlement_ids = {
+        uuid.UUID(str(it.local_id)) for it in by_type.get("settlement", []) if it.local_id
+    }
+    conn_id = job.connection_id
+    edit_cutoff = (
+        job.finished_at + timedelta(seconds=5) if job.finished_at is not None else None
+    )
+
+    reverted_counts: dict[str, int] = {}
+    skipped_modified = 0
+    warnings: list[str] = []
+
+    async def _delete_ext_link(entity_type: str, local_id: uuid.UUID) -> None:
+        if conn_id is None:
+            return
+        await session.execute(
+            delete(ToolboxErpExternalLink).where(
+                ToolboxErpExternalLink.workspace_id == workspace_id,
+                ToolboxErpExternalLink.connection_id == conn_id,
+                ToolboxErpExternalLink.entity_type == entity_type,
+                ToolboxErpExternalLink.local_id == local_id,
+            )
+        )
+
+    # 1. Títulos (payable / receivable) — checando edições/baixas manuais antes de deletar
+    reverted_entry_ids: set[uuid.UUID] = set()
+    for e_type in ("receivable", "payable"):
+        cnt = 0
+        for it in by_type.get(e_type, []):
+            assert it.local_id is not None
+            eid = uuid.UUID(str(it.local_id))
+            entry = await session.scalar(
+                select(FinancasEntry).where(
+                    FinancasEntry.id == eid,
+                    FinancasEntry.workspace_id == workspace_id,
+                )
+            )
+            if entry is None:
+                await _delete_ext_link(e_type, eid)
+                continue
+
+            entry_settlements = list(
+                (
+                    await session.scalars(
+                        select(FinancasSettlement).where(
+                            FinancasSettlement.workspace_id == workspace_id,
+                            FinancasSettlement.entry_id == eid,
+                        )
+                    )
+                ).all()
+            )
+            has_manual_settlement = any(
+                s.id not in created_settlement_ids for s in entry_settlements
+            )
+            was_edited_after = bool(
+                edit_cutoff and entry.updated_at and entry.updated_at > edit_cutoff
+            )
+            if has_manual_settlement or was_edited_after:
+                skipped_modified += 1
+                continue
+
+            for s in entry_settlements:
+                await _delete_ext_link("settlement", s.id)
+            await session.delete(entry)
+            await _delete_ext_link(e_type, eid)
+            reverted_entry_ids.add(eid)
+            cnt += 1
+        if cnt:
+            reverted_counts[e_type] = cnt
+
+    await session.flush()
+
+    # 2. Baixas avulsas criadas por este job em títulos pré-existentes (modo upsert_imported)
+    s_cnt = 0
+    for it in by_type.get("settlement", []):
+        assert it.local_id is not None
+        sid = uuid.UUID(str(it.local_id))
+        sett = await session.scalar(
+            select(FinancasSettlement).where(
+                FinancasSettlement.id == sid,
+                FinancasSettlement.workspace_id == workspace_id,
+            )
+        )
+        if sett is None:
+            await _delete_ext_link("settlement", sid)
+            continue
+        if sett.entry_id in reverted_entry_ids:
+            continue
+        parent_entry = await session.scalar(
+            select(FinancasEntry).where(
+                FinancasEntry.id == sett.entry_id,
+                FinancasEntry.workspace_id == workspace_id,
+            )
+        )
+        await session.delete(sett)
+        await session.flush()
+        await _delete_ext_link("settlement", sid)
+        if parent_entry is not None:
+            await fin_service._recalculate_entry_totals(session, workspace_id, parent_entry)
+        s_cnt += 1
+    if s_cnt:
+        reverted_counts["settlement"] = s_cnt
+
+    # 3. Centros de custo sem uso
+    cc_cnt = 0
+    for it in by_type.get("cost_center", []):
+        assert it.local_id is not None
+        cc_id = uuid.UUID(str(it.local_id))
+        in_use = await session.scalar(
+            select(FinancasEntry.id).where(
+                FinancasEntry.workspace_id == workspace_id,
+                FinancasEntry.cost_center_id == cc_id,
+            )
+        ) or await session.scalar(
+            select(FinancasEntryAllocation.id).where(
+                FinancasEntryAllocation.workspace_id == workspace_id,
+                FinancasEntryAllocation.cost_center_id == cc_id,
+            )
+        )
+        if in_use:
+            skipped_modified += 1
+            continue
+        cc = await session.scalar(
+            select(FinancasCostCenter).where(
+                FinancasCostCenter.id == cc_id,
+                FinancasCostCenter.workspace_id == workspace_id,
+            )
+        )
+        if cc is not None:
+            await session.delete(cc)
+            cc_cnt += 1
+        await _delete_ext_link("cost_center", cc_id)
+    if cc_cnt:
+        reverted_counts["cost_center"] = cc_cnt
+
+    # 4. Categorias (folha -> pai) sem uso
+    cat_ids = [uuid.UUID(str(it.local_id)) for it in by_type.get("category", []) if it.local_id]
+    cat_cnt = 0
+    remaining_cats = set(cat_ids)
+    for _ in range(5):
+        if not remaining_cats:
+            break
+        deleted_pass = 0
+        for cid in list(remaining_cats):
+            has_child = await session.scalar(
+                select(FinancasCategory.id).where(
+                    FinancasCategory.workspace_id == workspace_id,
+                    FinancasCategory.parent_id == cid,
+                )
+            )
+            if has_child:
+                continue
+            in_use = await session.scalar(
+                select(FinancasEntry.id).where(
+                    FinancasEntry.workspace_id == workspace_id,
+                    FinancasEntry.category_id == cid,
+                )
+            ) or await session.scalar(
+                select(FinancasEntryAllocation.id).where(
+                    FinancasEntryAllocation.workspace_id == workspace_id,
+                    FinancasEntryAllocation.category_id == cid,
+                )
+            )
+            if in_use:
+                remaining_cats.remove(cid)
+                skipped_modified += 1
+                continue
+            cat = await session.scalar(
+                select(FinancasCategory).where(
+                    FinancasCategory.id == cid,
+                    FinancasCategory.workspace_id == workspace_id,
+                )
+            )
+            if cat is not None:
+                await session.delete(cat)
+                cat_cnt += 1
+                deleted_pass += 1
+            await _delete_ext_link("category", cid)
+            remaining_cats.remove(cid)
+        await session.flush()
+        if deleted_pass == 0:
+            break
+    if cat_cnt:
+        reverted_counts["category"] = cat_cnt
+
+    # 5. Contas sem uso
+    acc_cnt = 0
+    for it in by_type.get("account", []):
+        assert it.local_id is not None
+        aid = uuid.UUID(str(it.local_id))
+        in_use = await session.scalar(
+            select(FinancasEntry.id).where(
+                FinancasEntry.workspace_id == workspace_id,
+                FinancasEntry.account_id == aid,
+            )
+        ) or await session.scalar(
+            select(FinancasSettlement.id).where(
+                FinancasSettlement.workspace_id == workspace_id,
+                FinancasSettlement.account_id == aid,
+            )
+        )
+        if in_use:
+            skipped_modified += 1
+            continue
+        acc = await session.scalar(
+            select(FinancasAccount).where(
+                FinancasAccount.id == aid,
+                FinancasAccount.workspace_id == workspace_id,
+            )
+        )
+        if acc is not None:
+            await session.delete(acc)
+            acc_cnt += 1
+        await _delete_ext_link("account", aid)
+    if acc_cnt:
+        reverted_counts["account"] = acc_cnt
+
+    # 6. Pessoas + FinancasParty sem uso
+    pes_cnt = 0
+    for it in by_type.get("person", []):
+        assert it.local_id is not None
+        pid = uuid.UUID(str(it.local_id))
+        person = await session.scalar(
+            select(PessoasPerson).where(
+                PessoasPerson.id == pid,
+                PessoasPerson.workspace_id == workspace_id,
+            )
+        )
+        if person is None:
+            await _delete_ext_link("person", pid)
+            continue
+        party_id = person.financas_party_id
+        if party_id:
+            in_use = await session.scalar(
+                select(FinancasEntry.id).where(
+                    FinancasEntry.workspace_id == workspace_id,
+                    FinancasEntry.party_id == party_id,
+                )
+            )
+            if in_use:
+                skipped_modified += 1
+                continue
+        await session.delete(person)
+        await session.flush()
+        if party_id:
+            party = await session.scalar(
+                select(FinancasParty).where(
+                    FinancasParty.id == party_id,
+                    FinancasParty.workspace_id == workspace_id,
+                )
+            )
+            if party is not None:
+                await session.delete(party)
+        await _delete_ext_link("person", pid)
+        pes_cnt += 1
+    if pes_cnt:
+        reverted_counts["person"] = pes_cnt
+
+    if skipped_modified > 0:
+        warnings.append(
+            f"{skipped_modified} registro(s) foram preservados por possuírem alterações manuais ou vínculos posteriores."
+        )
+
+    total_reverted = sum(reverted_counts.values())
+    stats = dict(job.stats_by_entity_json or {})
+    stats["reverted"] = {
+        "created": 0,
+        "updated": total_reverted,
+        "skipped": skipped_modified,
+        "failed": 0,
+    }
+    job.stats_by_entity_json = stats
+    job.status = "reverted"
+    job.current_stage = None
+    await session.commit()
+
+    return ToolboxContaAzulRevertResponse(
+        job_id=job.id,
+        status=job.status,
+        reverted_counts=reverted_counts,
+        total_reverted=total_reverted,
+        skipped_modified_count=skipped_modified,
+        warnings=warnings,
     )
 
 
@@ -2063,7 +3077,7 @@ async def process_conta_azul_import_batch(
     ).first()
     if job is None:
         return {"continue": False, "status": "not_found"}
-    if job.status in ("paused", "cancelled", "completed", "completed_with_errors", "failed"):
+    if job.status in ("paused", "cancelled", "completed", "completed_with_errors", "failed", "reverted"):
         return {"continue": False, "status": job.status}
 
     conn = (
@@ -2221,15 +3235,25 @@ async def process_conta_azul_import_batch(
             else:
                 page += 1
 
+        elif stage == "cleanup_seed_catalogs":
+            await _cleanup_unused_seed_catalogs(
+                session,
+                job=job,
+                opts=opts,
+                fin_models=fin_models,
+            )
+            advance_stage = True
+
         elif stage in ("payables", "receivables"):
             is_pay = stage == "payables"
+            parcelas_page_size = 20
             if is_pay:
                 items, total = await client.list_contas_a_pagar(
                     date_from=date_from,
                     date_to=date_to,
                     status_filter=status_filter,
                     page=page,
-                    page_size=page_size,
+                    page_size=parcelas_page_size,
                 )
             else:
                 items, total = await client.list_contas_a_receber(
@@ -2237,11 +3261,11 @@ async def process_conta_azul_import_batch(
                     date_to=date_to,
                     status_filter=status_filter,
                     page=page,
-                    page_size=page_size,
+                    page_size=parcelas_page_size,
                 )
             if page == 1 and total > 0:
                 job.total_discovered = int(job.total_discovered or 0) + total
-            for item in items:
+            for idx, item in enumerate(items, start=1):
                 try:
                     await _import_financial_parcela(
                         session,
@@ -2265,7 +3289,9 @@ async def process_conta_azul_import_batch(
                         status="failed",
                         error_message=str(exc),
                     )
-            if not items or page * page_size >= total or len(items) < page_size:
+                if idx % 5 == 0:
+                    job.heartbeat_at = datetime.now(UTC)
+            if not items or page * parcelas_page_size >= total or len(items) < parcelas_page_size:
                 advance_stage = True
             else:
                 page += 1
