@@ -1,5 +1,5 @@
-import React, { useEffect, useMemo, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import {
   IconArrowLeft,
   IconEdit,
@@ -24,12 +24,14 @@ import {
   webmailKeys,
 } from "../webmailApi";
 import { type ComposeIntentMode, WebmailReadingPane } from "./WebmailReadingPane";
+import { useWebmailThreadNavigation } from "../hooks/useWebmailThreadNavigation";
 
 export interface WebmailContactHistorySectionProps {
   workspaceId: string;
   contactRef: string;
   accounts: WebmailAccountSummary[];
   isListCollapsed: boolean;
+  keyboardNavigationDisabled?: boolean;
   onToggleListCollapsed: () => void;
   onNavigate: (href: string) => void;
   onComposeTo: (recipient: { name?: string | null; email: string }) => void;
@@ -85,6 +87,7 @@ export const WebmailContactHistorySection: React.FC<WebmailContactHistorySection
   contactRef,
   accounts,
   isListCollapsed,
+  keyboardNavigationDisabled = false,
   onToggleListCollapsed,
   onNavigate,
   onComposeTo,
@@ -137,6 +140,7 @@ export const WebmailContactHistorySection: React.FC<WebmailContactHistorySection
         limit,
       }),
     enabled: Boolean(workspaceId && contactRef && contactQuery.isSuccess),
+    placeholderData: keepPreviousData,
   });
 
   const threadDetailQuery = useQuery({
@@ -168,6 +172,37 @@ export const WebmailContactHistorySection: React.FC<WebmailContactHistorySection
         : null,
     [selectedThreadRef, threads]
   );
+
+  const onMarkThreadReadRef = useRef(onMarkThreadRead);
+  onMarkThreadReadRef.current = onMarkThreadRead;
+
+  const handleSelectContactThread = useCallback((item: WebmailThreadSummary) => {
+    setSelectedThreadRef({
+      accountId: item.account_id,
+      threadId: item.thread_id,
+    });
+    if (item.is_unread) {
+      onMarkThreadReadRef.current(item);
+    }
+  }, []);
+
+  const handleLoadMoreContactThreads = useCallback(() => {
+    setLimit((n) => n + 35);
+  }, []);
+
+  const handleClearContactSelection = useCallback(() => {
+    setSelectedThreadRef(null);
+  }, []);
+
+  const threadNavigation = useWebmailThreadNavigation({
+    threads,
+    selectedThreadRef,
+    hasMore: Boolean(threadsQuery.data?.has_more),
+    isLoadingMore: threadsQuery.isFetching,
+    onLoadMore: handleLoadMoreContactThreads,
+    onSelectThread: handleSelectContactThread,
+    onClearSelection: handleClearContactSelection,
+  });
 
   const contact = contactQuery.data;
   const hideListOnDesktop = isListCollapsed && Boolean(selectedThreadRef);
@@ -359,15 +394,8 @@ export const WebmailContactHistorySection: React.FC<WebmailContactHistorySection
               return (
                 <div
                   key={`${item.account_id}:${item.thread_id}`}
-                  onClick={() => {
-                    setSelectedThreadRef({
-                      accountId: item.account_id,
-                      threadId: item.thread_id,
-                    });
-                    if (item.is_unread) {
-                      onMarkThreadRead(item);
-                    }
-                  }}
+                  data-webmail-thread-key={`${item.account_id}:${item.thread_id}`}
+                  onClick={() => threadNavigation.selectThreadFromList(item)}
                   className={cn(
                     "px-3 py-2.5 cursor-pointer transition-colors space-y-1",
                     isSelected ? "bg-primary/10" : "hover:bg-muted/40",
@@ -474,11 +502,29 @@ export const WebmailContactHistorySection: React.FC<WebmailContactHistorySection
           loading={threadDetailQuery.isFetching}
           isListCollapsed={isListCollapsed}
           isSpamFolder={Boolean(selectedSummary?.folder_roles?.includes("junk"))}
+          canGoPrevThread={threadNavigation.canGoPrevThread}
+          canGoNextThread={threadNavigation.canGoNextThread}
+          loadingNextThread={threadNavigation.loadingNextBatch}
+          entryMessage={threadNavigation.entryMessage}
+          keyboardNavigationDisabled={keyboardNavigationDisabled}
+          onGoPrevThread={threadNavigation.goPrevThread}
+          onGoNextThread={threadNavigation.goNextThread}
           onToggleListCollapsed={onToggleListCollapsed}
           onReplyAction={onReplyAction}
           onMessageAction={(action, emailIds, senderEmails) => {
             if (selectedThreadRef) {
               onMessageAction(action, selectedThreadRef.accountId, emailIds, senderEmails);
+              if (
+                action === "archive" ||
+                action === "spam" ||
+                action === "not_spam" ||
+                action === "trash"
+              ) {
+                threadNavigation.advanceAfterRemoval(
+                  selectedThreadRef.accountId,
+                  selectedThreadRef.threadId
+                );
+              }
             }
           }}
           onDownloadAttachment={(msgId, att) => {

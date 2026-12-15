@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   IconArrowLeft,
   IconMail,
@@ -35,6 +35,7 @@ import {
   type ComposeIntentMode,
   WebmailReadingPane,
 } from "./components/WebmailReadingPane";
+import { useWebmailThreadNavigation } from "./hooks/useWebmailThreadNavigation";
 import { FEATURE_META } from "./meta";
 import {
   getAccountRouteRef,
@@ -287,6 +288,19 @@ export const WebmailView: React.FC = () => {
   }, [currentSlug, effectiveAccountId, effectiveCustomFolderId, workspaceId]);
 
   useEffect(() => {
+    setThreadLimit(35);
+  }, [
+    currentSlug,
+    effectiveAccountId,
+    effectiveCustomFolderId,
+    workspaceId,
+    sharedFolderTab,
+    searchQuery,
+    unreadOnly,
+    hasAttachment,
+  ]);
+
+  useEffect(() => {
     if (isSharedRoute) {
       setSharedFolderTab("inbox");
     }
@@ -354,6 +368,7 @@ export const WebmailView: React.FC = () => {
       q: searchQuery.trim(),
       unreadOnly,
       hasAttachment,
+      limit: threadLimit,
     }),
     queryFn: () =>
       webmailApi.listThreads(workspaceId, {
@@ -366,6 +381,7 @@ export const WebmailView: React.FC = () => {
         limit: threadLimit,
       }),
     enabled: shouldFetchThreads,
+    placeholderData: keepPreviousData,
   });
 
   const threadDetailQuery = useQuery({
@@ -387,7 +403,7 @@ export const WebmailView: React.FC = () => {
       Boolean(selectedThreadRef?.accountId && selectedThreadRef?.threadId),
   });
 
-  const threads = threadsQuery.data?.items || [];
+  const threads = useMemo(() => threadsQuery.data?.items || [], [threadsQuery.data?.items]);
 
   const invalidateAllWebmail = useCallback(() => {
     void queryClient.invalidateQueries({ queryKey: webmailKeys.all(workspaceId) });
@@ -607,18 +623,39 @@ export const WebmailView: React.FC = () => {
     setComposerOpen(true);
   };
 
-  const handleSelectThread = (item: WebmailThreadSummary) => {
-    setSelectedThreadRef({ accountId: item.account_id, threadId: item.thread_id });
-    if (item.is_unread) {
-      void webmailApi
-        .applyActions(workspaceId, {
-          action: "mark_read",
-          targets: [{ account_id: item.account_id, email_ids: [item.latest_email_id] }],
-        })
-        .then(() => invalidateAllWebmail())
-        .catch(() => undefined);
-    }
-  };
+  const handleSelectThread = useCallback(
+    (item: WebmailThreadSummary) => {
+      setSelectedThreadRef({ accountId: item.account_id, threadId: item.thread_id });
+      if (item.is_unread) {
+        void webmailApi
+          .applyActions(workspaceId, {
+            action: "mark_read",
+            targets: [{ account_id: item.account_id, email_ids: [item.latest_email_id] }],
+          })
+          .then(() => invalidateAllWebmail())
+          .catch(() => undefined);
+      }
+    },
+    [invalidateAllWebmail, workspaceId]
+  );
+
+  const handleLoadMoreThreads = useCallback(() => {
+    setThreadLimit((n) => n + 35);
+  }, []);
+
+  const handleClearThreadSelection = useCallback(() => {
+    setSelectedThreadRef(null);
+  }, []);
+
+  const threadNavigation = useWebmailThreadNavigation({
+    threads,
+    selectedThreadRef,
+    hasMore: Boolean(threadsQuery.data?.has_more),
+    isLoadingMore: threadsQuery.isFetching,
+    onLoadMore: handleLoadMoreThreads,
+    onSelectThread: handleSelectThread,
+    onClearSelection: handleClearThreadSelection,
+  });
 
   const handleApplyAction = async (
     action: WebmailActionType,
@@ -645,7 +682,14 @@ export const WebmailView: React.FC = () => {
         action === "not_spam" ||
         action === "trash"
       ) {
-        setSelectedThreadRef(null);
+        if (selectedThreadRef && selectedThreadRef.accountId === accountId) {
+          threadNavigation.advanceAfterRemoval(
+            selectedThreadRef.accountId,
+            selectedThreadRef.threadId
+          );
+        } else {
+          setSelectedThreadRef(null);
+        }
       }
       setCheckedEmails({});
       invalidateAllWebmail();
@@ -804,6 +848,8 @@ export const WebmailView: React.FC = () => {
 
   const selectedCount = Object.keys(checkedEmails).length;
   const hideListOnDesktop = isListCollapsed && Boolean(selectedThreadRef);
+  const keyboardNavigationDisabled =
+    composerOpen || settingsDrawerOpen || folderModalOpen || personModalState.open;
 
   useEffect(() => {
     const active = Boolean(isMobile && (selectedThreadRef || composerOpen || isConfigRoute));
@@ -887,6 +933,7 @@ export const WebmailView: React.FC = () => {
             contactRef={contactSlugRef}
             accounts={accounts}
             isListCollapsed={isListCollapsed}
+            keyboardNavigationDisabled={keyboardNavigationDisabled}
             onToggleListCollapsed={toggleListCollapsed}
             onNavigate={navigate}
             onComposeTo={handleComposeToRecipient}
@@ -1187,7 +1234,8 @@ export const WebmailView: React.FC = () => {
                   return (
                     <div
                       key={key}
-                      onClick={() => handleSelectThread(item)}
+                      data-webmail-thread-key={key}
+                      onClick={() => threadNavigation.selectThreadFromList(item)}
                       className={cn(
                         "flex items-start gap-2.5 px-3 py-2.5 cursor-pointer transition-colors",
                         isSelected
@@ -1321,6 +1369,13 @@ export const WebmailView: React.FC = () => {
               loading={threadDetailQuery.isFetching}
               isListCollapsed={isListCollapsed}
               isSpamFolder={effectiveFolder === "spam"}
+              canGoPrevThread={threadNavigation.canGoPrevThread}
+              canGoNextThread={threadNavigation.canGoNextThread}
+              loadingNextThread={threadNavigation.loadingNextBatch}
+              entryMessage={threadNavigation.entryMessage}
+              keyboardNavigationDisabled={keyboardNavigationDisabled}
+              onGoPrevThread={threadNavigation.goPrevThread}
+              onGoNextThread={threadNavigation.goNextThread}
               onToggleListCollapsed={toggleListCollapsed}
               onReplyAction={handleReplyAction}
               onMessageAction={(action, emailIds, senderEmails) => {

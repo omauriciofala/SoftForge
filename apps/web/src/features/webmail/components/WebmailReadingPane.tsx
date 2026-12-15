@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   IconAlertOctagon,
@@ -7,6 +7,7 @@ import {
   IconArrowForwardUp,
   IconCheck,
   IconChevronDown,
+  IconChevronLeft,
   IconChevronRight,
   IconChevronUp,
   IconDownload,
@@ -14,6 +15,7 @@ import {
   IconHistory,
   IconLayoutSidebarLeftCollapse,
   IconLayoutSidebarLeftExpand,
+  IconLoader2,
   IconMail,
   IconMailOpened,
   IconPaperclip,
@@ -47,6 +49,13 @@ export interface WebmailReadingPaneProps {
   loading: boolean;
   isListCollapsed?: boolean;
   isSpamFolder?: boolean;
+  canGoPrevThread?: boolean;
+  canGoNextThread?: boolean;
+  loadingNextThread?: boolean;
+  entryMessage?: "latest" | "oldest";
+  keyboardNavigationDisabled?: boolean;
+  onGoPrevThread?: () => void;
+  onGoNextThread?: () => void;
   onToggleListCollapsed?: () => void;
   onReplyAction: (mode: ComposeIntentMode, message: WebmailMessageDetail) => void;
   onMessageAction: (
@@ -65,6 +74,17 @@ export interface WebmailReadingPaneProps {
     name: string;
   }) => void;
   onNavigate?: (href: string) => void;
+}
+
+function isEditableEventTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  if (["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName)) return true;
+  if (target.isContentEditable) return true;
+  return Boolean(
+    target.closest(
+      '[contenteditable="true"], [role="textbox"], [role="combobox"], [role="menu"]'
+    )
+  );
 }
 
 function escapeHtml(raw: string): string {
@@ -144,6 +164,13 @@ export const WebmailReadingPane: React.FC<WebmailReadingPaneProps> = ({
   loading,
   isListCollapsed = false,
   isSpamFolder = false,
+  canGoPrevThread = false,
+  canGoNextThread = false,
+  loadingNextThread = false,
+  entryMessage = "latest",
+  keyboardNavigationDisabled = false,
+  onGoPrevThread,
+  onGoNextThread,
   onToggleListCollapsed,
   onReplyAction,
   onMessageAction,
@@ -159,6 +186,7 @@ export const WebmailReadingPane: React.FC<WebmailReadingPaneProps> = ({
   const [savedStorageMap, setSavedStorageMap] = useState<
     Record<string, WebmailSaveAttachmentResult>
   >({});
+  const lastThreadKeyRef = useRef<string | null>(null);
 
   const {
     open: replyMenuOpen,
@@ -171,17 +199,132 @@ export const WebmailReadingPane: React.FC<WebmailReadingPaneProps> = ({
     side: "bottom",
   });
 
+  const messages = useMemo(() => thread?.messages || [], [thread?.messages]);
+  const threadKey =
+    messages.length > 0 && thread ? `${thread.account_id}:${thread.thread_id}` : null;
+
   useEffect(() => {
-    setAddressesExpanded(false);
-    setAttachmentsExpanded(false);
-    updateReplyMenuOpen(false);
-    if (!thread?.messages?.length) {
+    if (!messages.length || !threadKey) {
+      lastThreadKeyRef.current = null;
+      setAddressesExpanded(false);
+      setAttachmentsExpanded(false);
+      updateReplyMenuOpen(false);
       setActiveMessageId(null);
       return;
     }
-    const lastId = thread.messages[thread.messages.length - 1].id;
-    setActiveMessageId(lastId);
-  }, [thread?.thread_id, thread?.account_id, thread?.messages, updateReplyMenuOpen]);
+    if (lastThreadKeyRef.current !== threadKey) {
+      lastThreadKeyRef.current = threadKey;
+      setAddressesExpanded(false);
+      setAttachmentsExpanded(false);
+      updateReplyMenuOpen(false);
+      const initialMsg =
+        entryMessage === "oldest" ? messages[0] : messages[messages.length - 1];
+      setActiveMessageId(initialMsg.id);
+      return;
+    }
+    setActiveMessageId((curr) => {
+      if (curr && messages.some((m) => m.id === curr)) return curr;
+      return messages[messages.length - 1].id;
+    });
+  }, [entryMessage, messages, threadKey, updateReplyMenuOpen]);
+
+  const latestMessage = messages.length > 0 ? messages[messages.length - 1] : null;
+  const activeMessage =
+    messages.find((m) => m.id === activeMessageId) || latestMessage;
+  const activeMessageIndex = activeMessage
+    ? messages.findIndex((m) => m.id === activeMessage.id)
+    : -1;
+
+  const canGoNext = Boolean(
+    thread && messages.length > 0 && (activeMessageIndex > 0 || canGoNextThread)
+  );
+  const canGoPrev = Boolean(
+    thread &&
+      messages.length > 0 &&
+      (activeMessageIndex < messages.length - 1 || canGoPrevThread)
+  );
+
+  const selectActiveMessage = useCallback(
+    (id: string) => {
+      setActiveMessageId(id);
+      setAddressesExpanded(false);
+      setAttachmentsExpanded(false);
+      updateReplyMenuOpen(false);
+    },
+    [updateReplyMenuOpen]
+  );
+
+  const handleStepNext = useCallback(() => {
+    if (loading || loadingNextThread || messages.length === 0) return;
+    if (activeMessageIndex > 0) {
+      selectActiveMessage(messages[activeMessageIndex - 1].id);
+      return;
+    }
+    onGoNextThread?.();
+  }, [
+    activeMessageIndex,
+    loading,
+    loadingNextThread,
+    messages,
+    onGoNextThread,
+    selectActiveMessage,
+  ]);
+
+  const handleStepPrev = useCallback(() => {
+    if (loading || loadingNextThread || messages.length === 0) return;
+    if (activeMessageIndex >= 0 && activeMessageIndex < messages.length - 1) {
+      selectActiveMessage(messages[activeMessageIndex + 1].id);
+      return;
+    }
+    onGoPrevThread?.();
+  }, [
+    activeMessageIndex,
+    loading,
+    loadingNextThread,
+    messages,
+    onGoPrevThread,
+    selectActiveMessage,
+  ]);
+
+  useEffect(() => {
+    if (!thread || messages.length === 0 || loading || keyboardNavigationDisabled) {
+      return;
+    }
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) {
+        return;
+      }
+      if (isEditableEventTarget(e.target)) return;
+      if (typeof document !== "undefined" && document.querySelector('[role="dialog"]')) {
+        return;
+      }
+      if (e.key === "ArrowRight") {
+        if (canGoNext && !loadingNextThread) {
+          e.preventDefault();
+          handleStepNext();
+        }
+        return;
+      }
+      if (e.key === "ArrowLeft") {
+        if (canGoPrev && !loadingNextThread) {
+          e.preventDefault();
+          handleStepPrev();
+        }
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [
+    canGoNext,
+    canGoPrev,
+    handleStepNext,
+    handleStepPrev,
+    keyboardNavigationDisabled,
+    loading,
+    loadingNextThread,
+    messages.length,
+    thread,
+  ]);
 
   if (loading) {
     return (
@@ -191,7 +334,7 @@ export const WebmailReadingPane: React.FC<WebmailReadingPaneProps> = ({
     );
   }
 
-  if (!thread || thread.messages.length === 0) {
+  if (!thread || !activeMessage || messages.length === 0) {
     return (
       <div className="flex-1 flex flex-col items-center justify-center p-8 text-center">
         <div className="h-12 w-12 rounded-full bg-muted/60 flex items-center justify-center text-muted-foreground mb-3">
@@ -209,9 +352,6 @@ export const WebmailReadingPane: React.FC<WebmailReadingPaneProps> = ({
   }
 
   const allEmailIds = thread.messages.map((m) => m.id);
-  const latestMessage = thread.messages[thread.messages.length - 1];
-  const activeMessage =
-    thread.messages.find((m) => m.id === activeMessageId) || latestMessage;
   const canReplyAll =
     activeMessage.cc_addresses.length > 0 || activeMessage.to_addresses.length > 1;
   const anyUnread = thread.messages.some((m) => m.is_unread);
@@ -225,13 +365,6 @@ export const WebmailReadingPane: React.FC<WebmailReadingPaneProps> = ({
         )
       )
     : [];
-
-  const selectActiveMessage = (id: string) => {
-    setActiveMessageId(id);
-    setAddressesExpanded(false);
-    setAttachmentsExpanded(false);
-    updateReplyMenuOpen(false);
-  };
 
   const handleSaveStorage = async (
     msg: WebmailMessageDetail,
@@ -432,8 +565,41 @@ export const WebmailReadingPane: React.FC<WebmailReadingPaneProps> = ({
         </div>
       )}
 
-      {/* Lista de mensagens da thread */}
-      <div className="flex-1 min-h-0 overflow-y-auto px-3 md:px-5 py-3 md:py-4 flex flex-col gap-3">
+      {/* Área de leitura com setas flutuantes laterais centralizadas verticalmente */}
+      <div className="relative flex-1 min-h-0 flex flex-col overflow-hidden">
+        {canGoPrev && (
+          <button
+            type="button"
+            data-testid="webmail-nav-prev-btn"
+            aria-label="Mensagem anterior (←)"
+            title="Mensagem anterior (←)"
+            disabled={loadingNextThread}
+            onClick={handleStepPrev}
+            className="absolute left-1.5 md:left-2.5 top-1/2 -translate-y-1/2 z-20 h-9 w-9 md:h-10 md:w-10 inline-flex items-center justify-center rounded-full border border-border bg-card/85 text-muted-foreground shadow-md backdrop-blur-xs opacity-60 hover:opacity-100 hover:bg-card hover:text-foreground focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring transition-all disabled:opacity-40 disabled:cursor-wait"
+          >
+            <IconChevronLeft size={18} stroke={1.75} />
+          </button>
+        )}
+        {canGoNext && (
+          <button
+            type="button"
+            data-testid="webmail-nav-next-btn"
+            aria-label="Próxima mensagem (→)"
+            title="Próxima mensagem (→)"
+            disabled={loadingNextThread}
+            onClick={handleStepNext}
+            className="absolute right-1.5 md:right-2.5 top-1/2 -translate-y-1/2 z-20 h-9 w-9 md:h-10 md:w-10 inline-flex items-center justify-center rounded-full border border-border bg-card/85 text-muted-foreground shadow-md backdrop-blur-xs opacity-60 hover:opacity-100 hover:bg-card hover:text-foreground focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring transition-all disabled:opacity-40 disabled:cursor-wait"
+          >
+            {loadingNextThread ? (
+              <IconLoader2 size={18} stroke={1.75} className="animate-spin" />
+            ) : (
+              <IconChevronRight size={18} stroke={1.75} />
+            )}
+          </button>
+        )}
+
+        {/* Lista de mensagens da thread */}
+        <div className="flex-1 min-h-0 overflow-y-auto px-3 md:px-5 py-3 md:py-4 flex flex-col gap-3">
         {thread.messages.map((msg) => {
           const isOpen = activeMessage.id === msg.id;
           const visibleAttachments = msg.attachments.filter((att) => !att.is_inline);
@@ -728,6 +894,7 @@ export const WebmailReadingPane: React.FC<WebmailReadingPaneProps> = ({
             </div>
           );
         })}
+        </div>
       </div>
     </div>
   );
