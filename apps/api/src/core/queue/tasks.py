@@ -378,6 +378,58 @@ async def sweep_carroz_daily_external_syncs_task(ctx: dict[str, Any]) -> dict[st
         return result
 
 
+async def dispatch_dev_task_whatsapp_notification_task(
+    ctx: dict[str, Any],
+    workspace_id: str,
+    event_type: str,
+    task_id: str,
+    extra: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Despacha notificação proativa de Tarefas de IA para grupos WhatsApp configurados."""
+    try:
+        from src.slices.dev_tasks.whatsapp_channel import dispatch_dev_task_whatsapp_notification
+    except ImportError:
+        return {"status": "slice_unavailable"}
+
+    session_maker = ctx.get("session_maker", AsyncSessionLocal)
+    async with session_maker() as session:
+        result = await dispatch_dev_task_whatsapp_notification(
+            session=session,
+            workspace_id=uuid.UUID(workspace_id),
+            event_type=event_type,
+            task_id=uuid.UUID(task_id),
+            extra=extra,
+        )
+        await session.commit()
+        return result
+
+
+async def process_agentic_whatsapp_group_message_task(
+    ctx: dict[str, Any],
+    workspace_id: str,
+    instance_id: str,
+    group_jid: str,
+    payload: dict[str, Any],
+) -> dict[str, Any]:
+    """Processa mensagem recebida em grupo WhatsApp do Agêntico via Assistente com tool-calling."""
+    try:
+        from src.slices.dev_tasks.whatsapp_channel import process_agentic_whatsapp_group_message
+    except ImportError:
+        return {"status": "slice_unavailable"}
+
+    session_maker = ctx.get("session_maker", AsyncSessionLocal)
+    async with session_maker() as session:
+        result = await process_agentic_whatsapp_group_message(
+            session=session,
+            workspace_id=uuid.UUID(workspace_id),
+            instance_id=uuid.UUID(instance_id),
+            group_jid=group_jid,
+            payload=payload,
+        )
+        await session.commit()
+        return result
+
+
 
 
 
