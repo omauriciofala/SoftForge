@@ -83,6 +83,7 @@ APP_LABELS: dict[str, str] = {
     "tickets": "Tickets",
     "arquivos": "Arquivos",
     "toolbox": "ToolBox",
+    "design": "Design",
     "agentico": "Agêntico",
     "carroz": "Carroz",
 }
@@ -94,6 +95,7 @@ SLICE_APP_MAP: dict[str, str] = {
     "members": "pessoas",
     "storage": "arquivos",
     "toolbox": "toolbox",
+    "design_system": "design",
     "projects": "agentico",
     "dev_tasks": "agentico",
     "ai_providers": "agentico",

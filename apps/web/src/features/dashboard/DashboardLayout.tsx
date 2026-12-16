@@ -206,15 +206,34 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
     if (parsed.isAppRoute) {
       const matchedApp = parsed.matchedApp || registeredApps[0];
       const targetAppId = matchedApp?.id || "core";
-      const matchedFeature = parsed.sliceSegment
+      let matchedFeature = parsed.sliceSegment
         ? resolveFeatureBySlug(parsed.sliceSegment, accessibleFeatures, targetAppId) ||
           resolveFeatureBySlug(parsed.sliceSegment, accessibleFeatures)
         : undefined;
+      let resolvedSubSegment = parsed.subSegment;
+      let resolvedRestSegments = parsed.restSegments;
+
+      if (targetAppId === "design" && !matchedFeature && parsed.sliceSegment) {
+        const requestedSub = parsed.sliceSegment.toLowerCase();
+        const subOwner = accessibleFeatures.find(
+          (f) =>
+            f.appId === "design" &&
+            f.subNav?.some((g) =>
+              g.items.some((item) => item.id.toLowerCase() === requestedSub)
+            )
+        );
+        if (subOwner) {
+          matchedFeature = subOwner;
+          resolvedSubSegment = parsed.sliceSegment;
+          resolvedRestSegments = [parsed.sliceSegment, ...parsed.restSegments];
+        }
+      }
+
       return {
         appId: matchedFeature?.appId || targetAppId,
         matchedFeature,
-        subSegment: parsed.subSegment,
-        restSegments: parsed.restSegments,
+        subSegment: resolvedSubSegment,
+        restSegments: resolvedRestSegments,
         isExplicitAppRoute: true,
       };
     }
@@ -296,16 +315,23 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
     return rawCaseSegments.slice(-count);
   }, [routeResolution.restSegments, activeSubItem, rawCaseSegments]);
 
-  // Sincroniza URL canônica (`/inicio`, `/equipe/membros` ou `/app/conversa/canais`)
+  // Sincroniza URL canônica (`/inicio`, `/equipe/membros`, `/d/sf-design` ou `/app/conversa/canais`)
   useEffect(() => {
     if (!activeFeature) return;
     const featureBasePath = getFeatureBasePath(activeFeature);
+    const defaultSubId = activeSubNavItems[0]?.id;
+    const shouldOmitDefaultSub =
+      Boolean(activeFeature.omitDefaultSubNavSlug) &&
+      (!routeResolution.subSegment ||
+        (Boolean(defaultSubId) &&
+          routeResolution.subSegment.toLowerCase() === defaultSubId.toLowerCase()));
     const defaultSubSuffix =
-      activeSubNavItems.length > 0 && !routeResolution.subSegment
+      activeSubNavItems.length > 0 && !routeResolution.subSegment && !shouldOmitDefaultSub
         ? `/${activeSubNavItems[0].id}`
         : "";
-    const subPath =
-      preservedRestSegments.length > 0
+    const subPath = shouldOmitDefaultSub
+      ? ""
+      : preservedRestSegments.length > 0
         ? `/${preservedRestSegments.join("/")}`
         : defaultSubSuffix;
     const canonicalPath = `${featureBasePath}${subPath}`;
@@ -610,7 +636,9 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
         (defaultFeature
           ? getFeatureBasePath(
               defaultFeature,
-              defaultFeature.subNav?.[0]?.items?.[0]?.id
+              defaultFeature.omitDefaultSubNavSlug
+                ? undefined
+                : defaultFeature.subNav?.[0]?.items?.[0]?.id
             )
           : "/");
       items.push({
@@ -620,7 +648,9 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
       });
     }
 
-    const firstDefaultSubId = currentNav?.subNav?.[0]?.items?.[0]?.id;
+    const firstDefaultSubId = currentNav?.omitDefaultSubNavSlug
+      ? undefined
+      : currentNav?.subNav?.[0]?.items?.[0]?.id;
     const sliceHref = currentNav
       ? getFeatureBasePath(currentNav, firstDefaultSubId)
       : "/";
@@ -632,8 +662,12 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
     });
 
     if (activeSubItem) {
+      const omitSub =
+        Boolean(currentNav?.omitDefaultSubNavSlug) &&
+        activeSubItem.id.toLowerCase() ===
+          currentNav?.subNav?.[0]?.items?.[0]?.id?.toLowerCase();
       const subHref = currentNav
-        ? getFeatureBasePath(currentNav, activeSubItem.id)
+        ? getFeatureBasePath(currentNav, omitSub ? undefined : activeSubItem.id)
         : undefined;
       if (
         activeSubItem.title.trim().toLowerCase() ===
