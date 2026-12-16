@@ -40,6 +40,11 @@ import {
   type DesignSectionMeta,
 } from "./designSpec";
 import { FEATURE_META } from "./meta";
+import {
+  SWISS_DESIGN_SECTIONS,
+  type SwissDesignSectionMeta,
+} from "./meta";
+import { SwissDesignShowcase } from "./SwissDesignShowcase";
 import { WireframeBlueprintSection } from "./WireframeBlueprintSection";
 import {
   IconAlertTriangle,
@@ -284,8 +289,16 @@ export const DesignSystemView: React.FC = () => {
   const { activeTheme } = useTheme();
   const registeredFeatures = useMemo(() => getRegisteredFeatures(), []);
 
-  // Sub-rota ativa (/design-system/<secao>)
-  const requestedSectionId = segments[1] || "design-md";
+  // Sub-rota ativa (/d/sf-design[/<secao>] ou legado /design[/<secao>])
+  const isSwissDesignRoute =
+    segments[0]?.toLowerCase() === "d" &&
+    ["suico-design", "swiss-design", "design-suico"].includes(
+      (segments[1] || "").toLowerCase()
+    );
+  const requestedSectionId =
+    segments[0]?.toLowerCase() === "d"
+      ? segments[2] || "design-md"
+      : segments[1] || "design-md";
   const activeSection: DesignSectionMeta = useMemo(
     () =>
       DESIGN_SECTIONS.find((s) => s.id === requestedSectionId) ||
@@ -293,11 +306,49 @@ export const DesignSystemView: React.FC = () => {
     [requestedSectionId]
   );
 
+  const activeSwissSection: SwissDesignSectionMeta = useMemo(() => {
+    const req = (segments[2] || "swiss-md").toLowerCase();
+    return (
+      SWISS_DESIGN_SECTIONS.find((s) => s.id.toLowerCase() === req) ||
+      SWISS_DESIGN_SECTIONS[0]
+    );
+  }, [segments]);
+
   useEffect(() => {
-    if (!segments[1] || segments[1] !== activeSection.id) {
-      navigate(`/design/${activeSection.id}`, { replace: true });
+    if (!isSwissDesignRoute) return;
+    const targetPath =
+      activeSwissSection.id === "swiss-md"
+        ? "/d/suico-design"
+        : `/d/suico-design/${activeSwissSection.id}`;
+    const isCanonicalPrefix =
+      segments[0]?.toLowerCase() === "d" &&
+      segments[1]?.toLowerCase() === "suico-design";
+    const isCanonicalSection =
+      activeSwissSection.id === "swiss-md"
+        ? !segments[2]
+        : segments[2] === activeSwissSection.id;
+    if (!isCanonicalPrefix || !isCanonicalSection) {
+      navigate(targetPath, { replace: true });
     }
-  }, [segments, activeSection.id, navigate]);
+  }, [isSwissDesignRoute, segments, activeSwissSection.id, navigate]);
+
+  useEffect(() => {
+    if (isSwissDesignRoute) return;
+    const targetPath =
+      activeSection.id === "design-md"
+        ? "/d/sf-design"
+        : `/d/sf-design/${activeSection.id}`;
+    const isCanonicalPrefix =
+      segments[0]?.toLowerCase() === "d" &&
+      segments[1]?.toLowerCase() === "sf-design";
+    const isCanonicalSection =
+      activeSection.id === "design-md"
+        ? !segments[2]
+        : segments[2] === activeSection.id;
+    if (!isCanonicalPrefix || !isCanonicalSection) {
+      navigate(targetPath, { replace: true });
+    }
+  }, [isSwissDesignRoute, segments, activeSection.id, navigate]);
 
   const [copiedIcon, setCopiedIcon] = useState<string | null>(null);
   const [iconQuery, setIconQuery] = useState("");
@@ -461,6 +512,17 @@ export const DesignSystemView: React.FC = () => {
     activeTheme?.tokens?.geometry?.border_radius ||
     activeTheme?.css_variables?.["--sf-radius"] ||
     "8px";
+
+  if (isSwissDesignRoute) {
+    return (
+      <SwissDesignShowcase
+        activeSection={activeSwissSection}
+        renderDocumentBox={(title, markdown) => (
+          <DesignMdDocumentBox title={title} markdown={markdown} />
+        )}
+      />
+    );
+  }
 
   return (
     <div>
@@ -704,8 +766,8 @@ export const DesignSystemView: React.FC = () => {
                             tailwindClass: "text-sm font-semibold text-foreground",
                             preview: (
                               <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-foreground">
-                                <span>Design.md & UI</span>
-                                <span className="text-[11px] font-mono text-muted-foreground">/design-system</span>
+                                <span>SF Design</span>
+                                <span className="text-[11px] font-mono text-muted-foreground">/d/sf-design</span>
                               </span>
                             ),
                           },

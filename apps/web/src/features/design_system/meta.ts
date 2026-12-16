@@ -1,10 +1,16 @@
-import { IconLayout } from "@tabler/icons-react";
+import { IconLayout, IconTemplate } from "@tabler/icons-react";
 import type { FeatureMetadata, SubNavGroup } from "@/features/registry";
 
 export interface DesignSectionMeta {
   id: string;
   title: string;
   groupId: "fundamentos" | "formularios" | "componentes" | "governanca";
+  summary: string;
+}
+
+export interface SwissDesignSectionMeta {
+  id: string;
+  title: string;
   summary: string;
 }
 
@@ -119,15 +125,59 @@ export const DESIGN_SUB_NAV: SubNavGroup[] = DESIGN_GROUPS.map((group) => ({
   })),
 }));
 
+export const SWISS_DESIGN_SECTIONS: SwissDesignSectionMeta[] = [
+  {
+    id: "swiss-md",
+    title: "SWISS_DESIGN.md",
+    summary: "Especificação canônica do Estilo Tipográfico Internacional para frontends de 2ª Geração.",
+  },
+  {
+    id: "tokens-tema",
+    title: "Paleta Stone e Modos",
+    summary: "Escala monocromática stone no modo claro padrão com alternância opcional para modo escuro.",
+  },
+  {
+    id: "tipografia-grid",
+    title: "Tipografia e Grid 12",
+    summary: "Hierarquia IBM Plex Sans, métricas tabulares IBM Plex Mono e grid estrutural de 12 colunas.",
+  },
+  {
+    id: "site-publico",
+    title: "Site Público",
+    summary: "Cabeçalho editorial, filtros limpos, cards de veículo com foto em destaque e ficha FIPE.",
+  },
+  {
+    id: "painel-loja",
+    title: "Painel da Loja",
+    summary: "Sidebar enxuta, indicadores monoespaçados, tabelas sem ruído e formulários retos.",
+  },
+];
+
+export const SWISS_DESIGN_SUB_NAV: SubNavGroup[] = [
+  {
+    id: "suico-sistema",
+    label: "Sistema Suíço",
+    items: SWISS_DESIGN_SECTIONS.map((sec) => ({
+      id: sec.id,
+      title: sec.title,
+      summary: sec.summary,
+      icon: IconTemplate,
+    })),
+  },
+];
+
 export const FEATURE_META: Partial<FeatureMetadata> = {
   id: "design_system",
-  slug: "design-system",
-  aliases: ["design", "design_system", "design-md", "ui"],
-  label: "Design.md & UI",
+  appId: "design",
+  slug: "sf-design",
+  aliases: ["design", "design-system", "design_system", "design-md", "softforge-design", "ui"],
+  label: "SF Design",
   icon: IconLayout,
   category: "core",
-  order: 115,
+  order: 10,
   showInSidebar: true,
+  sidebarSection: "Sistemas de Design",
+  omitDefaultSubNavSlug: true,
   subNavSearchPlaceholder: "Filtrar componente ou regra...",
   subNav: DESIGN_SUB_NAV,
 };

@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef } from "react";
-import { IconBolt, IconBook, IconCar } from "@tabler/icons-react";
+import { IconBolt, IconBook } from "@tabler/icons-react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { I18nProvider, LanguageSwitcher } from "./core/i18n";
 import { RouterProvider, updateDocumentFavicon, useRouter } from "./core/router";
@@ -34,45 +34,11 @@ const LazyPublicSkillsHubPage = React.lazy(() =>
 );
 
 const EmptyDocsPortal: React.FC = () => null;
-const EmptyCarrozComponent: React.FC = () => null;
 
-// Carregamento seguro para Deletion Test (prune_slices.py --minimal remove features/docs e features/carroz)
+// Carregamento seguro para Deletion Test (prune_slices.py --minimal remove features/docs)
 const publicDocsModules = import.meta.glob<{
   PublicDocsPortalPage: React.ComponentType;
 }>("./features/docs/PublicDocsPortalPage.tsx");
-
-const carrozPortalModules = import.meta.glob<{
-  PublicCarrozPortalPage: React.ComponentType;
-}>("./features/carroz/PublicCarrozPortalPage.tsx");
-
-const carrozAuthModules = import.meta.glob<{
-  CarrozAuthPage: React.ComponentType;
-}>("./features/carroz/CarrozAuthPage.tsx");
-
-const carrozShellModules = import.meta.glob<{
-  CarrozShellLayout: React.ComponentType;
-}>("./features/carroz/CarrozShellLayout.tsx");
-
-const LazyPublicCarrozPortalPage = React.lazy(async (): Promise<{ default: React.ComponentType }> => {
-  const loader = carrozPortalModules["./features/carroz/PublicCarrozPortalPage.tsx"];
-  if (!loader) return { default: EmptyCarrozComponent };
-  const mod = await loader();
-  return { default: mod.PublicCarrozPortalPage };
-});
-
-const LazyCarrozAuthPage = React.lazy(async (): Promise<{ default: React.ComponentType }> => {
-  const loader = carrozAuthModules["./features/carroz/CarrozAuthPage.tsx"];
-  if (!loader) return { default: EmptyCarrozComponent };
-  const mod = await loader();
-  return { default: mod.CarrozAuthPage };
-});
-
-const LazyCarrozShellLayout = React.lazy(async (): Promise<{ default: React.ComponentType }> => {
-  const loader = carrozShellModules["./features/carroz/CarrozShellLayout.tsx"];
-  if (!loader) return { default: EmptyCarrozComponent };
-  const mod = await loader();
-  return { default: mod.CarrozShellLayout };
-});
 
 const LazyPublicDocsPortalPage = React.lazy(async (): Promise<{ default: React.ComponentType }> => {
   const loader = publicDocsModules["./features/docs/PublicDocsPortalPage.tsx"];
@@ -84,7 +50,6 @@ const LazyPublicDocsPortalPage = React.lazy(async (): Promise<{ default: React.C
 });
 
 const AUTH_SLUGS = new Set(["login", "entrar", "registro", "register", "criar-conta", "cadastro"]);
-const CARROZ_PANEL_SLUGS = new Set(["painel"]);
 const DOCS_SLUGS = new Set(["docs", "manual"]);
 const PUBLIC_AUTO_CADASTRO_SLUGS = new Set(["c", "auto-cadastro", "cadastro-pessoa"]);
 const PUBLIC_SKILLS_SLUGS = new Set(["catalogo-skills"]);
@@ -100,12 +65,6 @@ function isDocsHostname(): boolean {
   if (typeof window === "undefined") return false;
   const host = (window.location.hostname || "").trim().toLowerCase();
   return host.startsWith("docs.") || host.startsWith("dev-docs.");
-}
-
-function isCarrozHostname(): boolean {
-  if (typeof window === "undefined") return false;
-  const host = (window.location.hostname || "").trim().toLowerCase();
-  return host.startsWith("carroz.") || host.startsWith("dev-carroz.");
 }
 
 function resolveDocsPortalOriginFromWindow(): string | null {
@@ -195,8 +154,6 @@ const AppContent: React.FC = () => {
   const isPublicAutoCadastro = Boolean(autoCadastroToken);
   const isPublicSkills = isSkillsHostname() || PUBLIC_SKILLS_SLUGS.has(firstSegment);
   const isPublicDocs = isDocsHostname() || PUBLIC_DOCS_PREVIEW_SLUGS.has(firstSegment);
-  const isCarrozHost = isCarrozHostname();
-  const isCarrozPanelRoute = isCarrozHost && CARROZ_PANEL_SLUGS.has(firstSegment);
   const previousAppPathRef = useRef<string>("/");
 
   const docsRedirectTarget = useMemo(() => {
@@ -214,10 +171,6 @@ const AppContent: React.FC = () => {
   }, [docsRedirectTarget]);
 
   useEffect(() => {
-    if (isCarrozHost) {
-      updateDocumentFavicon(IconCar, "#09090b");
-      return;
-    }
     if (isPublicAutoCadastro || isPublicSkills) return;
     if (!isDocsRoute && !isPublicDocs && !isAuthRoute && pathname !== "/") {
       previousAppPathRef.current = pathname;
@@ -232,7 +185,6 @@ const AppContent: React.FC = () => {
 
   // Garante que rotas públicas (/docs, docs.redepronta.com, /auto-cadastro, /login) também apliquem a cor primária do tenant
   useEffect(() => {
-    if (isCarrozHost) return;
     const cached = readCachedPublicBranding();
     if (cached?.primary_color) {
       applyPrimaryColorToDom(cached.primary_color, cached.border_radius, cached.font_scale);
@@ -264,16 +216,6 @@ const AppContent: React.FC = () => {
   }, [user, isDocsRoute, isPublicDocs, isAuthRoute, isPublicAutoCadastro]);
 
   useEffect(() => {
-    if (isCarrozHost) {
-      if (isLoading) return;
-      if (isCarrozPanelRoute && !user) {
-        navigate("/entrar", { replace: true });
-      } else if (isAuthRoute && user) {
-        navigate("/painel", { replace: true });
-      }
-      return;
-    }
-
     if (isLoading || isDocsRoute || isPublicDocs || isPublicAutoCadastro || isPublicSkills) return;
 
     if (!user) {
@@ -308,33 +250,6 @@ const AppContent: React.FC = () => {
     }
     navigate("/portal-docs/developers");
   };
-
-  if (isCarrozHost) {
-    if (isAuthRoute) {
-      return (
-        <React.Suspense fallback={<LoadingScreen label="Carregando Carroz..." />}>
-          <LazyCarrozAuthPage />
-        </React.Suspense>
-      );
-    }
-    if (isCarrozPanelRoute) {
-      if (isLoading || !user) {
-        return <LoadingScreen label="Carregando Carroz..." />;
-      }
-      return (
-        <WorkspaceProvider>
-          <React.Suspense fallback={<LoadingScreen label="Carregando Carroz..." />}>
-            <LazyCarrozShellLayout />
-          </React.Suspense>
-        </WorkspaceProvider>
-      );
-    }
-    return (
-      <React.Suspense fallback={<LoadingScreen label="Carregando Carroz..." />}>
-        <LazyPublicCarrozPortalPage />
-      </React.Suspense>
-    );
-  }
 
   if (autoCadastroToken) {
     return (

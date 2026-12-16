@@ -59,8 +59,12 @@
    - Arquivos binários, uploads, sessões de WhatsApp e backups residem em `/var/repo/dev-<dominio>/` (dev) e `/var/repo/<dominio>/` (prod).
 6. **Contrato de Banco (`Postgres + Alembic` em Runtime & Sandbox nos Testes):**
    - O runtime exige PostgreSQL + migrações Alembic (`create_all` é proibido fora de `TESTING=1`). O guardrail local (`verify.py`) executa a suíte de backend em PostgreSQL 16 + `pgvector` (`softforge_sandbox_test` provisionado por `deploy/local/sandbox.sh up`), mantendo `--test-db sqlite` apenas como fallback explícito rápido.
-7. **Design System Canônico (`DESIGN.md` — Padrão Tabler e `/design-system`):**
-   - Enquanto `/temas` é o painel onde o operador do tenant configura White-Labeling (cores e `border-radius`), [`DESIGN.md`](file:///var/www/dev-sf.redepronta.com/DESIGN.md) e a fatia Core `/design-system` (`apps/web/src/features/design_system/DesignSystemView.tsx`) são a **Fonte Única da Verdade Visual** (Padrão Tabler: `<PageHeader />` e `<ListingHeader />` com `border-b pb-4` sem Card encaixotado, `<ListingFilters />`, `<DataTableCard />`, `<ClearableInput />`, `<MaskedInput />` `DD/MM/AAAA`, `<SearchableSelect />`, `<Switch />`, `<ActionMenu />` Kebab 28x28 com ícone+label, ícones `@tabler/icons-react` e proibição de Badges decorativos, validados estaticamente por `sf audit-design`).
+7. **App `Design` Multi-Sistema (`/d/sf-design` e `/d/suico-design`):**
+   - Enquanto `/temas` é o painel onde o operador do tenant configura White-Labeling (cores e `border-radius`), o App dedicado `Design` (`slug: "d"`) reúne os catálogos visuais oficiais:
+     - **`/d/sf-design` ([`DESIGN.md`](file:///var/www/dev-sf.redepronta.com/DESIGN.md)):** Padrão Tabler da plataforma SoftForge (`<PageHeader />` e `<ListingHeader />` com `border-b pb-4` sem Card encaixotado, `<ListingFilters />`, `<DataTableCard />`, `<ClearableInput />`, `<MaskedInput />` `DD/MM/AAAA`, `<SearchableSelect />`, `<Switch />`, `<ActionMenu />` Kebab 28x28 com ícone+label, ícones `@tabler/icons-react` e proibição de Badges decorativos, validados estaticamente por `sf audit-design`).
+     - **`/d/suico-design` ([`SWISS_DESIGN.md`](file:///var/www/dev-sf.redepronta.com/SWISS_DESIGN.md)):** Design Suíço monocromático `stone` (modos claro e escuro opcionais, `IBM Plex Sans` e `IBM Plex Mono`, grid 12 colunas e fotografia como único ponto de cor) para frontends independentes de 2ª geração.
+8. **SoftForge 2ª Geração (Backend Headless + Frontends Independentes):**
+   - Produtos públicos e painéis dedicados (como `carroz.redepronta.com` em `/var/www/dev-carroz.redepronta.com`) possuem repositório SPA próprio servido pelo Nginx e consomem a API headless do SoftForge (`apps/api/src/slices/<produto>`) via roteamento `/api` no Traefik, mantendo em `apps/web` apenas os módulos internos e de moderação SaaS em `sf-design`.
 
 ---
 
