@@ -2833,7 +2833,7 @@ async def start_interview_terminal_session(
     user_id: uuid.UUID,
     user_email: str,
 ) -> DevTaskInterviewTerminalResponse:
-    """Dispara sessão PTY efêmera (sem marcador safety-gate) para entrevista /grill-me."""
+    """Dispara sessão PTY efêmera ou persistente (sem marcador safety-gate) para entrevista /grill-me."""
     task = await resolve_dev_task_by_ref(session, workspace_id, task_id)
     normalized_status = normalize_dev_task_status(task.status) or task.status
     if normalized_status != DevTaskStatus.INTERVIEW.value:
@@ -2866,7 +2866,7 @@ async def start_interview_terminal_session(
 
     resolved_cwd = resolve_dev_cwd_for_task(
         task.domain_target,
-        None,
+        req.cwd,
         project_dev_path=project_dev_path,
         project_prod_path=project_prod_path,
     )
@@ -2878,18 +2878,21 @@ async def start_interview_terminal_session(
     )
     resume_id = saved_conv_id if should_resume else None
 
+    prompt: str | None
     if should_resume:
         prompt = _build_resume_incremental_prompt(
             task,
             agent_profile=req.agent_profile,
             cwd=resolved_cwd,
         )
-    else:
+    elif req.send_initial_prompt:
         prompt = build_interview_bootstrap_prompt(
             task,
             agent_profile=req.agent_profile,
             cwd=resolved_cwd,
         )
+    else:
+        prompt = None
 
     spawned = await spawn_agent_session_for_task(
         workspace_id=workspace_id,
@@ -2901,13 +2904,17 @@ async def start_interview_terminal_session(
         initial_prompt=prompt,
         skip_permissions=True,
         active_task_marker=None,
-        ephemeral=True,
+        ephemeral=not req.persistent,
         cols=req.cols,
         rows=req.rows,
         resume_conversation_id=resume_id,
     )
 
     task.agent_profile = req.agent_profile
+    if req.persistent:
+        task.terminal_session_id = spawned.id
+        if not task.assigned_agent:
+            task.assigned_agent = _AGENT_PROFILE_TO_ASSIGNED_AGENT[req.agent_profile]
     if should_resume:
         task.agent_conversation_id = resume_id
     else:
@@ -2915,12 +2922,17 @@ async def start_interview_terminal_session(
         task.agent_conversation_id = captured
 
     mode_desc = f"retomada={resume_id[:8]}" if resume_id else "nova conversa"
+    session_kind = (
+        "Entrevista TUI persistente iniciada via modal Nova Tarefa"
+        if req.persistent
+        else "Entrevista TUI efêmera iniciada via /ia/tarefas/entrevista"
+    )
     note = DevTaskNote(
         task_id=task.id,
         author=user_email or "Operador",
         note_type=DevTaskNoteType.PROGRESS.value,
         content=(
-            f"Entrevista TUI efêmera iniciada via /ia/tarefas/entrevista: "
+            f"{session_kind}: "
             f"agente={req.agent_profile}, {mode_desc}, cwd={resolved_cwd}, session_id={spawned.id}."
         ),
     )
@@ -2934,7 +2946,7 @@ async def start_interview_terminal_session(
         session_id=spawned.id,
         agent_profile=req.agent_profile,
         cwd=resolved_cwd,
-        prompt_preview=prompt[:240],
+        prompt_preview=(prompt or "")[:240],
     )
 
 

@@ -1,4 +1,4 @@
-import { describe, expect, it, vi, beforeEach } from "vitest";
+import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
 import { TaskPromptModal } from "../TaskPromptModal";
@@ -7,6 +7,39 @@ import {
   deriveTaskTitleFromPrompt,
   estimatePromptTokens,
 } from "../promptEditorUtils";
+
+vi.mock("@/features/terminal/components/EmbeddedTerminalPane", async () => {
+  const React = await import("react");
+  return {
+    EmbeddedTerminalPane: React.forwardRef(
+      (
+        props: {
+          sessionId: string | null;
+          profile?: string;
+          onStatusChange?: (status: "connected") => void;
+        },
+        ref: React.Ref<unknown>
+      ) => {
+        React.useImperativeHandle(ref, () => ({
+          sendRawInput: vi.fn(),
+          copySelection: vi.fn().mockResolvedValue(true),
+          pasteClipboard: vi.fn().mockResolvedValue(true),
+          fit: vi.fn(),
+          focus: vi.fn(),
+          reconnect: vi.fn(),
+          getSelection: vi.fn().mockReturnValue(""),
+          getDimensions: vi.fn().mockReturnValue({ cols: 120, rows: 34 }),
+        }));
+        React.useEffect(() => {
+          props.onStatusChange?.("connected");
+        }, [props.sessionId]);
+        return (
+          <div data-testid={`mock-task-xterm-${props.profile || "unknown"}-${props.sessionId}`} />
+        );
+      }
+    ),
+  };
+});
 
 describe("Editor de Prompt (dev_tasks) — Curadoria e Economia de Tokens", () => {
   it("retorna 0 tokens para prompt vazio ou apenas espaços", () => {
@@ -368,6 +401,342 @@ describe("<TaskPromptModal /> — Abertura limpa em 1. Aberta", () => {
       expect(postSpy).toHaveBeenCalledWith(
         "/api/v1/workspaces/ws-1/dev-tasks",
         expect.not.objectContaining({ assistant_id: expect.anything() })
+      );
+    });
+  });
+});
+
+describe("<TaskPromptModal /> — Abas Prompt | Terminal (Nova Tarefa vs Edição)", () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    window.localStorage.clear();
+  });
+
+  afterEach(() => {
+    cleanup();
+  });
+
+  function mockCatalogAndAssistants() {
+    return vi.spyOn(AXIOS_INSTANCE, "get").mockImplementation(async (url: string) => {
+      if (url.includes("/ai-assistants")) {
+        return { data: [] } as never;
+      }
+      if (url.includes("/terminal/catalog")) {
+        return {
+          data: {
+            host_bridge_connected: true,
+            profiles: [
+              { id: "agy", label: "Gemini (Agy)", available: true, default_cwd: "/var/www/dev-sf.redepronta.com" },
+              { id: "claude", label: "Claude", available: true, default_cwd: "/var/www/dev-sf.redepronta.com" },
+              { id: "codex", label: "Codex", available: true, default_cwd: "/var/www/dev-sf.redepronta.com" },
+              { id: "opencode", label: "OpenCode", available: true, default_cwd: "/var/www/dev-sf.redepronta.com" },
+              { id: "hermes", label: "Hermes", available: true, default_cwd: "/var/www/dev-sf.redepronta.com" },
+            ],
+            allowed_cwds: [
+              { path: "/var/www/dev-sf.redepronta.com", label: "SoftForge DEV" },
+              { path: "/var/www/dev-carroz.redepronta.com", label: "Carroz DEV" },
+            ],
+          },
+        } as never;
+      }
+      return { data: [] } as never;
+    });
+  }
+
+  it("exibe abas Prompt | Terminal no modo criação (padrão Prompt) e oculta no modo edição", () => {
+    mockCatalogAndAssistants();
+
+    const { rerender } = render(
+      <TaskPromptModal open={true} workspaceId="ws-1" onClose={vi.fn()} />
+    );
+
+    const promptTab = screen.getByTestId("task-modal-tab-prompt");
+    const terminalTab = screen.getByTestId("task-modal-tab-terminal");
+    expect(promptTab).toHaveAttribute("aria-selected", "true");
+    expect(terminalTab).toHaveAttribute("aria-selected", "false");
+    expect(screen.getByLabelText("Prompt da Tarefa")).toBeInTheDocument();
+
+    rerender(
+      <TaskPromptModal
+        open={true}
+        workspaceId="ws-1"
+        editingTask={{
+          id: "task-edit-1",
+          code: "EDT-100",
+          title: "Editar existente",
+          status: "new",
+          instruction: "Prompt atual",
+        }}
+        onClose={vi.fn()}
+      />
+    );
+
+    expect(screen.queryByRole("tablist")).toBeNull();
+    expect(screen.queryByTestId("task-modal-tab-terminal")).toBeNull();
+  });
+
+  it("na aba Prompt com defaultAgentProfile propaga agent_profile e assigned_agent ao salvar em 1. Aberta", async () => {
+    mockCatalogAndAssistants();
+    const postSpy = vi.spyOn(AXIOS_INSTANCE, "post").mockResolvedValueOnce({
+      data: {
+        id: "task-claude-1",
+        code: "CLD-101",
+        title: "Criar filtro em /ia/claude",
+        status: "new",
+        agent_profile: "claude",
+        assigned_agent: "claude",
+      },
+    } as never);
+    const onClose = vi.fn();
+
+    render(
+      <TaskPromptModal
+        open={true}
+        workspaceId="ws-1"
+        defaultAgentProfile="claude"
+        onClose={onClose}
+      />
+    );
+
+    fireEvent.change(screen.getByLabelText("Prompt da Tarefa"), {
+      target: { value: "Objetivo: Criar filtro em /ia/claude" },
+    });
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Salvar" }));
+    });
+
+    await waitFor(() => {
+      expect(postSpy).toHaveBeenCalledWith(
+        "/api/v1/workspaces/ws-1/dev-tasks",
+        expect.objectContaining({
+          initial_status: "new",
+          agent_profile: "claude",
+          assigned_agent: "claude",
+        })
+      );
+    });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("na aba Terminal exige título obrigatório, abre TUI limpo persistente (send_initial_prompt=false), permite trocar agente/cwd e mantém sessão viva ao fechar", async () => {
+    mockCatalogAndAssistants();
+    const postSpy = vi.spyOn(AXIOS_INSTANCE, "post").mockImplementation(async (url: string) => {
+      if (url.endsWith("/dev-tasks")) {
+        return {
+          data: {
+            id: "task-term-1",
+            code: "TRM-201",
+            formatted_number: "TRM-201",
+            title: "Investigar fila",
+            status: "new",
+          },
+        } as never;
+      }
+      if (url.endsWith("/interview")) {
+        return {
+          data: {
+            id: "task-term-1",
+            code: "TRM-201",
+            formatted_number: "TRM-201",
+            title: "Investigar fila",
+            status: "interview",
+          },
+        } as never;
+      }
+      if (url.endsWith("/interview/terminal")) {
+        return {
+          data: {
+            task: {
+              id: "task-term-1",
+              code: "TRM-201",
+              formatted_number: "TRM-201",
+              title: "Investigar fila",
+              status: "interview",
+              terminal_session_id: "sess-pers-99",
+              agent_profile: "codex",
+            },
+            session_id: "sess-pers-99",
+            agent_profile: "codex",
+            cwd: "/var/www/dev-carroz.redepronta.com",
+            prompt_preview: "",
+          },
+        } as never;
+      }
+      return { data: {} } as never;
+    });
+    const deleteSpy = vi.spyOn(AXIOS_INSTANCE, "delete").mockResolvedValue({ data: {} } as never);
+    const onClose = vi.fn();
+    const onTerminalStarted = vi.fn();
+    const onOpenInAgentView = vi.fn();
+
+    render(
+      <TaskPromptModal
+        open={true}
+        workspaceId="ws-1"
+        defaultAgentProfile="agy"
+        defaultCwd="/var/www/dev-sf.redepronta.com"
+        onClose={onClose}
+        onTerminalStarted={onTerminalStarted}
+        onOpenInAgentView={onOpenInAgentView}
+      />
+    );
+
+    // Troca para aba Terminal
+    fireEvent.click(screen.getByTestId("task-modal-tab-terminal"));
+    expect(screen.getByTestId("task-terminal-prestart")).toBeInTheDocument();
+
+    // Tenta criar sem título -> alerta e zero POSTs
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("task-terminal-create-start-btn"));
+    });
+    expect(await screen.findByTestId("task-terminal-error")).toHaveTextContent(/título/i);
+    expect(postSpy).not.toHaveBeenCalled();
+
+    // Preenche título, troca agente de agy -> codex e cwd -> dev-carroz
+    fireEvent.change(screen.getByLabelText("Título (obrigatório)"), {
+      target: { value: "Investigar fila" },
+    });
+    fireEvent.click(screen.getByTestId("task-terminal-agent-codex"));
+
+    const cwdField = screen.getByTestId("task-terminal-cwd-field");
+    const cwdCombo = cwdField.querySelector("[role='combobox']") as HTMLElement;
+    fireEvent.click(cwdCombo);
+    fireEvent.click(await screen.findByText("Carroz DEV"));
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("task-terminal-create-start-btn"));
+    });
+
+    await waitFor(() => {
+      expect(postSpy).toHaveBeenCalledWith(
+        "/api/v1/workspaces/ws-1/dev-tasks",
+        expect.objectContaining({
+          title: "Investigar fila",
+          initial_status: "new",
+          agent_profile: "codex",
+          assigned_agent: "codex",
+          domain_target: "carroz.redepronta.com",
+        })
+      );
+      expect(postSpy).toHaveBeenCalledWith(
+        "/api/v1/workspaces/ws-1/dev-tasks/task-term-1/interview"
+      );
+      expect(postSpy).toHaveBeenCalledWith(
+        "/api/v1/workspaces/ws-1/dev-tasks/task-term-1/interview/terminal",
+        expect.objectContaining({
+          agent_profile: "codex",
+          persistent: true,
+          cwd: "/var/www/dev-carroz.redepronta.com",
+          send_initial_prompt: false,
+        })
+      );
+    });
+
+    expect(onTerminalStarted).toHaveBeenCalledWith(
+      expect.objectContaining({ sessionId: "sess-pers-99", agentProfile: "codex" })
+    );
+    expect(await screen.findByTestId("mock-task-xterm-codex-sess-pers-99")).toBeInTheDocument();
+
+    // Clica em Abrir em /ia/codex
+    fireEvent.click(screen.getByTestId("task-terminal-open-agent-view-btn"));
+    expect(onOpenInAgentView).toHaveBeenCalledWith({
+      sessionId: "sess-pers-99",
+      agentProfile: "codex",
+    });
+
+    // Fecha o modal e garante que DELETE /terminal/sessions nunca foi chamado
+    const closeBtns = screen.getAllByRole("button", { name: "Fechar" });
+    fireEvent.click(closeBtns[closeBtns.length - 1]);
+    expect(onClose).toHaveBeenCalled();
+    expect(deleteSpy).not.toHaveBeenCalled();
+  });
+
+  it("na aba Terminal envia send_initial_prompt=true e instruction quando a aba Prompt possui conteúdo", async () => {
+    mockCatalogAndAssistants();
+    const postSpy = vi.spyOn(AXIOS_INSTANCE, "post").mockImplementation(async (url: string) => {
+      if (url.endsWith("/dev-tasks")) {
+        return {
+          data: {
+            id: "task-term-2",
+            code: "TRM-202",
+            formatted_number: "TRM-202",
+            title: "Auditar rotas",
+            status: "new",
+          },
+        } as never;
+      }
+      if (url.endsWith("/interview")) {
+        return {
+          data: {
+            id: "task-term-2",
+            code: "TRM-202",
+            formatted_number: "TRM-202",
+            title: "Auditar rotas",
+            status: "interview",
+          },
+        } as never;
+      }
+      if (url.endsWith("/interview/terminal")) {
+        return {
+          data: {
+            task: {
+              id: "task-term-2",
+              code: "TRM-202",
+              formatted_number: "TRM-202",
+              title: "Auditar rotas",
+              status: "interview",
+              terminal_session_id: "sess-pers-100",
+              agent_profile: "agy",
+            },
+            session_id: "sess-pers-100",
+            agent_profile: "agy",
+            cwd: "/var/www/dev-sf.redepronta.com",
+            prompt_preview: "/grill-me ...",
+          },
+        } as never;
+      }
+      return { data: {} } as never;
+    });
+
+    render(
+      <TaskPromptModal
+        open={true}
+        workspaceId="ws-1"
+        defaultAgentProfile="agy"
+        defaultCwd="/var/www/dev-sf.redepronta.com"
+        onClose={vi.fn()}
+      />
+    );
+
+    fireEvent.change(screen.getByLabelText("Prompt da Tarefa"), {
+      target: { value: "Objetivo: Auditar rotas do slice dev_tasks" },
+    });
+    fireEvent.click(screen.getByTestId("task-modal-tab-terminal"));
+    fireEvent.change(screen.getByLabelText("Título (obrigatório)"), {
+      target: { value: "Auditar rotas" },
+    });
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("task-terminal-create-start-btn"));
+    });
+
+    await waitFor(() => {
+      expect(postSpy).toHaveBeenCalledWith(
+        "/api/v1/workspaces/ws-1/dev-tasks",
+        expect.objectContaining({
+          title: "Auditar rotas",
+          instruction: "Objetivo: Auditar rotas do slice dev_tasks",
+          description: "Objetivo: Auditar rotas do slice dev_tasks",
+        })
+      );
+      expect(postSpy).toHaveBeenCalledWith(
+        "/api/v1/workspaces/ws-1/dev-tasks/task-term-2/interview/terminal",
+        expect.objectContaining({
+          agent_profile: "agy",
+          persistent: true,
+          send_initial_prompt: true,
+        })
       );
     });
   });

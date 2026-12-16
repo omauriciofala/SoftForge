@@ -418,6 +418,19 @@ class DevTaskInterviewTerminalRequest(BaseModel):
         default=True,
         description="Quando verdadeiro e houver agent_conversation_id do mesmo agente salvo na tarefa, retoma a conversa anterior",
     )
+    persistent: bool = Field(
+        default=False,
+        description="Quando verdadeiro, mantém a sessão PTY persistente e vinculada a task.terminal_session_id para aparecer em /ia/<agente>",
+    )
+    cwd: str | None = Field(
+        default=None,
+        max_length=255,
+        description="Diretório DEV/projeto opcional para a sessão de entrevista",
+    )
+    send_initial_prompt: bool = Field(
+        default=True,
+        description="Quando falso, abre o TUI limpo sem injetar prompt automático de entrevista",
+    )
 
 
 class DevTaskInterviewTerminalResponse(BaseModel):

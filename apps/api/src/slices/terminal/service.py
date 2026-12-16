@@ -1689,7 +1689,7 @@ async def spawn_agent_session_for_task(
     profile: AgentExecutorProfile,
     task_code: str,
     cwd: str,
-    initial_prompt: str,
+    initial_prompt: str | None = None,
     skip_permissions: bool = True,
     active_task_marker: dict[str, Any] | None = None,
     ephemeral: bool = False,
@@ -1697,7 +1697,7 @@ async def spawn_agent_session_for_task(
     rows: int = 34,
     resume_conversation_id: str | None = None,
 ) -> TerminalSessionResponse:
-    """Dispara sessão PTY limpa ou retomada do agente com prompt inicial e marcador opcional."""
+    """Dispara sessão PTY limpa ou retomada do agente com prompt inicial opcional e marcador opcional."""
     await assert_agent_profile_available(profile)
     ws_str = str(workspace_id)
     clean_code = task_code.strip().upper()
@@ -1713,7 +1713,7 @@ async def spawn_agent_session_for_task(
         "cols": cols,
         "rows": rows,
         "skip_permissions": skip_permissions,
-        "initial_prompt": initial_prompt,
+        "initial_prompt": (initial_prompt or "").strip() or None,
         "active_task_marker": None if ephemeral else active_task_marker,
     }
     if clean_resume_id:

@@ -250,6 +250,16 @@ export interface ResumeTaskConversationResponse {
   prompt_preview: string;
 }
 
+export async function startTaskInterviewStage(
+  workspaceId: string,
+  taskId: string
+): Promise<DevTask> {
+  const res = await AXIOS_INSTANCE.post<DevTask>(
+    `/api/v1/workspaces/${workspaceId}/dev-tasks/${taskId}/interview`
+  );
+  return res.data;
+}
+
 export async function startTaskInterviewTerminal(
   workspaceId: string,
   taskId: string,
@@ -258,6 +268,9 @@ export async function startTaskInterviewTerminal(
     cols?: number;
     rows?: number;
     resume_conversation?: boolean;
+    persistent?: boolean;
+    cwd?: string;
+    send_initial_prompt?: boolean;
   }
 ): Promise<StartInterviewTerminalResponse> {
   const res = await AXIOS_INSTANCE.post<StartInterviewTerminalResponse>(
