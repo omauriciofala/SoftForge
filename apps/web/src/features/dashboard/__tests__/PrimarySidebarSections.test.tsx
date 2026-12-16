@@ -144,6 +144,19 @@ describe("PrimarySidebarSections — Seções semânticas por objetivos (ZONA 1.
       },
     ]);
 
+    const design = getSidebarSectionsForApp("design");
+    expect(
+      design.map((s) => ({
+        label: s.label,
+        ids: s.items.map((i) => i.id),
+      }))
+    ).toEqual([
+      {
+        label: "Sistemas de Design",
+        ids: ["design_system", "suico_design"],
+      },
+    ]);
+
     const conta = getSidebarSectionsForApp("conta");
     expect(
       conta.map((s) => ({
@@ -453,6 +466,24 @@ describe("PrimarySidebarSections — Seções semânticas por objetivos (ZONA 1.
       expect(window.location.hash).toBe("");
       companyRender.unmount();
     }
+
+    window.history.replaceState(null, "", "/design/design-md");
+    const designLegacyDefaultRender = render(
+      <RouterProvider>
+        <DashboardLayout />
+      </RouterProvider>
+    );
+    expect(window.location.pathname).toBe("/d/sf-design");
+    designLegacyDefaultRender.unmount();
+
+    window.history.replaceState(null, "", "/design/wireframe");
+    const designLegacySubRender = render(
+      <RouterProvider>
+        <DashboardLayout />
+      </RouterProvider>
+    );
+    expect(window.location.pathname).toBe("/d/sf-design/wireframe");
+    designLegacySubRender.unmount();
 
     window.history.replaceState(null, "", "/tkt/chamados");
     render(

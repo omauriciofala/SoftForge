@@ -76,6 +76,7 @@ import {
   IconNews,
   IconShieldLock,
 } from "@tabler/icons-react";
+import { SWISS_DESIGN_SUB_NAV } from "./design_system/meta";
 
 export interface SubNavItem {
   id: string;
@@ -133,6 +134,7 @@ export interface FeatureMetadata {
   subNavSearchPlaceholder?: string;
   mobileReady?: boolean;
   mobileNav?: MobileNavConfig;
+  omitDefaultSubNavSlug?: boolean;
 }
 
 export interface RegisteredFeature extends FeatureMetadata {
@@ -291,6 +293,17 @@ export const APP_CATALOG: Record<string, AppMetadata> = {
       "Central de utilitários operacionais, importação de e-mails (Gmail, Google Workspace e IMAP), migração Conta Azul (API v2) e consultas públicas BrasilAPI (CNPJ, CEP, DDD, Feriados e Bancos/IBGE).",
     icon: IconTools,
     order: 8.8,
+  },
+  design: {
+    id: "design",
+    slug: "d",
+    aliases: ["design", "design-system", "design_system", "design-md"],
+    label: "Design",
+    subtitle: "Sistemas de Design e Tokens",
+    description:
+      "Catálogo multi-sistema de Design Systems oficiais (SoftForge Design e Design Suíço), tokens, wireframes e componentes interativos.",
+    icon: IconLayout,
+    order: 8.7,
   },
   agentico: {
     id: "agentico",
@@ -809,16 +822,31 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
   },
   design_system: {
     id: "design_system",
-    appId: "core",
-    slug: "design",
-    aliases: ["design-system", "design_system", "design-md", "ui"],
-    label: "Design.md & UI",
+    appId: "design",
+    slug: "sf-design",
+    aliases: ["design-md", "design-system", "design_system", "softforge-design", "ui"],
+    label: "SF Design",
     icon: IconLayout,
     exportName: "DesignSystemView",
     category: "core",
-    order: 115,
+    order: 10,
     showInSidebar: true,
-    sidebarSection: "Identidade & UI",
+    sidebarSection: "Sistemas de Design",
+    omitDefaultSubNavSlug: true,
+  },
+  suico_design: {
+    id: "suico_design",
+    appId: "design",
+    slug: "suico-design",
+    aliases: ["swiss-design", "design-suico", "suico"],
+    label: "Suíço Design",
+    icon: IconTemplate,
+    exportName: "DesignSystemView",
+    category: "core",
+    order: 20,
+    showInSidebar: true,
+    sidebarSection: "Sistemas de Design",
+    omitDefaultSubNavSlug: true,
   },
   profile: {
     id: "profile",
@@ -1993,6 +2021,8 @@ export function getRegisteredFeatures(): RegisteredFeature[] {
         customMeta.subNavSearchPlaceholder ?? catalogEntry?.subNavSearchPlaceholder,
       mobileReady: customMeta.mobileReady ?? catalogEntry?.mobileReady,
       mobileNav: customMeta.mobileNav ?? catalogEntry?.mobileNav,
+      omitDefaultSubNavSlug:
+        customMeta.omitDefaultSubNavSlug ?? catalogEntry?.omitDefaultSubNavSlug,
       Component,
     });
   }
@@ -2123,6 +2153,21 @@ export function getRegisteredFeatures(): RegisteredFeature[] {
     }
   }
 
+  // Propaga a view virtual `Suíço Design` dentro do App `Design` reutilizando `DesignSystemView`
+  const designFeature = discovered.get("design_system");
+  if (designFeature) {
+    const suicoEntry = FEATURE_CATALOG.suico_design;
+    if (suicoEntry && !discovered.has("suico_design")) {
+      discovered.set("suico_design", {
+        ...suicoEntry,
+        appId: suicoEntry.appId || "design",
+        subNav: SWISS_DESIGN_SUB_NAV,
+        subNavSearchPlaceholder: "Filtrar especificação suíça...",
+        Component: designFeature.Component,
+      });
+    }
+  }
+
   cachedRegisteredFeatures = Array.from(discovered.values()).sort(
     (a, b) => a.order - b.order
   );
@@ -2150,7 +2195,9 @@ export function getRegisteredApps(features?: RegisteredFeature[]): RegisteredApp
     const firstFeature = visibleFeatures[0] || sortedFeatures[0];
     if (!firstFeature) continue;
 
-    const firstDefaultSub = firstFeature.subNav?.[0]?.items?.[0]?.id;
+    const firstDefaultSub = firstFeature.omitDefaultSubNavSlug
+      ? undefined
+      : firstFeature.subNav?.[0]?.items?.[0]?.id;
     const meta = getAppMetadata(appId);
     apps.push({
       ...meta,
