@@ -37,6 +37,7 @@ import {
   type InterviewTerminalAgentProfile,
   resumeTaskConversation,
 } from "@/features/dev_tasks/interviewApi";
+import type { TaskPromptModalProps } from "@/features/dev_tasks/TaskPromptModal";
 import { AXIOS_INSTANCE, refreshAccessTokenSilently } from "@/lib/api-client";
 import { cn } from "@/lib/utils";
 import {
@@ -77,10 +78,24 @@ import {
   getTerminalSpawnButtonTooltip,
   isAgentExecutorProfile,
   isAgentSessionProfile,
+  isAgentTerminalSlice,
   isOpenDevTaskStatus,
   normalizeSessionsSequentialTitles,
   resolveActiveTerminalSlice,
 } from "./terminalUtils";
+
+const taskPromptModalModules = import.meta.glob<{
+  TaskPromptModal: React.ComponentType<TaskPromptModalProps>;
+}>("../dev_tasks/TaskPromptModal.tsx");
+
+const LazyTaskPromptModal =
+  Object.keys(taskPromptModalModules).length > 0
+    ? React.lazy(() =>
+        Object.values(taskPromptModalModules)[0]().then((m) => ({
+          default: m.TaskPromptModal,
+        }))
+      )
+    : null;
 
 // customShellLayout: true (definido em ./meta.ts)
 export { FEATURE_META } from "./meta";
@@ -136,6 +151,15 @@ export const TerminalView: React.FC = () => {
     isMobile ? 12 : 13.5
   );
   const [isSliceDrawerOpen, setIsSliceDrawerOpen] = useState<boolean>(false);
+  const [isTaskPromptModalOpen, setIsTaskPromptModalOpen] = useState<boolean>(false);
+  const createdTerminalSessionRef = useRef<{
+    sessionId: string;
+    agentProfile: InterviewTerminalAgentProfile;
+  } | null>(null);
+  const openNewTaskModal = useCallback(() => {
+    createdTerminalSessionRef.current = null;
+    setIsTaskPromptModalOpen(true);
+  }, []);
 
   useEffect(() => {
     setMobileFullscreen(Boolean(isMobile && isEmulatorSlice && isFullscreen));
@@ -347,7 +371,7 @@ export const TerminalView: React.FC = () => {
     [visibleSessions, activeSessionId]
   );
 
-  const fetchCatalogSessionsAndSnippets = useCallback(async () => {
+  const fetchCatalogSessionsAndSnippets = useCallback(async (preferredSessionId?: string) => {
     if (!workspaceId) return;
     setIsLoading(true);
     setErrorMessage(null);
@@ -417,6 +441,9 @@ export const TerminalView: React.FC = () => {
       });
       setSliceDefaultCwds(nextSliceCwds);
       setActiveSessionId((prev) => {
+        if (preferredSessionId && list.some((s) => s.id === preferredSessionId)) {
+          return preferredSessionId;
+        }
         const pendingSid = requestedSessionIdRef.current;
         if (pendingSid && list.some((s) => s.id === pendingSid)) {
           return pendingSid;
@@ -1289,19 +1316,14 @@ export const TerminalView: React.FC = () => {
     autoSpawnedSliceRef.current = null;
   }, [activeSlice]);
 
-  // Zero-click auto-spawn ao abrir os menus dedicados `/app/agentico/hermes`, `/app/agentico/agy`, `/app/agentico/claude` ou `/app/agentico/console`
+  // Zero-click auto-spawn apenas no Console (`/ia/console`). As telas `/ia/<agente>` exigem abertura de tarefa via TaskPromptModal.
   useEffect(() => {
     if (
       !hasLoadedCatalog ||
       isLoading ||
       isSpawning ||
       (requestedSessionId && consumedQuerySessionRef.current !== requestedSessionId) ||
-      (activeSlice !== "hermes" &&
-        activeSlice !== "agy" &&
-        activeSlice !== "claude" &&
-        activeSlice !== "codex" &&
-        activeSlice !== "opencode" &&
-        activeSlice !== "console")
+      activeSlice !== "console"
     ) {
       return;
     }
@@ -1357,6 +1379,44 @@ export const TerminalView: React.FC = () => {
           void handleCloseSession(targetId, unfinishedAction);
         }}
       />
+      {LazyTaskPromptModal && workspaceId && isTaskPromptModalOpen && (
+        <React.Suspense fallback={null}>
+          <LazyTaskPromptModal
+            open={isTaskPromptModalOpen}
+            workspaceId={workspaceId}
+            defaultAgentProfile={
+              isAgentTerminalSlice(activeSlice)
+                ? (activeSlice as InterviewTerminalAgentProfile)
+                : undefined
+            }
+            defaultCwd={
+              isAgentTerminalSlice(activeSlice)
+                ? resolveDefaultCwdForProfile(getDefaultProfileForSlice(activeSlice))
+                : undefined
+            }
+            onClose={() => {
+              const created = createdTerminalSessionRef.current;
+              createdTerminalSessionRef.current = null;
+              setIsTaskPromptModalOpen(false);
+              if (created) {
+                void fetchCatalogSessionsAndSnippets(created.sessionId);
+              }
+            }}
+            onTerminalStarted={({ sessionId, agentProfile }) => {
+              createdTerminalSessionRef.current = { sessionId, agentProfile };
+              setActiveSessionId(sessionId);
+              void fetchCatalogSessionsAndSnippets(sessionId);
+            }}
+            onOpenInAgentView={({ sessionId, agentProfile }) => {
+              createdTerminalSessionRef.current = null;
+              setIsTaskPromptModalOpen(false);
+              setActiveSessionId(sessionId);
+              void fetchCatalogSessionsAndSnippets(sessionId);
+              navigate(`/ia/${agentProfile}?session=${sessionId}`);
+            }}
+          />
+        </React.Suspense>
+      )}
     </>
   );
 
@@ -1593,13 +1653,19 @@ export const TerminalView: React.FC = () => {
             size="sm"
             variant="outline"
             disabled={
-              isSpawning ||
-              catalog?.profiles.find((p) => p.id === getDefaultProfileForSlice(activeSlice))
-                ?.available === false
+              isAgentTerminalSlice(activeSlice) && LazyTaskPromptModal
+                ? false
+                : isSpawning ||
+                  catalog?.profiles.find((p) => p.id === getDefaultProfileForSlice(activeSlice))
+                    ?.available === false
             }
-            onClick={() =>
-              void handleSpawnSession(getDefaultProfileForSlice(activeSlice))
-            }
+            onClick={() => {
+              if (isAgentTerminalSlice(activeSlice) && LazyTaskPromptModal) {
+                openNewTaskModal();
+              } else {
+                void handleSpawnSession(getDefaultProfileForSlice(activeSlice));
+              }
+            }}
             className="h-7 px-2.5 text-xs"
             title={getTerminalSpawnButtonTooltip(
               activeSlice,
@@ -1608,7 +1674,9 @@ export const TerminalView: React.FC = () => {
             )}
           >
             <IconPlus className="mr-1 h-3.5 w-3.5" />
-            {isSpawning ? "Abrindo..." : getTerminalSpawnButtonLabel(activeSlice)}
+            {isSpawning && !isAgentTerminalSlice(activeSlice)
+              ? "Abrindo..."
+              : getTerminalSpawnButtonLabel(activeSlice)}
           </Button>
         </div>
 
@@ -1990,14 +2058,22 @@ export const TerminalView: React.FC = () => {
                       <Button
                         type="button"
                         size="sm"
-                        disabled={isSpawning || isLoading || isProfUnavailable}
-                        onClick={() =>
-                          void handleSpawnSession(defaultProfId)
+                        disabled={
+                          isAgentTerminalSlice(activeSlice) && LazyTaskPromptModal
+                            ? isLoading
+                            : isSpawning || isLoading || isProfUnavailable
                         }
+                        onClick={() => {
+                          if (isAgentTerminalSlice(activeSlice) && LazyTaskPromptModal) {
+                            openNewTaskModal();
+                          } else {
+                            void handleSpawnSession(defaultProfId);
+                          }
+                        }}
                         className="h-8 px-4 text-xs"
                       >
                         <IconPlus className="mr-1.5 h-3.5 w-3.5" />
-                        {isSpawning
+                        {isSpawning && !isAgentTerminalSlice(activeSlice)
                           ? "Abrindo..."
                           : getTerminalSpawnButtonLabel(activeSlice)}
                       </Button>

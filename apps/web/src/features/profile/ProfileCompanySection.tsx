@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   IconBuilding,
   IconCheck,
+  IconLock,
   IconRefresh,
   IconTrash,
   IconUpload,
@@ -10,7 +11,6 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { ClearableInput } from "@/components/ui/clearable-input";
 import { MaskedInput } from "@/components/ui/masked-input";
-import { useRouter } from "@/core/router";
 import { useTheme, writeCachedPublicBranding } from "@/core/theme";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
@@ -30,12 +30,16 @@ export interface TenantProfileData {
   show_docs_link: boolean;
 }
 
-export const ProfileCompanySection: React.FC = () => {
+export interface ProfileCompanySectionProps {
+  readOnly?: boolean;
+}
+
+export const ProfileCompanySection: React.FC<ProfileCompanySectionProps> = ({
+  readOnly = false,
+}) => {
   const { activeWorkspace, refreshWorkspaces } = useWorkspaces();
   const { refreshTheme } = useTheme();
-  const { hash } = useRouter();
 
-  const cardRef = useRef<HTMLDivElement>(null);
   const logoInputRef = useRef<HTMLInputElement>(null);
 
   const [loading, setLoading] = useState(false);
@@ -82,17 +86,11 @@ export const ProfileCompanySection: React.FC = () => {
     loadProfile();
   }, [loadProfile]);
 
-  useEffect(() => {
-    if (hash === "#empresa") {
-      cardRef.current?.scrollIntoView?.({ behavior: "smooth", block: "start" });
-    }
-  }, [hash]);
-
   const handleImageFile = (
     file: File | undefined,
     onLoaded: (dataUri: string) => void
   ) => {
-    if (!file) return;
+    if (readOnly || !file) return;
     if (file.size > 2 * 1024 * 1024) {
       setErrorMsg("A imagem deve ter no máximo 2 MB.");
       return;
@@ -108,7 +106,7 @@ export const ProfileCompanySection: React.FC = () => {
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!activeWorkspace?.id) return;
+    if (readOnly || !activeWorkspace?.id) return;
     setSaving(true);
     setSavedOk(false);
     setErrorMsg(null);
@@ -169,7 +167,7 @@ export const ProfileCompanySection: React.FC = () => {
   };
 
   return (
-    <Card id="empresa" ref={cardRef} className="border-border scroll-mt-6">
+    <Card id="empresa" className="border-border">
       <CardHeader className="pb-3">
         <CardTitle className="text-base font-bold flex items-center gap-2">
           <IconBuilding size={18} className="text-primary" />
@@ -181,6 +179,18 @@ export const ProfileCompanySection: React.FC = () => {
       </CardHeader>
       <CardContent>
         <form onSubmit={handleSave} className="space-y-4">
+          {readOnly && (
+            <div
+              role="status"
+              className="flex items-center gap-2 rounded-lg border border-border bg-muted/40 px-4 py-2.5 text-xs text-muted-foreground"
+            >
+              <IconLock size={15} className="shrink-0 text-muted-foreground" />
+              <span>
+                Modo somente leitura. A edição dos dados da empresa é restrita a administradores e proprietários do workspace.
+              </span>
+            </div>
+          )}
+
           {savedOk && (
             <div className="flex items-center gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-4 py-2.5 text-xs font-medium text-emerald-700 dark:text-emerald-300">
               <IconCheck size={15} />
@@ -207,44 +217,47 @@ export const ProfileCompanySection: React.FC = () => {
               )}
             </div>
             <div className="flex-1 space-y-2 w-full">
-              <div className="flex flex-wrap items-center gap-2">
-                <input
-                  ref={logoInputRef}
-                  type="file"
-                  accept="image/png,image/jpeg,image/webp,image/svg+xml"
-                  className="hidden"
-                  onChange={(e) => {
-                    handleImageFile(e.target.files?.[0], setLogoUrl);
-                    e.target.value = "";
-                  }}
-                />
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => logoInputRef.current?.click()}
-                >
-                  <IconUpload size={14} />
-                  <span>Enviar Logo</span>
-                </Button>
-                {logoUrl && (
+              {!readOnly && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    ref={logoInputRef}
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp,image/svg+xml"
+                    className="hidden"
+                    onChange={(e) => {
+                      handleImageFile(e.target.files?.[0], setLogoUrl);
+                      e.target.value = "";
+                    }}
+                  />
                   <Button
                     type="button"
-                    variant="ghost"
+                    variant="outline"
                     size="sm"
-                    onClick={() => setLogoUrl("")}
-                    className="text-destructive hover:text-destructive"
+                    onClick={() => logoInputRef.current?.click()}
                   >
-                    <IconTrash size={14} />
-                    <span>Remover</span>
+                    <IconUpload size={14} />
+                    <span>Enviar Logo</span>
                   </Button>
-                )}
-              </div>
+                  {logoUrl && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => setLogoUrl("")}
+                      className="text-destructive hover:text-destructive"
+                    >
+                      <IconTrash size={14} />
+                      <span>Remover</span>
+                    </Button>
+                  )}
+                </div>
+              )}
               <ClearableInput
                 id="company-logo-url"
                 value={logoUrl.startsWith("data:") ? "" : logoUrl}
                 onChange={(e) => setLogoUrl(e.target.value)}
                 onClear={() => setLogoUrl("")}
+                disabled={readOnly}
                 placeholder={
                   logoUrl.startsWith("data:")
                     ? "Imagem enviada por arquivo (ou cole uma URL para substituir)"
@@ -267,6 +280,7 @@ export const ProfileCompanySection: React.FC = () => {
                 value={tradeName}
                 onChange={(e) => setTradeName(e.target.value)}
                 onClear={() => setTradeName("")}
+                disabled={readOnly}
                 placeholder="Ex.: Rede Pronta"
                 required
               />
@@ -287,6 +301,7 @@ export const ProfileCompanySection: React.FC = () => {
                   )
                 }
                 onClear={() => setWorkspaceSlug("")}
+                disabled={readOnly}
                 placeholder="Ex.: rdp"
               />
             </div>
@@ -302,6 +317,7 @@ export const ProfileCompanySection: React.FC = () => {
                 mask="cpf_cnpj"
                 value={cnpj}
                 onChange={(e) => setCnpj(e.target.value)}
+                disabled={readOnly}
                 placeholder="00.000.000/0000-00"
               />
             </div>
@@ -319,6 +335,7 @@ export const ProfileCompanySection: React.FC = () => {
               value={legalName}
               onChange={(e) => setLegalName(e.target.value)}
               onClear={() => setLegalName("")}
+              disabled={readOnly}
               placeholder="Ex.: Rede Pronta Soluções em Telecomunicações Ltda."
               required
             />
@@ -338,6 +355,7 @@ export const ProfileCompanySection: React.FC = () => {
                 value={supportEmail}
                 onChange={(e) => setSupportEmail(e.target.value)}
                 onClear={() => setSupportEmail("")}
+                disabled={readOnly}
                 placeholder="suporte@empresa.com"
               />
             </div>
@@ -353,6 +371,7 @@ export const ProfileCompanySection: React.FC = () => {
                 mask="phone"
                 value={supportPhone}
                 onChange={(e) => setSupportPhone(e.target.value)}
+                disabled={readOnly}
                 placeholder="(00) 00000-0000"
               />
             </div>
@@ -368,6 +387,7 @@ export const ProfileCompanySection: React.FC = () => {
                 value={websiteUrl}
                 onChange={(e) => setWebsiteUrl(e.target.value)}
                 onClear={() => setWebsiteUrl("")}
+                disabled={readOnly}
                 placeholder="https://redepronta.com"
               />
             </div>
@@ -384,10 +404,12 @@ export const ProfileCompanySection: React.FC = () => {
               <IconRefresh size={15} className={loading ? "animate-spin" : ""} />
               <span>Atualizar</span>
             </Button>
-            <Button type="submit" disabled={saving} className="gap-1.5">
-              <IconCheck size={16} />
-              <span>{saving ? "Salvando..." : "Salvar"}</span>
-            </Button>
+            {!readOnly && (
+              <Button type="submit" disabled={saving} className="gap-1.5">
+                <IconCheck size={16} />
+                <span>{saving ? "Salvando..." : "Salvar"}</span>
+              </Button>
+            )}
           </div>
         </form>
       </CardContent>

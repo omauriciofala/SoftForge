@@ -12,7 +12,7 @@ const mockWs = {
 };
 
 const mockNavigate = vi.fn();
-let mockSegments: string[] = ["design", "design-md"];
+let mockSegments: string[] = ["d", "sf-design"];
 
 vi.mock("@/core/router", () => ({
   useRouter: () => ({
@@ -47,11 +47,11 @@ vi.mock("@/core/theme", () => ({
 describe("DesignSystemView — Vitrine limpa e sem poluição textual", () => {
   beforeEach(() => {
     mockNavigate.mockReset();
-    mockSegments = ["design", "design-md"];
+    mockSegments = ["d", "sf-design"];
   });
 
-  it("exibe apenas o documento DESIGN.md direto em /design/design-md, sem cards introdutórios, DO/DON'T, wireframe duplicado, engrenagem ou Menu Kebab (#155, BKF-EA4)", () => {
-    const { container } = render(<DesignSystemView />);
+  it("exibe apenas o documento DESIGN.md direto em /d/sf-design e redireciona /design/design-md e /design/wireframe (#155, BKF-EA4)", () => {
+    const { container, unmount: unmountMain } = render(<DesignSystemView />);
 
     expect(screen.getAllByText("DESIGN.md").length).toBeGreaterThanOrEqual(1);
     expect(
@@ -66,10 +66,22 @@ describe("DesignSystemView — Vitrine limpa e sem poluição textual", () => {
     expect(screen.queryByRole("button", { name: /Configurações do Slice/i })).toBeNull();
     expect(screen.queryByRole("button", { name: "Opções da página" })).toBeNull();
     expect(container.firstElementChild?.className || "").not.toContain("space-y-5");
+    expect(mockNavigate).not.toHaveBeenCalled();
+    unmountMain();
+
+    mockSegments = ["design", "design-md"];
+    const { unmount: unmountLegacyDefault } = render(<DesignSystemView />);
+    expect(mockNavigate).toHaveBeenCalledWith("/d/sf-design", { replace: true });
+    unmountLegacyDefault();
+
+    mockNavigate.mockReset();
+    mockSegments = ["design", "wireframe"];
+    render(<DesignSystemView />);
+    expect(mockNavigate).toHaveBeenCalledWith("/d/sf-design/wireframe", { replace: true });
   });
 
   it("exibe wireframe limpo e selecionável com molduras pai ZONA 1 e ZONA 2 (2.1/2.2), toggle do miolo da Zona 4 e <PageFullscreenMenu /> no CardHeader", () => {
-    mockSegments = ["design", "wireframe"];
+    mockSegments = ["d", "sf-design", "wireframe"];
     const { container, unmount } = render(<DesignSystemView />);
 
     const wireframeTitle = screen.getByRole("heading", {
@@ -160,7 +172,7 @@ describe("DesignSystemView — Vitrine limpa e sem poluição textual", () => {
 
     unmount();
 
-    mockSegments = ["design", "topos-filtros"];
+    mockSegments = ["d", "sf-design", "topos-filtros"];
     render(<DesignSystemView />);
     expect(screen.queryByRole("button", { name: "Opções da página" })).toBeNull();
     const listToggleBtn = screen.getByRole("button", { name: "Lista" });
@@ -171,8 +183,8 @@ describe("DesignSystemView — Vitrine limpa e sem poluição textual", () => {
     expect(listToggleBtn).toHaveAttribute("aria-pressed", "false");
   });
 
-  it("renderiza /design/botoes-acoes focado em <Button /> sem Menu Kebab e com rótulos enxutos PT-BR", () => {
-    mockSegments = ["design", "botoes-acoes"];
+  it("renderiza /d/sf-design/botoes-acoes focado em <Button /> sem Menu Kebab e com rótulos enxutos PT-BR", () => {
+    mockSegments = ["d", "sf-design", "botoes-acoes"];
     render(<DesignSystemView />);
 
     expect(screen.getByText("Botões (<Button />)")).toBeInTheDocument();
@@ -188,8 +200,8 @@ describe("DesignSystemView — Vitrine limpa e sem poluição textual", () => {
     expect(screen.queryByText(/\(Outline\)/i)).toBeNull();
   });
 
-  it("renderiza /design/menus-acao com <ActionMenu /> Kebab e <ChevronActionMenu /> sem 'Regra Pétrea' nem frases tutoriais", () => {
-    mockSegments = ["design", "menus-acao"];
+  it("renderiza /d/sf-design/menus-acao com <ActionMenu /> Kebab e <ChevronActionMenu /> sem 'Regra Pétrea' nem frases tutoriais", () => {
+    mockSegments = ["d", "sf-design", "menus-acao"];
     render(<DesignSystemView />);
 
     expect(screen.getByText("Menu Kebab (<ActionMenu />)")).toBeInTheDocument();
@@ -236,8 +248,8 @@ describe("DesignSystemView — Vitrine limpa e sem poluição textual", () => {
     expect(screen.getAllByText("Arquivos").length).toBeGreaterThanOrEqual(1);
   });
 
-  it("remove avisos 'Regra Pétrea', etiquetas soltas e caixas DO/DON'T em /design/cores-tokens e /design/formularios-inputs", () => {
-    mockSegments = ["design", "cores-tokens"];
+  it("remove avisos 'Regra Pétrea', etiquetas soltas e caixas DO/DON'T em /d/sf-design/cores-tokens e /d/sf-design/formularios-inputs", () => {
+    mockSegments = ["d", "sf-design", "cores-tokens"];
     const { unmount } = render(<DesignSystemView />);
 
     expect(screen.getByText("Tokens Semânticos")).toBeInTheDocument();
@@ -245,7 +257,7 @@ describe("DesignSystemView — Vitrine limpa e sem poluição textual", () => {
     expect(screen.queryByText(/Uso Exclusivo sob Pedido Explícito/i)).toBeNull();
     unmount();
 
-    mockSegments = ["design", "formularios-inputs"];
+    mockSegments = ["d", "sf-design", "formularios-inputs"];
     render(<DesignSystemView />);
 
     expect(screen.queryByText(/Regra Pétrea/i)).toBeNull();
@@ -255,8 +267,8 @@ describe("DesignSystemView — Vitrine limpa e sem poluição textual", () => {
     expect(screen.queryByText(/Padrão Canônico Obrigatório/i)).toBeNull();
   });
 
-  it("preserva ListingFilters + DataTableCard e exibe demo interativa de PeriodListingFilters em /design/tabelas-grids", () => {
-    mockSegments = ["design", "tabelas-grids"];
+  it("preserva ListingFilters + DataTableCard e exibe demo interativa de PeriodListingFilters em /d/sf-design/tabelas-grids", () => {
+    mockSegments = ["d", "sf-design", "tabelas-grids"];
     render(<DesignSystemView />);
 
     expect(screen.getByPlaceholderText("Filtrar...")).toBeInTheDocument();
@@ -266,8 +278,8 @@ describe("DesignSystemView — Vitrine limpa e sem poluição textual", () => {
     expect(screen.getByText(/Exemplo de Uso — <PeriodListingFilters \/>/i)).toBeInTheDocument();
   });
 
-  it("renderiza seção /design/feed-chat com <ChatFeed />, <ChatComposer />, divisor diário e acessibilidade", () => {
-    mockSegments = ["design", "feed-chat"];
+  it("renderiza seção /d/sf-design/feed-chat com <ChatFeed />, <ChatComposer />, divisor diário e acessibilidade", () => {
+    mockSegments = ["d", "sf-design", "feed-chat"];
     render(<DesignSystemView />);
 
     expect(screen.getByTestId("chat-feed-scroll-container")).toBeInTheDocument();
@@ -281,5 +293,35 @@ describe("DesignSystemView — Vitrine limpa e sem poluição textual", () => {
     fireEvent.change(input, { target: { value: "Mensagem nova na vitrine" } });
     fireEvent.click(screen.getByRole("button", { name: "Enviar" }));
     expect(screen.getByText("Mensagem nova na vitrine")).toBeInTheDocument();
+  });
+
+  it("exibe SWISS_DESIGN.md em /d/suico-design e permite alternar claro e escuro em tokens-tema, site-publico e painel-loja", () => {
+    mockSegments = ["d", "suico-design"];
+    const { unmount: unmountDoc } = render(<DesignSystemView />);
+    expect(screen.getAllByText("SWISS_DESIGN.md").length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText(/SoftForge 2ª Geração — Design Suíço/i)).toBeInTheDocument();
+    expect(mockNavigate).not.toHaveBeenCalled();
+    unmountDoc();
+
+    mockSegments = ["d", "suico-design", "tokens-tema"];
+    const { unmount: unmountTokens } = render(<DesignSystemView />);
+    const preview = screen.getByTestId("swiss-theme-preview");
+    expect(preview).toHaveAttribute("data-theme-mode", "light");
+    expect(screen.getByText("stone-50")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Modo Escuro/i }));
+    expect(preview).toHaveAttribute("data-theme-mode", "dark");
+    expect(screen.getByText("stone-950")).toBeInTheDocument();
+    unmountTokens();
+
+    mockSegments = ["d", "suico-design", "site-publico"];
+    const { unmount: unmountSite } = render(<DesignSystemView />);
+    expect(screen.getByTestId("swiss-public-site-preview")).toBeInTheDocument();
+    expect(screen.getByText(/Honda Civic Touring 1.5/i)).toBeInTheDocument();
+    unmountSite();
+
+    mockSegments = ["d", "suico-design", "painel-loja"];
+    render(<DesignSystemView />);
+    expect(screen.getByTestId("swiss-store-panel-preview")).toBeInTheDocument();
+    expect(screen.getByText(/Jeep Compass Longitude/i)).toBeInTheDocument();
   });
 });

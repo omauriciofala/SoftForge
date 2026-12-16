@@ -140,7 +140,20 @@ describe("PrimarySidebarSections — Seções semânticas por objetivos (ZONA 1.
       { label: "Governança", ids: ["audit"] },
       {
         label: "Identidade & UI",
-        ids: ["themes", "design_system"],
+        ids: ["company", "themes"],
+      },
+    ]);
+
+    const design = getSidebarSectionsForApp("design");
+    expect(
+      design.map((s) => ({
+        label: s.label,
+        ids: s.items.map((i) => i.id),
+      }))
+    ).toEqual([
+      {
+        label: "Sistemas de Design",
+        ids: ["design_system", "suico_design"],
       },
     ]);
 
@@ -353,6 +366,18 @@ describe("PrimarySidebarSections — Seções semânticas por objetivos (ZONA 1.
       "Identidade & UI",
     ]);
 
+    const coreLinks = within(coreAside)
+      .getAllByRole("link")
+      .map((el) => ({
+        text: el.textContent?.trim(),
+        href: el.getAttribute("href"),
+      }));
+    const empresaIdx = coreLinks.findIndex((item) => item.href === "/empresa");
+    const temasIdx = coreLinks.findIndex((item) => item.href === "/temas");
+    expect(empresaIdx).toBeGreaterThan(-1);
+    expect(temasIdx).toBeGreaterThan(empresaIdx);
+    expect(coreLinks[empresaIdx]?.text).toBe("Empresa");
+
     // Clicar no rodapé da sidebar deve abrir/navegar para o App Minha Conta (/conta/perfil)
     const footerAccountLink = within(coreAside).getByTitle("Abrir Minha Conta (/conta/perfil)");
     fireEvent.click(footerAccountLink);
@@ -378,9 +403,24 @@ describe("PrimarySidebarSections — Seções semânticas por objetivos (ZONA 1.
     expect(screen.queryByRole("complementary", { name: /Sub-navegação|Navegação secundária/i })).toBeNull();
     contaOwnerRender.unmount();
 
-    // Em /conta/perfil (member): oculta Pagamentos
+    // Em /hooks (member): Empresa continua visível na sidebar do App SoftForge
     const previousRole = mockWs.role;
     (mockWs as { role: string }).role = "member";
+    window.history.replaceState(null, "", "/hooks");
+    const coreMemberRender = render(
+      <RouterProvider>
+        <DashboardLayout />
+      </RouterProvider>
+    );
+    const coreMemberAside = screen.getByRole("complementary", {
+      name: "Navegação principal",
+    });
+    expect(
+      within(coreMemberAside).getByRole("link", { name: "Empresa" }).getAttribute("href")
+    ).toBe("/empresa");
+    coreMemberRender.unmount();
+
+    // Em /conta/perfil (member): oculta Pagamentos
     window.history.replaceState(null, "", "/conta/perfil");
     const contaMemberRender = render(
       <RouterProvider>
@@ -409,15 +449,41 @@ describe("PrimarySidebarSections — Seções semânticas por objetivos (ZONA 1.
     ).toHaveLength(0);
     homeRender.unmount();
 
-    window.history.replaceState(null, "", "/empresa");
-    const legacyCompanyRender = render(
+    for (const companyOrLegacyPath of [
+      "/empresa",
+      "/tenant",
+      "/identidade",
+      "/personalizacao",
+      "/conta/empresa",
+    ]) {
+      window.history.replaceState(null, "", companyOrLegacyPath);
+      const companyRender = render(
+        <RouterProvider>
+          <DashboardLayout />
+        </RouterProvider>
+      );
+      expect(window.location.pathname).toBe("/empresa");
+      expect(window.location.hash).toBe("");
+      companyRender.unmount();
+    }
+
+    window.history.replaceState(null, "", "/design/design-md");
+    const designLegacyDefaultRender = render(
       <RouterProvider>
         <DashboardLayout />
       </RouterProvider>
     );
-    expect(window.location.pathname).toBe("/conta/perfil");
-    expect(window.location.hash).toBe("#empresa");
-    legacyCompanyRender.unmount();
+    expect(window.location.pathname).toBe("/d/sf-design");
+    designLegacyDefaultRender.unmount();
+
+    window.history.replaceState(null, "", "/design/wireframe");
+    const designLegacySubRender = render(
+      <RouterProvider>
+        <DashboardLayout />
+      </RouterProvider>
+    );
+    expect(window.location.pathname).toBe("/d/sf-design/wireframe");
+    designLegacySubRender.unmount();
 
     window.history.replaceState(null, "", "/tkt/chamados");
     render(
