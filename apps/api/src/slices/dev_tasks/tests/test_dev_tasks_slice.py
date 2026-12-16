@@ -2053,6 +2053,135 @@ async def test_dev_tasks_interview_terminal_rbac_lifecycle_and_compile(
 
 
 @pytest.mark.asyncio
+async def test_dev_task_interview_terminal_persistent_and_clean_tui(
+    client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import src.slices.dev_tasks.service as dt_service
+    from src.slices.terminal.schemas import TerminalSessionResponse
+
+    headers, ws_id = await _setup_workspace(
+        client,
+        f"dt_iv_pers_{uuid.uuid4().hex[:6]}@softforge.com",
+        "DevTasks Interview Persistent Workspace",
+    )
+
+    res_create = await client.post(
+        f"/api/v1/workspaces/{ws_id}/dev-tasks",
+        headers=headers,
+        json={
+            "title": "Entrevista persistente KCZ",
+            "slice_name": "dev_tasks",
+            "initial_status": "new",
+        },
+    )
+    assert res_create.status_code == 201, res_create.text
+    task = res_create.json()
+    task_id = task["id"]
+    task_code = task["code"]
+
+    res_iv = await client.post(
+        f"/api/v1/workspaces/{ws_id}/dev-tasks/{task_id}/interview",
+        headers=headers,
+    )
+    assert res_iv.status_code == 200, res_iv.text
+
+    # Rejeita cwd de produção
+    res_bad_cwd = await client.post(
+        f"/api/v1/workspaces/{ws_id}/dev-tasks/{task_id}/interview/terminal",
+        headers=headers,
+        json={
+            "agent_profile": "claude",
+            "persistent": True,
+            "send_initial_prompt": False,
+            "cwd": "/var/www/sf.redepronta.com",
+        },
+    )
+    assert res_bad_cwd.status_code == 400
+
+    captured_calls: list[dict] = []
+    call_counter = 0
+
+    async def fake_spawn(**kwargs) -> TerminalSessionResponse:
+        nonlocal call_counter
+        call_counter += 1
+        captured_calls.append(dict(kwargs))
+        sid = f"iv-pers-sess-{call_counter:02d}"
+        return TerminalSessionResponse(
+            id=sid,
+            workspace_id=ws_id,
+            user_id=str(kwargs["user_id"]),
+            user_email=kwargs["user_email"],
+            profile=kwargs["profile"],
+            title=task_code,
+            cwd=kwargs["cwd"],
+            cols=kwargs.get("cols", 120),
+            rows=kwargs.get("rows", 34),
+            pid=52520 + call_counter,
+            is_alive=True,
+            exit_code=None,
+            created_at=1700000100.0 + call_counter,
+            last_activity_at=1700000100.0 + call_counter,
+            attached_clients=0,
+            execution_target="host",
+            activity_state="idle",
+            task_code=task_code,
+            task_persisted=not kwargs.get("ephemeral", False),
+        )
+
+    monkeypatch.setattr(dt_service, "spawn_agent_session_for_task", fake_spawn)
+
+    # 1) persistent=True + send_initial_prompt=False -> TUI limpo, ephemeral=False, active_task_marker=None
+    res_clean = await client.post(
+        f"/api/v1/workspaces/{ws_id}/dev-tasks/{task_id}/interview/terminal",
+        headers=headers,
+        json={
+            "agent_profile": "claude",
+            "persistent": True,
+            "send_initial_prompt": False,
+            "cwd": "/var/www/dev-carroz.redepronta.com",
+        },
+    )
+    assert res_clean.status_code == 200, res_clean.text
+    body_clean = res_clean.json()
+    assert body_clean["session_id"] == "iv-pers-sess-01"
+    assert body_clean["cwd"] == "/var/www/dev-carroz.redepronta.com"
+    assert body_clean["prompt_preview"] == ""
+    assert body_clean["task"]["terminal_session_id"] == "iv-pers-sess-01"
+    assert body_clean["task"]["agent_profile"] == "claude"
+    assert body_clean["task"]["assigned_agent"] == "claude"
+    assert any("persistente" in n["content"].lower() for n in body_clean["task"]["notes"])
+
+    assert captured_calls[0]["ephemeral"] is False
+    assert captured_calls[0]["active_task_marker"] is None
+    assert captured_calls[0]["initial_prompt"] is None
+    assert captured_calls[0]["cwd"] == "/var/www/dev-carroz.redepronta.com"
+
+    # 2) persistent=True + send_initial_prompt=True -> envia bootstrap /grill-me
+    res_bootstrap = await client.post(
+        f"/api/v1/workspaces/{ws_id}/dev-tasks/{task_id}/interview/terminal",
+        headers=headers,
+        json={
+            "agent_profile": "codex",
+            "persistent": True,
+            "send_initial_prompt": True,
+            "resume_conversation": False,
+            "cwd": "/var/www/dev-sf.redepronta.com",
+        },
+    )
+    assert res_bootstrap.status_code == 200, res_bootstrap.text
+    body_boot = res_bootstrap.json()
+    assert body_boot["session_id"] == "iv-pers-sess-02"
+    assert "/grill-me" in body_boot["prompt_preview"]
+    assert body_boot["task"]["terminal_session_id"] == "iv-pers-sess-02"
+    assert body_boot["task"]["agent_profile"] == "codex"
+    assert captured_calls[1]["ephemeral"] is False
+    assert captured_calls[1]["active_task_marker"] is None
+    assert "/grill-me" in str(captured_calls[1]["initial_prompt"] or "")
+    assert captured_calls[1]["cwd"] == "/var/www/dev-sf.redepronta.com"
+
+
+@pytest.mark.asyncio
 async def test_dev_task_assistant_link_hydration_and_interview_resolution(
     client: AsyncClient,
     monkeypatch: pytest.MonkeyPatch,
