@@ -311,20 +311,7 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
     const canonicalPath = `${featureBasePath}${subPath}`;
 
     if (pathname !== canonicalPath) {
-      const firstSeg = segments[0]?.toLowerCase() || "";
-      const secondSeg = segments[1]?.toLowerCase() || "";
-      const legacyCompanySlugs = ["empresa", "tenant", "identidade", "personalizacao"];
-      const isLegacyCompanyRoute =
-        activeFeature.id === "profile" &&
-        (legacyCompanySlugs.includes(firstSeg) ||
-          (firstSeg === "conta" && legacyCompanySlugs.includes(secondSeg)));
-      const canManageCompany =
-        activeWorkspace?.role === "owner" || activeWorkspace?.role === "admin";
-      const targetUrl =
-        isLegacyCompanyRoute && canManageCompany
-          ? `${canonicalPath}#empresa`
-          : canonicalPath;
-      navigate(targetUrl, { replace: true });
+      navigate(canonicalPath, { replace: true });
     }
   }, [
     activeFeature,
@@ -332,8 +319,6 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
     routeResolution.subSegment,
     preservedRestSegments,
     pathname,
-    segments,
-    activeWorkspace?.role,
     navigate,
   ]);
 

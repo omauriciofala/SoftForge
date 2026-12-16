@@ -35,6 +35,31 @@ CORE_SLICES: tuple[str, ...] = (
     "mcp",
 )
 
+CORE_FRONTEND_FEATURES: tuple[str, ...] = (
+    "apikeys",
+    "audit",
+    "auth",
+    "brasilapi",
+    "company",
+    "dashboard",
+    "design_system",
+    "mcp",
+    "members",
+    "notifications",
+    "pessoas_clientes",
+    "pessoas_colaboradores",
+    "pessoas_contatos",
+    "pessoas_fornecedores",
+    "pessoas_grupos",
+    "pessoas_todas",
+    "profile",
+    "startpage",
+    "storage",
+    "themes",
+    "webhooks",
+    "workspaces",
+)
+
 OPTIONAL_SLICES: tuple[str, ...] = (
     "ai_chat",
     "ai_providers",
@@ -492,6 +517,8 @@ def prune_slices(
             removed.append(slice_name)
 
         for feat_folder in SLICE_WEB_FEATURES.get(slice_name, (slice_name,)):
+            if feat_folder in CORE_FRONTEND_FEATURES:
+                continue
             web_target = web_features_dir / feat_folder
             if web_target.exists():
                 print(f"[-] Removendo feature web   : {web_target.relative_to(root_dir)}")
