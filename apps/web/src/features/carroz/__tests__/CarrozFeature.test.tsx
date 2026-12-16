@@ -4,9 +4,8 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "@/core/i18n";
 import { RouterProvider } from "@/core/router";
-import { carrozApi, isCarrozHostname, type CarrozPublicVehicleDetailResponse } from "../carrozApi";
+import { carrozApi } from "../carrozApi";
 import { CarrozView } from "../CarrozView";
-import { PublicCarrozPortalPage } from "../PublicCarrozPortalPage";
 
 const mockAuthState: {
   user: { id: string; full_name: string; email: string; is_superuser: boolean } | null;
@@ -72,7 +71,7 @@ function renderWithProviders(ui: React.ReactNode, initialPath = "/") {
   );
 }
 
-describe("Carroz — White-label, Vitrine Suíça Monocromática e Painel Tabler", () => {
+describe("Carroz — App Interno SoftForge (sf-design) e Moderação Global SaaS", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
     mockAuthState.user = {
@@ -87,119 +86,53 @@ describe("Carroz — White-label, Vitrine Suíça Monocromática e Painel Tabler
     cleanup();
   });
 
-  it("identifica corretamente hostnames white-label carroz e dev-carroz", () => {
-    expect(isCarrozHostname("carroz.redepronta.com")).toBe(true);
-    expect(isCarrozHostname("dev-carroz.redepronta.com")).toBe(true);
-    expect(isCarrozHostname("carroz.agy1.redepronta.com:443")).toBe(true);
-    expect(isCarrozHostname("sf.redepronta.com")).toBe(false);
-    expect(isCarrozHostname("dev-sf.redepronta.com")).toBe(false);
-  });
-
-  it("renderiza marketplace público na raiz e envia proposta na página do veículo", async () => {
-    mockAuthState.user = null;
-
-    vi.spyOn(carrozApi, "getPublicMarketplace").mockResolvedValue({
-      total: 1,
-      page: 1,
-      page_size: 24,
-      brands: ["Toyota"],
-      states: ["MA"],
-      items: [
-        {
-          id: "veh-1",
-          slug: "toyota-corolla-2023",
-          vehicle_type: "carros",
-          brand: "Toyota",
-          model: "Corolla",
-          version: "XEi 2.0",
-          manufacture_year: 2022,
-          model_year: 2023,
-          color: "Preto",
-          fuel: "Flex",
-          transmission: "Automático",
-          mileage_km: 28000,
-          fipe_price_cents: 13500000,
-          asking_price_cents: 13200000,
-          cover_photo_url: "/api/v1/public/carroz/photos/p1",
-          store_name: "Prime Motors",
-          store_slug: "prime-motors",
-          store_city: "Imperatriz",
-          store_state: "MA",
-          store_whatsapp: "5599999998888",
-        },
-      ],
-    });
-
-    const detailPayload: CarrozPublicVehicleDetailResponse = {
-      vehicle: {
-        id: "veh-1",
-        slug: "toyota-corolla-2023",
-        vehicle_type: "carros",
-        brand: "Toyota",
-        model: "Corolla",
-        version: "XEi 2.0",
-        manufacture_year: 2022,
-        model_year: 2023,
-        color: "Preto",
-        fuel: "Flex",
-        transmission: "Automático",
-        mileage_km: 28000,
-        fipe_price_cents: 13500000,
-        asking_price_cents: 13200000,
-        cover_photo_url: "/api/v1/public/carroz/photos/p1",
-        store_name: "Prime Motors",
-        store_slug: "prime-motors",
-        store_city: "Imperatriz",
-        store_state: "MA",
-        store_whatsapp: "5599999998888",
-      },
-      fipe_code: "002111-3",
-      fipe_reference_month: "dezembro de 2026",
-      description: "Único dono, revisões em concessionária.",
-      photos: ["/api/v1/public/carroz/photos/p1"],
-      store: {
-        id: "st-1",
-        name: "Prime Motors",
-        slug: "prime-motors",
-        whatsapp: "5599999998888",
-        city: "Imperatriz",
-        state: "MA",
-        available_count: 1,
-      },
+  it("exibe aba Moderação Global apenas para superuser no App Carroz interno e permite suspender revenda", async () => {
+    mockAuthState.user = {
+      id: "admin-1",
+      full_name: "Superadmin SoftForge",
+      email: "admin@sf.redepronta.com",
+      is_superuser: true,
     };
 
-    const getVehicleSpy = vi
-      .spyOn(carrozApi, "getPublicVehicle")
-      .mockResolvedValue(detailPayload);
-    const sendLeadSpy = vi
-      .spyOn(carrozApi, "sendPublicLead")
-      .mockResolvedValue({ lead_id: "lead-1" });
+    vi.spyOn(carrozApi, "getStore").mockResolvedValue({
+      id: "st-1",
+      workspace_id: "ws-carroz-1",
+      name: "Prime Motors",
+      slug: "prime-motors",
+      status: "active",
+      is_marketplace_visible: true,
+      created_at: "2026-12-14T10:00:00Z",
+      updated_at: "2026-12-14T10:00:00Z",
+    });
+    vi.spyOn(carrozApi, "listVehicles").mockResolvedValue([]);
+    vi.spyOn(carrozApi, "listLeads").mockResolvedValue([]);
+    vi.spyOn(carrozApi, "listProposals").mockResolvedValue([]);
+    vi.spyOn(carrozApi, "listSales").mockResolvedValue([]);
+    vi.spyOn(carrozApi, "listExternalSources").mockResolvedValue([]);
+    vi.spyOn(carrozApi, "adminListStores").mockResolvedValue([
+      {
+        id: "st-2",
+        workspace_id: "ws-carroz-2",
+        name: "Auto Sul",
+        slug: "auto-sul",
+        city: "Curitiba",
+        state: "PR",
+        status: "active",
+        is_marketplace_visible: true,
+        vehicles_total: 12,
+        available_total: 8,
+        created_at: "2026-12-14T10:00:00Z",
+      },
+    ]);
 
-    renderWithProviders(<PublicCarrozPortalPage />, "/");
+    renderWithProviders(<CarrozView />, "/carroz/painel");
+
+    const modTab = await screen.findByRole("button", { name: "Moderação" });
+    fireEvent.click(modTab);
 
     await waitFor(() => {
-      expect(screen.getByText(/Corolla/i)).toBeInTheDocument();
-    });
-    expect(screen.getByText(/Prime Motors/i)).toBeInTheDocument();
-
-    fireEvent.click(screen.getByText(/Corolla/i));
-
-    await waitFor(() => {
-      expect(getVehicleSpy).toHaveBeenCalledWith("prime-motors", "toyota-corolla-2023");
-      expect(screen.getByText(/002111-3/)).toBeInTheDocument();
-    });
-
-    fireEvent.change(screen.getByPlaceholderText("Seu nome"), {
-      target: { value: "João Silva" },
-    });
-    fireEvent.change(screen.getByPlaceholderText("(99) 99999-9999"), {
-      target: { value: "99999998877" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Enviar" }));
-
-    await waitFor(() => {
-      expect(sendLeadSpy).toHaveBeenCalledTimes(1);
-      expect(screen.getByText("Contato enviado")).toBeInTheDocument();
+      expect(screen.getByText("Auto Sul")).toBeInTheDocument();
+      expect(screen.getByText("/auto-sul")).toBeInTheDocument();
     });
   });
 

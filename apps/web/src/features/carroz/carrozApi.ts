@@ -358,17 +358,6 @@ export interface CarrozPessoaOption {
   is_seller?: boolean;
 }
 
-export function isCarrozHostname(hostname?: string): boolean {
-  const raw =
-    hostname !== undefined
-      ? hostname
-      : typeof window !== "undefined"
-        ? window.location.hostname
-        : "";
-  const clean = (raw || "").trim().toLowerCase().split(":")[0];
-  return clean.startsWith("carroz.") || clean.startsWith("dev-carroz.");
-}
-
 export function formatCurrencyBRL(cents: number | null | undefined): string {
   const value = typeof cents === "number" && Number.isFinite(cents) ? cents / 100 : 0;
   return new Intl.NumberFormat("pt-BR", {
