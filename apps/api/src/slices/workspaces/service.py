@@ -14,6 +14,7 @@ from src.core.security import get_password_hash
 from src.core.slugs import generate_unique_slug, make_unique_slug
 from src.slices.auth.models import RefreshToken, User
 from src.slices.auth.service import get_user_by_email
+from src.slices.workspaces.dependencies import normalize_allowed_modules
 from src.slices.workspaces.models import (
     Workspace,
     WorkspaceInvite,
@@ -347,8 +348,34 @@ async def create_workspace(
         owner_id=workspace.owner_id,
         role=WorkspaceRole.OWNER,
         custom_role_key="owner",
+        allowed_modules=None,
         created_at=workspace.created_at,
     )
+
+
+async def ensure_user_can_create_workspace(session: AsyncSession, user: User) -> None:
+    """Impede usuários com acesso restrito por módulo (sem vínculo completo) de criar novos workspaces."""
+    if getattr(user, "is_superuser", False):
+        return
+    rows = (
+        await session.execute(
+            select(WorkspaceMember.role, WorkspaceMember.allowed_modules).where(
+                WorkspaceMember.user_id == user.id
+            )
+        )
+    ).all()
+    if not rows:
+        return
+    has_unrestricted = any(
+        role == WorkspaceRole.OWNER or normalize_allowed_modules(allowed) is None
+        for role, allowed in rows
+    )
+    if not has_unrestricted:
+        raise AppException(
+            message="Usuários com acesso restrito por módulo não podem criar novos workspaces.",
+            status_code=403,
+            code="MODULE_ACCESS_RESTRICTED",
+        )
 
 
 async def list_user_workspaces(
@@ -356,7 +383,12 @@ async def list_user_workspaces(
     user_id: uuid.UUID,
 ) -> list[WorkspaceResponse]:
     stmt = (
-        select(Workspace, WorkspaceMember.role, WorkspaceMember.custom_role_key)
+        select(
+            Workspace,
+            WorkspaceMember.role,
+            WorkspaceMember.custom_role_key,
+            WorkspaceMember.allowed_modules,
+        )
         .join(WorkspaceMember, Workspace.id == WorkspaceMember.workspace_id)
         .where(WorkspaceMember.user_id == user_id)
         .order_by(Workspace.created_at.desc())
@@ -364,7 +396,7 @@ async def list_user_workspaces(
     results = await session.execute(stmt)
 
     workspaces = []
-    for ws, role, custom_role_key in results.all():
+    for ws, role, custom_role_key, allowed_modules in results.all():
         workspaces.append(
             WorkspaceResponse(
                 id=ws.id,
@@ -373,6 +405,9 @@ async def list_user_workspaces(
                 owner_id=ws.owner_id,
                 role=role,
                 custom_role_key=custom_role_key or role.value,
+                allowed_modules=None
+                if role == WorkspaceRole.OWNER
+                else normalize_allowed_modules(allowed_modules),
                 created_at=ws.created_at,
             )
         )
@@ -836,6 +871,11 @@ def _build_member_response(
     user_created: bool = False,
 ) -> WorkspaceMemberResponse:
     effective_key = member.custom_role_key or member.role.value
+    effective_allowed = (
+        None
+        if (is_owner or member.role == WorkspaceRole.OWNER)
+        else normalize_allowed_modules(member.allowed_modules)
+    )
     return WorkspaceMemberResponse(
         id=member.id,
         user_id=member.user_id,
@@ -845,6 +885,7 @@ def _build_member_response(
         role=member.role,
         custom_role_key=effective_key,
         role_label=role_name_by_key.get(effective_key, member.role.value.upper()),
+        allowed_modules=effective_allowed,
         person_id=person.id if person is not None else None,
         person_code=person.code if person is not None else None,
         person_name=person.name if person is not None else None,
@@ -968,6 +1009,13 @@ async def add_workspace_member(
     effective_base_role, effective_key = await resolve_role_assignment(
         session, workspace_id, req.role, req.custom_role_key
     )
+    normalized_modules = normalize_allowed_modules(req.allowed_modules)
+    if effective_base_role == WorkspaceRole.OWNER and normalized_modules is not None:
+        raise AppException(
+            message="Não é permitido restringir módulos para o proprietário (Owner) do workspace.",
+            status_code=400,
+            code="CANNOT_RESTRICT_OWNER",
+        )
 
     person = await _resolve_or_create_person_for_access(
         session,
@@ -987,6 +1035,7 @@ async def add_workspace_member(
         user_id=user.id,
         role=effective_base_role,
         custom_role_key=effective_key,
+        allowed_modules=normalized_modules,
     )
     session.add(membership)
     await session.flush()
@@ -1092,8 +1141,24 @@ async def update_workspace_member_role(
             code="ONLY_OWNER_CAN_TRANSFER",
         )
 
+    next_allowed_modules = (
+        normalize_allowed_modules(req.allowed_modules)
+        if "allowed_modules" in req.model_fields_set
+        else normalize_allowed_modules(member.allowed_modules)
+    )
+    if (
+        ws.owner_id == target_user_id or effective_base_role == WorkspaceRole.OWNER
+    ) and next_allowed_modules is not None:
+        raise AppException(
+            message="Não é permitido restringir módulos para o proprietário (Owner) do workspace.",
+            status_code=400,
+            code="CANNOT_RESTRICT_OWNER",
+        )
+
     member.role = effective_base_role
     member.custom_role_key = effective_key
+    if "allowed_modules" in req.model_fields_set or effective_base_role == WorkspaceRole.OWNER:
+        member.allowed_modules = None if effective_base_role == WorkspaceRole.OWNER else next_allowed_modules
     session.add(member)
 
     if effective_base_role == WorkspaceRole.OWNER:
@@ -1271,6 +1336,13 @@ async def create_workspace_invite(
     effective_base_role, effective_key = await resolve_role_assignment(
         session, workspace_id, req.role, req.custom_role_key
     )
+    normalized_modules = normalize_allowed_modules(req.allowed_modules)
+    if effective_base_role == WorkspaceRole.OWNER and normalized_modules is not None:
+        raise AppException(
+            message="Não é permitido restringir módulos para o proprietário (Owner) do workspace.",
+            status_code=400,
+            code="CANNOT_RESTRICT_OWNER",
+        )
 
     existing_member_stmt = (
         select(WorkspaceMember)
@@ -1316,6 +1388,7 @@ async def create_workspace_invite(
         existing_invite.token = token
         existing_invite.role = effective_base_role
         existing_invite.custom_role_key = effective_key
+        existing_invite.allowed_modules = normalized_modules
         existing_invite.expires_at = expires_at
         existing_invite.invited_by_user_id = inviter_user.id
         if person is not None:
@@ -1329,6 +1402,7 @@ async def create_workspace_invite(
             email=email,
             role=effective_base_role,
             custom_role_key=effective_key,
+            allowed_modules=normalized_modules,
             token=token,
             status="pending",
             expires_at=expires_at,
@@ -1436,6 +1510,9 @@ async def accept_workspace_invite(
             user_id=user.id,
             role=invite.role,
             custom_role_key=invite.custom_role_key or invite.role.value,
+            allowed_modules=None
+            if invite.role == WorkspaceRole.OWNER
+            else normalize_allowed_modules(invite.allowed_modules),
         )
         session.add(membership)
         await session.flush()

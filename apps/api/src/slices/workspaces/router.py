@@ -10,7 +10,7 @@ from src.slices.audit.service import log_audit_event
 from src.slices.auth.dependencies import get_current_user
 from src.slices.auth.models import User
 from src.slices.webhooks.service import trigger_webhook_event
-from src.slices.workspaces.dependencies import require_workspace_role
+from src.slices.workspaces.dependencies import normalize_allowed_modules, require_workspace_role
 from src.slices.workspaces.models import WorkspaceMember, WorkspaceRole
 from src.slices.workspaces.schemas import (
     AddMemberRequest,
@@ -41,6 +41,7 @@ from src.slices.workspaces.service import (
     create_workspace_invite,
     create_workspace_role,
     delete_workspace_role,
+    ensure_user_can_create_workspace,
     get_workspace,
     get_workspace_slice_settings,
     list_user_workspaces,
@@ -73,6 +74,7 @@ async def create(
     session: Annotated[AsyncSession, Depends(get_db)],
     request: Request,
 ) -> WorkspaceResponse:
+    await ensure_user_can_create_workspace(session, current_user)
     ws = await create_workspace(session, current_user.id, req)
     await log_audit_event(
         action="workspace.created",
@@ -142,6 +144,9 @@ async def accept_invite(
         owner_id=ws.owner_id,
         role=member.role,
         custom_role_key=member.custom_role_key,
+        allowed_modules=None
+        if member.role == WorkspaceRole.OWNER
+        else normalize_allowed_modules(member.allowed_modules),
         created_at=ws.created_at,
     )
 
@@ -165,6 +170,9 @@ async def get_workspace_details(
         owner_id=ws.owner_id,
         role=membership.role,
         custom_role_key=membership.custom_role_key,
+        allowed_modules=None
+        if membership.role == WorkspaceRole.OWNER
+        else normalize_allowed_modules(membership.allowed_modules),
         created_at=ws.created_at,
     )
 
@@ -200,6 +208,9 @@ async def patch_workspace_details(
         owner_id=ws.owner_id,
         role=membership.role,
         custom_role_key=membership.custom_role_key,
+        allowed_modules=None
+        if membership.role == WorkspaceRole.OWNER
+        else normalize_allowed_modules(membership.allowed_modules),
         created_at=ws.created_at,
     )
 
