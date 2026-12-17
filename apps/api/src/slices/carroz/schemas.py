@@ -261,6 +261,20 @@ class CarrozAssistedImportRequest(BaseModel):
     agent_profile: ExternalAgentProfile | None = None
 
 
+class CarrozExternalPhotoBackfillRequest(BaseModel):
+    limit: int = Field(default=100, ge=1, le=500)
+
+
+class CarrozExternalPhotoBackfillResponse(BaseModel):
+    source_id: uuid.UUID
+    vehicles_scanned: int
+    vehicles_updated: int
+    vehicles_without_remote_photos: int
+    photos_added: int
+    photos_failed: int
+    errors: list[str] = Field(default_factory=list)
+
+
 # ---------------------------------------------------------------------------
 # Veículos (Estoque)
 # ---------------------------------------------------------------------------

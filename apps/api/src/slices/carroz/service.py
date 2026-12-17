@@ -1,17 +1,23 @@
 from __future__ import annotations
 
+import asyncio
+import inspect
+import io
 import ipaddress
 import logging
 import os
 import posixpath
+import re
 import socket
 import uuid
 from datetime import UTC, date, datetime, timedelta
+from html.parser import HTMLParser
 from typing import Any
-from urllib.parse import urlparse, urlunparse
+from urllib.parse import urljoin, urlparse, urlunparse
 
 import httpx
-from sqlalchemy import func, select
+from PIL import Image, ImageOps, UnidentifiedImageError
+from sqlalchemy import case, exists, func, select
 from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -32,6 +38,7 @@ from src.slices.carroz.models import (
 )
 from src.slices.carroz.schemas import (
     CarrozAdminStoreRow,
+    CarrozExternalPhotoBackfillResponse,
     CarrozExternalSourceBatchCreate,
     CarrozExternalSourceBatchResponse,
     CarrozExternalSourceCreate,
@@ -322,7 +329,11 @@ async def list_vehicles(
     if status_filter and status_filter.strip():
         stmt = stmt.where(CarrozVehicle.status == status_filter.strip())
     if brand and brand.strip():
-        stmt = stmt.where(func.lower(CarrozVehicle.brand) == brand.strip().lower())
+        norm_brand = _normalize_brand_label(brand)
+        brand_variants = {brand.strip().lower(), norm_brand.lower()}
+        if norm_brand == "Citroën":
+            brand_variants.add("citroen")
+        stmt = stmt.where(func.lower(CarrozVehicle.brand).in_(brand_variants))
     if origin == "own":
         stmt = stmt.where(CarrozVehicle.external_source_id.is_(None))
     elif origin == "external":
@@ -348,7 +359,8 @@ async def create_vehicle(
     req: CarrozVehicleCreate,
 ) -> CarrozVehicle:
     store = await get_or_create_workspace_store(session, workspace_id)
-    raw_slug_base = f"{req.brand}-{req.model}-{req.model_year}"
+    brand = _normalize_brand_label(req.brand)
+    raw_slug_base = f"{brand}-{req.model}-{req.model_year}"
     slug = await generate_unique_slug(
         session,
         CarrozVehicle,
@@ -364,7 +376,7 @@ async def create_vehicle(
         slug=slug,
         status=req.status,
         vehicle_type=req.vehicle_type,
-        brand=req.brand.strip(),
+        brand=brand,
         model=req.model.strip(),
         version=req.version.strip() if req.version else None,
         manufacture_year=req.manufacture_year,
@@ -410,7 +422,9 @@ async def update_vehicle(
         vehicle.published_at = datetime.now(UTC)
 
     for field, value in data.items():
-        if field == "plate" and isinstance(value, str):
+        if field == "brand" and isinstance(value, str):
+            value = _normalize_brand_label(value)
+        elif field == "plate" and isinstance(value, str):
             value = value.strip().upper() or None
         elif field == "chassis" and isinstance(value, str):
             value = value.strip().upper() or None
@@ -1247,6 +1261,73 @@ async def close_vehicle_sale(
 # ---------------------------------------------------------------------------
 
 
+_BRAND_CANONICAL_MAP: dict[str, str] = {
+    "BYD": "BYD",
+    "GWM": "GWM",
+    "BMW": "BMW",
+    "RAM": "RAM",
+    "JAC": "JAC",
+    "MINI": "MINI",
+    "EFFA": "EFFA",
+    "KIA": "KIA",
+    "VW": "VW",
+    "GM": "GM",
+    "CAOA CHERY": "CAOA CHERY",
+    "MG": "MG",
+    "DAF": "DAF",
+    "MAN": "MAN",
+    "LAND ROVER": "Land Rover",
+    "MERCEDES-BENZ": "Mercedes-Benz",
+    "MERCEDES": "Mercedes-Benz",
+    "CITROEN": "Citroën",
+    "CITROËN": "Citroën",
+    "VOLKSWAGEN": "Volkswagen",
+    "CHEVROLET": "Chevrolet",
+    "FIAT": "Fiat",
+    "FORD": "Ford",
+    "HONDA": "Honda",
+    "HYUNDAI": "Hyundai",
+    "TOYOTA": "Toyota",
+    "JEEP": "Jeep",
+    "NISSAN": "Nissan",
+    "RENAULT": "Renault",
+    "PEUGEOT": "Peugeot",
+    "MITSUBISHI": "Mitsubishi",
+    "VOLVO": "Volvo",
+    "AUDI": "Audi",
+    "CHERY": "Chery",
+    "SUZUKI": "Suzuki",
+    "SUBARU": "Subaru",
+    "PORSCHE": "Porsche",
+    "LEXUS": "Lexus",
+    "DODGE": "Dodge",
+    "CHRYSLER": "Chrysler",
+    "IVECO": "Iveco",
+    "SCANIA": "Scania",
+    "YAMAHA": "Yamaha",
+    "KAWASAKI": "Kawasaki",
+    "HARLEY-DAVIDSON": "Harley-Davidson",
+    "TRIUMPH": "Triumph",
+    "DUCATI": "Ducati",
+    "ROYAL ENFIELD": "Royal Enfield",
+    "SHINERAY": "Shineray",
+    "HAOJUE": "Haojue",
+    "BAJAJ": "Bajaj",
+}
+
+
+def _normalize_brand_label(raw: str) -> str:
+    clean = " ".join((raw or "").strip().split())
+    if not clean:
+        return ""
+    mapped = _BRAND_CANONICAL_MAP.get(clean.upper())
+    if mapped is not None:
+        return mapped[:80]
+    if clean.isupper() or clean.islower():
+        return clean.title()[:80]
+    return clean[:80]
+
+
 def _map_public_store_card(store: CarrozStore, available_count: int = 0) -> CarrozPublicStoreCard:
     return CarrozPublicStoreCard(
         id=store.id,
@@ -1325,7 +1406,12 @@ async def get_public_marketplace(
 
     # Facetas gerais disponíveis no marketplace
     all_rows = (await session.execute(base_stmt)).all()
-    all_brands = sorted({v.brand for v, _ in all_rows if v.brand})
+    brands_by_key: dict[str, str] = {}
+    for v, _ in all_rows:
+        if v.brand and v.brand.strip():
+            norm = _normalize_brand_label(v.brand)
+            brands_by_key.setdefault(norm.lower(), norm)
+    all_brands = sorted(brands_by_key.values(), key=lambda s: s.lower())
     all_states = sorted({s.state for _, s in all_rows if s.state})
 
     stmt = base_stmt
@@ -1338,7 +1424,11 @@ async def get_public_marketplace(
             | func.lower(CarrozStore.name).like(term)
         )
     if brand and brand.strip():
-        stmt = stmt.where(func.lower(CarrozVehicle.brand) == brand.strip().lower())
+        norm_brand = _normalize_brand_label(brand)
+        brand_variants = {brand.strip().lower(), norm_brand.lower()}
+        if norm_brand == "Citroën":
+            brand_variants.add("citroen")
+        stmt = stmt.where(func.lower(CarrozVehicle.brand).in_(brand_variants))
     if city and city.strip():
         stmt = stmt.where(func.lower(func.coalesce(CarrozStore.city, "")) == city.strip().lower())
     if state and state.strip():
@@ -1352,6 +1442,11 @@ async def get_public_marketplace(
     if max_year is not None:
         stmt = stmt.where(CarrozVehicle.model_year <= max_year)
 
+    has_photo_rank = case(
+        (exists(select(1).where(CarrozVehiclePhoto.vehicle_id == CarrozVehicle.id)), 0),
+        else_=1,
+    )
+
     if sort == "price_asc":
         stmt = stmt.order_by(CarrozVehicle.asking_price_cents.asc(), CarrozVehicle.created_at.desc())
     elif sort == "price_desc":
@@ -1359,7 +1454,11 @@ async def get_public_marketplace(
     elif sort == "mileage_asc":
         stmt = stmt.order_by(CarrozVehicle.mileage_km.asc(), CarrozVehicle.created_at.desc())
     else:
-        stmt = stmt.order_by(CarrozVehicle.published_at.desc().nullslast(), CarrozVehicle.created_at.desc())
+        stmt = stmt.order_by(
+            has_photo_rank.asc(),
+            CarrozVehicle.published_at.desc().nullslast(),
+            CarrozVehicle.created_at.desc(),
+        )
 
     filtered_rows = (await session.execute(stmt)).all()
     total = len(filtered_rows)
@@ -1394,6 +1493,10 @@ async def get_public_store_detail(
     if not store:
         raise NotFoundException(message="Revenda não encontrada.")
 
+    has_photo_rank = case(
+        (exists(select(1).where(CarrozVehiclePhoto.vehicle_id == CarrozVehicle.id)), 0),
+        else_=1,
+    )
     vehicles = list(
         (
             await session.execute(
@@ -1403,7 +1506,11 @@ async def get_public_store_detail(
                     CarrozVehicle.store_id == store.id,
                     CarrozVehicle.status == "available",
                 )
-                .order_by(CarrozVehicle.published_at.desc().nullslast(), CarrozVehicle.created_at.desc())
+                .order_by(
+                    has_photo_rank.asc(),
+                    CarrozVehicle.published_at.desc().nullslast(),
+                    CarrozVehicle.created_at.desc(),
+                )
             )
         ).scalars().all()
     )
@@ -1710,6 +1817,39 @@ def ensure_superuser(is_superuser: bool) -> None:
 _MAX_EXTERNAL_VEHICLE_PHOTOS = 12
 _MAX_EXTERNAL_PHOTO_BYTES = 10 * 1024 * 1024
 _FORBIDDEN_HOST_SUFFIXES = (".localhost", ".local", ".internal")
+_DEFAULT_EXTERNAL_PHOTO_UA = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+    "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+)
+_EXTERNAL_PHOTO_MAX_SIDE_PX = 1600
+_EXTERNAL_PHOTO_WEBP_QUALITY = 82
+_EXTERNAL_PHOTO_MIN_WIDTH = 200
+_EXTERNAL_PHOTO_MIN_HEIGHT = 150
+_EXTERNAL_PHOTO_CONCURRENCY = 4
+_EXTERNAL_BACKFILL_PAGE_CONCURRENCY = 4
+_IGNORED_IMAGE_URL_PATTERNS = (
+    "/logo",
+    "logo.",
+    "favicon",
+    "/fav.",
+    "whatsapp",
+    "sprite",
+    "social-share",
+    "/fabricantes/",
+    "static.autocerto.com",
+    "static.autoconf.com.br/common/",
+    "assets.autoconf.net.br/sites/",
+    "/images/icons/",
+    "/assets/img/",
+)
+_AUTOCERTO_PHOTO_RE = re.compile(
+    r"https?://[^\"'<>\s]+autocerto\.com/fotos/\d+/\d+/[^\"'<>\s]+\.(?:jpg|jpeg|png|webp)(?:\?[^\"'<>\s]+)?",
+    re.IGNORECASE,
+)
+_GENERIC_IMAGE_URL_RE = re.compile(
+    r"https?://[^\"'<>\s\\]+\.(?:jpg|jpeg|png|webp)(?:\?[^\"'<>\s\\]+)?",
+    re.IGNORECASE,
+)
 
 
 def _normalize_source_url(raw: str) -> str:
@@ -1810,38 +1950,240 @@ def _validate_external_image_url(url: str) -> str:
     return candidate[:500]
 
 
-async def _download_external_photo_bytes(url: str) -> tuple[bytes, str, str] | None:
-    current_url = _validate_external_image_url(url)
-    async with httpx.AsyncClient(
-        timeout=15.0,
-        follow_redirects=False,
-        headers={"User-Agent": "SoftForgeCarrozBot/1.0 (+https://carroz.redepronta.com)"},
-    ) as client:
-        for _ in range(4):
-            current_url = _validate_external_image_url(current_url)
-            resp = await client.get(current_url)
-            if resp.status_code in (301, 302, 303, 307, 308):
-                location = resp.headers.get("location")
-                if not location:
-                    return None
-                from urllib.parse import urljoin
+def _build_external_http_headers(
+    referer: str | None = None,
+    *,
+    accept_image: bool = True,
+) -> dict[str, str]:
+    headers = {
+        "User-Agent": _DEFAULT_EXTERNAL_PHOTO_UA,
+        "Accept": (
+            "image/avif,image/webp,image/apng,image/*,*/*;q=0.8"
+            if accept_image
+            else "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
+        ),
+        "Accept-Language": "pt-BR,pt;q=0.9,en-US;q=0.8,en;q=0.7",
+    }
+    clean_ref = (referer or "").strip()
+    if clean_ref:
+        ref_scheme = urlparse(clean_ref).scheme.lower()
+        if ref_scheme in ("http", "https"):
+            headers["Referer"] = clean_ref[:500]
+    return headers
 
-                current_url = urljoin(current_url, location)
-                continue
-            if resp.status_code != 200:
+
+def _optimize_external_photo_bytes(
+    raw_bytes: bytes,
+    original_filename: str,
+) -> tuple[bytes, str, str] | None:
+    try:
+        with Image.open(io.BytesIO(raw_bytes)) as opened:
+            img = ImageOps.exif_transpose(opened)
+            width, height = img.size
+            if width < _EXTERNAL_PHOTO_MIN_WIDTH or height < _EXTERNAL_PHOTO_MIN_HEIGHT:
+                logger.warning(
+                    "Imagem externa descartada por dimensões pequenas (%dx%d): %s",
+                    width,
+                    height,
+                    original_filename,
+                )
                 return None
-            raw_ct = (resp.headers.get("content-type") or "").split(";")[0].strip().lower()
-            if not raw_ct.startswith("image/"):
-                return None
-            data = resp.content
-            if not data or len(data) > _MAX_EXTERNAL_PHOTO_BYTES:
-                return None
-            basename = posixpath.basename(urlparse(current_url).path) or "veiculo.jpg"
-            if "." not in basename:
-                ext = raw_ct.split("/", 1)[1].split("+")[0] or "jpg"
-                basename = f"veiculo.{ext}"
-            return data, basename[:120], raw_ct
-    return None
+            if max(width, height) > _EXTERNAL_PHOTO_MAX_SIDE_PX:
+                img.thumbnail(
+                    (_EXTERNAL_PHOTO_MAX_SIDE_PX, _EXTERNAL_PHOTO_MAX_SIDE_PX),
+                    Image.Resampling.LANCZOS,
+                )
+            has_alpha = img.mode in ("RGBA", "LA") or (
+                img.mode == "P" and "transparency" in img.info
+            )
+            target_mode = "RGBA" if has_alpha else "RGB"
+            if img.mode != target_mode:
+                img = img.convert(target_mode)
+            out = io.BytesIO()
+            img.save(out, format="WEBP", quality=_EXTERNAL_PHOTO_WEBP_QUALITY, method=4)
+            webp_bytes = out.getvalue()
+    except (UnidentifiedImageError, OSError, ValueError) as exc:
+        logger.warning("Falha ao decodificar imagem externa (%s): %s", original_filename, exc)
+        return None
+
+    raw_stem = posixpath.splitext(posixpath.basename(original_filename or "veiculo"))[0]
+    safe_stem = re.sub(r"[^a-zA-Z0-9._-]+", "_", raw_stem).strip("._") or "veiculo"
+    webp_filename = f"{safe_stem[:110]}.webp"
+    return webp_bytes, webp_filename, "image/webp"
+
+
+async def _download_external_photo_bytes(
+    url: str,
+    *,
+    referer: str | None = None,
+    client: httpx.AsyncClient | None = None,
+    errors_out: list[str] | None = None,
+) -> tuple[bytes, str, str] | None:
+    start_url = _validate_external_image_url(url)
+    referer_profiles: list[str | None] = [referer, None] if referer else [None]
+
+    async def _run(http_client: httpx.AsyncClient) -> tuple[bytes, str, str] | None:
+        last_failure_reason: str | None = None
+        for profile_idx, ref_val in enumerate(referer_profiles):
+            headers = _build_external_http_headers(referer=ref_val, accept_image=True)
+            current_url = start_url
+            retry_without_referer = False
+
+            for _ in range(4):
+                current_url = _validate_external_image_url(current_url)
+                resp: httpx.Response | None = None
+                for attempt in range(2):
+                    try:
+                        resp = await http_client.get(current_url, headers=headers)
+                    except (httpx.TimeoutException, httpx.ConnectError) as exc:
+                        last_failure_reason = f"Timeout/conexão ({exc.__class__.__name__})"
+                        if attempt == 0:
+                            await asyncio.sleep(0.4)
+                            continue
+                        resp = None
+                        break
+                    except httpx.HTTPError as exc:
+                        last_failure_reason = f"Erro HTTP ({exc.__class__.__name__})"
+                        resp = None
+                        break
+
+                    if resp.status_code in (429, 502, 503, 504) and attempt == 0:
+                        last_failure_reason = f"HTTP {resp.status_code}"
+                        await asyncio.sleep(0.4)
+                        continue
+                    break
+
+                if resp is None:
+                    break
+
+                if resp.status_code in (301, 302, 303, 307, 308):
+                    location = resp.headers.get("location")
+                    if not location:
+                        last_failure_reason = f"Redirect {resp.status_code} sem Location"
+                        break
+                    current_url = urljoin(current_url, location)
+                    continue
+
+                if resp.status_code in (401, 403) and ref_val is not None and profile_idx == 0:
+                    last_failure_reason = f"HTTP {resp.status_code}"
+                    retry_without_referer = True
+                    break
+
+                if resp.status_code != 200:
+                    last_failure_reason = f"HTTP {resp.status_code}"
+                    break
+
+                raw_ct = (resp.headers.get("content-type") or "").split(";")[0].strip().lower()
+                if not raw_ct.startswith("image/") or raw_ct == "image/svg+xml":
+                    last_failure_reason = f"Content-Type inválido ({raw_ct or 'desconhecido'})"
+                    break
+
+                data = resp.content
+                if not data or len(data) > _MAX_EXTERNAL_PHOTO_BYTES:
+                    last_failure_reason = f"Tamanho inválido ({len(data)} bytes)"
+                    break
+
+                basename = posixpath.basename(urlparse(current_url).path) or "veiculo.jpg"
+                if "." not in basename:
+                    ext = raw_ct.split("/", 1)[1].split("+")[0] or "jpg"
+                    basename = f"veiculo.{ext}"
+
+                optimized = _optimize_external_photo_bytes(data, basename)
+                if optimized is None:
+                    last_failure_reason = "Imagem inválida ou abaixo de 200x150px"
+                    break
+                return optimized
+
+            if not retry_without_referer:
+                break
+
+        if last_failure_reason:
+            if errors_out is not None:
+                errors_out.append(f"{url}: {last_failure_reason}")
+            logger.warning("Falha ao baixar foto externa (%s): %s", url, last_failure_reason)
+        return None
+
+    if client is not None:
+        return await _run(client)
+
+    async with httpx.AsyncClient(timeout=15.0, follow_redirects=False) as local_client:
+        return await _run(local_client)
+
+
+async def _download_photo_candidates(
+    urls: list[str],
+    *,
+    referer: str | None = None,
+    limit: int = _MAX_EXTERNAL_VEHICLE_PHOTOS,
+    skip_urls: set[str] | None = None,
+) -> tuple[list[tuple[str, bytes, str, str]], int, list[str]]:
+    seen: set[str] = set(skip_urls or ())
+    candidates: list[str] = []
+    for raw_purl in urls:
+        clean_purl = str(raw_purl or "").strip()[:500]
+        if not clean_purl or clean_purl in seen:
+            continue
+        seen.add(clean_purl)
+        candidates.append(clean_purl)
+
+    if not candidates or limit <= 0:
+        return [], 0, []
+
+    fn_params = inspect.signature(_download_external_photo_bytes).parameters
+    supports_kwargs = all(k in fn_params for k in ("referer", "client", "errors_out"))
+    sem = asyncio.Semaphore(_EXTERNAL_PHOTO_CONCURRENCY)
+    downloaded_items: list[tuple[str, bytes, str, str]] = []
+    failed_count = 0
+    errors_out: list[str] = []
+    max_probe = min(len(candidates), limit + 4)
+    offset = 0
+
+    async with httpx.AsyncClient(timeout=15.0, follow_redirects=False) as shared_client:
+        async def _worker(
+            idx: int,
+            target_url: str,
+            results_slot: list[tuple[str, bytes, str, str] | None],
+        ) -> None:
+            async with sem:
+                try:
+                    if supports_kwargs:
+                        downloaded = await _download_external_photo_bytes(
+                            target_url,
+                            referer=referer,
+                            client=shared_client,
+                            errors_out=errors_out,
+                        )
+                    else:
+                        downloaded = await _download_external_photo_bytes(target_url)
+                except AppException as exc:
+                    errors_out.append(f"{target_url}: {exc.message}")
+                    logger.warning("Foto externa ignorada (%s): %s", target_url, exc.message)
+                    return
+                except Exception as exc:
+                    errors_out.append(f"{target_url}: {exc}")
+                    logger.warning("Falha ao baixar foto externa (%s): %s", target_url, exc)
+                    return
+                if downloaded is None:
+                    if not supports_kwargs:
+                        errors_out.append(f"{target_url}: download retornou vazio")
+                    return
+                img_bytes, img_filename, img_ct = downloaded
+                results_slot[idx] = (target_url, img_bytes, img_filename, img_ct)
+
+        while len(downloaded_items) < limit and offset < max_probe:
+            needed = min(limit - len(downloaded_items), max_probe - offset)
+            batch = candidates[offset : offset + needed]
+            offset += len(batch)
+            batch_results: list[tuple[str, bytes, str, str] | None] = [None] * len(batch)
+
+            await asyncio.gather(*(_worker(idx, u, batch_results) for idx, u in enumerate(batch)))
+            for item in batch_results:
+                if item is not None:
+                    downloaded_items.append(item)
+                else:
+                    failed_count += 1
+
+    return downloaded_items, failed_count, errors_out
 
 
 async def _load_dev_task_codes_map(
@@ -1952,8 +2294,8 @@ def _build_external_capture_prompt(
         "   a) Extraia nome da loja, WhatsApp, telefone, e-mail, cidade, UF, endereço e Instagram.",
         f'   b) Chame `upsert_carroz_external_source` com `source_id="{source.id}"` e `sync_status="running"`.',
         "   c) Para cada veículo disponível, extraia `external_id` estável, `external_url` do anúncio, marca, modelo, versão, anos fab/mod, preço exato em centavos (`asking_price_cents`), km, cor, câmbio, combustível, descrição e até 12 URLs diretas de fotos (`photo_urls`).",
-        f'   d) Chame `upsert_carroz_external_vehicle` para cada veículo com `source_id="{source.id}"`.',
-        f'   e) Ao finalizar a varredura completa, chame `reconcile_carroz_external_source(source_id="{source.id}", seen_external_ids=[...], complete_scan=True, sync_status="synced")`.',
+        f'   d) Chame `upsert_carroz_external_vehicle` para cada veículo com `source_id="{source.id}"` e confira `photos_added` e `photos_failed` no retorno.',
+        f'   e) Ao finalizar a varredura completa, chame `reconcile_carroz_external_source(source_id="{source.id}", seen_external_ids=[...], complete_scan=True, sync_status="synced")` (informando `sync_error` caso alguma foto tenha sido bloqueada pelo site de origem).',
     ]
     if assisted_content:
         clipped = assisted_content.strip()[:120_000]
@@ -2342,6 +2684,50 @@ async def _recompute_external_source_count(
     return source.vehicles_count
 
 
+async def _persist_downloaded_vehicle_photos(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    uploader_id: uuid.UUID,
+    vehicle: CarrozVehicle,
+    downloaded_items: list[tuple[str, bytes, str, str]],
+    existing_photos: list[CarrozVehiclePhoto],
+) -> int:
+    if not downloaded_items:
+        return 0
+    next_order = max((p.sort_order for p in existing_photos), default=-1) + 1
+    has_cover = any(p.is_cover for p in existing_photos)
+    photos_added = 0
+    for clean_purl, img_bytes, img_filename, img_ct in downloaded_items:
+        stored_file = await upload_workspace_file(
+            session=session,
+            workspace_id=workspace_id,
+            user_id=uploader_id,
+            filename=img_filename,
+            content_type=img_ct,
+            data=img_bytes,
+            is_public=False,
+            entity_type="carroz_vehicle",
+            entity_id=str(vehicle.id),
+            category="vehicle_photo",
+            scope="module",
+            deduplicate_module_checksum=False,
+        )
+        is_cover_photo = not has_cover and photos_added == 0
+        photo = CarrozVehiclePhoto(
+            workspace_id=workspace_id,
+            vehicle_id=vehicle.id,
+            stored_file_id=stored_file.id,
+            sort_order=next_order,
+            is_cover=is_cover_photo,
+            source_url=clean_purl,
+        )
+        session.add(photo)
+        next_order += 1
+        photos_added += 1
+    await session.flush()
+    return photos_added
+
+
 async def upsert_external_vehicle(
     session: AsyncSession,
     workspace_id: uuid.UUID,
@@ -2349,7 +2735,7 @@ async def upsert_external_vehicle(
     payload: dict[str, Any],
     *,
     actor_user_id: uuid.UUID | None = None,
-) -> tuple[CarrozVehicle, bool, int]:
+) -> tuple[CarrozVehicle, bool, int, int, list[str]]:
     source = await get_external_source(session, workspace_id, source_id)
     ext_id = str(payload.get("external_id") or "").strip()[:160]
     if not ext_id:
@@ -2359,7 +2745,7 @@ async def upsert_external_vehicle(
             code="EXTERNAL_ID_REQUIRED",
         )
 
-    brand = str(payload.get("brand") or "").strip()[:80]
+    brand = _normalize_brand_label(str(payload.get("brand") or ""))[:80]
     model = str(payload.get("model") or "").strip()[:120]
     if not brand or not model:
         raise AppException(
@@ -2472,69 +2858,275 @@ async def upsert_external_vehicle(
     existing_photos = list(loaded_vehicle.photos or [])
     existing_source_urls = {p.source_url for p in existing_photos if p.source_url}
     remaining = max(0, _MAX_EXTERNAL_VEHICLE_PHOTOS - len(existing_photos))
-    next_order = max((p.sort_order for p in existing_photos), default=-1) + 1
 
     raw_photo_urls = payload.get("photo_urls") or []
     photos_added = 0
+    photos_failed = 0
+    photo_errors: list[str] = []
     if isinstance(raw_photo_urls, list) and remaining > 0:
-        uploader_id = await _resolve_workspace_uploader_user_id(
-            session, workspace_id, actor_user_id
+        referer = external_url or source.source_url
+        downloaded_items, photos_failed, photo_errors = await _download_photo_candidates(
+            [str(u) for u in raw_photo_urls],
+            referer=referer,
+            limit=remaining,
+            skip_urls=existing_source_urls,
         )
-        has_cover = any(p.is_cover for p in existing_photos)
-        for raw_purl in raw_photo_urls:
-            if remaining <= 0:
-                break
-            clean_purl = str(raw_purl or "").strip()[:500]
-            if not clean_purl or clean_purl in existing_source_urls:
-                continue
-            existing_source_urls.add(clean_purl)
-            try:
-                downloaded = await _download_external_photo_bytes(clean_purl)
-            except AppException as exc:
-                logger.warning("Foto externa ignorada (%s): %s", clean_purl, exc.message)
-                continue
-            except Exception as exc:
-                logger.warning("Falha ao baixar foto externa (%s): %s", clean_purl, exc)
-                continue
-
-            if downloaded is None:
-                continue
-            img_bytes, img_filename, img_ct = downloaded
-            stored_file = await upload_workspace_file(
-                session=session,
-                workspace_id=workspace_id,
-                user_id=uploader_id,
-                filename=img_filename,
-                content_type=img_ct,
-                data=img_bytes,
-                is_public=False,
-                entity_type="carroz_vehicle",
-                entity_id=str(loaded_vehicle.id),
-                category="vehicle_photo",
-                scope="module",
-                deduplicate_module_checksum=False,
+        if downloaded_items:
+            uploader_id = await _resolve_workspace_uploader_user_id(
+                session, workspace_id, actor_user_id
             )
-            is_cover_photo = not has_cover and photos_added == 0
-            photo = CarrozVehiclePhoto(
-                workspace_id=workspace_id,
-                vehicle_id=loaded_vehicle.id,
-                stored_file_id=stored_file.id,
-                sort_order=next_order,
-                is_cover=is_cover_photo,
-                source_url=clean_purl,
+            photos_added = await _persist_downloaded_vehicle_photos(
+                session,
+                workspace_id,
+                uploader_id,
+                loaded_vehicle,
+                downloaded_items,
+                existing_photos,
             )
-            session.add(photo)
-            next_order += 1
-            photos_added += 1
-            remaining -= 1
-        await session.flush()
 
     if source.sync_status in ("pending", "queued"):
         source.sync_status = "running"
     await _recompute_external_source_count(session, source)
 
     final_vehicle = await _load_vehicle_or_404(session, workspace_id, loaded_vehicle.id)
-    return final_vehicle, created, photos_added
+    return final_vehicle, created, photos_added, photos_failed, photo_errors[:10]
+
+
+def _is_ignored_image_url(url: str) -> bool:
+    lower = (url or "").strip().lower()
+    if not lower or lower.startswith("data:"):
+        return True
+    if not lower.startswith(("http://", "https://")):
+        return True
+    if lower.endswith(".svg") or ".svg?" in lower:
+        return True
+    return any(pattern in lower for pattern in _IGNORED_IMAGE_URL_PATTERNS)
+
+
+class _VehicleImageHTMLParser(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__()
+        self.candidates: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        attr_map = {k.lower(): (v or "").strip() for k, v in attrs if k}
+        if tag == "meta":
+            prop = attr_map.get("property", "").lower()
+            name = attr_map.get("name", "").lower()
+            if prop in ("og:image", "twitter:image") or name in ("twitter:image", "og:image"):
+                content = attr_map.get("content", "")
+                if content:
+                    self.candidates.append(content)
+            return
+        if tag == "img":
+            for key in ("data-src", "data-lazy", "data-lazy-src", "data-original", "src"):
+                val = attr_map.get(key, "")
+                if val:
+                    self.candidates.append(val)
+            return
+        if tag == "a":
+            href = attr_map.get("href", "")
+            if href and re.search(r"\.(?:jpg|jpeg|png|webp)(?:\?|$)", href, re.IGNORECASE):
+                self.candidates.append(href)
+
+
+def extract_vehicle_photo_urls_from_html(
+    html: str,
+    page_url: str,
+    platform_hint: str = "generic",
+) -> list[str]:
+    if not html:
+        return []
+
+    ordered: list[str] = []
+    seen: set[str] = set()
+
+    def _add(raw_candidate: str) -> None:
+        resolved = urljoin(page_url, (raw_candidate or "").strip())
+        if _is_ignored_image_url(resolved):
+            return
+        clean = resolved[:500]
+        if clean not in seen:
+            seen.add(clean)
+            ordered.append(clean)
+
+    if platform_hint == "autocerto" or "autocerto.com/fotos/" in html.lower():
+        for match in _AUTOCERTO_PHOTO_RE.findall(html):
+            _add(match)
+        if ordered:
+            return ordered
+
+    parser = _VehicleImageHTMLParser()
+    try:
+        parser.feed(html)
+        parser.close()
+    except Exception:
+        pass
+
+    for cand in parser.candidates:
+        _add(cand)
+
+    for match in _GENERIC_IMAGE_URL_RE.findall(html):
+        _add(match)
+
+    return ordered
+
+
+def _is_waf_blocked_response(status_code: int, headers: httpx.Headers, body: str) -> bool:
+    if status_code == 202 and headers.get("x-amzn-waf-action"):
+        return True
+    if status_code in (403, 429, 503):
+        lower_body = (body or "")[:8000].lower()
+        markers = (
+            "cf-challenge",
+            "turnstile",
+            "aws-waf",
+            "g-recaptcha",
+            "hcaptcha",
+            "just a moment",
+        )
+        return any(marker in lower_body for marker in markers)
+    return False
+
+
+async def _fetch_external_vehicle_page(
+    url: str,
+    *,
+    referer: str | None,
+    client: httpx.AsyncClient,
+) -> tuple[str | None, str | None, str | None]:
+    current_url = _validate_external_image_url(url)
+    headers = _build_external_http_headers(referer=referer, accept_image=False)
+    for _ in range(4):
+        current_url = _validate_external_image_url(current_url)
+        try:
+            resp = await client.get(current_url, headers=headers)
+        except httpx.HTTPError as exc:
+            return None, None, f"Erro ao abrir anúncio ({exc.__class__.__name__})"
+        if resp.status_code in (301, 302, 303, 307, 308):
+            location = resp.headers.get("location")
+            if not location:
+                return None, None, f"Redirect {resp.status_code} sem Location"
+            current_url = urljoin(current_url, location)
+            continue
+        body = resp.text or ""
+        if _is_waf_blocked_response(resp.status_code, resp.headers, body):
+            return None, None, f"Bloqueio WAF/anti-bot (HTTP {resp.status_code})"
+        if resp.status_code != 200:
+            return None, None, f"HTTP {resp.status_code} ao abrir anúncio"
+        return body, current_url, None
+    return None, None, "Muitos redirecionamentos ao abrir anúncio"
+
+
+async def backfill_external_source_photos(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    source_id: uuid.UUID,
+    *,
+    actor_user_id: uuid.UUID | None = None,
+    limit: int = 100,
+) -> CarrozExternalPhotoBackfillResponse:
+    source = await get_external_source(session, workspace_id, source_id)
+    safe_limit = max(1, min(int(limit or 100), 500))
+    no_photos_cond = ~exists(
+        select(1).where(CarrozVehiclePhoto.vehicle_id == CarrozVehicle.id)
+    )
+    stmt = (
+        select(CarrozVehicle)
+        .options(selectinload(CarrozVehicle.photos))
+        .where(
+            CarrozVehicle.workspace_id == workspace_id,
+            CarrozVehicle.external_source_id == source.id,
+            CarrozVehicle.status != "sold",
+            CarrozVehicle.external_url.is_not(None),
+            no_photos_cond,
+        )
+        .order_by(CarrozVehicle.created_at.desc())
+        .limit(safe_limit)
+    )
+    vehicles = list((await session.execute(stmt)).scalars().all())
+    if not vehicles:
+        return CarrozExternalPhotoBackfillResponse(
+            source_id=source.id,
+            vehicles_scanned=0,
+            vehicles_updated=0,
+            vehicles_without_remote_photos=0,
+            photos_added=0,
+            photos_failed=0,
+            errors=[],
+        )
+
+    uploader_id = await _resolve_workspace_uploader_user_id(session, workspace_id, actor_user_id)
+    page_sem = asyncio.Semaphore(_EXTERNAL_BACKFILL_PAGE_CONCURRENCY)
+    vehicles_updated = 0
+    vehicles_without_remote_photos = 0
+    total_photos_added = 0
+    total_photos_failed = 0
+    errors: list[str] = []
+
+    async with httpx.AsyncClient(timeout=20.0, follow_redirects=False) as page_client:
+        async def _fetch_for_vehicle(
+            veh: CarrozVehicle,
+        ) -> tuple[CarrozVehicle, str | None, str | None, str | None]:
+            async with page_sem:
+                try:
+                    html, final_url, err = await _fetch_external_vehicle_page(
+                        str(veh.external_url),
+                        referer=source.source_url,
+                        client=page_client,
+                    )
+                    return veh, html, final_url, err
+                except AppException as exc:
+                    return veh, None, None, exc.message
+                except Exception as exc:
+                    return veh, None, None, str(exc)
+
+        page_results = await asyncio.gather(*(_fetch_for_vehicle(v) for v in vehicles))
+
+    for veh, html, final_url, page_err in page_results:
+        if page_err or not html:
+            errors.append(f"{veh.external_url}: {page_err or 'HTML vazio'}")
+            continue
+
+        photo_urls = extract_vehicle_photo_urls_from_html(
+            html,
+            final_url or str(veh.external_url),
+            source.platform_hint,
+        )
+        if not photo_urls:
+            vehicles_without_remote_photos += 1
+            continue
+
+        downloaded_items, failed_cnt, dl_errors = await _download_photo_candidates(
+            photo_urls,
+            referer=final_url or str(veh.external_url),
+            limit=_MAX_EXTERNAL_VEHICLE_PHOTOS,
+        )
+        total_photos_failed += failed_cnt
+        errors.extend(dl_errors)
+
+        if downloaded_items:
+            added = await _persist_downloaded_vehicle_photos(
+                session,
+                workspace_id,
+                uploader_id,
+                veh,
+                downloaded_items,
+                list(veh.photos or []),
+            )
+            if added > 0:
+                vehicles_updated += 1
+                total_photos_added += added
+
+    return CarrozExternalPhotoBackfillResponse(
+        source_id=source.id,
+        vehicles_scanned=len(vehicles),
+        vehicles_updated=vehicles_updated,
+        vehicles_without_remote_photos=vehicles_without_remote_photos,
+        photos_added=total_photos_added,
+        photos_failed=total_photos_failed,
+        errors=errors[:20],
+    )
 
 
 async def reconcile_external_source(

@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.slices.carroz.schemas import CarrozVehicleCreate
 from src.slices.carroz.service import (
+    backfill_external_source_photos,
     create_vehicle,
     get_vehicle,
     list_external_sources,
@@ -207,6 +208,26 @@ TOOLS_DEFINITIONS: list[dict[str, Any]] = [
             "required": ["source_id"],
         },
     },
+    {
+        "name": "backfill_carroz_external_photos",
+        "description": (
+            "Reimporta fotos faltantes dos veículos ativos de uma vitrine externa "
+            "consultando sua external_url em paralelo."
+        ),
+        "required_scope": "write",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "source_id": {"type": "string", "description": "UUID da vitrine externa"},
+                "limit": {
+                    "type": "integer",
+                    "default": 100,
+                    "description": "Máximo de veículos sem foto a processar (1 a 500)",
+                },
+            },
+            "required": ["source_id"],
+        },
+    },
 ]
 
 
@@ -328,7 +349,7 @@ async def execute_slice_tool(
             sid = uuid.UUID(raw_sid)
         except ValueError:
             return _error("UUID da vitrine externa inválido.")
-        vehicle, created, photos_added = await upsert_external_vehicle(
+        vehicle, created, photos_added, photos_failed, photo_errors = await upsert_external_vehicle(
             session,
             workspace_id,
             sid,
@@ -340,6 +361,8 @@ async def execute_slice_tool(
             {
                 "created": created,
                 "photos_added": photos_added,
+                "photos_failed": photos_failed,
+                "photo_errors": photo_errors,
                 "vehicle": map_vehicle_to_response(vehicle).model_dump(mode="json"),
             }
         )
@@ -365,5 +388,22 @@ async def execute_slice_tool(
         )
         await session.commit()
         return _text(result)
+
+    if tool_name == "backfill_carroz_external_photos":
+        raw_sid = str(arguments.get("source_id") or "").strip()
+        try:
+            sid = uuid.UUID(raw_sid)
+        except ValueError:
+            return _error("UUID da vitrine externa inválido.")
+        limit_val = int(arguments.get("limit") or 100)
+        res = await backfill_external_source_photos(
+            session,
+            workspace_id,
+            sid,
+            actor_user_id=actor_user_id,
+            limit=limit_val,
+        )
+        await session.commit()
+        return _text(res.model_dump(mode="json"))
 
     return _error(f"Tool Carroz desconhecida: {tool_name}")

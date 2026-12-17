@@ -462,3 +462,269 @@ async def test_carroz_external_source_dispatch_error_sync_and_reconcile_drains_q
     assert rec_res["dev_task_status"] == "completed"
     assert drained_calls == [(ws_id, "agy")]
 
+
+def _make_test_image_bytes(width: int, height: int, fmt: str = "JPEG") -> bytes:
+    import io
+
+    from PIL import Image
+
+    buf = io.BytesIO()
+    img = Image.new("RGB", (width, height), color=(180, 40, 40))
+    img.save(buf, format=fmt)
+    return buf.getvalue()
+
+
+def test_optimize_external_photo_bytes_resizes_and_filters_small_or_corrupt() -> None:
+    import io
+
+    from PIL import Image
+
+    large_jpg = _make_test_image_bytes(2400, 1600, "JPEG")
+    optimized = carroz_service._optimize_external_photo_bytes(large_jpg, "1_034729.jpg")
+    assert optimized is not None
+    out_bytes, out_name, out_ct = optimized
+    assert out_name == "1_034729.webp"
+    assert out_ct == "image/webp"
+    with Image.open(io.BytesIO(out_bytes)) as result_img:
+        assert result_img.format == "WEBP"
+        assert max(result_img.size) == 1600
+        assert result_img.size == (1600, 1067)
+
+    tiny_png = _make_test_image_bytes(64, 64, "PNG")
+    assert carroz_service._optimize_external_photo_bytes(tiny_png, "icon.png") is None
+    assert carroz_service._optimize_external_photo_bytes(b"not-an-image", "broken.jpg") is None
+
+
+@pytest.mark.asyncio
+async def test_download_external_photo_bytes_headers_fallback_and_error_reporting(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import httpx
+
+    valid_jpg = _make_test_image_bytes(800, 600, "JPEG")
+    seen_requests: list[tuple[str, dict[str, str]]] = []
+
+    def _fake_handler(request: httpx.Request) -> httpx.Response:
+        headers_lower = {k.lower(): v for k, v in request.headers.items()}
+        seen_requests.append((str(request.url), headers_lower))
+        if str(request.url).endswith("/fallback.jpg"):
+            if "referer" in headers_lower:
+                return httpx.Response(403, text="Forbidden with referer", request=request)
+            return httpx.Response(
+                200,
+                content=valid_jpg,
+                headers={"content-type": "image/jpeg"},
+                request=request,
+            )
+        return httpx.Response(404, text="Not Found", request=request)
+
+    transport = httpx.MockTransport(_fake_handler)
+    monkeypatch.setattr(carroz_service.socket, "getaddrinfo", lambda *_args, **_kwargs: [(2, 1, 6, "", ("93.184.216.34", 0))])
+
+    errors: list[str] = []
+    async with httpx.AsyncClient(transport=transport, follow_redirects=False) as client:
+        res = await carroz_service._download_external_photo_bytes(
+            "https://cdn.example-dealer.com/fotos/fallback.jpg",
+            referer="https://dealer.example.com/veiculo/1",
+            client=client,
+            errors_out=errors,
+        )
+        assert res is not None
+        assert res[2] == "image/webp"
+        assert len(seen_requests) == 2
+        assert "Mozilla/5.0" in seen_requests[0][1]["user-agent"]
+        assert seen_requests[0][1]["referer"] == "https://dealer.example.com/veiculo/1"
+        assert "referer" not in seen_requests[1][1]
+
+        missing = await carroz_service._download_external_photo_bytes(
+            "https://cdn.example-dealer.com/fotos/missing.jpg",
+            client=client,
+            errors_out=errors,
+        )
+        assert missing is None
+        assert any("HTTP 404" in e for e in errors)
+
+
+def test_extract_vehicle_photo_urls_from_html_autocerto_and_generic() -> None:
+    autocerto_html = """
+    <html>
+      <head>
+        <link rel="icon" href="https://static.autocerto.com/ImagensSite/6657/fav.png" />
+      </head>
+      <body>
+        <img src="https://static.autocerto.com/ImagensSite/6657/logo.png" />
+        <img src="https://www.autocerto.com/fabricantes/fiat.webp" />
+        <img src="https://www.autocerto.com/fotos/6657/5687628/1_022652.jpg" />
+        <img data-src="https://www.autocerto.com/fotos/6657/5687628/1_022653.jpg" />
+        <img src="https://www.autocerto.com/fotos/6657/5687628/1_022652.jpg" />
+      </body>
+    </html>
+    """
+    urls = carroz_service.extract_vehicle_photo_urls_from_html(
+        autocerto_html,
+        "https://zucatelliveiculositz.com/Veiculo/argo/5687628/detalhes",
+        "autocerto",
+    )
+    assert urls == [
+        "https://www.autocerto.com/fotos/6657/5687628/1_022652.jpg",
+        "https://www.autocerto.com/fotos/6657/5687628/1_022653.jpg",
+    ]
+
+    generic_html = """
+    <html>
+      <head><meta property="og:image" content="https://assets.autoconf.net.br/sites/loja/social-share.jpg" /></head>
+      <body>
+        <img src="/logo.png" />
+        <img data-src="/uploads/carros/civic-1.jpg" />
+        <a href="https://cdn.loja.com.br/uploads/carros/civic-2.webp">foto 2</a>
+      </body>
+    </html>
+    """
+    generic_urls = carroz_service.extract_vehicle_photo_urls_from_html(
+        generic_html,
+        "https://loja.com.br/carros/civic/123",
+        "autoconf",
+    )
+    assert generic_urls == [
+        "https://loja.com.br/uploads/carros/civic-1.jpg",
+        "https://cdn.loja.com.br/uploads/carros/civic-2.webp",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_backfill_external_photos_marketplace_photo_priority_and_brand_normalization(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ws_id_str, headers = await _setup_workspace(client, "backfill")
+    ws_id = uuid.UUID(ws_id_str)
+
+    store_upd = await client.put(
+        f"/api/v1/workspaces/{ws_id_str}/carroz/store",
+        json={"name": "Garagem Backfill", "slug": f"backfill-{uuid.uuid4().hex[:6]}"},
+        headers=headers,
+    )
+    assert store_upd.status_code == 200
+
+    src_resp = await client.post(
+        f"/api/v1/workspaces/{ws_id_str}/carroz/external-sources",
+        json={"source_url": "https://pcarveiculos.com.br/Veiculos", "dispatch_now": False},
+        headers=headers,
+    )
+    assert src_resp.status_code == 201
+    source_id = src_resp.json()["id"]
+
+    # Veículo 1 criado sem fotos (antigo) e com marca em CAIXA ALTA
+    v1_mcp = await execute_slice_tool(
+        "upsert_carroz_external_vehicle",
+        {
+            "source_id": source_id,
+            "external_id": "bf-1",
+            "brand": "FIAT",
+            "model": "Argo",
+            "manufacture_year": 2023,
+            "model_year": 2024,
+            "asking_price_cents": 7800000,
+            "external_url": "https://pcarveiculos.com.br/Veiculo/argo/1/detalhes",
+            "photo_urls": [],
+        },
+        session=db_session,
+        workspace_id=ws_id,
+    )
+    assert not v1_mcp.get("isError")
+    v1_data = json.loads(v1_mcp["content"][0]["text"])
+    assert v1_data["vehicle"]["brand"] == "Fiat"
+    assert v1_data["photos_failed"] == 0
+
+    # Veículo 2 criado mais recente, mas sem fotos nem external_url (deve ficar atrás após backfill)
+    v2_mcp = await execute_slice_tool(
+        "upsert_carroz_external_vehicle",
+        {
+            "source_id": source_id,
+            "external_id": "bf-2",
+            "brand": "byd",
+            "model": "Dolphin",
+            "manufacture_year": 2024,
+            "model_year": 2024,
+            "asking_price_cents": 14900000,
+            "photo_urls": [],
+        },
+        session=db_session,
+        workspace_id=ws_id,
+    )
+    assert not v2_mcp.get("isError")
+    assert json.loads(v2_mcp["content"][0]["text"])["vehicle"]["brand"] == "BYD"
+
+    # Veículo 3 com marca mista/caixa alta repetida (Fiat + CITROEN) para validar facetas sem duplicata
+    await execute_slice_tool(
+        "upsert_carroz_external_vehicle",
+        {
+            "source_id": source_id,
+            "external_id": "bf-3",
+            "brand": "CITROEN",
+            "model": "C3",
+            "manufacture_year": 2023,
+            "model_year": 2023,
+            "asking_price_cents": 6900000,
+            "photo_urls": [],
+        },
+        session=db_session,
+        workspace_id=ws_id,
+    )
+
+    valid_webp = _make_test_image_bytes(800, 600, "WEBP")
+
+    async def _fake_fetch_page(
+        url: str, *, referer: str | None, client: object
+    ) -> tuple[str | None, str | None, str | None]:
+        _ = (referer, client)
+        return (
+            '<img src="https://www.autocerto.com/fotos/5717/1/1_0001.jpg" />'
+            '<img src="https://www.autocerto.com/fotos/5717/1/1_0002.jpg" />',
+            url,
+            None,
+        )
+
+    async def _fake_download_photo(
+        url: str, *, referer: str | None = None, client: object = None, errors_out: list[str] | None = None
+    ) -> tuple[bytes, str, str] | None:
+        _ = (referer, client, errors_out)
+        return (valid_webp, f"{url.rsplit('/', 1)[-1].split('.')[0]}.webp", "image/webp")
+
+    monkeypatch.setattr(carroz_service, "_fetch_external_vehicle_page", _fake_fetch_page)
+    monkeypatch.setattr(carroz_service, "_download_external_photo_bytes", _fake_download_photo)
+
+    # Rota HTTP de backfill
+    bf_resp = await client.post(
+        f"/api/v1/workspaces/{ws_id_str}/carroz/external-sources/{source_id}/backfill-photos",
+        json={"limit": 50},
+        headers=headers,
+    )
+    assert bf_resp.status_code == 200
+    bf_json = bf_resp.json()
+    assert bf_json["vehicles_scanned"] == 1
+    assert bf_json["vehicles_updated"] == 1
+    assert bf_json["photos_added"] == 2
+    assert bf_json["photos_failed"] == 0
+
+    # Re-execução via MCP confirma idempotência (nenhum veículo com external_url restante sem foto)
+    bf_mcp = await execute_slice_tool(
+        "backfill_carroz_external_photos",
+        {"source_id": source_id, "limit": 50},
+        session=db_session,
+        workspace_id=ws_id,
+    )
+    assert not bf_mcp.get("isError")
+    assert json.loads(bf_mcp["content"][0]["text"])["vehicles_scanned"] == 0
+
+    # Marketplace: veículo com foto (Argo) aparece no topo mesmo sendo mais antigo; marcas normalizadas
+    mkt = await client.get("/api/v1/public/carroz/marketplace")
+    assert mkt.status_code == 200
+    mkt_json = mkt.json()
+    assert mkt_json["brands"] == ["BYD", "Citroën", "Fiat"]
+    assert mkt_json["items"][0]["model"] == "Argo"
+    assert mkt_json["items"][0]["cover_photo_url"] is not None
+    assert mkt_json["items"][1]["cover_photo_url"] is None
+
+

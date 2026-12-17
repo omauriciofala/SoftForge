@@ -129,6 +129,23 @@ def main() -> int:
 
     sub.add_parser("list", help="Listar Vitrines Externas configuradas")
 
+    p_bf = sub.add_parser(
+        "backfill-photos",
+        help="Reimportar fotos faltantes dos veículos ativos consultando a external_url",
+    )
+    p_bf.add_argument("source_id", nargs="?", help="UUID da Vitrine Externa (omitido se --all)")
+    p_bf.add_argument(
+        "--all",
+        action="store_true",
+        help="Executar backfill para todas as Vitrines Externas do workspace",
+    )
+    p_bf.add_argument(
+        "--limit",
+        type=int,
+        default=100,
+        help="Máximo de veículos sem foto por vitrine (1 a 500)",
+    )
+
     args = parser.parse_args()
     token = (args.token or "").strip()
     if not token:
@@ -205,6 +222,41 @@ def main() -> int:
                 f"| daily={'sim' if row.get('auto_sync_daily') else 'não'} "
                 f"| tarefa={row.get('last_dev_task_code') or '-'}"
             )
+        return 0
+
+    if args.command == "backfill-photos":
+        target_ids: list[str] = []
+        if args.all:
+            rows = _api_request(
+                args.api_url,
+                token,
+                "GET",
+                f"/api/v1/workspaces/{ws_id}/carroz/external-sources",
+            )
+            target_ids = [str(r["id"]) for r in (rows or [])]
+        elif args.source_id:
+            target_ids = [args.source_id.strip()]
+        else:
+            print("Informe <source_id> ou --all.", file=sys.stderr)
+            return 1
+
+        for sid in target_ids:
+            res = _api_request(
+                args.api_url,
+                token,
+                "POST",
+                f"/api/v1/workspaces/{ws_id}/carroz/external-sources/{sid}/backfill-photos",
+                payload={"limit": max(1, min(int(args.limit), 500))},
+            )
+            print(
+                f"[{sid}] analisados={res['vehicles_scanned']} | "
+                f"atualizados={res['vehicles_updated']} | "
+                f"sem_fotos_origem={res['vehicles_without_remote_photos']} | "
+                f"fotos_adicionadas={res['photos_added']} | "
+                f"falhas={res['photos_failed']}"
+            )
+            for err in res.get("errors", [])[:5]:
+                print(f"    ! {err}")
         return 0
 
     return 0
