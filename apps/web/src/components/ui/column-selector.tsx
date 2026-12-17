@@ -155,11 +155,20 @@ const DEFAULT_ROUTE_COLUMNS_BASE: Record<string, TableColumnConfig[]> = {
     { id: "atualizado-em", label: "Atualizado em", visible: true },
     { id: "acoes", label: "Ações", visible: true, locked: true },
   ],
-  "/arq/repo": [
+  "/arq/acervo": [
     { id: "selecao", label: "Seleção", visible: true, locked: true },
     { id: "codigo", label: "Código", visible: true },
     { id: "arquivo", label: "Arquivo", visible: true },
-    { id: "caminho", label: "Caminho", visible: true },
+    { id: "pessoas", label: "Pessoas", visible: true },
+    { id: "tamanho", label: "Tamanho", visible: true },
+    { id: "atualizado-em", label: "Atualizado em", visible: true },
+    { id: "acoes", label: "Ações", visible: true, locked: true },
+  ],
+  "/arq/pastas": [
+    { id: "selecao", label: "Seleção", visible: true, locked: true },
+    { id: "codigo", label: "Código", visible: true },
+    { id: "arquivo", label: "Arquivo", visible: true },
+    { id: "pessoas", label: "Pessoas", visible: true },
     { id: "tamanho", label: "Tamanho", visible: true },
     { id: "atualizado-em", label: "Atualizado em", visible: true },
     { id: "acoes", label: "Ações", visible: true, locked: true },
@@ -184,6 +193,7 @@ const DEFAULT_ROUTE_COLUMNS_BASE: Record<string, TableColumnConfig[]> = {
 
 const DEFAULT_ROUTE_COLUMNS: Record<string, TableColumnConfig[]> = {
   ...DEFAULT_ROUTE_COLUMNS_BASE,
+  "/d/sf-design/tabelas-grids": DEFAULT_ROUTE_COLUMNS_BASE["/design/tabelas-grids"],
   "/design-system/tabelas-grids": DEFAULT_ROUTE_COLUMNS_BASE["/design/tabelas-grids"],
   "/app/suprimentos/materiais": DEFAULT_ROUTE_COLUMNS_BASE["/sup/itens"],
   "/app/pessoas/todas": DEFAULT_ROUTE_COLUMNS_BASE["/pes/todas"],
@@ -196,7 +206,8 @@ const DEFAULT_ROUTE_COLUMNS: Record<string, TableColumnConfig[]> = {
   "/app/arquivos/meus-arquivos": DEFAULT_ROUTE_COLUMNS_BASE["/arq/meus"],
   "/app/arquivos/compartilhados": DEFAULT_ROUTE_COLUMNS_BASE["/arq/rede"],
   "/app/arquivos/modulos": DEFAULT_ROUTE_COLUMNS_BASE["/arq/modulos"],
-  "/app/arquivos/repo": DEFAULT_ROUTE_COLUMNS_BASE["/arq/repo"],
+  "/app/arquivos/acervo": DEFAULT_ROUTE_COLUMNS_BASE["/arq/acervo"],
+  "/app/arquivos/pastas": DEFAULT_ROUTE_COLUMNS_BASE["/arq/pastas"],
   "/app/arquivos/lixeira": DEFAULT_ROUTE_COLUMNS_BASE["/arq/lixo"],
   "/app/arquivos/links": DEFAULT_ROUTE_COLUMNS_BASE["/arq/links"],
 };

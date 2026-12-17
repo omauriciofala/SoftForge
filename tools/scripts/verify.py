@@ -465,7 +465,8 @@ def main(argv: list[str] | None = None) -> None:
     success = True
 
     # 0. Auditoria Estática Nativa em Rust (sf audit-design — < 200ms)
-    sf_bin = shutil.which("sf") or str(root_dir / "tools" / "sf-cli" / "target" / "release" / "sf")
+    local_sf = root_dir / "tools" / "sf-cli" / "target" / "release" / "sf"
+    sf_bin = str(local_sf) if local_sf.exists() else (shutil.which("sf") or str(local_sf))
     if Path(sf_bin).exists():
         if not run_step(
             "Rust Static Design & Slice Audit (sf audit-design)",

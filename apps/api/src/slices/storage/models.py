@@ -84,6 +84,13 @@ class StoredFile(Base):
             "updated_at",
             "created_at",
         ),
+        Index(
+            "ix_stored_files_ws_tier_accessed",
+            "workspace_id",
+            "storage_tier",
+            "pin_local",
+            "last_accessed_at",
+        ),
     )
 
     workspace_id: Mapped[uuid.UUID | None] = mapped_column(
@@ -135,6 +142,41 @@ class StoredFile(Base):
     thumbnail_path: Mapped[str | None] = mapped_column(String(500), nullable=True)
     width: Mapped[int | None] = mapped_column(Integer, nullable=True)
     height: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
+    # Ciclo de vida Local <-> Google Drive (Tiering > 60 dias, ADR-0022)
+    storage_tier: Mapped[str] = mapped_column(
+        String(20),
+        default="local",
+        server_default="local",
+        nullable=False,
+        index=True,
+    )
+    cloud_provider: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    cloud_remote_path: Mapped[str | None] = mapped_column(String(600), nullable=True)
+    cloud_synced_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+        index=True,
+    )
+    cloud_verified_size: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    offloaded_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+        index=True,
+    )
+    last_accessed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+        index=True,
+    )
+    pin_local: Mapped[bool] = mapped_column(
+        Boolean,
+        default=False,
+        server_default="false",
+        nullable=False,
+        index=True,
+    )
+    cloud_sync_error: Mapped[str | None] = mapped_column(String(500), nullable=True)
 
     # Lixeira com restauração
     is_trashed: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False, index=True)
@@ -295,3 +337,61 @@ class StorageShareLink(Base):
     creator: Mapped["User"] = relationship("User", lazy="joined")
     file: Mapped["StoredFile | None"] = relationship("StoredFile", lazy="joined")
     folder: Mapped["StorageFolder | None"] = relationship("StorageFolder", lazy="joined")
+
+
+class StorageCloudPolicy(Base):
+    """Política de sincronização aditiva e retenção local->nuvem por Workspace (ADR-0022)."""
+
+    __tablename__ = "storage_cloud_policies"
+
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        unique=True,
+        nullable=False,
+        index=True,
+    )
+    enabled: Mapped[bool] = mapped_column(
+        Boolean,
+        default=True,
+        server_default="true",
+        nullable=False,
+    )
+    provider: Mapped[str] = mapped_column(
+        String(40),
+        default="rclone_gdrive",
+        server_default="rclone_gdrive",
+        nullable=False,
+    )
+    remote_base: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    retention_days: Mapped[int] = mapped_column(
+        Integer,
+        default=60,
+        server_default="60",
+        nullable=False,
+    )
+    auto_sync_enabled: Mapped[bool] = mapped_column(
+        Boolean,
+        default=True,
+        server_default="true",
+        nullable=False,
+    )
+    auto_offload_enabled: Mapped[bool] = mapped_column(
+        Boolean,
+        default=True,
+        server_default="true",
+        nullable=False,
+    )
+    last_sync_run_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+    last_offload_run_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+    last_run_summary_json: Mapped[dict[str, Any]] = mapped_column(
+        JSON,
+        default=dict,
+        nullable=False,
+    )

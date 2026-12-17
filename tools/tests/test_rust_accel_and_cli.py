@@ -67,7 +67,8 @@ def test_sf_accel_engine_info() -> None:
 
 
 def test_sf_cli_audit_design() -> None:
-    sf_bin = shutil.which("sf") or str(ROOT_DIR / "tools" / "sf-cli" / "target" / "release" / "sf")
+    local_sf = ROOT_DIR / "tools" / "sf-cli" / "target" / "release" / "sf"
+    sf_bin = str(local_sf) if local_sf.exists() else (shutil.which("sf") or str(local_sf))
     if not Path(sf_bin).exists():
         return
     res = subprocess.run(

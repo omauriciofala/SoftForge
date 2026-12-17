@@ -58,11 +58,13 @@ export interface EditablePersonLinkRow {
 
 export type ExplorerSection =
   | "inicio"
+  | "acervo"
   | "explorador"
   | "meus-arquivos"
   | "compartilhados"
   | "repo"
   | "modulos"
+  | "nuvem"
   | "links"
   | "lixeira";
 

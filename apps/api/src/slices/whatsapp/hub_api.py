@@ -1988,6 +1988,10 @@ async def hub_data_media_download(
 ) -> Response:
     stored = await get_workspace_file_by_code(session, auth.workspace_id, code_or_id)
     await assert_hub_media_readable(session, stored)
+    if not thumb:
+        from src.slices.storage.cloud_tier import ensure_file_local_hydrated
+
+        stored = await ensure_file_local_hydrated(session, stored, touch_access=True)
     return build_efficient_file_response(request, stored, thumb=thumb)
 
 
@@ -2007,6 +2011,10 @@ async def hub_signed_media_stream(
         raise ForbiddenException(message="Token de mídia não pertence a este workspace.")
     await assert_hub_media_readable(session, stored)
     want_thumb = True if token_is_thumb else bool(thumb)
+    if not want_thumb:
+        from src.slices.storage.cloud_tier import ensure_file_local_hydrated
+
+        stored = await ensure_file_local_hydrated(session, stored, touch_access=True)
     return build_efficient_file_response(
         request,
         stored,
