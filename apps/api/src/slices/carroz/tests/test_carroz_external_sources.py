@@ -208,32 +208,22 @@ async def test_carroz_external_sources_batch_mcp_photos_reconcile_and_privacy(
     assert veh2_check.status_code == 200
     assert veh2_check.json()["status"] == "sold"
 
-    # 4. PRIVACIDADE ESTRITA DO MODO INTERMEDIADOR NAS ROTAS PÚBLICAS
-    mkt_resp = await client.get("/api/v1/public/carroz/marketplace")
-    assert mkt_resp.status_code == 200
-    mkt_text = mkt_resp.text
-    assert "Garagem Intermediadora Central" in mkt_text
-    assert "5599988887777" in mkt_text
-    assert "PCar Veículos Secreta LTDA" not in mkt_text
-    assert "5599911112222" not in mkt_text
-    assert "pcarveiculos.com.br" not in mkt_text
-    assert pcar_id not in mkt_text
+    # 4. ROTAS PÚBLICAS DESATIVADAS (403 CARROZ_PUBLIC_DISABLED) & MÍDIA AUTENTICADA
+    for pub_url in (
+        "/api/v1/public/carroz/marketplace",
+        f"/api/v1/public/carroz/stores/{store_slug}",
+        f"/api/v1/public/carroz/stores/{store_slug}/vehicles/{veh1_slug}",
+    ):
+        pub_res = await client.get(pub_url)
+        assert pub_res.status_code == 403
+        assert pub_res.json()["error"] == "CARROZ_PUBLIC_DISABLED"
 
-    store_pub = await client.get(f"/api/v1/public/carroz/stores/{store_slug}")
-    assert store_pub.status_code == 200
-    assert "PCar Veículos Secreta LTDA" not in store_pub.text
-    assert "5599911112222" not in store_pub.text
-
-    detail_pub = await client.get(f"/api/v1/public/carroz/stores/{store_slug}/vehicles/{veh1_slug}")
-    assert detail_pub.status_code == 200
-    detail_json = detail_pub.json()
-    assert detail_json["store"]["whatsapp"] == "5599988887777"
-    assert len(detail_json["photos"]) == 12
-    for pub_photo_url in detail_json["photos"]:
-        assert pub_photo_url.startswith("/api/v1/public/carroz/photos/")
-    assert "PCar Veículos Secreta LTDA" not in detail_pub.text
-    assert "5599911112222" not in detail_pub.text
-    assert "pcarveiculos.com.br" not in detail_pub.text
+    veh1_auth = await client.get(f"/api/v1/workspaces/{ws_id_str}/carroz/vehicles/{veh1_id}", headers=headers)
+    assert veh1_auth.status_code == 200
+    veh1_auth_json = veh1_auth.json()
+    assert len(veh1_auth_json["photos"]) == 12
+    for auth_photo in veh1_auth_json["photos"]:
+        assert auth_photo["url"].startswith(f"/api/v1/workspaces/{ws_id_str}/carroz/photos/")
 
     # 5. Filtro de origem no painel + veículo próprio vs externo
     own_resp = await client.post(
@@ -269,8 +259,8 @@ async def test_carroz_external_sources_batch_mcp_photos_reconcile_and_privacy(
         for v in only_ext.json()
     )
 
-    # 6. Lead público em veículo externo enriquece painel privado com Garagem de Origem
-    lead_pub = await client.post(
+    # 6. Lead público bloqueado (403); lead interno em veículo externo enriquece painel com Garagem de Origem
+    lead_pub_blocked = await client.post(
         "/api/v1/public/carroz/leads",
         json={
             "store_slug": store_slug,
@@ -280,7 +270,20 @@ async def test_carroz_external_sources_batch_mcp_photos_reconcile_and_privacy(
             "message": "Quero fechar na Hilux!",
         },
     )
-    assert lead_pub.status_code == 201
+    assert lead_pub_blocked.status_code == 403
+    assert lead_pub_blocked.json()["error"] == "CARROZ_PUBLIC_DISABLED"
+
+    lead_priv_create = await client.post(
+        f"/api/v1/workspaces/{ws_id_str}/carroz/leads",
+        json={
+            "vehicle_id": veh1_id,
+            "name": "Comprador Interessado",
+            "phone": "99988776655",
+            "message": "Quero fechar na Hilux!",
+        },
+        headers=headers,
+    )
+    assert lead_priv_create.status_code == 201
 
     leads_priv = await client.get(f"/api/v1/workspaces/{ws_id_str}/carroz/leads", headers=headers)
     assert leads_priv.status_code == 200
@@ -720,13 +723,16 @@ async def test_backfill_external_photos_marketplace_photo_priority_and_brand_nor
     assert not bf_mcp.get("isError")
     assert json.loads(bf_mcp["content"][0]["text"])["vehicles_scanned"] == 0
 
-    # Marketplace: veículo com foto (Argo) aparece no topo mesmo sendo mais antigo; marcas normalizadas
+    # Marketplace público retorna 403; listagem autenticada confirma fotos e marcas normalizadas
     mkt = await client.get("/api/v1/public/carroz/marketplace")
-    assert mkt.status_code == 200
-    mkt_json = mkt.json()
-    assert mkt_json["brands"] == ["BYD", "Citroën", "Fiat"]
-    assert mkt_json["items"][0]["model"] == "Argo"
-    assert mkt_json["items"][0]["cover_photo_url"] is not None
-    assert mkt_json["items"][1]["cover_photo_url"] is None
+    assert mkt.status_code == 403
+    assert mkt.json()["error"] == "CARROZ_PUBLIC_DISABLED"
+
+    veh_list = await client.get(f"/api/v1/workspaces/{ws_id_str}/carroz/vehicles", headers=headers)
+    assert veh_list.status_code == 200
+    by_ext_id = {v["external_id"]: v for v in veh_list.json()}
+    assert sorted({v["brand"] for v in veh_list.json()}) == ["BYD", "Citroën", "Fiat"]
+    assert by_ext_id["bf-1"]["cover_photo_url"].startswith(f"/api/v1/workspaces/{ws_id_str}/carroz/photos/")
+    assert by_ext_id["bf-2"]["cover_photo_url"] is None
 
 

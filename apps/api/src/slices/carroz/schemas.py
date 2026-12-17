@@ -4,7 +4,9 @@ import uuid
 from datetime import date, datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
+
+from src.slices.workspaces.models import WorkspaceRole
 
 CarrozStoreStatus = Literal["active", "suspended"]
 CarrozVehicleStatus = Literal["preparation", "available", "reserved", "sold"]
@@ -671,3 +673,50 @@ class CarrozAdminStoreRow(BaseModel):
     vehicles_total: int = 0
     available_total: int = 0
     created_at: datetime
+
+
+# ---------------------------------------------------------------------------
+# Pessoas & Usuários Exclusivos Carroz
+# ---------------------------------------------------------------------------
+
+
+class CarrozPessoaOptionResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    name: str
+    doc_num: str | None = None
+    ct_whatsapp_phone: str | None = None
+    ct_main_email: str | None = None
+    is_customer: bool = False
+    is_seller: bool = False
+
+
+class CarrozUserResponse(BaseModel):
+    user_id: uuid.UUID
+    email: str
+    full_name: str
+    whatsapp_phone: str | None = None
+    role: WorkspaceRole
+    access_suspended: bool = False
+    person_id: uuid.UUID | None = None
+    created_at: datetime
+
+
+class CarrozUserCreate(BaseModel):
+    full_name: str = Field(min_length=2, max_length=160)
+    email: EmailStr
+    whatsapp_phone: str | None = Field(default=None, max_length=40)
+    initial_password: str = Field(min_length=8, max_length=128)
+    role: WorkspaceRole = WorkspaceRole.MEMBER
+
+
+class CarrozUserUpdate(BaseModel):
+    role: WorkspaceRole | None = None
+    suspended: bool | None = None
+    full_name: str | None = Field(default=None, min_length=2, max_length=160)
+    whatsapp_phone: str | None = Field(default=None, max_length=40)
+
+
+class CarrozUserResetPasswordRequest(BaseModel):
+    new_password: str = Field(min_length=8, max_length=128)
