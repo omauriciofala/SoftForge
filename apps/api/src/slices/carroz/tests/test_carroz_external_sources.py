@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import socket
 import uuid
 
 import pytest
@@ -522,7 +523,7 @@ async def test_download_external_photo_bytes_headers_fallback_and_error_reportin
         return httpx.Response(404, text="Not Found", request=request)
 
     transport = httpx.MockTransport(_fake_handler)
-    monkeypatch.setattr(carroz_service.socket, "getaddrinfo", lambda *_args, **_kwargs: [(2, 1, 6, "", ("93.184.216.34", 0))])
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *_args, **_kwargs: [(2, 1, 6, "", ("93.184.216.34", 0))])
 
     errors: list[str] = []
     async with httpx.AsyncClient(transport=transport, follow_redirects=False) as client:

@@ -4,6 +4,7 @@ import uuid
 
 import pytest
 from httpx import AsyncClient
+from sqlalchemy.ext.asyncio import AsyncSession
 
 
 async def _setup_workspace(client: AsyncClient, suffix: str = "a") -> tuple[str, dict[str, str]]:
@@ -130,7 +131,7 @@ async def test_carroz_store_vehicles_photos_costs_and_isolation(client: AsyncCli
 @pytest.mark.asyncio
 async def test_carroz_public_disabled_authenticated_media_sales_tradein_moderation_and_mcp(
     client: AsyncClient,
-    db_session,
+    db_session: AsyncSession,
 ) -> None:
     from sqlalchemy import select
 
