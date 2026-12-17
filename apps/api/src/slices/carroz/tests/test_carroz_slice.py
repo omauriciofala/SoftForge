@@ -78,7 +78,84 @@ async def test_carroz_store_vehicles_photos_costs_and_isolation(client: AsyncCli
     veh_data = veh_resp.json()
     vehicle_id = veh_data["id"]
     assert veh_data["plate"] == "ABC1D23"
+    assert veh_data["brand"] == "TOYOTA"
+    assert veh_data["model"] == "COROLLA"
+    assert veh_data["version"] == "XEI 2.0"
+    assert veh_data["color"] == "Preto"
     assert veh_data["estimated_net_margin_cents"] == 1700000
+
+    # 2b. Normalização em MAIÚSCULAS preservando acentos/aliases (PATCH, troca e filtro case-insensitive)
+    alias_resp = await client.post(
+        f"/api/v1/workspaces/{ws_a}/carroz/vehicles",
+        json={
+            "status": "available",
+            "brand": "citroen",
+            "model": "C3",
+            "version": "1.0 feel",
+            "manufacture_year": 2024,
+            "model_year": 2024,
+            "color": "Cinza",
+            "fuel": "Flex",
+            "transmission": "Manual",
+            "asking_price_cents": 6800000,
+        },
+        headers=headers_a,
+    )
+    assert alias_resp.status_code == 201
+    alias_data = alias_resp.json()
+    assert alias_data["brand"] == "CITROËN"
+    assert alias_data["model"] == "C3"
+    assert alias_data["version"] == "1.0 FEEL"
+    assert alias_data["color"] == "Cinza"
+    assert alias_data["fuel"] == "Flex"
+    assert alias_data["transmission"] == "Manual"
+    assert alias_data["slug"].startswith("citroen-c3-2024")
+
+    upd_alias = await client.patch(
+        f"/api/v1/workspaces/{ws_a}/carroz/vehicles/{alias_data['id']}",
+        json={
+            "brand": "mercedes",
+            "model": "Série 3",
+            "version": "  2.0 turbo  ",
+        },
+        headers=headers_a,
+    )
+    assert upd_alias.status_code == 200
+    assert upd_alias.json()["brand"] == "MERCEDES-BENZ"
+    assert upd_alias.json()["model"] == "SÉRIE 3"
+    assert upd_alias.json()["version"] == "2.0 TURBO"
+
+    filtered_merc = await client.get(
+        f"/api/v1/workspaces/{ws_a}/carroz/vehicles?brand=mercedes",
+        headers=headers_a,
+    )
+    assert filtered_merc.status_code == 200
+    assert any(v["id"] == alias_data["id"] for v in filtered_merc.json())
+
+    # 2c. Garantir que Fiat Cronos Drive 1.3 é salvo em MAIÚSCULAS e filtrável
+    cronos_resp = await client.post(
+        f"/api/v1/workspaces/{ws_a}/carroz/vehicles",
+        json={
+            "status": "available",
+            "brand": "Fiat",
+            "model": "Cronos Drive",
+            "version": "1.3",
+            "manufacture_year": 2023,
+            "model_year": 2024,
+            "asking_price_cents": 8200000,
+        },
+        headers=headers_a,
+    )
+    assert cronos_resp.status_code == 201
+    assert cronos_resp.json()["brand"] == "FIAT"
+    assert cronos_resp.json()["model"] == "CRONOS DRIVE"
+    assert cronos_resp.json()["version"] == "1.3"
+    filtered_fiat = await client.get(
+        f"/api/v1/workspaces/{ws_a}/carroz/vehicles?brand=fiat",
+        headers=headers_a,
+    )
+    assert filtered_fiat.status_code == 200
+    assert any(v["id"] == cronos_resp.json()["id"] for v in filtered_fiat.json())
 
     # 3. Upload de foto via Storage e definição de capa
     photo_1 = await client.post(
@@ -308,6 +385,9 @@ async def test_carroz_public_disabled_authenticated_media_sales_tradein_moderati
     assert sale_data["commission_cents"] == 250000
     assert sale_data["net_margin_cents"] == 14300000 - 12800000 - 250000
     assert sale_data["trade_in_vehicle"]["status"] == "preparation"
+    assert sale_data["trade_in_vehicle"]["brand"] == "CHEVROLET"
+    assert sale_data["trade_in_vehicle"]["model"] == "ONIX"
+    assert sale_data["trade_in_vehicle"]["version"] == "LTZ 1.0 TURBO"
     assert sale_data["trade_in_vehicle"]["acquisition_cost_cents"] == 6200000
     assert sale_data["trade_in_vehicle"]["origin_sale_id"] == sale_data["id"]
 

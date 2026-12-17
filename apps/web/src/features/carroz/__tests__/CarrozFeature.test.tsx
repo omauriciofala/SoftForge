@@ -180,7 +180,7 @@ describe("Carroz — App Interno SoftForge (sf-design) e Moderação Global SaaS
     renderWithProviders(<CarrozView />, "/carroz/painel");
 
     await waitFor(() => {
-      expect(screen.getByText(/Honda Civic Touring/)).toBeInTheDocument();
+      expect(screen.getByText(/HONDA CIVIC TOURING/)).toBeInTheDocument();
     });
     expect(screen.getByText("Disponível")).toBeInTheDocument();
 
@@ -241,6 +241,19 @@ describe("Carroz — App Interno SoftForge (sf-design) e Moderação Global SaaS
 
     const img = await screen.findByAltText("Foto do veículo");
     expect(img).toHaveAttribute("src", "/api/v1/workspaces/ws-carroz-1/files/sf-1/content");
+
+    const brandInput = screen.getByPlaceholderText("TOYOTA") as HTMLInputElement;
+    const modelInput = screen.getByPlaceholderText("COROLLA") as HTMLInputElement;
+    const versionInput = screen.getByPlaceholderText("XEI 2.0 FLEX") as HTMLInputElement;
+    expect(brandInput.value).toBe("HONDA");
+    expect(modelInput.value).toBe("CIVIC");
+
+    fireEvent.change(brandInput, { target: { value: "Fiat" } });
+    fireEvent.change(modelInput, { target: { value: "Cronos Drive" } });
+    fireEvent.change(versionInput, { target: { value: "1.3 flex" } });
+    expect(brandInput.value).toBe("FIAT");
+    expect(modelInput.value).toBe("CRONOS DRIVE");
+    expect(versionInput.value).toBe("1.3 FLEX");
   });
 
   it("renderiza aba Vitrines Externas, cadastro em lote, Importação Assistida WAF e Garagem de Origem nos leads", async () => {
@@ -371,14 +384,14 @@ describe("Carroz — App Interno SoftForge (sf-design) e Moderação Global SaaS
     renderWithProviders(<CarrozView />, "/carroz/painel");
 
     await waitFor(() => {
-      expect(screen.getByText(/Volkswagen Polo/)).toBeInTheDocument();
-      expect(screen.getByText(/Toyota Hilux/)).toBeInTheDocument();
+      expect(screen.getByText(/VOLKSWAGEN POLO/)).toBeInTheDocument();
+      expect(screen.getByText(/TOYOTA HILUX/)).toBeInTheDocument();
     });
 
     // Filtro de origem no Estoque
     fireEvent.click(screen.getByRole("button", { name: "Estoque Próprio" }));
-    expect(screen.getByText(/Volkswagen Polo/)).toBeInTheDocument();
-    expect(screen.queryByText(/Toyota Hilux/)).not.toBeInTheDocument();
+    expect(screen.getByText(/VOLKSWAGEN POLO/)).toBeInTheDocument();
+    expect(screen.queryByText(/TOYOTA HILUX/)).not.toBeInTheDocument();
 
     // Aba Vitrines Externas + Bloqueada WAF + Cadastro em Lote
     const vitrinesTabBtn = screen
