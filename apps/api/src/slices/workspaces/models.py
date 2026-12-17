@@ -66,6 +66,7 @@ class WorkspaceMember(Base):
         nullable=False,
     )
     custom_role_key: Mapped[str | None] = mapped_column(String(60), nullable=True, index=True)
+    allowed_modules: Mapped[list[str] | None] = mapped_column(JSON, nullable=True, default=None)
     open_tabs: Mapped[list[dict[str, Any]]] = mapped_column(
         JSON,
         default=list,
@@ -105,6 +106,7 @@ class WorkspaceInvite(Base):
         nullable=False,
     )
     custom_role_key: Mapped[str | None] = mapped_column(String(60), nullable=True)
+    allowed_modules: Mapped[list[str] | None] = mapped_column(JSON, nullable=True, default=None)
     token: Mapped[str] = mapped_column(String(64), unique=True, index=True, nullable=False)
     status: Mapped[str] = mapped_column(String(20), default="pending", nullable=False, index=True)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)

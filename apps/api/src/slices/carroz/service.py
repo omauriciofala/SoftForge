@@ -24,8 +24,9 @@ from sqlalchemy.orm import selectinload
 
 from src.core.errors import AppException, ForbiddenException, NotFoundException
 from src.core.slugs import generate_unique_slug, slugify_kebab
+from src.slices.auth.models import User
 from src.slices.auth.schemas import TokenResponse, UserRegisterRequest
-from src.slices.auth.service import create_tokens_for_user, create_user
+from src.slices.auth.service import create_tokens_for_user, create_user, get_user_by_email
 from src.slices.carroz.models import (
     CarrozExternalSource,
     CarrozLead,
@@ -49,6 +50,7 @@ from src.slices.carroz.schemas import (
     CarrozLeadCreate,
     CarrozLeadResponse,
     CarrozLeadUpdate,
+    CarrozPessoaOptionResponse,
     CarrozProposalCreate,
     CarrozProposalResponse,
     CarrozProposalUpdate,
@@ -63,6 +65,10 @@ from src.slices.carroz.schemas import (
     CarrozSaleResponse,
     CarrozStoreResponse,
     CarrozStoreUpdate,
+    CarrozUserCreate,
+    CarrozUserResetPasswordRequest,
+    CarrozUserResponse,
+    CarrozUserUpdate,
     CarrozVehicleCostCreate,
     CarrozVehicleCostResponse,
     CarrozVehicleCostsSummaryResponse,
@@ -77,22 +83,35 @@ from src.slices.pessoas.schemas import PessoasPersonCreate
 from src.slices.pessoas.service import pessoas_service
 from src.slices.storage.core_io import get_stored_file, upload_workspace_file
 from src.slices.storage.models import StoredFile
-from src.slices.workspaces.models import Workspace
-from src.slices.workspaces.schemas import WorkspaceCreate
-from src.slices.workspaces.service import create_workspace
+from src.slices.workspaces.dependencies import normalize_allowed_modules
+from src.slices.workspaces.models import Workspace, WorkspaceMember, WorkspaceRole
+from src.slices.workspaces.schemas import AddMemberRequest, UpdateMemberRoleRequest, WorkspaceCreate
+from src.slices.workspaces.service import (
+    add_workspace_member,
+    create_workspace,
+    get_workspace,
+    remove_workspace_member,
+    reset_workspace_member_password,
+    sync_workspace_members_with_persons,
+    update_workspace_member_role,
+)
 
 logger = logging.getLogger(__name__)
 
 
-def _build_photo_response(photo: CarrozVehiclePhoto) -> CarrozVehiclePhotoResponse:
+def _build_photo_response(
+    photo: CarrozVehiclePhoto,
+    workspace_id: uuid.UUID,
+) -> CarrozVehiclePhotoResponse:
+    auth_url = f"/api/v1/workspaces/{workspace_id}/carroz/photos/{photo.id}"
     return CarrozVehiclePhotoResponse(
         id=photo.id,
         vehicle_id=photo.vehicle_id,
         stored_file_id=photo.stored_file_id,
         sort_order=photo.sort_order,
         is_cover=photo.is_cover,
-        url=f"/api/v1/storage/files/{photo.stored_file_id}/download",
-        public_url=f"/api/v1/public/carroz/photos/{photo.id}",
+        url=auth_url,
+        public_url=auth_url,
         created_at=photo.created_at,
     )
 
@@ -122,14 +141,18 @@ def _format_external_source_summary(
     )
 
 
-def map_vehicle_to_response(vehicle: CarrozVehicle) -> CarrozVehicleResponse:
+def map_vehicle_to_response(
+    vehicle: CarrozVehicle,
+    *,
+    include_financials: bool = True,
+) -> CarrozVehicleResponse:
     photos_sorted = sorted(
         vehicle.photos or [],
         key=lambda p: (0 if p.is_cover else 1, p.sort_order, p.created_at),
     )
-    photo_items = [_build_photo_response(p) for p in photos_sorted]
+    photo_items = [_build_photo_response(p, vehicle.workspace_id) for p in photos_sorted]
     prep_costs, total_cost, margin = _compute_vehicle_financials(vehicle)
-    cover_url = photo_items[0].public_url if photo_items else None
+    cover_url = photo_items[0].url if photo_items else None
     ext_source: CarrozExternalSource | None = None
     if "external_source" not in sa_inspect(vehicle).unloaded:
         ext_source = vehicle.external_source
@@ -156,10 +179,10 @@ def map_vehicle_to_response(vehicle: CarrozVehicle) -> CarrozVehicleResponse:
         fipe_price_cents=vehicle.fipe_price_cents,
         fipe_reference_month=vehicle.fipe_reference_month,
         asking_price_cents=vehicle.asking_price_cents,
-        acquisition_cost_cents=vehicle.acquisition_cost_cents,
-        preparation_costs_cents=prep_costs,
-        total_cost_cents=total_cost,
-        estimated_net_margin_cents=margin,
+        acquisition_cost_cents=vehicle.acquisition_cost_cents if include_financials else 0,
+        preparation_costs_cents=prep_costs if include_financials else 0,
+        total_cost_cents=total_cost if include_financials else 0,
+        estimated_net_margin_cents=margin if include_financials else 0,
         description=vehicle.description,
         origin_sale_id=vehicle.origin_sale_id,
         external_source_id=vehicle.external_source_id,
@@ -176,7 +199,7 @@ def map_vehicle_to_response(vehicle: CarrozVehicle) -> CarrozVehicleResponse:
 
 
 def map_store_to_response(store: CarrozStore) -> CarrozStoreResponse:
-    logo_url = f"/api/v1/public/carroz/stores/{store.slug}/logo" if store.logo_file_id else None
+    logo_url = f"/api/v1/workspaces/{store.workspace_id}/carroz/store/logo" if store.logo_file_id else None
     return CarrozStoreResponse(
         id=store.id,
         workspace_id=store.workspace_id,
@@ -1564,6 +1587,289 @@ async def get_public_vehicle_detail(
     )
 
 
+async def resolve_workspace_photo_file(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    photo_id: uuid.UUID,
+) -> StoredFile:
+    stmt = (
+        select(CarrozVehiclePhoto)
+        .join(CarrozVehicle, CarrozVehiclePhoto.vehicle_id == CarrozVehicle.id)
+        .where(
+            CarrozVehiclePhoto.id == photo_id,
+            CarrozVehicle.workspace_id == workspace_id,
+        )
+    )
+    photo = (await session.execute(stmt)).scalar_one_or_none()
+    if not photo:
+        raise NotFoundException(message="Foto do veículo não encontrada neste workspace.")
+    return await get_stored_file(session, photo.stored_file_id)
+
+
+async def resolve_workspace_store_logo_file(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+) -> StoredFile:
+    store = (
+        await session.execute(
+            select(CarrozStore).where(CarrozStore.workspace_id == workspace_id)
+        )
+    ).scalar_one_or_none()
+    if not store or not store.logo_file_id:
+        raise NotFoundException(message="Logo da revenda não encontrado neste workspace.")
+    return await get_stored_file(session, store.logo_file_id)
+
+
+async def list_carroz_pessoas(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+) -> list[CarrozPessoaOptionResponse]:
+    rows = (
+        await session.scalars(
+            select(PessoasPerson)
+            .where(
+                PessoasPerson.workspace_id == workspace_id,
+                PessoasPerson.is_trashed.is_(False),
+            )
+            .order_by(PessoasPerson.name.asc())
+        )
+    ).all()
+    return [CarrozPessoaOptionResponse.model_validate(p) for p in rows]
+
+
+def _is_carroz_only_member(member: WorkspaceMember, owner_id: uuid.UUID) -> bool:
+    if member.user_id == owner_id or member.role == WorkspaceRole.OWNER:
+        return False
+    return normalize_allowed_modules(member.allowed_modules) == ["carroz"]
+
+
+def _build_carroz_user_response(
+    member: WorkspaceMember,
+    user: User,
+    person: PessoasPerson | None,
+) -> CarrozUserResponse:
+    suspended = bool(
+        person is not None and (person.is_trashed or person.status in ("blocked", "inactive"))
+    )
+    return CarrozUserResponse(
+        user_id=user.id,
+        email=user.email,
+        full_name=user.full_name,
+        whatsapp_phone=person.ct_whatsapp_phone if person is not None else None,
+        role=member.role,
+        access_suspended=suspended,
+        person_id=person.id if person is not None else None,
+        created_at=member.created_at,
+    )
+
+
+async def list_carroz_users(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+) -> list[CarrozUserResponse]:
+    ws = await get_workspace(session, workspace_id)
+    persons_by_user = await sync_workspace_members_with_persons(session, workspace_id)
+    stmt = (
+        select(WorkspaceMember, User)
+        .join(User, WorkspaceMember.user_id == User.id)
+        .where(WorkspaceMember.workspace_id == workspace_id)
+        .order_by(WorkspaceMember.created_at.asc())
+    )
+    rows = (await session.execute(stmt)).all()
+    items: list[CarrozUserResponse] = []
+    for member, user in rows:
+        if not _is_carroz_only_member(member, ws.owner_id):
+            continue
+        items.append(_build_carroz_user_response(member, user, persons_by_user.get(user.id)))
+    return items
+
+
+async def create_carroz_user(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    req: CarrozUserCreate,
+) -> CarrozUserResponse:
+    if req.role == WorkspaceRole.OWNER:
+        raise AppException(
+            message="Usuários exclusivos do Carroz não podem receber papel Owner.",
+            status_code=400,
+            code="INVALID_CARROZ_USER_ROLE",
+        )
+    ws = await get_workspace(session, workspace_id)
+    clean_email = req.email.lower().strip()
+    existing_user = await get_user_by_email(session, clean_email)
+    if existing_user is not None:
+        existing_member = (
+            await session.execute(
+                select(WorkspaceMember).where(
+                    WorkspaceMember.workspace_id == workspace_id,
+                    WorkspaceMember.user_id == existing_user.id,
+                )
+            )
+        ).scalar_one_or_none()
+        if existing_member is not None:
+            if not _is_carroz_only_member(existing_member, ws.owner_id):
+                raise ForbiddenException(
+                    message="Este e-mail pertence a um usuário interno do SoftForge e não pode ser gerenciado pelo painel Carroz."
+                )
+            raise AppException(
+                message="Este usuário já está cadastrado neste módulo Carroz.",
+                status_code=409,
+                code="MEMBER_ALREADY_EXISTS",
+            )
+
+    added = await add_workspace_member(
+        session,
+        workspace_id,
+        AddMemberRequest(
+            email=clean_email,
+            role=req.role,
+            person_name=req.full_name.strip(),
+            person_whatsapp_phone=req.whatsapp_phone.strip() if req.whatsapp_phone else None,
+            person_is_employee=True,
+            initial_password=req.initial_password,
+            allowed_modules=["carroz"],
+        ),
+    )
+    await session.flush()
+    return CarrozUserResponse(
+        user_id=added.user_id,
+        email=str(added.email),
+        full_name=added.full_name,
+        whatsapp_phone=req.whatsapp_phone.strip() if req.whatsapp_phone else None,
+        role=added.role,
+        access_suspended=added.access_suspended,
+        person_id=added.person_id,
+        created_at=added.created_at,
+    )
+
+
+async def _get_carroz_only_member_or_error(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    target_user_id: uuid.UUID,
+) -> tuple[Workspace, WorkspaceMember, User, PessoasPerson | None]:
+    ws = await get_workspace(session, workspace_id)
+    row = (
+        await session.execute(
+            select(WorkspaceMember, User)
+            .join(User, WorkspaceMember.user_id == User.id)
+            .where(
+                WorkspaceMember.workspace_id == workspace_id,
+                WorkspaceMember.user_id == target_user_id,
+            )
+        )
+    ).first()
+    if row is None:
+        raise NotFoundException(message="Usuário do Carroz não encontrado neste workspace.")
+    member, user = row
+    if not _is_carroz_only_member(member, ws.owner_id):
+        raise ForbiddenException(
+            message="Usuários do SoftForge ou proprietário (Owner) só podem ser gerenciados em Pessoas > Usuários do SoftForge."
+        )
+    person = await session.scalar(
+        select(PessoasPerson).where(
+            PessoasPerson.workspace_id == workspace_id,
+            PessoasPerson.user_id == target_user_id,
+        )
+    )
+    return ws, member, user, person
+
+
+async def update_carroz_user(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    target_user_id: uuid.UUID,
+    req: CarrozUserUpdate,
+    operator_user: User,
+) -> CarrozUserResponse:
+    if req.role == WorkspaceRole.OWNER:
+        raise AppException(
+            message="Usuários exclusivos do Carroz não podem ser promovidos a Owner.",
+            status_code=400,
+            code="INVALID_CARROZ_USER_ROLE",
+        )
+    _ws, member, user, person = await _get_carroz_only_member_or_error(
+        session, workspace_id, target_user_id
+    )
+
+    if req.role is not None:
+        await update_workspace_member_role(
+            session,
+            workspace_id,
+            target_user_id,
+            UpdateMemberRoleRequest(
+                role=req.role,
+                allowed_modules=["carroz"],
+                reactivate_person_access=(req.suspended is False),
+            ),
+            operator_user,
+        )
+        await session.refresh(member)
+
+    if req.full_name is not None:
+        clean_name = req.full_name.strip()
+        if clean_name:
+            user.full_name = clean_name
+            session.add(user)
+            if person is not None:
+                person.name = clean_name
+                session.add(person)
+
+    if "whatsapp_phone" in req.model_fields_set and person is not None:
+        person.ct_whatsapp_phone = req.whatsapp_phone.strip() if req.whatsapp_phone else None
+        session.add(person)
+
+    if req.suspended is not None and person is not None:
+        if req.suspended:
+            person.status = "inactive"
+        else:
+            person.status = "active"
+            person.is_trashed = False
+            person.deleted_at = None
+            person.deleted_by_name = None
+            person.is_user = True
+        session.add(person)
+
+    await session.commit()
+    await session.refresh(member)
+    await session.refresh(user)
+    if person is not None:
+        await session.refresh(person)
+    return _build_carroz_user_response(member, user, person)
+
+
+async def reset_carroz_user_password(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    target_user_id: uuid.UUID,
+    req: CarrozUserResetPasswordRequest,
+    operator_user: User,
+) -> CarrozUserResponse:
+    _ws, member, user, person = await _get_carroz_only_member_or_error(
+        session, workspace_id, target_user_id
+    )
+    await reset_workspace_member_password(
+        session,
+        workspace_id,
+        target_user_id,
+        req.new_password,
+        operator_user,
+    )
+    await session.refresh(member)
+    await session.refresh(user)
+    return _build_carroz_user_response(member, user, person)
+
+
+async def delete_carroz_user(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    target_user_id: uuid.UUID,
+) -> None:
+    await _get_carroz_only_member_or_error(session, workspace_id, target_user_id)
+    await remove_workspace_member(session, workspace_id, target_user_id)
+
+
 async def resolve_public_photo_file(
     session: AsyncSession,
     photo_id: uuid.UUID,
@@ -1837,7 +2143,9 @@ _IGNORED_IMAGE_URL_PATTERNS = (
     "social-share",
     "/fabricantes/",
     "static.autocerto.com",
-    "static.autoconf.com.br/common/",
+    "static.autoconf.com.br",
+    "/partners/",
+    "facebook.com/tr",
     "assets.autoconf.net.br/sites/",
     "/images/icons/",
     "/assets/img/",

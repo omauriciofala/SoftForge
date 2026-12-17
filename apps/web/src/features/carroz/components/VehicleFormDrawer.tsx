@@ -603,7 +603,7 @@ export const VehicleFormDrawer: React.FC<VehicleFormDrawerProps> = ({
                   className="relative group rounded-md border border-border overflow-hidden bg-muted aspect-[4/3]"
                 >
                   <img
-                    src={photo.public_url || photo.url}
+                    src={photo.url || photo.public_url || undefined}
                     alt="Foto do veículo"
                     className="h-full w-full object-cover"
                   />

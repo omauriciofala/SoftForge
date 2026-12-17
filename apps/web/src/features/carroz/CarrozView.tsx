@@ -15,7 +15,6 @@ import { DataTableCard, EmptyState } from "@/components/ui/data-table-card";
 import { Input } from "@/components/ui/input";
 import { ListingFilters } from "@/components/ui/listing-filters";
 import { ListingHeader } from "@/components/ui/listing-header";
-import { Switch } from "@/components/ui/switch";
 import { useAuth } from "@/features/auth/AuthContext";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
 import {
@@ -111,7 +110,6 @@ export const CarrozView: React.FC<CarrozViewProps> = ({
   const [storeState, setStoreState] = useState("");
   const [storeAddress, setStoreAddress] = useState("");
   const [storeDesc, setStoreDesc] = useState("");
-  const [storeVisible, setStoreVisible] = useState(true);
   const [savingStore, setSavingStore] = useState(false);
 
   const loadAll = async () => {
@@ -134,7 +132,6 @@ export const CarrozView: React.FC<CarrozViewProps> = ({
       setStoreState(st.state || "");
       setStoreAddress(st.address || "");
       setStoreDesc(st.description || "");
-      setStoreVisible(st.is_marketplace_visible);
       setVehicles(vehs);
       setExternalSources(extSrcs);
       setLeads(lds);
@@ -182,7 +179,6 @@ export const CarrozView: React.FC<CarrozViewProps> = ({
         state: storeState.trim().toUpperCase() || null,
         address: storeAddress.trim() || null,
         description: storeDesc.trim() || null,
-        is_marketplace_visible: storeVisible,
       });
       setStore(updated);
       setNotice("Dados da revenda salvos.");
@@ -427,16 +423,6 @@ export const CarrozView: React.FC<CarrozViewProps> = ({
                               Vender
                             </ActionMenuItem>
                           )}
-                          {veh.status === "available" && store?.slug && (
-                            <ActionMenuItem
-                              icon={<IconExternalLink size={14} />}
-                              onClick={() =>
-                                window.open(`/${store.slug}/${veh.slug}`, "_blank", "noopener")
-                              }
-                            >
-                              Vitrine
-                            </ActionMenuItem>
-                          )}
                           {veh.status !== "sold" && (
                             <ActionMenuItem
                               icon={<IconTrash size={14} />}
@@ -545,7 +531,7 @@ export const CarrozView: React.FC<CarrozViewProps> = ({
               />
             </div>
             <div>
-              <label className="block text-xs font-medium mb-1">Slug público</label>
+              <label className="block text-xs font-medium mb-1">Slug</label>
               <Input
                 required
                 value={storeSlug}
@@ -601,11 +587,6 @@ export const CarrozView: React.FC<CarrozViewProps> = ({
               onChange={(e) => setStoreDesc(e.target.value)}
               className="w-full rounded-md border border-input bg-background px-3 py-2 text-xs"
             />
-          </div>
-
-          <div className="flex items-center justify-between pt-1">
-            <span className="text-xs font-medium">Exibir no marketplace geral</span>
-            <Switch checked={storeVisible} onCheckedChange={setStoreVisible} />
           </div>
 
           <div className="flex justify-end">

@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef } from "react";
-import { IconBolt, IconBook } from "@tabler/icons-react";
+import { IconBolt, IconBook, IconCar, IconExternalLink, IconLogout } from "@tabler/icons-react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { I18nProvider, LanguageSwitcher } from "./core/i18n";
 import { RouterProvider, updateDocumentFavicon, useRouter } from "./core/router";
@@ -13,9 +13,9 @@ import {
 import { AuthProvider, useAuth } from "./features/auth/AuthContext";
 import { AppVersionUpdateBanner } from "./components/AppVersionUpdateBanner";
 import { ErrorBoundary } from "./components/ErrorBoundary";
-import { useGlobalSaveShortcut } from "./components/ui/button";
+import { Button, useGlobalSaveShortcut } from "./components/ui/button";
 import { AuthForms } from "./features/auth/AuthForms";
-import { WorkspaceProvider } from "./features/workspaces/WorkspaceContext";
+import { useWorkspaces, WorkspaceProvider } from "./features/workspaces/WorkspaceContext";
 
 const LazyDashboardLayout = React.lazy(() =>
   import("./features/dashboard/DashboardLayout").then((m) => ({
@@ -88,6 +88,25 @@ function resolveDocsPortalOriginFromWindow(): string | null {
   }
   return `${protocol}//docs.${host}`;
 }
+
+export function resolveCarrozOriginFromWindow(): string {
+  if (typeof window === "undefined") return "http://localhost:5175";
+  const host = (window.location.hostname || "").trim().toLowerCase();
+  const protocol = window.location.protocol || "https:";
+  if (!host || host === "localhost" || host === "127.0.0.1") {
+    return "http://localhost:5175";
+  }
+  if (host.startsWith("dev-sf.") || host.startsWith("dev-softforge.")) {
+    return `${protocol}//${host.replace(/^dev-(?:sf|softforge)\./, "dev-carroz.")}`;
+  }
+  if (host.startsWith("sf.") || host.startsWith("softforge.")) {
+    return `${protocol}//${host.replace(/^(?:sf|softforge)\./, "carroz.")}`;
+  }
+  if (host.startsWith("dev-")) {
+    return `${protocol}//dev-carroz.${host.slice(4)}`;
+  }
+  return `${protocol}//carroz.${host}`;
+}
 const REDIRECT_STORAGE_KEY = "softforge_redirect_after_login";
 
 function extractAutoCadastroToken(pathname: string, search: string): string | null {
@@ -131,8 +150,77 @@ const LoadingScreen: React.FC<{ label?: string }> = ({ label = "Iniciando SoftFo
   </div>
 );
 
-const AuthenticatedShell: React.FC<{ onOpenDocs: () => void }> = ({ onOpenDocs }) => {
+export const AuthenticatedShell: React.FC<{ onOpenDocs: () => void }> = ({ onOpenDocs }) => {
+  const { user, logout } = useAuth();
+  const { workspaces, hasInitialized, isLoading } = useWorkspaces();
   const { isThemeReady } = useTheme();
+
+  if (!hasInitialized || (isLoading && workspaces.length === 0)) {
+    return <LoadingScreen />;
+  }
+
+  const isCarrozOnlyRestricted = Boolean(
+    user &&
+      !user.is_superuser &&
+      workspaces.length > 0 &&
+      workspaces.every(
+        (ws) =>
+          ws.role !== "owner" &&
+          Array.isArray(ws.allowed_modules) &&
+          ws.allowed_modules.length > 0
+      )
+  );
+
+  if (isCarrozOnlyRestricted) {
+    const carrozOrigin = resolveCarrozOriginFromWindow();
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-background p-6">
+        <div className="w-full max-w-md rounded-lg border border-border bg-card p-6 shadow-xs space-y-5">
+          <div className="flex items-start gap-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md bg-primary/10 text-primary">
+              <IconCar size={20} stroke={1.75} />
+            </div>
+            <div className="space-y-1">
+              <h1 className="text-lg font-bold tracking-tight text-foreground">
+                Acesso restrito ao módulo Carroz
+              </h1>
+              <p className="text-xs leading-relaxed text-muted-foreground">
+                Esta conta possui acesso exclusivo ao Carroz e não tem permissão para acessar o
+                painel geral do SoftForge.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 pt-1">
+            <Button
+              type="button"
+              size="sm"
+              className="gap-1.5"
+              onClick={() => {
+                window.location.href = carrozOrigin;
+              }}
+            >
+              <IconExternalLink size={15} stroke={1.75} />
+              <span>Abrir Carroz</span>
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="gap-1.5"
+              onClick={() => {
+                void logout();
+              }}
+            >
+              <IconLogout size={15} stroke={1.75} />
+              <span>Sair / Trocar conta</span>
+            </Button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   if (!isThemeReady) {
     return <LoadingScreen />;
   }

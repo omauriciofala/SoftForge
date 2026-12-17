@@ -7,8 +7,8 @@ from fastapi import APIRouter, Depends, File, Form, Query, Request, Response, Up
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.database import get_db
+from src.core.errors import AppException
 from src.core.ratelimit import check_rate_limit
-from src.slices.auth.cookies import set_auth_cookies
 from src.slices.auth.dependencies import get_current_user
 from src.slices.auth.models import User
 from src.slices.carroz.schemas import (
@@ -27,6 +27,7 @@ from src.slices.carroz.schemas import (
     CarrozLeadCreate,
     CarrozLeadResponse,
     CarrozLeadUpdate,
+    CarrozPessoaOptionResponse,
     CarrozProposalCreate,
     CarrozProposalResponse,
     CarrozProposalUpdate,
@@ -41,6 +42,10 @@ from src.slices.carroz.schemas import (
     CarrozSaleResponse,
     CarrozStoreResponse,
     CarrozStoreUpdate,
+    CarrozUserCreate,
+    CarrozUserResetPasswordRequest,
+    CarrozUserResponse,
+    CarrozUserUpdate,
     CarrozVehicleCostCreate,
     CarrozVehicleCostResponse,
     CarrozVehicleCostsSummaryResponse,
@@ -59,12 +64,13 @@ from src.slices.carroz.service import (
     attach_or_upload_vehicle_photo,
     backfill_external_source_photos,
     close_vehicle_sale,
+    create_carroz_user,
     create_external_source,
     create_external_sources_batch,
     create_lead,
     create_proposal,
-    create_public_lead,
     create_vehicle,
+    delete_carroz_user,
     delete_external_source,
     delete_lead,
     delete_vehicle,
@@ -73,10 +79,9 @@ from src.slices.carroz.service import (
     dispatch_external_source_sync,
     ensure_superuser,
     get_or_create_workspace_store,
-    get_public_marketplace,
-    get_public_store_detail,
-    get_public_vehicle_detail,
     get_vehicle,
+    list_carroz_pessoas,
+    list_carroz_users,
     list_external_sources,
     list_leads,
     list_proposals,
@@ -85,9 +90,10 @@ from src.slices.carroz.service import (
     list_vehicles,
     map_store_to_response,
     map_vehicle_to_response,
-    public_signup_store,
-    resolve_public_photo_file,
-    resolve_public_store_logo_file,
+    reset_carroz_user_password,
+    resolve_workspace_photo_file,
+    resolve_workspace_store_logo_file,
+    update_carroz_user,
     update_external_source,
     update_lead,
     update_proposal,
@@ -158,7 +164,6 @@ async def list_carroz_vehicles_endpoint(
     origin: VehicleOriginFilter | None = Query(default=None),
     external_source_id: uuid.UUID | None = Query(default=None),
 ) -> list[CarrozVehicleResponse]:
-    _ = membership
     vehicles = await list_vehicles(
         session,
         workspace_id,
@@ -168,7 +173,8 @@ async def list_carroz_vehicles_endpoint(
         origin=origin,
         external_source_id=external_source_id,
     )
-    return [map_vehicle_to_response(v) for v in vehicles]
+    include_financials = membership.role != WorkspaceRole.VIEWER
+    return [map_vehicle_to_response(v, include_financials=include_financials) for v in vehicles]
 
 
 @router.post(
@@ -199,9 +205,9 @@ async def get_carroz_vehicle_endpoint(
     membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.VIEWER))],
     session: Annotated[AsyncSession, Depends(get_db)],
 ) -> CarrozVehicleResponse:
-    _ = membership
     vehicle = await get_vehicle(session, workspace_id, vehicle_id)
-    return map_vehicle_to_response(vehicle)
+    include_financials = membership.role != WorkspaceRole.VIEWER
+    return map_vehicle_to_response(vehicle, include_financials=include_financials)
 
 
 @router.patch(
@@ -270,7 +276,56 @@ async def upload_carroz_vehicle_photo_endpoint(
         data=raw_bytes,
         is_cover=is_cover,
     )
-    return _build_photo_response(photo)
+    return _build_photo_response(photo, workspace_id)
+
+
+@router.get(
+    "/workspaces/{workspace_id}/carroz/photos/{photo_id}",
+    summary="Servir foto autenticada de veículo da revenda",
+)
+async def get_carroz_workspace_photo_endpoint(
+    workspace_id: uuid.UUID,
+    photo_id: uuid.UUID,
+    request: Request,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.VIEWER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+    thumb: bool = Query(default=False),
+) -> Response:
+    _ = membership
+    stored_file = await resolve_workspace_photo_file(session, workspace_id, photo_id)
+    if not thumb:
+        from src.slices.storage.cloud_tier import ensure_file_local_hydrated
+
+        stored_file = await ensure_file_local_hydrated(session, stored_file, touch_access=True)
+    return build_efficient_file_response(
+        request,
+        stored_file,
+        thumb=thumb,
+        cache_control="private, max-age=604800",
+    )
+
+
+@router.get(
+    "/workspaces/{workspace_id}/carroz/store/logo",
+    summary="Servir logo autenticado da revenda",
+)
+async def get_carroz_workspace_store_logo_endpoint(
+    workspace_id: uuid.UUID,
+    request: Request,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.VIEWER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> Response:
+    _ = membership
+    stored_file = await resolve_workspace_store_logo_file(session, workspace_id)
+    from src.slices.storage.cloud_tier import ensure_file_local_hydrated
+
+    stored_file = await ensure_file_local_hydrated(session, stored_file, touch_access=True)
+    return build_efficient_file_response(
+        request,
+        stored_file,
+        thumb=False,
+        cache_control="private, max-age=604800",
+    )
 
 
 @router.patch(
@@ -288,7 +343,7 @@ async def update_carroz_vehicle_photo_endpoint(
 ) -> CarrozVehiclePhotoResponse:
     _ = membership
     photo = await update_vehicle_photo(session, workspace_id, vehicle_id, photo_id, req)
-    return _build_photo_response(photo)
+    return _build_photo_response(photo, workspace_id)
 
 
 @router.delete(
@@ -320,7 +375,7 @@ async def delete_carroz_vehicle_photo_endpoint(
 async def list_carroz_vehicle_costs_endpoint(
     workspace_id: uuid.UUID,
     vehicle_id: uuid.UUID,
-    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.VIEWER))],
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
     session: Annotated[AsyncSession, Depends(get_db)],
 ) -> CarrozVehicleCostsSummaryResponse:
     _ = membership
@@ -494,7 +549,7 @@ async def update_carroz_proposal_endpoint(
 )
 async def list_carroz_sales_endpoint(
     workspace_id: uuid.UUID,
-    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.VIEWER))],
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
     session: Annotated[AsyncSession, Depends(get_db)],
 ) -> list[CarrozSaleResponse]:
     _ = membership
@@ -679,17 +734,122 @@ async def backfill_carroz_external_source_photos_endpoint(
 
 
 # ---------------------------------------------------------------------------
-# Vitrine Pública & Cadastro Self-Service (`/api/v1/public/carroz/*`)
+# Pessoas & Usuários Exclusivos do Carroz
 # ---------------------------------------------------------------------------
+
+
+@router.get(
+    "/workspaces/{workspace_id}/carroz/pessoas",
+    response_model=list[CarrozPessoaOptionResponse],
+    summary="Listar pessoas do workspace para fechamento de venda no Carroz",
+)
+async def list_carroz_pessoas_endpoint(
+    workspace_id: uuid.UUID,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> list[CarrozPessoaOptionResponse]:
+    _ = membership
+    return await list_carroz_pessoas(session, workspace_id)
+
+
+@router.get(
+    "/workspaces/{workspace_id}/carroz/users",
+    response_model=list[CarrozUserResponse],
+    summary="Listar usuários restritos ao módulo Carroz",
+)
+async def list_carroz_users_endpoint(
+    workspace_id: uuid.UUID,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> list[CarrozUserResponse]:
+    _ = membership
+    return await list_carroz_users(session, workspace_id)
+
+
+@router.post(
+    "/workspaces/{workspace_id}/carroz/users",
+    response_model=CarrozUserResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Criar usuário restrito exclusivamente ao módulo Carroz",
+)
+async def create_carroz_user_endpoint(
+    workspace_id: uuid.UUID,
+    req: CarrozUserCreate,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> CarrozUserResponse:
+    _ = membership
+    return await create_carroz_user(session, workspace_id, req)
+
+
+@router.patch(
+    "/workspaces/{workspace_id}/carroz/users/{user_id}",
+    response_model=CarrozUserResponse,
+    summary="Atualizar perfil ou suspensão de usuário exclusivo do Carroz",
+)
+async def update_carroz_user_endpoint(
+    workspace_id: uuid.UUID,
+    user_id: uuid.UUID,
+    req: CarrozUserUpdate,
+    current_user: Annotated[User, Depends(get_current_user)],
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> CarrozUserResponse:
+    _ = membership
+    return await update_carroz_user(session, workspace_id, user_id, req, current_user)
+
+
+@router.post(
+    "/workspaces/{workspace_id}/carroz/users/{user_id}/reset-password",
+    response_model=CarrozUserResponse,
+    summary="Redefinir senha de usuário exclusivo do Carroz",
+)
+async def reset_carroz_user_password_endpoint(
+    workspace_id: uuid.UUID,
+    user_id: uuid.UUID,
+    req: CarrozUserResetPasswordRequest,
+    current_user: Annotated[User, Depends(get_current_user)],
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> CarrozUserResponse:
+    _ = membership
+    return await reset_carroz_user_password(session, workspace_id, user_id, req, current_user)
+
+
+@router.delete(
+    "/workspaces/{workspace_id}/carroz/users/{user_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Remover usuário exclusivo do Carroz do workspace",
+)
+async def delete_carroz_user_endpoint(
+    workspace_id: uuid.UUID,
+    user_id: uuid.UUID,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> None:
+    _ = membership
+    await delete_carroz_user(session, workspace_id, user_id)
+
+
+# ---------------------------------------------------------------------------
+# Vitrine Pública & Cadastro Self-Service (`/api/v1/public/carroz/*` — Desativados)
+# ---------------------------------------------------------------------------
+
+
+def _raise_carroz_public_disabled() -> None:
+    raise AppException(
+        message="O acesso público ao Carroz foi desativado. Utilize o painel autenticado.",
+        status_code=status.HTTP_403_FORBIDDEN,
+        code="CARROZ_PUBLIC_DISABLED",
+    )
 
 
 @router.get(
     "/public/carroz/marketplace",
     response_model=CarrozPublicMarketplaceResponse,
-    summary="Marketplace público Carroz (todas as revendas ativas)",
+    summary="Marketplace público Carroz (desativado)",
 )
 async def public_carroz_marketplace_endpoint(
-    session: Annotated[AsyncSession, Depends(get_db)],
     q: str | None = Query(default=None),
     brand: str | None = Query(default=None),
     city: str | None = Query(default=None),
@@ -702,143 +862,87 @@ async def public_carroz_marketplace_endpoint(
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=24, ge=1, le=60),
 ) -> CarrozPublicMarketplaceResponse:
-    return await get_public_marketplace(
-        session,
-        q=q,
-        brand=brand,
-        city=city,
-        state=state,
-        min_price_cents=min_price_cents,
-        max_price_cents=max_price_cents,
-        min_year=min_year,
-        max_year=max_year,
-        sort=sort,
-        page=page,
-        page_size=page_size,
-    )
+    _ = (q, brand, city, state, min_price_cents, max_price_cents, min_year, max_year, sort, page, page_size)
+    _raise_carroz_public_disabled()
+    raise AssertionError("unreachable")
 
 
 @router.get(
     "/public/carroz/stores/{slug}",
     response_model=CarrozPublicStoreDetailResponse,
-    summary="Vitrine pública exclusiva da revenda",
+    summary="Vitrine pública exclusiva da revenda (desativada)",
 )
-async def public_carroz_store_endpoint(
-    slug: str,
-    session: Annotated[AsyncSession, Depends(get_db)],
-) -> CarrozPublicStoreDetailResponse:
-    return await get_public_store_detail(session, slug)
+async def public_carroz_store_endpoint(slug: str) -> CarrozPublicStoreDetailResponse:
+    _ = slug
+    _raise_carroz_public_disabled()
+    raise AssertionError("unreachable")
 
 
 @router.get(
     "/public/carroz/stores/{slug}/vehicles/{vehicle_slug}",
     response_model=CarrozPublicVehicleDetailResponse,
-    summary="Detalhe público do veículo",
+    summary="Detalhe público do veículo (desativado)",
 )
 async def public_carroz_vehicle_detail_endpoint(
     slug: str,
     vehicle_slug: str,
-    session: Annotated[AsyncSession, Depends(get_db)],
 ) -> CarrozPublicVehicleDetailResponse:
-    return await get_public_vehicle_detail(session, slug, vehicle_slug)
+    _ = (slug, vehicle_slug)
+    _raise_carroz_public_disabled()
+    raise AssertionError("unreachable")
 
 
 @router.get(
     "/public/carroz/photos/{photo_id}",
-    summary="Servir foto pública de veículo de revenda ativa",
+    summary="Servir foto pública de veículo (desativado)",
 )
 async def public_carroz_photo_endpoint(
     photo_id: uuid.UUID,
-    request: Request,
-    session: Annotated[AsyncSession, Depends(get_db)],
     thumb: bool = Query(default=False),
 ) -> Response:
-    stored_file = await resolve_public_photo_file(session, photo_id)
-    if not thumb:
-        from src.slices.storage.cloud_tier import ensure_file_local_hydrated
-
-        stored_file = await ensure_file_local_hydrated(session, stored_file, touch_access=True)
-    return build_efficient_file_response(
-        request,
-        stored_file,
-        thumb=thumb,
-        cache_control="public, max-age=604800",
-    )
+    _ = (photo_id, thumb)
+    _raise_carroz_public_disabled()
+    raise AssertionError("unreachable")
 
 
 @router.get(
     "/public/carroz/stores/{slug}/logo",
-    summary="Servir logo público de revenda ativa",
+    summary="Servir logo público de revenda (desativado)",
 )
-async def public_carroz_store_logo_endpoint(
-    slug: str,
-    request: Request,
-    session: Annotated[AsyncSession, Depends(get_db)],
-) -> Response:
-    stored_file = await resolve_public_store_logo_file(session, slug)
-    from src.slices.storage.cloud_tier import ensure_file_local_hydrated
-
-    stored_file = await ensure_file_local_hydrated(session, stored_file, touch_access=True)
-    return build_efficient_file_response(
-        request,
-        stored_file,
-        thumb=False,
-        cache_control="public, max-age=604800",
-    )
+async def public_carroz_store_logo_endpoint(slug: str) -> Response:
+    _ = slug
+    _raise_carroz_public_disabled()
+    raise AssertionError("unreachable")
 
 
 @router.post(
     "/public/carroz/leads",
     response_model=CarrozPublicLeadResponse,
     status_code=status.HTTP_201_CREATED,
-    summary="Enviar interesse ou proposta pela vitrine pública",
+    summary="Enviar interesse ou proposta pela vitrine pública (desativado)",
     dependencies=[
         Depends(check_rate_limit(requests=30, window_seconds=60, by="ip", action="carroz_public_lead"))
     ],
 )
-async def public_carroz_lead_endpoint(
-    req: CarrozPublicLeadCreate,
-    session: Annotated[AsyncSession, Depends(get_db)],
-) -> CarrozPublicLeadResponse:
-    return await create_public_lead(session, req)
+async def public_carroz_lead_endpoint(req: CarrozPublicLeadCreate) -> CarrozPublicLeadResponse:
+    _ = req
+    _raise_carroz_public_disabled()
+    raise AssertionError("unreachable")
 
 
 @router.post(
     "/public/carroz/signup",
     response_model=CarrozPublicSignupResponse,
     status_code=status.HTTP_201_CREATED,
-    summary="Cadastro self-service de nova revenda com publicação imediata",
+    summary="Cadastro self-service de nova revenda (desativado)",
     dependencies=[
         Depends(check_rate_limit(requests=20, window_seconds=60, by="ip", action="carroz_public_signup"))
     ],
 )
-async def public_carroz_signup_endpoint(
-    req: CarrozPublicSignupRequest,
-    response: Response,
-    request: Request,
-    session: Annotated[AsyncSession, Depends(get_db)],
-) -> CarrozPublicSignupResponse:
-    tokens, workspace_id, workspace_slug, store = await public_signup_store(
-        session,
-        full_name=req.full_name,
-        email=req.email,
-        password=req.password,
-        store_name=req.store_name,
-        store_slug=req.store_slug,
-        whatsapp=req.whatsapp,
-        city=req.city,
-        state=req.state,
-        cnpj=req.cnpj,
-    )
-    set_auth_cookies(response, request, tokens)
-    return CarrozPublicSignupResponse(
-        access_token=tokens.access_token,
-        refresh_token=tokens.refresh_token,
-        token_type=tokens.token_type,
-        workspace_id=workspace_id,
-        workspace_slug=workspace_slug,
-        store=map_store_to_response(store),
-    )
+async def public_carroz_signup_endpoint(req: CarrozPublicSignupRequest) -> CarrozPublicSignupResponse:
+    _ = req
+    _raise_carroz_public_disabled()
+    raise AssertionError("unreachable")
 
 
 # ---------------------------------------------------------------------------

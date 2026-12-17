@@ -4,6 +4,7 @@ import uuid
 
 import pytest
 from httpx import AsyncClient
+from sqlalchemy.ext.asyncio import AsyncSession
 
 
 async def _setup_workspace(client: AsyncClient, suffix: str = "a") -> tuple[str, dict[str, str]]:
@@ -128,40 +129,46 @@ async def test_carroz_store_vehicles_photos_costs_and_isolation(client: AsyncCli
 
 
 @pytest.mark.asyncio
-async def test_carroz_public_signup_marketplace_leads_sales_tradein_moderation_and_mcp(
+async def test_carroz_public_disabled_authenticated_media_sales_tradein_moderation_and_mcp(
     client: AsyncClient,
-    db_session,
+    db_session: AsyncSession,
 ) -> None:
     from sqlalchemy import select
 
     from src.slices.auth.models import User
 
     unique_suffix = uuid.uuid4().hex[:6]
-    signup_email = f"lojista_{unique_suffix}@carroz.dev"
-
-    # 1. Self-service signup cria usuário + workspace + loja publicada imediatamente
-    signup_resp = await client.post(
-        "/api/v1/public/carroz/signup",
+    ws_id, headers = await _setup_workspace(client, f"prime_{unique_suffix}")
+    store_slug = f"prime-{unique_suffix}"
+    store_upd = await client.put(
+        f"/api/v1/workspaces/{ws_id}/carroz/store",
         json={
-            "full_name": "Carlos Automóveis",
-            "email": signup_email,
-            "password": "Password123!",
-            "store_name": f"Carroz Prime {unique_suffix}",
-            "store_slug": f"prime-{unique_suffix}",
+            "name": f"Carroz Prime {unique_suffix}",
+            "slug": store_slug,
             "whatsapp": "5599991112233",
             "city": "Imperatriz",
             "state": "ma",
         },
+        headers=headers,
     )
-    assert signup_resp.status_code == 201
-    signup_data = signup_resp.json()
-    ws_id = signup_data["workspace_id"]
-    store_id = signup_data["store"]["id"]
-    store_slug = signup_data["store"]["slug"]
-    assert signup_data["store"]["status"] == "active"
-    headers = {"Authorization": f"Bearer {signup_data['access_token']}"}
+    assert store_upd.status_code == 200
+    store_id = store_upd.json()["id"]
 
-    # 2. Cadastrar veículo disponível + foto
+    # 1. Todos os endpoints públicos /api/v1/public/carroz/* retornam 403 CARROZ_PUBLIC_DISABLED
+    signup_resp = await client.post(
+        "/api/v1/public/carroz/signup",
+        json={
+            "full_name": "Carlos Automóveis",
+            "email": f"lojista_{unique_suffix}@carroz.dev",
+            "password": "Password123!",
+            "store_name": f"Carroz Prime {unique_suffix}",
+            "store_slug": store_slug,
+        },
+    )
+    assert signup_resp.status_code == 403
+    assert signup_resp.json()["error"] == "CARROZ_PUBLIC_DISABLED"
+
+    # 2. Cadastrar veículo disponível + foto autenticada
     veh_resp = await client.post(
         f"/api/v1/workspaces/{ws_id}/carroz/vehicles",
         json={
@@ -194,37 +201,69 @@ async def test_carroz_public_signup_marketplace_leads_sales_tradein_moderation_a
     )
     assert photo_resp.status_code == 201
     photo_id = photo_resp.json()["id"]
+    assert photo_resp.json()["url"] == f"/api/v1/workspaces/{ws_id}/carroz/photos/{photo_id}"
 
-    # 3. Vitrine pública sem login: Marketplace, Loja /<slug>, Detalhe e Foto Pública
-    mkt = await client.get(f"/api/v1/public/carroz/marketplace?brand=Honda&q={unique_suffix}")
-    assert mkt.status_code == 200
-    assert any(item["id"] == vehicle_id for item in mkt.json()["items"])
+    # 3. Rotas públicas de catálogo/foto/logo/lead retornam 403; foto autenticada retorna 200
+    for pub_get in (
+        f"/api/v1/public/carroz/marketplace?brand=Honda&q={unique_suffix}",
+        f"/api/v1/public/carroz/stores/{store_slug}",
+        f"/api/v1/public/carroz/stores/{store_slug}/vehicles/{vehicle_slug}",
+        f"/api/v1/public/carroz/photos/{photo_id}",
+        f"/api/v1/public/carroz/stores/{store_slug}/logo",
+    ):
+        res_pub = await client.get(pub_get)
+        assert res_pub.status_code == 403, pub_get
+        assert res_pub.json()["error"] == "CARROZ_PUBLIC_DISABLED"
 
-    store_pub = await client.get(f"/api/v1/public/carroz/stores/{store_slug}")
-    assert store_pub.status_code == 200
-    assert store_pub.json()["store"]["available_count"] == 1
-
-    veh_pub = await client.get(
-        f"/api/v1/public/carroz/stores/{store_slug}/vehicles/{vehicle_slug}"
-    )
-    assert veh_pub.status_code == 200
-    assert veh_pub.json()["fipe_code"] == "014099-6"
-
-    img_pub = await client.get(f"/api/v1/public/carroz/photos/{photo_id}")
-    assert img_pub.status_code == 200
-    assert img_pub.content == b"\xff\xd8\xff\xe0civic-bytes"
-
-    # 4. Lead + Proposta públicos geram registros no painel da revenda
-    lead_pub = await client.post(
+    lead_pub_disabled = await client.post(
         "/api/v1/public/carroz/leads",
         json={
             "store_slug": store_slug,
             "vehicle_id": vehicle_id,
             "name": "Marcos Comprador",
             "phone": "5599988776655",
+        },
+    )
+    assert lead_pub_disabled.status_code == 403
+    assert lead_pub_disabled.json()["error"] == "CARROZ_PUBLIC_DISABLED"
+
+    saved_cookies = dict(client.cookies)
+    client.cookies.clear()
+    img_unauth = await client.get(f"/api/v1/workspaces/{ws_id}/carroz/photos/{photo_id}")
+    assert img_unauth.status_code == 401
+    for k, v in saved_cookies.items():
+        client.cookies.set(k, v)
+
+    img_auth = await client.get(
+        f"/api/v1/workspaces/{ws_id}/carroz/photos/{photo_id}",
+        headers=headers,
+    )
+    assert img_auth.status_code == 200
+    assert img_auth.content == b"\xff\xd8\xff\xe0civic-bytes"
+
+    # 4. Lead + Proposta internos no painel da revenda
+    lead_priv = await client.post(
+        f"/api/v1/workspaces/{ws_id}/carroz/leads",
+        json={
+            "vehicle_id": vehicle_id,
+            "name": "Marcos Comprador",
+            "phone": "5599988776655",
             "email": "marcos@cliente.dev",
             "message": "Aceita Onix na troca?",
-            "source": "marketplace",
+            "stage": "negotiation",
+        },
+        headers=headers,
+    )
+    assert lead_priv.status_code == 201
+    lead_id = lead_priv.json()["id"]
+
+    prop_priv = await client.post(
+        f"/api/v1/workspaces/{ws_id}/carroz/proposals",
+        json={
+            "vehicle_id": vehicle_id,
+            "lead_id": lead_id,
+            "customer_name": "Marcos Comprador",
+            "customer_phone": "5599988776655",
             "offered_price_cents": 14200000,
             "has_trade_in": True,
             "trade_in_description": "Chevrolet Onix LTZ 1.0 Turbo",
@@ -232,20 +271,13 @@ async def test_carroz_public_signup_marketplace_leads_sales_tradein_moderation_a
             "trade_in_mileage_km": 55000,
             "trade_in_estimated_cents": 6200000,
         },
+        headers=headers,
     )
-    assert lead_pub.status_code == 201
-    proposal_id = lead_pub.json()["proposal_id"]
-    assert proposal_id is not None
+    assert prop_priv.status_code == 201
+    proposal_id = prop_priv.json()["id"]
 
-    leads_list = await client.get(f"/api/v1/workspaces/{ws_id}/carroz/leads", headers=headers)
-    assert leads_list.status_code == 200
-    assert len(leads_list.json()) == 1
-
-    proposals_list = await client.get(
-        f"/api/v1/workspaces/{ws_id}/carroz/proposals", headers=headers
-    )
-    assert proposals_list.status_code == 200
-    assert len(proposals_list.json()) == 1
+    pessoas_list = await client.get(f"/api/v1/workspaces/{ws_id}/carroz/pessoas", headers=headers)
+    assert pessoas_list.status_code == 200
 
     # 5. Fechamento de venda com comissão fixa manual + veículo na troca entrando em Preparação
     sale_resp = await client.post(
@@ -289,12 +321,19 @@ async def test_carroz_public_signup_marketplace_leads_sales_tradein_moderation_a
     assert mcp_exec.json()["is_error"] is False
     assert len(mcp_exec.json()["parsed_json"]) == 1
 
-    # 7. Moderação Superadmin: usuário comum recebe 403; superuser suspende e oculta vitrine
+    # 7. Moderação Superadmin: usuário comum recebe 403; superuser suspende e reativa loja
     non_admin = await client.get("/api/v1/admin/carroz/stores", headers=headers)
     assert non_admin.status_code == 403
 
-    user_row = (await db_session.execute(select(User).where(User.email == signup_email))).scalar_one()
-    user_row.is_superuser = True
+    owner_row = (
+        await db_session.execute(select(User).where(User.full_name == f"Revenda PRIME_{unique_suffix}".upper()))
+    ).scalar_one_or_none()
+    if owner_row is None:
+        ws_resp = await client.get(f"/api/v1/workspaces/{ws_id}", headers=headers)
+        owner_id = uuid.UUID(ws_resp.json()["owner_id"])
+        owner_row = await db_session.get(User, owner_id)
+    assert owner_row is not None
+    owner_row.is_superuser = True
     await db_session.commit()
 
     susp_resp = await client.post(
@@ -305,13 +344,207 @@ async def test_carroz_public_signup_marketplace_leads_sales_tradein_moderation_a
     assert susp_resp.status_code == 200
     assert susp_resp.json()["status"] == "suspended"
 
-    store_hidden = await client.get(f"/api/v1/public/carroz/stores/{store_slug}")
-    assert store_hidden.status_code == 404
-
     react_resp = await client.post(
         f"/api/v1/admin/carroz/stores/{store_id}/activate",
         headers=headers,
     )
     assert react_resp.status_code == 200
     assert react_resp.json()["status"] == "active"
+
+
+@pytest.mark.asyncio
+async def test_carroz_internal_users_crud_isolation_and_viewer_financial_redaction(
+    client: AsyncClient,
+) -> None:
+    ws_id, owner_headers = await _setup_workspace(client, "rbac")
+    ws_info = (await client.get(f"/api/v1/workspaces/{ws_id}", headers=owner_headers)).json()
+    owner_id = ws_info["owner_id"]
+
+    # 1. Adiciona membro interno do SoftForge (allowed_modules=None) — deve ficar oculto no Carroz
+    sf_email = f"sf_internal_{uuid.uuid4().hex[:6]}@carroz.dev"
+    sf_add = await client.post(
+        f"/api/v1/workspaces/{ws_id}/members",
+        json={
+            "email": sf_email,
+            "role": "member",
+            "person_name": "Equipe SoftForge",
+            "initial_password": "Password123!",
+        },
+        headers=owner_headers,
+    )
+    assert sf_add.status_code == 201
+    sf_user_id = sf_add.json()["user_id"]
+
+    # 2. Cria veículo com aquisição e custo de preparação
+    veh = (
+        await client.post(
+            f"/api/v1/workspaces/{ws_id}/carroz/vehicles",
+            json={
+                "status": "available",
+                "brand": "Jeep",
+                "model": "Compass",
+                "manufacture_year": 2022,
+                "model_year": 2023,
+                "asking_price_cents": 15000000,
+                "acquisition_cost_cents": 12000000,
+            },
+            headers=owner_headers,
+        )
+    ).json()
+    veh_id = veh["id"]
+    await client.post(
+        f"/api/v1/workspaces/{ws_id}/carroz/vehicles/{veh_id}/costs",
+        json={"category": "preparation", "description": "Revisão", "amount_cents": 300000},
+        headers=owner_headers,
+    )
+    photo = (
+        await client.post(
+            f"/api/v1/workspaces/{ws_id}/carroz/vehicles/{veh_id}/photos",
+            files={"file": ("compass.jpg", b"\xff\xd8\xff\xe0compass-img", "image/jpeg")},
+            headers=owner_headers,
+        )
+    ).json()
+
+    # 3. Cria usuários exclusivos Carroz (Admin e Consulta/Viewer)
+    c_admin_email = f"carroz_admin_{uuid.uuid4().hex[:6]}@carroz.dev"
+    c_admin = await client.post(
+        f"/api/v1/workspaces/{ws_id}/carroz/users",
+        json={
+            "full_name": "Gerente Revenda",
+            "email": c_admin_email,
+            "whatsapp_phone": "99999991111",
+            "initial_password": "Password123!",
+            "role": "admin",
+        },
+        headers=owner_headers,
+    )
+    assert c_admin.status_code == 201
+    c_admin_id = c_admin.json()["user_id"]
+
+    c_viewer_email = f"carroz_viewer_{uuid.uuid4().hex[:6]}@carroz.dev"
+    c_viewer = await client.post(
+        f"/api/v1/workspaces/{ws_id}/carroz/users",
+        json={
+            "full_name": "Atendente Consulta",
+            "email": c_viewer_email,
+            "initial_password": "Password123!",
+            "role": "viewer",
+        },
+        headers=owner_headers,
+    )
+    assert c_viewer.status_code == 201
+    c_viewer_id = c_viewer.json()["user_id"]
+
+    # Não permite criar usuário Carroz como Owner
+    owner_attempt = await client.post(
+        f"/api/v1/workspaces/{ws_id}/carroz/users",
+        json={
+            "full_name": "Fake Owner",
+            "email": f"fake_owner_{uuid.uuid4().hex[:6]}@carroz.dev",
+            "initial_password": "Password123!",
+            "role": "owner",
+        },
+        headers=owner_headers,
+    )
+    assert owner_attempt.status_code == 400
+
+    # Login como Admin Carroz e Viewer Carroz
+    admin_tok = (
+        await client.post("/api/v1/auth/login", json={"email": c_admin_email, "password": "Password123!"})
+    ).json()["access_token"]
+    c_admin_headers = {"Authorization": f"Bearer {admin_tok}"}
+
+    viewer_tok = (
+        await client.post("/api/v1/auth/login", json={"email": c_viewer_email, "password": "Password123!"})
+    ).json()["access_token"]
+    c_viewer_headers = {"Authorization": f"Bearer {viewer_tok}"}
+
+    # 4. Listagem /carroz/users exibe APENAS usuários restritos ao Carroz (esconde Owner e SoftForge)
+    users_list = await client.get(f"/api/v1/workspaces/{ws_id}/carroz/users", headers=c_admin_headers)
+    assert users_list.status_code == 200
+    listed_ids = {u["user_id"] for u in users_list.json()}
+    assert listed_ids == {c_admin_id, c_viewer_id}
+    assert owner_id not in listed_ids
+    assert sf_user_id not in listed_ids
+
+    # Admin Carroz não pode editar/remover Owner nem usuário interno SoftForge nem acessar /members
+    assert (
+        await client.patch(
+            f"/api/v1/workspaces/{ws_id}/carroz/users/{sf_user_id}",
+            json={"role": "viewer"},
+            headers=c_admin_headers,
+        )
+    ).status_code == 403
+    assert (
+        await client.delete(f"/api/v1/workspaces/{ws_id}/carroz/users/{owner_id}", headers=c_admin_headers)
+    ).status_code == 403
+    assert (
+        await client.get(f"/api/v1/workspaces/{ws_id}/members", headers=c_admin_headers)
+    ).status_code == 403
+
+    # 5. Perfil Consulta (Viewer) não vê custos nem margem na API e não acessa /costs, /sales, /pessoas, /users
+    v_list = await client.get(f"/api/v1/workspaces/{ws_id}/carroz/vehicles", headers=c_viewer_headers)
+    assert v_list.status_code == 200
+    v_row = v_list.json()[0]
+    assert v_row["asking_price_cents"] == 15000000
+    assert v_row["acquisition_cost_cents"] == 0
+    assert v_row["preparation_costs_cents"] == 0
+    assert v_row["total_cost_cents"] == 0
+    assert v_row["estimated_net_margin_cents"] == 0
+
+    v_detail = await client.get(f"/api/v1/workspaces/{ws_id}/carroz/vehicles/{veh_id}", headers=c_viewer_headers)
+    assert v_detail.status_code == 200
+    assert v_detail.json()["total_cost_cents"] == 0
+
+    assert (
+        await client.get(f"/api/v1/workspaces/{ws_id}/carroz/photos/{photo['id']}", headers=c_viewer_headers)
+    ).status_code == 200
+    assert (
+        await client.get(f"/api/v1/workspaces/{ws_id}/carroz/vehicles/{veh_id}/costs", headers=c_viewer_headers)
+    ).status_code == 403
+    assert (
+        await client.get(f"/api/v1/workspaces/{ws_id}/carroz/sales", headers=c_viewer_headers)
+    ).status_code == 403
+    assert (
+        await client.get(f"/api/v1/workspaces/{ws_id}/carroz/pessoas", headers=c_viewer_headers)
+    ).status_code == 403
+    assert (
+        await client.get(f"/api/v1/workspaces/{ws_id}/carroz/users", headers=c_viewer_headers)
+    ).status_code == 403
+
+    # 6. Admin Carroz suspende, reativa, redefine senha e remove Viewer
+    susp = await client.patch(
+        f"/api/v1/workspaces/{ws_id}/carroz/users/{c_viewer_id}",
+        json={"role": "member", "suspended": True},
+        headers=c_admin_headers,
+    )
+    assert susp.status_code == 200
+    assert susp.json()["role"] == "member"
+    assert susp.json()["access_suspended"] is True
+    assert (
+        await client.get(f"/api/v1/workspaces/{ws_id}/carroz/vehicles", headers=c_viewer_headers)
+    ).status_code == 403
+
+    react = await client.patch(
+        f"/api/v1/workspaces/{ws_id}/carroz/users/{c_viewer_id}",
+        json={"suspended": False},
+        headers=c_admin_headers,
+    )
+    assert react.status_code == 200
+    assert react.json()["access_suspended"] is False
+
+    reset = await client.post(
+        f"/api/v1/workspaces/{ws_id}/carroz/users/{c_viewer_id}/reset-password",
+        json={"new_password": "NewCarrozPass9!"},
+        headers=c_admin_headers,
+    )
+    assert reset.status_code == 200
+    relogin = await client.post(
+        "/api/v1/auth/login", json={"email": c_viewer_email, "password": "NewCarrozPass9!"}
+    )
+    assert relogin.status_code == 200
+
+    rem = await client.delete(f"/api/v1/workspaces/{ws_id}/carroz/users/{c_viewer_id}", headers=c_admin_headers)
+    assert rem.status_code == 204
+
 
