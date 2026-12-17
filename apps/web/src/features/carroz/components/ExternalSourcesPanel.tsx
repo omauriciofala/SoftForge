@@ -3,6 +3,7 @@ import {
   IconBrandWhatsapp,
   IconClipboardText,
   IconExternalLink,
+  IconPhoto,
   IconPlus,
   IconRefresh,
   IconRobot,
@@ -78,6 +79,7 @@ export const ExternalSourcesPanel: React.FC<ExternalSourcesPanelProps> = ({
   // Modal de confirmação de exclusão
   const [deleteTarget, setDeleteTarget] = useState<CarrozExternalSource | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [backfillingId, setBackfillingId] = useState<string | null>(null);
 
   const filtered = sources.filter((src) => {
     if (statusFilter !== "all" && src.sync_status !== statusFilter) return false;
@@ -139,6 +141,28 @@ export const ExternalSourcesPanel: React.FC<ExternalSourcesPanelProps> = ({
       }.`
     );
     onRefresh();
+  };
+
+  const handleBackfillPhotos = async (source: CarrozExternalSource) => {
+    if (backfillingId) return;
+    setBackfillingId(source.id);
+    try {
+      const res = await carrozApi.backfillExternalSourcePhotos(workspaceId, source.id, 100);
+      onNotice?.(
+        `Backfill de fotos (${source.name || source.source_url}): ${res.vehicles_updated} veículo(s) atualizado(s), ${res.photos_added} foto(s) importada(s)${
+          res.photos_failed > 0 ? `, ${res.photos_failed} falha(s)` : ""
+        }.`
+      );
+      onRefresh();
+    } catch (err: any) {
+      onNotice?.(
+        err?.response?.data?.detail ||
+          err?.response?.data?.message ||
+          "Erro ao reimportar fotos faltantes."
+      );
+    } finally {
+      setBackfillingId(null);
+    }
   };
 
   const handleToggleDaily = async (source: CarrozExternalSource, nextValue: boolean) => {
@@ -347,6 +371,15 @@ export const ExternalSourcesPanel: React.FC<ExternalSourcesPanelProps> = ({
                           onClick={() => void handleSyncNow(src)}
                         >
                           Sincronizar agora
+                        </ActionMenuItem>
+                        <ActionMenuItem
+                          icon={<IconPhoto size={14} />}
+                          disabled={backfillingId === src.id}
+                          onClick={() => void handleBackfillPhotos(src)}
+                        >
+                          {backfillingId === src.id
+                            ? "Reimportando fotos..."
+                            : "Reimportar fotos faltantes"}
                         </ActionMenuItem>
                         <ActionMenuItem
                           icon={<IconClipboardText size={14} />}

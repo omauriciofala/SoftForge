@@ -15,6 +15,8 @@ from src.slices.carroz.schemas import (
     CarrozAdminStoreModerationRequest,
     CarrozAdminStoreRow,
     CarrozAssistedImportRequest,
+    CarrozExternalPhotoBackfillRequest,
+    CarrozExternalPhotoBackfillResponse,
     CarrozExternalSourceBatchCreate,
     CarrozExternalSourceBatchResponse,
     CarrozExternalSourceCreate,
@@ -55,6 +57,7 @@ from src.slices.carroz.service import (
     admin_list_stores,
     admin_moderate_store,
     attach_or_upload_vehicle_photo,
+    backfill_external_source_photos,
     close_vehicle_sale,
     create_external_source,
     create_external_sources_batch,
@@ -650,6 +653,31 @@ async def assisted_import_carroz_external_source_endpoint(
     )
 
 
+@router.post(
+    "/workspaces/{workspace_id}/carroz/external-sources/{source_id}/backfill-photos",
+    response_model=CarrozExternalPhotoBackfillResponse,
+    summary="Reimportar fotos faltantes dos veículos ativos da vitrine externa",
+)
+async def backfill_carroz_external_source_photos_endpoint(
+    workspace_id: uuid.UUID,
+    source_id: uuid.UUID,
+    current_user: Annotated[User, Depends(get_current_user)],
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+    req: CarrozExternalPhotoBackfillRequest | None = None,
+) -> CarrozExternalPhotoBackfillResponse:
+    _ = membership
+    res = await backfill_external_source_photos(
+        session,
+        workspace_id,
+        source_id,
+        actor_user_id=current_user.id,
+        limit=req.limit if req else 100,
+    )
+    await session.commit()
+    return res
+
+
 # ---------------------------------------------------------------------------
 # Vitrine Pública & Cadastro Self-Service (`/api/v1/public/carroz/*`)
 # ---------------------------------------------------------------------------
@@ -726,7 +754,16 @@ async def public_carroz_photo_endpoint(
     thumb: bool = Query(default=False),
 ) -> Response:
     stored_file = await resolve_public_photo_file(session, photo_id)
-    return build_efficient_file_response(request, stored_file, thumb=thumb)
+    if not thumb:
+        from src.slices.storage.cloud_tier import ensure_file_local_hydrated
+
+        stored_file = await ensure_file_local_hydrated(session, stored_file, touch_access=True)
+    return build_efficient_file_response(
+        request,
+        stored_file,
+        thumb=thumb,
+        cache_control="public, max-age=604800",
+    )
 
 
 @router.get(
@@ -739,7 +776,15 @@ async def public_carroz_store_logo_endpoint(
     session: Annotated[AsyncSession, Depends(get_db)],
 ) -> Response:
     stored_file = await resolve_public_store_logo_file(session, slug)
-    return build_efficient_file_response(request, stored_file, thumb=False)
+    from src.slices.storage.cloud_tier import ensure_file_local_hydrated
+
+    stored_file = await ensure_file_local_hydrated(session, stored_file, touch_access=True)
+    return build_efficient_file_response(
+        request,
+        stored_file,
+        thumb=False,
+        cache_control="public, max-age=604800",
+    )
 
 
 @router.post(
