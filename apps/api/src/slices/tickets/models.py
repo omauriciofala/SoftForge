@@ -6,6 +6,7 @@ from typing import Any
 
 from sqlalchemy import (
     JSON,
+    BigInteger,
     Boolean,
     Date,
     DateTime,
@@ -333,6 +334,158 @@ class TicketsFieldOccur(Base):
         JSON, nullable=False, default=list
     )
     rfo_summary: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, onupdate=_utcnow
+    )
+
+
+class TicketsPop(Base):
+    """POP Regional / Localidade vinculada a Depósito de Suprimentos (/app/tickets/pops)."""
+
+    __tablename__ = "tickets_pops"
+    __table_args__ = (
+        Index("ix_tickets_pops_workspace_id", "workspace_id"),
+        Index("ix_tickets_pops_ws_legacy_id", "workspace_id", "legacy_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False
+    )
+    depot_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid, ForeignKey("suprimentos_depots.id", ondelete="SET NULL"), nullable=True
+    )
+    city: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    state: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    region_id: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    legacy_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    legacy_uuid: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, onupdate=_utcnow
+    )
+
+
+class TicketsPopEquipmentType(Base):
+    """Tipo de Equipamento instalado em Ponto de POP (OLT, DWDM, Router, Switch, Retificadora)."""
+
+    __tablename__ = "tickets_pop_equipment_types"
+    __table_args__ = (
+        Index("ix_tickets_pop_equipment_types_workspace_id", "workspace_id"),
+        Index("ix_tickets_pop_equipment_types_ws_legacy_id", "workspace_id", "legacy_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False
+    )
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    legacy_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, onupdate=_utcnow
+    )
+
+
+class TicketsPopPoint(Base):
+    """Ponto de Presença (Estação / Site / Abrigo) com Infraestrutura Elétrica, DWDM e Endereço."""
+
+    __tablename__ = "tickets_pop_points"
+    __table_args__ = (
+        Index("ix_tickets_pop_points_workspace_id", "workspace_id"),
+        Index("ix_tickets_pop_points_pop_id", "pop_id"),
+        Index("ix_tickets_pop_points_ws_legacy_id", "workspace_id", "legacy_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False
+    )
+    pop_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid, ForeignKey("tickets_pops.id", ondelete="SET NULL"), nullable=True
+    )
+    requester_person_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid, ForeignKey("pessoas_persons.id", ondelete="SET NULL"), nullable=True
+    )
+    owner_person_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid, ForeignKey("pessoas_persons.id", ondelete="SET NULL"), nullable=True
+    )
+    contact_person_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid, ForeignKey("pessoas_persons.id", ondelete="SET NULL"), nullable=True
+    )
+
+    code: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    name: Mapped[str] = mapped_column(String(160), nullable=False)
+    description: Mapped[str | None] = mapped_column(String(250), nullable=True)
+    gps_lat: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    gps_lng: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    room: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    floor: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    address_number: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    address_street: Mapped[str | None] = mapped_column(String(150), nullable=True)
+    district: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    zip_code: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    city: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    state: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    ibge_code: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    owner_name: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    backbone: Mapped[str | None] = mapped_column(String(60), nullable=True)
+    local_type: Mapped[str | None] = mapped_column(String(60), nullable=True)
+    rack_responsible: Mapped[str | None] = mapped_column(String(60), nullable=True)
+    keys_info: Mapped[str | None] = mapped_column(String(60), nullable=True)
+
+    has_dwdm: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    dwdm_tech: Mapped[str | None] = mapped_column(String(60), nullable=True)
+    is_monitored: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    rectifier_brand: Mapped[str | None] = mapped_column(String(60), nullable=True)
+    rectifier_quantity: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    rectifier_capacity: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    battery_quantity: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    battery_capacity: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    air_quantity: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    air_btus: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+
+    contact_name: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    contact_phone: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    has_raman: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    is_combined: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    legacy_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    legacy_uuid: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, onupdate=_utcnow
+    )
+
+
+class TicketsPopEquipment(Base):
+    """Equipamento de Rede / Host vinculado a um Ponto de POP."""
+
+    __tablename__ = "tickets_pop_equipments"
+    __table_args__ = (
+        Index("ix_tickets_pop_equipments_workspace_id", "workspace_id"),
+        Index("ix_tickets_pop_equipments_pop_point_id", "pop_point_id"),
+        Index("ix_tickets_pop_equipments_ws_legacy_id", "workspace_id", "legacy_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False
+    )
+    pop_point_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("tickets_pop_points.id", ondelete="CASCADE"), nullable=False
+    )
+    equipment_type_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid, ForeignKey("tickets_pop_equipment_types.id", ondelete="SET NULL"), nullable=True
+    )
+    host_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    tech_id: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    legacy_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    legacy_uuid: Mapped[str | None] = mapped_column(String(36), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=_utcnow, onupdate=_utcnow

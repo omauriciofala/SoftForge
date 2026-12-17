@@ -156,6 +156,8 @@ class PessoasPersonCreate(BaseModel):
 
     notes: str | None = None
     group_ids: list[uuid.UUID] = Field(default_factory=list)
+    legacy_id: int | None = None
+    legacy_uuid: str | None = Field(default=None, max_length=36)
 
 
 class PessoasPersonUpdate(BaseModel):
@@ -213,6 +215,8 @@ class PessoasPersonUpdate(BaseModel):
 
     notes: str | None = None
     group_ids: list[uuid.UUID] | None = None
+    legacy_id: int | None = None
+    legacy_uuid: str | None = Field(default=None, max_length=36)
 
 
 class PessoasPersonRead(BaseModel):
@@ -296,6 +300,10 @@ class PessoasPersonRead(BaseModel):
     is_trashed: bool = False
     deleted_at: datetime | None = None
     deleted_by_name: str | None = None
+
+    # Legado
+    legacy_id: int | None = None
+    legacy_uuid: str | None = None
 
     created_at: datetime
     updated_at: datetime
@@ -553,3 +561,28 @@ class PessoasFinancialAccountRead(BaseModel):
     notes: str | None = None
     created_at: datetime
     updated_at: datetime
+
+
+from src.slices.pessoas.workers_schemas import (  # noqa: E402, I001
+    PessoasTeamBase as PessoasTeamBase,
+    PessoasTeamCreate as PessoasTeamCreate,
+    PessoasTeamRead as PessoasTeamRead,
+    PessoasTeamUpdate as PessoasTeamUpdate,
+    PessoasWorkerAttendanceCreate as PessoasWorkerAttendanceCreate,
+    PessoasWorkerAttendanceRead as PessoasWorkerAttendanceRead,
+    PessoasWorkerBase as PessoasWorkerBase,
+    PessoasWorkerCreate as PessoasWorkerCreate,
+    PessoasWorkerInvoiceApprovalAction as PessoasWorkerInvoiceApprovalAction,
+    PessoasWorkerInvoiceCreate as PessoasWorkerInvoiceCreate,
+    PessoasWorkerInvoicePayAction as PessoasWorkerInvoicePayAction,
+    PessoasWorkerInvoiceRead as PessoasWorkerInvoiceRead,
+    PessoasWorkerInvoiceTypeCreate as PessoasWorkerInvoiceTypeCreate,
+    PessoasWorkerInvoiceTypeRead as PessoasWorkerInvoiceTypeRead,
+    PessoasWorkerInvoiceTypeUpdate as PessoasWorkerInvoiceTypeUpdate,
+    PessoasWorkerInvoiceUpdate as PessoasWorkerInvoiceUpdate,
+    PessoasWorkerPersonOption as PessoasWorkerPersonOption,
+    PessoasWorkerRead as PessoasWorkerRead,
+    PessoasWorkersBootstrapResponse as PessoasWorkersBootstrapResponse,
+    PessoasWorkersKPIs as PessoasWorkersKPIs,
+    PessoasWorkerUpdate as PessoasWorkerUpdate,
+)

@@ -130,12 +130,19 @@ export interface SuprimentosServiceItem {
   code: string;
   name: string;
   short_name: string | null;
+  detail?: string | null;
   unit_id: string | null;
   unit_symbol: string;
   unit_name: string;
+  unit_label?: string | null;
   department_id: string | null;
   department_name: string | null;
+  lpu_type_id?: number;
+  requester_person_id?: string | null;
+  requester_person_name?: string | null;
   unit_price: number;
+  target_percent?: number;
+  worker_price?: number | null;
   tax_code: string | null;
   is_active: boolean;
   notes: string | null;
@@ -352,10 +359,19 @@ export interface SuprimentosPersonOption {
   id: string;
   code: number;
   name: string;
+  profile_name?: string | null;
   person_type: string;
   is_supplier: boolean;
   is_employee: boolean;
   is_requester: boolean;
+}
+
+export interface SuprimentosRefOption {
+  id: string;
+  name: string;
+  subtitle?: string | null;
+  is_customer?: boolean;
+  is_requester?: boolean;
 }
 
 export interface SuprimentosOverviewKPIs {
@@ -395,6 +411,7 @@ export interface SuprimentosBootstrapResponse {
   inventories: SuprimentosInventory[];
   rfo_checks: SuprimentosRfoCheck[];
   persons: SuprimentosPersonOption[];
+  requesters?: SuprimentosRefOption[];
 }
 
 export const EMPTY_SUPRIMENTOS_KPIS: SuprimentosOverviewKPIs = {

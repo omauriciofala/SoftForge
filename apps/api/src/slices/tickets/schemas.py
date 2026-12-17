@@ -450,3 +450,222 @@ class TicketsBootstrapResponse(BaseModel):
     persons: list[TicketsRefOption]
     depots: list[TicketsRefOption]
     materials: list[TicketsRefOption]
+
+
+# =============================================================================
+# POPs / Pontos de Presença / Equipamentos (Onda 1)
+# =============================================================================
+class TicketsPopBase(BaseModel):
+    depot_id: uuid.UUID | None = None
+    city: str | None = Field(default=None, max_length=120)
+    state: str | None = Field(default=None, max_length=10)
+    region_id: int = 0
+    is_active: bool = True
+    legacy_id: int | None = None
+    legacy_uuid: str | None = Field(default=None, max_length=36)
+
+
+class TicketsPopCreate(TicketsPopBase):
+    pass
+
+
+class TicketsPopUpdate(BaseModel):
+    depot_id: uuid.UUID | None = None
+    city: str | None = Field(default=None, max_length=120)
+    state: str | None = Field(default=None, max_length=10)
+    region_id: int | None = None
+    is_active: bool | None = None
+    legacy_id: int | None = None
+    legacy_uuid: str | None = Field(default=None, max_length=36)
+
+
+class TicketsPopRead(TicketsPopBase):
+    model_config = ConfigDict(from_attributes=True)
+    id: uuid.UUID
+    workspace_id: uuid.UUID
+    depot_name: str | None = None
+    points_count: int = 0
+    equipments_count: int = 0
+    created_at: datetime
+    updated_at: datetime
+
+
+class TicketsPopEquipmentTypeBase(BaseModel):
+    name: str = Field(..., min_length=1, max_length=120)
+    is_active: bool = True
+    legacy_id: int | None = None
+
+
+class TicketsPopEquipmentTypeCreate(TicketsPopEquipmentTypeBase):
+    pass
+
+
+class TicketsPopEquipmentTypeUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=120)
+    is_active: bool | None = None
+    legacy_id: int | None = None
+
+
+class TicketsPopEquipmentTypeRead(TicketsPopEquipmentTypeBase):
+    model_config = ConfigDict(from_attributes=True)
+    id: uuid.UUID
+    workspace_id: uuid.UUID
+    equipments_count: int = 0
+    created_at: datetime
+    updated_at: datetime
+
+
+class TicketsPopPointBase(BaseModel):
+    pop_id: uuid.UUID | None = None
+    requester_person_id: uuid.UUID | None = None
+    owner_person_id: uuid.UUID | None = None
+    contact_person_id: uuid.UUID | None = None
+    code: int | None = None
+    name: str = Field(..., min_length=1, max_length=160)
+    description: str | None = Field(default=None, max_length=250)
+    gps_lat: str | None = Field(default=None, max_length=32)
+    gps_lng: str | None = Field(default=None, max_length=32)
+    room: str | None = Field(default=None, max_length=40)
+    floor: str | None = Field(default=None, max_length=80)
+    address_number: str | None = Field(default=None, max_length=20)
+    address_street: str | None = Field(default=None, max_length=150)
+    district: str | None = Field(default=None, max_length=100)
+    zip_code: str | None = Field(default=None, max_length=16)
+    city: str | None = Field(default=None, max_length=80)
+    state: str | None = Field(default=None, max_length=10)
+    ibge_code: str | None = Field(default=None, max_length=20)
+    owner_name: str | None = Field(default=None, max_length=100)
+    backbone: str | None = Field(default=None, max_length=60)
+    local_type: str | None = Field(default=None, max_length=60)
+    rack_responsible: str | None = Field(default=None, max_length=60)
+    keys_info: str | None = Field(default=None, max_length=60)
+    has_dwdm: bool = False
+    dwdm_tech: str | None = Field(default=None, max_length=60)
+    is_monitored: bool = False
+    rectifier_brand: str | None = Field(default=None, max_length=60)
+    rectifier_quantity: int = 0
+    rectifier_capacity: str | None = Field(default=None, max_length=32)
+    battery_quantity: int = 0
+    battery_capacity: str | None = Field(default=None, max_length=32)
+    air_quantity: int = 0
+    air_btus: int = 0
+    contact_name: str | None = Field(default=None, max_length=80)
+    contact_phone: str | None = Field(default=None, max_length=32)
+    has_raman: bool = False
+    is_combined: bool = False
+    is_active: bool = True
+    legacy_id: int | None = None
+    legacy_uuid: str | None = Field(default=None, max_length=36)
+
+
+class TicketsPopPointCreate(TicketsPopPointBase):
+    pass
+
+
+class TicketsPopPointUpdate(BaseModel):
+    pop_id: uuid.UUID | None = None
+    requester_person_id: uuid.UUID | None = None
+    owner_person_id: uuid.UUID | None = None
+    contact_person_id: uuid.UUID | None = None
+    code: int | None = None
+    name: str | None = Field(default=None, min_length=1, max_length=160)
+    description: str | None = Field(default=None, max_length=250)
+    gps_lat: str | None = Field(default=None, max_length=32)
+    gps_lng: str | None = Field(default=None, max_length=32)
+    room: str | None = Field(default=None, max_length=40)
+    floor: str | None = Field(default=None, max_length=80)
+    address_number: str | None = Field(default=None, max_length=20)
+    address_street: str | None = Field(default=None, max_length=150)
+    district: str | None = Field(default=None, max_length=100)
+    zip_code: str | None = Field(default=None, max_length=16)
+    city: str | None = Field(default=None, max_length=80)
+    state: str | None = Field(default=None, max_length=10)
+    ibge_code: str | None = Field(default=None, max_length=20)
+    owner_name: str | None = Field(default=None, max_length=100)
+    backbone: str | None = Field(default=None, max_length=60)
+    local_type: str | None = Field(default=None, max_length=60)
+    rack_responsible: str | None = Field(default=None, max_length=60)
+    keys_info: str | None = Field(default=None, max_length=60)
+    has_dwdm: bool | None = None
+    dwdm_tech: str | None = Field(default=None, max_length=60)
+    is_monitored: bool | None = None
+    rectifier_brand: str | None = Field(default=None, max_length=60)
+    rectifier_quantity: int | None = None
+    rectifier_capacity: str | None = Field(default=None, max_length=32)
+    battery_quantity: int | None = None
+    battery_capacity: str | None = Field(default=None, max_length=32)
+    air_quantity: int | None = None
+    air_btus: int | None = None
+    contact_name: str | None = Field(default=None, max_length=80)
+    contact_phone: str | None = Field(default=None, max_length=32)
+    has_raman: bool | None = None
+    is_combined: bool | None = None
+    is_active: bool | None = None
+    legacy_id: int | None = None
+    legacy_uuid: str | None = Field(default=None, max_length=36)
+
+
+class TicketsPopPointRead(TicketsPopPointBase):
+    model_config = ConfigDict(from_attributes=True)
+    id: uuid.UUID
+    workspace_id: uuid.UUID
+    pop_label: str | None = None
+    requester_name: str | None = None
+    owner_person_name: str | None = None
+    contact_person_name: str | None = None
+    equipments_count: int = 0
+    created_at: datetime
+    updated_at: datetime
+
+
+class TicketsPopEquipmentBase(BaseModel):
+    pop_point_id: uuid.UUID
+    equipment_type_id: uuid.UUID | None = None
+    host_name: str = Field(..., min_length=1, max_length=255)
+    tech_id: int = 0
+    is_active: bool = True
+    legacy_id: int | None = None
+    legacy_uuid: str | None = Field(default=None, max_length=36)
+
+
+class TicketsPopEquipmentCreate(TicketsPopEquipmentBase):
+    pass
+
+
+class TicketsPopEquipmentUpdate(BaseModel):
+    pop_point_id: uuid.UUID | None = None
+    equipment_type_id: uuid.UUID | None = None
+    host_name: str | None = Field(default=None, min_length=1, max_length=255)
+    tech_id: int | None = None
+    is_active: bool | None = None
+    legacy_id: int | None = None
+    legacy_uuid: str | None = Field(default=None, max_length=36)
+
+
+class TicketsPopEquipmentRead(TicketsPopEquipmentBase):
+    model_config = ConfigDict(from_attributes=True)
+    id: uuid.UUID
+    workspace_id: uuid.UUID
+    pop_point_name: str | None = None
+    equipment_type_name: str | None = None
+    created_at: datetime
+    updated_at: datetime
+
+
+class TicketsPopsKpisSummary(BaseModel):
+    pops_total: int = 0
+    pop_points_total: int = 0
+    equipment_types_total: int = 0
+    equipments_total: int = 0
+    dwdm_points_total: int = 0
+    monitored_points_total: int = 0
+
+
+class TicketsPopsBootstrapResponse(BaseModel):
+    kpis: TicketsPopsKpisSummary = Field(default_factory=TicketsPopsKpisSummary)
+    pops: list[TicketsPopRead]
+    pop_points: list[TicketsPopPointRead]
+    equipment_types: list[TicketsPopEquipmentTypeRead]
+    equipments: list[TicketsPopEquipmentRead]
+    persons: list[TicketsRefOption]
+    depots: list[TicketsRefOption]
