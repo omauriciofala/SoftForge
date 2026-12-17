@@ -6,13 +6,13 @@
 
 ## 1. Princípios Inegociáveis e Governança `agy1`
 
-1. **Fluxo `Dev-First + Git Clean + /sf-atualiza-prod`:**
+1. **Fluxo `Dev-First + Git Clean + /sf-atualiza-prod` (Core + Satélites 2ª Geração):**
    - Todo desenvolvimento, refatoração ou migração ocorre exclusivamente no ambiente de desenvolvimento (`/var/www/dev-<dominio>`, branch `dev`).
    - **NUNCA** edite o diretório de produção (`/var/www/<dominio>`) diretamente nem incremente versão em commits de `dev`.
-   - A promoção para produção ocorre exclusivamente quando o usuário enviar **`/sf-atualiza-prod`** (`/var/www/dev-sf.redepronta.com/scripts/sf-atualiza-prod.sh`). Script nativo do projeto (self-contained), sem dependência da lógica multi-domínio do CoreDebian.
+   - A promoção para produção de `sf.redepronta.com` e dos frontends satélites 2ª geração declarados em `deploy/satellites.json` (como `carroz.redepronta.com`) ocorre exclusivamente quando o usuário enviar **`/sf-atualiza-prod`** (`/var/www/dev-sf.redepronta.com/scripts/sf-atualiza-prod.sh`), com detecção inteligente de diff, SemVer independente e `promote-release` por domínio.
 2. **Pipeline de 6 Estágios (`1. Aberta` / aba `Abertas` com subestado `Rascunho`), Separação em 2 Momentos e Controlador Único em Produção (`/ia/tarefas/*` — `dev_tasks.py`):**
-   - `tools/scripts/dev_tasks.py` opera por padrão contra o Controlador Único em produção (`softforge-prod-api`, usando `--env dev` apenas em testes automatizados) e gera/atualiza automaticamente `Planos/` (no `plan`) e `Relatórios/` (no `submit`/`approve`) no Obsidian.
-   - **TODA demanda de código** executada por qualquer agente (`Gemini`, `Claude`, `Codex`, `Hermes`) segue estritamente dois momentos com trava determinística em 3 camadas (API/CLI + `safety-gate.py` + `.git/hooks/commit-msg`):
+   - `tools/scripts/dev_tasks.py` opera por padrão contra o Controlador Único em produção (`softforge-prod-api`, usando `--env dev` apenas em testes automatizados), resolve `--commit HEAD` contra o repositório da tarefa (monorepo ou satélite listado em `deploy/satellites.json`) e gera/atualiza automaticamente `Planos/` (no `plan`) e `Relatórios/` (no `submit`/`approve`) no Obsidian.
+   - **TODA demanda de código** executada por qualquer agente (`Gemini`, `Claude`, `Codex`, `Hermes`) no `dev-sf` ou nos satélites declarados segue estritamente dois momentos com trava determinística em 3 camadas (API/CLI + `safety-gate.py` + `.git/hooks/commit-msg`):
      1. **Momento 1 (Definição):** `create` (`1. Aberta · Rascunho` / `draft` para agentes/CLI/MCP, ou `1. Aberta` / `new` quando criada pelo humano na UI) → `confirm` (`1. Aberta` / `new`) → `interview` (`2. Entrevista` / `interview`) → `plan` (`3. Plano` / `planned`, exigindo `plan_markdown`, `target_files`, `acceptance_criteria` e `verification_command`; tarefa-raiz não fecha plano sem passar por entrevista e `PATCH` não altera `status`). **Encerre o turno em `3. Plano` sem editar código.**
      2. **Momento 2 (Execução — após `executar XXX-XXX`):**
         ```bash
@@ -63,8 +63,8 @@
    - Enquanto `/temas` é o painel onde o operador do tenant configura White-Labeling (cores e `border-radius`), o App dedicado `Design` (`slug: "d"`) reúne os catálogos visuais oficiais:
      - **`/d/sf-design` ([`DESIGN.md`](file:///var/www/dev-sf.redepronta.com/DESIGN.md)):** Padrão Tabler da plataforma SoftForge (`<PageHeader />` e `<ListingHeader />` com `border-b pb-4` sem Card encaixotado, `<ListingFilters />`, `<DataTableCard />`, `<ClearableInput />`, `<MaskedInput />` `DD/MM/AAAA`, `<SearchableSelect />`, `<Switch />`, `<ActionMenu />` Kebab 28x28 com ícone+label, ícones `@tabler/icons-react` e proibição de Badges decorativos, validados estaticamente por `sf audit-design`).
      - **`/d/suico-design` ([`SWISS_DESIGN.md`](file:///var/www/dev-sf.redepronta.com/SWISS_DESIGN.md)):** Design Suíço monocromático `stone` (modos claro e escuro opcionais, `IBM Plex Sans` e `IBM Plex Mono`, grid 12 colunas e fotografia como único ponto de cor) para frontends independentes de 2ª geração.
-8. **SoftForge 2ª Geração (Backend Headless + Frontends Independentes):**
-   - Produtos públicos e painéis dedicados (como `carroz.redepronta.com` em `/var/www/dev-carroz.redepronta.com`) possuem repositório SPA próprio servido pelo Nginx e consomem a API headless do SoftForge (`apps/api/src/slices/<produto>`) via roteamento `/api` no Traefik, mantendo em `apps/web` apenas os módulos internos e de moderação SaaS em `sf-design`.
+8. **SoftForge 2ª Geração (Backend Headless + Frontends Satélites Independentes):**
+   - Produtos dedicados (como `carroz.redepronta.com` em `/var/www/dev-carroz.redepronta.com`) possuem repositório SPA próprio servido pelo Nginx, consomem a API headless do SoftForge (`apps/api/src/slices/<produto>`) via roteamento `/api` no Traefik e são declarados em `deploy/satellites.json` para governança unificada em 3 camadas (`DevTasks`, `safety-gate.py`, `.git/hooks/commit-msg`) e promoção coordenada via `/sf-atualiza-prod`, mantendo em `apps/web` apenas os módulos internos e de moderação SaaS da equipe SoftForge em `sf-design`.
 
 ---
 

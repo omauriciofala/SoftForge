@@ -441,3 +441,99 @@ def test_pty_bridge_conversation_id_resume_argv_and_readonly_watchers(tmp_path: 
         con.execute("INSERT INTO sessions VALUES (?, ?, ?)", ("hermes_sess_888", cwd, str(started + 4)))
     assert pty_mod._detect_hermes_conversation_id(hermes_db, cwd, started) == "hermes_sess_888"
 
+
+def test_satellite_manifest_repo_resolution_gate_and_commit_hook(tmp_path: Path, monkeypatch) -> None:
+    """Valida manifesto satellites.json, resolução de repo em dev_tasks, Camada 2 e Camada 3 para satélites."""
+    sat_dev = tmp_path / "dev-sat.example.com"
+    sat_prod = tmp_path / "sat.example.com"
+    (sat_dev / ".git").mkdir(parents=True)
+    (sat_prod / ".git").mkdir(parents=True)
+
+    manifest = tmp_path / "satellites.json"
+    manifest.write_text(
+        json.dumps(
+            {
+                "satellites": [
+                    {
+                        "slug": "sat",
+                        "domain": "sat.example.com",
+                        "dev_path": str(sat_dev),
+                        "prod_path": str(sat_prod),
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    sats = dev_tasks.load_satellites(manifest)
+    assert len(sats) == 1
+    assert sats[0]["domain"] == "sat.example.com"
+
+    # 1. Tarefa exclusiva do satélite resolve para sat_dev
+    sat_task = {
+        "domain_target": "sat.example.com",
+        "target_files": [str(sat_dev / "src" / "App.tsx")],
+    }
+    assert dev_tasks._resolve_task_repo_dir(sat_task, manifest) == sat_dev
+
+    # 2. Tarefa híbrida (dev-sf + satélite) resolve para root_dir (dev-sf)
+    hybrid_task = {
+        "domain_target": "sat.example.com",
+        "target_files": ["apps/api/src/slices/carroz/router.py", str(sat_dev / "src" / "App.tsx")],
+    }
+    assert dev_tasks._resolve_task_repo_dir(hybrid_task, manifest) == dev_tasks.root_dir
+
+    # 3. Tarefa sem target_files com domain_target do satélite resolve para sat_dev
+    domain_only_task = {"domain_target": "sat.example.com", "target_files": []}
+    assert dev_tasks._resolve_task_repo_dir(domain_only_task, manifest) == sat_dev
+
+    # 4. Camada 2 (safety-gate.py) protege sat_prod e exige claim para sat_dev
+    gate_script = Path("/home/mol/Dev/CoreDebian/scripts/agents/safety-gate.py")
+    if gate_script.is_file():
+        import os
+
+        empty_markers = tmp_path / "empty_markers"
+        empty_markers.mkdir()
+        active_markers = tmp_path / "active_markers"
+        active_markers.mkdir()
+        (active_markers / "K7M-9P2.json").write_text(json.dumps({"code": "K7M-9P2"}), encoding="utf-8")
+
+        def run_sat_gate(target_path: Path, markers_dir: Path) -> dict:
+            env = os.environ.copy()
+            env["SOFTFORGE_ACTIVE_TASKS_DIR"] = str(markers_dir)
+            env["SAFETY_GATE_SATELLITES_FILE"] = str(manifest)
+            res = subprocess.run(
+                ["python3", str(gate_script)],
+                input=json.dumps({"toolCall": {"name": "edit_file", "args": {"Path": str(target_path)}}}),
+                capture_output=True,
+                text=True,
+                env=env,
+            )
+            assert res.returncode == 0
+            return json.loads(res.stdout)
+
+        assert run_sat_gate(sat_dev / "src" / "App.tsx", empty_markers)["decision"] == "deny"
+        assert run_sat_gate(sat_dev / "src" / "App.tsx", active_markers)["decision"] == "allow"
+        assert run_sat_gate(sat_prod / "src" / "App.tsx", active_markers)["decision"] == "deny"
+
+    # 5. Camada 3 (commit-msg) faz fallback para SOFTFORGE_DEV_ROOT/tools/scripts/dev_tasks.py em satélites
+    commit_msg_path = ROOT_DIR / "tools" / "git-hooks" / "commit-msg"
+    hook_mod = _load_module("commit_msg_hook_sat", commit_msg_path)
+    seen_cmds: list[list[str]] = []
+
+    def fake_run(cmd, **_kwargs):
+        seen_cmds.append(cmd)
+
+        class _Res:
+            returncode = 0
+            stdout = json.dumps({"status": "in_progress"})
+
+        return _Res()
+
+    monkeypatch.setenv("SOFTFORGE_DEV_ROOT", str(ROOT_DIR))
+    monkeypatch.setattr(hook_mod.subprocess, "run", fake_run)
+    assert hook_mod._is_in_progress_via_controller(sat_dev, "K7M-9P2") is True
+    assert seen_cmds and str(ROOT_DIR / "tools" / "scripts" / "dev_tasks.py") in seen_cmds[0]
+
+

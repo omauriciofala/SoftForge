@@ -20,6 +20,7 @@ SKIP_TAG=0
 ALLOW_DATA_RECREATE=0
 DOMAIN="sf.redepronta.com"
 SOFTFORGE_DOMAIN="sf.redepronta.com"
+WWW_ROOT="${SOFTFORGE_WWW_ROOT:-/var/www}"
 
 # Utilitários compartilhados (CoreDebian). Chamados por caminho absoluto; não modificados.
 DB_BACKUP_SCRIPT="${DB_BACKUP_SCRIPT:-/home/mol/Dev/CoreDebian/.agents/skills/data-backup-ops/scripts/db-backup.sh}"
@@ -27,6 +28,163 @@ SYNC_OBSIDIAN_SCRIPT="${SYNC_OBSIDIAN_SCRIPT:-/home/mol/Dev/CoreDebian/scripts/h
 APPLY_CONTAINER_LIMITS="${APPLY_CONTAINER_LIMITS:-/home/mol/Dev/CoreDebian/scripts/host/apply-container-limits.sh}"
 OBSIDIAN_PROJECTS_DIR="${OBSIDIAN_PROJECTS_DIR:-/home/mol/Obsidian/Cerebro/5. Agêntico/Projetos}"
 SOFTFORGE_HEALTH_WAIT_SLEEP="${SOFTFORGE_HEALTH_WAIT_SLEEP:-2}"
+
+load_satellites_tsv() {
+  local manifest="${1}"
+  [[ -f "${manifest}" ]] || return 0
+  python3 - "${manifest}" << 'PY'
+import json
+import sys
+from pathlib import Path
+
+p = Path(sys.argv[1])
+data = json.loads(p.read_text(encoding="utf-8"))
+for sat in data.get("satellites") or []:
+    if not isinstance(sat, dict):
+        continue
+    fields = [
+        str(sat.get("slug") or ""),
+        str(sat.get("domain") or ""),
+        str(sat.get("dev_path") or ""),
+        str(sat.get("prod_path") or ""),
+        str(sat.get("verify_cmd") or ""),
+        str(sat.get("health_url") or ""),
+        str(sat.get("obsidian_project") or sat.get("domain") or ""),
+        str(sat.get("tag_prefix") or "v"),
+        ",".join(str(x) for x in (sat.get("diff_excludes") or [])),
+        ",".join(str(x) for x in (sat.get("rsync_excludes") or [])),
+    ]
+    if fields[1] and fields[2] and fields[3]:
+        print("\t".join(fields))
+PY
+}
+
+build_rsync_exclude_args() {
+  local csv="$1"
+  local -n _out_ref="$2"
+  _out_ref=()
+  local item
+  IFS=',' read -ra _items <<< "${csv}"
+  for item in "${_items[@]}"; do
+    [[ -z "${item}" ]] && continue
+    _out_ref+=("--exclude=${item}")
+  done
+}
+
+rsync_has_meaningful_diff() {
+  local src_dir="$1"
+  local dst_dir="$2"
+  shift 2
+  local dry_out
+  dry_out="$(rsync -avcn --itemize-changes --delete "$@" "${src_dir}/" "${dst_dir}/" 2>&1 || true)"
+  python3 - "${dry_out}" << 'PY'
+import re
+import sys
+
+lines = sys.argv[1].splitlines()
+for ln in lines:
+    if not ln or ln.startswith(("sending incremental", "cannot delete", "sent ", "total size")):
+        continue
+    if re.match(r"^[<>ch.*]", ln):
+        # Ignorar alterações apenas de timestamp em diretórios (.d..t......)
+        if re.match(r"^\.d[.+Stpoguax]*\s", ln):
+            continue
+        sys.exit(0)
+sys.exit(1)
+PY
+}
+
+compute_target_version_for_repo() {
+  local prod_dir="$1"
+  local tag_prefix="${2:-v}"
+  local explicit_ver="${3:-}"
+  git -C "${prod_dir}" fetch origin --tags --quiet 2>/dev/null || true
+  EXISTING_HEAD_TAG="$(git -C "${prod_dir}" tag --points-at HEAD "${tag_prefix}*" | sort -V | tail -n1)"
+  local last_tag
+  last_tag="$(git -C "${prod_dir}" tag -l "${tag_prefix}*" --sort=-v:refname | head -n1)"
+  [[ -z "${last_tag}" ]] && last_tag="${tag_prefix}1.0.0"
+
+  if [[ -n "${explicit_ver}" ]]; then
+    NEW_VERSION="${explicit_ver}"
+    [[ "${NEW_VERSION}" != "${tag_prefix}"* ]] && NEW_VERSION="${tag_prefix}${NEW_VERSION}"
+  elif [[ -n "${EXISTING_HEAD_TAG}" ]]; then
+    NEW_VERSION="${EXISTING_HEAD_TAG}"
+  else
+    local ver_clean maj min pat
+    ver_clean="${last_tag#"${tag_prefix}"}"
+    IFS='.' read -r maj min pat <<< "${ver_clean}"
+    maj="${maj:-1}"; min="${min:-0}"; pat="${pat:-0}"
+    pat=$((pat + 1))
+    NEW_VERSION="${tag_prefix}${maj}.${min}.${pat}"
+  fi
+}
+
+update_obsidian_release_docs() {
+  local proj_obs_dir="$1"
+  local rel_domain="$2"
+  local rel_version="$3"
+  local rel_commit="$4"
+  local rel_msg="$5"
+  [[ -d "${proj_obs_dir}" ]] || return 0
+  python3 - "${proj_obs_dir}" "${rel_domain}" "${rel_version}" "${rel_commit}" "${rel_msg}" << 'PY'
+import re
+import sys
+from datetime import datetime
+from pathlib import Path
+
+proj_dir = Path(sys.argv[1])
+domain = sys.argv[2]
+version = sys.argv[3]
+commit_hash = sys.argv[4]
+commit_msg = sys.argv[5]
+today = datetime.now().strftime("%Y-%m-%d")
+
+changelog = proj_dir / "Change-log.md"
+ficha = proj_dir / "Ficha-Tecnica.md"
+index_file = proj_dir.parent / "INDEX.md"
+
+for md_file in (changelog, ficha):
+    if md_file.exists():
+        txt = md_file.read_text(encoding="utf-8")
+        txt = re.sub(r"^updated:\s*.*$", f"updated: {today}", txt, flags=re.M)
+        txt = re.sub(r"^versao_atual:\s*.*$", f"versao_atual: {version}", txt, flags=re.M)
+        md_file.write_text(txt, encoding="utf-8")
+
+if changelog.exists():
+    txt = changelog.read_text(encoding="utf-8")
+    if f"## [{version}]" not in txt:
+        pattern = re.compile(
+            r"(## 🚧 \[Em Homologação — DEV\][^\n]*\n)(.*?)(\n---\n)",
+            re.S,
+        )
+        m = pattern.search(txt)
+        if m:
+            dev_header, dev_body, sep = m.group(1), m.group(2).strip(), m.group(3)
+            if not dev_body or dev_body.startswith("*Nenhuma alteração pendente"):
+                release_body = f"### 🚀 Melhorias e Correções Promovidas\n- **Release de Produção (`{commit_hash}`):** {commit_msg}"
+            else:
+                release_body = dev_body
+            new_dev_placeholder = f"*Nenhuma alteração pendente de promoção no momento (ambiente `dev` sincronizado com `{version}`).*"
+            new_section = (
+                f"{dev_header}{new_dev_placeholder}{sep}\n"
+                f"## [{version}] — {today} (`{commit_hash}`)\n"
+                f"{release_body}\n\n---\n"
+            )
+            txt = txt[:m.start()] + new_section + txt[m.end():]
+            changelog.write_text(txt, encoding="utf-8")
+
+if index_file.exists():
+    idx_txt = index_file.read_text(encoding="utf-8")
+    idx_txt = re.sub(r"^updated:\s*.*$", f"updated: {today}", idx_txt, flags=re.M)
+    idx_txt = re.sub(
+        rf"(\|\s*\*\*`{re.escape(domain)}`\*\*[^|]*\|[^|]*\|[^|]*\|\s*)`v[0-9.]+`(\s*\|)",
+        rf"\g<1>`{version}`\2",
+        idx_txt,
+    )
+    index_file.write_text(idx_txt, encoding="utf-8")
+PY
+  echo "      Change-log.md e Ficha-Tecnica.md atualizados em 5. Agêntico/Projetos/${rel_domain}/ (${rel_version})"
+}
 
 softforge_check_data_drift() {
   local prod_dir="$1"
@@ -176,14 +334,14 @@ if [[ "${DOMAIN}" != "${SOFTFORGE_DOMAIN}" ]]; then
   exit 1
 fi
 
-DEV_DIR="/var/www/dev-${DOMAIN}"
-PROD_DIR="/var/www/${DOMAIN}"
+DEV_DIR="${WWW_ROOT}/dev-${DOMAIN}"
+PROD_DIR="${WWW_ROOT}/${DOMAIN}"
+SATELLITES_MANIFEST="${SATELLITES_MANIFEST:-${DEV_DIR}/deploy/satellites.json}"
 
 echo "=================================================================="
-echo " Promoção Oficial Dev -> Produção (/sf-atualiza-prod)"
-echo " Domínio Alvo : ${DOMAIN}"
-echo " Origem (Dev) : ${DEV_DIR}"
-echo " Destino(Prod): ${PROD_DIR}"
+echo " Promoção Oficial Dev -> Produção Unificada (/sf-atualiza-prod)"
+echo " Domínio Core : ${DOMAIN} (${DEV_DIR} -> ${PROD_DIR})"
+[[ -f "${SATELLITES_MANIFEST}" ]] && echo " Satélites    : ${SATELLITES_MANIFEST}"
 [[ "$DRY_RUN" -eq 1 ]] && echo " Modo         : DRY-RUN (simulação sem alterar produção)"
 [[ "$ALLOW_DATA_RECREATE" -eq 1 ]] && echo " Manutenção   : --allow-data-recreate ATIVA (backup + recriação de dados)"
 echo "=================================================================="
@@ -202,30 +360,35 @@ NEW_VERSION=""
 EXISTING_HEAD_TAG=""
 
 compute_target_version() {
-  git -C "${PROD_DIR}" fetch origin --tags --quiet 2>/dev/null || true
-  EXISTING_HEAD_TAG="$(git -C "${PROD_DIR}" tag --points-at HEAD 'v*' | sort -V | tail -n1)"
-  LAST_TAG="$(git -C "${PROD_DIR}" tag -l 'v*' --sort=-v:refname | head -n1)"
-  [[ -z "${LAST_TAG}" ]] && LAST_TAG="v1.0.0"
-
-  if [[ -n "${RELEASE_VERSION:-}" ]]; then
-    NEW_VERSION="${RELEASE_VERSION}"
-    [[ "${NEW_VERSION}" != v* ]] && NEW_VERSION="v${NEW_VERSION}"
-  elif [[ -n "${EXISTING_HEAD_TAG}" ]]; then
-    NEW_VERSION="${EXISTING_HEAD_TAG}"
-  else
-    VER_CLEAN="${LAST_TAG#v}"
-    IFS='.' read -r V_MAJ V_MIN V_PAT <<< "${VER_CLEAN}"
-    V_MAJ="${V_MAJ:-1}"; V_MIN="${V_MIN:-0}"; V_PAT="${V_PAT:-0}"
-    V_PAT=$((V_PAT + 1))
-    NEW_VERSION="v${V_MAJ}.${V_MIN}.${V_PAT}"
-  fi
+  compute_target_version_for_repo "${PROD_DIR}" "v" "${RELEASE_VERSION:-}"
 }
+
+SF_RSYNC_EXCLUDES=(
+  "--exclude=.git/"
+  "--exclude=.env*"
+  "--exclude=*.bak*"
+  "--exclude=AGENTS.md"
+  "--exclude=__pycache__/"
+  "--exclude=.venv/"
+  "--exclude=data/"
+  "--exclude=uploads/"
+  "--exclude=docker-compose.agy1.yml"
+  "--exclude=.mypy_cache/"
+  "--exclude=.ruff_cache/"
+  "--exclude=.pytest_cache/"
+  "--exclude=.vite/"
+  "--exclude=.locks/"
+  "--exclude=node_modules/.vite/"
+  "--exclude=staging/docs-release/"
+  "--exclude=packages/sf-accel/target/"
+  "--exclude=tools/sf-cli/target/debug/"
+)
 
 PROD_BEFORE="$(git -C "${PROD_DIR}" rev-parse --short HEAD)"
 DEV_HEAD="$(git -C "${DEV_DIR}" rev-parse --short HEAD)"
 DEV_MSG="$(git -C "${DEV_DIR}" log -1 --pretty=%s)"
 
-# 1. Verificar Git Clean no Dev e na Produção
+# 1. Verificar Git Clean no Dev e na Produção (Core + Satélites)
 DEV_STATUS="$(git -C "${DEV_DIR}" status --porcelain)"
 if [[ -n "${DEV_STATUS}" ]]; then
   echo "[ERRO] O ambiente Dev (${DEV_DIR}) possui alterações não commitadas:" >&2
@@ -242,88 +405,120 @@ if [[ -n "${PROD_STATUS}" ]]; then
   exit 1
 fi
 
-DEV_HEAD="$(git -C "${DEV_DIR}" rev-parse --short HEAD)"
-DEV_MSG="$(git -C "${DEV_DIR}" log -1 --pretty=%s)"
-PROD_BEFORE="$(git -C "${PROD_DIR}" rev-parse --short HEAD)"
+SATELLITE_ROWS="$(load_satellites_tsv "${SATELLITES_MANIFEST}")"
+declare -a SAT_PROMO_LINES=()
 
-echo "[1/4] Dev limpo em ${DEV_HEAD} ('${DEV_MSG}') | Prod atual em ${PROD_BEFORE}"
+while IFS=$'\t' read -r sat_slug sat_domain sat_dev sat_prod sat_verify sat_health sat_obs sat_prefix sat_diff_excl sat_rsync_excl; do
+  [[ -z "${sat_domain}" ]] && continue
+  if [[ ! -d "${sat_dev}/.git" ]]; then
+    echo "[ERRO] Repositório Dev do satélite ${sat_domain} não encontrado em ${sat_dev}" >&2
+    exit 1
+  fi
+  if [[ ! -d "${sat_prod}/.git" ]]; then
+    echo "[ERRO] Repositório Produção do satélite ${sat_domain} não encontrado em ${sat_prod}" >&2
+    exit 1
+  fi
+  sat_dev_status="$(git -C "${sat_dev}" status --porcelain)"
+  if [[ -n "${sat_dev_status}" ]]; then
+    echo "[ERRO] O satélite Dev ${sat_domain} (${sat_dev}) possui alterações não commitadas:" >&2
+    echo "${sat_dev_status}" >&2
+    echo "Regra Git Clean: commite todas as alterações em ${sat_dev} antes de promover." >&2
+    exit 1
+  fi
+  git -C "${sat_prod}" checkout -- AGENTS.md 2>/dev/null || true
+  sat_prod_status="$(git -C "${sat_prod}" status --porcelain)"
+  if [[ -n "${sat_prod_status}" ]]; then
+    echo "[ERRO] O satélite Produção ${sat_domain} (${sat_prod}) possui alterações sujas não commitadas:" >&2
+    echo "${sat_prod_status}" >&2
+    exit 1
+  fi
+done <<< "${SATELLITE_ROWS}"
 
-# 2. Exibir diff resumido entre Produção e Dev
-echo "[2/4] Arquivos que serão sincronizados de ${DEV_DIR} para ${PROD_DIR}:"
-rsync -avcn --delete \
-  --exclude='.git/' \
-  --exclude='.env*' \
-  --exclude='*.bak*' \
-  --exclude='AGENTS.md' \
-  --exclude='__pycache__/' \
-  --exclude='.venv/' \
-  --exclude='data/' \
-  --exclude='uploads/' \
-  --exclude='docker-compose.agy1.yml' \
-  --exclude='.mypy_cache/' \
-  --exclude='.ruff_cache/' \
-  --exclude='.pytest_cache/' \
-  --exclude='.vite/' \
-  --exclude='.locks/' \
-  --exclude='node_modules/.vite/' \
-  --exclude='staging/docs-release/' \
-  --exclude='packages/sf-accel/target/' \
-  --exclude='tools/sf-cli/target/debug/' \
-  "${DEV_DIR}/" "${PROD_DIR}/"
+echo "[1/4] Git Clean OK — Core Dev em ${DEV_HEAD} ('${DEV_MSG}') | Prod em ${PROD_BEFORE}"
+
+# 2. Detecção inteligente de diff entre Produção e Dev (Core + Satélites)
+SF_HAS_DIFF=0
+if rsync_has_meaningful_diff "${DEV_DIR}" "${PROD_DIR}" "${SF_RSYNC_EXCLUDES[@]}"; then
+  SF_HAS_DIFF=1
+fi
+[[ "${ALLOW_DATA_RECREATE}" -eq 1 ]] && SF_HAS_DIFF=1
+
+echo "[2/4] Análise de diff por produto:"
+if [[ "${SF_HAS_DIFF}" -eq 1 ]]; then
+  echo "      - ${DOMAIN}: ALTERAÇÕES DETECTADAS (será promovido)"
+  rsync -avcn --delete "${SF_RSYNC_EXCLUDES[@]}" "${DEV_DIR}/" "${PROD_DIR}/"
+else
+  echo "      - ${DOMAIN}: sem alterações pendentes (API/Worker preservados sem restart)"
+fi
+
+ANY_SAT_DIFF=0
+declare -a SAT_DIFF_FLAGS=()
+while IFS=$'\t' read -r sat_slug sat_domain sat_dev sat_prod sat_verify sat_health sat_obs sat_prefix sat_diff_excl sat_rsync_excl; do
+  [[ -z "${sat_domain}" ]] && continue
+  declare -a sat_diff_args=()
+  build_rsync_exclude_args "${sat_diff_excl}" sat_diff_args
+  sat_has_diff=0
+  if rsync_has_meaningful_diff "${sat_dev}" "${sat_prod}" "${sat_diff_args[@]}"; then
+    sat_has_diff=1
+  elif [[ -d "${sat_dev}/dist" && ! -d "${sat_prod}/dist" ]]; then
+    sat_has_diff=1
+  fi
+  if [[ "${sat_has_diff}" -eq 1 ]]; then
+    ANY_SAT_DIFF=1
+    SAT_DIFF_FLAGS+=("${sat_domain}=1")
+    echo "      - ${sat_domain} (satélite): ALTERAÇÕES DETECTADAS (gate: ${sat_verify})"
+    rsync -avcn --delete "${sat_diff_args[@]}" "${sat_dev}/" "${sat_prod}/"
+  else
+    SAT_DIFF_FLAGS+=("${sat_domain}=0")
+    echo "      - ${sat_domain} (satélite): sem alterações pendentes"
+  fi
+done <<< "${SATELLITE_ROWS}"
 
 if [[ "$DRY_RUN" -eq 1 ]]; then
   if [[ -f "${PROD_DIR}/docker-compose.agy1.yml" ]] && [[ -f "${PROD_DIR}/.env.prod" ]]; then
     softforge_check_data_drift "${PROD_DIR}" "${ALLOW_DATA_RECREATE}" "${DEV_DIR}/docker-compose.yml"
   fi
-  echo "[DRY-RUN] Simulação concluída com sucesso. Nenhuma alteração aplicada em ${PROD_DIR}."
+  echo "[DRY-RUN] Simulação concluída com sucesso. Nenhuma alteração aplicada em produção."
   exit 0
 fi
 
-# 3. Sincronizar código e commitar na Produção
-echo "[3/4] Sincronizando arquivos para ${PROD_DIR}..."
-rsync -avc --delete \
-  --exclude='.git/' \
-  --exclude='.env*' \
-  --exclude='*.bak*' \
-  --exclude='AGENTS.md' \
-  --exclude='__pycache__/' \
-  --exclude='.venv/' \
-  --exclude='data/' \
-  --exclude='uploads/' \
-  --exclude='docker-compose.agy1.yml' \
-  --exclude='.mypy_cache/' \
-  --exclude='.ruff_cache/' \
-  --exclude='.pytest_cache/' \
-  --exclude='.vite/' \
-  --exclude='.locks/' \
-  --exclude='node_modules/.vite/' \
-  --exclude='staging/docs-release/' \
-  --exclude='packages/sf-accel/target/' \
-  --exclude='tools/sf-cli/target/debug/' \
-  "${DEV_DIR}/" "${PROD_DIR}/"
-
-if [[ -n "$(git -C "${PROD_DIR}" status --porcelain)" ]]; then
-  git -C "${PROD_DIR}" add -A
-  git -C "${PROD_DIR}" commit -m "release(prod): promover dev (${DEV_HEAD}) — ${DEV_MSG}"
-  PROD_AFTER="$(git -C "${PROD_DIR}" rev-parse --short HEAD)"
-  echo "      Commit criado em Produção: ${PROD_AFTER}"
-  if git -C "${PROD_DIR}" remote get-url origin >/dev/null 2>&1; then
-    PROD_BRANCH="$(git -C "${PROD_DIR}" rev-parse --abbrev-ref HEAD)"
-    git -C "${PROD_DIR}" push origin "${PROD_BRANCH}"
-    echo "      Push enviado para origin/${PROD_BRANCH}"
-  fi
-else
-  PROD_AFTER="${PROD_BEFORE}"
-  echo "      Código em Produção já estava idêntico ao Dev (${PROD_AFTER})."
+if [[ "${SF_HAS_DIFF}" -eq 0 && "${ANY_SAT_DIFF}" -eq 0 ]]; then
+  PROMO_DATETIME="$(TZ='America/Sao_Paulo' date +'%d/%m/%Y às %H:%M')"
+  echo "[OK] Produção de ${DOMAIN} e todos os satélites já estão idênticos ao Dev. Nenhuma ação necessária."
+  echo "     Data/Hora : ${PROMO_DATETIME}"
+  exit 0
 fi
 
-# 4. Atualizar stack SoftForge e validar healthcheck
-echo "[4/4] Atualizando serviço e verificando saúde..."
-compute_target_version
-APP_VERSION_CLEAN="${NEW_VERSION#v}"
-PROD_ENV_FILE="${PROD_DIR}/.env.prod"
-if [[ -f "${PROD_ENV_FILE}" ]]; then
-  python3 - "${PROD_ENV_FILE}" "${APP_VERSION_CLEAN}" << 'PY'
+OBS_NEEDS_SYNC=0
+SF_SUMMARY_LINE=""
+
+# 3/4. Promoção do Core SoftForge (somente se SF_HAS_DIFF == 1)
+if [[ "${SF_HAS_DIFF}" -eq 1 ]]; then
+  echo "[3/4] Sincronizando arquivos para ${PROD_DIR}..."
+  rsync -avc --delete "${SF_RSYNC_EXCLUDES[@]}" "${DEV_DIR}/" "${PROD_DIR}/"
+
+  if [[ -n "$(git -C "${PROD_DIR}" status --porcelain)" ]]; then
+    git -C "${PROD_DIR}" add -A
+    git -C "${PROD_DIR}" commit -m "release(prod): promover dev (${DEV_HEAD}) — ${DEV_MSG}"
+    PROD_AFTER="$(git -C "${PROD_DIR}" rev-parse --short HEAD)"
+    echo "      Commit criado em Produção: ${PROD_AFTER}"
+    if git -C "${PROD_DIR}" remote get-url origin >/dev/null 2>&1; then
+      PROD_BRANCH="$(git -C "${PROD_DIR}" rev-parse --abbrev-ref HEAD)"
+      git -C "${PROD_DIR}" push origin "${PROD_BRANCH}"
+      echo "      Push enviado para origin/${PROD_BRANCH}"
+    fi
+  else
+    PROD_AFTER="${PROD_BEFORE}"
+    echo "      Código em Produção já estava idêntico ao Dev (${PROD_AFTER})."
+  fi
+
+  # 4. Atualizar stack SoftForge e validar healthcheck
+  echo "[4/4] Atualizando serviço e verificando saúde..."
+  compute_target_version
+  APP_VERSION_CLEAN="${NEW_VERSION#v}"
+  PROD_ENV_FILE="${PROD_DIR}/.env.prod"
+  if [[ -f "${PROD_ENV_FILE}" ]]; then
+    python3 - "${PROD_ENV_FILE}" "${APP_VERSION_CLEAN}" << 'PY'
 import re
 import sys
 from pathlib import Path
@@ -339,22 +534,22 @@ else:
     txt += f"APP_VERSION={app_ver}\n"
 env_path.write_text(txt, encoding="utf-8")
 PY
-  chmod 600 "${PROD_ENV_FILE}"
-fi
-echo "      Versão alvo da release injetada em .env.prod: APP_VERSION=${APP_VERSION_CLEAN} (${NEW_VERSION})"
-sudo mkdir -p /var/repo/sf.redepronta.com/{uploads,whatsapp,whatsapp-media,backups}
-sudo chown -R 10001:mol /var/repo/sf.redepronta.com/uploads
-sudo chmod -R g+rwX /var/repo/sf.redepronta.com/uploads
-if docker ps --format '{{.Names}}' | grep -q '^softforge-prod-api$'; then
-  if ! docker inspect softforge-prod-api --format '{{json .Mounts}}' | grep -q '"/app/uploads"'; then
-    echo "      Resgatando arquivos efêmeros de softforge-prod-api:/app/uploads para /var/repo/sf.redepronta.com/uploads..."
-    docker cp softforge-prod-api:/app/uploads/. /var/repo/sf.redepronta.com/uploads/ 2>/dev/null || true
-    sudo chown -R 10001:mol /var/repo/sf.redepronta.com/uploads
+    chmod 600 "${PROD_ENV_FILE}"
   fi
-fi
-PROD_AGY_COMPOSE="${PROD_DIR}/docker-compose.agy1.yml"
-if [[ -f "${PROD_AGY_COMPOSE}" ]]; then
-  python3 - "${PROD_AGY_COMPOSE}" << 'PY'
+  echo "      Versão alvo da release injetada em .env.prod: APP_VERSION=${APP_VERSION_CLEAN} (${NEW_VERSION})"
+  sudo mkdir -p /var/repo/sf.redepronta.com/{uploads,whatsapp,whatsapp-media,backups}
+  sudo chown -R 10001:mol /var/repo/sf.redepronta.com/uploads
+  sudo chmod -R g+rwX /var/repo/sf.redepronta.com/uploads
+  if docker ps --format '{{.Names}}' | grep -q '^softforge-prod-api$'; then
+    if ! docker inspect softforge-prod-api --format '{{json .Mounts}}' | grep -q '"/app/uploads"'; then
+      echo "      Resgatando arquivos efêmeros de softforge-prod-api:/app/uploads para /var/repo/sf.redepronta.com/uploads..."
+      docker cp softforge-prod-api:/app/uploads/. /var/repo/sf.redepronta.com/uploads/ 2>/dev/null || true
+      sudo chown -R 10001:mol /var/repo/sf.redepronta.com/uploads
+    fi
+  fi
+  PROD_AGY_COMPOSE="${PROD_DIR}/docker-compose.agy1.yml"
+  if [[ -f "${PROD_AGY_COMPOSE}" ]]; then
+    python3 - "${PROD_AGY_COMPOSE}" << 'PY'
 import re
 import sys
 from pathlib import Path
@@ -457,31 +652,31 @@ else:
         s = s.rstrip("\n") + "\n  softforge-data:\n    external: true\n"
 p.write_text(s, encoding="utf-8")
 PY
-fi
-docker network inspect softforge-data >/dev/null 2>&1 || docker network create --driver bridge --internal softforge-data >/dev/null
-(cd "${PROD_DIR}" && docker compose -p softforge-prod --env-file .env.prod -f docker-compose.yml -f docker-compose.agy1.yml config -q)
-(cd "${PROD_DIR}" && docker compose -p softforge-prod --env-file .env.prod -f docker-compose.yml -f docker-compose.agy1.yml build api worker)
-softforge_deploy_stack "${PROD_DIR}" "${ALLOW_DATA_RECREATE}"
-if ! docker inspect softforge-prod-api --format '{{json .Mounts}}' | grep -q '"/app/uploads"'; then
-  echo "[ERRO] Mount persistente /app/uploads ausente em softforge-prod-api após deploy!" >&2
-  exit 1
-fi
-docker exec softforge-prod-api alembic upgrade heads
-LOCAL_CODE="000"
-for _ in {1..30}; do
-  LOCAL_CODE="$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3010/health || true)"
-  if [[ "${LOCAL_CODE}" == "200" ]]; then
-    break
   fi
-  sleep 2
-done
-if [[ "${LOCAL_CODE}" != "200" ]]; then
-  echo "[ERRO] softforge-prod-api não respondeu em http://127.0.0.1:3010/health (HTTP ${LOCAL_CODE})" >&2
-  exit 1
-fi
-for traefik_file in /srv/docker/core/traefik/dynamic/sf-site.yml /srv/docker/core/traefik/dynamic/skills-site.yml; do
-  if [[ -f "${traefik_file}" ]]; then
-    python3 - "${traefik_file}" << 'PY'
+  docker network inspect softforge-data >/dev/null 2>&1 || docker network create --driver bridge --internal softforge-data >/dev/null
+  (cd "${PROD_DIR}" && docker compose -p softforge-prod --env-file .env.prod -f docker-compose.yml -f docker-compose.agy1.yml config -q)
+  (cd "${PROD_DIR}" && docker compose -p softforge-prod --env-file .env.prod -f docker-compose.yml -f docker-compose.agy1.yml build api worker)
+  softforge_deploy_stack "${PROD_DIR}" "${ALLOW_DATA_RECREATE}"
+  if ! docker inspect softforge-prod-api --format '{{json .Mounts}}' | grep -q '"/app/uploads"'; then
+    echo "[ERRO] Mount persistente /app/uploads ausente em softforge-prod-api após deploy!" >&2
+    exit 1
+  fi
+  docker exec softforge-prod-api alembic upgrade heads
+  LOCAL_CODE="000"
+  for _ in {1..30}; do
+    LOCAL_CODE="$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3010/health || true)"
+    if [[ "${LOCAL_CODE}" == "200" ]]; then
+      break
+    fi
+    sleep 2
+  done
+  if [[ "${LOCAL_CODE}" != "200" ]]; then
+    echo "[ERRO] softforge-prod-api não respondeu em http://127.0.0.1:3010/health (HTTP ${LOCAL_CODE})" >&2
+    exit 1
+  fi
+  for traefik_file in /srv/docker/core/traefik/dynamic/sf-site.yml /srv/docker/core/traefik/dynamic/skills-site.yml; do
+    if [[ -f "${traefik_file}" ]]; then
+      python3 - "${traefik_file}" << 'PY'
 import sys
 from pathlib import Path
 
@@ -498,133 +693,173 @@ if "softforge-prod-web" in txt:
         )
     p.write_text(txt, encoding="utf-8")
 PY
+    fi
+  done
+  HTTP_CODE="000"
+  for _ in {1..30}; do
+    HTTP_CODE="$(curl -sk -o /dev/null -w '%{http_code}' https://sf.redepronta.com/health || true)"
+    if [[ "${HTTP_CODE}" == "200" ]]; then
+      break
+    fi
+    sleep 2
+  done
+  if [[ "${HTTP_CODE}" != "200" ]]; then
+    echo "[ERRO] Healthcheck falhou em https://sf.redepronta.com/health (HTTP ${HTTP_CODE})" >&2
+    exit 1
   fi
-done
-HTTP_CODE="000"
-for _ in {1..30}; do
-  HTTP_CODE="$(curl -sk -o /dev/null -w '%{http_code}' https://sf.redepronta.com/health || true)"
-  if [[ "${HTTP_CODE}" == "200" ]]; then
-    break
+  echo "      Healthcheck OK: https://sf.redepronta.com/health -> HTTP ${HTTP_CODE}"
+  if [[ -x "${APPLY_CONTAINER_LIMITS}" ]]; then
+    "${APPLY_CONTAINER_LIMITS}" >/dev/null 2>&1 || true
   fi
-  sleep 2
-done
-if [[ "${HTTP_CODE}" != "200" ]]; then
-  echo "[ERRO] Healthcheck falhou em https://sf.redepronta.com/health (HTTP ${HTTP_CODE})" >&2
-  exit 1
-fi
-echo "      Healthcheck OK: https://sf.redepronta.com/health -> HTTP ${HTTP_CODE}"
-if [[ -x "${APPLY_CONTAINER_LIMITS}" ]]; then
-  "${APPLY_CONTAINER_LIMITS}" >/dev/null 2>&1 || true
-fi
-if [[ -x "${PROD_DIR}/deploy/agy1/verify-spa.sh" ]]; then
-  EXPECTED_VERSION="${APP_VERSION_CLEAN}" bash "${PROD_DIR}/deploy/agy1/verify-spa.sh" prod
-fi
-
-# 5. Versionamento SemVer de Patch (vX.Y.z) e Atualização de 5. Agêntico/Projetos/<dominio>/
-if [[ "${SKIP_TAG}" -eq 1 ]]; then
-  echo "[5/5] Etapa de tag pulada (--skip-tag ativo)."
-  exit 0
-fi
-
-echo "[5/5] Incrementando último dígito SemVer (.x) e atualizando 5. Agêntico/Projetos/${DOMAIN}/Change-log.md..."
-if [[ -z "${NEW_VERSION}" ]]; then
-  compute_target_version
-fi
-
-if [[ -z "${EXISTING_HEAD_TAG}" ]]; then
-  git -C "${PROD_DIR}" tag -f -a "${NEW_VERSION}" -m "${NEW_VERSION} — ${DEV_MSG}"
-  if git -C "${PROD_DIR}" remote get-url origin >/dev/null 2>&1; then
-    git -C "${PROD_DIR}" push origin "${NEW_VERSION}" --force >/dev/null 2>&1 || true
-    git -C "${DEV_DIR}" fetch origin --tags --force >/dev/null 2>&1 || true
+  if [[ -x "${PROD_DIR}/deploy/agy1/verify-spa.sh" ]]; then
+    EXPECTED_VERSION="${APP_VERSION_CLEAN}" bash "${PROD_DIR}/deploy/agy1/verify-spa.sh" prod
   fi
-  echo "      Tag Git oficial publicada em Produção: ${NEW_VERSION} (${PROD_AFTER})"
+
+  # 5. Versionamento SemVer de Patch (vX.Y.z) e Atualização de 5. Agêntico/Projetos/<dominio>/
+  if [[ "${SKIP_TAG}" -eq 1 ]]; then
+    echo "[5/5] Etapa de tag do SoftForge pulada (--skip-tag ativo)."
+    SF_SUMMARY_LINE=" ${DOMAIN}: Dev (${DEV_HEAD}) -> Produção (${PROD_AFTER}) [sem tag]"
+  else
+    echo "[5/5] Incrementando último dígito SemVer (.x) e atualizando 5. Agêntico/Projetos/${DOMAIN}/Change-log.md..."
+    if [[ -z "${NEW_VERSION}" ]]; then
+      compute_target_version
+    fi
+
+    if [[ -z "${EXISTING_HEAD_TAG}" ]]; then
+      git -C "${PROD_DIR}" tag -f -a "${NEW_VERSION}" -m "${NEW_VERSION} — ${DEV_MSG}"
+      if git -C "${PROD_DIR}" remote get-url origin >/dev/null 2>&1; then
+        git -C "${PROD_DIR}" push origin "${NEW_VERSION}" --force >/dev/null 2>&1 || true
+        git -C "${DEV_DIR}" fetch origin --tags --force >/dev/null 2>&1 || true
+      fi
+      echo "      Tag Git oficial publicada em Produção: ${NEW_VERSION} (${PROD_AFTER})"
+    else
+      echo "      HEAD de Produção (${PROD_AFTER}) já possui a tag oficial ${NEW_VERSION}."
+    fi
+
+    if [[ -f "${PROD_DIR}/tools/scripts/dev_tasks.py" ]]; then
+      echo "      Promovendo tarefas homologadas (5. Homologação -> 6. Concluída) para ${NEW_VERSION}..."
+      python3 "${PROD_DIR}/tools/scripts/dev_tasks.py" promote-release \
+        --domain "${DOMAIN}" \
+        --version "${NEW_VERSION}" \
+        --json >/dev/null || true
+    fi
+
+    update_obsidian_release_docs "${OBSIDIAN_PROJECTS_DIR}/${DOMAIN}" "${DOMAIN}" "${NEW_VERSION}" "${PROD_AFTER}" "${DEV_MSG}"
+    OBS_NEEDS_SYNC=1
+    SF_SUMMARY_LINE=" ${DOMAIN}: Dev (${DEV_HEAD}) -> Produção (${PROD_AFTER}) [${NEW_VERSION}]"
+  fi
+
+  # 6. Docs pós-release (NÃO bloqueante): gera o manifest para o subagente /sf-docs-release.
+  DOCS_RELEASE_SCRIPT="${DEV_DIR}/scripts/sf-docs-release.py"
+  if [[ -x "${DOCS_RELEASE_SCRIPT}" && -n "${NEW_VERSION}" ]]; then
+    echo "      Preparando docs pós-release (manifest para /sf-docs-release)..."
+    python3 "${DOCS_RELEASE_SCRIPT}" prepare --version "${NEW_VERSION}" >/dev/null 2>&1 || true
+    echo "      Docs pós-release pendentes: invoque a skill /sf-docs-release ${NEW_VERSION} para revisar os capítulos afetados."
+  fi
 else
-  echo "      HEAD de Produção (${PROD_AFTER}) já possui a tag oficial ${NEW_VERSION}."
+  echo "[3/4] ${DOMAIN} sem alterações em dev-sf — API/Worker/Postgres/Redis mantidos intactos sem restart."
 fi
 
-if [[ -f "${PROD_DIR}/tools/scripts/dev_tasks.py" ]]; then
-  echo "      Promovendo tarefas homologadas (4. Homologação -> 5. Concluída) para ${NEW_VERSION}..."
-  python3 "${PROD_DIR}/tools/scripts/dev_tasks.py" promote-release \
-    --domain "${DOMAIN}" \
-    --version "${NEW_VERSION}" \
-    --json >/dev/null || true
-fi
+# Promoção dos Satélites 2ª Geração com diff detectado
+while IFS=$'\t' read -r sat_slug sat_domain sat_dev sat_prod sat_verify sat_health sat_obs sat_prefix sat_diff_excl sat_rsync_excl; do
+  [[ -z "${sat_domain}" ]] && continue
+  sat_flag="0"
+  for entry in "${SAT_DIFF_FLAGS[@]}"; do
+    if [[ "${entry}" == "${sat_domain}=1" ]]; then
+      sat_flag="1"
+      break
+    fi
+  done
+  [[ "${sat_flag}" -eq 1 ]] || continue
 
-PROJECT_OBS_DIR="${OBSIDIAN_PROJECTS_DIR}/${DOMAIN}"
-if [[ -d "${PROJECT_OBS_DIR}" ]]; then
-  python3 - "${PROJECT_OBS_DIR}" "${DOMAIN}" "${NEW_VERSION}" "${PROD_AFTER}" "${DEV_MSG}" << 'PY'
-import re
-import sys
-from datetime import datetime
-from pathlib import Path
+  echo "=================================================================="
+  echo " Promovendo Satélite 2ª Geração: ${sat_domain}"
+  echo "=================================================================="
+  sat_dev_head="$(git -C "${sat_dev}" rev-parse --short HEAD)"
+  sat_dev_msg="$(git -C "${sat_dev}" log -1 --pretty=%s)"
+  sat_prod_before="$(git -C "${sat_prod}" rev-parse --short HEAD)"
 
-proj_dir = Path(sys.argv[1])
-domain = sys.argv[2]
-version = sys.argv[3]
-commit_hash = sys.argv[4]
-commit_msg = sys.argv[5]
-today = datetime.now().strftime("%Y-%m-%d")
-
-changelog = proj_dir / "Change-log.md"
-ficha = proj_dir / "Ficha-Tecnica.md"
-index_file = proj_dir.parent / "INDEX.md"
-
-for md_file in (changelog, ficha):
-    if md_file.exists():
-        txt = md_file.read_text(encoding="utf-8")
-        txt = re.sub(r"^updated:\s*.*$", f"updated: {today}", txt, flags=re.M)
-        txt = re.sub(r"^versao_atual:\s*.*$", f"versao_atual: {version}", txt, flags=re.M)
-        md_file.write_text(txt, encoding="utf-8")
-
-if changelog.exists():
-    txt = changelog.read_text(encoding="utf-8")
-    if f"## [{version}]" not in txt:
-        pattern = re.compile(
-            r"(## 🚧 \[Em Homologação — DEV\][^\n]*\n)(.*?)(\n---\n)",
-            re.S,
-        )
-        m = pattern.search(txt)
-        if m:
-            dev_header, dev_body, sep = m.group(1), m.group(2).strip(), m.group(3)
-            if not dev_body or dev_body.startswith("*Nenhuma alteração pendente"):
-                release_body = f"### 🚀 Melhorias e Correções Promovidas\n- **Release de Produção (`{commit_hash}`):** {commit_msg}"
-            else:
-                release_body = dev_body
-            new_dev_placeholder = f"*Nenhuma alteração pendente de promoção no momento (ambiente `dev` sincronizado com `{version}`).*"
-            new_section = (
-                f"{dev_header}{new_dev_placeholder}{sep}\n"
-                f"## [{version}] — {today} (`{commit_hash}`)\n"
-                f"{release_body}\n\n---\n"
-            )
-            txt = txt[:m.start()] + new_section + txt[m.end():]
-            changelog.write_text(txt, encoding="utf-8")
-
-if index_file.exists():
-    idx_txt = index_file.read_text(encoding="utf-8")
-    idx_txt = re.sub(r"^updated:\s*.*$", f"updated: {today}", idx_txt, flags=re.M)
-    idx_txt = re.sub(
-        rf"(\|\s*\*\*`{re.escape(domain)}`\*\*[^|]*\|[^|]*\|[^|]*\|\s*)`v[0-9.]+`(\s*\|)",
-        rf"\g<1>`{version}`\2",
-        idx_txt,
-    )
-    index_file.write_text(idx_txt, encoding="utf-8")
-PY
-  echo "      Change-log.md e Ficha-Tecnica.md atualizados em 5. Agêntico/Projetos/${DOMAIN}/ (${NEW_VERSION})"
-  if [[ -x "${SYNC_OBSIDIAN_SCRIPT}" ]]; then
-    "${SYNC_OBSIDIAN_SCRIPT}" >/dev/null 2>&1 &
+  if [[ -n "${sat_verify}" ]]; then
+    echo "[Satélite ${sat_domain}] Executando gate de verificação e build no Dev..."
+    (cd "${sat_dev}" && bash -lc "${sat_verify}")
   fi
-fi
 
-# 6. Docs pós-release (NÃO bloqueante): gera o manifest para o subagente /sf-docs-release.
-DOCS_RELEASE_SCRIPT="${DEV_DIR}/scripts/sf-docs-release.py"
-if [[ -x "${DOCS_RELEASE_SCRIPT}" ]]; then
-  echo "      Preparando docs pós-release (manifest para /sf-docs-release)..."
-  python3 "${DOCS_RELEASE_SCRIPT}" prepare --version "${NEW_VERSION}" >/dev/null 2>&1 || true
-  echo "      Docs pós-release pendentes: invoque a skill /sf-docs-release ${NEW_VERSION} para revisar os capítulos afetados."
+  declare -a sat_rsync_args=()
+  build_rsync_exclude_args "${sat_rsync_excl}" sat_rsync_args
+  echo "[Satélite ${sat_domain}] Sincronizando arquivos + dist/ para ${sat_prod}..."
+  rsync -avc --delete "${sat_rsync_args[@]}" "${sat_dev}/" "${sat_prod}/"
+
+  if [[ -n "$(git -C "${sat_prod}" status --porcelain)" ]]; then
+    git -C "${sat_prod}" add -A
+    git -C "${sat_prod}" commit -m "release(prod): promover dev (${sat_dev_head}) — ${sat_dev_msg}"
+    sat_prod_after="$(git -C "${sat_prod}" rev-parse --short HEAD)"
+    echo "      Commit criado em Produção (${sat_domain}): ${sat_prod_after}"
+    if git -C "${sat_prod}" remote get-url origin >/dev/null 2>&1; then
+      sat_prod_branch="$(git -C "${sat_prod}" rev-parse --abbrev-ref HEAD)"
+      git -C "${sat_prod}" push origin "${sat_prod_branch}"
+      echo "      Push enviado para origin/${sat_prod_branch}"
+    fi
+  else
+    sat_prod_after="${sat_prod_before}"
+    echo "      Repositório Produção (${sat_domain}) já sincronizado (${sat_prod_after})."
+  fi
+
+  if [[ -n "${sat_health}" ]]; then
+    sat_http="000"
+    for _ in {1..15}; do
+      sat_http="$(curl -sk -o /dev/null -w '%{http_code}' "${sat_health}" || true)"
+      if [[ "${sat_http}" == "200" ]]; then
+        break
+      fi
+      sleep 2
+    done
+    if [[ "${sat_http}" != "200" ]]; then
+      echo "[ERRO] Healthcheck falhou em ${sat_health} (HTTP ${sat_http})" >&2
+      exit 1
+    fi
+    echo "      Healthcheck OK: ${sat_health} -> HTTP ${sat_http}"
+  fi
+
+  if [[ "${SKIP_TAG}" -eq 1 ]]; then
+    SAT_PROMO_LINES+=(" ${sat_domain}: Dev (${sat_dev_head}) -> Produção (${sat_prod_after}) [sem tag]")
+  else
+    compute_target_version_for_repo "${sat_prod}" "${sat_prefix}" ""
+    sat_new_ver="${NEW_VERSION}"
+    if [[ -z "${EXISTING_HEAD_TAG}" ]]; then
+      git -C "${sat_prod}" tag -f -a "${sat_new_ver}" -m "${sat_new_ver} — ${sat_dev_msg}"
+      if git -C "${sat_prod}" remote get-url origin >/dev/null 2>&1; then
+        git -C "${sat_prod}" push origin "${sat_new_ver}" --force >/dev/null 2>&1 || true
+        git -C "${sat_dev}" fetch origin --tags --force >/dev/null 2>&1 || true
+      fi
+      echo "      Tag Git oficial publicada em Produção (${sat_domain}): ${sat_new_ver} (${sat_prod_after})"
+    else
+      echo "      HEAD de Produção (${sat_domain}) já possui a tag oficial ${sat_new_ver}."
+    fi
+
+    if [[ -f "${DEV_DIR}/tools/scripts/dev_tasks.py" ]]; then
+      echo "      Promovendo tarefas homologadas de ${sat_domain} para ${sat_new_ver}..."
+      python3 "${DEV_DIR}/tools/scripts/dev_tasks.py" promote-release \
+        --domain "${sat_domain}" \
+        --version "${sat_new_ver}" \
+        --json >/dev/null || true
+    fi
+
+    update_obsidian_release_docs "${OBSIDIAN_PROJECTS_DIR}/${sat_obs}" "${sat_domain}" "${sat_new_ver}" "${sat_prod_after}" "${sat_dev_msg}"
+    OBS_NEEDS_SYNC=1
+    SAT_PROMO_LINES+=(" ${sat_domain}: Dev (${sat_dev_head}) -> Produção (${sat_prod_after}) [${sat_new_ver}]")
+  fi
+done <<< "${SATELLITE_ROWS}"
+
+if [[ "${OBS_NEEDS_SYNC}" -eq 1 && -x "${SYNC_OBSIDIAN_SCRIPT}" ]]; then
+  "${SYNC_OBSIDIAN_SCRIPT}" >/dev/null 2>&1 &
 fi
 
 PROMO_DATETIME="$(TZ='America/Sao_Paulo' date +'%d/%m/%Y às %H:%M')"
 echo "=================================================================="
-echo " Promoção concluída! Dev (${DEV_HEAD}) -> Produção (${PROD_AFTER}) [${NEW_VERSION}]"
+echo " Promoção concluída!"
+[[ -n "${SF_SUMMARY_LINE}" ]] && echo "${SF_SUMMARY_LINE}"
+for line in "${SAT_PROMO_LINES[@]}"; do
+  echo "${line}"
+done
 echo " Data/Hora : ${PROMO_DATETIME}"
 echo "=================================================================="

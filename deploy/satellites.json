@@ -1,0 +1,33 @@
+{
+  "satellites": [
+    {
+      "slug": "carroz",
+      "domain": "carroz.redepronta.com",
+      "dev_path": "/var/www/dev-carroz.redepronta.com",
+      "prod_path": "/var/www/carroz.redepronta.com",
+      "verify_cmd": "npm run typecheck && npm run lint && npm test && npm run build",
+      "health_url": "https://carroz.redepronta.com/",
+      "obsidian_project": "carroz.redepronta.com",
+      "tag_prefix": "v",
+      "diff_excludes": [
+        ".git/",
+        ".env*",
+        "*.bak*",
+        "AGENTS.md",
+        "node_modules/",
+        "dist/",
+        ".vite/",
+        "coverage/"
+      ],
+      "rsync_excludes": [
+        ".git/",
+        ".env*",
+        "*.bak*",
+        "AGENTS.md",
+        "node_modules/",
+        ".vite/",
+        "coverage/"
+      ]
+    }
+  ]
+}
