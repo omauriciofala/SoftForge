@@ -575,6 +575,8 @@ def test_extract_vehicle_photo_urls_from_html_autocerto_and_generic() -> None:
       <head><meta property="og:image" content="https://assets.autoconf.net.br/sites/loja/social-share.jpg" /></head>
       <body>
         <img src="/logo.png" />
+        <img src="https://static.autoconf.com.br/partners/bradesco@2x.png" />
+        <img src="https://www.facebook.com/tr?id=123&ev=PageView" />
         <img data-src="/uploads/carros/civic-1.jpg" />
         <a href="https://cdn.loja.com.br/uploads/carros/civic-2.webp">foto 2</a>
       </body>
