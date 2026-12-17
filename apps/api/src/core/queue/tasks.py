@@ -430,6 +430,114 @@ async def process_agentic_whatsapp_group_message_task(
         return result
 
 
+async def sync_storage_file_to_cloud_task(
+    ctx: dict[str, Any],
+    file_id: str,
+) -> dict[str, Any]:
+    """Sincroniza aditivamente um único arquivo local do Cofre /arq para o Google Drive."""
+    from src.config import settings
+
+    if not settings.STORAGE_CLOUD_ENABLED:
+        return {"status": "disabled"}
+
+    try:
+        from src.slices.storage.cloud_tier import (
+            get_cloud_tier_driver,
+            get_or_create_cloud_policy,
+            sync_file_to_cloud,
+        )
+        from src.slices.storage.models import StoredFile
+    except ImportError:
+        return {"status": "slice_unavailable"}
+
+    driver = get_cloud_tier_driver(require_enabled=True)
+    if driver is None:
+        return {"status": "driver_unavailable"}
+
+    session_maker = ctx.get("session_maker", AsyncSessionLocal)
+    async with session_maker() as session:
+        stored = await session.get(StoredFile, uuid.UUID(file_id))
+        if stored is None or stored.is_trashed or stored.workspace_id is None:
+            return {"status": "skipped"}
+        policy = await get_or_create_cloud_policy(session, stored.workspace_id)
+        if not policy.enabled:
+            return {"status": "policy_disabled"}
+        ok = await sync_file_to_cloud(session, stored, policy, driver)
+        await session.commit()
+        return {"status": "synced" if ok else "failed", "file_id": file_id}
 
 
+async def sweep_storage_cloud_sync_task(ctx: dict[str, Any]) -> dict[str, Any]:
+    """Varredura periódica: envia aditivamente arquivos locais pendentes para o Google Drive."""
+    from sqlalchemy import select
 
+    from src.config import settings
+
+    if not settings.STORAGE_CLOUD_ENABLED:
+        return {"status": "disabled"}
+
+    try:
+        from src.slices.storage.cloud_tier import (
+            get_cloud_tier_driver,
+            get_or_create_cloud_policy,
+            sync_pending_workspace_files,
+        )
+        from src.slices.workspaces.models import Workspace
+    except ImportError:
+        return {"status": "slice_unavailable"}
+
+    driver = get_cloud_tier_driver(require_enabled=True)
+    if driver is None:
+        return {"status": "driver_unavailable"}
+
+    session_maker = ctx.get("session_maker", AsyncSessionLocal)
+    total_synced = 0
+    total_failed = 0
+    async with session_maker() as session:
+        ws_ids = list((await session.execute(select(Workspace.id))).scalars().all())
+        for ws_id in ws_ids:
+            policy = await get_or_create_cloud_policy(session, ws_id)
+            if not policy.enabled or not policy.auto_sync_enabled:
+                continue
+            res = await sync_pending_workspace_files(session, ws_id, limit=100, driver=driver)
+            total_synced += res.succeeded
+            total_failed += res.failed
+    return {"status": "ok", "synced": total_synced, "failed": total_failed}
+
+
+async def sweep_storage_cloud_offload_task(ctx: dict[str, Any]) -> dict[str, Any]:
+    """Varredura diária: libera cópia local (mantendo miniaturas) de arquivos inativos > N dias confirmados no Drive."""
+    from sqlalchemy import select
+
+    from src.config import settings
+
+    if not settings.STORAGE_CLOUD_ENABLED:
+        return {"status": "disabled"}
+
+    try:
+        from src.slices.storage.cloud_tier import (
+            get_cloud_tier_driver,
+            get_or_create_cloud_policy,
+            offload_inactive_workspace_files,
+        )
+        from src.slices.workspaces.models import Workspace
+    except ImportError:
+        return {"status": "slice_unavailable"}
+
+    driver = get_cloud_tier_driver(require_enabled=True)
+    if driver is None:
+        return {"status": "driver_unavailable"}
+
+    session_maker = ctx.get("session_maker", AsyncSessionLocal)
+    total_offloaded = 0
+    total_bytes_freed = 0
+    async with session_maker() as session:
+        ws_ids = list((await session.execute(select(Workspace.id))).scalars().all())
+        for ws_id in ws_ids:
+            policy = await get_or_create_cloud_policy(session, ws_id)
+            if not policy.enabled or not policy.auto_offload_enabled:
+                continue
+            res = await offload_inactive_workspace_files(session, ws_id, limit=200, driver=driver)
+            total_offloaded += res.succeeded
+            total_bytes_freed += res.bytes_freed
+    return {"status": "ok", "offloaded": total_offloaded, "bytes_freed": total_bytes_freed}

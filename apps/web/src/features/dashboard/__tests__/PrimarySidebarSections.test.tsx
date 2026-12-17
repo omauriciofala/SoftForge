@@ -229,13 +229,15 @@ describe("PrimarySidebarSections — Seções semânticas por objetivos (ZONA 1.
         label: "Acervo",
         ids: [
           "arquivos_inicio",
-          "arquivos_pessoais",
-          "storage",
-          "arquivos_repo",
+          "arquivos_acervo",
           "arquivos_modulos",
+          "storage",
         ],
       },
-      { label: "Governança", ids: ["arquivos_links", "arquivos_lixeira"] },
+      {
+        label: "Governança",
+        ids: ["arquivos_nuvem", "arquivos_links", "arquivos_lixeira"],
+      },
     ]);
 
     const pessoas = getSidebarSectionsForApp("pessoas");
@@ -256,6 +258,15 @@ describe("PrimarySidebarSections — Seções semânticas por objetivos (ZONA 1.
         ],
       },
       { label: "Acesso", ids: ["members"] },
+      {
+        label: "Operação de Campo",
+        ids: [
+          "pessoas_equipes",
+          "pessoas_tecnicos",
+          "pessoas_ponto",
+          "pessoas_faturas",
+        ],
+      },
     ]);
 
     const toolbox = getSidebarSectionsForApp("toolbox");
@@ -292,6 +303,7 @@ describe("PrimarySidebarSections — Seções semânticas por objetivos (ZONA 1.
       "tickets_chamados",
       "tickets_tarefas",
       "tickets_acionamentos",
+      "tickets_pops",
     ]);
   });
 

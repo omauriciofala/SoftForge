@@ -151,6 +151,22 @@ CANONICAL_MODULES: tuple[CanonicalModuleSpec, ...] = (
         slice_dirs=("knowledge",),
         aliases=("knowledge", "knowledge_document", "rag"),
     ),
+    CanonicalModuleSpec(
+        key="carroz",
+        slug="carroz",
+        label="Carroz (Revendas)",
+        order=85,
+        slice_dirs=("carroz",),
+        aliases=("carroz", "carroz_vehicle", "carroz_store"),
+    ),
+    CanonicalModuleSpec(
+        key="rdo",
+        slug="rdo",
+        label="RDO (Obras)",
+        order=90,
+        slice_dirs=(),
+        aliases=("rdo", "rdo_obra", "rdo_evidencia"),
+    ),
 )
 
 _SPEC_BY_KEY: dict[str, CanonicalModuleSpec] = {s.key: s for s in CANONICAL_MODULES}
@@ -178,6 +194,8 @@ CONTEXT_GROUP_LABELS: dict[str, str] = {
     "tarefas_ia": "Tarefas Agênticas",
     "documentos": "Documentos & Base RAG",
     "pessoas": "Cadastro de Pessoas",
+    "obras": "Obras & Relatórios RDO",
+    "veiculos": "Veículos (Carroz)",
     "entity": "Registros Vinculados",
 }
 
@@ -195,6 +213,8 @@ _MODULE_PREFIX_RULES: tuple[tuple[str, str], ...] = (
     ("dev_task", "agentico"),
     ("project", "projects"),
     ("knowledge", "knowledge"),
+    ("carroz", "carroz"),
+    ("rdo", "rdo"),
 )
 
 
@@ -964,6 +984,26 @@ async def ensure_file_module_link(
     return link
 
 
+async def remove_file_module_link(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    file_id: uuid.UUID,
+    link_id: uuid.UUID,
+) -> bool:
+    """Remove apenas um vínculo StorageFileModuleLink sem excluir o arquivo ou sua cópia no Drive (ADR-0022)."""
+    stmt = select(StorageFileModuleLink).where(
+        StorageFileModuleLink.id == link_id,
+        StorageFileModuleLink.workspace_id == workspace_id,
+        StorageFileModuleLink.file_id == file_id,
+    )
+    link = (await session.execute(stmt)).scalar_one_or_none()
+    if link is None:
+        return False
+    await session.delete(link)
+    await session.flush()
+    return True
+
+
 async def ensure_additive_person_links(
     session: AsyncSession,
     workspace_id: uuid.UUID,
@@ -1026,8 +1066,9 @@ async def ingest_or_link_module_file(
     """Ingere ou deduplica por SHA-256 um arquivo de módulo no Hub Único (`stored_files`), vinculando origem e Pessoas."""
     from src.slices.storage.core_io import (
         _resolve_workspace_storage_segment,
-        _shorten_storage_folder_segment,
+        build_canonical_storage_path,
         compute_sha256,
+        format_file_code,
         generate_unique_file_code,
         get_local_storage_root,
         get_stored_file,
@@ -1080,12 +1121,17 @@ async def ingest_or_link_module_file(
         )
         if needs_repair:
             save_bytes(stored_file.storage_path, data)
+            if stored_file.storage_tier == "cloud_only":
+                stored_file.storage_tier = "synced" if stored_file.cloud_synced_at else "local"
+                stored_file.offloaded_at = None
+        stored_file.last_accessed_at = ts
         if needs_repair or needs_pdf_thumb:
             w, h, thumb_p, extra_pdf_meta = process_file_thumbnail_and_metadata(
                 data,
                 clean_ct,
                 stored_file.storage_path,
                 filename=stored_file.filename or clean_name,
+                file_code=format_file_code(stored_file),
             )
             if thumb_p and not stored_file.thumbnail_path:
                 stored_file.thumbnail_path = thumb_p
@@ -1133,9 +1179,8 @@ async def ingest_or_link_module_file(
     else:
         file_id = uuid.uuid4()
         file_code = await generate_unique_file_code(session, workspace_id=workspace_id, file_id=file_id)
-        folder_segment = _shorten_storage_folder_segment("module", norm_mod)
         ws_segment = await _resolve_workspace_storage_segment(session, workspace_id)
-        storage_path = f"{ws_segment}/{folder_segment}/{file_id.hex[:8]}_{clean_name}"
+        storage_path = build_canonical_storage_path(ws_segment, file_code, clean_name, ref_dt=ts)
 
         save_bytes(storage_path, data)
         width, height, thumb_path, extra_meta = process_file_thumbnail_and_metadata(
@@ -1143,6 +1188,7 @@ async def ingest_or_link_module_file(
             content_type=clean_ct,
             storage_path=storage_path,
             filename=clean_name,
+            file_code=file_code,
         )
         initial_meta = dict(metadata_json or {})
         initial_meta.update(extra_meta)
@@ -1170,6 +1216,9 @@ async def ingest_or_link_module_file(
             thumbnail_path=thumb_path,
             width=width,
             height=height,
+            storage_tier="local",
+            last_accessed_at=ts,
+            pin_local=False,
             is_trashed=False,
             created_at=ts,
             updated_at=ts,

@@ -44,6 +44,7 @@ from src.slices.suprimentos.schemas import (
     SuprimentosOperationTypeRead,
     SuprimentosOverviewKPIs,
     SuprimentosPersonOption,
+    SuprimentosRefOption,
     SuprimentosRfoCheckRead,
     SuprimentosSerialRead,
     SuprimentosServiceRead,
@@ -562,17 +563,31 @@ class SuprimentosService(
                 code=s.code,
                 name=s.name,
                 short_name=s.short_name,
+                detail=s.detail,
                 unit_id=s.unit_id,
+                unit_label=s.unit_label,
                 unit_symbol=unit_map[s.unit_id].symbol if s.unit_id in unit_map else "SV",
                 unit_name=unit_map[s.unit_id].name if s.unit_id in unit_map else "Serviço",
                 department_id=s.department_id,
                 department_name=dept_map[s.department_id].name
                 if s.department_id in dept_map
                 else None,
+                lpu_type_id=s.lpu_type_id,
                 unit_price=s.unit_price,
+                target_percent=s.target_percent,
+                worker_price=s.worker_price,
+                requester_person_id=s.requester_person_id,
+                requester_person_name=(
+                    (person_map[s.requester_person_id].profile_name or "").strip()
+                    or person_map[s.requester_person_id].name
+                )
+                if s.requester_person_id in person_map
+                else None,
                 tax_code=s.tax_code,
                 is_active=s.is_active,
                 notes=s.notes,
+                legacy_id=s.legacy_id,
+                legacy_uuid=s.legacy_uuid,
                 created_at=s.created_at,
                 updated_at=s.updated_at,
             )
@@ -759,13 +774,28 @@ class SuprimentosService(
             SuprimentosPersonOption(
                 id=p.id,
                 code=p.code,
-                name=p.profile_name or p.name,
+                name=(p.profile_name or "").strip() or p.name,
                 person_type=p.person_type,
                 is_supplier=p.is_supplier,
                 is_employee=p.is_employee or p.is_outsourced or p.is_driver,
                 is_requester=p.is_requester or p.is_customer,
             )
             for p in persons
+        ]
+        requesters_options = [
+            SuprimentosRefOption(
+                id=p.id,
+                name=(p.profile_name or "").strip() or p.name,
+                subtitle=(
+                    p.name
+                    if ((p.profile_name or "").strip() and (p.profile_name or "").strip() != p.name)
+                    else p.doc_num
+                ),
+                is_customer=bool(p.is_customer),
+                is_requester=bool(p.is_requester),
+            )
+            for p in persons
+            if p.is_requester or p.is_customer
         ]
 
         kpis = SuprimentosOverviewKPIs(
@@ -813,6 +843,7 @@ class SuprimentosService(
             inventories=inventories_read,
             rfo_checks=rfo_read,
             persons=persons_options,
+            requesters=requesters_options,
         )
 
 

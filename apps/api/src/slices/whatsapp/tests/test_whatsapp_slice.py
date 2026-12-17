@@ -965,9 +965,16 @@ async def test_whatsapp_and_conversa_unified_media_hub_in_arquivos(
     assert sent_msg["stored_file_code"].startswith("ARQ-")
     assert sent_msg["media_deleted"] is False
 
-    # 3. Excluir permanentemente o arquivo em Arquivos marca media_deleted = True na listagem do chat
+    # 3. Arquivo com vínculo ativo é protegido contra exclusão acidental (409); force_purge=true pelo Owner exclui e marca media_deleted = True
+    blocked_del = await client.delete(
+        f"/api/v1/workspaces/{ws_id}/storage/files/{existing_fid}",
+        headers=headers,
+    )
+    assert blocked_del.status_code == 409
+
     del_resp = await client.delete(
         f"/api/v1/workspaces/{ws_id}/storage/files/{existing_fid}",
+        params={"force_purge": "true"},
         headers=headers,
     )
     assert del_resp.status_code == 204

@@ -65,7 +65,7 @@ async def test_storage_upload_download_and_delete_flow(client: AsyncClient) -> N
     )
     workspace_id = ws_resp.json()["id"]
 
-    # 2. Upload de arquivo binário / texto (deve usar caminho curto ws/<slug>/rede/<8chars>_<nome>)
+    # 2. Upload de arquivo binário / texto (deve usar layout imutável ws/<slug>/AAAA/MM/<ARQ-XXXX>_<nome>)
     file_bytes = b"SoftForge AI Framework - Storage Vertical Slice Content"
     upload_resp = await client.post(
         f"/api/v1/workspaces/{workspace_id}/storage/upload",
@@ -78,14 +78,18 @@ async def test_storage_upload_download_and_delete_flow(client: AsyncClient) -> N
     assert file_data["file_size_bytes"] == len(file_bytes)
     assert "download_url" in file_data
     assert file_data["checksum_sha256"] is not None
+    assert file_data["storage_tier"] == "local"
     file_id = file_data["id"]
-    short_file_id = file_id.replace("-", "")[:8].lower()
-    assert file_data["host_file_path"].endswith(
-        f"/ws/{ws_slug}/rede/{short_file_id}_relatorio_arquitetura.txt"
+    file_code = file_data["code"]
+    assert file_code.startswith("ARQ-")
+    import re as _re
+    assert _re.search(
+        rf"/ws/{_re.escape(ws_slug)}/\d{{4}}/\d{{2}}/{_re.escape(file_code)}_relatorio_arquitetura\.txt$",
+        file_data["host_file_path"],
     )
     assert f"/workspaces/{workspace_id}/" not in file_data["host_file_path"]
 
-    # 2b. Alteração do slug do workspace via PATCH realoca o caminho físico para ws/<novo_slug>/rede/...
+    # 2b. Alteração do slug do workspace via PATCH realoca o caminho físico para ws/<novo_slug>/AAAA/MM/...
     new_slug = f"rdp-{uuid.uuid4().hex[:4]}"
     patch_ws = await client.patch(
         f"/api/v1/workspaces/{workspace_id}",
@@ -1060,11 +1064,12 @@ async def test_module_hub_sha256_dedup_multi_origin_tree_and_folder_move_preserv
             commit=True,
         )
 
-    # Deve ter gerado um único StoredFile (mesmo ID e mesmo ARQ-XXXX) e um único binário principal no disco
+    # Deve ter gerado um único StoredFile (mesmo ID e mesmo ARQ-XXXX) e um único binário principal no disco (layout AAAA/MM)
     assert f1.id == f2.id == f3.id
-    ws_crm_dir = get_local_storage_root() / "ws" / ws_slug / "crm"
-    non_thumb_files = [p for p in ws_crm_dir.iterdir() if not p.name.endswith("_thumb.webp")]
+    ws_root_dir = get_local_storage_root() / "ws" / ws_slug
+    non_thumb_files = [p for p in ws_root_dir.rglob("*") if p.is_file() and not p.name.endswith("_thumb.webp")]
     assert len(non_thumb_files) == 1
+    assert f1.code and f1.code in non_thumb_files[0].name
 
     # 4. Árvore de /arq/modulos -> Conversa -> direct (2 contatos) e groups (1 grupo)
     exp_conv = await client.get(

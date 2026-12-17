@@ -67,6 +67,16 @@ export interface CarrozExternalSyncDispatchResponse {
   dispatch_status: string;
 }
 
+export interface CarrozExternalPhotoBackfillResponse {
+  source_id: string;
+  vehicles_scanned: number;
+  vehicles_updated: number;
+  vehicles_without_remote_photos: number;
+  photos_added: number;
+  photos_failed: number;
+  errors: string[];
+}
+
 export interface CarrozStore {
   id: string;
   workspace_id: string;
@@ -475,6 +485,17 @@ export const carrozApi = {
     const res = await AXIOS_INSTANCE.post<CarrozExternalSyncDispatchResponse>(
       `/api/v1/workspaces/${wsId}/carroz/external-sources/${sourceId}/assisted-import`,
       data
+    );
+    return res.data;
+  },
+  backfillExternalSourcePhotos: async (
+    wsId: string,
+    sourceId: string,
+    limit = 100
+  ): Promise<CarrozExternalPhotoBackfillResponse> => {
+    const res = await AXIOS_INSTANCE.post<CarrozExternalPhotoBackfillResponse>(
+      `/api/v1/workspaces/${wsId}/carroz/external-sources/${sourceId}/backfill-photos`,
+      { limit }
     );
     return res.data;
   },

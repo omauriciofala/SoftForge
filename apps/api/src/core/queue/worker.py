@@ -24,6 +24,9 @@ from src.core.queue.tasks import (
     sweep_carroz_daily_external_syncs_task,
     sweep_inactive_conversa_sessions,
     sweep_stalled_toolbox_imports_task,
+    sweep_storage_cloud_offload_task,
+    sweep_storage_cloud_sync_task,
+    sync_storage_file_to_cloud_task,
 )
 
 
@@ -57,13 +60,18 @@ class WorkerSettings:
         sweep_carroz_daily_external_syncs_task,
         dispatch_dev_task_whatsapp_notification_task,
         process_agentic_whatsapp_group_message_task,
+        sync_storage_file_to_cloud_task,
+        sweep_storage_cloud_sync_task,
+        sweep_storage_cloud_offload_task,
     ]
 
-    # Tarefa cron diária às 03:00 UTC + sweeps periódicos (mídias, conversas, toolbox e DevTasks watchdog)
+    # Tarefa cron diária às 03:00 UTC + sweeps periódicos (mídias, conversas, toolbox, nuvem e DevTasks watchdog)
     cron_jobs = [
         cron(cleanup_revoked_tokens, hour=3, minute=0),
+        cron(sweep_storage_cloud_offload_task, hour=4, minute=15),
         cron(sweep_carroz_daily_external_syncs_task, hour=6, minute=0),
         cron(rescue_pending_whatsapp_media_sweep, minute={0, 15, 30, 45}),
+        cron(sweep_storage_cloud_sync_task, minute={10, 25, 40, 55}),
         cron(sweep_inactive_conversa_sessions, minute={5, 20, 35, 50}),
         cron(sweep_stalled_toolbox_imports_task, minute={2, 7, 12, 17, 22, 27, 32, 37, 42, 47, 52, 57}),
         cron(sweep_auto_dispatch_and_timeouts_task, minute=None),

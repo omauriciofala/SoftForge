@@ -26,6 +26,7 @@ from src.slices.storage.core_io import (
     upload_workspace_file,
 )
 from src.slices.storage.models import (
+    StorageCloudPolicy,
     StorageFileModuleLink,
     StorageFilePersonLink,
     StorageFolder,
@@ -381,6 +382,8 @@ async def get_storage_explorer(
     search: str | None = None,
     media_group: str | None = None,
     person_id: uuid.UUID | None = None,
+    storage_tier: str | None = None,
+    pin_local: bool | None = None,
 ) -> StorageExplorerResponse:
     """Retorna a árvore de diretórios, subpastas, arquivos, permissões efetivas e estatísticas do Gerenciador de Arquivos."""
     clean_scope = (scope or "shared").strip().lower()
@@ -464,6 +467,12 @@ async def get_storage_explorer(
         personal_privacy_cond,
     )
 
+    tier_coalesced = func.coalesce(StoredFile.storage_tier, "local")
+    is_tier_local = and_(is_visible_active_any, tier_coalesced == "local")
+    is_tier_synced = and_(is_visible_active_any, tier_coalesced == "synced")
+    is_tier_cloud_only = and_(is_visible_active_any, tier_coalesced == "cloud_only")
+    is_pinned_local = and_(is_visible_active_any, StoredFile.pin_local.is_(True))
+
     stats_row = (
         await session.execute(
             select(
@@ -476,6 +485,13 @@ async def get_storage_explorer(
                 func.coalesce(func.sum(case((is_visible_active_with_module, 1), else_=0)), 0),
                 func.coalesce(func.sum(case((is_visible_trash, 1), else_=0)), 0),
                 func.coalesce(func.sum(case((is_visible_active_any, 1), else_=0)), 0),
+                func.coalesce(func.sum(case((is_tier_local, 1), else_=0)), 0),
+                func.coalesce(func.sum(case((is_tier_local, StoredFile.file_size_bytes), else_=0)), 0),
+                func.coalesce(func.sum(case((is_tier_synced, 1), else_=0)), 0),
+                func.coalesce(func.sum(case((is_tier_synced, StoredFile.file_size_bytes), else_=0)), 0),
+                func.coalesce(func.sum(case((is_tier_cloud_only, 1), else_=0)), 0),
+                func.coalesce(func.sum(case((is_tier_cloud_only, StoredFile.file_size_bytes), else_=0)), 0),
+                func.coalesce(func.sum(case((is_pinned_local, 1), else_=0)), 0),
             ).where(StoredFile.workspace_id == workspace_id)
         )
     ).one()
@@ -489,6 +505,19 @@ async def get_storage_explorer(
     module_files_count = int(stats_row[6] or 0)
     trash_files_count = int(stats_row[7] or 0)
     visible_active_files = int(stats_row[8] or 0)
+    local_only_count = int(stats_row[9] or 0)
+    local_only_bytes = int(stats_row[10] or 0)
+    synced_count = int(stats_row[11] or 0)
+    synced_bytes = int(stats_row[12] or 0)
+    cloud_only_count = int(stats_row[13] or 0)
+    cloud_only_bytes = int(stats_row[14] or 0)
+    pinned_count = int(stats_row[15] or 0)
+
+    cloud_policy = (
+        await session.execute(
+            select(StorageCloudPolicy).where(StorageCloudPolicy.workspace_id == workspace_id).limit(1)
+        )
+    ).scalar_one_or_none()
 
     # Contadores por pasta via GROUP BY SQL (subpastas e arquivos não excluídos)
     subfolders_count_map: dict[uuid.UUID, int] = {}
@@ -632,10 +661,15 @@ async def get_storage_explorer(
 
     q_term = search.strip().lower() if search and search.strip() else None
     m_group = media_group.strip().lower() if media_group and media_group.strip() else None
-    has_active_filter = bool(q_term or m_group or person_id)
+    clean_tier = storage_tier.strip().lower() if storage_tier and storage_tier.strip() else None
+    has_active_filter = bool(q_term or m_group or person_id or clean_tier or pin_local is not None or (clean_scope == "all" and module_key))
 
     def _build_common_filter_conditions() -> list[Any]:
         conds: list[Any] = []
+        if clean_tier and clean_tier in ("local", "synced", "cloud_only"):
+            conds.append(func.coalesce(StoredFile.storage_tier, "local") == clean_tier)
+        if pin_local is not None:
+            conds.append(StoredFile.pin_local.is_(bool(pin_local)))
         if person_id:
             person_exists = exists(
                 select(StorageFilePersonLink.id).where(
@@ -854,10 +888,33 @@ async def get_storage_explorer(
                 file_conds.append(~effective_scope_module)
         elif clean_scope == "all":
             file_conds.append(personal_privacy_cond)
+            clean_mod = normalize_module_key(module_key) if module_key else ""
+            if module_key and module_key.strip().lower() in ("all", "*"):
+                clean_mod = ""
+            if clean_mod:
+                mod_link_exists = exists(
+                    select(StorageFileModuleLink.id).where(
+                        StorageFileModuleLink.workspace_id == workspace_id,
+                        StorageFileModuleLink.file_id == StoredFile.id,
+                        StorageFileModuleLink.module_key.in_(expand_module_key_aliases(clean_mod)),
+                    )
+                )
+                file_conds.append(
+                    or_(
+                        mod_link_exists,
+                        build_legacy_module_key_condition(StoredFile.entity_type, clean_mod),
+                    )
+                )
+            module_buckets = await build_module_buckets_sql(
+                session=session,
+                workspace_id=workspace_id,
+                current_user_id=user.id,
+                denied_folder_ids=denied_folder_ids,
+            )
 
         if resolved_folder_id is not None:
             file_conds.append(StoredFile.folder_id == resolved_folder_id)
-        elif not has_active_filter and clean_scope in ("personal", "shared", "all"):
+        elif not has_active_filter and clean_scope in ("personal", "shared"):
             file_conds.append(StoredFile.folder_id.is_(None))
 
         if clean_scope == "all":
@@ -905,6 +962,18 @@ async def get_storage_explorer(
         active_shares=active_shares_count,
         host_repository_path=host_repo_path,
         workspace_repository_path=workspace_repo_path,
+        local_only_count=local_only_count,
+        local_only_bytes=local_only_bytes,
+        synced_count=synced_count,
+        synced_bytes=synced_bytes,
+        cloud_only_count=cloud_only_count,
+        cloud_only_bytes=cloud_only_bytes,
+        pinned_count=pinned_count,
+        saved_local_bytes=cloud_only_bytes,
+        retention_days=cloud_policy.retention_days if cloud_policy else settings.STORAGE_CLOUD_RETENTION_DAYS,
+        cloud_enabled=bool(settings.STORAGE_CLOUD_ENABLED and (cloud_policy.enabled if cloud_policy else True)),
+        last_sync_run_at=cloud_policy.last_sync_run_at if cloud_policy else None,
+        last_offload_run_at=cloud_policy.last_offload_run_at if cloud_policy else None,
     )
 
     return StorageExplorerResponse(
@@ -979,6 +1048,9 @@ async def read_text_file_content(
     if not perms.can_view:
         raise ForbiddenException(message="Sem permissão para visualizar este arquivo.")
 
+    from src.slices.storage.cloud_tier import ensure_file_local_hydrated
+
+    await ensure_file_local_hydrated(session, file, touch_access=True)
     raw_bytes = read_bytes(file.storage_path)
     try:
         text = raw_bytes.decode("utf-8")
@@ -1060,6 +1132,9 @@ async def read_spreadsheet_preview(
         if not perms.can_view:
             raise ForbiddenException(message="Sem permissão para visualizar esta planilha.")
 
+    from src.slices.storage.cloud_tier import ensure_file_local_hydrated
+
+    await ensure_file_local_hydrated(session, file, touch_access=True)
     safe_max_rows = max(1, min(2000, int(max_rows or 500)))
     sheets = await asyncio.to_thread(
         _read_and_parse_spreadsheet_sync,

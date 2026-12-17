@@ -471,9 +471,17 @@ async def _relocate_workspace_storage_on_slug_change(
             except Exception:
                 pass
             sf.storage_path = new_rel
-            if sf.thumbnail_path and sf.thumbnail_path.startswith(old_prefix):
+            old_thumb_prefix = f"thumbs/{old_prefix}"
+            new_thumb_prefix = f"thumbs/{new_prefix}"
+            if sf.thumbnail_path and (
+                sf.thumbnail_path.startswith(old_prefix)
+                or sf.thumbnail_path.startswith(old_thumb_prefix)
+            ):
                 old_th = sf.thumbnail_path
-                new_th = new_prefix + old_th[len(old_prefix) :]
+                if old_th.startswith(old_thumb_prefix):
+                    new_th = new_thumb_prefix + old_th[len(old_thumb_prefix) :]
+                else:
+                    new_th = new_prefix + old_th[len(old_prefix) :]
                 try:
                     src_t = (root / old_th).resolve()
                     dst_t = (root / new_th).resolve()
