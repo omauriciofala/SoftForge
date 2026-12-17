@@ -3,7 +3,7 @@ from __future__ import annotations
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Body, Depends, Query, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.database import get_db
@@ -12,6 +12,7 @@ from src.slices.auth.dependencies import get_current_user
 from src.slices.auth.models import User
 from src.slices.brasilapi.schemas import BrasilApiCepResponse, BrasilApiCnpjResponse
 from src.slices.brasilapi.service import lookup_cep, lookup_cnpj
+from src.slices.pessoas import workers_service
 from src.slices.pessoas.schemas import (
     PessoasBootstrapResponse,
     PessoasDependenciesResponse,
@@ -33,6 +34,23 @@ from src.slices.pessoas.schemas import (
     PessoasPublicInviteInfo,
     PessoasPublicRegistrationPayload,
     PessoasPublicRegistrationResponse,
+    PessoasTeamCreate,
+    PessoasTeamRead,
+    PessoasTeamUpdate,
+    PessoasWorkerAttendanceCreate,
+    PessoasWorkerAttendanceRead,
+    PessoasWorkerCreate,
+    PessoasWorkerInvoiceApprovalAction,
+    PessoasWorkerInvoiceCreate,
+    PessoasWorkerInvoicePayAction,
+    PessoasWorkerInvoiceRead,
+    PessoasWorkerInvoiceTypeCreate,
+    PessoasWorkerInvoiceTypeRead,
+    PessoasWorkerInvoiceTypeUpdate,
+    PessoasWorkerInvoiceUpdate,
+    PessoasWorkerRead,
+    PessoasWorkersBootstrapResponse,
+    PessoasWorkerUpdate,
 )
 from src.slices.pessoas.service import pessoas_service
 from src.slices.workspaces.dependencies import require_workspace_role
@@ -444,6 +462,331 @@ async def revoke_auto_cadastro_invite(
         invite_id,
         revoked_by_name=current_user.full_name or current_user.email,
     )
+
+
+# ====== EQUIPES, TÉCNICOS, PONTO E FATURAS (ONDA 1) ======
+
+
+@ws_router.get("/workers/bootstrap", response_model=PessoasWorkersBootstrapResponse)
+async def get_workers_bootstrap_endpoint(
+    workspace_id: uuid.UUID,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    membership: Annotated[
+        WorkspaceMember,
+        Depends(require_workspace_role(WorkspaceRole.VIEWER)),
+    ],
+) -> PessoasWorkersBootstrapResponse:
+    _ = membership
+    return await workers_service.get_workers_bootstrap(db, workspace_id)
+
+
+@ws_router.get("/teams", response_model=list[PessoasTeamRead])
+async def list_teams_endpoint(
+    workspace_id: uuid.UUID,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    membership: Annotated[
+        WorkspaceMember,
+        Depends(require_workspace_role(WorkspaceRole.VIEWER)),
+    ],
+) -> list[PessoasTeamRead]:
+    _ = membership
+    return await workers_service.list_teams(db, workspace_id)
+
+
+@ws_router.post("/teams", response_model=PessoasTeamRead)
+async def create_team_endpoint(
+    workspace_id: uuid.UUID,
+    payload: PessoasTeamCreate,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    membership: Annotated[
+        WorkspaceMember,
+        Depends(require_workspace_role(WorkspaceRole.MEMBER)),
+    ],
+) -> PessoasTeamRead:
+    _ = membership
+    return await workers_service.create_team(db, workspace_id, payload)
+
+
+@ws_router.put("/teams/{team_id}", response_model=PessoasTeamRead)
+async def update_team_endpoint(
+    workspace_id: uuid.UUID,
+    team_id: uuid.UUID,
+    payload: PessoasTeamUpdate,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    membership: Annotated[
+        WorkspaceMember,
+        Depends(require_workspace_role(WorkspaceRole.MEMBER)),
+    ],
+) -> PessoasTeamRead:
+    _ = membership
+    return await workers_service.update_team(db, workspace_id, team_id, payload)
+
+
+@ws_router.delete("/teams/{team_id}")
+async def delete_team_endpoint(
+    workspace_id: uuid.UUID,
+    team_id: uuid.UUID,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    membership: Annotated[
+        WorkspaceMember,
+        Depends(require_workspace_role(WorkspaceRole.MEMBER)),
+    ],
+) -> dict[str, str]:
+    _ = membership
+    return await workers_service.delete_team(db, workspace_id, team_id)
+
+
+@ws_router.get("/workers", response_model=list[PessoasWorkerRead])
+async def list_workers_endpoint(
+    workspace_id: uuid.UUID,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    membership: Annotated[
+        WorkspaceMember,
+        Depends(require_workspace_role(WorkspaceRole.VIEWER)),
+    ],
+    team_id: uuid.UUID | None = Query(default=None),
+    is_active: bool | None = Query(default=None),
+) -> list[PessoasWorkerRead]:
+    _ = membership
+    return await workers_service.list_workers(db, workspace_id, team_id=team_id, is_active=is_active)
+
+
+@ws_router.post("/workers", response_model=PessoasWorkerRead)
+async def create_worker_endpoint(
+    workspace_id: uuid.UUID,
+    payload: PessoasWorkerCreate,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    membership: Annotated[
+        WorkspaceMember,
+        Depends(require_workspace_role(WorkspaceRole.MEMBER)),
+    ],
+) -> PessoasWorkerRead:
+    _ = membership
+    return await workers_service.create_worker(db, workspace_id, payload)
+
+
+@ws_router.put("/workers/{worker_id}", response_model=PessoasWorkerRead)
+async def update_worker_endpoint(
+    workspace_id: uuid.UUID,
+    worker_id: uuid.UUID,
+    payload: PessoasWorkerUpdate,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    membership: Annotated[
+        WorkspaceMember,
+        Depends(require_workspace_role(WorkspaceRole.MEMBER)),
+    ],
+) -> PessoasWorkerRead:
+    _ = membership
+    return await workers_service.update_worker(db, workspace_id, worker_id, payload)
+
+
+@ws_router.delete("/workers/{worker_id}")
+async def delete_worker_endpoint(
+    workspace_id: uuid.UUID,
+    worker_id: uuid.UUID,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    membership: Annotated[
+        WorkspaceMember,
+        Depends(require_workspace_role(WorkspaceRole.MEMBER)),
+    ],
+) -> dict[str, str]:
+    _ = membership
+    return await workers_service.delete_worker(db, workspace_id, worker_id)
+
+
+@ws_router.get("/worker-attendances", response_model=list[PessoasWorkerAttendanceRead])
+async def list_worker_attendances_endpoint(
+    workspace_id: uuid.UUID,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    membership: Annotated[
+        WorkspaceMember,
+        Depends(require_workspace_role(WorkspaceRole.VIEWER)),
+    ],
+    worker_id: uuid.UUID | None = Query(default=None),
+) -> list[PessoasWorkerAttendanceRead]:
+    _ = membership
+    return await workers_service.list_worker_attendances(db, workspace_id, worker_id=worker_id)
+
+
+@ws_router.post("/worker-attendances", response_model=PessoasWorkerAttendanceRead)
+async def create_worker_attendance_endpoint(
+    workspace_id: uuid.UUID,
+    payload: PessoasWorkerAttendanceCreate,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    membership: Annotated[
+        WorkspaceMember,
+        Depends(require_workspace_role(WorkspaceRole.MEMBER)),
+    ],
+) -> PessoasWorkerAttendanceRead:
+    _ = membership
+    return await workers_service.create_worker_attendance(db, workspace_id, payload)
+
+
+@ws_router.delete("/worker-attendances/{attendance_id}")
+async def delete_worker_attendance_endpoint(
+    workspace_id: uuid.UUID,
+    attendance_id: uuid.UUID,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    membership: Annotated[
+        WorkspaceMember,
+        Depends(require_workspace_role(WorkspaceRole.MEMBER)),
+    ],
+) -> dict[str, str]:
+    _ = membership
+    return await workers_service.delete_worker_attendance(db, workspace_id, attendance_id)
+
+
+@ws_router.get("/worker-invoice-types", response_model=list[PessoasWorkerInvoiceTypeRead])
+async def list_worker_invoice_types_endpoint(
+    workspace_id: uuid.UUID,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    membership: Annotated[
+        WorkspaceMember,
+        Depends(require_workspace_role(WorkspaceRole.VIEWER)),
+    ],
+) -> list[PessoasWorkerInvoiceTypeRead]:
+    _ = membership
+    return await workers_service.list_worker_invoice_types(db, workspace_id)
+
+
+@ws_router.post("/worker-invoice-types", response_model=PessoasWorkerInvoiceTypeRead)
+async def create_worker_invoice_type_endpoint(
+    workspace_id: uuid.UUID,
+    payload: PessoasWorkerInvoiceTypeCreate,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    membership: Annotated[
+        WorkspaceMember,
+        Depends(require_workspace_role(WorkspaceRole.MEMBER)),
+    ],
+) -> PessoasWorkerInvoiceTypeRead:
+    _ = membership
+    return await workers_service.create_worker_invoice_type(db, workspace_id, payload)
+
+
+@ws_router.put("/worker-invoice-types/{type_id}", response_model=PessoasWorkerInvoiceTypeRead)
+async def update_worker_invoice_type_endpoint(
+    workspace_id: uuid.UUID,
+    type_id: uuid.UUID,
+    payload: PessoasWorkerInvoiceTypeUpdate,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    membership: Annotated[
+        WorkspaceMember,
+        Depends(require_workspace_role(WorkspaceRole.MEMBER)),
+    ],
+) -> PessoasWorkerInvoiceTypeRead:
+    _ = membership
+    return await workers_service.update_worker_invoice_type(db, workspace_id, type_id, payload)
+
+
+@ws_router.delete("/worker-invoice-types/{type_id}")
+async def delete_worker_invoice_type_endpoint(
+    workspace_id: uuid.UUID,
+    type_id: uuid.UUID,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    membership: Annotated[
+        WorkspaceMember,
+        Depends(require_workspace_role(WorkspaceRole.MEMBER)),
+    ],
+) -> dict[str, str]:
+    _ = membership
+    return await workers_service.delete_worker_invoice_type(db, workspace_id, type_id)
+
+
+@ws_router.get("/worker-invoices", response_model=list[PessoasWorkerInvoiceRead])
+async def list_worker_invoices_endpoint(
+    workspace_id: uuid.UUID,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    membership: Annotated[
+        WorkspaceMember,
+        Depends(require_workspace_role(WorkspaceRole.VIEWER)),
+    ],
+    worker_id: uuid.UUID | None = Query(default=None),
+    approval_status: int | None = Query(default=None),
+    paid_status: int | None = Query(default=None),
+) -> list[PessoasWorkerInvoiceRead]:
+    _ = membership
+    return await workers_service.list_worker_invoices(
+        db,
+        workspace_id,
+        worker_id=worker_id,
+        approval_status=approval_status,
+        paid_status=paid_status,
+    )
+
+
+@ws_router.post("/worker-invoices", response_model=PessoasWorkerInvoiceRead)
+async def create_worker_invoice_endpoint(
+    workspace_id: uuid.UUID,
+    payload: PessoasWorkerInvoiceCreate,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    membership: Annotated[
+        WorkspaceMember,
+        Depends(require_workspace_role(WorkspaceRole.MEMBER)),
+    ],
+) -> PessoasWorkerInvoiceRead:
+    _ = membership
+    return await workers_service.create_worker_invoice(db, workspace_id, payload)
+
+
+@ws_router.put("/worker-invoices/{invoice_id}", response_model=PessoasWorkerInvoiceRead)
+async def update_worker_invoice_endpoint(
+    workspace_id: uuid.UUID,
+    invoice_id: uuid.UUID,
+    payload: PessoasWorkerInvoiceUpdate,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    membership: Annotated[
+        WorkspaceMember,
+        Depends(require_workspace_role(WorkspaceRole.MEMBER)),
+    ],
+) -> PessoasWorkerInvoiceRead:
+    _ = membership
+    return await workers_service.update_worker_invoice(db, workspace_id, invoice_id, payload)
+
+
+@ws_router.post("/worker-invoices/{invoice_id}/approve", response_model=PessoasWorkerInvoiceRead)
+async def approve_worker_invoice_endpoint(
+    workspace_id: uuid.UUID,
+    invoice_id: uuid.UUID,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    membership: Annotated[
+        WorkspaceMember,
+        Depends(require_workspace_role(WorkspaceRole.MEMBER)),
+    ],
+    payload: PessoasWorkerInvoiceApprovalAction = Body(
+        default_factory=PessoasWorkerInvoiceApprovalAction
+    ),
+) -> PessoasWorkerInvoiceRead:
+    _ = membership
+    return await workers_service.approve_worker_invoice(db, workspace_id, invoice_id, payload)
+
+
+@ws_router.post("/worker-invoices/{invoice_id}/pay", response_model=PessoasWorkerInvoiceRead)
+async def pay_worker_invoice_endpoint(
+    workspace_id: uuid.UUID,
+    invoice_id: uuid.UUID,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    membership: Annotated[
+        WorkspaceMember,
+        Depends(require_workspace_role(WorkspaceRole.MEMBER)),
+    ],
+    payload: PessoasWorkerInvoicePayAction = Body(default_factory=PessoasWorkerInvoicePayAction),
+) -> PessoasWorkerInvoiceRead:
+    _ = membership
+    return await workers_service.pay_worker_invoice(db, workspace_id, invoice_id, payload)
+
+
+@ws_router.delete("/worker-invoices/{invoice_id}")
+async def delete_worker_invoice_endpoint(
+    workspace_id: uuid.UUID,
+    invoice_id: uuid.UUID,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    membership: Annotated[
+        WorkspaceMember,
+        Depends(require_workspace_role(WorkspaceRole.MEMBER)),
+    ],
+) -> dict[str, str]:
+    _ = membership
+    return await workers_service.delete_worker_invoice(db, workspace_id, invoice_id)
 
 
 # ====== ROTAS PÚBLICAS DE AUTO-CADASTRO EXTERNO (USO ÚNICO / 24H) ======

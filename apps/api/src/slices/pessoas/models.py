@@ -4,7 +4,21 @@ import re
 import uuid
 from datetime import date, datetime
 
-from sqlalchemy import JSON, Boolean, Date, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint, Uuid
+from sqlalchemy import (
+    JSON,
+    BigInteger,
+    Boolean,
+    Date,
+    DateTime,
+    Float,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+    Uuid,
+)
 from sqlalchemy.orm import Mapped, mapped_column, validates
 
 from src.core.database import Base
@@ -26,6 +40,7 @@ class PessoasPerson(Base):
     __table_args__ = (
         UniqueConstraint("workspace_id", "user_id", name="uq_pessoas_person_workspace_user"),
         UniqueConstraint("workspace_id", "slug", name="uq_pessoas_persons_ws_slug"),
+        Index("ix_pessoas_persons_ws_legacy_id", "workspace_id", "legacy_id"),
     )
 
     workspace_id: Mapped[uuid.UUID] = mapped_column(
@@ -128,6 +143,10 @@ class PessoasPerson(Base):
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     deleted_by_name: Mapped[str | None] = mapped_column(String(160), nullable=True)
 
+    # Identificadores de Migração Legada
+    legacy_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    legacy_uuid: Mapped[str | None] = mapped_column(String(36), nullable=True)
+
     @validates("name", "profile_name", "mother_name", "father_name")
     def _normalize_upper_fields(self, key: str, value: str | None) -> str | None:
         normalized = normalize_person_name_upper(value)
@@ -156,6 +175,10 @@ class PessoasGroup(Base):
     is_trashed: Mapped[bool] = mapped_column(Boolean, default=False, index=True, nullable=False)
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     deleted_by_name: Mapped[str | None] = mapped_column(String(160), nullable=True)
+
+    # Identificadores de Migração Legada
+    legacy_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    legacy_uuid: Mapped[str | None] = mapped_column(String(36), nullable=True)
 
     @validates("name", "profile_name", "mother_name", "father_name")
     def _normalize_upper_fields(self, key: str, value: str | None) -> str | None:
@@ -257,3 +280,178 @@ class PessoasFinancialAccount(Base):
     holder_document: Mapped[str | None] = mapped_column(String(30), nullable=True)
     is_default: Mapped[bool] = mapped_column(Boolean, default=False, index=True, nullable=False)
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class PessoasTeam(Base):
+    """Equipe Operacional de Campo (Comunicação WhatsApp/Telegram e CNL)."""
+
+    __tablename__ = "pessoas_teams"
+    __table_args__ = (
+        Index("ix_pessoas_teams_workspace_id", "workspace_id"),
+        Index("ix_pessoas_teams_ws_legacy_id", "workspace_id", "legacy_id"),
+    )
+
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    code: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    name: Mapped[str] = mapped_column(String(140), nullable=False)
+    phone_whatsapp: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    phone_telegram: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    cnl: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    legacy_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    legacy_uuid: Mapped[str | None] = mapped_column(String(36), nullable=True)
+
+
+class PessoasWorker(Base):
+    """Técnico / Colaborador de Campo vinculado a Pessoa, Equipe e Escala/Ponto."""
+
+    __tablename__ = "pessoas_workers"
+    __table_args__ = (
+        Index("ix_pessoas_workers_workspace_id", "workspace_id"),
+        Index("ix_pessoas_workers_person_id", "person_id"),
+        Index("ix_pessoas_workers_team_id", "team_id"),
+        Index("ix_pessoas_workers_ws_legacy_id", "workspace_id", "legacy_id"),
+    )
+
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    person_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("pessoas_persons.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    team_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("pessoas_teams.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    requester_exclusive_person_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("pessoas_persons.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    code: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    cpf: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    rg: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    mother_name: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    cnpj: Mapped[str | None] = mapped_column(String(24), nullable=True)
+    company_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    phone: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    phone_group: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    email: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    pix: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    city: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    contract_type: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    has_ot: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    odometer_start: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    balance_start_amount: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    balance_km_start_amount: Mapped[float | None] = mapped_column(Float, nullable=True)
+    attendance_status: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    attendance_date: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    day_off_status: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    day_off_return_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    inter_journey_status: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    legacy_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    legacy_uuid: Mapped[str | None] = mapped_column(String(36), nullable=True)
+
+
+class PessoasWorkerAttendance(Base):
+    """Registro de Ponto / Presença de Técnico de Campo."""
+
+    __tablename__ = "pessoas_worker_attendances"
+    __table_args__ = (
+        Index("ix_pessoas_worker_attendances_workspace_id", "workspace_id"),
+        Index("ix_pessoas_worker_attendances_worker_id", "worker_id"),
+        Index("ix_pessoas_worker_attendances_ws_checked_at", "workspace_id", "checked_at"),
+    )
+
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    worker_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("pessoas_workers.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    checked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    external_date: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    legacy_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+
+
+class PessoasWorkerInvoiceType(Base):
+    """Tipo de Lançamento / Fatura de Técnico (Crédito ou Débito)."""
+
+    __tablename__ = "pessoas_worker_invoice_types"
+    __table_args__ = (
+        Index("ix_pessoas_worker_invoice_types_workspace_id", "workspace_id"),
+        Index("ix_pessoas_worker_invoice_types_ws_legacy_id", "workspace_id", "legacy_id"),
+    )
+
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    name: Mapped[str] = mapped_column(String(80), nullable=False)
+    operation_type: Mapped[int] = mapped_column(
+        Integer, default=1, nullable=False
+    )  # 1=crédito, 0 ou -1=débito
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    legacy_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+
+
+class PessoasWorkerInvoice(Base):
+    """Lançamento Financeiro / Fatura de Técnico (Produção, Adiantamento, Reembolso, Desconto)."""
+
+    __tablename__ = "pessoas_worker_invoices"
+    __table_args__ = (
+        Index("ix_pessoas_worker_invoices_workspace_id", "workspace_id"),
+        Index("ix_pessoas_worker_invoices_worker_id", "worker_id"),
+        Index("ix_pessoas_worker_invoices_ws_status", "workspace_id", "approval_status", "paid_status"),
+        Index("ix_pessoas_worker_invoices_ws_legacy_id", "workspace_id", "legacy_id"),
+    )
+
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    worker_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("pessoas_workers.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    invoice_type_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("pessoas_worker_invoice_types.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    operation_id: Mapped[int] = mapped_column(
+        Integer, default=1, nullable=False
+    )  # 1=crédito, 0=débito
+    description: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    amount: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    amount_km: Mapped[float | None] = mapped_column(Float, nullable=True)
+    transaction_date: Mapped[date] = mapped_column(Date, nullable=False)
+    reference_code: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    paid_status: Mapped[int] = mapped_column(
+        Integer, default=-1, nullable=False
+    )  # -1=Em aberto, 1=Pago
+    approval_status: Mapped[int] = mapped_column(
+        Integer, default=1, nullable=False
+    )  # 1=Pendente, 2=Aprovado, 3=Reprovado, 4=Excluído
+    approval_date: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    approval_note: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    legacy_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)

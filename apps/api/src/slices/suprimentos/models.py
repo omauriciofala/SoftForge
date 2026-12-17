@@ -6,6 +6,7 @@ from typing import Any
 
 from sqlalchemy import (
     JSON,
+    BigInteger,
     Boolean,
     Date,
     DateTime,
@@ -216,12 +217,14 @@ class SuprimentosMaterial(Base):
 
 
 class SuprimentosServiceItem(Base):
-    """Catálogo de Serviços Técnicos e Operacionais."""
+    """Catálogo de Serviços Técnicos e Operacionais (LPU)."""
 
     __tablename__ = "suprimentos_services"
     __table_args__ = (
         Index("ix_suprimentos_services_workspace_id", "workspace_id"),
         Index("ix_suprimentos_services_ws_code", "workspace_id", "code"),
+        Index("ix_suprimentos_services_requester_person_id", "requester_person_id"),
+        Index("ix_suprimentos_services_ws_legacy_id", "workspace_id", "legacy_id"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
@@ -231,16 +234,26 @@ class SuprimentosServiceItem(Base):
     code: Mapped[str] = mapped_column(String(60), nullable=False)
     name: Mapped[str] = mapped_column(String(220), nullable=False)
     short_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    detail: Mapped[str | None] = mapped_column(Text, nullable=True)
     unit_id: Mapped[uuid.UUID | None] = mapped_column(
         Uuid, ForeignKey("suprimentos_units.id", ondelete="SET NULL"), nullable=True
     )
+    unit_label: Mapped[str | None] = mapped_column(String(20), nullable=True)
     department_id: Mapped[uuid.UUID | None] = mapped_column(
         Uuid, ForeignKey("suprimentos_departments.id", ondelete="SET NULL"), nullable=True
     )
+    lpu_type_id: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     unit_price: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    target_percent: Mapped[float] = mapped_column(Float, nullable=False, default=50.0)
+    worker_price: Mapped[float | None] = mapped_column(Float, nullable=True)
+    requester_person_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid, ForeignKey("pessoas_persons.id", ondelete="SET NULL"), nullable=True
+    )
     tax_code: Mapped[str | None] = mapped_column(String(40), nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    legacy_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    legacy_uuid: Mapped[str | None] = mapped_column(String(36), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=_utcnow, onupdate=_utcnow

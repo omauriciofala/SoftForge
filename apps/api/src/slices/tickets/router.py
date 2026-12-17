@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.core.database import get_db
 from src.slices.auth.dependencies import get_current_user
 from src.slices.auth.models import User
+from src.slices.tickets import pops_service
 from src.slices.tickets import service as tickets_service
 from src.slices.tickets.schemas import (
     TicketsBackofficeTaskCreate,
@@ -29,6 +30,19 @@ from src.slices.tickets.schemas import (
     TicketsItemRead,
     TicketsItemUpdate,
     TicketsOfsImportPayload,
+    TicketsPopCreate,
+    TicketsPopEquipmentCreate,
+    TicketsPopEquipmentRead,
+    TicketsPopEquipmentTypeCreate,
+    TicketsPopEquipmentTypeRead,
+    TicketsPopEquipmentTypeUpdate,
+    TicketsPopEquipmentUpdate,
+    TicketsPopPointCreate,
+    TicketsPopPointRead,
+    TicketsPopPointUpdate,
+    TicketsPopRead,
+    TicketsPopsBootstrapResponse,
+    TicketsPopUpdate,
     TicketsSegmentCreate,
     TicketsSegmentRead,
     TicketsSegmentUpdate,
@@ -507,3 +521,189 @@ async def import_ofs_batch_endpoint(
     return await tickets_service.import_ofs_batch(
         db, workspace_id, payload, author_name=author_name
     )
+
+
+# 9. POPs, Pontos de Presença & Equipamentos (Onda 1)
+@router.get("/pops/bootstrap", response_model=TicketsPopsBootstrapResponse)
+async def get_pops_bootstrap_endpoint(
+    workspace_id: uuid.UUID,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    membership: Annotated[
+        WorkspaceMember,
+        Depends(require_workspace_role(WorkspaceRole.VIEWER)),
+    ],
+) -> TicketsPopsBootstrapResponse:
+    _ = membership
+    return await pops_service.get_pops_bootstrap(db, workspace_id)
+
+
+@router.post("/pops", response_model=TicketsPopRead)
+async def create_pop_endpoint(
+    workspace_id: uuid.UUID,
+    payload: TicketsPopCreate,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    membership: Annotated[
+        WorkspaceMember,
+        Depends(require_workspace_role(WorkspaceRole.MEMBER)),
+    ],
+) -> TicketsPopRead:
+    _ = membership
+    return await pops_service.create_pop(db, workspace_id, payload)
+
+
+@router.put("/pops/{pop_id}", response_model=TicketsPopRead)
+async def update_pop_endpoint(
+    workspace_id: uuid.UUID,
+    pop_id: uuid.UUID,
+    payload: TicketsPopUpdate,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    membership: Annotated[
+        WorkspaceMember,
+        Depends(require_workspace_role(WorkspaceRole.MEMBER)),
+    ],
+) -> TicketsPopRead:
+    _ = membership
+    return await pops_service.update_pop(db, workspace_id, pop_id, payload)
+
+
+@router.delete("/pops/{pop_id}", status_code=204)
+async def delete_pop_endpoint(
+    workspace_id: uuid.UUID,
+    pop_id: uuid.UUID,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    membership: Annotated[
+        WorkspaceMember,
+        Depends(require_workspace_role(WorkspaceRole.MEMBER)),
+    ],
+) -> None:
+    _ = membership
+    await pops_service.delete_pop(db, workspace_id, pop_id)
+
+
+@router.post("/pop-points", response_model=TicketsPopPointRead)
+async def create_pop_point_endpoint(
+    workspace_id: uuid.UUID,
+    payload: TicketsPopPointCreate,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    membership: Annotated[
+        WorkspaceMember,
+        Depends(require_workspace_role(WorkspaceRole.MEMBER)),
+    ],
+) -> TicketsPopPointRead:
+    _ = membership
+    return await pops_service.create_pop_point(db, workspace_id, payload)
+
+
+@router.put("/pop-points/{pop_point_id}", response_model=TicketsPopPointRead)
+async def update_pop_point_endpoint(
+    workspace_id: uuid.UUID,
+    pop_point_id: uuid.UUID,
+    payload: TicketsPopPointUpdate,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    membership: Annotated[
+        WorkspaceMember,
+        Depends(require_workspace_role(WorkspaceRole.MEMBER)),
+    ],
+) -> TicketsPopPointRead:
+    _ = membership
+    return await pops_service.update_pop_point(db, workspace_id, pop_point_id, payload)
+
+
+@router.delete("/pop-points/{pop_point_id}", status_code=204)
+async def delete_pop_point_endpoint(
+    workspace_id: uuid.UUID,
+    pop_point_id: uuid.UUID,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    membership: Annotated[
+        WorkspaceMember,
+        Depends(require_workspace_role(WorkspaceRole.MEMBER)),
+    ],
+) -> None:
+    _ = membership
+    await pops_service.delete_pop_point(db, workspace_id, pop_point_id)
+
+
+@router.post("/pop-equipment-types", response_model=TicketsPopEquipmentTypeRead)
+async def create_pop_equipment_type_endpoint(
+    workspace_id: uuid.UUID,
+    payload: TicketsPopEquipmentTypeCreate,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    membership: Annotated[
+        WorkspaceMember,
+        Depends(require_workspace_role(WorkspaceRole.MEMBER)),
+    ],
+) -> TicketsPopEquipmentTypeRead:
+    _ = membership
+    return await pops_service.create_pop_equipment_type(db, workspace_id, payload)
+
+
+@router.put("/pop-equipment-types/{type_id}", response_model=TicketsPopEquipmentTypeRead)
+async def update_pop_equipment_type_endpoint(
+    workspace_id: uuid.UUID,
+    type_id: uuid.UUID,
+    payload: TicketsPopEquipmentTypeUpdate,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    membership: Annotated[
+        WorkspaceMember,
+        Depends(require_workspace_role(WorkspaceRole.MEMBER)),
+    ],
+) -> TicketsPopEquipmentTypeRead:
+    _ = membership
+    return await pops_service.update_pop_equipment_type(db, workspace_id, type_id, payload)
+
+
+@router.delete("/pop-equipment-types/{type_id}", status_code=204)
+async def delete_pop_equipment_type_endpoint(
+    workspace_id: uuid.UUID,
+    type_id: uuid.UUID,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    membership: Annotated[
+        WorkspaceMember,
+        Depends(require_workspace_role(WorkspaceRole.MEMBER)),
+    ],
+) -> None:
+    _ = membership
+    await pops_service.delete_pop_equipment_type(db, workspace_id, type_id)
+
+
+@router.post("/pop-equipments", response_model=TicketsPopEquipmentRead)
+async def create_pop_equipment_endpoint(
+    workspace_id: uuid.UUID,
+    payload: TicketsPopEquipmentCreate,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    membership: Annotated[
+        WorkspaceMember,
+        Depends(require_workspace_role(WorkspaceRole.MEMBER)),
+    ],
+) -> TicketsPopEquipmentRead:
+    _ = membership
+    return await pops_service.create_pop_equipment(db, workspace_id, payload)
+
+
+@router.put("/pop-equipments/{equipment_id}", response_model=TicketsPopEquipmentRead)
+async def update_pop_equipment_endpoint(
+    workspace_id: uuid.UUID,
+    equipment_id: uuid.UUID,
+    payload: TicketsPopEquipmentUpdate,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    membership: Annotated[
+        WorkspaceMember,
+        Depends(require_workspace_role(WorkspaceRole.MEMBER)),
+    ],
+) -> TicketsPopEquipmentRead:
+    _ = membership
+    return await pops_service.update_pop_equipment(db, workspace_id, equipment_id, payload)
+
+
+@router.delete("/pop-equipments/{equipment_id}", status_code=204)
+async def delete_pop_equipment_endpoint(
+    workspace_id: uuid.UUID,
+    equipment_id: uuid.UUID,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    membership: Annotated[
+        WorkspaceMember,
+        Depends(require_workspace_role(WorkspaceRole.MEMBER)),
+    ],
+) -> None:
+    _ = membership
+    await pops_service.delete_pop_equipment(db, workspace_id, equipment_id)

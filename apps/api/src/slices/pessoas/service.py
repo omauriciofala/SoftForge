@@ -954,6 +954,8 @@ class PessoasService:
             is_user=payload.is_user,
             is_contact=payload.is_contact,
             notes=payload.notes,
+            legacy_id=payload.legacy_id,
+            legacy_uuid=payload.legacy_uuid,
         )
         db.add(person)
         await db.flush()

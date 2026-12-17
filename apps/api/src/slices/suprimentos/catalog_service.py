@@ -786,11 +786,69 @@ class SuprimentosCatalogMixin:
         return {"status": "deleted"}
 
     # =====================================================================
-    # 6. Catálogo de Serviços CRUD
+    # 6. Catálogo de Serviços CRUD (LPU)
     # =====================================================================
+    async def _serialize_service(
+        self, db: AsyncSession, workspace_id: uuid.UUID, srv: SuprimentosServiceItem
+    ) -> SuprimentosServiceRead:
+        res = SuprimentosServiceRead.model_validate(srv)
+        if srv.unit_id is not None:
+            unit_obj = (
+                await db.execute(
+                    select(SuprimentosUnit).where(
+                        SuprimentosUnit.id == srv.unit_id,
+                        SuprimentosUnit.workspace_id == workspace_id,
+                    )
+                )
+            ).scalar_one_or_none()
+            if unit_obj is not None:
+                res.unit_symbol = unit_obj.symbol
+                res.unit_name = unit_obj.name
+        if srv.department_id is not None:
+            dept_obj = (
+                await db.execute(
+                    select(SuprimentosDepartment).where(
+                        SuprimentosDepartment.id == srv.department_id,
+                        SuprimentosDepartment.workspace_id == workspace_id,
+                    )
+                )
+            ).scalar_one_or_none()
+            if dept_obj is not None:
+                res.department_name = dept_obj.name
+        if srv.requester_person_id is not None:
+            req_person = (
+                await db.execute(
+                    select(PessoasPerson).where(
+                        PessoasPerson.id == srv.requester_person_id,
+                        PessoasPerson.workspace_id == workspace_id,
+                    )
+                )
+            ).scalar_one_or_none()
+            if req_person is not None:
+                res.requester_person_name = (
+                    (req_person.profile_name or "").strip() or req_person.name
+                )
+        return res
+
     async def create_service(
         self, db: AsyncSession, workspace_id: uuid.UUID, payload: SuprimentosServiceCreate
     ) -> SuprimentosServiceRead:
+        if payload.requester_person_id is not None:
+            req_person = (
+                await db.execute(
+                    select(PessoasPerson).where(
+                        PessoasPerson.id == payload.requester_person_id,
+                        PessoasPerson.workspace_id == workspace_id,
+                        PessoasPerson.is_trashed.is_(False),
+                    )
+                )
+            ).scalar_one_or_none()
+            if req_person is None:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail="Solicitante não encontrado neste workspace.",
+                )
+
         count = (
             await db.execute(
                 select(func.count(SuprimentosServiceItem.id)).where(
@@ -803,22 +861,34 @@ class SuprimentosCatalogMixin:
             if payload.code and payload.code.strip()
             else f"SRV-{int(count) + 1:04d}"
         )
+        worker_price = payload.worker_price
+        if worker_price is None and payload.unit_price is not None and payload.target_percent is not None:
+            worker_price = round(float(payload.unit_price) * (float(payload.target_percent) / 100.0), 2)
+
         srv = SuprimentosServiceItem(
             workspace_id=workspace_id,
             code=code,
             name=payload.name.strip(),
             short_name=payload.short_name.strip() if payload.short_name else None,
+            detail=payload.detail.strip() if payload.detail else None,
             unit_id=payload.unit_id,
+            unit_label=payload.unit_label.strip() if payload.unit_label else None,
             department_id=payload.department_id,
+            lpu_type_id=payload.lpu_type_id,
             unit_price=payload.unit_price,
+            target_percent=payload.target_percent,
+            worker_price=worker_price,
+            requester_person_id=payload.requester_person_id,
             tax_code=payload.tax_code.strip() if payload.tax_code else None,
             is_active=payload.is_active,
             notes=payload.notes,
+            legacy_id=payload.legacy_id,
+            legacy_uuid=payload.legacy_uuid,
         )
         db.add(srv)
         await db.commit()
         await db.refresh(srv)
-        return SuprimentosServiceRead.model_validate(srv)
+        return await self._serialize_service(db, workspace_id, srv)
 
     async def update_service(
         self,
@@ -839,12 +909,45 @@ class SuprimentosCatalogMixin:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND, detail="Serviço não encontrado."
             )
-        for field, val in payload.model_dump(exclude_unset=True).items():
+        data = payload.model_dump(exclude_unset=True)
+        if "requester_person_id" in data and data["requester_person_id"] is not None:
+            req_person = (
+                await db.execute(
+                    select(PessoasPerson).where(
+                        PessoasPerson.id == data["requester_person_id"],
+                        PessoasPerson.workspace_id == workspace_id,
+                        PessoasPerson.is_trashed.is_(False),
+                    )
+                )
+            ).scalar_one_or_none()
+            if req_person is None:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail="Solicitante não encontrado neste workspace.",
+                )
+
+        if "code" in data and data["code"] is not None:
+            data["code"] = data["code"].strip().upper()
+        if "name" in data and data["name"] is not None:
+            data["name"] = data["name"].strip()
+
+        worker_price_explicit = "worker_price" in data and data["worker_price"] is not None
+        for field, val in data.items():
             setattr(srv, field, val)
+
+        if not worker_price_explicit and (
+            ("unit_price" in data or "target_percent" in data)
+            or ("worker_price" in data and data["worker_price"] is None)
+        ):
+            if srv.unit_price is not None and srv.target_percent is not None:
+                srv.worker_price = round(
+                    float(srv.unit_price) * (float(srv.target_percent) / 100.0), 2
+                )
+
         srv.updated_at = datetime.now(UTC)
         await db.commit()
         await db.refresh(srv)
-        return SuprimentosServiceRead.model_validate(srv)
+        return await self._serialize_service(db, workspace_id, srv)
 
     async def delete_service(
         self, db: AsyncSession, workspace_id: uuid.UUID, service_id: uuid.UUID

@@ -298,30 +298,46 @@ class SuprimentosMaterialRead(BaseModel):
 
 
 # =========================================================================
-# 6. Catálogo de Serviços (/app/suprimentos/servicos)
+# 6. Catálogo de Serviços (/app/suprimentos/servicos & LPU)
 # =========================================================================
 class SuprimentosServiceCreate(BaseModel):
     code: str | None = Field(default=None, max_length=60)
     name: str = Field(..., min_length=2, max_length=220)
     short_name: str | None = Field(default=None, max_length=120)
+    detail: str | None = None
     unit_id: uuid.UUID | None = None
+    unit_label: str | None = Field(default=None, max_length=20)
     department_id: uuid.UUID | None = None
+    lpu_type_id: int = 1
     unit_price: float = 0.0
+    target_percent: float = 50.0
+    worker_price: float | None = None
+    requester_person_id: uuid.UUID | None = None
     tax_code: str | None = Field(default=None, max_length=40)
     is_active: bool = True
     notes: str | None = None
+    legacy_id: int | None = None
+    legacy_uuid: str | None = Field(default=None, max_length=36)
 
 
 class SuprimentosServiceUpdate(BaseModel):
     code: str | None = Field(default=None, max_length=60)
     name: str | None = Field(default=None, min_length=2, max_length=220)
     short_name: str | None = Field(default=None, max_length=120)
+    detail: str | None = None
     unit_id: uuid.UUID | None = None
+    unit_label: str | None = Field(default=None, max_length=20)
     department_id: uuid.UUID | None = None
+    lpu_type_id: int | None = None
     unit_price: float | None = None
+    target_percent: float | None = None
+    worker_price: float | None = None
+    requester_person_id: uuid.UUID | None = None
     tax_code: str | None = Field(default=None, max_length=40)
     is_active: bool | None = None
     notes: str | None = None
+    legacy_id: int | None = None
+    legacy_uuid: str | None = Field(default=None, max_length=36)
 
 
 class SuprimentosServiceRead(BaseModel):
@@ -332,15 +348,24 @@ class SuprimentosServiceRead(BaseModel):
     code: str
     name: str
     short_name: str | None = None
+    detail: str | None = None
     unit_id: uuid.UUID | None = None
+    unit_label: str | None = None
     unit_symbol: str = "SV"
     unit_name: str = "Serviço"
     department_id: uuid.UUID | None = None
     department_name: str | None = None
+    lpu_type_id: int = 1
     unit_price: float
+    target_percent: float = 50.0
+    worker_price: float | None = None
+    requester_person_id: uuid.UUID | None = None
+    requester_person_name: str | None = None
     tax_code: str | None = None
     is_active: bool
     notes: str | None = None
+    legacy_id: int | None = None
+    legacy_uuid: str | None = None
     created_at: datetime
     updated_at: datetime
 
@@ -647,6 +672,14 @@ class SuprimentosPersonOption(BaseModel):
     is_requester: bool = False
 
 
+class SuprimentosRefOption(BaseModel):
+    id: uuid.UUID
+    name: str
+    subtitle: str | None = None
+    is_customer: bool = False
+    is_requester: bool = False
+
+
 class SuprimentosOverviewKPIs(BaseModel):
     total_materials: int = 0
     total_services: int = 0
@@ -684,3 +717,4 @@ class SuprimentosBootstrapResponse(BaseModel):
     inventories: list[SuprimentosInventoryRead]
     rfo_checks: list[SuprimentosRfoCheckRead]
     persons: list[SuprimentosPersonOption]
+    requesters: list[SuprimentosRefOption] = Field(default_factory=list)
