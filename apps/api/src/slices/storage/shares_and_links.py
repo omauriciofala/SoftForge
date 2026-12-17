@@ -643,6 +643,10 @@ async def render_public_short_share(
         )
 
     st_file = link.file
+    if not thumb or download or raw:
+        from src.slices.storage.cloud_tier import ensure_file_local_hydrated
+
+        st_file = await ensure_file_local_hydrated(session, st_file, touch_access=True)
     safe_disp_name = urllib.parse.quote(st_file.filename or "arquivo")
     base_ct = (st_file.content_type or "application/octet-stream").split(";")[0].strip().lower()
     is_html_or_svg = base_ct in ("text/html", "image/svg+xml") or Path(st_file.filename or "").suffix.lower() in (".html", ".htm", ".svg")
@@ -929,6 +933,9 @@ async def resolve_public_share_download(
     await session.commit()
 
     if link.file:
+        from src.slices.storage.cloud_tier import ensure_file_local_hydrated
+
+        await ensure_file_local_hydrated(session, link.file, touch_access=True)
         raw = read_bytes(link.file.storage_path)
         return raw, link.file.content_type, link.file.filename
 

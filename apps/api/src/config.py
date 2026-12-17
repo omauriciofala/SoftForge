@@ -126,6 +126,13 @@ class Settings(BaseSettings):
     S3_ENDPOINT_URL: str | None = None
     S3_ACCESS_KEY_ID: str = ""
     S3_SECRET_ACCESS_KEY: str = ""
+    STORAGE_CLOUD_ENABLED: bool = False
+    STORAGE_CLOUD_PROVIDER: str = "rclone_gdrive"
+    STORAGE_CLOUD_RCLONE_RC_URL: str = "http://172.18.0.1:9130"
+    STORAGE_CLOUD_RCLONE_RC_USER: str = ""
+    STORAGE_CLOUD_RCLONE_RC_PASS: str = ""
+    STORAGE_CLOUD_REMOTE_BASE: str = "gdrive_agentico:SoftForge/Arquivos-Dev"
+    STORAGE_CLOUD_RETENTION_DAYS: int = 60
 
     # Temas & Multi-Frontends
     THEMES_DIR: str = "themes"

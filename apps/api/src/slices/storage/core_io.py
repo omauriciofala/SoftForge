@@ -214,6 +214,47 @@ _STORAGE_SCOPE_SHORT_SLUGS: dict[str, str] = {
 }
 
 
+def build_canonical_storage_path(
+    ws_segment: str,
+    file_code: str,
+    clean_name: str,
+    ref_dt: datetime | None = None,
+) -> str:
+    """Retorna o caminho físico imutável `ws/<slug>/AAAA/MM/<ARQ-XXXX>_<nome>.ext` (ADR-0022)."""
+    dt = ref_dt or _utcnow()
+    safe_code = re.sub(r"[^A-Z0-9-]", "", (file_code or "ARQ-0000").strip().upper()) or "ARQ-0000"
+    p = Path(clean_name or "arquivo")
+    ext = p.suffix[:24]
+    stem = (p.stem or "arquivo")[:120]
+    safe_filename = f"{safe_code}_{stem}{ext}"
+    return f"{ws_segment}/{dt.year:04d}/{dt.month:02d}/{safe_filename}"
+
+
+def build_canonical_thumbnail_path(
+    storage_path: str,
+    file_code: str | None = None,
+) -> str:
+    """Retorna o caminho separado da miniatura WebP em `thumbs/...` (sempre local, ADR-0022)."""
+    norm = (storage_path or "").strip().lstrip("/")
+    parts = [p for p in norm.split("/") if p]
+    if (
+        len(parts) >= 5
+        and parts[0] == "ws"
+        and parts[2].isdigit()
+        and len(parts[2]) == 4
+        and parts[3].isdigit()
+        and len(parts[3]) == 2
+    ):
+        slug, year, month = parts[1], parts[2], parts[3]
+        raw_stem = Path(parts[-1]).stem
+        safe_code = re.sub(r"[^A-Z0-9-]", "", (file_code or "").strip().upper())
+        thumb_name = safe_code or raw_stem
+        return f"thumbs/ws/{slug}/{year}/{month}/{thumb_name}.webp"
+    if norm.startswith("thumbs/"):
+        return norm if norm.endswith(".webp") else f"{norm}.webp"
+    return f"thumbs/{norm}.webp"
+
+
 def _shorten_storage_folder_segment(effective_scope: str, entity_type: str | None) -> str:
     """Converte escopo ou entity_type em subpasta curta canônica no disco (`meus`, `rede`, `sup`, `fin`, etc.)."""
     if entity_type and entity_type.strip():
@@ -441,7 +482,7 @@ def build_efficient_file_response(
 
 
 def is_protected_vault_file(file: StoredFile) -> bool:
-    """Retorna True se o arquivo pertence ao Acervo Protegido OmniChannel/WhatsApp/Módulos (ADR-0010)."""
+    """Retorna True se o arquivo pertence ao Acervo Protegido OmniChannel/WhatsApp/Módulos ou tem vínculos ativos (ADR-0010 / ADR-0022)."""
     try:
         if getattr(file, "module_links", None):
             return True
@@ -449,6 +490,19 @@ def is_protected_vault_file(file: StoredFile) -> bool:
         pass
     et = (file.entity_type or "").strip().lower()
     return et in ("whatsapp", "conversa", "conversa_inbox", "conversa_groups")
+
+
+def _summarize_active_links(file: StoredFile) -> str:
+    links = list(getattr(file, "module_links", None) or [])
+    if not links:
+        return ""
+    labels: list[str] = []
+    for lk in links[:4]:
+        mod = (getattr(lk, "module_key", None) or "modulo").upper()
+        ctx = (getattr(lk, "context_label", None) or getattr(lk, "context_id", None) or "").strip()
+        labels.append(f"{mod}: {ctx}" if ctx else mod)
+    extra = f" e +{len(links) - 4}" if len(links) > 4 else ""
+    return ", ".join(labels) + extra
 
 
 def assert_can_purge_protected_vault_file(
@@ -465,9 +519,39 @@ def assert_can_purge_protected_vault_file(
         return
     raise ForbiddenException(
         message=(
-            "Este arquivo pertence ao Acervo Protegido OmniChannel/WhatsApp e não pode ser apagado "
+            "Este arquivo pertence ao Acervo Protegido OmniChannel/Módulos e não pode ser apagado "
             "ou sobrescrito fisicamente por operadores comuns. Apenas o Proprietário (Owner) do Workspace pode autorizar esta ação."
         )
+    )
+
+
+def assert_can_delete_file_with_links(
+    file: StoredFile,
+    user: User | None,
+    membership: WorkspaceMember | None,
+    *,
+    force_purge: bool = False,
+) -> None:
+    """Protege contra exclusão acidental qualquer arquivo que ainda possua vínculos ativos em módulos/sistemas (ADR-0022)."""
+    assert_can_purge_protected_vault_file(file, user, membership)
+    links = list(getattr(file, "module_links", None) or [])
+    if not links:
+        return
+    is_owner = bool((user is not None and user.is_superuser) or (membership is not None and membership.role == WorkspaceRole.OWNER))
+    if force_purge:
+        if is_owner:
+            return
+        raise ForbiddenException(
+            message="Apenas o Proprietário (Owner) do Workspace pode forçar a exclusão de um arquivo com vínculos ativos."
+        )
+    usage = _summarize_active_links(file)
+    raise AppException(
+        message=(
+            f"Este arquivo está em uso em {len(links)} local(is) ({usage}). "
+            "Desvincule-o primeiro ou utilize exclusão forçada pelo Proprietário."
+        ),
+        status_code=409,
+        code="FILE_HAS_ACTIVE_LINKS",
     )
 
 
@@ -508,6 +592,7 @@ def is_pdf_file(
 def process_pdf_thumbnail_and_metadata(
     data: bytes,
     storage_path: str,
+    file_code: str | None = None,
 ) -> tuple[int | None, int | None, str | None, int | None]:
     """Renderiza a 1ª página de um PDF em miniatura WebP opaca (~600px) e extrai `(width, height, thumb_path, page_count)`."""
     if not data or not data.startswith(b"%PDF-"):
@@ -555,7 +640,7 @@ def process_pdf_thumbnail_and_metadata(
         if rgb_img.width > 600 or rgb_img.height > 900:
             rgb_img.thumbnail((600, 900))
 
-        thumb_path = f"{storage_path}_thumb.webp"
+        thumb_path = build_canonical_thumbnail_path(storage_path, file_code=file_code)
         buf = io.BytesIO()
         rgb_img.save(buf, format="WEBP", quality=85)
         save_bytes(thumb_path, buf.getvalue())
@@ -574,6 +659,7 @@ def process_image_and_thumbnail(
     data: bytes,
     content_type: str,
     storage_path: str,
+    file_code: str | None = None,
 ) -> tuple[int | None, int | None, str | None]:
     """Extrai (width, height) e gera miniatura WebP quando o arquivo é uma imagem."""
     is_image = (content_type or "").lower().startswith("image/") or data.startswith(
@@ -582,7 +668,7 @@ def process_image_and_thumbnail(
     if not is_image:
         return None, None, None
 
-    thumb_path = f"{storage_path}_thumb.webp"
+    thumb_path = build_canonical_thumbnail_path(storage_path, file_code=file_code)
     try:
         from PIL import Image, ImageOps
 
@@ -610,13 +696,23 @@ def process_file_thumbnail_and_metadata(
     content_type: str,
     storage_path: str,
     filename: str | None = None,
+    file_code: str | None = None,
 ) -> tuple[int | None, int | None, str | None, dict[str, Any]]:
     """Extrai miniatura e metadados para imagens ou PDFs de forma unificada."""
     if is_pdf_file(filename, content_type, data):
-        w, h, thumb_path, page_count = process_pdf_thumbnail_and_metadata(data, storage_path)
+        w, h, thumb_path, page_count = process_pdf_thumbnail_and_metadata(
+            data,
+            storage_path,
+            file_code=file_code,
+        )
         extra_meta: dict[str, Any] = {"page_count": page_count} if page_count else {}
         return w, h, thumb_path, extra_meta
-    w, h, thumb_path = process_image_and_thumbnail(data, content_type, storage_path)
+    w, h, thumb_path = process_image_and_thumbnail(
+        data,
+        content_type,
+        storage_path,
+        file_code=file_code,
+    )
     return w, h, thumb_path, {}
 
 
@@ -641,7 +737,11 @@ async def ensure_pdf_thumbnail_on_demand(
     except Exception:
         return False
 
-    w, h, thumb_path, page_count = process_pdf_thumbnail_and_metadata(data, file.storage_path)
+    w, h, thumb_path, page_count = process_pdf_thumbnail_and_metadata(
+        data,
+        file.storage_path,
+        file_code=format_file_code(file),
+    )
     if not thumb_path:
         return False
 
@@ -789,6 +889,15 @@ def map_file_to_response(f: StoredFile) -> StoredFileResponse:
         is_trashed=bool(f.is_trashed),
         trashed_at=f.trashed_at,
         is_protected_vault=is_protected_vault_file(f),
+        storage_tier=(getattr(f, "storage_tier", None) or "local"),
+        cloud_provider=getattr(f, "cloud_provider", None),
+        cloud_remote_path=getattr(f, "cloud_remote_path", None),
+        cloud_synced_at=getattr(f, "cloud_synced_at", None),
+        offloaded_at=getattr(f, "offloaded_at", None),
+        last_accessed_at=getattr(f, "last_accessed_at", None) or f.updated_at or f.created_at,
+        pin_local=bool(getattr(f, "pin_local", False)),
+        cloud_sync_error=getattr(f, "cloud_sync_error", None),
+        active_links_count=len(getattr(f, "module_links", None) or []),
         is_text_editable=is_text_editable_file(f.filename, f.content_type),
         is_spreadsheet_previewable=is_spreadsheet_previewable_file(f.filename, f.content_type),
         host_file_path=build_host_file_path(f.storage_path),
@@ -954,6 +1063,10 @@ async def upload_workspace_file(
             phys = (root / stored_file.storage_path).resolve()
             if phys.is_relative_to(root) and not phys.exists():
                 save_bytes(stored_file.storage_path, data)
+            if stored_file.storage_tier == "cloud_only":
+                stored_file.storage_tier = "synced" if stored_file.cloud_synced_at else "local"
+                stored_file.offloaded_at = None
+            stored_file.last_accessed_at = _utcnow()
             if stored_file.is_trashed:
                 stored_file.is_trashed = False
                 stored_file.trashed_at = None
@@ -972,6 +1085,7 @@ async def upload_workspace_file(
                     content_type=stored_file.content_type or content_type or "application/pdf",
                     storage_path=stored_file.storage_path,
                     filename=stored_file.filename,
+                    file_code=format_file_code(stored_file),
                 )
                 if thumb_p:
                     stored_file.thumbnail_path = thumb_p
@@ -987,11 +1101,11 @@ async def upload_workspace_file(
             await session.flush()
 
     if stored_file is None:
+        now_utc = _utcnow()
         file_id = uuid.uuid4()
         file_code = await generate_unique_file_code(session, workspace_id=workspace_id, file_id=file_id)
-        folder_segment = _shorten_storage_folder_segment(effective_scope, entity_type)
         ws_segment = await _resolve_workspace_storage_segment(session, workspace_id)
-        storage_path = f"{ws_segment}/{folder_segment}/{file_id.hex[:8]}_{clean_name}"
+        storage_path = build_canonical_storage_path(ws_segment, file_code, clean_name, ref_dt=now_utc)
 
         save_bytes(storage_path, data)
         width, height, thumb_path, extra_meta = process_file_thumbnail_and_metadata(
@@ -999,9 +1113,11 @@ async def upload_workspace_file(
             content_type=content_type or "application/octet-stream",
             storage_path=storage_path,
             filename=clean_name,
+            file_code=file_code,
         )
         merged_file_meta = dict(metadata_json or {})
         merged_file_meta.update(extra_meta)
+        should_pin = (entity_type or "").strip().lower() in ("tenant_branding", "user_avatar")
 
         stored_file = StoredFile(
             id=file_id,
@@ -1026,6 +1142,9 @@ async def upload_workspace_file(
             thumbnail_path=thumb_path,
             width=width,
             height=height,
+            storage_tier="local",
+            last_accessed_at=now_utc,
+            pin_local=should_pin,
             is_trashed=False,
         )
         session.add(stored_file)
@@ -1099,6 +1218,7 @@ async def upload_user_avatar(
         data=data,
         content_type=content_type or "image/png",
         storage_path=storage_path,
+        file_code=file_code,
     )
 
     stored_file = StoredFile(
@@ -1122,6 +1242,9 @@ async def upload_user_avatar(
         thumbnail_path=thumb_path,
         width=width,
         height=height,
+        storage_tier="local",
+        last_accessed_at=_utcnow(),
+        pin_local=True,
         is_trashed=False,
     )
     session.add(stored_file)
@@ -1496,6 +1619,7 @@ async def replace_workspace_file_content(
         content_type=effective_content_type,
         storage_path=file.storage_path,
         filename=file.filename,
+        file_code=format_file_code(file),
     )
 
     file.content_type = effective_content_type
@@ -1504,6 +1628,9 @@ async def replace_workspace_file_content(
     file.thumbnail_path = thumb_path
     file.width = width
     file.height = height
+    file.storage_tier = "synced" if file.cloud_synced_at else "local"
+    file.offloaded_at = None
+    file.last_accessed_at = _utcnow()
     next_meta = dict(file.metadata_json or {})
     if "page_count" in extra_meta:
         next_meta["page_count"] = extra_meta["page_count"]
@@ -1542,8 +1669,9 @@ async def delete_workspace_file(
     file_id: uuid.UUID,
     user: User | None = None,
     membership: WorkspaceMember | None = None,
+    force_purge: bool = False,
 ) -> StoredFile:
-    """Remove o arquivo físico, eventual miniatura e o registro no banco de dados (respeitando Trava de Acervo Protegido)."""
+    """Remove a cópia local e o registro no banco de dados (respeitando proteção por vínculos ativos e nunca apagando no Google Drive)."""
     stmt = (
         select(StoredFile)
         .options(selectinload(StoredFile.module_links))
@@ -1557,7 +1685,7 @@ async def delete_workspace_file(
     if not file:
         raise NotFoundException(message="Arquivo não encontrado no workspace.")
 
-    assert_can_purge_protected_vault_file(file, user, membership)
+    assert_can_delete_file_with_links(file, user, membership, force_purge=force_purge)
 
     delete_bytes(file.storage_path)
     if file.thumbnail_path:
@@ -1580,6 +1708,9 @@ async def copy_workspace_file(
     if orig.workspace_id != workspace_id:
         raise NotFoundException(message="Arquivo não encontrado no workspace.")
 
+    from src.slices.storage.cloud_tier import ensure_file_local_hydrated
+
+    await ensure_file_local_hydrated(session, orig, touch_access=True)
     data = read_bytes(orig.storage_path)
     stem = Path(orig.filename).stem
     ext = Path(orig.filename).suffix
@@ -1678,7 +1809,12 @@ async def execute_storage_batch_action(
                 session.add(fi)
                 affected_files += 1
             elif action == "delete_permanent":
-                assert_can_purge_protected_vault_file(fi, user, membership)
+                assert_can_delete_file_with_links(
+                    fi,
+                    user,
+                    membership,
+                    force_purge=bool(getattr(req, "force_purge", False)),
+                )
                 delete_bytes(fi.storage_path)
                 if fi.thumbnail_path:
                     delete_bytes(fi.thumbnail_path)
@@ -1816,6 +1952,12 @@ async def build_zip_archive_bytes(
         for fid in file_ids:
             target_fi = files_by_id.get(fid)
             if target_fi:
+                from src.slices.storage.cloud_tier import ensure_file_local_hydrated
+
+                try:
+                    await ensure_file_local_hydrated(session, target_fi, touch_access=True)
+                except Exception:
+                    pass
                 _add_file_to_zip(zf, target_fi, "")
         for fl_id in folder_ids:
             target_fl = folders_by_id.get(fl_id)

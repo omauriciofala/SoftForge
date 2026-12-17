@@ -2,6 +2,8 @@ import React from "react";
 import {
   IconBoxMultiple,
   IconBrain,
+  IconBuilding,
+  IconCar,
   IconChevronDown,
   IconChevronRight,
   IconCoins,
@@ -17,7 +19,6 @@ import {
   IconPlus,
   IconRefresh,
   IconRobot,
-  IconServer,
   IconShieldLock,
   IconTicket,
   IconTrash,
@@ -38,7 +39,6 @@ import {
   type StorageExplorerResponse,
   type StorageFolderItem,
   type StorageFolderTreeNode,
-  type StorageRepoExplorerResponse,
   type StoredFileItem,
 } from "../types";
 
@@ -53,23 +53,16 @@ export interface StorageTreeSidebarProps {
   folderSearchQuery: string;
   onFolderSearchQueryChange: (query: string) => void;
   explorer: StorageExplorerResponse | null;
-  repoExplorer: StorageRepoExplorerResponse | null;
   currentFolderId: string | null;
   onSelectRootFolder: () => void;
-  repoPath: string;
-  onSelectRootRepo: () => void;
+  onSwitchFoldersScope?: (scope: "shared" | "personal") => void;
   sharedRootExpanded: boolean;
   onToggleSharedRoot: () => void;
   personalRootExpanded: boolean;
   onTogglePersonalRoot: () => void;
-  repoRootExpanded: boolean;
-  onToggleRepoRoot: () => void;
   expandedFolderIds: Set<string>;
   onToggleFolderExpanded: (folderId: string) => void;
-  expandedRepoPaths: Set<string>;
-  onToggleRepoFolderExpanded: (path: string) => void;
   onOpenFolder: (node: StorageFolderTreeNode) => void;
-  onOpenRepoFolder: (path: string) => void;
   onOpenCreateFolderModal: (
     parentOverride: string | null,
     scopeOverride?: "shared" | "personal"
@@ -79,10 +72,6 @@ export interface StorageTreeSidebarProps {
   onOpenCreateShareModal: (opts: { file?: StoredFileItem; folder?: StorageFolderItem }) => void;
   onDownloadFolderZip: (folderId: string, archiveName: string) => void;
   onTrashFolder: (folderId: string) => void;
-  onOpenCreateRepoFolderModal: (parentPath: string) => void;
-  onOpenRenameRepoItemModal: (item: { path: string; name: string }) => void;
-  onDownloadRepoFolderZip: (path: string, archiveName: string) => void;
-  onDeleteRepoFolder: (path: string) => void;
   selectedModuleKey?: string | null;
   selectedContextGroup?: string | null;
   selectedContextId?: string | null;
@@ -111,6 +100,10 @@ function getModuleSidebarIcon(moduleKey: string): React.ReactNode {
       return <IconLayoutKanban size={15} className="shrink-0 text-blue-500" />;
     case "knowledge":
       return <IconBrain size={15} className="shrink-0 text-fuchsia-500" />;
+    case "carroz":
+      return <IconCar size={15} className="shrink-0 text-cyan-500" />;
+    case "rdo":
+      return <IconBuilding size={15} className="shrink-0 text-orange-500" />;
     default:
       return <IconBoxMultiple size={15} className="shrink-0 text-violet-500" />;
   }
@@ -127,40 +120,28 @@ export const StorageTreeSidebar: React.FC<StorageTreeSidebarProps> = ({
   folderSearchQuery,
   onFolderSearchQueryChange,
   explorer,
-  repoExplorer,
   currentFolderId,
   onSelectRootFolder,
-  repoPath,
-  onSelectRootRepo,
+  onSwitchFoldersScope,
   sharedRootExpanded,
   onToggleSharedRoot,
   personalRootExpanded,
   onTogglePersonalRoot,
-  repoRootExpanded,
-  onToggleRepoRoot,
   expandedFolderIds,
   onToggleFolderExpanded,
-  expandedRepoPaths,
-  onToggleRepoFolderExpanded,
   onOpenFolder,
-  onOpenRepoFolder,
   onOpenCreateFolderModal,
   onOpenEditFolderModal,
   onOpenAclModal,
   onOpenCreateShareModal,
   onDownloadFolderZip,
   onTrashFolder,
-  onOpenCreateRepoFolderModal,
-  onOpenRenameRepoItemModal,
-  onDownloadRepoFolderZip,
-  onDeleteRepoFolder,
   selectedModuleKey,
   selectedContextGroup,
   selectedContextId,
   onSelectModulePath,
 }) => {
   const allTreeNodes = explorer?.folder_tree || [];
-  const repoTreeNodes = repoExplorer?.folder_tree || [];
   const moduleBuckets = explorer?.module_buckets || [];
   const [modulesRootExpanded, setModulesRootExpanded] = React.useState<boolean>(true);
   const [expandedModuleNodes, setExpandedModuleNodes] = React.useState<Set<string>>(
@@ -360,155 +341,48 @@ export const StorageTreeSidebar: React.FC<StorageTreeSidebarProps> = ({
     );
   };
 
-  const renderRepoTreeNodes = (
-    parentPath: string | null,
-    depth: number = 0
-  ): React.ReactNode => {
-    const q = folderSearchQuery.trim().toLowerCase();
-    const nodes = repoTreeNodes.filter((n) => {
-      if (q) {
-        return depth === 0 && n.name.toLowerCase().includes(q);
-      }
-      return (n.parent_path || null) === parentPath;
-    });
-
-    if (nodes.length === 0) {
-      if (depth === 0) {
-        if (!repoExplorer) {
-          return (
-            <div className="px-3 py-1.5 flex items-center gap-1.5 text-[11px] text-muted-foreground">
-              <IconRefresh size={12} className="animate-spin text-amber-500 shrink-0" />
-              <span>Carregando pastas...</span>
-            </div>
-          );
-        }
-        return (
-          <div className="px-3 py-1.5 text-[11px] text-muted-foreground italic">
-            {q ? "Nenhuma pasta encontrada." : "Nenhuma subpasta em /var/repo/."}
-          </div>
-        );
-      }
-      return null;
-    }
-
-    return (
-      <div className="space-y-0.5">
-        {nodes.map((node) => {
-          const childrenCount = repoTreeNodes.filter(
-            (c) => (c.parent_path || null) === node.path
-          ).length;
-          const isExpanded = expandedRepoPaths.has(node.path) || Boolean(q);
-          const isSelected = repoPath === node.path;
-
-          return (
-            <div key={node.path}>
-              <div
-                style={{ paddingLeft: `${depth * 12 + 6}px` }}
-                className={`group flex items-center justify-between gap-1 pr-1.5 py-1 rounded-md text-xs transition-colors ${
-                  isSelected
-                    ? "bg-primary/15 text-primary font-semibold"
-                    : "text-muted-foreground hover:bg-muted/70 hover:text-foreground"
-                }`}
-              >
-                <div className="flex items-center gap-1 min-w-0 flex-1">
-                  {childrenCount > 0 && !q ? (
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onToggleRepoFolderExpanded(node.path);
-                      }}
-                      className="h-4 w-4 flex items-center justify-center rounded hover:bg-muted text-muted-foreground shrink-0"
-                      title={isExpanded ? "Recolher subpastas" : "Expandir subpastas"}
-                    >
-                      {isExpanded ? <IconChevronDown size={12} /> : <IconChevronRight size={12} />}
-                    </button>
-                  ) : (
-                    <span className="w-4 shrink-0" />
-                  )}
-
-                  <button
-                    type="button"
-                    onClick={() => onOpenRepoFolder(node.path)}
-                    className="flex items-center gap-1.5 min-w-0 flex-1 text-left"
-                    title={`/var/repo/${node.path}`}
-                  >
-                    {isSelected || isExpanded ? (
-                      <IconFolderOpen size={15} className="shrink-0 text-amber-500" />
-                    ) : (
-                      <IconFolder size={15} className="shrink-0 text-amber-500" />
-                    )}
-                    <span className="truncate">{node.name}</span>
-                  </button>
-                </div>
-
-                <div className="flex items-center gap-0.5 shrink-0">
-                  {node.files_count > 0 && (
-                    <span className="text-[10px] text-muted-foreground px-1 group-hover:hidden">
-                      {node.files_count}
-                    </span>
-                  )}
-                  <div
-                    onClick={(e) => e.stopPropagation()}
-                    className="opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity"
-                  >
-                    <ActionMenu>
-                      <ActionMenuItem
-                        icon={<IconFolderPlus size={14} />}
-                        onClick={() => onOpenCreateRepoFolderModal(node.path)}
-                      >
-                        Subpasta
-                      </ActionMenuItem>
-                      <ActionMenuItem
-                        icon={<IconEdit size={14} />}
-                        onClick={() =>
-                          onOpenRenameRepoItemModal({ path: node.path, name: node.name })
-                        }
-                      >
-                        Renomear
-                      </ActionMenuItem>
-                      <ActionMenuItem
-                        icon={<IconDownload size={14} />}
-                        onClick={() => onDownloadRepoFolderZip(node.path, `${node.name}.zip`)}
-                      >
-                        Baixar
-                      </ActionMenuItem>
-                      <ActionMenuSeparator />
-                      <ActionMenuItem
-                        variant="danger"
-                        icon={<IconTrash size={14} />}
-                        onClick={() => onDeleteRepoFolder(node.path)}
-                      >
-                        Excluir
-                      </ActionMenuItem>
-                    </ActionMenu>
-                  </div>
-                </div>
-              </div>
-
-              {childrenCount > 0 && isExpanded && !q && (
-                <div>{renderRepoTreeNodes(node.path, depth + 1)}</div>
-              )}
-            </div>
-          );
-        })}
-      </div>
-    );
-  };
-
   return (
     <aside
       ref={subSidebarRef}
       style={{ width: `${subSidebarWidth}px` }}
       className="relative sticky top-[var(--sf-shell-top-offset,48px)] h-[calc(100vh-var(--sf-shell-top-offset,48px))] border-r border-border bg-muted/20 dark:bg-card/40 flex flex-col shrink-0 z-10"
     >
+      {/* Abas Compartilhadas / Meus Arquivos dentro de Pastas */}
+      {(activeSection === "compartilhados" || activeSection === "meus-arquivos") &&
+        onSwitchFoldersScope && (
+          <div className="px-2.5 pt-2 pb-1.5 border-b border-border/60 bg-card/40 grid grid-cols-2 gap-1 shrink-0">
+            <button
+              type="button"
+              onClick={() => onSwitchFoldersScope("shared")}
+              className={`px-2 py-1 rounded text-[11px] font-medium transition-colors ${
+                activeSection === "compartilhados"
+                  ? "bg-primary text-primary-foreground font-semibold"
+                  : "text-muted-foreground hover:bg-muted hover:text-foreground"
+              }`}
+            >
+              Compartilhadas
+            </button>
+            <button
+              type="button"
+              onClick={() => onSwitchFoldersScope("personal")}
+              className={`px-2 py-1 rounded text-[11px] font-medium transition-colors ${
+                activeSection === "meus-arquivos"
+                  ? "bg-primary text-primary-foreground font-semibold"
+                  : "text-muted-foreground hover:bg-muted hover:text-foreground"
+              }`}
+            >
+              Meus Arquivos
+            </button>
+          </div>
+        )}
+
       {/* Topo da Sub-Sidebar: Filtro rápido de pastas + Botão Nova Pasta */}
       <div className="h-11 px-2.5 flex items-center gap-1.5 border-b border-border bg-card/40 shrink-0">
         <div className="flex-1 min-w-0">
           <ClearableInput
             placeholder={
               activeSection === "modulos"
-                ? "Filtrar módulos ou origens..."
+                ? "Filtrar sistemas ou origens..."
                 : "Filtrar pastas..."
             }
             value={folderSearchQuery}
@@ -523,22 +397,16 @@ export const StorageTreeSidebar: React.FC<StorageTreeSidebarProps> = ({
             variant="outline"
             size="sm"
             className="h-7 px-2 text-xs shrink-0"
-            onClick={() => {
-              if (activeSection === "repo") {
-                onOpenCreateRepoFolderModal(repoPath);
-              } else {
-                onOpenCreateFolderModal(
-                  currentFolderId,
-                  activeSection === "meus-arquivos" ? "personal" : "shared"
-                );
-              }
-            }}
+            onClick={() =>
+              onOpenCreateFolderModal(
+                currentFolderId,
+                activeSection === "meus-arquivos" ? "personal" : "shared"
+              )
+            }
             title={
-              activeSection === "repo"
-                ? "Criar Subpasta em /var/repo/"
-                : currentFolderId
-                  ? "Criar Subpasta na pasta selecionada"
-                  : "Criar Nova Pasta Raiz"
+              currentFolderId
+                ? "Criar Subpasta na pasta selecionada"
+                : "Criar Nova Pasta Raiz"
             }
           >
             <IconFolderPlus size={14} className="mr-1" />
@@ -549,49 +417,7 @@ export const StorageTreeSidebar: React.FC<StorageTreeSidebarProps> = ({
 
       {/* Árvore Hierárquica de Pastas e Subpastas do Menu Selecionado */}
       <nav className="flex-1 overflow-y-auto px-2 py-2.5 space-y-2">
-        {activeSection === "repo" ? (
-          <div className="space-y-1">
-            <div
-              className={`flex items-center justify-between px-1.5 py-1 rounded-md text-xs transition-colors ${
-                !repoPath
-                  ? "bg-primary/15 text-primary font-semibold"
-                  : "text-foreground/85 hover:bg-muted/70 font-medium"
-              }`}
-            >
-              <div className="flex items-center gap-1 min-w-0 flex-1">
-                <button
-                  type="button"
-                  onClick={onToggleRepoRoot}
-                  className="h-4 w-4 flex items-center justify-center rounded hover:bg-muted text-muted-foreground shrink-0"
-                >
-                  {repoRootExpanded ? (
-                    <IconChevronDown size={12} />
-                  ) : (
-                    <IconChevronRight size={12} />
-                  )}
-                </button>
-                <button
-                  type="button"
-                  onClick={onSelectRootRepo}
-                  className="flex items-center gap-1.5 min-w-0 flex-1 text-left"
-                >
-                  <IconServer size={14} className="text-amber-500 shrink-0" />
-                  <span className="truncate">Servidor (/var/repo)</span>
-                </button>
-              </div>
-              <button
-                type="button"
-                onClick={() => onOpenCreateRepoFolderModal("")}
-                className="h-5 w-5 flex items-center justify-center rounded hover:bg-muted text-muted-foreground hover:text-foreground shrink-0"
-                title="Nova pasta na raiz de /var/repo/"
-              >
-                <IconPlus size={13} />
-              </button>
-            </div>
-
-            {repoRootExpanded && renderRepoTreeNodes(null, 0)}
-          </div>
-        ) : activeSection === "modulos" ? (
+        {activeSection === "modulos" ? (
           <div className="space-y-1">
             <div
               className={`flex items-center justify-between px-1.5 py-1 rounded-md text-xs transition-colors ${
@@ -913,23 +739,7 @@ export const StorageTreeSidebar: React.FC<StorageTreeSidebarProps> = ({
       </nav>
 
       {/* Rodapé da Sub-Sidebar: Resumo de Uso de Armazenamento */}
-      {activeSection === "repo" && repoExplorer?.stats ? (
-        <div className="border-t border-border p-2.5 bg-card/30 text-[11px] text-muted-foreground space-y-1 shrink-0">
-          <div className="flex items-center justify-between">
-            <span>Diretórios (/var/repo)</span>
-            <span className="font-semibold text-amber-500">
-              {repoExplorer.stats.top_folders_count}
-            </span>
-          </div>
-          <div className="flex items-center justify-between pt-1 border-t border-border/50">
-            <span>Nesta Pasta</span>
-            <span className="font-medium text-foreground">
-              {formatFileSize(repoExplorer.stats.current_total_bytes)}
-            </span>
-          </div>
-        </div>
-      ) : (
-        explorer?.stats && (
+      {explorer?.stats && (
           <div className="border-t border-border p-2.5 bg-card/30 text-[11px] text-muted-foreground space-y-1 shrink-0">
             {activeSection === "compartilhados" ? (
               <div className="flex items-center justify-between">
@@ -940,7 +750,7 @@ export const StorageTreeSidebar: React.FC<StorageTreeSidebarProps> = ({
               </div>
             ) : activeSection === "modulos" ? (
               <div className="flex items-center justify-between">
-                <span>Anexos de Módulos</span>
+                <span>Por Sistema</span>
                 <span className="font-semibold text-primary">
                   {formatFileSize(explorer.stats.module_bytes)}
                 </span>
@@ -964,7 +774,6 @@ export const StorageTreeSidebar: React.FC<StorageTreeSidebarProps> = ({
               </span>
             </div>
           </div>
-        )
       )}
 
       {/* Alça de Redimensionamento na Borda Direita (Drag Handle) */}

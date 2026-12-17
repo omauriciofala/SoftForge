@@ -145,8 +145,20 @@ class StoredFileResponse(BaseModel):
     trashed_at: datetime | None = None
     is_protected_vault: bool = Field(
         default=False,
-        description="Indica se o arquivo pertence ao Acervo Protegido OmniChannel/WhatsApp (expurgo físico restrito ao Owner)",
+        description="Indica se o arquivo pertence ao Acervo Protegido OmniChannel/WhatsApp ou possui vínculos ativos",
     )
+    storage_tier: str = Field(
+        default="local",
+        description="Ciclo de armazenamento: 'local' | 'synced' | 'cloud_only'",
+    )
+    cloud_provider: str | None = None
+    cloud_remote_path: str | None = None
+    cloud_synced_at: datetime | None = None
+    offloaded_at: datetime | None = None
+    last_accessed_at: datetime | None = None
+    pin_local: bool = False
+    cloud_sync_error: str | None = None
+    active_links_count: int = 0
     is_text_editable: bool = False
     is_spreadsheet_previewable: bool = False
     host_file_path: str | None = Field(default=None, description="Caminho físico absoluto do arquivo no servidor (/var/repo/...)")
@@ -306,6 +318,18 @@ class StorageExplorerStats(BaseModel):
     active_shares: int = 0
     host_repository_path: str = "/var/repo/sf.redepronta.com/uploads"
     workspace_repository_path: str = ""
+    local_only_count: int = 0
+    local_only_bytes: int = 0
+    synced_count: int = 0
+    synced_bytes: int = 0
+    cloud_only_count: int = 0
+    cloud_only_bytes: int = 0
+    pinned_count: int = 0
+    saved_local_bytes: int = 0
+    retention_days: int = 60
+    cloud_enabled: bool = False
+    last_sync_run_at: datetime | None = None
+    last_offload_run_at: datetime | None = None
 
 
 class StorageExplorerResponse(BaseModel):
@@ -376,6 +400,7 @@ class StorageBatchActionRequest(BaseModel):
     folder_ids: list[uuid.UUID] = Field(default_factory=list)
     target_folder_id: uuid.UUID | None = None
     target_scope: str | None = None
+    force_purge: bool = False
 
 
 class StorageBatchActionResponse(BaseModel):
@@ -557,6 +582,64 @@ class StorageQuickShareResponse(BaseModel):
     share: StorageShareLinkResponse
     folder_id: uuid.UUID
     folder_name: str
+
+
+class StorageFilePinRequest(BaseModel):
+    pin_local: bool
+
+
+class StorageCloudPolicyResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    workspace_id: uuid.UUID
+    enabled: bool = True
+    provider: str = "rclone_gdrive"
+    remote_base: str | None = None
+    effective_remote_base: str = ""
+    retention_days: int = 60
+    auto_sync_enabled: bool = True
+    auto_offload_enabled: bool = True
+    last_sync_run_at: datetime | None = None
+    last_offload_run_at: datetime | None = None
+    last_run_summary_json: dict[str, Any] = Field(default_factory=dict)
+
+
+class StorageCloudPolicyUpdateRequest(BaseModel):
+    enabled: bool | None = None
+    remote_base: str | None = Field(default=None, max_length=300)
+    retention_days: int | None = Field(default=None, ge=1, le=3650)
+    auto_sync_enabled: bool | None = None
+    auto_offload_enabled: bool | None = None
+
+
+class StorageCloudStatusResponse(BaseModel):
+    cloud_enabled: bool = False
+    driver_online: bool = False
+    driver_message: str = ""
+    policy: StorageCloudPolicyResponse
+    local_only_count: int = 0
+    local_only_bytes: int = 0
+    synced_count: int = 0
+    synced_bytes: int = 0
+    cloud_only_count: int = 0
+    cloud_only_bytes: int = 0
+    pinned_count: int = 0
+    saved_local_bytes: int = 0
+    eligible_offload_count: int = 0
+    eligible_offload_bytes: int = 0
+    legacy_layout_count: int = 0
+
+
+class StorageCloudActionSummary(BaseModel):
+    action: str
+    dry_run: bool = False
+    processed: int = 0
+    succeeded: int = 0
+    skipped: int = 0
+    failed: int = 0
+    bytes_freed: int = 0
+    errors: list[str] = Field(default_factory=list)
+    message: str = ""
 
 
 

@@ -17,10 +17,15 @@ from src.slices.storage.schemas import (
     AvatarUploadResponse,
     StorageBatchActionRequest,
     StorageBatchActionResponse,
+    StorageCloudActionSummary,
+    StorageCloudPolicyResponse,
+    StorageCloudPolicyUpdateRequest,
+    StorageCloudStatusResponse,
     StorageExplorerResponse,
     StorageFileModuleLinkCreateRequest,
     StorageFilePersonLinkInput,
     StorageFilePersonsReplaceRequest,
+    StorageFilePinRequest,
     StorageFolderCreateRequest,
     StorageFolderResponse,
     StorageFolderUpdateRequest,
@@ -61,9 +66,11 @@ from src.slices.storage.service import (
     delete_server_repo_item,
     delete_workspace_file,
     empty_storage_trash,
+    ensure_file_local_hydrated,
     ensure_file_module_link,
     ensure_pdf_thumbnail_on_demand,
     execute_storage_batch_action,
+    get_cloud_status,
     get_public_share_info,
     get_server_repo_explorer,
     get_storage_explorer,
@@ -74,6 +81,8 @@ from src.slices.storage.service import (
     list_share_links,
     list_workspace_files,
     map_file_to_response,
+    migrate_workspace_files_to_canonical_layout,
+    offload_inactive_workspace_files,
     parse_spreadsheet_bytes,
     quick_share_text_snippet,
     quick_share_uploaded_file,
@@ -81,6 +90,7 @@ from src.slices.storage.service import (
     read_server_repo_text,
     read_spreadsheet_preview,
     read_text_file_content,
+    remove_file_module_link,
     remove_workspace_file_person_link,
     rename_server_repo_item,
     render_public_short_share,
@@ -91,7 +101,10 @@ from src.slices.storage.service import (
     resolve_storage_public_origin,
     revoke_share_link,
     save_server_repo_text,
+    set_file_pin_local,
     set_workspace_file_persons,
+    sync_pending_workspace_files,
+    update_cloud_policy,
     update_share_link,
     update_storage_folder,
     update_text_file_content,
@@ -101,6 +114,7 @@ from src.slices.storage.service import (
     upload_workspace_file,
     upsert_workspace_file_person_link,
 )
+from src.slices.storage.vault_api import vault_router
 from src.slices.webhooks.service import trigger_webhook_event
 from src.slices.workspaces.dependencies import require_workspace_role
 from src.slices.workspaces.models import WorkspaceMember, WorkspaceRole
@@ -285,6 +299,8 @@ async def get_explorer_view(
     search: str | None = Query(default=None, description="Busca textual em arquivos e pastas"),
     media_group: str | None = Query(default=None, description="Filtro de mídia (image, document, audio, video)"),
     person_id: uuid.UUID | None = Query(default=None, description="Filtrar arquivos vinculados a uma Pessoa específica"),
+    storage_tier: str | None = Query(default=None, description="Filtrar por camada de armazenamento (local, synced, cloud_only)"),
+    pin_local: bool | None = Query(default=None, description="Filtrar por arquivos fixados localmente"),
 ) -> StorageExplorerResponse:
     return await get_storage_explorer(
         session=session,
@@ -299,6 +315,8 @@ async def get_explorer_view(
         search=search,
         media_group=media_group,
         person_id=person_id,
+        storage_tier=storage_tier,
+        pin_local=pin_local,
     )
 
 
@@ -1173,7 +1191,7 @@ async def add_file_module_link_endpoint(
     "/workspaces/{workspace_id}/storage/files/{file_id}",
     status_code=status.HTTP_204_NO_CONTENT,
     summary="Excluir arquivo do workspace",
-    description="Exclui o arquivo do disco/storage e apaga o registro do banco de dados (respeitando Trava de Acervo Protegido).",
+    description="Exclui a cópia local e o registro do banco de dados (respeitando proteção por vínculos ativos e nunca apagando no Drive).",
 )
 async def delete_file(
     workspace_id: uuid.UUID,
@@ -1182,6 +1200,7 @@ async def delete_file(
     membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
     session: Annotated[AsyncSession, Depends(get_db)],
     request: Request,
+    force_purge: bool = Query(default=False, description="Exclusão forçada pelo Proprietário ignorando vínculos ativos"),
 ) -> None:
     file = await delete_workspace_file(
         session,
@@ -1189,6 +1208,7 @@ async def delete_file(
         file_id,
         user=current_user,
         membership=membership,
+        force_purge=force_purge,
     )
 
     await log_audit_event(
@@ -1227,6 +1247,8 @@ async def download_file(
 ) -> Response:
     file = await get_stored_file(session, file_id)
     await _authorize_file_read(session, file, current_user)
+    if not thumb:
+        file = await ensure_file_local_hydrated(session, file, touch_access=True)
     return build_efficient_file_response(request, file, thumb=thumb)
 
 
@@ -1736,6 +1758,165 @@ async def get_public_short_share_raw_endpoint(
     )
 
 
-extra_routers: list[tuple[str, APIRouter]] = [("", public_short_share_router)]
+@router.delete(
+    "/workspaces/{workspace_id}/storage/files/{file_id}/module-links/{link_id}",
+    response_model=StoredFileResponse,
+    summary="Desvincular um sistema/registro de um arquivo sem apagar o binário",
+)
+async def remove_module_link_endpoint(
+    workspace_id: uuid.UUID,
+    file_id: uuid.UUID,
+    link_id: uuid.UUID,
+    current_user: Annotated[User, Depends(get_current_user)],
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> StoredFileResponse:
+    _ = current_user, membership
+    stored = await get_stored_file(session, file_id)
+    if stored.workspace_id != workspace_id:
+        raise NotFoundException(message="Arquivo não encontrado neste workspace.")
+    removed = await remove_file_module_link(session, workspace_id, file_id, link_id)
+    if not removed:
+        raise NotFoundException(message="Vínculo não encontrado para este arquivo.")
+    await session.commit()
+    refreshed = await get_stored_file(session, file_id)
+    return map_file_to_response(refreshed)
+
+
+@router.patch(
+    "/workspaces/{workspace_id}/storage/files/{file_id}/pin",
+    response_model=StoredFileResponse,
+    summary="Fixar ou desfixar arquivo localmente (impede offload após 60 dias)",
+)
+async def pin_file_local_endpoint(
+    workspace_id: uuid.UUID,
+    file_id: uuid.UUID,
+    req: StorageFilePinRequest,
+    current_user: Annotated[User, Depends(get_current_user)],
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> StoredFileResponse:
+    _ = current_user, membership
+    updated = await set_file_pin_local(session, workspace_id, file_id, req.pin_local)
+    return map_file_to_response(updated)
+
+
+@router.post(
+    "/workspaces/{workspace_id}/storage/files/{file_id}/hydrate",
+    response_model=StoredFileResponse,
+    summary="Trazer cópia do arquivo do Google Drive de volta para o disco local",
+)
+async def hydrate_file_local_endpoint(
+    workspace_id: uuid.UUID,
+    file_id: uuid.UUID,
+    current_user: Annotated[User, Depends(get_current_user)],
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> StoredFileResponse:
+    _ = current_user, membership
+    stored = await get_stored_file(session, file_id)
+    if stored.workspace_id != workspace_id:
+        raise NotFoundException(message="Arquivo não encontrado neste workspace.")
+    await ensure_file_local_hydrated(session, stored, touch_access=True)
+    refreshed = await get_stored_file(session, file_id)
+    return map_file_to_response(refreshed)
+
+
+@router.get(
+    "/workspaces/{workspace_id}/storage/cloud/status",
+    response_model=StorageCloudStatusResponse,
+    summary="Consultar status da integração Google Drive e política de retenção",
+)
+async def get_cloud_status_endpoint(
+    workspace_id: uuid.UUID,
+    current_user: Annotated[User, Depends(get_current_user)],
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.VIEWER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> StorageCloudStatusResponse:
+    _ = current_user, membership
+    return await get_cloud_status(session, workspace_id)
+
+
+@router.put(
+    "/workspaces/{workspace_id}/storage/cloud/policy",
+    response_model=StorageCloudPolicyResponse,
+    summary="Atualizar política de sincronização Google Drive e retenção local",
+)
+async def update_cloud_policy_endpoint(
+    workspace_id: uuid.UUID,
+    req: StorageCloudPolicyUpdateRequest,
+    current_user: Annotated[User, Depends(get_current_user)],
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> StorageCloudPolicyResponse:
+    _ = current_user, membership
+    return await update_cloud_policy(session, workspace_id, req)
+
+
+@router.post(
+    "/workspaces/{workspace_id}/storage/cloud/sync",
+    response_model=StorageCloudActionSummary,
+    summary="Sincronizar imediatamente arquivos pendentes para o Google Drive (aditivo)",
+)
+async def sync_cloud_now_endpoint(
+    workspace_id: uuid.UUID,
+    current_user: Annotated[User, Depends(get_current_user)],
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+    limit: int = Query(default=100, ge=1, le=500),
+) -> StorageCloudActionSummary:
+    _ = current_user, membership
+    return await sync_pending_workspace_files(session, workspace_id, limit=limit)
+
+
+@router.post(
+    "/workspaces/{workspace_id}/storage/cloud/offload",
+    response_model=StorageCloudActionSummary,
+    summary="Executar ou simular offload de arquivos inativos (> N dias) já confirmados no Drive",
+)
+async def offload_cloud_now_endpoint(
+    workspace_id: uuid.UUID,
+    current_user: Annotated[User, Depends(get_current_user)],
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+    dry_run: bool = Query(default=False),
+    limit: int = Query(default=100, ge=1, le=500),
+) -> StorageCloudActionSummary:
+    _ = current_user, membership
+    return await offload_inactive_workspace_files(
+        session,
+        workspace_id,
+        dry_run=dry_run,
+        limit=limit,
+    )
+
+
+@router.post(
+    "/workspaces/{workspace_id}/storage/cloud/migrate-layout",
+    response_model=StorageCloudActionSummary,
+    summary="Migrar arquivos com caminhos antigos para o layout canônico AAAA/MM",
+)
+async def migrate_canonical_layout_endpoint(
+    workspace_id: uuid.UUID,
+    current_user: Annotated[User, Depends(get_current_user)],
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+    dry_run: bool = Query(default=False),
+    limit: int = Query(default=200, ge=1, le=500),
+) -> StorageCloudActionSummary:
+    _ = current_user, membership
+    return await migrate_workspace_files_to_canonical_layout(
+        session,
+        workspace_id,
+        dry_run=dry_run,
+        limit=limit,
+    )
+
+
+extra_routers: list[tuple[str, APIRouter]] = [
+    ("", public_short_share_router),
+    ("/api/arq", vault_router),
+    ("/api/v1/arq", vault_router),
+]
 
 

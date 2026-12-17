@@ -4,11 +4,12 @@ import {
   IconArrowUpRight,
   IconBoxMultiple,
   IconChevronRight,
+  IconCloud,
+  IconCloudCheck,
   IconFileCode,
   IconFolderPlus,
   IconFolderShare,
   IconFolders,
-  IconLink,
   IconLock,
   IconPhoto,
   IconRefresh,
@@ -17,8 +18,6 @@ import {
   IconShieldLock,
   IconTrash,
   IconUpload,
-  IconUser,
-  IconUsersGroup,
   IconX,
 } from "@tabler/icons-react";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
@@ -33,7 +32,7 @@ import { useRouter } from "@/core/router";
 import { parseAppRouteSegments } from "@/features/registry";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
 import { AttachmentModal } from "./AttachmentModal";
-import { RepoExplorerSection } from "./components/RepoExplorerSection";
+import { CloudTierSection } from "./components/CloudTierSection";
 import { ShareLinksSection } from "./components/ShareLinksSection";
 import {
   FolderAclModal,
@@ -67,9 +66,6 @@ import {
   type StorageFilePersonLinkInput,
   type StorageFolderItem,
   type StorageFolderTreeNode,
-  type StorageRepoExplorerResponse,
-  type StorageRepoFileItem,
-  type StorageRepoTextResponse,
   type StorageShareLinkItem,
   type StorageTextFileContentResponse,
   type StoredFileItem,
@@ -119,18 +115,28 @@ export const StorageView: React.FC = () => {
     if (seg === "inicio" || seg === "home" || seg === "painel" || seg === "recentes" || seg === "arquivos_inicio") {
       return "inicio";
     }
+    if (seg === "acervo" || seg === "todos" || seg === "catalogo" || seg === "cofre" || seg === "arquivos_acervo") {
+      return "acervo";
+    }
     if (seg === "meus" || seg === "meus-arquivos" || seg === "pessoais" || seg === "personal" || seg === "arquivos_pessoais") {
       return "meus-arquivos";
     }
-    if (seg === "rede" || seg === "compartilhados" || seg === "explorador" || seg === "shared" || seg === "storage") {
+    if (seg === "pastas" || seg === "rede" || seg === "compartilhados" || seg === "explorador" || seg === "shared" || seg === "storage") {
       return "compartilhados";
     }
     if (seg === "repo" || seg === "servidor" || seg === "arquivos_repo") return "repo";
-    if (seg === "modulos" || seg === "arquivos_modulos") return "modulos";
+    if (seg === "modulos" || seg === "sistemas" || seg === "por-sistema" || seg === "arquivos_modulos") return "modulos";
+    if (seg === "nuvem" || seg === "cloud" || seg === "drive" || seg === "retencao" || seg === "arquivos_nuvem") return "nuvem";
     if (seg === "links" || seg === "arquivos_links") return "links";
     if (seg === "lixo" || seg === "lixeira" || seg === "arquivos_lixeira") return "lixeira";
     return "inicio";
   }, [segments]);
+
+  useEffect(() => {
+    if (routeSliceSlug === "repo") {
+      navigate("/arq/inicio", { replace: true });
+    }
+  }, [routeSliceSlug, navigate]);
 
   const routeFolderSegment = useMemo(() => {
     if (!isFolderUrlSection(routeSliceSlug)) return null;
@@ -185,51 +191,13 @@ export const StorageView: React.FC = () => {
     [navigate]
   );
 
-  // Estado do Servidor (repo) — /var/repo/ (persistido entre trocas de abas/apps)
-  const [repoPath, setRepoPath] = useState<string>(() => {
-    if (typeof window === "undefined") return "";
-    const params = new URLSearchParams(search || "");
-    const repoPathParam = params.get("path");
-    if (repoPathParam !== null) return repoPathParam;
-    return window.localStorage.getItem("softforge_storage_last_repo_path") || "";
-  });
-  const [repoExplorer, setRepoExplorer] = useState<StorageRepoExplorerResponse | null>(null);
-  const [repoRootExpanded, setRepoRootExpanded] = useState<boolean>(true);
-  const [expandedRepoPaths, setExpandedRepoPaths] = useState<Set<string>>(() => {
-    if (typeof window === "undefined") return new Set();
-    const initialSet = new Set<string>();
-    try {
-      const raw = window.localStorage.getItem("softforge_storage_expanded_repo_paths");
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed)) {
-          for (const item of parsed) {
-            if (typeof item === "string" && item) initialSet.add(item);
-          }
-        }
-      }
-      const savedPath = window.localStorage.getItem("softforge_storage_last_repo_path") || "";
-      if (savedPath) {
-        const parts = savedPath.split("/").filter(Boolean);
-        let acc = "";
-        for (const p of parts) {
-          acc = acc ? `${acc}/${p}` : p;
-          initialSet.add(acc);
-        }
-      }
-    } catch {
-      // ignore
-    }
-    return initialSet;
-  });
-  const [selectedRepoPaths, setSelectedRepoPaths] = useState<Set<string>>(new Set());
-  const [activeRepoFilePathForModal, setActiveRepoFilePathForModal] = useState<string | null>(null);
-  const [editingRepoTextPath, setEditingRepoTextPath] = useState<string | null>(null);
-  const [renamingRepoItem, setRenamingRepoItem] = useState<{ path: string; name: string } | null>(null);
-
-  // Estado da Página Inicial (/app/arquivos/inicio)
-  const [homeTargetFolderId, setHomeTargetFolderId] = useState<string>("__personal_root__");
+  // Estado da Página Inicial (/arq/inicio)
+  const [homeTargetFolderId] = useState<string>("__shared_root__");
   const [homeRecentTab, setHomeRecentTab] = useState<HomeRecentTab>("all");
+
+  // Filtros exclusivos do Catálogo Global (/arq/acervo)
+  const [acervoModuleFilter, setAcervoModuleFilter] = useState<string>("");
+  const [acervoTierFilter, setAcervoTierFilter] = useState<string>("");
 
   // Estado da Sub-Sidebar de Pastas em Árvore (estilo Obsidian)
   const [folderSearchQuery, setFolderSearchQuery] = useState<string>("");
@@ -250,28 +218,6 @@ export const StorageView: React.FC = () => {
     }
     return new Set();
   });
-
-  // Persiste o diretório atual de /var/repo/ e os nós expandidos no localStorage
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    try {
-      window.localStorage.setItem("softforge_storage_last_repo_path", repoPath);
-    } catch {
-      // ignore
-    }
-  }, [repoPath]);
-
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    try {
-      window.localStorage.setItem(
-        "softforge_storage_expanded_repo_paths",
-        JSON.stringify(Array.from(expandedRepoPaths))
-      );
-    } catch {
-      // ignore
-    }
-  }, [expandedRepoPaths]);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -308,9 +254,8 @@ export const StorageView: React.FC = () => {
   useEffect(() => {
     const params = new URLSearchParams(search || "");
     const folderParam = params.get("folder")?.trim() || null;
-    const repoPathParam = params.get("path");
     const nextFolderRef = routeFolderSegment || folderParam;
-    setActiveSection(routeSliceSlug);
+    setActiveSection(routeSliceSlug === "repo" ? "inicio" : routeSliceSlug);
     if (nextFolderRef) {
       setCurrentFolderId(nextFolderRef);
     } else if (routeSliceSlug === "meus-arquivos") {
@@ -327,9 +272,6 @@ export const StorageView: React.FC = () => {
       setCurrentFolderId(savedShared || null);
     } else {
       setCurrentFolderId(null);
-    }
-    if (routeSliceSlug === "repo" && repoPathParam !== null) {
-      setRepoPath(repoPathParam);
     }
     if (nextFolderRef && isUuidLike(nextFolderRef)) {
       setExpandedFolderIds((prev) => {
@@ -349,11 +291,11 @@ export const StorageView: React.FC = () => {
     }
     setSelectedFileIds(new Set());
     setSelectedFolderIds(new Set());
-    setSelectedRepoPaths(new Set());
   }, [routeSliceSlug, routeFolderSegment, search]);
 
   const effectiveScope = useMemo(() => {
     if (activeSection === "inicio") return "home";
+    if (activeSection === "acervo") return "all";
     if (activeSection === "modulos") return "module";
     if (activeSection === "lixeira") return "trash";
     if (activeSection === "meus-arquivos") return "personal";
@@ -460,14 +402,13 @@ export const StorageView: React.FC = () => {
   const [shareLinks, setShareLinks] = useState<StorageShareLinkItem[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [loadedExplorerContextKey, setLoadedExplorerContextKey] = useState<string | null>(null);
-  const [loadedRepoContextKey, setLoadedRepoContextKey] = useState<string | null>(null);
   const [loadedSharesWorkspaceId, setLoadedSharesWorkspaceId] = useState<string | null>(null);
   const fetchSeqRef = useRef<number>(0);
   const [statusBanner, setStatusBanner] = useState<{ type: "ok" | "err"; text: string } | null>(null);
 
   const targetExplorerContextKey = useMemo(
     () =>
-      `${activeWorkspace?.id || ""}:${effectiveScope}:${currentFolderId || "root"}:${selectedModuleKey || ""}:${selectedContextGroup || ""}:${selectedContextId || ""}`,
+      `${activeWorkspace?.id || ""}:${effectiveScope}:${currentFolderId || "root"}:${selectedModuleKey || ""}:${selectedContextGroup || ""}:${selectedContextId || ""}:${acervoModuleFilter}:${acervoTierFilter}`,
     [
       activeWorkspace?.id,
       effectiveScope,
@@ -475,12 +416,9 @@ export const StorageView: React.FC = () => {
       selectedModuleKey,
       selectedContextGroup,
       selectedContextId,
+      acervoModuleFilter,
+      acervoTierFilter,
     ]
-  );
-
-  const targetRepoContextKey = useMemo(
-    () => `${activeWorkspace?.id || ""}:${repoPath}`,
-    [activeWorkspace?.id, repoPath]
   );
 
   // Filtros e modo de exibição (persistido entre trocas de abas)
@@ -650,25 +588,20 @@ export const StorageView: React.FC = () => {
       overrides?.folderRefOverride !== undefined ? overrides.folderRefOverride : currentFolderId;
     setLoading(true);
     try {
-      if (activeSection === "repo") {
-        const repoParams: Record<string, string> = { path: repoPath };
-        if (searchQuery.trim()) repoParams.search = searchQuery.trim();
-        if (mediaGroupFilter) repoParams.media_group = mediaGroupFilter;
-        const repoRes = await AXIOS_INSTANCE.get<StorageRepoExplorerResponse>(
-          `/api/v1/workspaces/${activeWorkspace.id}/storage/repo/explorer`,
-          { params: repoParams }
-        );
-        if (seq !== fetchSeqRef.current) return;
-        setRepoExplorer(repoRes.data);
-        setLoadedRepoContextKey(targetRepoContextKey);
-        return;
-      }
-
       const params: Record<string, string> = { scope: effectiveScope };
       if (folderRefToUse) params.folder_id = folderRefToUse;
-      if (selectedModuleKey) params.module_key = selectedModuleKey;
-      if (selectedContextGroup) params.context_group = selectedContextGroup;
-      if (selectedContextId) params.context_id = selectedContextId;
+      if (activeSection === "acervo") {
+        if (acervoModuleFilter) params.module_key = acervoModuleFilter;
+        if (acervoTierFilter === "pinned") {
+          params.pin_local = "true";
+        } else if (acervoTierFilter) {
+          params.storage_tier = acervoTierFilter;
+        }
+      } else {
+        if (selectedModuleKey) params.module_key = selectedModuleKey;
+        if (selectedContextGroup) params.context_group = selectedContextGroup;
+        if (selectedContextId) params.context_id = selectedContextId;
+      }
       if (searchQuery.trim()) params.search = searchQuery.trim();
       if (mediaGroupFilter) params.media_group = mediaGroupFilter;
       if (personFilter) params.person_id = personFilter;
@@ -695,10 +628,6 @@ export const StorageView: React.FC = () => {
     } catch (err: any) {
       if (seq !== fetchSeqRef.current) return;
       const status = err?.response?.status;
-      if (activeSection === "repo" && repoPath && (status === 404 || status === 400)) {
-        setRepoPath("");
-        return;
-      }
       if (
         (activeSection === "meus-arquivos" || activeSection === "compartilhados") &&
         folderRefToUse &&
@@ -708,7 +637,6 @@ export const StorageView: React.FC = () => {
         return;
       }
       setLoadedExplorerContextKey(targetExplorerContextKey);
-      setLoadedRepoContextKey(targetRepoContextKey);
       const detail = err?.response?.data?.message || err?.response?.data?.detail || "Falha ao carregar arquivos.";
       notifyStatus("err", String(detail));
     } finally {
@@ -723,13 +651,13 @@ export const StorageView: React.FC = () => {
     selectedModuleKey,
     selectedContextGroup,
     selectedContextId,
+    acervoModuleFilter,
+    acervoTierFilter,
     searchQuery,
     mediaGroupFilter,
     personFilter,
     activeSection,
-    repoPath,
     targetExplorerContextKey,
-    targetRepoContextKey,
     notifyStatus,
     selectRootFolderAndResetUrl,
   ]);
@@ -833,7 +761,6 @@ export const StorageView: React.FC = () => {
               type: blob.type || "image/png",
             });
             setActiveFileForModal(null);
-            setActiveRepoFilePathForModal(null);
             setPastedFileForModal(file);
             setAttachmentModalOpen(true);
             break;
@@ -877,59 +804,17 @@ export const StorageView: React.FC = () => {
     navigate(buildStorageFolderPath(nextSection, nextRef));
   };
 
-  const toggleRepoFolderExpanded = (path: string) => {
-    setExpandedRepoPaths((prev) => {
-      const next = new Set(prev);
-      if (next.has(path)) next.delete(path);
-      else next.add(path);
-      return next;
-    });
-  };
-
-  const openRepoFolder = (path: string) => {
-    setRepoPath(path);
-    if (path) {
-      setExpandedRepoPaths((prev) => {
-        const next = new Set(prev);
-        const parts = path.split("/").filter(Boolean);
-        let acc = "";
-        for (const p of parts) {
-          acc = acc ? `${acc}/${p}` : p;
-          next.add(acc);
-        }
-        return next;
-      });
-    }
-    setSelectedRepoPaths(new Set());
-  };
-
-  const toggleRepoPathSelect = (path: string) => {
-    setSelectedRepoPaths((prev) => {
-      const next = new Set(prev);
-      if (next.has(path)) next.delete(path);
-      else next.add(path);
-      return next;
-    });
-  };
-
   const resolveUploadDestination = useCallback((): {
     folderId: string | null;
     scope: "personal" | "shared";
     label: string;
   } => {
-    if (activeSection === "repo") {
-      return {
-        folderId: null,
-        scope: "shared",
-        label: `/var/repo/${repoPath}`,
-      };
-    }
-    if (activeSection === "inicio") {
-      if (!homeTargetFolderId || homeTargetFolderId === "__personal_root__") {
+    if (activeSection === "inicio" || activeSection === "acervo") {
+      if (homeTargetFolderId === "__personal_root__") {
         return { folderId: null, scope: "personal", label: "Meus Arquivos (Raiz)" };
       }
-      if (homeTargetFolderId === "__shared_root__") {
-        return { folderId: null, scope: "shared", label: "Compartilhados (Raiz)" };
+      if (!homeTargetFolderId || homeTargetFolderId === "__shared_root__") {
+        return { folderId: null, scope: "shared", label: "Cofre / Compartilhados (Raiz)" };
       }
       const found = (explorer?.folder_tree || []).find((f) => f.id === homeTargetFolderId);
       if (found) {
@@ -939,7 +824,7 @@ export const StorageView: React.FC = () => {
           label: `${found.scope === "personal" ? "Meus Arquivos" : "Compartilhados"} / ${found.name}`,
         };
       }
-      return { folderId: null, scope: "personal", label: "Meus Arquivos (Raiz)" };
+      return { folderId: null, scope: "shared", label: "Cofre / Compartilhados (Raiz)" };
     }
     return {
       folderId: resolvedFolderUuid,
@@ -948,7 +833,7 @@ export const StorageView: React.FC = () => {
         explorer?.current_folder?.name ||
         (effectiveScope === "personal" ? "Meus Arquivos (Raiz)" : "Compartilhados (Raiz)"),
     };
-  }, [activeSection, repoPath, homeTargetFolderId, explorer, resolvedFolderUuid, effectiveScope]);
+  }, [activeSection, homeTargetFolderId, explorer, resolvedFolderUuid, effectiveScope]);
 
   // Upload direto (Drag & Drop ou seletor rápido de múltiplos arquivos)
   const handleDirectUploadFiles = async (fileList: FileList | globalThis.File[]) => {
@@ -960,23 +845,6 @@ export const StorageView: React.FC = () => {
     setLoading(true);
     let uploadedCount = 0;
     try {
-      if (activeSection === "repo") {
-        for (const f of arr) {
-          const formData = new FormData();
-          formData.append("file", f, f.name);
-          formData.append("path", repoPath);
-          formData.append("filename", f.name);
-          await AXIOS_INSTANCE.post(
-            `/api/v1/workspaces/${activeWorkspace.id}/storage/repo/upload`,
-            formData,
-            { headers: { "Content-Type": "multipart/form-data" } }
-          );
-          uploadedCount += 1;
-        }
-        notifyStatus("ok", `${uploadedCount} arquivo(s) enviado(s) para /var/repo/${repoPath}.`);
-        await fetchExplorer();
-        return;
-      }
 
       for (const f of arr) {
         const formData = new FormData();
@@ -1018,43 +886,22 @@ export const StorageView: React.FC = () => {
   ) => {
     setEditingFolder(null);
     setRenamingStoredFile(null);
-    setRenamingRepoItem(null);
     setFolderNameInput("");
     setFolderColorInput(
-      (scopeOverride || (activeSection === "inicio" || effectiveScope === "personal" ? "personal" : "shared")) ===
-        "personal"
+      (scopeOverride || (effectiveScope === "personal" ? "personal" : "shared")) === "personal"
         ? "emerald"
         : "sky"
     );
     setFolderScopeInput(
-      scopeOverride || (activeSection === "inicio" || effectiveScope === "personal" ? "personal" : "shared")
+      scopeOverride || (effectiveScope === "personal" ? "personal" : "shared")
     );
     setFolderDescInput("");
     setFolderParentOverride(parentOverride);
     setFolderModalOpen(true);
   };
 
-  const openCreateRepoFolderModal = (parentPath: string = repoPath) => {
-    setEditingFolder(null);
-    setRenamingStoredFile(null);
-    setRenamingRepoItem(null);
-    setFolderNameInput("");
-    setFolderParentOverride(parentPath);
-    setFolderModalOpen(true);
-  };
-
-  const openRenameRepoItemModal = (item: { path: string; name: string }) => {
-    setEditingFolder(null);
-    setRenamingStoredFile(null);
-    setRenamingRepoItem(item);
-    setFolderNameInput(item.name);
-    setFolderParentOverride(null);
-    setFolderModalOpen(true);
-  };
-
   const openRenameStoredFileModal = (file: StoredFileItem) => {
     setEditingFolder(null);
-    setRenamingRepoItem(null);
     setRenamingStoredFile(file);
     setFolderNameInput(file.filename);
     setFolderParentOverride(null);
@@ -1064,7 +911,6 @@ export const StorageView: React.FC = () => {
   const openEditFolderModal = (folder: StorageFolderItem) => {
     setEditingFolder(folder);
     setRenamingStoredFile(null);
-    setRenamingRepoItem(null);
     setFolderNameInput(folder.name);
     setFolderColorInput(folder.color || "sky");
     setFolderScopeInput(folder.scope === "personal" ? "personal" : "shared");
@@ -1087,43 +933,6 @@ export const StorageView: React.FC = () => {
         );
         notifyStatus("ok", `Arquivo renomeado para "${folderNameInput.trim()}".`);
         setRenamingStoredFile(null);
-        setFolderModalOpen(false);
-        await fetchExplorer();
-        return;
-      }
-
-      if (activeSection === "repo") {
-        if (renamingRepoItem) {
-          await AXIOS_INSTANCE.patch(
-            `/api/v1/workspaces/${activeWorkspace.id}/storage/repo/item`,
-            {
-              path: renamingRepoItem.path,
-              new_name: folderNameInput.trim(),
-            }
-          );
-          notifyStatus("ok", `Item renomeado para "${folderNameInput.trim()}".`);
-        } else {
-          const parentPath = folderParentOverride ?? repoPath;
-          const res = await AXIOS_INSTANCE.post<{ path: string; name: string }>(
-            `/api/v1/workspaces/${activeWorkspace.id}/storage/repo/folders`,
-            {
-              parent_path: parentPath,
-              name: folderNameInput.trim(),
-            }
-          );
-          if (parentPath) {
-            setExpandedRepoPaths((prev) => {
-              const next = new Set(prev);
-              next.add(parentPath);
-              return next;
-            });
-          }
-          if (res.data?.path) {
-            setRepoPath(res.data.path);
-          }
-          notifyStatus("ok", `Pasta "${folderNameInput.trim()}" criada em /var/repo/.`);
-        }
-        setRenamingRepoItem(null);
         setFolderModalOpen(false);
         await fetchExplorer();
         return;
@@ -1184,17 +993,13 @@ export const StorageView: React.FC = () => {
           setSharedRootExpanded(true);
         }
         if (res.data?.id) {
-          if (activeSection === "inicio") {
-            setHomeTargetFolderId(res.data.id);
-          } else {
-            const createdRef = res.data.slug || res.data.id;
-            const targetSection: ExplorerSection =
-              res.data.scope === "personal" ? "meus-arquivos" : "compartilhados";
-            nextFolderRefOverride = createdRef;
-            setActiveSection(targetSection);
-            setCurrentFolderId(createdRef);
-            navigate(buildStorageFolderPath(targetSection, createdRef));
-          }
+          const createdRef = res.data.slug || res.data.id;
+          const targetSection: ExplorerSection =
+            res.data.scope === "personal" ? "meus-arquivos" : "compartilhados";
+          nextFolderRefOverride = createdRef;
+          setActiveSection(targetSection);
+          setCurrentFolderId(createdRef);
+          navigate(buildStorageFolderPath(targetSection, createdRef));
         }
         notifyStatus("ok", `Pasta "${folderNameInput.trim()}" criada com sucesso.`);
       }
@@ -1278,7 +1083,6 @@ export const StorageView: React.FC = () => {
   // Editor Integrado de Texto / Markdown / Código
   const openCreateTextModal = () => {
     setEditingTextFileId(null);
-    setEditingRepoTextPath(null);
     setEditingTextFileCode("");
     setTextFilename("notas.md");
     setTextContent("# Novo Documento\n\nEscreva seu conteúdo aqui...\n");
@@ -1294,33 +1098,10 @@ export const StorageView: React.FC = () => {
         `/api/v1/workspaces/${activeWorkspace.id}/storage/files/${file.id}/text`
       );
       setEditingTextFileId(file.id);
-      setEditingRepoTextPath(null);
       setEditingTextFileCode(res.data.code || getFileCode(file));
       setEditingTextFileHostPath(res.data.host_file_path || file.host_file_path || "");
       setEditingTextFileDownloadUrl(file.download_url || "");
       setTextFilename(res.data.filename);
-      setTextContent(res.data.content);
-      setTextPreviewMd(false);
-      setTextLastSavedAt(null);
-      setTextModalOpen(true);
-    } catch (err: any) {
-      notifyStatus("err", err?.response?.data?.message || "Não foi possível abrir o arquivo para edição.");
-    }
-  };
-
-  const openEditRepoTextModal = async (rf: StorageRepoFileItem) => {
-    if (!activeWorkspace) return;
-    try {
-      const res = await AXIOS_INSTANCE.get<StorageRepoTextResponse>(
-        `/api/v1/workspaces/${activeWorkspace.id}/storage/repo/text`,
-        { params: { path: rf.path } }
-      );
-      setEditingTextFileId(null);
-      setEditingRepoTextPath(rf.path);
-      setEditingTextFileCode(rf.code);
-      setEditingTextFileHostPath(res.data.host_path || rf.host_path || `/var/repo/${rf.path}`);
-      setEditingTextFileDownloadUrl(rf.download_url || "");
-      setTextFilename(res.data.name);
       setTextContent(res.data.content);
       setTextPreviewMd(false);
       setTextLastSavedAt(null);
@@ -1354,33 +1135,6 @@ export const StorageView: React.FC = () => {
     setSavingTextFile(true);
     try {
       const nowTime = new Date().toLocaleTimeString("pt-BR");
-      if (activeSection === "repo" || editingRepoTextPath !== null) {
-        const targetRelPath =
-          editingRepoTextPath ||
-          (repoPath ? `${repoPath}/${textFilename.trim()}` : textFilename.trim());
-        const repoRes = await AXIOS_INSTANCE.put<StorageRepoTextResponse>(
-          `/api/v1/workspaces/${activeWorkspace.id}/storage/repo/text`,
-          {
-            path: targetRelPath,
-            content: textContent,
-            new_name: textFilename.trim(),
-          }
-        );
-        notifyStatus("ok", `Arquivo "${textFilename.trim()}" salvo em /var/repo/.`);
-        if (keepOpen) {
-          setEditingRepoTextPath(repoRes.data?.path || targetRelPath);
-          if (repoRes.data?.code) setEditingTextFileCode(repoRes.data.code);
-          if (repoRes.data?.host_path) setEditingTextFileHostPath(repoRes.data.host_path);
-          if (repoRes.data?.name) setTextFilename(repoRes.data.name);
-          setTextLastSavedAt(nowTime);
-        } else {
-          setEditingRepoTextPath(null);
-          setTextModalOpen(false);
-        }
-        await fetchExplorer();
-        return;
-      }
-
       if (editingTextFileId) {
         const updatedRes = await AXIOS_INSTANCE.put<StoredFileItem>(
           `/api/v1/workspaces/${activeWorkspace.id}/storage/files/${editingTextFileId}/text`,
@@ -1451,58 +1205,6 @@ export const StorageView: React.FC = () => {
     window.addEventListener("keydown", handleTextEditorKeyDown, true);
     return () => window.removeEventListener("keydown", handleTextEditorKeyDown, true);
   }, [textModalOpen]);
-
-  const handleDeleteRepoItems = async (paths: string[]) => {
-    if (!activeWorkspace || paths.length === 0) return;
-    if (
-      !window.confirm(
-        `Tem certeza que deseja excluir permanentemente ${paths.length} item(ns) do servidor (/var/repo/)?`
-      )
-    ) {
-      return;
-    }
-    try {
-      for (const p of paths) {
-        await AXIOS_INSTANCE.delete(
-          `/api/v1/workspaces/${activeWorkspace.id}/storage/repo/item`,
-          { params: { path: p } }
-        );
-      }
-      setSelectedRepoPaths(new Set());
-      notifyStatus("ok", `${paths.length} item(ns) excluído(s) de /var/repo/.`);
-      await fetchExplorer();
-    } catch (err: any) {
-      notifyStatus("err", err?.response?.data?.message || "Erro ao excluir item de /var/repo/.");
-    }
-  };
-
-  const handleDownloadRepoZip = async (
-    paths: string[] = Array.from(selectedRepoPaths),
-    customName?: string
-  ) => {
-    if (!activeWorkspace || paths.length === 0) return;
-    try {
-      const archiveName = customName || "repo-agy1.zip";
-      const res = await AXIOS_INSTANCE.post(
-        `/api/v1/workspaces/${activeWorkspace.id}/storage/repo/zip`,
-        {
-          paths,
-          archive_name: archiveName,
-        },
-        { responseType: "blob" }
-      );
-      const blobUrl = window.URL.createObjectURL(new Blob([res.data], { type: "application/zip" }));
-      const a = document.createElement("a");
-      a.href = blobUrl;
-      a.download = archiveName.endsWith(".zip") ? archiveName : `${archiveName}.zip`;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      window.URL.revokeObjectURL(blobUrl);
-    } catch {
-      notifyStatus("err", "Falha ao gerar pacote .ZIP do servidor.");
-    }
-  };
 
   // Duplicar Arquivo
   const handleCopyFile = async (file: StoredFileItem) => {
@@ -1703,16 +1405,6 @@ export const StorageView: React.FC = () => {
     return map;
   }, [allTreeNodes]);
 
-  const personalFolders = useMemo(
-    () => (explorer?.folders || []).filter((f) => f.scope === "personal"),
-    [explorer]
-  );
-
-  const personalRecentFiles = useMemo(
-    () => files.filter((f) => (f.scope || "shared") === "personal").slice(0, 8),
-    [files]
-  );
-
   const displayedFiles = useMemo(() => {
     if (activeSection !== "inicio") return files;
     return files.filter((f) => matchesHomeTabFilter(f, homeRecentTab));
@@ -1739,14 +1431,6 @@ export const StorageView: React.FC = () => {
     !explorer ||
     loadedExplorerContextKey !== targetExplorerContextKey ||
     (loading && folders.length === 0 && displayedFiles.length === 0);
-
-  const isRepoContextLoading =
-    activeSection !== routeSliceSlug ||
-    !repoExplorer ||
-    loadedRepoContextKey !== targetRepoContextKey ||
-    (loading &&
-      (repoExplorer?.folders?.length || 0) === 0 &&
-      (repoExplorer?.files?.length || 0) === 0);
 
   const isLinksContextLoading =
     activeSection !== routeSliceSlug ||
@@ -1810,11 +1494,10 @@ export const StorageView: React.FC = () => {
         }
       }}
     >
-      {/* SUB-SIDEBAR CANÔNICA DE PASTAS EM ÁRVORE (Estilo Obsidian — ativa em Compartilhados, Meus Arquivos, Módulos e Servidor repo) */}
+      {/* SUB-SIDEBAR CANÔNICA DE PASTAS EM ÁRVORE (Estilo Obsidian — ativa em Pastas e Por Sistema) */}
       {(activeSection === "compartilhados" ||
         activeSection === "meus-arquivos" ||
-        activeSection === "modulos" ||
-        activeSection === "repo") && (
+        activeSection === "modulos") && (
         <StorageTreeSidebar
           activeSection={activeSection}
           workspaceId={activeWorkspace.id}
@@ -1826,26 +1509,16 @@ export const StorageView: React.FC = () => {
           folderSearchQuery={folderSearchQuery}
           onFolderSearchQueryChange={setFolderSearchQuery}
           explorer={explorer}
-          repoExplorer={repoExplorer}
           currentFolderId={resolvedFolderUuid}
           onSelectRootFolder={() => selectRootFolderAndResetUrl()}
-          repoPath={repoPath}
-          onSelectRootRepo={() => {
-            setRepoPath("");
-            setSelectedRepoPaths(new Set());
-          }}
+          onSwitchFoldersScope={(sc) => navigate(sc === "personal" ? "/arq/meus" : "/arq/rede")}
           sharedRootExpanded={sharedRootExpanded}
           onToggleSharedRoot={() => setSharedRootExpanded((p) => !p)}
           personalRootExpanded={personalRootExpanded}
           onTogglePersonalRoot={() => setPersonalRootExpanded((p) => !p)}
-          repoRootExpanded={repoRootExpanded}
-          onToggleRepoRoot={() => setRepoRootExpanded((p) => !p)}
           expandedFolderIds={expandedFolderIds}
           onToggleFolderExpanded={toggleFolderExpanded}
-          expandedRepoPaths={expandedRepoPaths}
-          onToggleRepoFolderExpanded={toggleRepoFolderExpanded}
           onOpenFolder={openFolder}
-          onOpenRepoFolder={openRepoFolder}
           onOpenCreateFolderModal={openCreateFolderModal}
           onOpenEditFolderModal={openEditFolderModal}
           onOpenAclModal={openAclModal}
@@ -1858,15 +1531,6 @@ export const StorageView: React.FC = () => {
               selectRootFolderAndResetUrl();
             }
             void executeBatchAction("trash", [], [folderId]);
-          }}
-          onOpenCreateRepoFolderModal={openCreateRepoFolderModal}
-          onOpenRenameRepoItemModal={openRenameRepoItemModal}
-          onDownloadRepoFolderZip={(path, archiveName) => {
-            void handleDownloadRepoZip([path], archiveName);
-          }}
-          onDeleteRepoFolder={(path) => {
-            if (repoPath === path) setRepoPath("");
-            void handleDeleteRepoItems([path]);
           }}
           selectedModuleKey={selectedModuleKey}
           selectedContextGroup={selectedContextGroup}
@@ -1895,24 +1559,30 @@ export const StorageView: React.FC = () => {
           <ListingHeader
             title={
               activeSection === "inicio"
-                ? "Gestão de Arquivos"
-                : activeSection === "repo"
-                  ? repoExplorer?.current_name || "Servidor (repo)"
-                  : activeSection === "compartilhados" || activeSection === "meus-arquivos"
-                    ? explorer?.current_folder?.name ||
-                      (activeSection === "meus-arquivos" ? "Meus Arquivos" : "Compartilhados")
-                    : activeSection === "modulos"
-                      ? "Anexos de Módulos"
-                      : activeSection === "links"
-                        ? "Links Externos"
-                        : "Lixeira"
+                ? "Cofre Central de Arquivos"
+                : activeSection === "acervo"
+                  ? "Todos os Arquivos"
+                  : activeSection === "nuvem"
+                    ? "Nuvem & Retenção (Google Drive)"
+                    : activeSection === "compartilhados" || activeSection === "meus-arquivos"
+                      ? explorer?.current_folder?.name ||
+                        (activeSection === "meus-arquivos" ? "Meus Arquivos" : "Pastas Compartilhadas")
+                      : activeSection === "modulos"
+                        ? "Por Sistema"
+                        : activeSection === "links"
+                          ? "Links Externos"
+                          : "Lixeira"
             }
             subtitle={
               activeSection === "inicio"
-                ? "Painel inicial do gerenciador de arquivos com protagonismo para Meus Arquivos, criação rápida e itens recentes."
-                : activeSection === "repo"
-                  ? "Acesso direto aos diretórios e acervos físicos de /var/repo/ no servidor agy1."
-                  : "Gerenciador de pastas, arquivos, permissões ACL e links."
+                ? "Repositório único de mídias e anexos do workspace com sincronização aditiva no Google Drive e offload após 60 dias."
+                : activeSection === "acervo"
+                  ? "Catálogo completo do cofre em layout cronológico único (YYYY/MM), com filtros por sistema e tier na nuvem."
+                  : activeSection === "nuvem"
+                    ? "Gerencie o sync aditivo com Google Drive, política de retenção 60d, offload seguro e migração de layout."
+                    : activeSection === "modulos"
+                      ? "Visualize os mesmos arquivos do cofre agrupados pelos sistemas que os referenciam, sem duplicação física."
+                      : "Gerenciador de pastas manuais, permissões ACL e links."
             }
             actions={
               <div className="flex flex-wrap items-center gap-2">
@@ -1929,52 +1599,60 @@ export const StorageView: React.FC = () => {
                   </Button>
                 ) : (
                   <>
-                    {activeSection === "inicio" && (
+                    {(activeSection === "inicio" ||
+                      activeSection === "compartilhados" ||
+                      activeSection === "meus-arquivos") && (
                       <Button
                         type="button"
                         variant="outline"
                         size="sm"
-                        onClick={() => openCreateFolderModal(null, "personal")}
+                        onClick={() =>
+                          openCreateFolderModal(
+                            null,
+                            activeSection === "meus-arquivos" ? "personal" : "shared"
+                          )
+                        }
                       >
                         <IconFolderPlus size={15} className="mr-1.5" />
                         Pasta
                       </Button>
                     )}
-                    {effectivePerms.can_upload && activeSection !== "links" && (
-                      <>
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          onClick={openCreateTextModal}
-                        >
-                          <IconFileCode size={15} className="mr-1.5" />
-                          Texto
-                        </Button>
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          onClick={() => quickUploadInputRef.current?.click()}
-                        >
-                          <IconUpload size={15} className="mr-1.5" />
-                          Upload
-                        </Button>
-                        <Button
-                          type="button"
-                          size="sm"
-                          onClick={() => {
-                            setActiveFileForModal(null);
-                            setActiveRepoFilePathForModal(null);
-                            setPastedFileForModal(null);
-                            setAttachmentModalOpen(true);
-                          }}
-                        >
-                          <IconPhoto size={15} className="mr-1.5" />
-                          Colar
-                        </Button>
-                      </>
-                    )}
+                    {effectivePerms.can_upload &&
+                      activeSection !== "links" &&
+                      activeSection !== "nuvem" && (
+                        <>
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={openCreateTextModal}
+                          >
+                            <IconFileCode size={15} className="mr-1.5" />
+                            Texto
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={() => quickUploadInputRef.current?.click()}
+                          >
+                            <IconUpload size={15} className="mr-1.5" />
+                            Upload
+                          </Button>
+                          <Button
+                            type="button"
+                            size="sm"
+                            onClick={() => {
+                              setActiveFileForModal(null);
+                              setPastedFileForModal(null);
+                              setAttachmentModalOpen(true);
+                            }}
+                          >
+                            <IconPhoto size={15} className="mr-1.5" />
+                            Colar
+                          </Button>
+                        </>
+                      )}
                   </>
                 )}
               </div>
@@ -2003,47 +1681,65 @@ export const StorageView: React.FC = () => {
             </div>
           )}
 
-          {/* PAINEL DE USO & NAVEGAÇÃO RÁPIDA POR ESCOPO (/arq/inicio) */}
+          {/* PAINEL DO COFRE CENTRAL & TIERING GOOGLE DRIVE (/arq/inicio) */}
           {activeSection === "inicio" && (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                 <Card
-                  onClick={() => navigate("/arq/meus")}
+                  onClick={() => navigate("/arq/acervo")}
                   className="cursor-pointer hover:border-primary/60 transition-colors"
                 >
                   <CardContent className="p-3.5 flex items-center justify-between">
                     <div className="space-y-0.5">
-                      <div className="text-xs font-medium text-muted-foreground">Meus Arquivos</div>
+                      <div className="text-xs font-medium text-muted-foreground">Local no Servidor</div>
                       <div className="text-base font-bold text-foreground">
-                        {formatFileSize(explorer?.stats?.personal_bytes || 0)}
+                        {formatFileSize(explorer?.stats?.local_only_bytes || 0)}
                       </div>
                       <div className="text-[11px] text-muted-foreground">
-                        {explorer?.stats?.personal_files_count ?? personalRecentFiles.length} arq ·{" "}
-                        {explorer?.stats?.personal_folders_count ?? personalFolders.length} pasta(s)
+                        {explorer?.stats?.local_only_count ?? 0} arq aguardando sync
                       </div>
                     </div>
-                    <div className="h-9 w-9 rounded-lg bg-emerald-500/12 text-emerald-600 dark:text-emerald-400 flex items-center justify-center">
-                      <IconUser size={20} />
+                    <div className="h-9 w-9 rounded-lg bg-slate-500/12 text-slate-600 dark:text-slate-300 flex items-center justify-center">
+                      <IconServer size={20} />
                     </div>
                   </CardContent>
                 </Card>
 
                 <Card
-                  onClick={() => navigate("/arq/rede")}
+                  onClick={() => navigate("/arq/nuvem")}
                   className="cursor-pointer hover:border-primary/60 transition-colors"
                 >
                   <CardContent className="p-3.5 flex items-center justify-between">
                     <div className="space-y-0.5">
-                      <div className="text-xs font-medium text-muted-foreground">Compartilhados</div>
+                      <div className="text-xs font-medium text-muted-foreground">Sincronizado no Drive</div>
                       <div className="text-base font-bold text-foreground">
-                        {formatFileSize(explorer?.stats?.shared_bytes || 0)}
+                        {formatFileSize(explorer?.stats?.synced_bytes || 0)}
                       </div>
                       <div className="text-[11px] text-muted-foreground">
-                        {explorer?.stats?.shared_files_count ?? 0} arq ·{" "}
-                        {explorer?.stats?.shared_folders_count ?? 0} pasta(s) da equipe
+                        {explorer?.stats?.synced_count ?? 0} arq · cópia local + Drive
+                      </div>
+                    </div>
+                    <div className="h-9 w-9 rounded-lg bg-emerald-500/12 text-emerald-600 dark:text-emerald-400 flex items-center justify-center">
+                      <IconCloudCheck size={20} />
+                    </div>
+                  </CardContent>
+                </Card>
+
+                <Card
+                  onClick={() => navigate("/arq/nuvem")}
+                  className="cursor-pointer hover:border-primary/60 transition-colors"
+                >
+                  <CardContent className="p-3.5 flex items-center justify-between">
+                    <div className="space-y-0.5">
+                      <div className="text-xs font-medium text-muted-foreground">Somente na Nuvem</div>
+                      <div className="text-base font-bold text-foreground">
+                        {formatFileSize(explorer?.stats?.saved_local_bytes || 0)}
+                      </div>
+                      <div className="text-[11px] text-muted-foreground">
+                        {explorer?.stats?.cloud_only_count ?? 0} arq · economizados em disco
                       </div>
                     </div>
                     <div className="h-9 w-9 rounded-lg bg-sky-500/12 text-sky-600 dark:text-sky-400 flex items-center justify-center">
-                      <IconUsersGroup size={20} />
+                      <IconCloud size={20} />
                     </div>
                   </CardContent>
                 </Card>
@@ -2054,40 +1750,19 @@ export const StorageView: React.FC = () => {
                 >
                   <CardContent className="p-3.5 flex items-center justify-between">
                     <div className="space-y-0.5">
-                      <div className="text-xs font-medium text-muted-foreground">Anexos de Módulos</div>
+                      <div className="text-xs font-medium text-muted-foreground">
+                        Por Sistema & Links
+                      </div>
                       <div className="text-base font-bold text-foreground">
-                        {formatFileSize(explorer?.stats?.module_bytes || 0)}
+                        {explorer?.stats?.module_files_count ?? 0} referenciado(s)
                       </div>
                       <div className="text-[11px] text-muted-foreground">
-                        {explorer?.stats?.module_files_count ?? 0} arq em{" "}
-                        {explorer?.module_buckets?.length || 0} módulo(s)
+                        {explorer?.module_buckets?.length || 0} sistema(s) ·{" "}
+                        {explorer?.stats?.active_shares || 0} link(s) externo(s)
                       </div>
                     </div>
                     <div className="h-9 w-9 rounded-lg bg-violet-500/12 text-violet-600 dark:text-violet-400 flex items-center justify-center">
                       <IconBoxMultiple size={20} />
-                    </div>
-                  </CardContent>
-                </Card>
-
-                <Card
-                  onClick={() => navigate("/arq/links")}
-                  className="cursor-pointer hover:border-primary/60 transition-colors"
-                >
-                  <CardContent className="p-3.5 flex items-center justify-between">
-                    <div className="space-y-0.5">
-                      <div className="text-xs font-medium text-muted-foreground">
-                        Links Externos & Lixeira
-                      </div>
-                      <div className="text-base font-bold text-foreground">
-                        {explorer?.stats?.active_shares || 0} link(s) ativo(s)
-                      </div>
-                      <div className="text-[11px] text-muted-foreground">
-                        Lixeira: {formatFileSize(explorer?.stats?.trash_bytes || 0)} (
-                        {explorer?.stats?.trash_files_count ?? 0} arq)
-                      </div>
-                    </div>
-                    <div className="h-9 w-9 rounded-lg bg-amber-500/12 text-amber-600 dark:text-amber-400 flex items-center justify-center">
-                      <IconLink size={20} />
                     </div>
                   </CardContent>
                 </Card>
@@ -2096,6 +1771,7 @@ export const StorageView: React.FC = () => {
 
           {/* Barra de Breadcrumbs / Abas de Recentes + Filtros de Arquivos */}
           <div className="space-y-3">
+            {activeSection !== "nuvem" && (
             <Card className="border-border/80">
               <CardContent className="p-3 space-y-3">
                 {activeSection === "inicio" ? (
@@ -2142,48 +1818,6 @@ export const StorageView: React.FC = () => {
                       Exibindo <strong>{displayedFiles.length}</strong> arquivo(s)
                     </span>
                   </div>
-                ) : activeSection === "repo" ? (
-                  /* Linha 1 no Servidor (repo): Breadcrumbs de /var/repo/ */
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 pb-2.5">
-                    <div className="flex flex-wrap items-center gap-1 text-xs">
-                      <button
-                        type="button"
-                        onClick={() => openRepoFolder("")}
-                        className="font-semibold text-amber-600 dark:text-amber-400 hover:underline flex items-center gap-1"
-                      >
-                        <IconServer size={15} />
-                        <span>/var/repo</span>
-                      </button>
-
-                      {repoExplorer?.breadcrumbs?.map((bc) => (
-                        <React.Fragment key={bc.path}>
-                          <IconChevronRight size={13} className="text-muted-foreground" />
-                          <button
-                            type="button"
-                            onClick={() => openRepoFolder(bc.path)}
-                            className={`hover:underline ${
-                              bc.path === repoPath
-                                ? "font-semibold text-foreground"
-                                : "text-muted-foreground"
-                            }`}
-                          >
-                            {bc.name}
-                          </button>
-                        </React.Fragment>
-                      ))}
-                    </div>
-
-                    <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
-                      <span>
-                        {(repoExplorer?.folders?.length || 0)} pasta(s) ·{" "}
-                        {(repoExplorer?.files?.length || 0)} arquivo(s)
-                      </span>
-                      <span className="hidden sm:inline-flex items-center gap-1 rounded border border-amber-500/30 px-2 py-0.5 bg-amber-500/10 text-amber-700 dark:text-amber-300 font-medium">
-                        <IconServer size={12} />
-                        Admin · Disco Físico (/var/repo)
-                      </span>
-                    </div>
-                  </div>
                 ) : (
                   /* Linha 1 nas demais seções: Breadcrumbs + Indicador de ACL da Pasta Atual */
                   <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 pb-2.5">
@@ -2204,12 +1838,14 @@ export const StorageView: React.FC = () => {
                         {activeSection === "meus-arquivos"
                           ? "Meus Arquivos"
                           : activeSection === "compartilhados"
-                            ? "Compartilhados"
-                            : activeSection === "modulos"
-                              ? "Anexos de Módulos"
-                              : activeSection === "links"
-                                ? "Links Externos"
-                                : "Lixeira"}
+                            ? "Pastas Compartilhadas"
+                            : activeSection === "acervo"
+                              ? "Todos os Arquivos"
+                              : activeSection === "modulos"
+                                ? "Por Sistema"
+                                : activeSection === "links"
+                                  ? "Links Externos"
+                                  : "Lixeira"}
                       </button>
 
                       {selectedModuleKey && activeSection === "modulos" && (
@@ -2366,11 +2002,7 @@ export const StorageView: React.FC = () => {
                   <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[240px]">
                     <div className="w-full sm:w-64">
                       <ClearableInput
-                        placeholder={
-                          activeSection === "repo"
-                            ? "Filtrar por código (REPO-...) ou nome..."
-                            : "Filtrar por código (ARQ-...) ou nome..."
-                        }
+                        placeholder="Filtrar por código (ARQ-...) ou nome..."
                         value={searchQuery}
                         onChange={(e) => setSearchQuery(e.target.value)}
                         onClear={() => setSearchQuery("")}
@@ -2392,66 +2024,58 @@ export const StorageView: React.FC = () => {
                             ]}
                           />
                         </div>
-                        {activeSection !== "repo" && (
-                          <div className="w-full sm:w-56">
-                            <SearchableSelect
-                              value={personFilter}
-                              onChange={(val) => setPersonFilter(val)}
-                              placeholder="Filtrar por Pessoa..."
-                              options={[
-                                { value: "", label: "Todas as pessoas" },
-                                ...workspacePersons.map((p) => ({
-                                  value: p.id,
-                                  label: `${p.name}${p.doc_num ? ` (${p.doc_num})` : ""}`,
-                                })),
-                              ]}
-                            />
-                          </div>
+                        <div className="w-full sm:w-52">
+                          <SearchableSelect
+                            value={personFilter}
+                            onChange={(val) => setPersonFilter(val)}
+                            placeholder="Filtrar por Pessoa..."
+                            options={[
+                              { value: "", label: "Todas as pessoas" },
+                              ...workspacePersons.map((p) => ({
+                                value: p.id,
+                                label: `${p.name}${p.doc_num ? ` (${p.doc_num})` : ""}`,
+                              })),
+                            ]}
+                          />
+                        </div>
+                        {activeSection === "acervo" && (
+                          <>
+                            <div className="w-full sm:w-44">
+                              <SearchableSelect
+                                value={acervoModuleFilter}
+                                onChange={(val) => setAcervoModuleFilter(val)}
+                                placeholder="Sistema..."
+                                options={[
+                                  { value: "", label: "Todos os sistemas" },
+                                  ...(explorer?.module_buckets || []).map((b) => ({
+                                    value: b.module_key,
+                                    label: b.module_label,
+                                  })),
+                                ]}
+                              />
+                            </div>
+                            <div className="w-full sm:w-44">
+                              <SearchableSelect
+                                value={acervoTierFilter}
+                                onChange={(val) => setAcervoTierFilter(val)}
+                                placeholder="Status Nuvem..."
+                                options={[
+                                  { value: "", label: "Todos os status" },
+                                  { value: "local", label: "Local no Servidor" },
+                                  { value: "synced", label: "Sincronizado (Drive)" },
+                                  { value: "cloud_only", label: "Somente na Nuvem" },
+                                  { value: "pinned", label: "Fixados Localmente" },
+                                ]}
+                              />
+                            </div>
+                          </>
                         )}
                       </>
                     )}
                   </div>
 
                   <div className="flex items-center gap-1.5">
-                    {activeSection === "repo" && selectedRepoPaths.size > 0 && (
-                      <div className="flex items-center gap-1.5 mr-2 bg-primary/10 border border-primary/20 rounded-md px-2 py-1">
-                        <span className="text-xs font-semibold text-primary">
-                          {selectedRepoPaths.size} selecionado(s)
-                        </span>
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          className="h-7 text-xs"
-                          onClick={() => void handleDownloadRepoZip()}
-                        >
-                          <IconArchive size={14} className="mr-1" />
-                          Baixar
-                        </Button>
-                        <Button
-                          type="button"
-                          variant="destructive"
-                          size="sm"
-                          className="h-7 text-xs"
-                          onClick={() =>
-                            void handleDeleteRepoItems(Array.from(selectedRepoPaths))
-                          }
-                        >
-                          <IconTrash size={14} className="mr-1" />
-                          Excluir
-                        </Button>
-                        <button
-                          type="button"
-                          onClick={() => setSelectedRepoPaths(new Set())}
-                          className="text-muted-foreground hover:text-foreground ml-1"
-                          title="Limpar seleção"
-                        >
-                          <IconX size={14} />
-                        </button>
-                      </div>
-                    )}
-
-                    {activeSection !== "repo" && totalSelectedCount > 0 && (
+                    {totalSelectedCount > 0 && (
                       <div className="flex items-center gap-1.5 mr-2 bg-primary/10 border border-primary/20 rounded-md px-2 py-1">
                         <span className="text-xs font-semibold text-primary">
                           {totalSelectedCount} selecionado(s)
@@ -2553,35 +2177,13 @@ export const StorageView: React.FC = () => {
                 </div>
               </CardContent>
             </Card>
+            )}
 
-            {activeSection === "repo" ? (
-              <RepoExplorerSection
+            {activeSection === "nuvem" ? (
+              <CloudTierSection
                 workspaceId={activeWorkspace.id}
-                isRepoContextLoading={isRepoContextLoading}
-                repoExplorer={repoExplorer}
-                repoPath={repoPath}
-                viewMode={viewMode}
-                selectedRepoPaths={selectedRepoPaths}
-                onSetSelectedRepoPaths={setSelectedRepoPaths}
-                onToggleRepoPathSelect={toggleRepoPathSelect}
-                copiedCodeFileId={copiedCodeFileId}
-                onCopyFileCode={(f, e) => void copyFileCode(f, e)}
-                onOpenRepoFolder={openRepoFolder}
-                onOpenCreateRepoFolderModal={openCreateRepoFolderModal}
-                onOpenCreateTextModal={openCreateTextModal}
-                onTriggerUpload={() => quickUploadInputRef.current?.click()}
-                onOpenRenameRepoItemModal={openRenameRepoItemModal}
-                onDownloadRepoZip={(paths, customName) =>
-                  void handleDownloadRepoZip(paths, customName)
-                }
-                onDeleteRepoItems={(paths) => void handleDeleteRepoItems(paths)}
-                onOpenEditRepoTextModal={(rf) => void openEditRepoTextModal(rf)}
-                onPreviewRepoFile={(storedEquivalent, rfPath) => {
-                  setActiveFileForModal(storedEquivalent);
-                  setActiveRepoFilePathForModal(rfPath);
-                  setPastedFileForModal(null);
-                  setAttachmentModalOpen(true);
-                }}
+                onStatusBanner={notifyStatus}
+                onRefreshExplorer={() => void fetchExplorer()}
               />
             ) : activeSection === "links" ? (
               <ShareLinksSection
@@ -2655,10 +2257,10 @@ export const StorageView: React.FC = () => {
       <FolderFormModal
         open={folderModalOpen}
         activeSection={activeSection}
-        repoPath={repoPath}
+        repoPath=""
         editingFolder={editingFolder}
         renamingStoredFile={renamingStoredFile}
-        renamingRepoItem={renamingRepoItem}
+        renamingRepoItem={null}
         folderParentOverride={folderParentOverride}
         folderNameInput={folderNameInput}
         onFolderNameInputChange={setFolderNameInput}
@@ -2671,7 +2273,6 @@ export const StorageView: React.FC = () => {
         savingFolder={savingFolder}
         onClose={() => {
           setRenamingStoredFile(null);
-          setRenamingRepoItem(null);
           setFolderModalOpen(false);
         }}
         onSubmit={handleSaveFolder}
@@ -2692,7 +2293,7 @@ export const StorageView: React.FC = () => {
       <TextFileEditorModal
         open={textModalOpen}
         editingTextFileId={editingTextFileId}
-        editingRepoTextPath={editingRepoTextPath}
+        editingRepoTextPath={null}
         editingTextFileCode={editingTextFileCode}
         editingTextFileHostPath={editingTextFileHostPath}
         editingTextFileDownloadUrl={editingTextFileDownloadUrl}
@@ -2770,7 +2371,6 @@ export const StorageView: React.FC = () => {
         onClose={() => {
           setAttachmentModalOpen(false);
           setActiveFileForModal(null);
-          setActiveRepoFilePathForModal(null);
           setPastedFileForModal(null);
         }}
         workspaceId={activeWorkspace.id}
@@ -2779,8 +2379,8 @@ export const StorageView: React.FC = () => {
         defaultEntityType={selectedModuleKey || ""}
         defaultFolderId={currentUploadDest.folderId}
         defaultScope={currentUploadDest.scope}
-        repoFilePath={activeRepoFilePathForModal}
-        repoUploadFolderPath={activeSection === "repo" ? repoPath : null}
+        repoFilePath={null}
+        repoUploadFolderPath={null}
         onSaved={(savedFile) => {
           if (activeFileForModal) {
             notifyStatus(

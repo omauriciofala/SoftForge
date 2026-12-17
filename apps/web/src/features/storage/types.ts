@@ -68,6 +68,15 @@ export interface StoredFileItem {
   linked_persons?: StorageFilePersonLinkItem[];
   module_links?: StorageFileModuleLinkItem[];
   is_protected_vault?: boolean;
+  storage_tier?: "local" | "synced" | "cloud_only" | string;
+  cloud_provider?: string | null;
+  cloud_remote_path?: string | null;
+  cloud_synced_at?: string | null;
+  offloaded_at?: string | null;
+  last_accessed_at?: string | null;
+  pin_local?: boolean;
+  cloud_sync_error?: string | null;
+  active_links_count?: number;
   metadata_json: Record<string, unknown>;
   checksum_sha256?: string | null;
   width?: number | null;
@@ -199,6 +208,70 @@ export interface StorageExplorerStats {
   active_shares: number;
   host_repository_path?: string;
   workspace_repository_path?: string;
+  local_only_count?: number;
+  local_only_bytes?: number;
+  synced_count?: number;
+  synced_bytes?: number;
+  cloud_only_count?: number;
+  cloud_only_bytes?: number;
+  pinned_count?: number;
+  saved_local_bytes?: number;
+  retention_days?: number;
+  cloud_enabled?: boolean;
+  last_sync_run_at?: string | null;
+  last_offload_run_at?: string | null;
+}
+
+export interface StorageCloudPolicyItem {
+  workspace_id: string;
+  enabled: boolean;
+  provider: string;
+  remote_base?: string | null;
+  effective_remote_base: string;
+  retention_days: number;
+  auto_sync_enabled: boolean;
+  auto_offload_enabled: boolean;
+  last_sync_run_at?: string | null;
+  last_offload_run_at?: string | null;
+  last_run_summary_json: Record<string, unknown>;
+}
+
+export interface StorageCloudPolicyUpdatePayload {
+  enabled?: boolean;
+  remote_base?: string | null;
+  retention_days?: number;
+  auto_sync_enabled?: boolean;
+  auto_offload_enabled?: boolean;
+}
+
+export interface StorageCloudStatusResponse {
+  cloud_enabled: boolean;
+  driver_online: boolean;
+  driver_message: string;
+  policy: StorageCloudPolicyItem;
+  local_only_count: number;
+  local_only_bytes: number;
+  synced_count: number;
+  synced_bytes: number;
+  cloud_only_count: number;
+  cloud_only_bytes: number;
+  pinned_count: number;
+  saved_local_bytes: number;
+  eligible_offload_count: number;
+  eligible_offload_bytes: number;
+  legacy_layout_count: number;
+}
+
+export interface StorageCloudActionSummary {
+  action: string;
+  dry_run: boolean;
+  processed: number;
+  succeeded: number;
+  skipped: number;
+  failed: number;
+  bytes_freed: number;
+  errors: string[];
+  message: string;
 }
 
 export interface StorageExplorerResponse {

@@ -16,6 +16,8 @@ import {
   IconChevronDown,
   IconChevronUp,
   IconClipboard,
+  IconCloud,
+  IconCloudCheck,
   IconCode,
   IconCopy,
   IconCrop,
@@ -30,11 +32,14 @@ import {
   IconMaximize,
   IconMinimize,
   IconPhoto,
+  IconPin,
   IconPlus,
   IconRotate2,
   IconRotateClockwise,
   IconSearch,
+  IconServer,
   IconTrash,
+  IconUnlink,
   IconUpload,
   IconUsers,
   IconX,
@@ -240,6 +245,11 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
   const [selectedPersonToAdd, setSelectedPersonToAdd] = useState<string>("");
   const [localModuleLinks, setLocalModuleLinks] = useState<StorageFileModuleLinkItem[]>([]);
   const [localProtectedVault, setLocalProtectedVault] = useState<boolean>(false);
+  const [localStorageTier, setLocalStorageTier] = useState<string>("local");
+  const [localPinLocal, setLocalPinLocal] = useState<boolean>(false);
+  const [localCloudSyncedAt, setLocalCloudSyncedAt] = useState<string | null>(null);
+  const [localLastAccessedAt, setLocalLastAccessedAt] = useState<string | null>(null);
+  const [updatingTierAction, setUpdatingTierAction] = useState<boolean>(false);
   const [omniPreset, setOmniPreset] = useState<string>("conversa:deals");
   const [omniContextId, setOmniContextId] = useState<string>("");
   const [omniContextLabel, setOmniContextLabel] = useState<string>("");
@@ -494,6 +504,10 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
       setIsPublic(Boolean(initialFile.is_public));
       setLocalModuleLinks(initialFile.module_links || []);
       setLocalProtectedVault(Boolean(initialFile.is_protected_vault));
+      setLocalStorageTier(initialFile.storage_tier || "local");
+      setLocalPinLocal(Boolean(initialFile.pin_local));
+      setLocalCloudSyncedAt(initialFile.cloud_synced_at || null);
+      setLocalLastAccessedAt(initialFile.last_accessed_at || null);
       setOmniContextId("");
       setOmniContextLabel("");
       setPersonLinks(
@@ -516,6 +530,10 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
       setIsPublic(false);
       setLocalModuleLinks([]);
       setLocalProtectedVault(false);
+      setLocalStorageTier("local");
+      setLocalPinLocal(false);
+      setLocalCloudSyncedAt(null);
+      setLocalLastAccessedAt(null);
       setOmniContextId("");
       setOmniContextLabel("");
       setPersonLinks(
@@ -1388,6 +1406,73 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
       );
     } finally {
       setLinkingModule(false);
+    }
+  };
+
+  const handleRemoveModuleLink = async (linkId: string) => {
+    if (!targetFile || !workspaceId) return;
+    setLinkingModule(true);
+    try {
+      const res = await AXIOS_INSTANCE.delete<StoredFileItem>(
+        `/api/v1/workspaces/${workspaceId}/storage/files/${targetFile.id}/module-links/${linkId}`
+      );
+      setLocalModuleLinks(res.data.module_links || []);
+      setLocalProtectedVault(Boolean(res.data.is_protected_vault));
+      setStatusMessage("Vínculo removido sem excluir o arquivo.");
+      onSaved?.(res.data);
+    } catch (err: unknown) {
+      const apiErr = err as { response?: { data?: { message?: string } } };
+      setStatusMessage(
+        apiErr.response?.data?.message || "Não foi possível desvincular este registro."
+      );
+    } finally {
+      setLinkingModule(false);
+    }
+  };
+
+  const handleTogglePinLocal = async () => {
+    if (!targetFile || !workspaceId) return;
+    setUpdatingTierAction(true);
+    try {
+      const nextPin = !localPinLocal;
+      const res = await AXIOS_INSTANCE.patch<StoredFileItem>(
+        `/api/v1/workspaces/${workspaceId}/storage/files/${targetFile.id}/pin`,
+        { pin_local: nextPin }
+      );
+      setLocalPinLocal(Boolean(res.data.pin_local));
+      setLocalStorageTier(res.data.storage_tier || "local");
+      setStatusMessage(
+        nextPin
+          ? "Arquivo fixado localmente (protegido contra offload após 60 dias)."
+          : "Fixação local removida."
+      );
+      onSaved?.(res.data);
+    } catch (err: unknown) {
+      const apiErr = err as { response?: { data?: { message?: string } } };
+      setStatusMessage(apiErr.response?.data?.message || "Falha ao alterar fixação local.");
+    } finally {
+      setUpdatingTierAction(false);
+    }
+  };
+
+  const handleHydrateLocal = async () => {
+    if (!targetFile || !workspaceId) return;
+    setUpdatingTierAction(true);
+    try {
+      const res = await AXIOS_INSTANCE.post<StoredFileItem>(
+        `/api/v1/workspaces/${workspaceId}/storage/files/${targetFile.id}/hydrate`
+      );
+      setLocalStorageTier(res.data.storage_tier || "synced");
+      setLocalLastAccessedAt(res.data.last_accessed_at || null);
+      setStatusMessage("Arquivo restaurado do Google Drive para o disco local.");
+      onSaved?.(res.data);
+    } catch (err: unknown) {
+      const apiErr = err as { response?: { data?: { message?: string } } };
+      setStatusMessage(
+        apiErr.response?.data?.message || "Falha ao trazer arquivo da nuvem para o disco local."
+      );
+    } finally {
+      setUpdatingTierAction(false);
     }
   };
 
@@ -2415,9 +2500,82 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
                     <div className="rounded-lg border border-border bg-muted/20 p-3 space-y-2.5">
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
+                          {localStorageTier === "cloud_only" ? (
+                            <IconCloud className="h-3.5 w-3.5 text-emerald-600" />
+                          ) : localStorageTier === "synced" ? (
+                            <IconCloudCheck className="h-3.5 w-3.5 text-sky-600" />
+                          ) : (
+                            <IconServer className="h-3.5 w-3.5 text-muted-foreground" />
+                          )}
+                          <span>Armazenamento & Nuvem</span>
+                        </div>
+                        <Badge variant="outline" className="text-[10px]">
+                          {localStorageTier === "cloud_only"
+                            ? "Só na Nuvem (Drive)"
+                            : localStorageTier === "synced"
+                              ? "Sincronizado (Local + Drive)"
+                              : "Apenas Local"}
+                        </Badge>
+                      </div>
+
+                      <div className="text-[11px] text-muted-foreground space-y-0.5">
+                        <div>
+                          Último acesso:{" "}
+                          <strong className="text-foreground">
+                            {localLastAccessedAt
+                              ? new Date(localLastAccessedAt).toLocaleDateString("pt-BR")
+                              : new Date(targetFile.created_at).toLocaleDateString("pt-BR")}
+                          </strong>
+                        </div>
+                        {localCloudSyncedAt && (
+                          <div>
+                            Sincronizado no Drive:{" "}
+                            <strong className="text-foreground">
+                              {new Date(localCloudSyncedAt).toLocaleDateString("pt-BR")}
+                            </strong>
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="flex flex-wrap gap-1.5">
+                        <Button
+                          type="button"
+                          variant={localPinLocal ? "default" : "outline"}
+                          size="sm"
+                          disabled={updatingTierAction}
+                          onClick={() => void handleTogglePinLocal()}
+                          className="h-7 px-2.5 text-[11px] gap-1"
+                        >
+                          <IconPin className="h-3.5 w-3.5" />
+                          {localPinLocal ? "Fixado Local (Desafixar)" : "Fixar Local"}
+                        </Button>
+
+                        {localStorageTier === "cloud_only" && (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            disabled={updatingTierAction}
+                            onClick={() => void handleHydrateLocal()}
+                            className="h-7 px-2.5 text-[11px] gap-1"
+                          >
+                            <IconDownload className="h-3.5 w-3.5" />
+                            Trazer para Disco Local
+                          </Button>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                {isEditExisting &&
+                  targetFile &&
+                  targetFile.scope !== "personal" && (
+                    <div className="rounded-lg border border-border bg-muted/20 p-3 space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
                           <IconBoxMultiple className="h-3.5 w-3.5 text-primary" />
                           <span>
-                            Origens & Vínculos OmniChannel ({localModuleLinks.length})
+                            Onde este arquivo está em uso ({localModuleLinks.length})
                           </span>
                         </div>
                         <span className="text-[10px] text-muted-foreground">
@@ -2450,23 +2608,36 @@ export const AttachmentModal: React.FC<AttachmentModalProps> = ({
                                   {mlk.sender_name ? ` · por ${mlk.sender_name}` : ""}
                                 </div>
                               </div>
-                              {mlk.target_route && (
+                              <div className="flex items-center gap-1 shrink-0">
+                                {mlk.target_route && (
+                                  <Button
+                                    type="button"
+                                    variant="outline"
+                                    size="sm"
+                                    className="h-7 px-2 text-[11px] gap-1 shrink-0"
+                                    onClick={() => {
+                                      onClose();
+                                      navigate(mlk.target_route!);
+                                    }}
+                                  >
+                                    <IconArrowUpRight className="h-3.5 w-3.5" />
+                                    {mlk.module_key === "conversa"
+                                      ? "Abrir na Conversa"
+                                      : "Abrir"}
+                                  </Button>
+                                )}
                                 <Button
                                   type="button"
-                                  variant="outline"
+                                  variant="ghost"
                                   size="sm"
-                                  className="h-7 px-2 text-[11px] gap-1 shrink-0"
-                                  onClick={() => {
-                                    onClose();
-                                    navigate(mlk.target_route!);
-                                  }}
+                                  disabled={linkingModule}
+                                  title="Desvincular este sistema/registro (não apaga o arquivo)"
+                                  onClick={() => void handleRemoveModuleLink(mlk.id)}
+                                  className="h-7 w-7 p-0 text-muted-foreground hover:text-destructive"
                                 >
-                                  <IconArrowUpRight className="h-3.5 w-3.5" />
-                                  {mlk.module_key === "conversa"
-                                    ? "Abrir na Conversa"
-                                    : "Abrir"}
+                                  <IconUnlink className="h-3.5 w-3.5" />
                                 </Button>
-                              )}
+                              </div>
                             </div>
                           ))}
                         </div>
