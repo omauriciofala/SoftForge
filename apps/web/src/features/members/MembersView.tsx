@@ -42,6 +42,7 @@ import { PersonFormModal } from "@/features/pessoas_todas/components/PersonFormM
 export { MEMBERS_SUB_NAV, FEATURE_META } from "./meta";
 
 type BaseRoleType = "owner" | "admin" | "member" | "viewer";
+type AccessScopeValue = "full" | "carroz";
 
 interface MemberItem {
   id: string;
@@ -52,6 +53,7 @@ interface MemberItem {
   role: BaseRoleType;
   custom_role_key?: string | null;
   role_label?: string | null;
+  allowed_modules?: string[] | null;
   person_id?: string | null;
   person_code?: number | null;
   person_name?: string | null;
@@ -72,11 +74,22 @@ interface InviteItem {
   email: string;
   role: BaseRoleType;
   custom_role_key?: string | null;
+  allowed_modules?: string[] | null;
   status: string;
   token: string;
   expires_at: string;
   accepted_at?: string | null;
   created_at: string;
+}
+
+function formatMemberAccessScope(member: Pick<MemberItem, "role" | "allowed_modules">): string {
+  if (member.role === "owner" || !member.allowed_modules?.length) {
+    return "SoftForge Completo";
+  }
+  if (member.allowed_modules.includes("carroz")) {
+    return "Apenas Carroz";
+  }
+  return member.allowed_modules.join(", ");
 }
 
 interface RoleDefinitionItem {
@@ -254,11 +267,15 @@ export const MembersView: React.FC = () => {
   const [targetEmail, setTargetEmail] = useState("");
   const [initialPassword, setInitialPassword] = useState(() => generateRandomPassword());
   const [selectedRoleKeyForAdd, setSelectedRoleKeyForAdd] = useState("member");
+  const [selectedAccessScopeForAdd, setSelectedAccessScopeForAdd] =
+    useState<AccessScopeValue>("full");
   const [submittingMember, setSubmittingMember] = useState(false);
 
   // Edição de Papel e Redefinição de Senha
   const [editingMember, setEditingMember] = useState<MemberItem | null>(null);
   const [editingMemberRoleKey, setEditingMemberRoleKey] = useState("member");
+  const [editingMemberAccessScope, setEditingMemberAccessScope] =
+    useState<AccessScopeValue>("full");
   const [resetPasswordMember, setResetPasswordMember] = useState<MemberItem | null>(null);
   const [newPasswordInput, setNewPasswordInput] = useState("");
   const [savingPasswordReset, setSavingPasswordReset] = useState(false);
@@ -468,7 +485,18 @@ export const MembersView: React.FC = () => {
     setQuickPersonIsEmployee(true);
     setTargetEmail("");
     setInitialPassword(generateRandomPassword());
+    setSelectedAccessScopeForAdd("full");
   };
+
+  const matchedRoleForAdd = roles.find((r) => r.role_key === selectedRoleKeyForAdd);
+  const isAddRoleOwner =
+    selectedRoleKeyForAdd === "owner" || matchedRoleForAdd?.base_role === "owner";
+
+  const matchedRoleForEdit = roles.find((r) => r.role_key === editingMemberRoleKey);
+  const isEditRoleOwner =
+    editingMember?.role === "owner" ||
+    editingMemberRoleKey === "owner" ||
+    matchedRoleForEdit?.base_role === "owner";
 
   // --- Handlers de Usuários & Convites ---
 
@@ -506,6 +534,8 @@ export const MembersView: React.FC = () => {
 
     const matchedRole = roles.find((r) => r.role_key === selectedRoleKeyForAdd);
     const baseRole: BaseRoleType = matchedRole ? matchedRole.base_role : "member";
+    const allowedModulesForAdd =
+      baseRole === "owner" || selectedAccessScopeForAdd === "full" ? null : ["carroz"];
 
     const personPayload =
       personSourceMode === "existing" && selectedPersonId
@@ -527,6 +557,7 @@ export const MembersView: React.FC = () => {
             email: targetEmail.trim(),
             role: baseRole,
             custom_role_key: selectedRoleKeyForAdd,
+            allowed_modules: allowedModulesForAdd,
             initial_password: initialPassword.trim() || undefined,
             ...personPayload,
           }
@@ -543,6 +574,7 @@ export const MembersView: React.FC = () => {
           email: targetEmail.trim(),
           role: baseRole,
           custom_role_key: selectedRoleKeyForAdd,
+          allowed_modules: allowedModulesForAdd,
           ...personPayload,
         });
         setFeedback({
@@ -575,14 +607,25 @@ export const MembersView: React.FC = () => {
 
     const matchedRole = roles.find((r) => r.role_key === editingMemberRoleKey);
     const baseRole: BaseRoleType = matchedRole ? matchedRole.base_role : "member";
+    const isOwnerMemberOrRole =
+      editingMember.role === "owner" || baseRole === "owner" || editingMemberRoleKey === "owner";
+
+    const patchPayload: {
+      role: BaseRoleType;
+      custom_role_key: string;
+      allowed_modules?: string[] | null;
+    } = {
+      role: baseRole,
+      custom_role_key: editingMemberRoleKey,
+    };
+    if (!isOwnerMemberOrRole) {
+      patchPayload.allowed_modules = editingMemberAccessScope === "carroz" ? ["carroz"] : null;
+    }
 
     try {
       await AXIOS_INSTANCE.patch(
         `/api/v1/workspaces/${activeWorkspace.id}/members/${editingMember.user_id}`,
-        {
-          role: baseRole,
-          custom_role_key: editingMemberRoleKey,
-        }
+        patchPayload
       );
       setFeedback({
         type: "success",
@@ -719,6 +762,7 @@ export const MembersView: React.FC = () => {
         email: invite.email,
         role: invite.role,
         custom_role_key: invite.custom_role_key || invite.role,
+        allowed_modules: invite.allowed_modules ?? null,
         person_id: invite.person_id || undefined,
       });
       setFeedback({
@@ -1189,7 +1233,11 @@ export const MembersView: React.FC = () => {
                       </div>
                     </div>
 
-                    <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                    <div
+                      className={`grid grid-cols-1 gap-4 ${
+                        addMode === "direct" ? "md:grid-cols-2 lg:grid-cols-4" : "md:grid-cols-3"
+                      }`}
+                    >
                       <div className="space-y-1">
                         <label className="text-xs font-normal text-muted-foreground">
                           E-mail de Login *
@@ -1215,6 +1263,29 @@ export const MembersView: React.FC = () => {
                           onChange={(val: string) => setSelectedRoleKeyForAdd(val || "member")}
                           placeholder="Selecionar papel..."
                         />
+                      </div>
+
+                      <div className="space-y-1">
+                        <label
+                          htmlFor="add-member-access-scope"
+                          className="text-xs font-normal text-muted-foreground"
+                        >
+                          Escopo de Acesso
+                        </label>
+                        <select
+                          id="add-member-access-scope"
+                          value={isAddRoleOwner ? "full" : selectedAccessScopeForAdd}
+                          disabled={isAddRoleOwner}
+                          onChange={(e) =>
+                            setSelectedAccessScopeForAdd(e.target.value as AccessScopeValue)
+                          }
+                          className="w-full h-8 rounded-md border border-input bg-background px-2.5 text-xs disabled:opacity-50"
+                        >
+                          <option value="full">SoftForge Completo</option>
+                          <option value="carroz" disabled={isAddRoleOwner}>
+                            Apenas Carroz
+                          </option>
+                        </select>
                       </div>
 
                       {addMode === "direct" && (
@@ -1307,12 +1378,41 @@ export const MembersView: React.FC = () => {
               </CardHeader>
               <CardContent>
                 <form onSubmit={handleUpdateMemberRole} className="space-y-4 max-w-xl">
-                  <SearchableSelect
-                    options={roleOptionsForSelect}
-                    value={editingMemberRoleKey}
-                    onChange={(val: string) => setEditingMemberRoleKey(val || "member")}
-                    placeholder="Selecionar novo papel..."
-                  />
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div className="space-y-1">
+                      <label className="text-xs font-normal text-muted-foreground">
+                        Papel / Cargo RBAC
+                      </label>
+                      <SearchableSelect
+                        options={roleOptionsForSelect}
+                        value={editingMemberRoleKey}
+                        onChange={(val: string) => setEditingMemberRoleKey(val || "member")}
+                        placeholder="Selecionar novo papel..."
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label
+                        htmlFor="edit-member-access-scope"
+                        className="text-xs font-normal text-muted-foreground"
+                      >
+                        Escopo de Acesso
+                      </label>
+                      <select
+                        id="edit-member-access-scope"
+                        value={isEditRoleOwner ? "full" : editingMemberAccessScope}
+                        disabled={isEditRoleOwner}
+                        onChange={(e) =>
+                          setEditingMemberAccessScope(e.target.value as AccessScopeValue)
+                        }
+                        className="w-full h-8 rounded-md border border-input bg-background px-2.5 text-xs disabled:opacity-50"
+                      >
+                        <option value="full">SoftForge Completo</option>
+                        <option value="carroz" disabled={isEditRoleOwner}>
+                          Apenas Carroz
+                        </option>
+                      </select>
+                    </div>
+                  </div>
                   <div className="flex items-center gap-2">
                     <Button type="submit" size="sm" className="h-8 text-xs gap-1.5">
                       <IconCheck size={14} />
@@ -1479,6 +1579,7 @@ export const MembersView: React.FC = () => {
                   <th className="py-2.5 px-4">Usuário & Vínculo em Pessoas</th>
                   <th className="py-2.5 px-4">E-mail de Login</th>
                   <th className="py-2.5 px-4">Papel / Cargo Atribuído</th>
+                  <th className="py-2.5 px-4">Escopo de Acesso</th>
                   <th className="py-2.5 px-4">Status de Acesso</th>
                   <th className="py-2.5 px-4">Ingresso</th>
                 </tr>
@@ -1508,6 +1609,11 @@ export const MembersView: React.FC = () => {
                             onClick={() => {
                               setEditingMember(m);
                               setEditingMemberRoleKey(m.custom_role_key || m.role);
+                              setEditingMemberAccessScope(
+                                m.role !== "owner" && m.allowed_modules?.includes("carroz")
+                                  ? "carroz"
+                                  : "full"
+                              );
                             }}
                           />
                           <ActionMenuItem
@@ -1593,6 +1699,9 @@ export const MembersView: React.FC = () => {
                           [{m.role}]
                         </span>
                       </td>
+                      <td className="py-2.5 px-4 text-xs text-muted-foreground">
+                        {formatMemberAccessScope(m)}
+                      </td>
                       <td className="py-2.5 px-4">
                         {m.access_suspended ? (
                           <span className="inline-flex items-center gap-1.5 text-xs font-medium text-destructive">
@@ -1674,7 +1783,7 @@ export const MembersView: React.FC = () => {
                   onSubmit={(e) => handleAddOrInviteSubmit(e, "invite")}
                   className="space-y-4"
                 >
-                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
                     <div className="space-y-1">
                       <label className="text-xs font-normal text-muted-foreground">
                         Pessoa em Pessoas (opcional)
@@ -1712,6 +1821,29 @@ export const MembersView: React.FC = () => {
                         onChange={(val: string) => setSelectedRoleKeyForAdd(val || "member")}
                         placeholder="Selecionar papel..."
                       />
+                    </div>
+
+                    <div className="space-y-1">
+                      <label
+                        htmlFor="invite-member-access-scope"
+                        className="text-xs font-normal text-muted-foreground"
+                      >
+                        Escopo de Acesso
+                      </label>
+                      <select
+                        id="invite-member-access-scope"
+                        value={isAddRoleOwner ? "full" : selectedAccessScopeForAdd}
+                        disabled={isAddRoleOwner}
+                        onChange={(e) =>
+                          setSelectedAccessScopeForAdd(e.target.value as AccessScopeValue)
+                        }
+                        className="w-full h-8 rounded-md border border-input bg-background px-2.5 text-xs disabled:opacity-50"
+                      >
+                        <option value="full">SoftForge Completo</option>
+                        <option value="carroz" disabled={isAddRoleOwner}>
+                          Apenas Carroz
+                        </option>
+                      </select>
                     </div>
                   </div>
 
