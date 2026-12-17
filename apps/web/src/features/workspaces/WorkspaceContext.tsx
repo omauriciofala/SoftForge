@@ -11,6 +11,7 @@ export interface Workspace {
   owner_id: string;
   role: "owner" | "admin" | "member" | "viewer";
   custom_role_key?: string | null;
+  allowed_modules?: string[] | null;
   created_at: string;
 }
 

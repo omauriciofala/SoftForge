@@ -6,6 +6,7 @@ import { I18nProvider } from "@/core/i18n";
 import { RouterProvider } from "@/core/router";
 import { carrozApi } from "../carrozApi";
 import { CarrozView } from "../CarrozView";
+import { VehicleFormDrawer } from "../components/VehicleFormDrawer";
 
 const mockAuthState: {
   user: { id: string; full_name: string; email: string; is_superuser: boolean } | null;
@@ -182,6 +183,64 @@ describe("Carroz — App Interno SoftForge (sf-design) e Moderação Global SaaS
       expect(screen.getByText(/Honda Civic Touring/)).toBeInTheDocument();
     });
     expect(screen.getByText("Disponível")).toBeInTheDocument();
+
+    // Garante que o item de menu público "Vitrine" foi removido das ações do veículo
+    const actionTriggers = screen.getAllByRole("button");
+    const menuTrigger = actionTriggers[actionTriggers.length - 1];
+    fireEvent.click(menuTrigger);
+    expect(screen.queryByText("Vitrine")).not.toBeInTheDocument();
+
+    // Aba Loja não exibe mais o toggle público de marketplace
+    fireEvent.click(screen.getByRole("button", { name: "Loja" }));
+    expect(screen.queryByText("Exibir no marketplace geral")).not.toBeInTheDocument();
+  });
+
+  it("VehicleFormDrawer prefere photo.url autenticado em vez de photo.public_url", async () => {
+    vi.spyOn(carrozApi, "getFipeBrands").mockResolvedValue([]);
+
+    renderWithProviders(
+      <VehicleFormDrawer
+        open={true}
+        workspaceId="ws-carroz-1"
+        vehicle={{
+          id: "veh-1",
+          workspace_id: "ws-carroz-1",
+          store_id: "st-1",
+          slug: "honda-civic-2021",
+          status: "available",
+          vehicle_type: "carros",
+          brand: "Honda",
+          model: "Civic",
+          manufacture_year: 2021,
+          model_year: 2021,
+          mileage_km: 41000,
+          asking_price_cents: 14500000,
+          acquisition_cost_cents: 12800000,
+          preparation_costs_cents: 200000,
+          total_cost_cents: 13000000,
+          estimated_net_margin_cents: 1500000,
+          photos: [
+            {
+              id: "ph-1",
+              vehicle_id: "veh-1",
+              stored_file_id: "sf-1",
+              sort_order: 0,
+              is_cover: true,
+              url: "/api/v1/workspaces/ws-carroz-1/files/sf-1/content",
+              public_url: "/api/v1/public/carroz/photos/ph-1",
+              created_at: "2026-12-14T10:00:00Z",
+            },
+          ],
+          created_at: "2026-12-14T10:00:00Z",
+          updated_at: "2026-12-14T10:00:00Z",
+        }}
+        onClose={vi.fn()}
+        onSaved={vi.fn()}
+      />
+    );
+
+    const img = await screen.findByAltText("Foto do veículo");
+    expect(img).toHaveAttribute("src", "/api/v1/workspaces/ws-carroz-1/files/sf-1/content");
   });
 
   it("renderiza aba Vitrines Externas, cadastro em lote, Importação Assistida WAF e Garagem de Origem nos leads", async () => {
