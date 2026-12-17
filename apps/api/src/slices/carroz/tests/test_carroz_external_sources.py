@@ -247,7 +247,7 @@ async def test_carroz_external_sources_batch_mcp_photos_reconcile_and_privacy(
         headers=headers,
     )
     assert only_own.status_code == 200
-    assert [v["brand"] for v in only_own.json()] == ["Volkswagen"]
+    assert [v["brand"] for v in only_own.json()] == ["VOLKSWAGEN"]
 
     only_ext = await client.get(
         f"/api/v1/workspaces/{ws_id_str}/carroz/vehicles?origin=external",
@@ -640,7 +640,8 @@ async def test_backfill_external_photos_marketplace_photo_priority_and_brand_nor
     )
     assert not v1_mcp.get("isError")
     v1_data = json.loads(v1_mcp["content"][0]["text"])
-    assert v1_data["vehicle"]["brand"] == "Fiat"
+    assert v1_data["vehicle"]["brand"] == "FIAT"
+    assert v1_data["vehicle"]["model"] == "ARGO"
     assert v1_data["photos_failed"] == 0
 
     # Veículo 2 criado mais recente, mas sem fotos nem external_url (deve ficar atrás após backfill)
@@ -732,7 +733,10 @@ async def test_backfill_external_photos_marketplace_photo_priority_and_brand_nor
     veh_list = await client.get(f"/api/v1/workspaces/{ws_id_str}/carroz/vehicles", headers=headers)
     assert veh_list.status_code == 200
     by_ext_id = {v["external_id"]: v for v in veh_list.json()}
-    assert sorted({v["brand"] for v in veh_list.json()}) == ["BYD", "Citroën", "Fiat"]
+    assert sorted({v["brand"] for v in veh_list.json()}) == ["BYD", "CITROËN", "FIAT"]
+    assert by_ext_id["bf-1"]["model"] == "ARGO"
+    assert by_ext_id["bf-2"]["model"] == "DOLPHIN"
+    assert by_ext_id["bf-3"]["model"] == "C3"
     assert by_ext_id["bf-1"]["cover_photo_url"].startswith(f"/api/v1/workspaces/{ws_id_str}/carroz/photos/")
     assert by_ext_id["bf-2"]["cover_photo_url"] is None
 

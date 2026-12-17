@@ -14,6 +14,7 @@ import { SearchableSelect } from "@/components/ui/searchable-select";
 import {
   carrozApi,
   formatCurrencyBRL,
+  formatVehicleUpper,
   type CarrozVehicle,
   type CarrozVehiclePhoto,
   type CarrozVehicleStatus,
@@ -96,9 +97,9 @@ export const VehicleFormDrawer: React.FC<VehicleFormDrawerProps> = ({
     if (vehicle) {
       setStatus(vehicle.status);
       setVehicleType(vehicle.vehicle_type);
-      setBrand(vehicle.brand);
-      setModel(vehicle.model);
-      setVersion(vehicle.version || "");
+      setBrand(formatVehicleUpper(vehicle.brand));
+      setModel(formatVehicleUpper(vehicle.model));
+      setVersion(formatVehicleUpper(vehicle.version));
       setManufactureYear(String(vehicle.manufacture_year));
       setModelYear(String(vehicle.model_year));
       setColor(vehicle.color || "");
@@ -192,8 +193,8 @@ export const VehicleFormDrawer: React.FC<VehicleFormDrawerProps> = ({
       setFipePrices(items);
       if (items.length > 0) {
         const first = items[0];
-        if (!brand.trim()) setBrand(first.marca);
-        if (!model.trim()) setModel(first.modelo);
+        if (!brand.trim()) setBrand(formatVehicleUpper(first.marca));
+        if (!model.trim()) setModel(formatVehicleUpper(first.modelo));
         if (first.price_cents) setFipePriceCents(first.price_cents);
         if (first.mes_referencia) setFipeRefMonth(first.mes_referencia);
         if (first.combustivel && !fuel.trim()) setFuel(first.combustivel);
@@ -257,9 +258,9 @@ export const VehicleFormDrawer: React.FC<VehicleFormDrawerProps> = ({
       const payload = {
         status,
         vehicle_type: vehicleType,
-        brand: brand.trim(),
-        model: model.trim(),
-        version: version.trim() || null,
+        brand: formatVehicleUpper(brand).trim(),
+        model: formatVehicleUpper(model).trim(),
+        version: formatVehicleUpper(version).trim() || null,
         manufacture_year: Number.parseInt(manufactureYear, 10) || new Date().getFullYear(),
         model_year: Number.parseInt(modelYear, 10) || new Date().getFullYear(),
         color: color.trim() || null,
@@ -309,7 +310,11 @@ export const VehicleFormDrawer: React.FC<VehicleFormDrawerProps> = ({
       onClose={onClose}
       size="xl"
       icon={<IconCar size={18} />}
-      title={isEditing ? `Editar ${vehicle?.brand} ${vehicle?.model}` : "Novo Veículo"}
+      title={
+        isEditing && vehicle
+          ? `Editar ${formatVehicleUpper(vehicle.brand)} ${formatVehicleUpper(vehicle.model)}`
+          : "Novo Veículo"
+      }
       subtitle="Estoque, referência Tabela FIPE e galeria"
       footer={
         <div className="flex items-center justify-end gap-2 w-full">
@@ -351,20 +356,23 @@ export const VehicleFormDrawer: React.FC<VehicleFormDrawerProps> = ({
               <option value="caminhoes">Caminhões</option>
             </select>
             <SearchableSelect
-              options={fipeBrands.map((b) => ({ value: b.valor, label: b.nome }))}
+              options={fipeBrands.map((b) => ({ value: b.valor, label: formatVehicleUpper(b.nome) }))}
               value={selectedBrandCode}
               onChange={(val) => {
                 setSelectedBrandCode(val);
                 const found = fipeBrands.find((b) => b.valor === val);
-                if (found) setBrand(found.nome);
+                if (found) setBrand(formatVehicleUpper(found.nome));
               }}
               placeholder="Marca FIPE..."
             />
             <SearchableSelect
-              options={fipeModels.map((m) => ({ value: m.modelo, label: m.modelo }))}
+              options={fipeModels.map((m) => ({
+                value: formatVehicleUpper(m.modelo),
+                label: formatVehicleUpper(m.modelo),
+              }))}
               value={model}
               onChange={(val) => {
-                if (val) setModel(val);
+                if (val) setModel(formatVehicleUpper(val));
               }}
               placeholder={fipeLoading ? "Carregando..." : "Modelo FIPE..."}
             />
@@ -396,8 +404,8 @@ export const VehicleFormDrawer: React.FC<VehicleFormDrawerProps> = ({
                   key={`${fp.ano_modelo}-${fp.combustivel}`}
                   type="button"
                   onClick={() => {
-                    setBrand(fp.marca);
-                    setModel(fp.modelo);
+                    setBrand(formatVehicleUpper(fp.marca));
+                    setModel(formatVehicleUpper(fp.modelo));
                     setModelYear(String(fp.ano_modelo));
                     setFuel(fp.combustivel);
                     setFipeCode(fp.codigo_fipe);
@@ -420,9 +428,9 @@ export const VehicleFormDrawer: React.FC<VehicleFormDrawerProps> = ({
             <Input
               required
               value={brand}
-              onChange={(e) => setBrand(e.target.value)}
-              placeholder="Toyota"
-              className="h-9 text-xs"
+              onChange={(e) => setBrand(formatVehicleUpper(e.target.value))}
+              placeholder="TOYOTA"
+              className="h-9 text-xs uppercase"
             />
           </div>
           <div>
@@ -430,18 +438,18 @@ export const VehicleFormDrawer: React.FC<VehicleFormDrawerProps> = ({
             <Input
               required
               value={model}
-              onChange={(e) => setModel(e.target.value)}
-              placeholder="Corolla"
-              className="h-9 text-xs"
+              onChange={(e) => setModel(formatVehicleUpper(e.target.value))}
+              placeholder="COROLLA"
+              className="h-9 text-xs uppercase"
             />
           </div>
           <div>
             <label className="block text-xs font-medium mb-1">Versão</label>
             <Input
               value={version}
-              onChange={(e) => setVersion(e.target.value)}
-              placeholder="XEi 2.0 Flex"
-              className="h-9 text-xs"
+              onChange={(e) => setVersion(formatVehicleUpper(e.target.value))}
+              placeholder="XEI 2.0 FLEX"
+              className="h-9 text-xs uppercase"
             />
           </div>
           <div>

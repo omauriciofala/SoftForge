@@ -18,6 +18,7 @@ import { SearchableSelect } from "@/components/ui/searchable-select";
 import {
   carrozApi,
   formatCurrencyBRL,
+  formatVehicleUpper,
   type CarrozLead,
   type CarrozLeadStage,
   type CarrozProposal,
@@ -158,7 +159,9 @@ export const CarrozLeadsPanel: React.FC<LeadsPanelProps> = ({
                   <td className="py-2 px-3 font-medium">{lead.name}</td>
                   <td className="py-2 px-3 tabular-nums">{lead.phone}</td>
                   <td className="py-2 px-3">
-                    <div>{lead.vehicle_label || "-"}</div>
+                    <div className="uppercase">
+                      {lead.vehicle_label ? formatVehicleUpper(lead.vehicle_label) : "-"}
+                    </div>
                     {lead.external_source_summary && (
                       <div className="mt-1 rounded border border-border bg-muted/30 px-2 py-1 text-[11px]">
                         <div className="font-medium text-foreground">
@@ -290,7 +293,7 @@ export const CarrozLeadsPanel: React.FC<LeadsPanelProps> = ({
                 .filter((v) => v.status !== "sold")
                 .map((v) => ({
                   value: v.id,
-                  label: `${v.brand} ${v.model} ${v.model_year}`,
+                  label: `${formatVehicleUpper(v.brand)} ${formatVehicleUpper(v.model)} ${v.model_year}`,
                   subtitle: formatCurrencyBRL(v.asking_price_cents),
                 }))}
               value={vehicleId}
@@ -423,7 +426,9 @@ export const CarrozProposalsPanel: React.FC<ProposalsPanelProps> = ({
               {filtered.map((pr) => (
                 <tr key={pr.id} className="border-b border-border/60 last:border-0">
                   <td className="py-2 px-3 font-medium">
-                    <div>{pr.vehicle_label || "-"}</div>
+                    <div className="uppercase">
+                      {pr.vehicle_label ? formatVehicleUpper(pr.vehicle_label) : "-"}
+                    </div>
                     {pr.external_source_summary && (
                       <div className="mt-1 rounded border border-border bg-muted/30 px-2 py-1 text-[11px] font-normal">
                         <span className="font-medium text-foreground">
@@ -514,7 +519,7 @@ export const CarrozProposalsPanel: React.FC<ProposalsPanelProps> = ({
                 .filter((v) => v.status !== "sold")
                 .map((v) => ({
                   value: v.id,
-                  label: `${v.brand} ${v.model} ${v.model_year}`,
+                  label: `${formatVehicleUpper(v.brand)} ${formatVehicleUpper(v.model)} ${v.model_year}`,
                 }))}
               value={vehicleId}
               onChange={setVehicleId}

@@ -7,6 +7,7 @@ import { Modal } from "@/components/ui/modal";
 import {
   carrozApi,
   formatCurrencyBRL,
+  formatVehicleUpper,
   type CarrozCostCategory,
   type CarrozVehicle,
   type CarrozVehicleCostsSummary,
@@ -97,7 +98,11 @@ export const VehicleCostsPanel: React.FC<VehicleCostsPanelProps> = ({
       onClose={onClose}
       size="lg"
       icon={<IconCoins size={18} />}
-      title={vehicle ? `Custos — ${vehicle.brand} ${vehicle.model}` : "Custos"}
+      title={
+        vehicle
+          ? `Custos — ${formatVehicleUpper(vehicle.brand)} ${formatVehicleUpper(vehicle.model)}`
+          : "Custos"
+      }
       subtitle="Despesas operacionais e margem líquida"
       footer={
         <div className="flex justify-end w-full">

@@ -16,9 +16,14 @@ from sqlalchemy import (
     UniqueConstraint,
     Uuid,
 )
-from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
 
 from src.core.database import Base
+from src.slices.carroz.normalization import (
+    normalize_vehicle_brand,
+    normalize_vehicle_model,
+    normalize_vehicle_version,
+)
 from src.slices.pessoas.models import PessoasPerson  # noqa: F401
 from src.slices.storage.models import StoredFile  # noqa: F401
 from src.slices.workspaces.models import Workspace  # noqa: F401
@@ -218,6 +223,14 @@ class CarrozVehicle(Base):
         back_populates="vehicle",
         cascade="all, delete-orphan",
     )
+
+    @validates("brand", "model", "version")
+    def _normalize_identity_fields(self, key: str, value: str | None) -> str | None:
+        if key == "brand":
+            return normalize_vehicle_brand(value or "")
+        if key == "model":
+            return normalize_vehicle_model(value or "")
+        return normalize_vehicle_version(value)
 
 
 class CarrozVehiclePhoto(Base):
