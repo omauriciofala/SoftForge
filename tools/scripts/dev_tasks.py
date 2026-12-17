@@ -187,13 +187,60 @@ def _detect_docker_api_container(env_mode: str = "prod") -> str | None:
     return None
 
 
-def _resolve_git_commit_sha(raw_commit: str | None) -> str | None:
+def load_satellites(manifest_path: Path | None = None) -> list[dict]:
+    """Carrega os frontends satélites declarados em deploy/satellites.json."""
+    override = os.environ.get("SOFTFORGE_SATELLITES_FILE", "").strip()
+    target = manifest_path or (Path(override) if override else (root_dir / "deploy" / "satellites.json"))
+    if not target.is_file():
+        return []
+    try:
+        data = json.loads(target.read_text(encoding="utf-8"))
+        items = data.get("satellites") if isinstance(data, dict) else []
+        return [item for item in items if isinstance(item, dict)]
+    except Exception:
+        return []
+
+
+def _resolve_task_repo_dir(task_data: dict | None, manifest_path: Path | None = None) -> Path:
+    """Resolve o diretório git de trabalho da tarefa (monorepo SoftForge ou satélite 2ª geração)."""
+    if not task_data:
+        return root_dir
+    sats = load_satellites(manifest_path)
+    if not sats:
+        return root_dir
+
+    target_files = [str(f).strip() for f in (task_data.get("target_files") or []) if str(f).strip()]
+    if target_files:
+        for sat in sats:
+            dev_path = str(sat.get("dev_path") or "").strip().rstrip("/")
+            if not dev_path:
+                continue
+            if all(tf == dev_path or tf.startswith(dev_path + "/") for tf in target_files):
+                cand = Path(dev_path)
+                if (cand / ".git").exists():
+                    return cand
+        return root_dir
+
+    proj_dev = str(task_data.get("project_dev_path") or "").strip().rstrip("/")
+    domain = str(task_data.get("domain_target") or "").strip().lower()
+    for sat in sats:
+        dev_path = str(sat.get("dev_path") or "").strip().rstrip("/")
+        sat_domain = str(sat.get("domain") or "").strip().lower()
+        if (proj_dev and proj_dev == dev_path) or (domain and domain == sat_domain):
+            cand = Path(dev_path)
+            if (cand / ".git").exists():
+                return cand
+    return root_dir
+
+
+def _resolve_git_commit_sha(raw_commit: str | None, repo_dir: Path | None = None) -> str | None:
     if not raw_commit:
         return None
     cleaned = raw_commit.strip()
     if cleaned.upper() == "HEAD":
+        target_dir = repo_dir or root_dir
         res = subprocess.run(
-            ["git", "-C", str(root_dir), "rev-parse", "--short", "HEAD"],
+            ["git", "-C", str(target_dir), "rev-parse", "--short", "HEAD"],
             capture_output=True,
             text=True,
         )
@@ -765,19 +812,27 @@ def _run_via_docker(container: str, argv: list[str], env_mode: str) -> int:
     subcmd = argv[0] if argv else ""
     touch_host = _should_touch_host_side_effects(env_mode)
     host_verify_output: str | None = None
+    prefetched_task_data: dict | None = None
 
-    if subcmd == "submit":
+    if subcmd in ("submit", "complete"):
+        task_ref, _ = _extract_task_ref_and_option(argv, ())
+        if task_ref:
+            prefetched_task_data = _fetch_task_json_docker(container, env_flags, task_ref)
+
+    task_repo_dir = _resolve_task_repo_dir(prefetched_task_data)
+
+    if subcmd in ("submit", "complete"):
         resolved_argv = list(argv)
         raw_commit_val = None
         for idx, tok in enumerate(resolved_argv):
             if tok == "--commit" and idx + 1 < len(resolved_argv):
                 raw_commit_val = resolved_argv[idx + 1]
-                resolved_sha = _resolve_git_commit_sha(raw_commit_val)
+                resolved_sha = _resolve_git_commit_sha(raw_commit_val, repo_dir=task_repo_dir)
                 if resolved_sha:
                     resolved_argv[idx + 1] = resolved_sha
             elif tok.startswith("--commit="):
                 raw_commit_val = tok.split("=", 1)[1]
-                resolved_sha = _resolve_git_commit_sha(raw_commit_val)
+                resolved_sha = _resolve_git_commit_sha(raw_commit_val, repo_dir=task_repo_dir)
                 if resolved_sha:
                     resolved_argv[idx] = f"--commit={resolved_sha}"
         argv = resolved_argv
@@ -785,7 +840,7 @@ def _run_via_docker(container: str, argv: list[str], env_mode: str) -> int:
     if subcmd in ("submit", "complete") and "--no-verify" not in argv and "--skip-verify" not in argv:
         task_ref, _ = _extract_task_ref_and_option(argv, ())
         if task_ref:
-            task_data = _fetch_task_json_docker(container, env_flags, task_ref)
+            task_data = prefetched_task_data or _fetch_task_json_docker(container, env_flags, task_ref)
             if task_data:
                 verify_cmd = (task_data.get("verification_command") or "").strip()
                 if verify_cmd:
@@ -857,7 +912,7 @@ def _run_via_docker(container: str, argv: list[str], env_mode: str) -> int:
     if subcmd == "submit" and res.returncode != 0 and res.stderr and "invalid choice: 'submit'" in res.stderr:
         task_ref, summary_val = _extract_task_ref_and_option(argv, ("--summary", "--note"))
         _, commit_val = _extract_task_ref_and_option(argv, ("--commit",))
-        commit_val = _resolve_git_commit_sha(commit_val)
+        commit_val = _resolve_git_commit_sha(commit_val, repo_dir=task_repo_dir)
         if task_ref and summary_val:
             fb_code, fb_data = _legacy_submit_via_docker(
                 container, env_flags, task_ref, summary_val, commit_val, host_verify_output
