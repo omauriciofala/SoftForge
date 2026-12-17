@@ -44,6 +44,7 @@ class WorkspaceResponse(BaseModel):
     owner_id: uuid.UUID
     role: WorkspaceRole | None = None
     custom_role_key: str | None = None
+    allowed_modules: list[str] | None = None
     created_at: datetime
 
 
@@ -58,6 +59,10 @@ class AddMemberRequest(BaseModel):
         default=None,
         max_length=60,
         description="Chave opcional de papel customizado do workspace",
+    )
+    allowed_modules: list[str] | None = Field(
+        default=None,
+        description="Lista de módulos permitidos (ex.: ['carroz']). None/vazio significa acesso completo ao SoftForge.",
     )
     person_id: uuid.UUID | None = Field(
         default=None,
@@ -101,6 +106,10 @@ class UpdateMemberRoleRequest(BaseModel):
         max_length=60,
         description="Chave opcional de papel customizado do workspace",
     )
+    allowed_modules: list[str] | None = Field(
+        default=None,
+        description="Lista de módulos permitidos (None/vazio restaura acesso completo ao SoftForge)",
+    )
     person_id: uuid.UUID | None = Field(
         default=None,
         description="ID da Pessoa em Pessoas para vincular/trocar neste usuário",
@@ -134,6 +143,7 @@ class WorkspaceMemberResponse(BaseModel):
     role: WorkspaceRole
     custom_role_key: str | None = None
     role_label: str | None = None
+    allowed_modules: list[str] | None = None
     person_id: uuid.UUID | None = None
     person_code: int | None = None
     person_name: str | None = None
@@ -163,6 +173,10 @@ class WorkspaceInviteCreate(BaseModel):
         default=None,
         max_length=60,
         description="Chave opcional de papel customizado atribuído ao convidado",
+    )
+    allowed_modules: list[str] | None = Field(
+        default=None,
+        description="Lista opcional de módulos permitidos ao convidado",
     )
     person_id: uuid.UUID | None = Field(
         default=None,
@@ -203,6 +217,7 @@ class WorkspaceInviteResponse(BaseModel):
     email: str
     role: WorkspaceRole
     custom_role_key: str | None = None
+    allowed_modules: list[str] | None = None
     status: str
     token: str
     expires_at: datetime

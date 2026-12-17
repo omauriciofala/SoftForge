@@ -2,12 +2,12 @@ import uuid
 from collections.abc import Callable
 from typing import Annotated
 
-from fastapi import Depends, Path
+from fastapi import Depends, Path, Request, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.database import get_db
-from src.core.errors import ForbiddenException
+from src.core.errors import AppException, ForbiddenException
 from src.slices.apikeys.dependencies import get_current_api_key
 from src.slices.auth.dependencies import get_current_user
 from src.slices.auth.models import User
@@ -16,6 +16,18 @@ from src.slices.workspaces.models import (
     WorkspaceMember,
     WorkspaceRole,
 )
+
+
+def normalize_allowed_modules(modules: list[str] | None) -> list[str] | None:
+    """Normaliza lista de módulos permitidos em lowercase único; vazio/None significa acesso completo."""
+    if not modules:
+        return None
+    cleaned: list[str] = []
+    for item in modules:
+        token = str(item or "").strip().lower()
+        if token and token not in cleaned:
+            cleaned.append(token)
+    return cleaned or None
 
 
 def require_workspace_role(
@@ -28,6 +40,7 @@ def require_workspace_role(
     """
 
     async def _checker(
+        request: Request,
         workspace_id: Annotated[uuid.UUID, Path(description="ID do Workspace")],
         current_user: Annotated[User, Depends(get_current_user)],
         session: Annotated[AsyncSession, Depends(get_db)],
@@ -55,6 +68,22 @@ def require_workspace_role(
             raise ForbiddenException(
                 message=f"Esta ação requer papel mínimo '{min_role.value}'. Seu papel atual é '{member.role.value}'."
             )
+
+        allowed_modules = normalize_allowed_modules(member.allowed_modules)
+        if member.role != WorkspaceRole.OWNER and allowed_modules is not None:
+            marker = f"/workspaces/{workspace_id}"
+            idx = request.url.path.find(marker)
+            suffix = request.url.path[idx + len(marker) :] if idx != -1 else ""
+            clean_suffix = suffix.strip("/")
+            is_workspace_root_read = not clean_suffix and request.method.upper() == "GET"
+            if not is_workspace_root_read:
+                module_segment = clean_suffix.split("/", 1)[0].lower() if clean_suffix else ""
+                if module_segment not in allowed_modules:
+                    raise AppException(
+                        message="Acesso restrito aos módulos autorizados neste workspace.",
+                        status_code=status.HTTP_403_FORBIDDEN,
+                        code="MODULE_ACCESS_RESTRICTED",
+                    )
 
         if member.role != WorkspaceRole.OWNER:
             try:

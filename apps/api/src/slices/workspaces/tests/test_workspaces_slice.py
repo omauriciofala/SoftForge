@@ -542,3 +542,122 @@ async def test_provision_user_from_pessoas_lifecycle_and_password_reset(
     assert preserved_person["ct_main_email"] == colab_email
 
 
+@pytest.mark.asyncio
+async def test_workspace_member_allowed_modules_enforcement(client: AsyncClient) -> None:
+    """Valida allowed_modules em WorkspaceMember, bloqueio 403 MODULE_ACCESS_RESTRICTED e POST /workspaces."""
+    owner_email = f"mod_owner_{uuid.uuid4().hex[:6]}@company.com"
+    await client.post(
+        "/api/v1/auth/register",
+        json={"email": owner_email, "password": "Password123!", "full_name": "Mod Owner"},
+    )
+    owner_login = await client.post(
+        "/api/v1/auth/login",
+        json={"email": owner_email, "password": "Password123!"},
+    )
+    owner_headers = {"Authorization": f"Bearer {owner_login.json()['access_token']}"}
+
+    ws_res = await client.post(
+        "/api/v1/workspaces",
+        json={"name": "Revenda Restrita"},
+        headers=owner_headers,
+    )
+    assert ws_res.status_code == 201
+    ws_data = ws_res.json()
+    workspace_id = ws_data["id"]
+    assert ws_data["allowed_modules"] is None
+
+    # Owner não pode ter módulos restringidos
+    restrict_owner = await client.patch(
+        f"/api/v1/workspaces/{workspace_id}/members/{ws_data['owner_id']}",
+        headers=owner_headers,
+        json={"allowed_modules": ["carroz"]},
+    )
+    assert restrict_owner.status_code == 400
+
+    # Adiciona usuário restrito ao módulo Carroz (com maiúsculas/espaços para validar normalização)
+    carroz_email = f"carroz_only_{uuid.uuid4().hex[:6]}@company.com"
+    add_res = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/members",
+        headers=owner_headers,
+        json={
+            "email": carroz_email,
+            "role": "admin",
+            "person_name": "Vendedor Carroz",
+            "initial_password": "Password123!",
+            "allowed_modules": [" Carroz ", "carroz"],
+        },
+    )
+    assert add_res.status_code == 201, add_res.text
+    added = add_res.json()
+    assert added["allowed_modules"] == ["carroz"]
+    carroz_user_id = added["user_id"]
+
+    carroz_login = await client.post(
+        "/api/v1/auth/login",
+        json={"email": carroz_email, "password": "Password123!"},
+    )
+    assert carroz_login.status_code == 200
+    carroz_headers = {"Authorization": f"Bearer {carroz_login.json()['access_token']}"}
+
+    # GET /workspaces e GET /workspaces/{id} expõem allowed_modules=['carroz']
+    ws_list = await client.get("/api/v1/workspaces", headers=carroz_headers)
+    assert ws_list.status_code == 200
+    assert ws_list.json()[0]["allowed_modules"] == ["carroz"]
+
+    ws_detail = await client.get(f"/api/v1/workspaces/{workspace_id}", headers=carroz_headers)
+    assert ws_detail.status_code == 200
+    assert ws_detail.json()["allowed_modules"] == ["carroz"]
+
+    # Acesso ao módulo permitido (/carroz/*) funciona
+    carroz_store = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/carroz/store",
+        headers=carroz_headers,
+    )
+    assert carroz_store.status_code == 200
+
+    # Acesso a módulos não permitidos retorna 403 MODULE_ACCESS_RESTRICTED
+    for blocked_path in (
+        f"/api/v1/workspaces/{workspace_id}/members",
+        f"/api/v1/workspaces/{workspace_id}/pessoas/list",
+        f"/api/v1/workspaces/{workspace_id}/roles",
+    ):
+        blocked = await client.get(blocked_path, headers=carroz_headers)
+        assert blocked.status_code == 403, blocked.text
+        assert blocked.json()["error"] == "MODULE_ACCESS_RESTRICTED"
+
+    # Usuário exclusivamente restrito não pode criar novos workspaces
+    create_ws_blocked = await client.post(
+        "/api/v1/workspaces",
+        json={"name": "Workspace Bypass"},
+        headers=carroz_headers,
+    )
+    assert create_ws_blocked.status_code == 403
+    assert create_ws_blocked.json()["error"] == "MODULE_ACCESS_RESTRICTED"
+
+    # Alterar apenas o cargo preserva allowed_modules=['carroz']
+    patch_role_only = await client.patch(
+        f"/api/v1/workspaces/{workspace_id}/members/{carroz_user_id}",
+        headers=owner_headers,
+        json={"role": "member"},
+    )
+    assert patch_role_only.status_code == 200
+    assert patch_role_only.json()["role"] == "member"
+    assert patch_role_only.json()["allowed_modules"] == ["carroz"]
+
+    # Enviar allowed_modules=None restaura acesso completo ao SoftForge
+    restore_res = await client.patch(
+        f"/api/v1/workspaces/{workspace_id}/members/{carroz_user_id}",
+        headers=owner_headers,
+        json={"allowed_modules": None},
+    )
+    assert restore_res.status_code == 200
+    assert restore_res.json()["allowed_modules"] is None
+
+    members_ok = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/members",
+        headers=carroz_headers,
+    )
+    assert members_ok.status_code == 200
+
+
+
