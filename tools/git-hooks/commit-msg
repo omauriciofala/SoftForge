@@ -40,11 +40,15 @@ def _has_active_marker(code: str) -> bool:
 def _is_in_progress_via_controller(repo_root: Path, code: str) -> bool:
     cli_script = repo_root / "tools" / "scripts" / "dev_tasks.py"
     if not cli_script.is_file():
+        sf_root = Path(os.environ.get("SOFTFORGE_DEV_ROOT", "/var/www/dev-sf.redepronta.com"))
+        cli_script = sf_root / "tools" / "scripts" / "dev_tasks.py"
+    if not cli_script.is_file():
         return False
+    cli_cwd = cli_script.parent.parent.parent
     try:
         res = subprocess.run(
             ["python3", str(cli_script), "get", code, "--json"],
-            cwd=str(repo_root),
+            cwd=str(cli_cwd),
             capture_output=True,
             text=True,
             timeout=15,
@@ -76,7 +80,7 @@ def main(argv: list[str] | None = None) -> int:
     match = TASK_CODE_IN_MSG_RE.search(clean_msg)
     if not match:
         print(
-            "❌ [Camada 3 — Git Hook] Todo commit em dev-sf exige o código da tarefa "
+            "❌ [Camada 3 — Git Hook] Todo commit em dev-sf ou satélites SoftForge exige o código da tarefa "
             "entre parênteses, ex.: feat(slice): resumo (XXX-XXX).",
             file=sys.stderr,
         )
