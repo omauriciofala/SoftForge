@@ -80,6 +80,22 @@ def _basic_auth_header(client_id: str, client_secret: str) -> str:
     return f"Basic {base64.b64encode(raw).decode('ascii')}"
 
 
+def _extract_oauth_error_detail(resp: httpx.Response) -> str:
+    """Extrai mensagem amigável de erro OAuth retornada pela API do Conta Azul."""
+    try:
+        payload = resp.json()
+        if isinstance(payload, dict):
+            desc = str(payload.get("error_description") or "").strip()
+            err = str(payload.get("error") or "").strip()
+            if desc and err:
+                return f"{err}: {desc}"
+            if desc or err:
+                return desc or err
+    except Exception:
+        pass
+    return resp.text[:300].strip() or f"HTTP {resp.status_code}"
+
+
 def build_conta_azul_authorize_url(
     *,
     client_id: str,
@@ -88,6 +104,7 @@ def build_conta_azul_authorize_url(
     user_id: uuid.UUID,
     connection_name: str | None = None,
     return_path: str = "/tools/conexoes/conta-azul",
+    reconnect_connection_id: uuid.UUID | None = None,
 ) -> str:
     """Constrói a URL de autorização OAuth 2.0 do Conta Azul com state HMAC assinado."""
     safe_return = (
@@ -95,15 +112,16 @@ def build_conta_azul_authorize_url(
         if return_path and return_path.strip().startswith("/")
         else "/tools/conexoes/conta-azul"
     )
-    state = sign_oauth_state(
-        {
-            "provider": "conta_azul",
-            "workspace_id": str(workspace_id),
-            "user_id": str(user_id),
-            "connection_name": (connection_name or "").strip()[:160],
-            "return_path": safe_return[:255],
-        }
-    )
+    state_payload: dict[str, Any] = {
+        "provider": "conta_azul",
+        "workspace_id": str(workspace_id),
+        "user_id": str(user_id),
+        "connection_name": (connection_name or "").strip()[:160],
+        "return_path": safe_return[:255],
+    }
+    if reconnect_connection_id is not None:
+        state_payload["reconnect_connection_id"] = str(reconnect_connection_id)
+    state = sign_oauth_state(state_payload)
     params = {
         "response_type": "code",
         "client_id": client_id,
@@ -137,7 +155,7 @@ async def exchange_conta_azul_code(
         resp = await client.post(settings.CONTA_AZUL_TOKEN_URL, headers=headers, data=data)
 
     if resp.status_code != 200:
-        detail = resp.text[:300]
+        detail = _extract_oauth_error_detail(resp)
         raise AppException(
             message=f"Falha ao trocar código OAuth com o Conta Azul: {detail}",
             status_code=400,
@@ -190,8 +208,12 @@ async def refresh_conta_azul_access_token(
         resp = await client.post(settings.CONTA_AZUL_TOKEN_URL, headers=headers, data=data)
 
     if resp.status_code != 200:
+        detail = _extract_oauth_error_detail(resp)
         raise AppException(
-            message="Sessão do Conta Azul expirada ou revogada. Reconecte a empresa no ToolBox.",
+            message=(
+                f"Sessão do Conta Azul expirada ou revogada ({detail}). "
+                "Clique em Reautorizar OAuth no ToolBox."
+            ),
             status_code=422,
             code="TOOLBOX_CONTA_AZUL_REFRESH_FAILED",
         )

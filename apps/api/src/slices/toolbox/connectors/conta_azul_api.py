@@ -16,6 +16,7 @@ from src.core.errors import AppException
 from src.slices.toolbox.oauth_conta_azul import refresh_conta_azul_access_token
 
 TokenRefreshCallback = Callable[[dict[str, Any]], Awaitable[None]]
+TokenRefreshFailedCallback = Callable[[str], Awaitable[None]]
 
 
 def normalize_conta_azul_date(raw: Any) -> str | None:
@@ -87,6 +88,7 @@ class ContaAzulClient:
         client_secret: str,
         base_url: str | None = None,
         on_tokens_refreshed: TokenRefreshCallback | None = None,
+        on_refresh_failed: TokenRefreshFailedCallback | None = None,
         transport: httpx.AsyncBaseTransport | None = None,
         max_retries: int = 4,
         base_backoff: float = 0.5,
@@ -100,6 +102,7 @@ class ContaAzulClient:
         self.client_secret = client_secret
         self.base_url = (base_url or settings.CONTA_AZUL_API_BASE_URL).rstrip("/")
         self.on_tokens_refreshed = on_tokens_refreshed
+        self.on_refresh_failed = on_refresh_failed
         self.transport = transport
         self.max_retries = max(1, int(max_retries))
         self.base_backoff = max(0.0, float(base_backoff))
@@ -111,12 +114,17 @@ class ContaAzulClient:
         self._last_request_ts: float = 0.0
 
     async def _refresh_tokens(self) -> None:
-        bundle = await refresh_conta_azul_access_token(
-            refresh_token=self.refresh_token,
-            client_id=self.client_id,
-            client_secret=self.client_secret,
-            transport=self.transport,
-        )
+        try:
+            bundle = await refresh_conta_azul_access_token(
+                refresh_token=self.refresh_token,
+                client_id=self.client_id,
+                client_secret=self.client_secret,
+                transport=self.transport,
+            )
+        except AppException as exc:
+            if self.on_refresh_failed is not None:
+                await self.on_refresh_failed(exc.message)
+            raise
         self.access_token = bundle["access_token"]
         self.refresh_token = bundle["refresh_token"]
         self.expires_at = int(time.time()) + int(bundle.get("expires_in") or 3600)

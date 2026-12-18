@@ -1001,7 +1001,7 @@ describe("ToolBox — Rotas /api/v1, Resiliência e Telas", () => {
       if (url.endsWith("/oauth/conta-azul/authorize")) {
         return {
           data: {
-            authorization_url: "https://auth.contaazul.com/oauth2/authorize?client_id=ca-cid-direct",
+            authorization_url: "https://login.contaazul.com/#/oauth/authorize?client_id=ca-cid-direct",
             state: "st-1",
             redirect_uri: "https://sf.redepronta.com/api/v1/toolbox/oauth/conta-azul/callback",
           },
@@ -1071,5 +1071,192 @@ describe("ToolBox — Rotas /api/v1, Resiliência e Telas", () => {
       expect(screen.getByText(expectedHeading)).toBeTruthy();
       view.unmount();
     }
+  });
+
+  it("exibe status Expirado, dispara Reautorizar OAuth com reconnect_connection_id e abre Wizard com period_mode=all + replace_seed_catalogs automatico", async () => {
+    const { ContaAzulImportWizardDialog } = await import(
+      "../components/ContaAzulImportWizardDialog"
+    );
+    const finEmptyFlag = { value: true };
+    mockGet.mockImplementation(async (url: string) => {
+      if (url.endsWith("/oauth/conta-azul/config")) {
+        return {
+          data: {
+            server_configured: false,
+            workspace_override_configured: true,
+            effective_configured: true,
+            client_id: "ca-cid-v2",
+            client_id_preview: "ca-cid-v2",
+            has_workspace_secret: true,
+            is_enabled: true,
+            redirect_uri: "https://sf.redepronta.com/api/v1/toolbox/oauth/conta-azul/callback",
+            capabilities: {
+              import_pessoas: true,
+              import_accounts: true,
+              import_categories: true,
+              import_cost_centers: true,
+              import_payables: true,
+              import_receivables: true,
+              allow_import: true,
+              allow_delta_sync: true,
+              allow_reconcile_balances: true,
+              allow_revert: true,
+            },
+            financas_entries_count: finEmptyFlag.value ? 0 : 12,
+            financas_is_empty: finEmptyFlag.value,
+          },
+        };
+      }
+      if (url.endsWith("/conta-azul/connections")) {
+        return {
+          data: [
+            {
+              id: "conn-exp-1",
+              workspace_id: "ws-tb-1",
+              provider: "conta_azul",
+              name: "Matriz Expirada",
+              company_name: "Empresa Expirada LTDA",
+              has_credentials: true,
+              status: "expired",
+              last_error: "Refresh token expirado.",
+              created_at: "2026-12-18T00:00:00Z",
+              updated_at: "2026-12-18T00:00:00Z",
+            },
+          ],
+        };
+      }
+      if (url.endsWith("/conta-azul/jobs")) {
+        return { data: [] };
+      }
+      return { data: {} };
+    });
+
+    mockPost.mockImplementation(async (url: string) => {
+      if (url.endsWith("/oauth/conta-azul/authorize")) {
+        return {
+          data: {
+            authorization_url: "https://login.contaazul.com/#/oauth/authorize?client_id=ca-cid-v2",
+            redirect_uri: "https://sf.redepronta.com/api/v1/toolbox/oauth/conta-azul/callback",
+          },
+        };
+      }
+      if (url.endsWith("/preview")) {
+        return {
+          data: {
+            counts: { receivables: 5 },
+            total_estimated: 5,
+            date_from: "2000-01-01",
+            date_to: "2036-12-18",
+            warnings: [],
+            effective_reconcile_balances: true,
+            samples: {},
+          },
+        };
+      }
+      return { data: {} };
+    });
+
+    mockSegments = ["tools", "conexoes", "conta-azul"];
+    const view = renderToolBox();
+
+    await waitFor(() => {
+      expect(screen.getByText("Expirado")).toBeTruthy();
+      expect(screen.getByText("Refresh token expirado.")).toBeTruthy();
+    });
+
+    const menuTrigger = document.querySelector(
+      "table tbody button[aria-haspopup='menu'], table tbody button"
+    ) as HTMLElement | null;
+    if (menuTrigger) {
+      fireEvent.click(menuTrigger);
+      const reauthBtn = await screen.findByText("Reautorizar OAuth");
+      fireEvent.click(reauthBtn);
+      await waitFor(() => {
+        expect(mockPost).toHaveBeenCalledWith(
+          "/api/v1/workspaces/ws-tb-1/toolbox/oauth/conta-azul/authorize",
+          expect.objectContaining({
+            reconnect_connection_id: "conn-exp-1",
+            connection_name: "Matriz Expirada",
+          })
+        );
+      });
+    }
+    view.unmount();
+
+    const qc1 = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const wiz1 = render(
+      <QueryClientProvider client={qc1}>
+        <ContaAzulImportWizardDialog
+          open={true}
+          onClose={vi.fn()}
+          workspaceId="ws-tb-1"
+          initialConnectionId="conn-exp-1"
+        />
+      </QueryClientProvider>
+    );
+    await waitFor(() => {
+      expect(screen.getByText("Histórico completo")).toBeTruthy();
+      expect(
+        screen
+          .getByRole("switch", {
+            name: /Substituir cadastros padrão sem uso pelos do Conta Azul/i,
+          })
+          .getAttribute("aria-checked")
+      ).toBe("true");
+    });
+    const prevBtn1 = screen.getByRole("button", { name: /Gerar Prévia/i }) as HTMLButtonElement;
+    await waitFor(() => expect(prevBtn1.disabled).toBe(false));
+    fireEvent.click(prevBtn1);
+    await waitFor(() => {
+      expect(mockPost).toHaveBeenCalledWith(
+        "/api/v1/workspaces/ws-tb-1/toolbox/conta-azul/connections/conn-exp-1/preview",
+        {
+          options: expect.objectContaining({
+            period_mode: "all",
+            replace_seed_catalogs: true,
+          }),
+        }
+      );
+    });
+    wiz1.unmount();
+
+    finEmptyFlag.value = false;
+    mockPost.mockClear();
+    const qc2 = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const wiz2 = render(
+      <QueryClientProvider client={qc2}>
+        <ContaAzulImportWizardDialog
+          open={true}
+          onClose={vi.fn()}
+          workspaceId="ws-tb-1"
+          initialConnectionId="conn-exp-1"
+        />
+      </QueryClientProvider>
+    );
+    await waitFor(() => {
+      expect(screen.getByText("Histórico completo")).toBeTruthy();
+      expect(
+        screen
+          .getByRole("switch", {
+            name: /Substituir cadastros padrão sem uso pelos do Conta Azul/i,
+          })
+          .getAttribute("aria-checked")
+      ).toBe("false");
+    });
+    const prevBtn2 = screen.getByRole("button", { name: /Gerar Prévia/i }) as HTMLButtonElement;
+    await waitFor(() => expect(prevBtn2.disabled).toBe(false));
+    fireEvent.click(prevBtn2);
+    await waitFor(() => {
+      expect(mockPost).toHaveBeenCalledWith(
+        "/api/v1/workspaces/ws-tb-1/toolbox/conta-azul/connections/conn-exp-1/preview",
+        {
+          options: expect.objectContaining({
+            period_mode: "all",
+            replace_seed_catalogs: false,
+          }),
+        }
+      );
+    });
+    wiz2.unmount();
   });
 });

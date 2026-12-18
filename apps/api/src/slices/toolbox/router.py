@@ -361,13 +361,19 @@ async def conta_azul_oauth_callback(
     state: str | None = Query(default=None),
     error: str | None = Query(default=None),
 ) -> RedirectResponse:
-    return_path, connection_id, err_reason = await conta_azul_service.complete_conta_azul_oauth_callback(
-        db,
-        code=code,
-        state=state,
-        error=error,
-        request=request,
-    )
+    return_path = "/tools/conexoes/conta-azul"
+    connection_id: uuid.UUID | None = None
+    err_reason: str | None = None
+    try:
+        return_path, connection_id, err_reason = await conta_azul_service.complete_conta_azul_oauth_callback(
+            db,
+            code=code,
+            state=state,
+            error=error,
+            request=request,
+        )
+    except Exception as exc:
+        err_reason = (getattr(exc, "message", None) or str(exc))[:300]
     base_front = settings.FRONTEND_URL.rstrip("/")
     clean_path = return_path if return_path.startswith("/") else "/tools/conexoes/conta-azul"
     if err_reason:
