@@ -148,6 +148,7 @@ class CarrozExternalSourceSummary(BaseModel):
     state: str | None = None
     source_url: str
     platform_hint: str
+    is_own_stock: bool = False
 
 
 class CarrozExternalSourceCreate(BaseModel):
@@ -161,6 +162,7 @@ class CarrozExternalSourceCreate(BaseModel):
     address: str | None = Field(default=None, max_length=255)
     instagram_url: str | None = Field(default=None, max_length=255)
     notes: str | None = Field(default=None, max_length=5000)
+    is_own_stock: bool = False
     auto_sync_daily: bool = False
     agent_profile: ExternalAgentProfile = "agy"
     dispatch_now: bool = True
@@ -174,6 +176,7 @@ class CarrozExternalSourceCreate(BaseModel):
 class CarrozExternalSourceBatchCreate(BaseModel):
     urls: list[str] = Field(min_length=1, max_length=50)
     agent_profile: ExternalAgentProfile = "agy"
+    is_own_stock: bool = False
     auto_sync_daily: bool = False
     dispatch_now: bool = True
 
@@ -191,6 +194,7 @@ class CarrozExternalSourceUpdate(BaseModel):
     platform_hint: str | None = Field(default=None, max_length=40)
     sync_status: ExternalSyncStatus | None = None
     sync_error: str | None = Field(default=None, max_length=5000)
+    is_own_stock: bool | None = None
     auto_sync_daily: bool | None = None
     agent_profile: ExternalAgentProfile | None = None
 
@@ -233,6 +237,7 @@ class CarrozExternalSourceResponse(BaseModel):
     sync_error: str | None = None
     last_synced_at: datetime | None = None
     vehicles_count: int = 0
+    is_own_stock: bool = False
     auto_sync_daily: bool = False
     agent_profile: str = "agy"
     last_dev_task_id: uuid.UUID | None = None
@@ -377,6 +382,7 @@ class CarrozVehicleResponse(BaseModel):
     estimated_net_margin_cents: int = 0
     description: str | None = None
     origin_sale_id: uuid.UUID | None = None
+    is_own_stock: bool = True
     external_source_id: uuid.UUID | None = None
     external_id: str | None = None
     external_url: str | None = None

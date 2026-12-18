@@ -25,6 +25,7 @@ export interface CarrozExternalSourceSummary {
   state?: string | null;
   source_url: string;
   platform_hint: string;
+  is_own_stock?: boolean;
 }
 
 export interface CarrozExternalSource {
@@ -46,6 +47,7 @@ export interface CarrozExternalSource {
   sync_error?: string | null;
   last_synced_at?: string | null;
   vehicles_count: number;
+  is_own_stock?: boolean;
   auto_sync_daily: boolean;
   agent_profile: CarrozExternalAgentProfile;
   last_dev_task_id?: string | null;
@@ -168,6 +170,7 @@ export interface CarrozVehicle {
   estimated_net_margin_cents: number;
   description?: string | null;
   origin_sale_id?: string | null;
+  is_own_stock?: boolean;
   external_source_id?: string | null;
   external_id?: string | null;
   external_url?: string | null;
@@ -443,6 +446,7 @@ export const carrozApi = {
       city?: string | null;
       state?: string | null;
       notes?: string | null;
+      is_own_stock?: boolean;
       auto_sync_daily?: boolean;
       agent_profile?: CarrozExternalAgentProfile;
       dispatch_now?: boolean;
@@ -459,6 +463,7 @@ export const carrozApi = {
     data: {
       urls: string[];
       agent_profile?: CarrozExternalAgentProfile;
+      is_own_stock?: boolean;
       auto_sync_daily?: boolean;
       dispatch_now?: boolean;
     }
