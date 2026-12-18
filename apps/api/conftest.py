@@ -1,4 +1,5 @@
 import os
+import re
 import uuid
 from collections.abc import AsyncGenerator
 from typing import Any
@@ -6,7 +7,7 @@ from urllib.parse import urlsplit
 
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import pool, text
+from sqlalchemy import event, pool, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 # Isolamento hermético do ambiente: as env vars do host/container (ENVIRONMENT=staging,
@@ -27,9 +28,9 @@ _TEST_HERMETIC_ENV_KEYS = (
 )
 for _key in _TEST_HERMETIC_ENV_KEYS:
     os.environ.pop(_key, None)
-# Garante FakeQueueClient offline e diretório de uploads isolado em /tmp durante testes
+# Garante FakeQueueClient offline e diretório de uploads isolado em /tmp durante testes (isolado por worker xdist)
 os.environ["TESTING"] = "1"
-os.environ["STORAGE_LOCAL_DIR"] = "/tmp/softforge_pytest_uploads"
+os.environ["STORAGE_LOCAL_DIR"] = f"/tmp/softforge_pytest_uploads_{os.getenv('PYTEST_XDIST_WORKER', 'master')}"
 
 import src.core.database as core_db
 from src.core.database import Base, discover_and_import_models, get_db
@@ -53,6 +54,50 @@ test_engine = create_async_engine(
     TEST_DATABASE_URL,
     **_engine_kwargs,
 )
+
+_IS_SQLITE_TEST_DB = TEST_DATABASE_URL.startswith("sqlite")
+_KNOWN_TABLE_NAMES = frozenset(Base.metadata.tables.keys())
+_touched_sqlite_tables: set[str] = set()
+_sqlite_truncate_all_needed = False
+_SQLITE_WRITE_TABLE_RE = re.compile(
+    r"^\s*(?:INSERT(?:\s+OR\s+\w+)?\s+INTO|REPLACE\s+INTO|UPDATE(?:\s+OR\s+\w+)?)\s+([`\"\[]?[A-Za-z_][A-Za-z0-9_]*[`\"\]]?)",
+    re.IGNORECASE,
+)
+
+if _IS_SQLITE_TEST_DB:
+
+    @event.listens_for(test_engine.sync_engine, "connect")
+    def _configure_sqlite_pragmas(dbapi_conn: Any, _connection_record: Any) -> None:
+        cursor = dbapi_conn.cursor()
+        try:
+            cursor.execute("PRAGMA synchronous = OFF")
+            cursor.execute("PRAGMA journal_mode = MEMORY")
+        finally:
+            cursor.close()
+
+    @event.listens_for(test_engine.sync_engine, "before_cursor_execute")
+    def _track_sqlite_writes(
+        _conn: Any,
+        _cursor: Any,
+        statement: str,
+        _parameters: Any,
+        _context: Any,
+        _executemany: bool,
+    ) -> None:
+        global _sqlite_truncate_all_needed
+        stripped = statement.lstrip()
+        head = stripped[:16].upper()
+        if not (head.startswith("INSERT") or head.startswith("UPDATE") or head.startswith("REPLACE")):
+            return
+        match = _SQLITE_WRITE_TABLE_RE.match(stripped)
+        if not match:
+            _sqlite_truncate_all_needed = True
+            return
+        table_name = match.group(1).strip('`"[]')
+        if table_name in _KNOWN_TABLE_NAMES:
+            _touched_sqlite_tables.add(table_name)
+        else:
+            _sqlite_truncate_all_needed = True
 
 TestingSessionLocal = async_sessionmaker(
     bind=test_engine,
@@ -115,6 +160,8 @@ async def setup_test_database() -> AsyncGenerator[None, Any]:
     else:
         async with test_engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
+        _touched_sqlite_tables.clear()
+        _sqlite_truncate_all_needed = False
 
     yield
 
@@ -128,17 +175,31 @@ async def setup_test_database() -> AsyncGenerator[None, Any]:
 
 
 async def _truncate_all_tables() -> None:
-    """Limpa todas as tabelas entre testes preservando isolamento em Postgres e SQLite."""
+    """Limpa tabelas tocadas entre testes preservando isolamento em Postgres e SQLite."""
+    global _sqlite_truncate_all_needed
     tables = list(reversed(Base.metadata.sorted_tables))
     if not tables:
         return
-    async with test_engine.begin() as conn:
-        if not TEST_DATABASE_URL.startswith("sqlite"):
-            table_names = ", ".join(f'"{t.name}"' for t in tables)
-            await conn.execute(text(f"TRUNCATE TABLE {table_names} RESTART IDENTITY CASCADE"))
-        else:
-            for table in tables:
+    if _IS_SQLITE_TEST_DB:
+        if not _sqlite_truncate_all_needed and not _touched_sqlite_tables:
+            return
+        target_tables = (
+            tables
+            if _sqlite_truncate_all_needed
+            else [t for t in tables if t.name in _touched_sqlite_tables]
+        )
+        _touched_sqlite_tables.clear()
+        _sqlite_truncate_all_needed = False
+        if not target_tables:
+            return
+        async with test_engine.begin() as conn:
+            for table in target_tables:
                 await conn.execute(table.delete())
+        return
+
+    async with test_engine.begin() as conn:
+        table_names = ", ".join(f'"{t.name}"' for t in tables)
+        await conn.execute(text(f"TRUNCATE TABLE {table_names} RESTART IDENTITY CASCADE"))
 
 
 @pytest_asyncio.fixture

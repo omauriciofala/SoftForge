@@ -199,15 +199,15 @@ async def semantic_search(
         return output
 
     # Fallback para ambiente de testes em memória (SQLite)
-    stmt = (
+    fallback_stmt = (
         select(KnowledgeChunk, KnowledgeDocument.title.label("document_title"))
         .join(KnowledgeDocument, KnowledgeChunk.document_id == KnowledgeDocument.id)
         .where(KnowledgeChunk.workspace_id == workspace_id)
     )
-    results = await session.execute(stmt)
+    fallback_results = await session.execute(fallback_stmt)
 
     scored: list[dict[str, Any]] = []
-    for chunk, doc_title in results.all():
+    for chunk, doc_title in fallback_results.all():
         if chunk.embedding is not None:
             sim = calculate_cosine_similarity(query_vector, chunk.embedding)
             if threshold is not None and sim < threshold:

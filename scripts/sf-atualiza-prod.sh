@@ -4,7 +4,7 @@
 # Comando canônico do projeto: /sf-atualiza-prod
 #
 # Uso:
-#   scripts/sf-atualiza-prod.sh [--dry-run] [--allow-data-recreate] [--skip-tag] [dominio]
+#   scripts/sf-atualiza-prod.sh [--dry-run] [--allow-data-recreate] [--skip-tag] [--force-rebuild] [dominio]
 # Exemplo:
 #   scripts/sf-atualiza-prod.sh sf.redepronta.com
 #
@@ -18,6 +18,7 @@ set -euo pipefail
 DRY_RUN=0
 SKIP_TAG=0
 ALLOW_DATA_RECREATE=0
+FORCE_REBUILD=0
 DOMAIN="sf.redepronta.com"
 SOFTFORGE_DOMAIN="sf.redepronta.com"
 WWW_ROOT="${SOFTFORGE_WWW_ROOT:-/var/www}"
@@ -90,6 +91,33 @@ for ln in lines:
         if re.match(r"^\.d[.+Stpoguax]*\s", ln):
             continue
         sys.exit(0)
+sys.exit(1)
+PY
+}
+
+sf_diff_touches_runtime() {
+  local src_dir="$1"
+  local dst_dir="$2"
+  shift 2
+  local dry_out
+  dry_out="$(rsync -ain --delete "$@" "${src_dir}/" "${dst_dir}/" 2>&1 || true)"
+  python3 - "${dry_out}" << 'PY'
+import re
+import sys
+
+runtime_re = re.compile(
+    r"^(?:apps/|services/|themes/|packages/|docker-compose|Dockerfile|alembic|pyproject\.toml)"
+)
+for ln in sys.argv[1].splitlines():
+    if not ln or ln.startswith(("sending incremental", "cannot delete", "sent ", "total size")):
+        continue
+    if re.match(r"^\.d[.+Stpoguax]*\s", ln):
+        continue
+    m = re.match(r"^[<>ch.*][^\s]*\s+(.+)$", ln)
+    if m:
+        path = m.group(1).strip().lstrip("./")
+        if runtime_re.match(path):
+            sys.exit(0)
 sys.exit(1)
 PY
 }
@@ -320,6 +348,10 @@ while [[ $# -gt 0 ]]; do
       ALLOW_DATA_RECREATE=1
       shift
       ;;
+    --force-rebuild)
+      FORCE_REBUILD=1
+      shift
+      ;;
     *)
       DOMAIN="${1#dev-}"
       DOMAIN="${DOMAIN#dev.}"
@@ -378,7 +410,9 @@ SF_RSYNC_EXCLUDES=(
   "--exclude=.pytest_cache/"
   "--exclude=.vite/"
   "--exclude=.locks/"
+  "--exclude=node_modules/"
   "--exclude=node_modules/.vite/"
+  "--exclude=.eslintcache"
   "--exclude=staging/docs-release/"
   "--exclude=packages/sf-accel/target/"
   "--exclude=tools/sf-cli/target/debug/"
@@ -438,14 +472,25 @@ echo "[1/4] Git Clean OK — Core Dev em ${DEV_HEAD} ('${DEV_MSG}') | Prod em ${
 
 # 2. Detecção inteligente de diff entre Produção e Dev (Core + Satélites)
 SF_HAS_DIFF=0
+SF_RUNTIME_CHANGED=0
 if rsync_has_meaningful_diff "${DEV_DIR}" "${PROD_DIR}" "${SF_RSYNC_EXCLUDES[@]}"; then
   SF_HAS_DIFF=1
+  if [[ "${ALLOW_DATA_RECREATE}" -eq 1 || "${FORCE_REBUILD}" -eq 1 ]] || sf_diff_touches_runtime "${DEV_DIR}" "${PROD_DIR}" "${SF_RSYNC_EXCLUDES[@]}"; then
+    SF_RUNTIME_CHANGED=1
+  fi
 fi
-[[ "${ALLOW_DATA_RECREATE}" -eq 1 ]] && SF_HAS_DIFF=1
+if [[ "${ALLOW_DATA_RECREATE}" -eq 1 || "${FORCE_REBUILD}" -eq 1 ]]; then
+  SF_HAS_DIFF=1
+  SF_RUNTIME_CHANGED=1
+fi
 
 echo "[2/4] Análise de diff por produto:"
 if [[ "${SF_HAS_DIFF}" -eq 1 ]]; then
-  echo "      - ${DOMAIN}: ALTERAÇÕES DETECTADAS (será promovido)"
+  if [[ "${SF_RUNTIME_CHANGED}" -eq 1 ]]; then
+    echo "      - ${DOMAIN}: ALTERAÇÕES DETECTADAS (runtime: build/restart + Alembic)"
+  else
+    echo "      - ${DOMAIN}: ALTERAÇÕES DETECTADAS (governança/scripts apenas — sem rebuild/restart de containers)"
+  fi
   rsync -avcn --delete "${SF_RSYNC_EXCLUDES[@]}" "${DEV_DIR}/" "${PROD_DIR}/"
 else
   echo "      - ${DOMAIN}: sem alterações pendentes (API/Worker preservados sem restart)"
@@ -512,13 +557,14 @@ if [[ "${SF_HAS_DIFF}" -eq 1 ]]; then
     echo "      Código em Produção já estava idêntico ao Dev (${PROD_AFTER})."
   fi
 
-  # 4. Atualizar stack SoftForge e validar healthcheck
-  echo "[4/4] Atualizando serviço e verificando saúde..."
-  compute_target_version
-  APP_VERSION_CLEAN="${NEW_VERSION#v}"
-  PROD_ENV_FILE="${PROD_DIR}/.env.prod"
-  if [[ -f "${PROD_ENV_FILE}" ]]; then
-    python3 - "${PROD_ENV_FILE}" "${APP_VERSION_CLEAN}" << 'PY'
+  # 4. Atualizar stack SoftForge e validar healthcheck (pula rebuild/restart se diff não tocar runtime)
+  if [[ "${SF_RUNTIME_CHANGED}" -eq 1 || "${ALLOW_DATA_RECREATE}" -eq 1 || "${FORCE_REBUILD}" -eq 1 ]]; then
+    echo "[4/4] Atualizando serviço e verificando saúde..."
+    compute_target_version
+    APP_VERSION_CLEAN="${NEW_VERSION#v}"
+    PROD_ENV_FILE="${PROD_DIR}/.env.prod"
+    if [[ -f "${PROD_ENV_FILE}" ]]; then
+      python3 - "${PROD_ENV_FILE}" "${APP_VERSION_CLEAN}" << 'PY'
 import re
 import sys
 from pathlib import Path
@@ -534,22 +580,22 @@ else:
     txt += f"APP_VERSION={app_ver}\n"
 env_path.write_text(txt, encoding="utf-8")
 PY
-    chmod 600 "${PROD_ENV_FILE}"
-  fi
-  echo "      Versão alvo da release injetada em .env.prod: APP_VERSION=${APP_VERSION_CLEAN} (${NEW_VERSION})"
-  sudo mkdir -p /var/repo/sf.redepronta.com/{uploads,whatsapp,whatsapp-media,backups}
-  sudo chown -R 10001:mol /var/repo/sf.redepronta.com/uploads
-  sudo chmod -R g+rwX /var/repo/sf.redepronta.com/uploads
-  if docker ps --format '{{.Names}}' | grep -q '^softforge-prod-api$'; then
-    if ! docker inspect softforge-prod-api --format '{{json .Mounts}}' | grep -q '"/app/uploads"'; then
-      echo "      Resgatando arquivos efêmeros de softforge-prod-api:/app/uploads para /var/repo/sf.redepronta.com/uploads..."
-      docker cp softforge-prod-api:/app/uploads/. /var/repo/sf.redepronta.com/uploads/ 2>/dev/null || true
-      sudo chown -R 10001:mol /var/repo/sf.redepronta.com/uploads
+      chmod 600 "${PROD_ENV_FILE}"
     fi
-  fi
-  PROD_AGY_COMPOSE="${PROD_DIR}/docker-compose.agy1.yml"
-  if [[ -f "${PROD_AGY_COMPOSE}" ]]; then
-    python3 - "${PROD_AGY_COMPOSE}" << 'PY'
+    echo "      Versão alvo da release injetada em .env.prod: APP_VERSION=${APP_VERSION_CLEAN} (${NEW_VERSION})"
+    sudo mkdir -p /var/repo/sf.redepronta.com/{uploads,whatsapp,whatsapp-media,backups}
+    sudo chown -R 10001:mol /var/repo/sf.redepronta.com/uploads
+    sudo chmod -R g+rwX /var/repo/sf.redepronta.com/uploads
+    if docker ps --format '{{.Names}}' | grep -q '^softforge-prod-api$'; then
+      if ! docker inspect softforge-prod-api --format '{{json .Mounts}}' | grep -q '"/app/uploads"'; then
+        echo "      Resgatando arquivos efêmeros de softforge-prod-api:/app/uploads para /var/repo/sf.redepronta.com/uploads..."
+        docker cp softforge-prod-api:/app/uploads/. /var/repo/sf.redepronta.com/uploads/ 2>/dev/null || true
+        sudo chown -R 10001:mol /var/repo/sf.redepronta.com/uploads
+      fi
+    fi
+    PROD_AGY_COMPOSE="${PROD_DIR}/docker-compose.agy1.yml"
+    if [[ -f "${PROD_AGY_COMPOSE}" ]]; then
+      python3 - "${PROD_AGY_COMPOSE}" << 'PY'
 import re
 import sys
 from pathlib import Path
@@ -652,31 +698,31 @@ else:
         s = s.rstrip("\n") + "\n  softforge-data:\n    external: true\n"
 p.write_text(s, encoding="utf-8")
 PY
-  fi
-  docker network inspect softforge-data >/dev/null 2>&1 || docker network create --driver bridge --internal softforge-data >/dev/null
-  (cd "${PROD_DIR}" && docker compose -p softforge-prod --env-file .env.prod -f docker-compose.yml -f docker-compose.agy1.yml config -q)
-  (cd "${PROD_DIR}" && docker compose -p softforge-prod --env-file .env.prod -f docker-compose.yml -f docker-compose.agy1.yml build api worker)
-  softforge_deploy_stack "${PROD_DIR}" "${ALLOW_DATA_RECREATE}"
-  if ! docker inspect softforge-prod-api --format '{{json .Mounts}}' | grep -q '"/app/uploads"'; then
-    echo "[ERRO] Mount persistente /app/uploads ausente em softforge-prod-api após deploy!" >&2
-    exit 1
-  fi
-  docker exec softforge-prod-api alembic upgrade heads
-  LOCAL_CODE="000"
-  for _ in {1..30}; do
-    LOCAL_CODE="$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3010/health || true)"
-    if [[ "${LOCAL_CODE}" == "200" ]]; then
-      break
     fi
-    sleep 2
-  done
-  if [[ "${LOCAL_CODE}" != "200" ]]; then
-    echo "[ERRO] softforge-prod-api não respondeu em http://127.0.0.1:3010/health (HTTP ${LOCAL_CODE})" >&2
-    exit 1
-  fi
-  for traefik_file in /srv/docker/core/traefik/dynamic/sf-site.yml /srv/docker/core/traefik/dynamic/skills-site.yml; do
-    if [[ -f "${traefik_file}" ]]; then
-      python3 - "${traefik_file}" << 'PY'
+    docker network inspect softforge-data >/dev/null 2>&1 || docker network create --driver bridge --internal softforge-data >/dev/null
+    (cd "${PROD_DIR}" && docker compose -p softforge-prod --env-file .env.prod -f docker-compose.yml -f docker-compose.agy1.yml config -q)
+    (cd "${PROD_DIR}" && docker compose -p softforge-prod --env-file .env.prod -f docker-compose.yml -f docker-compose.agy1.yml build api worker)
+    softforge_deploy_stack "${PROD_DIR}" "${ALLOW_DATA_RECREATE}"
+    if ! docker inspect softforge-prod-api --format '{{json .Mounts}}' | grep -q '"/app/uploads"'; then
+      echo "[ERRO] Mount persistente /app/uploads ausente em softforge-prod-api após deploy!" >&2
+      exit 1
+    fi
+    docker exec softforge-prod-api alembic upgrade heads
+    LOCAL_CODE="000"
+    for _ in {1..30}; do
+      LOCAL_CODE="$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3010/health || true)"
+      if [[ "${LOCAL_CODE}" == "200" ]]; then
+        break
+      fi
+      sleep 2
+    done
+    if [[ "${LOCAL_CODE}" != "200" ]]; then
+      echo "[ERRO] softforge-prod-api não respondeu em http://127.0.0.1:3010/health (HTTP ${LOCAL_CODE})" >&2
+      exit 1
+    fi
+    for traefik_file in /srv/docker/core/traefik/dynamic/sf-site.yml /srv/docker/core/traefik/dynamic/skills-site.yml; do
+      if [[ -f "${traefik_file}" ]]; then
+        python3 - "${traefik_file}" << 'PY'
 import sys
 from pathlib import Path
 
@@ -693,26 +739,35 @@ if "softforge-prod-web" in txt:
         )
     p.write_text(txt, encoding="utf-8")
 PY
+      fi
+    done
+    HTTP_CODE="000"
+    for _ in {1..30}; do
+      HTTP_CODE="$(curl -sk -o /dev/null -w '%{http_code}' https://sf.redepronta.com/health || true)"
+      if [[ "${HTTP_CODE}" == "200" ]]; then
+        break
+      fi
+      sleep 2
+    done
+    if [[ "${HTTP_CODE}" != "200" ]]; then
+      echo "[ERRO] Healthcheck falhou em https://sf.redepronta.com/health (HTTP ${HTTP_CODE})" >&2
+      exit 1
     fi
-  done
-  HTTP_CODE="000"
-  for _ in {1..30}; do
+    echo "      Healthcheck OK: https://sf.redepronta.com/health -> HTTP ${HTTP_CODE}"
+    if [[ -x "${APPLY_CONTAINER_LIMITS}" ]]; then
+      "${APPLY_CONTAINER_LIMITS}" >/dev/null 2>&1 || true
+    fi
+    if [[ -x "${PROD_DIR}/deploy/agy1/verify-spa.sh" ]]; then
+      EXPECTED_VERSION="${APP_VERSION_CLEAN}" bash "${PROD_DIR}/deploy/agy1/verify-spa.sh" prod
+    fi
+  else
+    echo "[4/4] Alterações apenas fora de runtime (scripts/governança) — build/restart de API/Worker e Alembic pulados (use --force-rebuild para forçar)."
     HTTP_CODE="$(curl -sk -o /dev/null -w '%{http_code}' https://sf.redepronta.com/health || true)"
-    if [[ "${HTTP_CODE}" == "200" ]]; then
-      break
+    if [[ "${HTTP_CODE}" != "200" ]]; then
+      echo "[ERRO] Healthcheck falhou em https://sf.redepronta.com/health (HTTP ${HTTP_CODE})" >&2
+      exit 1
     fi
-    sleep 2
-  done
-  if [[ "${HTTP_CODE}" != "200" ]]; then
-    echo "[ERRO] Healthcheck falhou em https://sf.redepronta.com/health (HTTP ${HTTP_CODE})" >&2
-    exit 1
-  fi
-  echo "      Healthcheck OK: https://sf.redepronta.com/health -> HTTP ${HTTP_CODE}"
-  if [[ -x "${APPLY_CONTAINER_LIMITS}" ]]; then
-    "${APPLY_CONTAINER_LIMITS}" >/dev/null 2>&1 || true
-  fi
-  if [[ -x "${PROD_DIR}/deploy/agy1/verify-spa.sh" ]]; then
-    EXPECTED_VERSION="${APP_VERSION_CLEAN}" bash "${PROD_DIR}/deploy/agy1/verify-spa.sh" prod
+    echo "      Healthcheck OK: https://sf.redepronta.com/health -> HTTP ${HTTP_CODE}"
   fi
 
   # 5. Versionamento SemVer de Patch (vX.Y.z) e Atualização de 5. Agêntico/Projetos/<dominio>/
