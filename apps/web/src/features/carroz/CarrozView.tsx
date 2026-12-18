@@ -148,9 +148,35 @@ export const CarrozView: React.FC<CarrozViewProps> = ({
     }
   };
 
+  const refreshExternalSourcesOnly = async () => {
+    if (!wsId) return;
+    try {
+      const [extSrcs, vehs] = await Promise.all([
+        carrozApi.listExternalSources(wsId),
+        carrozApi.listVehicles(wsId),
+      ]);
+      setExternalSources(extSrcs);
+      setVehicles(vehs);
+    } catch {
+      // Falha pontual de polling não interrompe o painel
+    }
+  };
+
   useEffect(() => {
     void loadAll();
   }, [wsId]);
+
+  const hasActiveExternalSync = externalSources.some(
+    (s) => s.sync_status === "queued" || s.sync_status === "running"
+  );
+
+  useEffect(() => {
+    if (!wsId || !hasActiveExternalSync) return;
+    const timer = window.setInterval(() => {
+      void refreshExternalSourcesOnly();
+    }, 5000);
+    return () => window.clearInterval(timer);
+  }, [wsId, hasActiveExternalSync]);
 
   const filteredVehicles = vehicles.filter((v) => {
     if (statusFilter !== "all" && v.status !== statusFilter) return false;

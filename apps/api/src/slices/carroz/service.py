@@ -27,6 +27,12 @@ from src.core.slugs import generate_unique_slug, slugify_kebab
 from src.slices.auth.models import User
 from src.slices.auth.schemas import TokenResponse, UserRegisterRequest
 from src.slices.auth.service import create_tokens_for_user, create_user, get_user_by_email
+from src.slices.carroz.extractors import (
+    HTTP_SUPPORTED_PLATFORMS,
+    FallbackToAgentRequired,
+    WafBlockedError,
+    fetch_and_extract_catalog,
+)
 from src.slices.carroz.models import (
     CarrozExternalSource,
     CarrozLead,
@@ -51,6 +57,7 @@ from src.slices.carroz.schemas import (
     CarrozExternalSourceResponse,
     CarrozExternalSourceSummary,
     CarrozExternalSourceUpdate,
+    CarrozExternalSyncCancelResponse,
     CarrozExternalSyncDispatchResponse,
     CarrozLeadCreate,
     CarrozLeadResponse,
@@ -2451,6 +2458,10 @@ async def _download_photo_candidates(
     return downloaded_items, failed_count, errors_out
 
 
+WORKER_HTTP_SYNC_TIMEOUT_MINUTES = 5
+AGENTIC_SYNC_TIMEOUT_MINUTES = 20
+
+
 async def _load_dev_task_codes_map(
     session: AsyncSession,
     task_ids: set[uuid.UUID],
@@ -2467,10 +2478,79 @@ async def _load_dev_task_codes_map(
     return {row[0]: str(row[1]) for row in rows}
 
 
+async def _load_dev_task_telemetry(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    task_ids: set[uuid.UUID],
+) -> tuple[dict[uuid.UUID, tuple[str, str]], dict[str, str], dict[uuid.UUID, int]]:
+    """Carrega metadados das DevTasks vinculadas e estado da fila por perfil sem N+1."""
+    try:
+        from src.slices.dev_tasks.models import DevTask, DevTaskPriority, DevTaskStatus
+    except ImportError:
+        return {}, {}, {}
+
+    task_meta: dict[uuid.UUID, tuple[str, str]] = {}
+    if task_ids:
+        meta_rows = (
+            await session.execute(
+                select(DevTask.id, DevTask.code, DevTask.status).where(DevTask.id.in_(task_ids))
+            )
+        ).all()
+        task_meta = {row[0]: (str(row[1]), str(row[2])) for row in meta_rows}
+
+    active_rows = (
+        await session.execute(
+            select(
+                DevTask.id,
+                DevTask.code,
+                DevTask.status,
+                DevTask.dispatch_status,
+                DevTask.agent_profile,
+                DevTask.assigned_agent,
+                DevTask.priority,
+                DevTask.created_at,
+            ).where(
+                DevTask.workspace_id == workspace_id,
+                DevTask.parent_task_id.is_(None),
+                DevTask.auto_execute.is_(True),
+                DevTask.status.in_([DevTaskStatus.IN_PROGRESS.value, DevTaskStatus.PLANNED.value]),
+            )
+        )
+    ).all()
+
+    active_by_profile: dict[str, str] = {}
+    queued_buckets: dict[str, list[tuple[int, datetime, uuid.UUID]]] = {}
+    priority_rank = {
+        DevTaskPriority.URGENT.value: 0,
+        DevTaskPriority.HIGH.value: 1,
+        DevTaskPriority.MEDIUM.value: 2,
+        DevTaskPriority.LOW.value: 3,
+    }
+    for tid, tcode, tstatus, tdispatch, tprofile, tassigned, tprio, tcreated in active_rows:
+        profile = str(tprofile or tassigned or "agy").strip().lower() or "agy"
+        if tstatus == DevTaskStatus.IN_PROGRESS.value:
+            active_by_profile.setdefault(profile, str(tcode))
+        elif tstatus == DevTaskStatus.PLANNED.value and tdispatch == "queued":
+            queued_buckets.setdefault(profile, []).append(
+                (priority_rank.get(str(tprio), 2), tcreated, tid)
+            )
+
+    queue_pos_by_id: dict[uuid.UUID, int] = {}
+    for entries in queued_buckets.values():
+        entries.sort(key=lambda item: (item[0], item[1]))
+        for idx, (_rank, _created, tid) in enumerate(entries, start=1):
+            queue_pos_by_id[tid] = idx
+
+    return task_meta, active_by_profile, queue_pos_by_id
+
+
 def map_external_source_to_response(
     source: CarrozExternalSource,
     *,
     last_dev_task_code: str | None = None,
+    last_dev_task_status: str | None = None,
+    queue_position: int | None = None,
+    active_blocking_task_code: str | None = None,
 ) -> CarrozExternalSourceResponse:
     return CarrozExternalSourceResponse(
         id=source.id,
@@ -2495,8 +2575,47 @@ def map_external_source_to_response(
         agent_profile=source.agent_profile,
         last_dev_task_id=source.last_dev_task_id,
         last_dev_task_code=last_dev_task_code,
+        last_dev_task_status=last_dev_task_status,
+        sync_engine=source.sync_engine,
+        sync_started_at=source.sync_started_at,
+        sync_heartbeat_at=source.sync_heartbeat_at,
+        sync_stage=source.sync_stage,
+        sync_progress_current=source.sync_progress_current,
+        sync_progress_total=source.sync_progress_total,
+        queue_position=queue_position,
+        active_blocking_task_code=active_blocking_task_code,
         created_at=source.created_at,
         updated_at=source.updated_at,
+    )
+
+
+async def _build_external_source_response(
+    session: AsyncSession,
+    source: CarrozExternalSource,
+) -> CarrozExternalSourceResponse:
+    task_ids = {source.last_dev_task_id} if source.last_dev_task_id is not None else set()
+    task_meta, active_by_profile, queue_pos = await _load_dev_task_telemetry(
+        session, source.workspace_id, task_ids
+    )
+    code, tstatus = (
+        task_meta.get(source.last_dev_task_id, (None, None))
+        if source.last_dev_task_id
+        else (None, None)
+    )
+    qpos = queue_pos.get(source.last_dev_task_id) if source.last_dev_task_id else None
+    blocking = (
+        active_by_profile.get((source.agent_profile or "agy").strip().lower())
+        if source.sync_engine in ("agentic", "assisted") and source.sync_status == "queued"
+        else None
+    )
+    if blocking and blocking == code:
+        blocking = None
+    return map_external_source_to_response(
+        source,
+        last_dev_task_code=code,
+        last_dev_task_status=tstatus,
+        queue_position=qpos,
+        active_blocking_task_code=blocking,
     )
 
 
@@ -2511,14 +2630,34 @@ async def list_external_sources(
     )
     rows = list((await session.execute(stmt)).scalars().all())
     task_ids = {r.last_dev_task_id for r in rows if r.last_dev_task_id is not None}
-    codes_map = await _load_dev_task_codes_map(session, task_ids)
-    return [
-        map_external_source_to_response(
-            row,
-            last_dev_task_code=codes_map.get(row.last_dev_task_id) if row.last_dev_task_id else None,
+    task_meta, active_by_profile, queue_pos = await _load_dev_task_telemetry(
+        session, workspace_id, task_ids
+    )
+    responses: list[CarrozExternalSourceResponse] = []
+    for row in rows:
+        code, tstatus = (
+            task_meta.get(row.last_dev_task_id, (None, None))
+            if row.last_dev_task_id
+            else (None, None)
         )
-        for row in rows
-    ]
+        qpos = queue_pos.get(row.last_dev_task_id) if row.last_dev_task_id else None
+        blocking = (
+            active_by_profile.get((row.agent_profile or "agy").strip().lower())
+            if row.sync_engine in ("agentic", "assisted") and row.sync_status == "queued"
+            else None
+        )
+        if blocking and blocking == code:
+            blocking = None
+        responses.append(
+            map_external_source_to_response(
+                row,
+                last_dev_task_code=code,
+                last_dev_task_status=tstatus,
+                queue_position=qpos,
+                active_blocking_task_code=blocking,
+            )
+        )
+    return responses
 
 
 async def get_external_source(
@@ -2577,23 +2716,46 @@ def _build_external_capture_prompt(
     return "\n".join(lines)
 
 
-async def dispatch_external_source_sync(
+def _ensure_utc(dt: datetime | None) -> datetime | None:
+    if dt is None:
+        return None
+    return dt.replace(tzinfo=UTC) if dt.tzinfo is None else dt
+
+
+def _is_source_sync_active(source: CarrozExternalSource, now: datetime) -> bool:
+    if source.sync_status not in ("queued", "running"):
+        return False
+    ttl_minutes = (
+        WORKER_HTTP_SYNC_TIMEOUT_MINUTES
+        if source.sync_engine == "worker_http"
+        else AGENTIC_SYNC_TIMEOUT_MINUTES
+    )
+    ref_dt = _ensure_utc(source.sync_heartbeat_at or source.sync_started_at or source.updated_at)
+    if ref_dt is None:
+        return False
+    return (now - ref_dt) < timedelta(minutes=ttl_minutes)
+
+
+async def _dispatch_external_source_via_agent(
     session: AsyncSession,
     workspace_id: uuid.UUID,
-    source_id: uuid.UUID,
+    source: CarrozExternalSource,
     *,
-    agent_profile: str | None = None,
+    resolved_profile: str,
     actor_user_id: uuid.UUID | None = None,
     assisted_content: str | None = None,
 ) -> CarrozExternalSyncDispatchResponse:
-    source = await get_external_source(session, workspace_id, source_id)
-    resolved_profile = (agent_profile or source.agent_profile or "agy").strip().lower()
-    if resolved_profile not in ("agy", "claude", "codex", "opencode", "hermes"):
-        resolved_profile = "agy"
-
+    now = datetime.now(UTC)
+    engine_name = "assisted" if assisted_content else "agentic"
     source.agent_profile = resolved_profile
     source.sync_status = "queued"
     source.sync_error = None
+    source.sync_engine = engine_name
+    source.sync_started_at = now
+    source.sync_heartbeat_at = now
+    source.sync_stage = "waiting_agent_queue"
+    source.sync_progress_current = 0
+    source.sync_progress_total = None
 
     dev_task_id: uuid.UUID | None = None
     dev_task_code: str | None = None
@@ -2648,7 +2810,7 @@ async def dispatch_external_source_sync(
             priority=DevTaskPriority.MEDIUM.value,
             status=DevTaskStatus.PLANNED.value,
             auto_execute=True,
-            auto_execute_timeout_minutes=20,
+            auto_execute_timeout_minutes=AGENTIC_SYNC_TIMEOUT_MINUTES,
             dispatch_status="queued",
             agent_profile=resolved_profile,
             domain_target="sf.redepronta.com",
@@ -2667,11 +2829,15 @@ async def dispatch_external_source_sync(
                 await dispatch_queued_dev_tasks_for_workspace(session, workspace_id)
                 await session.refresh(task)
                 dispatch_status = task.dispatch_status or "queued"
-                if (
+                if dispatch_status == "dispatched":
+                    source.sync_status = "running"
+                    source.sync_stage = "agent_running"
+                elif (
                     task.status in (DevTaskStatus.BLOCKED.value, DevTaskStatus.FAILED.value)
                     or task.dispatch_status == "blocked"
                 ):
                     source.sync_status = "error"
+                    source.sync_stage = None
                     source.sync_error = (
                         task.dispatch_error
                         or "Falha ao despachar tarefa automática de captação."
@@ -2690,11 +2856,374 @@ async def dispatch_external_source_sync(
     await session.refresh(source)
 
     return CarrozExternalSyncDispatchResponse(
-        source=map_external_source_to_response(source, last_dev_task_code=dev_task_code),
+        source=await _build_external_source_response(session, source),
         dev_task_id=dev_task_id,
         dev_task_code=dev_task_code,
         dispatch_status=dispatch_status,
+        sync_engine=source.sync_engine,
+        already_active=False,
     )
+
+
+async def dispatch_external_source_sync(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    source_id: uuid.UUID,
+    *,
+    agent_profile: str | None = None,
+    actor_user_id: uuid.UUID | None = None,
+    assisted_content: str | None = None,
+    prefer_agent: bool = False,
+) -> CarrozExternalSyncDispatchResponse:
+    source = await get_external_source(session, workspace_id, source_id)
+    now = datetime.now(UTC)
+
+    # Deduplicação estrita: evita criar 2ª tarefa/job para vitrine já na fila ou captando
+    if assisted_content is None and _is_source_sync_active(source, now):
+        resp_src = await _build_external_source_response(session, source)
+        return CarrozExternalSyncDispatchResponse(
+            source=resp_src,
+            dev_task_id=source.last_dev_task_id,
+            dev_task_code=resp_src.last_dev_task_code,
+            dispatch_status="already_active",
+            sync_engine=source.sync_engine,
+            already_active=True,
+        )
+
+    resolved_profile = (agent_profile or source.agent_profile or "agy").strip().lower()
+    if resolved_profile not in ("agy", "claude", "codex", "opencode", "hermes"):
+        resolved_profile = "agy"
+
+    use_agent = (
+        assisted_content is not None
+        or prefer_agent
+        or (source.platform_hint not in HTTP_SUPPORTED_PLATFORMS)
+    )
+    if use_agent:
+        return await _dispatch_external_source_via_agent(
+            session,
+            workspace_id,
+            source,
+            resolved_profile=resolved_profile,
+            actor_user_id=actor_user_id,
+            assisted_content=assisted_content,
+        )
+
+    source.agent_profile = resolved_profile
+    source.sync_status = "queued"
+    source.sync_error = None
+    source.sync_engine = "worker_http"
+    source.sync_started_at = now
+    source.sync_heartbeat_at = now
+    source.sync_stage = "queued_worker"
+    source.sync_progress_current = 0
+    source.sync_progress_total = None
+    session.add(source)
+    await session.flush()
+    if os.getenv("TESTING") != "1":
+        # Garante visibilidade no PostgreSQL antes do Arq worker ler o job no Redis
+        await session.commit()
+
+    from src.core.queue.client import get_queue
+
+    queue = await get_queue()
+    await queue.enqueue(
+        "run_carroz_external_source_sync_task",
+        str(workspace_id),
+        str(source.id),
+    )
+
+    await session.refresh(source)
+    return CarrozExternalSyncDispatchResponse(
+        source=await _build_external_source_response(session, source),
+        dev_task_id=source.last_dev_task_id,
+        dev_task_code=None,
+        dispatch_status="queued",
+        sync_engine="worker_http",
+        already_active=False,
+    )
+
+
+async def run_external_source_worker_sync(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    source_id: uuid.UUID,
+) -> dict[str, Any]:
+    """Executa captação HTTP determinística no Worker Arq com telemetria e fallback automático."""
+    source = await get_external_source(session, workspace_id, source_id)
+    if source.sync_status not in ("queued", "running"):
+        return {"status": "skipped_not_active", "sync_status": source.sync_status}
+
+    now = datetime.now(UTC)
+    source.sync_status = "running"
+    source.sync_engine = "worker_http"
+    source.sync_started_at = source.sync_started_at or now
+    source.sync_heartbeat_at = now
+    source.sync_stage = "fetching_catalog"
+    source.sync_progress_current = 0
+    source.sync_progress_total = None
+    source.sync_error = None
+    session.add(source)
+    await session.commit()
+
+    try:
+        catalog = await fetch_and_extract_catalog(source.source_url, source.platform_hint)
+    except WafBlockedError as exc:
+        await reconcile_external_source(
+            session,
+            workspace_id,
+            source_id,
+            seen_external_ids=[],
+            complete_scan=False,
+            sync_status="blocked_waf",
+            sync_error=str(exc),
+        )
+        await session.commit()
+        return {"status": "blocked_waf", "error": str(exc)}
+    except FallbackToAgentRequired as exc:
+        logger.info(
+            "Fallback HTTP -> Agêntico para vitrine %s (%s): %s",
+            source.id,
+            source.source_url,
+            exc,
+        )
+        res = await _dispatch_external_source_via_agent(
+            session,
+            workspace_id,
+            source,
+            resolved_profile=(source.agent_profile or "agy").strip().lower() or "agy",
+        )
+        await session.commit()
+        return {
+            "status": "fallback_agentic",
+            "dev_task_code": res.dev_task_code,
+            "reason": str(exc),
+        }
+    except Exception as exc:
+        source.sync_status = "error"
+        source.sync_stage = None
+        source.sync_heartbeat_at = datetime.now(UTC)
+        source.sync_error = f"Falha no extrator HTTP: {exc}"[:500]
+        session.add(source)
+        await session.commit()
+        return {"status": "error", "error": source.sync_error}
+
+    # Atualiza metadados privados da loja se ainda ausentes
+    store_meta = catalog.store
+    for attr in ("name", "whatsapp", "phone", "email", "city", "state", "address", "instagram_url"):
+        extracted_val = getattr(store_meta, attr, None)
+        if extracted_val and not getattr(source, attr):
+            setattr(source, attr, extracted_val)
+
+    total_vehicles = len(catalog.vehicles)
+    source.sync_stage = "importing_vehicles"
+    source.sync_progress_total = total_vehicles
+    source.sync_progress_current = 0
+    source.sync_heartbeat_at = datetime.now(UTC)
+    session.add(source)
+    await session.commit()
+
+    seen_ids: list[str] = []
+    photo_failures = 0
+    for idx, item in enumerate(catalog.vehicles, start=1):
+        # Checagem cooperativa de cancelamento antes de cada veículo
+        live_status = (
+            await session.execute(
+                select(CarrozExternalSource.sync_status).where(CarrozExternalSource.id == source.id)
+            )
+        ).scalar_one_or_none()
+        if live_status not in ("queued", "running"):
+            return {"status": "cancelled_mid_flight", "processed": idx - 1}
+
+        seen_ids.append(item.external_id)
+        try:
+            _veh, _created, _added, failed_cnt, _errs = await upsert_external_vehicle(
+                session,
+                workspace_id,
+                source.id,
+                {
+                    "external_id": item.external_id,
+                    "brand": item.brand,
+                    "model": item.model,
+                    "version": item.version,
+                    "manufacture_year": item.manufacture_year,
+                    "model_year": item.model_year,
+                    "asking_price_cents": item.asking_price_cents,
+                    "mileage_km": item.mileage_km,
+                    "color": item.color,
+                    "fuel": item.fuel,
+                    "transmission": item.transmission,
+                    "vehicle_type": item.vehicle_type,
+                    "external_url": item.external_url,
+                    "description": item.description,
+                    "photo_urls": item.photo_urls,
+                },
+            )
+            photo_failures += int(failed_cnt or 0)
+        except Exception as exc:
+            logger.warning(
+                "Falha ao importar veículo %s da vitrine %s: %s",
+                item.external_id,
+                source.id,
+                exc,
+            )
+
+        source.sync_progress_current = idx
+        source.sync_heartbeat_at = datetime.now(UTC)
+        session.add(source)
+        if idx % 3 == 0 or idx == total_vehicles:
+            await session.commit()
+
+    sync_warn = (
+        f"Sincronizada com {photo_failures} falha(s) pontual(is) no download de fotos."
+        if photo_failures > 0
+        else None
+    )
+    rec = await reconcile_external_source(
+        session,
+        workspace_id,
+        source.id,
+        seen_external_ids=seen_ids,
+        complete_scan=True,
+        sync_status="synced",
+        sync_error=sync_warn,
+    )
+    await session.commit()
+    return {"status": "synced", **rec}
+
+
+async def cancel_external_source_sync(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    source_id: uuid.UUID,
+) -> CarrozExternalSyncCancelResponse:
+    """Cancela e destrava imediatamente uma sincronização na fila ou em execução."""
+    source = await get_external_source(session, workspace_id, source_id)
+    cancel_reason = "Sincronização cancelada manualmente pelo operador."
+    source.sync_status = "error"
+    source.sync_error = cancel_reason
+    source.sync_stage = None
+    source.sync_heartbeat_at = datetime.now(UTC)
+    session.add(source)
+
+    cancelled_code: str | None = None
+    if source.last_dev_task_id is not None:
+        try:
+            from src.slices.dev_tasks.models import (
+                DevTask,
+                DevTaskNote,
+                DevTaskNoteType,
+                DevTaskStatus,
+            )
+            from src.slices.dev_tasks.service import (
+                _resolve_agent_profile_for_resume,
+                dispatch_next_queued_dev_task,
+            )
+            from src.slices.terminal.service import rollback_spawned_agent_session
+
+            task = await session.get(DevTask, source.last_dev_task_id)
+            if (
+                task is not None
+                and task.workspace_id == workspace_id
+                and task.created_by_actor == "carroz:external_sources"
+                and task.status in (DevTaskStatus.PLANNED.value, DevTaskStatus.IN_PROGRESS.value)
+            ):
+                was_active = task.status == DevTaskStatus.IN_PROGRESS.value
+                if task.terminal_session_id and os.getenv("TESTING") != "1":
+                    try:
+                        await rollback_spawned_agent_session(
+                            workspace_id=workspace_id,
+                            session_id=task.terminal_session_id,
+                            task_code=task.code,
+                        )
+                    except Exception as exc:
+                        logger.warning("Falha ao encerrar sessão PTY ao cancelar %s: %s", task.code, exc)
+                task.status = DevTaskStatus.CANCELLED.value
+                task.dispatch_status = "cancelled"
+                task.dispatch_error = cancel_reason
+                task.terminal_session_id = None
+                task.updated_at = datetime.now(UTC)
+                session.add(
+                    DevTaskNote(
+                        task_id=task.id,
+                        author="carroz:operator",
+                        note_type=DevTaskNoteType.DECISION.value,
+                        content=cancel_reason,
+                    )
+                )
+                session.add(task)
+                cancelled_code = task.code
+                await session.flush()
+                if was_active and os.getenv("TESTING") != "1":
+                    freed_profile = _resolve_agent_profile_for_resume(
+                        None, task.agent_profile, task.assigned_agent
+                    )
+                    await dispatch_next_queued_dev_task(session, workspace_id, freed_profile)
+        except ImportError:
+            pass
+
+    await session.flush()
+    await session.refresh(source)
+    return CarrozExternalSyncCancelResponse(
+        source=await _build_external_source_response(session, source),
+        cancelled_dev_task_code=cancelled_code,
+        message=cancel_reason,
+    )
+
+
+async def sync_external_source_from_dev_task_terminal_state(
+    session: AsyncSession,
+    task_id: uuid.UUID,
+    *,
+    new_task_status: str,
+    reason: str | None = None,
+) -> int:
+    """Sincroniza `CarrozExternalSource.sync_status = 'error'` quando a DevTask falha/bloqueia."""
+    stmt = select(CarrozExternalSource).where(
+        CarrozExternalSource.last_dev_task_id == task_id,
+        CarrozExternalSource.sync_status.in_(["queued", "running"]),
+    )
+    rows = list((await session.execute(stmt)).scalars().all())
+    if not rows:
+        return 0
+    now = datetime.now(UTC)
+    err_msg = (reason or f"Tarefa '{new_task_status}' no App Agêntico.").strip()[:500]
+    for src in rows:
+        src.sync_status = "error"
+        src.sync_stage = None
+        src.sync_heartbeat_at = now
+        src.sync_error = err_msg
+        session.add(src)
+    await session.flush()
+    return len(rows)
+
+
+async def sweep_stalled_worker_external_syncs(session: AsyncSession) -> int:
+    """Aplica timeout de 5 min em jobs travados no extrator HTTP Worker Arq."""
+    now = datetime.now(UTC)
+    cutoff = now - timedelta(minutes=WORKER_HTTP_SYNC_TIMEOUT_MINUTES)
+    stmt = select(CarrozExternalSource).where(
+        CarrozExternalSource.sync_engine == "worker_http",
+        CarrozExternalSource.sync_status.in_(["queued", "running"]),
+    )
+    rows = list((await session.execute(stmt)).scalars().all())
+    timed_out = 0
+    for src in rows:
+        ref_dt = _ensure_utc(src.sync_heartbeat_at or src.sync_started_at or src.updated_at)
+        if ref_dt is None or ref_dt >= cutoff:
+            continue
+        src.sync_status = "error"
+        src.sync_stage = None
+        src.sync_heartbeat_at = now
+        src.sync_error = (
+            f"Tempo limite excedido ({WORKER_HTTP_SYNC_TIMEOUT_MINUTES} min) no extrator HTTP. "
+            "Tente sincronizar novamente."
+        )
+        session.add(src)
+        timed_out += 1
+    if timed_out > 0:
+        await session.flush()
+    return timed_out
 
 
 async def create_external_source(
@@ -2840,15 +3369,7 @@ async def update_external_source(
     session.add(source)
     await session.flush()
     await session.refresh(source)
-    codes_map = await _load_dev_task_codes_map(
-        session, {source.last_dev_task_id} if source.last_dev_task_id else set()
-    )
-    return map_external_source_to_response(
-        source,
-        last_dev_task_code=codes_map.get(source.last_dev_task_id)
-        if source.last_dev_task_id
-        else None,
-    )
+    return await _build_external_source_response(session, source)
 
 
 async def delete_external_source(
@@ -2907,15 +3428,7 @@ async def upsert_external_source_metadata(
     session.add(source)
     await session.flush()
     await session.refresh(source)
-    codes_map = await _load_dev_task_codes_map(
-        session, {source.last_dev_task_id} if source.last_dev_task_id else set()
-    )
-    return map_external_source_to_response(
-        source,
-        last_dev_task_code=codes_map.get(source.last_dev_task_id)
-        if source.last_dev_task_id
-        else None,
-    )
+    return await _build_external_source_response(session, source)
 
 
 async def _resolve_workspace_uploader_user_id(
@@ -3429,6 +3942,8 @@ async def reconcile_external_source(
     vehicles_count = await _recompute_external_source_count(session, source)
     source.sync_status = sync_status
     source.sync_error = sync_error.strip() if sync_error else None
+    source.sync_stage = None
+    source.sync_heartbeat_at = datetime.now(UTC)
     if sync_status == "synced":
         source.last_synced_at = datetime.now(UTC)
     session.add(source)
