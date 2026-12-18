@@ -8,6 +8,7 @@ import { Switch } from "@/components/ui/switch";
 import {
   carrozApi,
   formatCurrencyBRL,
+  formatVehicleUpper,
   type CarrozPessoaOption,
   type CarrozSale,
   type CarrozVehicle,
@@ -109,8 +110,8 @@ export const SaleCloseModal: React.FC<SaleCloseModalProps> = ({
       if (hasTradeIn) {
         const parsedYear = Number.parseInt(tradeYear, 10) || new Date().getFullYear();
         payload.trade_in = {
-          brand: tradeBrand.trim(),
-          model: tradeModel.trim(),
+          brand: formatVehicleUpper(tradeBrand).trim(),
+          model: formatVehicleUpper(tradeModel).trim(),
           manufacture_year: parsedYear,
           model_year: parsedYear,
           plate: tradePlate.trim().toUpperCase() || null,
@@ -138,7 +139,11 @@ export const SaleCloseModal: React.FC<SaleCloseModalProps> = ({
       onClose={onClose}
       size="lg"
       icon={<IconCash size={18} />}
-      title={vehicle ? `Vender — ${vehicle.brand} ${vehicle.model}` : "Vender"}
+      title={
+        vehicle
+          ? `Vender — ${formatVehicleUpper(vehicle.brand)} ${formatVehicleUpper(vehicle.model)}`
+          : "Vender"
+      }
       subtitle={vehicle ? `Pedido: ${formatCurrencyBRL(vehicle.asking_price_cents)}` : undefined}
       footer={
         <div className="flex justify-end gap-2 w-full">
@@ -287,16 +292,16 @@ export const SaleCloseModal: React.FC<SaleCloseModalProps> = ({
               <Input
                 required
                 value={tradeBrand}
-                onChange={(e) => setTradeBrand(e.target.value)}
-                placeholder="Marca"
-                className="h-9 text-xs"
+                onChange={(e) => setTradeBrand(formatVehicleUpper(e.target.value))}
+                placeholder="MARCA"
+                className="h-9 text-xs uppercase"
               />
               <Input
                 required
                 value={tradeModel}
-                onChange={(e) => setTradeModel(e.target.value)}
-                placeholder="Modelo"
-                className="h-9 text-xs"
+                onChange={(e) => setTradeModel(formatVehicleUpper(e.target.value))}
+                placeholder="MODELO"
+                className="h-9 text-xs uppercase"
               />
               <Input
                 type="number"

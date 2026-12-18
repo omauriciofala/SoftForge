@@ -10,6 +10,7 @@ Suporta execução híbrida e Controlador Único em Produção (`softforge-prod-
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -17,6 +18,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import time
 import unicodedata
 from datetime import datetime
 from pathlib import Path
@@ -737,47 +739,293 @@ asyncio.run(run())
     return 0, data
 
 
+def _split_and_segments(verify_cmd: str) -> list[str] | None:
+    """Divide `cmd1 && cmd2` em segmentos se não houver operadores shell complexos."""
+    if not verify_cmd or "\n" in verify_cmd:
+        return None
+    segments: list[str] = []
+    buf: list[str] = []
+    in_single = False
+    in_double = False
+    i = 0
+    n = len(verify_cmd)
+    while i < n:
+        ch = verify_cmd[i]
+        if ch == "\\" and not in_single and i + 1 < n:
+            buf.append(ch)
+            buf.append(verify_cmd[i + 1])
+            i += 2
+            continue
+        if ch == "'" and not in_double:
+            in_single = not in_single
+            buf.append(ch)
+            i += 1
+            continue
+        if ch == '"' and not in_single:
+            in_double = not in_double
+            buf.append(ch)
+            i += 1
+            continue
+        if not in_single and not in_double:
+            if ch in (";", "|", "<", ">", "`"):
+                return None
+            if ch == "$" and i + 1 < n and verify_cmd[i + 1] == "(":
+                return None
+            if ch == "&":
+                if i + 1 < n and verify_cmd[i + 1] == "&":
+                    seg = "".join(buf).strip()
+                    if seg:
+                        segments.append(seg)
+                    buf = []
+                    i += 2
+                    continue
+                return None
+        buf.append(ch)
+        i += 1
+    tail = "".join(buf).strip()
+    if tail:
+        segments.append(tail)
+    return segments or None
+
+
+def _parse_verify_segment(segment_cmd: str) -> tuple[bool, str, str]:
+    """Detecta chamada direta a `verify.py` e extrai `(is_verify_py, mode, test_db)`."""
+    try:
+        tokens = shlex.split(segment_cmd)
+    except ValueError:
+        return False, "full", "auto"
+    if not tokens:
+        return False, "full", "auto"
+
+    verify_idx = -1
+    for idx, tok in enumerate(tokens):
+        if tok == "verify.py" or tok.endswith("/verify.py") or tok.endswith("\\verify.py"):
+            verify_idx = idx
+            break
+    if verify_idx == -1:
+        return False, "full", "auto"
+
+    mode = "full"
+    test_db = "auto"
+    i = verify_idx + 1
+    while i < len(tokens):
+        tok = tokens[i]
+        if tok == "--mode" and i + 1 < len(tokens):
+            mode = tokens[i + 1].strip().lower()
+            i += 2
+            continue
+        if tok.startswith("--mode="):
+            mode = tok.split("=", 1)[1].strip().lower()
+            i += 1
+            continue
+        if tok == "--test-db" and i + 1 < len(tokens):
+            test_db = tokens[i + 1].strip().lower()
+            i += 2
+            continue
+        if tok.startswith("--test-db="):
+            test_db = tok.split("=", 1)[1].strip().lower()
+            i += 1
+            continue
+        if tok == "--base" or tok.startswith("--base="):
+            # `--base` customizado altera o universo do diff; executar diretamente
+            return False, "full", "auto"
+        i += 1
+
+    if mode not in ("full", "smart"):
+        mode = "full"
+    if test_db not in ("auto", "postgres", "sqlite"):
+        test_db = "auto"
+    return True, mode, test_db
+
+
+def check_verify_receipt_for_segment(
+    repo_dir: Path,
+    segment_cmd: str,
+    max_age_seconds: int = 3600,
+) -> dict | None:
+    """Valida se existe recibo fresco de `verify.py` para o commit `HEAD` limpo atual."""
+    is_verify, req_mode, req_db = _parse_verify_segment(segment_cmd)
+    if not is_verify:
+        return None
+    try:
+        st = subprocess.run(
+            ["git", "-C", str(repo_dir), "status", "--porcelain"],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=5,
+        )
+        if st.returncode != 0 or st.stdout.strip():
+            return None
+        head_res = subprocess.run(
+            ["git", "-C", str(repo_dir), "rev-parse", "HEAD"],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=5,
+        )
+        tree_res = subprocess.run(
+            ["git", "-C", str(repo_dir), "rev-parse", "HEAD^{tree}"],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=5,
+        )
+        if head_res.returncode != 0 or tree_res.returncode != 0:
+            return None
+        commit_sha = head_res.stdout.strip()
+        tree_hash = tree_res.stdout.strip()
+        if not commit_sha or not tree_hash:
+            return None
+    except Exception:
+        return None
+
+    receipts_dir = Path(os.environ.get("SOFTFORGE_VERIFY_RECEIPTS_DIR", "/tmp/softforge-verify-receipts"))
+    key = hashlib.sha256(str(repo_dir.resolve()).encode("utf-8")).hexdigest()[:16]
+    receipt_file = receipts_dir / f"{key}.json"
+    if not receipt_file.is_file():
+        return None
+
+    try:
+        loaded = json.loads(receipt_file.read_text(encoding="utf-8"))
+        entries = loaded.get("entries") if isinstance(loaded, dict) else None
+        if not isinstance(entries, list):
+            return None
+    except Exception:
+        return None
+
+    now_ts = time.time()
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        if entry.get("commit_sha") != commit_sha or entry.get("tree_hash") != tree_hash:
+            continue
+        passed_at = entry.get("passed_at")
+        if not isinstance(passed_at, (int, float)):
+            continue
+        age_s = now_ts - float(passed_at)
+        if age_s < 0 or age_s > max_age_seconds:
+            continue
+        entry_mode = str(entry.get("mode") or "")
+        entry_db = str(entry.get("test_db") or "")
+        if req_mode == "smart":
+            if entry_mode not in ("full", "smart"):
+                continue
+        elif entry_mode != "full":
+            continue
+        if req_db == "postgres":
+            if entry_db != "postgres":
+                continue
+        elif entry_db not in ("postgres", "sqlite"):
+            continue
+        matched = dict(entry)
+        matched["age_seconds"] = int(round(age_s))
+        matched["short_sha"] = commit_sha[:7]
+        return matched
+    return None
+
+
 def _run_host_verification(
     container: str,
     env_flags: list[str],
     task_ref: str,
     verify_cmd: str,
+    *,
+    force_verify: bool = False,
+    repo_dir: Path | None = None,
 ) -> tuple[bool, str]:
-    print(f"🔍 Executando verificação no host ({root_dir}): {verify_cmd}")
-    v_res = subprocess.run(
-        verify_cmd,
-        shell=True,
-        cwd=str(root_dir),
-        capture_output=True,
-        text=True,
-    )
-    combined_out = ((v_res.stdout or "") + "\n" + (v_res.stderr or "")).strip()
-    preview = combined_out[:900] if combined_out else "(sem saída)"
+    exec_root = repo_dir or root_dir
+    segments = None if force_verify else _split_and_segments(verify_cmd)
+    outputs: list[str] = []
 
-    if v_res.returncode != 0:
-        note_content = f"Verificação estrita no host FALHOU (código {v_res.returncode}):\n{preview}"
-        subprocess.run(
-            ["docker", "exec"]
-            + env_flags
-            + [
-                "-w",
-                "/app",
-                container,
-                "python",
-                "-m",
-                "src.slices.dev_tasks.cli",
-                "note",
-                task_ref,
-                "--author",
-                "System/Guardrail",
-                "--type",
-                "verification",
-                "--content",
-                note_content,
-            ]
+    if segments:
+        for seg in segments:
+            receipt = check_verify_receipt_for_segment(root_dir, seg)
+            if receipt is not None:
+                reuse_msg = (
+                    f"♻️ Reaproveitando verificação aprovada para commit {receipt['short_sha']} "
+                    f"(mode={receipt['mode']}, db={receipt['test_db']}, há {receipt['age_seconds']}s): {seg}"
+                )
+                print(reuse_msg)
+                outputs.append(reuse_msg)
+                continue
+
+            print(f"🔍 Executando verificação no host ({exec_root}): {seg}")
+            s_res = subprocess.run(
+                seg,
+                shell=True,
+                cwd=str(exec_root),
+                capture_output=True,
+                text=True,
+            )
+            seg_out = ((s_res.stdout or "") + "\n" + (s_res.stderr or "")).strip()
+            if seg_out:
+                outputs.append(seg_out)
+            if s_res.returncode != 0:
+                combined_fail = "\n".join(outputs).strip()
+                preview = (seg_out or combined_fail)[:900] or "(sem saída)"
+                note_content = f"Verificação estrita no host FALHOU (código {s_res.returncode}):\n{preview}"
+                subprocess.run(
+                    ["docker", "exec"]
+                    + env_flags
+                    + [
+                        "-w",
+                        "/app",
+                        container,
+                        "python",
+                        "-m",
+                        "src.slices.dev_tasks.cli",
+                        "note",
+                        task_ref,
+                        "--author",
+                        "System/Guardrail",
+                        "--type",
+                        "verification",
+                        "--content",
+                        note_content,
+                    ]
+                )
+                print(f"❌ Verificação falhou (código {s_res.returncode}):\n{preview}", file=sys.stderr)
+                return False, combined_fail
+
+        combined_out = "\n".join(outputs).strip()
+        preview = combined_out[:900] if combined_out else "(sem saída)"
+    else:
+        print(f"🔍 Executando verificação no host ({exec_root}): {verify_cmd}")
+        v_res = subprocess.run(
+            verify_cmd,
+            shell=True,
+            cwd=str(exec_root),
+            capture_output=True,
+            text=True,
         )
-        print(f"❌ Verificação falhou (código {v_res.returncode}):\n{preview}", file=sys.stderr)
-        return False, combined_out
+        combined_out = ((v_res.stdout or "") + "\n" + (v_res.stderr or "")).strip()
+        preview = combined_out[:900] if combined_out else "(sem saída)"
+
+        if v_res.returncode != 0:
+            note_content = f"Verificação estrita no host FALHOU (código {v_res.returncode}):\n{preview}"
+            subprocess.run(
+                ["docker", "exec"]
+                + env_flags
+                + [
+                    "-w",
+                    "/app",
+                    container,
+                    "python",
+                    "-m",
+                    "src.slices.dev_tasks.cli",
+                    "note",
+                    task_ref,
+                    "--author",
+                    "System/Guardrail",
+                    "--type",
+                    "verification",
+                    "--content",
+                    note_content,
+                ]
+            )
+            print(f"❌ Verificação falhou (código {v_res.returncode}):\n{preview}", file=sys.stderr)
+            return False, combined_out
 
     note_content = f"Verificação estrita no host APROVADA (código 0):\n{preview[:500]}"
     subprocess.run(
@@ -837,6 +1085,10 @@ def _run_via_docker(container: str, argv: list[str], env_mode: str) -> int:
                     resolved_argv[idx] = f"--commit={resolved_sha}"
         argv = resolved_argv
 
+    force_verify = "--force-verify" in argv
+    if force_verify:
+        argv = [tok for tok in argv if tok != "--force-verify"]
+
     if subcmd in ("submit", "complete") and "--no-verify" not in argv and "--skip-verify" not in argv:
         task_ref, _ = _extract_task_ref_and_option(argv, ())
         if task_ref:
@@ -844,7 +1096,14 @@ def _run_via_docker(container: str, argv: list[str], env_mode: str) -> int:
             if task_data:
                 verify_cmd = (task_data.get("verification_command") or "").strip()
                 if verify_cmd:
-                    ok, host_verify_output = _run_host_verification(container, env_flags, task_ref, verify_cmd)
+                    ok, host_verify_output = _run_host_verification(
+                        container,
+                        env_flags,
+                        task_ref,
+                        verify_cmd,
+                        force_verify=force_verify,
+                        repo_dir=task_repo_dir,
+                    )
                     if not ok:
                         return 1
                     argv = list(argv) + ["--no-verify"]

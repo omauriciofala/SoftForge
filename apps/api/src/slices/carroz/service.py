@@ -37,6 +37,11 @@ from src.slices.carroz.models import (
     CarrozVehicleCost,
     CarrozVehiclePhoto,
 )
+from src.slices.carroz.normalization import (
+    normalize_vehicle_brand,
+    normalize_vehicle_model,
+    normalize_vehicle_version,
+)
 from src.slices.carroz.schemas import (
     CarrozAdminStoreRow,
     CarrozExternalPhotoBackfillResponse,
@@ -354,8 +359,10 @@ async def list_vehicles(
     if brand and brand.strip():
         norm_brand = _normalize_brand_label(brand)
         brand_variants = {brand.strip().lower(), norm_brand.lower()}
-        if norm_brand == "Citroën":
+        if norm_brand == "CITROËN":
             brand_variants.add("citroen")
+        if norm_brand == "MERCEDES-BENZ":
+            brand_variants.add("mercedes")
         stmt = stmt.where(func.lower(CarrozVehicle.brand).in_(brand_variants))
     if origin == "own":
         stmt = stmt.where(CarrozVehicle.external_source_id.is_(None))
@@ -400,8 +407,8 @@ async def create_vehicle(
         status=req.status,
         vehicle_type=req.vehicle_type,
         brand=brand,
-        model=req.model.strip(),
-        version=req.version.strip() if req.version else None,
+        model=normalize_vehicle_model(req.model),
+        version=normalize_vehicle_version(req.version),
         manufacture_year=req.manufacture_year,
         model_year=req.model_year,
         color=req.color.strip() if req.color else None,
@@ -446,7 +453,11 @@ async def update_vehicle(
 
     for field, value in data.items():
         if field == "brand" and isinstance(value, str):
-            value = _normalize_brand_label(value)
+            value = normalize_vehicle_brand(value)
+        elif field == "model" and isinstance(value, str):
+            value = normalize_vehicle_model(value)
+        elif field == "version":
+            value = normalize_vehicle_version(value) if isinstance(value, str) else None
         elif field == "plate" and isinstance(value, str):
             value = value.strip().upper() or None
         elif field == "chassis" and isinstance(value, str):
@@ -658,7 +669,11 @@ async def delete_vehicle_cost(
 def _format_vehicle_label(vehicle: CarrozVehicle | None) -> str | None:
     if vehicle is None:
         return None
-    parts = [vehicle.brand, vehicle.model, str(vehicle.model_year)]
+    parts = [
+        normalize_vehicle_brand(vehicle.brand),
+        normalize_vehicle_model(vehicle.model),
+        str(vehicle.model_year),
+    ]
     return " ".join(p for p in parts if p)
 
 
@@ -1239,10 +1254,13 @@ async def close_vehicle_sale(
 
     if req.trade_in is not None:
         ti = req.trade_in
+        ti_brand = normalize_vehicle_brand(ti.brand)
+        ti_model = normalize_vehicle_model(ti.model)
+        ti_version = normalize_vehicle_version(ti.version)
         ti_slug = await generate_unique_slug(
             session,
             CarrozVehicle,
-            raw_value=f"{ti.brand}-{ti.model}-{ti.model_year}",
+            raw_value=f"{ti_brand}-{ti_model}-{ti.model_year}",
             scope_filters=(CarrozVehicle.store_id == vehicle.store_id,),
             fallback="veiculo-troca",
             max_length=180,
@@ -1253,9 +1271,9 @@ async def close_vehicle_sale(
             slug=ti_slug,
             status="preparation",
             vehicle_type=ti.vehicle_type,
-            brand=ti.brand.strip(),
-            model=ti.model.strip(),
-            version=ti.version.strip() if ti.version else None,
+            brand=ti_brand,
+            model=ti_model,
+            version=ti_version,
             manufacture_year=ti.manufacture_year,
             model_year=ti.model_year,
             color=ti.color.strip() if ti.color else None,
@@ -1284,71 +1302,8 @@ async def close_vehicle_sale(
 # ---------------------------------------------------------------------------
 
 
-_BRAND_CANONICAL_MAP: dict[str, str] = {
-    "BYD": "BYD",
-    "GWM": "GWM",
-    "BMW": "BMW",
-    "RAM": "RAM",
-    "JAC": "JAC",
-    "MINI": "MINI",
-    "EFFA": "EFFA",
-    "KIA": "KIA",
-    "VW": "VW",
-    "GM": "GM",
-    "CAOA CHERY": "CAOA CHERY",
-    "MG": "MG",
-    "DAF": "DAF",
-    "MAN": "MAN",
-    "LAND ROVER": "Land Rover",
-    "MERCEDES-BENZ": "Mercedes-Benz",
-    "MERCEDES": "Mercedes-Benz",
-    "CITROEN": "Citroën",
-    "CITROËN": "Citroën",
-    "VOLKSWAGEN": "Volkswagen",
-    "CHEVROLET": "Chevrolet",
-    "FIAT": "Fiat",
-    "FORD": "Ford",
-    "HONDA": "Honda",
-    "HYUNDAI": "Hyundai",
-    "TOYOTA": "Toyota",
-    "JEEP": "Jeep",
-    "NISSAN": "Nissan",
-    "RENAULT": "Renault",
-    "PEUGEOT": "Peugeot",
-    "MITSUBISHI": "Mitsubishi",
-    "VOLVO": "Volvo",
-    "AUDI": "Audi",
-    "CHERY": "Chery",
-    "SUZUKI": "Suzuki",
-    "SUBARU": "Subaru",
-    "PORSCHE": "Porsche",
-    "LEXUS": "Lexus",
-    "DODGE": "Dodge",
-    "CHRYSLER": "Chrysler",
-    "IVECO": "Iveco",
-    "SCANIA": "Scania",
-    "YAMAHA": "Yamaha",
-    "KAWASAKI": "Kawasaki",
-    "HARLEY-DAVIDSON": "Harley-Davidson",
-    "TRIUMPH": "Triumph",
-    "DUCATI": "Ducati",
-    "ROYAL ENFIELD": "Royal Enfield",
-    "SHINERAY": "Shineray",
-    "HAOJUE": "Haojue",
-    "BAJAJ": "Bajaj",
-}
-
-
 def _normalize_brand_label(raw: str) -> str:
-    clean = " ".join((raw or "").strip().split())
-    if not clean:
-        return ""
-    mapped = _BRAND_CANONICAL_MAP.get(clean.upper())
-    if mapped is not None:
-        return mapped[:80]
-    if clean.isupper() or clean.islower():
-        return clean.title()[:80]
-    return clean[:80]
+    return normalize_vehicle_brand(raw)
 
 
 def _map_public_store_card(store: CarrozStore, available_count: int = 0) -> CarrozPublicStoreCard:
@@ -1449,8 +1404,10 @@ async def get_public_marketplace(
     if brand and brand.strip():
         norm_brand = _normalize_brand_label(brand)
         brand_variants = {brand.strip().lower(), norm_brand.lower()}
-        if norm_brand == "Citroën":
+        if norm_brand == "CITROËN":
             brand_variants.add("citroen")
+        if norm_brand == "MERCEDES-BENZ":
+            brand_variants.add("mercedes")
         stmt = stmt.where(func.lower(CarrozVehicle.brand).in_(brand_variants))
     if city and city.strip():
         stmt = stmt.where(func.lower(func.coalesce(CarrozStore.city, "")) == city.strip().lower())
@@ -3053,8 +3010,8 @@ async def upsert_external_vehicle(
             code="EXTERNAL_ID_REQUIRED",
         )
 
-    brand = _normalize_brand_label(str(payload.get("brand") or ""))[:80]
-    model = str(payload.get("model") or "").strip()[:120]
+    brand = normalize_vehicle_brand(str(payload.get("brand") or ""))
+    model = normalize_vehicle_model(str(payload.get("model") or ""))
     if not brand or not model:
         raise AppException(
             message="Informe marca e modelo do veículo captado.",
@@ -3071,7 +3028,9 @@ async def upsert_external_vehicle(
     if vehicle_type not in ("carros", "motos", "caminhoes"):
         vehicle_type = "carros"
 
-    version = str(payload.get("version") or "").strip()[:160] or None
+    version = normalize_vehicle_version(
+        str(payload.get("version")) if payload.get("version") is not None else None
+    )
     color = str(payload.get("color") or "").strip()[:60] or None
     fuel = str(payload.get("fuel") or "").strip()[:60] or None
     transmission = str(payload.get("transmission") or "").strip()[:60] or None

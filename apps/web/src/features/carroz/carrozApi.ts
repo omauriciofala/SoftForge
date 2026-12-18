@@ -726,3 +726,17 @@ export const carrozApi = {
     return res.data?.persons || [];
   },
 };
+
+export function formatVehicleUpper(value?: string | null): string {
+  return (value || "").toLocaleUpperCase("pt-BR");
+}
+
+export function formatVehicleTitle(vehicle: {
+  brand: string;
+  model: string;
+  version?: string | null;
+}): string {
+  const base = `${formatVehicleUpper(vehicle.brand)} ${formatVehicleUpper(vehicle.model)}`.trim();
+  const ver = vehicle.version ? formatVehicleUpper(vehicle.version).trim() : "";
+  return ver ? `${base} ${ver}` : base;
+}

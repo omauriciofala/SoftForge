@@ -21,6 +21,8 @@ import {
   carrozApi,
   formatCurrencyBRL,
   formatKm,
+  formatVehicleTitle,
+  formatVehicleUpper,
   type CarrozAdminStoreRow,
   type CarrozExternalSource,
   type CarrozLead,
@@ -351,10 +353,7 @@ export const CarrozView: React.FC<CarrozViewProps> = ({
                   {filteredVehicles.map((veh) => (
                     <tr key={veh.id} className="border-b border-border/60 last:border-0">
                       <td className="py-2 px-3 font-medium">
-                        <div>
-                          {veh.brand} {veh.model}
-                          {veh.version ? ` ${veh.version}` : ""}
-                        </div>
+                        <div className="uppercase">{formatVehicleTitle(veh)}</div>
                         {veh.external_source_id && (
                           <div className="flex items-center gap-1.5 text-[11px] font-normal text-muted-foreground mt-0.5">
                             <span>
@@ -491,7 +490,9 @@ export const CarrozView: React.FC<CarrozViewProps> = ({
               <tbody>
                 {sales.map((s) => (
                   <tr key={s.id} className="border-b border-border/60 last:border-0">
-                    <td className="py-2 px-3 font-medium">{s.vehicle_label || "-"}</td>
+                    <td className="py-2 px-3 font-medium uppercase">
+                      {s.vehicle_label ? formatVehicleUpper(s.vehicle_label) : "-"}
+                    </td>
                     <td className="py-2 px-3">{s.buyer_name || "-"}</td>
                     <td className="py-2 px-3 text-right font-semibold tabular-nums">
                       {formatCurrencyBRL(s.sale_price_cents)}
@@ -503,9 +504,17 @@ export const CarrozView: React.FC<CarrozViewProps> = ({
                       {formatCurrencyBRL(s.net_margin_cents)}
                     </td>
                     <td className="py-2 px-3">
-                      {s.trade_in_vehicle
-                        ? `${s.trade_in_vehicle.brand} ${s.trade_in_vehicle.model} (Preparação)`
-                        : "Não"}
+                      {s.trade_in_vehicle ? (
+                        <>
+                          <span className="uppercase">
+                            {formatVehicleUpper(s.trade_in_vehicle.brand)}{" "}
+                            {formatVehicleUpper(s.trade_in_vehicle.model)}
+                          </span>{" "}
+                          (Preparação)
+                        </>
+                      ) : (
+                        "Não"
+                      )}
                     </td>
                   </tr>
                 ))}
@@ -679,7 +688,7 @@ export const CarrozView: React.FC<CarrozViewProps> = ({
         onSold={(sale) => {
           if (sale.trade_in_vehicle) {
             setNotice(
-              `Venda confirmada. Veículo na troca (${sale.trade_in_vehicle.brand} ${sale.trade_in_vehicle.model}) entrou no estoque em Preparação.`
+              `Venda confirmada. Veículo na troca (${formatVehicleUpper(sale.trade_in_vehicle.brand)} ${formatVehicleUpper(sale.trade_in_vehicle.model)}) entrou no estoque em Preparação.`
             );
           } else {
             setNotice("Venda confirmada com sucesso.");

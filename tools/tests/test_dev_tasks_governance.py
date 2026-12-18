@@ -537,3 +537,214 @@ def test_satellite_manifest_repo_resolution_gate_and_commit_hook(tmp_path: Path,
     assert seen_cmds and str(ROOT_DIR / "tools" / "scripts" / "dev_tasks.py") in seen_cmds[0]
 
 
+def test_verify_smart_scope_and_head_receipt_governance(tmp_path: Path, monkeypatch) -> None:
+    """Valida escopo `--mode smart` no verify.py e recibo por commit HEAD limpo no submit."""
+    import shutil
+    import time
+
+    verify_mod = _load_module("verify_governance_mod", ROOT_DIR / "tools" / "scripts" / "verify.py")
+
+    # 1. Regras conservadoras de compute_smart_scope
+    assert verify_mod.compute_smart_scope([])["mode"] == "full"
+
+    tools_only = verify_mod.compute_smart_scope(["tools/scripts/verify.py", "scripts/sf-atualiza-prod.sh"])
+    assert tools_only["mode"] == "smart"
+    assert tools_only["run_tooling"] is True
+    assert tools_only["run_backend_full"] is False
+    assert tools_only["run_frontend_full"] is False
+
+    one_slice = verify_mod.compute_smart_scope(["apps/api/src/slices/carroz/service.py"])
+    assert one_slice["mode"] == "smart"
+    assert one_slice["backend_slices"] == ["src/slices/carroz"]
+    assert one_slice["run_openapi"] is True
+    assert one_slice["run_migrations"] is True
+    assert one_slice["run_frontend_full"] is False
+
+    core_api = verify_mod.compute_smart_scope(["apps/api/src/core/security.py"])
+    assert core_api["run_backend_full"] is True
+
+    one_feat = verify_mod.compute_smart_scope(["apps/web/src/features/dev_tasks/DevTasksView.tsx"])
+    assert one_feat["mode"] == "smart"
+    assert one_feat["frontend_targets"] == ["src/features/dev_tasks"]
+    assert one_feat["run_backend_full"] is False
+
+    shared_ui = verify_mod.compute_smart_scope(["apps/web/src/components/ui/button.tsx"])
+    assert shared_ui["run_frontend_full"] is True
+
+    # 2. Divisão segura de segmentos && em dev_tasks
+    assert dev_tasks._split_and_segments("bash -n a.sh && python3 tools/scripts/verify.py") == [
+        "bash -n a.sh",
+        "python3 tools/scripts/verify.py",
+    ]
+    assert dev_tasks._split_and_segments("a.sh || b.sh") is None
+    assert dev_tasks._split_and_segments("echo ok; python3 tools/scripts/verify.py") is None
+
+    # 3. Recibo por HEAD (via monkeypatch portável para funcionar também no container slim sem git)
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    receipts_dir = tmp_path / "receipts"
+    monkeypatch.setenv("SOFTFORGE_VERIFY_RECEIPTS_DIR", str(receipts_dir))
+
+    git_state = {"clean": True, "commit": "1111111111111111111111111111111111111111", "tree": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}
+    monkeypatch.setattr(
+        verify_mod,
+        "get_git_clean_state",
+        lambda _repo: (git_state["clean"], git_state["commit"], git_state["tree"]),
+    )
+
+    def fake_git_run(cmd, **_kwargs):
+        class _Res:
+            def __init__(self, rc: int, stdout: str):
+                self.returncode = rc
+                self.stdout = stdout
+
+        if cmd[:3] == ["git", "-C", str(repo)]:
+            sub = cmd[3:]
+            if sub == ["status", "--porcelain"]:
+                return _Res(0, "" if git_state["clean"] else " M README.md\n")
+            if sub == ["rev-parse", "HEAD"]:
+                return _Res(0, git_state["commit"] + "\n")
+            if sub == ["rev-parse", "HEAD^{tree}"]:
+                return _Res(0, git_state["tree"] + "\n")
+        return _Res(1, "")
+
+    monkeypatch.setattr(dev_tasks.subprocess, "run", fake_git_run)
+
+    # Recibo smart NÃO satisfaz --mode full
+    assert verify_mod.write_verify_receipt(repo, mode="smart", test_db="sqlite", duration_s=5.0) is not None
+    assert dev_tasks.check_verify_receipt_for_segment(repo, "python3 tools/scripts/verify.py") is None
+    assert dev_tasks.check_verify_receipt_for_segment(repo, "python3 tools/scripts/verify.py --mode smart") is not None
+
+    # Recibo full em sqlite satisfaz default/auto, mas NÃO satisfaz --test-db postgres
+    receipt_path = verify_mod.write_verify_receipt(repo, mode="full", test_db="sqlite", duration_s=12.3)
+    assert receipt_path is not None and receipt_path.is_file()
+    matched = dev_tasks.check_verify_receipt_for_segment(repo, "python3 tools/scripts/verify.py")
+    assert matched is not None and matched["mode"] == "full"
+    assert dev_tasks.check_verify_receipt_for_segment(repo, "python3 tools/scripts/verify.py --test-db postgres") is None
+
+    # Working tree sujo invalida recibo e impede nova gravação
+    git_state["clean"] = False
+    assert dev_tasks.check_verify_receipt_for_segment(repo, "python3 tools/scripts/verify.py") is None
+    assert verify_mod.write_verify_receipt(repo, mode="full", test_db="sqlite", duration_s=1.0) is None
+
+    # Novo commit sem recibo próprio invalida recibo do commit anterior
+    git_state["clean"] = True
+    git_state["commit"] = "2222222222222222222222222222222222222222"
+    git_state["tree"] = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    assert dev_tasks.check_verify_receipt_for_segment(repo, "python3 tools/scripts/verify.py") is None
+
+    # TTL expirado invalida recibo
+    verify_mod.write_verify_receipt(repo, mode="full", test_db="postgres", duration_s=20.0)
+    assert dev_tasks.check_verify_receipt_for_segment(
+        repo, "python3 tools/scripts/verify.py --test-db postgres", max_age_seconds=60
+    ) is not None
+    now_base = time.time()
+    monkeypatch.setattr(dev_tasks.time, "time", lambda: now_base + 7200)
+    assert dev_tasks.check_verify_receipt_for_segment(
+        repo, "python3 tools/scripts/verify.py --test-db postgres", max_age_seconds=3600
+    ) is None
+
+    # Validação end-to-end real com git binário quando disponível (host agy1)
+    if shutil.which("git"):
+        monkeypatch.undo()
+        monkeypatch.setenv("SOFTFORGE_VERIFY_RECEIPTS_DIR", str(tmp_path / "receipts_real"))
+        real_repo = tmp_path / "real_repo"
+        real_repo.mkdir()
+        subprocess.run(["git", "-C", str(real_repo), "init"], check=True, capture_output=True)
+        subprocess.run(["git", "-C", str(real_repo), "config", "user.email", "test@sf.local"], check=True, capture_output=True)
+        subprocess.run(["git", "-C", str(real_repo), "config", "user.name", "Test"], check=True, capture_output=True)
+        (real_repo / "README.md").write_text("v1\n", encoding="utf-8")
+        subprocess.run(["git", "-C", str(real_repo), "add", "-A"], check=True, capture_output=True)
+        subprocess.run(["git", "-C", str(real_repo), "commit", "-m", "init"], check=True, capture_output=True)
+        assert verify_mod.write_verify_receipt(real_repo, mode="full", test_db="sqlite", duration_s=9.1) is not None
+        assert dev_tasks.check_verify_receipt_for_segment(real_repo, "python3 tools/scripts/verify.py") is not None
+
+
+def test_sf_atualiza_prod_runtime_diff_and_excludes(tmp_path: Path, monkeypatch) -> None:
+    """Valida --exclude=node_modules/, --force-rebuild e detecção runtime vs governança em sf-atualiza-prod.sh."""
+    import os
+    import shutil
+
+    script_path = ROOT_DIR / "scripts" / "sf-atualiza-prod.sh"
+    script_text = script_path.read_text(encoding="utf-8")
+    assert '"--exclude=node_modules/"' in script_text
+    assert "--force-rebuild" in script_text
+    assert "sf_diff_touches_runtime" in script_text
+
+    fn_lines: list[str] = []
+    capturing = False
+    for line in script_text.splitlines():
+        if line.startswith("sf_diff_touches_runtime() {"):
+            capturing = True
+        if capturing:
+            fn_lines.append(line)
+            if line == "}":
+                break
+    assert fn_lines, "Função sf_diff_touches_runtime não encontrada"
+
+    harness = tmp_path / "check_runtime_diff.sh"
+    harness.write_text(
+        "\n".join(["#!/usr/bin/env bash", "set -euo pipefail", *fn_lines, 'sf_diff_touches_runtime "$@"']),
+        encoding="utf-8",
+    )
+
+    # 1. Teste determinístico via rsync stub (funciona no container slim e no host)
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    fake_rsync = bin_dir / "rsync"
+    fake_rsync.write_text(
+        "#!/usr/bin/env bash\nprintf '%s\\n' \"${FAKE_RSYNC_OUT:-}\"\n",
+        encoding="utf-8",
+    )
+    fake_rsync.chmod(0o755)
+
+    env_stub = os.environ.copy()
+    env_stub["PATH"] = f"{bin_dir}:{env_stub.get('PATH', '')}"
+
+    env_stub["FAKE_RSYNC_OUT"] = ".d..t...... apps/\n>f+++++++++ scripts/helper.sh\n>f..t...... tools/scripts/verify.py\n"
+    res_stub_non_runtime = subprocess.run(
+        ["bash", str(harness), str(tmp_path), str(tmp_path)],
+        capture_output=True,
+        text=True,
+        env=env_stub,
+    )
+    assert res_stub_non_runtime.returncode == 1
+
+    env_stub["FAKE_RSYNC_OUT"] = ".d..t...... apps/\n>f+++++++++ apps/api/src/main.py\n"
+    res_stub_runtime = subprocess.run(
+        ["bash", str(harness), str(tmp_path), str(tmp_path)],
+        capture_output=True,
+        text=True,
+        env=env_stub,
+    )
+    assert res_stub_runtime.returncode == 0
+
+    # 2. Teste real com rsync quando disponível no host
+    if shutil.which("rsync"):
+        src = tmp_path / "dev"
+        dst = tmp_path / "prod"
+        (src / "scripts").mkdir(parents=True)
+        (dst / "scripts").mkdir(parents=True)
+        (src / "scripts" / "helper.sh").write_text("echo v2\n", encoding="utf-8")
+        (dst / "scripts" / "helper.sh").write_text("echo v1\n", encoding="utf-8")
+        (src / "apps" / "web" / "node_modules" / "pkg").mkdir(parents=True)
+        (src / "apps" / "web" / "node_modules" / "pkg" / "index.js").write_text("1", encoding="utf-8")
+
+        res_scripts = subprocess.run(
+            ["bash", str(harness), str(src), str(dst), "--exclude=node_modules/"],
+            capture_output=True,
+            text=True,
+        )
+        assert res_scripts.returncode == 1
+
+        (src / "apps" / "api" / "src").mkdir(parents=True)
+        (src / "apps" / "api" / "src" / "main.py").write_text("# runtime\n", encoding="utf-8")
+        res_runtime = subprocess.run(
+            ["bash", str(harness), str(src), str(dst), "--exclude=node_modules/"],
+            capture_output=True,
+            text=True,
+        )
+        assert res_runtime.returncode == 0
+
+
+
