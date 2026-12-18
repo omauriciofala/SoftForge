@@ -37,7 +37,7 @@ const DEFAULT_OPTIONS: ToolboxContaAzulImportOptions = {
   import_cost_centers: true,
   import_payables: true,
   import_receivables: true,
-  period_mode: "last_year",
+  period_mode: "all",
   date_from: null,
   date_to: null,
   status_filter: "all",
@@ -113,12 +113,14 @@ export const ContaAzulImportWizardDialog: React.FC<ContaAzulImportWizardDialogPr
   const [dateToBr, setDateToBr] = useState("");
   const [previewData, setPreviewData] = useState<ToolboxContaAzulPreviewResponse | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [seedDefaultApplied, setSeedDefaultApplied] = useState(false);
 
   useEffect(() => {
     if (!open) return;
     setErrorMsg(null);
     setPreviewData(null);
     setStep(1);
+    setSeedDefaultApplied(false);
     if (initialConnectionId) {
       setSelectedConnectionId(initialConnectionId);
     }
@@ -152,6 +154,15 @@ export const ContaAzulImportWizardDialog: React.FC<ContaAzulImportWizardDialogPr
     () => resolveContaAzulCapabilities(validOAuthCfg?.capabilities),
     [validOAuthCfg]
   );
+
+  useEffect(() => {
+    if (!open || !validOAuthCfg || seedDefaultApplied) return;
+    setSeedDefaultApplied(true);
+    setOptions((prev) => ({
+      ...prev,
+      replace_seed_catalogs: Boolean(validOAuthCfg.financas_is_empty),
+    }));
+  }, [open, validOAuthCfg, seedDefaultApplied]);
 
   useEffect(() => {
     if (!open) return;
@@ -310,6 +321,7 @@ export const ContaAzulImportWizardDialog: React.FC<ContaAzulImportWizardDialogPr
                 type="button"
                 size="sm"
                 disabled={
+                  oauthCfgQuery.isLoading ||
                   !selectedConnectionId ||
                   !oauthConfigured ||
                   !caps.allow_import ||
@@ -420,7 +432,7 @@ export const ContaAzulImportWizardDialog: React.FC<ContaAzulImportWizardDialogPr
                   onChange={(val) =>
                     setOptions((prev) => ({
                       ...prev,
-                      period_mode: (val as ToolboxContaAzulImportOptions["period_mode"]) || "last_year",
+                      period_mode: (val as ToolboxContaAzulImportOptions["period_mode"]) || "all",
                     }))
                   }
                 />

@@ -119,6 +119,7 @@ export const ExternalSourcesPanel: React.FC<ExternalSourcesPanelProps> = ({
   const [urlsText, setUrlsText] = useState("");
   const [agentProfile, setAgentProfile] = useState<CarrozExternalAgentProfile>("agy");
   const [autoSyncDaily, setAutoSyncDaily] = useState(false);
+  const [isOwnStock, setIsOwnStock] = useState(false);
   const [submittingBatch, setSubmittingBatch] = useState(false);
   const [batchError, setBatchError] = useState<string | null>(null);
 
@@ -163,10 +164,12 @@ export const ExternalSourcesPanel: React.FC<ExternalSourcesPanelProps> = ({
         urls,
         agent_profile: agentProfile,
         auto_sync_daily: autoSyncDaily,
+        ...(isOwnStock ? { is_own_stock: true } : {}),
         dispatch_now: true,
       });
       setBatchModalOpen(false);
       setUrlsText("");
+      setIsOwnStock(false);
       onNotice?.(
         `${res.created.length} vitrine(s) cadastrada(s) e enfileirada(s) no App Agêntico.${
           res.skipped_urls.length > 0 ? ` (${res.skipped_urls.length} duplicada(s) ignorada(s)).` : ""
@@ -238,6 +241,18 @@ export const ExternalSourcesPanel: React.FC<ExternalSourcesPanelProps> = ({
     await carrozApi.updateExternalSource(workspaceId, source.id, {
       auto_sync_daily: nextValue,
     });
+    onRefresh();
+  };
+
+  const handleToggleOwnStock = async (source: CarrozExternalSource, nextValue: boolean) => {
+    await carrozApi.updateExternalSource(workspaceId, source.id, {
+      is_own_stock: nextValue,
+    });
+    onNotice?.(
+      nextValue
+        ? `Vitrine "${source.name || source.source_url}" marcada como Estoque Próprio.`
+        : `Vitrine "${source.name || source.source_url}" definida como Vitrine Parceira.`
+    );
     onRefresh();
   };
 
@@ -346,6 +361,7 @@ export const ExternalSourcesPanel: React.FC<ExternalSourcesPanelProps> = ({
                 <th className="py-2 px-3 font-medium">Contato Privado</th>
                 <th className="py-2 px-3 font-medium text-right">Veículos</th>
                 <th className="py-2 px-3 font-medium">Status</th>
+                <th className="py-2 px-3 font-medium">Estoque Próprio</th>
                 <th className="py-2 px-3 font-medium">Sync Diário</th>
                 <th className="py-2 px-3 font-medium">Agêntico</th>
                 <th className="py-2 px-3 w-12" />
@@ -359,8 +375,9 @@ export const ExternalSourcesPanel: React.FC<ExternalSourcesPanelProps> = ({
                 return (
                   <tr key={src.id} className="border-b border-border/60 last:border-0">
                     <td className="py-2.5 px-3">
-                      <div className="font-medium text-foreground">
-                        {src.name || "Aguardando captação"}
+                      <div className="flex flex-wrap items-center gap-1.5 font-medium text-foreground">
+                        <span>{src.name || "Aguardando captação"}</span>
+                        {src.is_own_stock && <StatusBadge variant="info">Estoque Próprio</StatusBadge>}
                       </div>
                       <div className="flex items-center gap-2 text-[11px] text-muted-foreground mt-0.5">
                         <a
@@ -416,6 +433,13 @@ export const ExternalSourcesPanel: React.FC<ExternalSourcesPanelProps> = ({
                           <p className="text-[11px] text-muted-foreground mt-1">{telemetry}</p>
                         ) : null;
                       })()}
+                    </td>
+                    <td className="py-2.5 px-3">
+                      <Switch
+                        checked={Boolean(src.is_own_stock)}
+                        aria-label={`Estoque Próprio ${src.name || src.source_url}`}
+                        onCheckedChange={(checked) => void handleToggleOwnStock(src, checked)}
+                      />
                     </td>
                     <td className="py-2.5 px-3">
                       <Switch
@@ -567,6 +591,20 @@ export const ExternalSourcesPanel: React.FC<ExternalSourcesPanelProps> = ({
               </div>
               <Switch checked={autoSyncDaily} onCheckedChange={setAutoSyncDaily} />
             </div>
+          </div>
+
+          <div className="flex items-center justify-between rounded-md border border-border px-3 py-2">
+            <div>
+              <p className="text-xs font-medium">Marcar como Estoque Próprio</p>
+              <p className="text-[11px] text-muted-foreground">
+                Veículos desta vitrine alimentam o Estoque Próprio da revenda (sem tratar como parceiro).
+              </p>
+            </div>
+            <Switch
+              checked={isOwnStock}
+              aria-label="Marcar como Estoque Próprio"
+              onCheckedChange={setIsOwnStock}
+            />
           </div>
         </form>
       </Modal>

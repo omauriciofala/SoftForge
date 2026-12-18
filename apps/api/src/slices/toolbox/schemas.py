@@ -177,6 +177,8 @@ class ToolboxContaAzulOAuthConfigRead(BaseModel):
     capabilities: ToolboxContaAzulCapabilities = Field(
         default_factory=ToolboxContaAzulCapabilities
     )
+    financas_entries_count: int = 0
+    financas_is_empty: bool = True
 
 
 class ToolboxContaAzulOAuthConfigUpsert(BaseModel):
@@ -189,6 +191,7 @@ class ToolboxContaAzulOAuthConfigUpsert(BaseModel):
 class ToolboxContaAzulOAuthAuthorizeRequest(BaseModel):
     connection_name: str | None = Field(default=None, max_length=160)
     return_path: str = Field(default="/tools/conexoes/conta-azul", max_length=255)
+    reconnect_connection_id: uuid.UUID | None = None
 
 
 class ToolboxContaAzulManualTokenCreate(BaseModel):
@@ -234,7 +237,7 @@ class ToolboxContaAzulImportOptions(BaseModel):
     import_cost_centers: bool = True
     import_payables: bool = True
     import_receivables: bool = True
-    period_mode: Literal["last_year", "all", "custom"] = "last_year"
+    period_mode: Literal["last_year", "all", "custom"] = "all"
     date_from: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
     date_to: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
     status_filter: Literal["all", "open", "paid"] = "all"

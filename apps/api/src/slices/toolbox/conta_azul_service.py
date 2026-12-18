@@ -244,6 +244,20 @@ async def ensure_conta_azul_enabled_and_capabilities(
     return caps
 
 
+async def _count_financas_entries(session: AsyncSession, workspace_id: uuid.UUID) -> int:
+    try:
+        fin_models = _load_slice_module("src.slices.financas.models", "Finanças")
+    except AppException:
+        return 0
+    FinancasEntry = getattr(fin_models, "FinancasEntry", None)
+    if FinancasEntry is None:
+        return 0
+    count_val = await session.scalar(
+        select(func.count(FinancasEntry.id)).where(FinancasEntry.workspace_id == workspace_id)
+    )
+    return int(count_val or 0)
+
+
 async def get_conta_azul_oauth_config(
     session: AsyncSession,
     workspace_id: uuid.UUID,
@@ -262,6 +276,7 @@ async def get_conta_azul_oauth_config(
     )
     saved_client_id = ws_cfg.client_id.strip() if ws_cfg and ws_cfg.client_id.strip() else None
     ws_configured = bool(ws_cfg and ws_cfg.is_enabled and saved_client_id and has_workspace_secret)
+    financas_entries_count = await _count_financas_entries(session, workspace_id)
     return ToolboxContaAzulOAuthConfigRead(
         server_configured=False,
         workspace_override_configured=ws_configured,
@@ -272,6 +287,8 @@ async def get_conta_azul_oauth_config(
         is_enabled=ws_cfg.is_enabled if ws_cfg else False,
         redirect_uri=resolve_conta_azul_redirect_uri(request),
         capabilities=parse_conta_azul_capabilities(ws_cfg.capabilities_json if ws_cfg else None),
+        financas_entries_count=financas_entries_count,
+        financas_is_empty=(financas_entries_count == 0),
     )
 
 
@@ -387,6 +404,8 @@ async def create_conta_azul_oauth_authorize(
     payload: ToolboxContaAzulOAuthAuthorizeRequest,
     request: Request | None = None,
 ) -> ToolboxContaAzulOAuthAuthorizeResponse:
+    if payload.reconnect_connection_id is not None:
+        await _get_erp_connection_or_404(session, workspace_id, payload.reconnect_connection_id)
     client_id, _, _ = await resolve_effective_conta_azul_oauth_credentials(session, workspace_id)
     redirect_uri = resolve_conta_azul_redirect_uri(request)
     url = build_conta_azul_authorize_url(
@@ -396,8 +415,64 @@ async def create_conta_azul_oauth_authorize(
         user_id=user_id,
         connection_name=payload.connection_name,
         return_path=payload.return_path,
+        reconnect_connection_id=payload.reconnect_connection_id,
     )
     return ToolboxContaAzulOAuthAuthorizeResponse(authorization_url=url, redirect_uri=redirect_uri)
+
+
+async def _find_existing_conta_azul_connection(
+    session: AsyncSession,
+    *,
+    workspace_id: uuid.UUID,
+    reconnect_connection_id: uuid.UUID | None,
+    external_company_id: str | None,
+    company_name: str | None,
+    custom_name: str,
+) -> ToolboxErpConnection | None:
+    if reconnect_connection_id is not None:
+        conn = (
+            await session.scalars(
+                select(ToolboxErpConnection).where(
+                    ToolboxErpConnection.id == reconnect_connection_id,
+                    ToolboxErpConnection.workspace_id == workspace_id,
+                    ToolboxErpConnection.provider == "conta_azul",
+                )
+            )
+        ).first()
+        if conn is not None:
+            return conn
+
+    existing_rows = list(
+        (
+            await session.scalars(
+                select(ToolboxErpConnection)
+                .where(
+                    ToolboxErpConnection.workspace_id == workspace_id,
+                    ToolboxErpConnection.provider == "conta_azul",
+                )
+                .order_by(ToolboxErpConnection.created_at.desc())
+            )
+        ).all()
+    )
+    clean_ext = (external_company_id or "").strip()
+    if clean_ext:
+        for row in existing_rows:
+            if (row.external_company_id or "").strip() == clean_ext:
+                return row
+
+    clean_company = (company_name or "").strip().lower()
+    if clean_company:
+        for row in existing_rows:
+            if (row.company_name or "").strip().lower() == clean_company:
+                return row
+
+    clean_custom = custom_name.strip().lower()
+    if clean_custom:
+        for row in existing_rows:
+            if (row.name or "").strip().lower() == clean_custom:
+                return row
+
+    return None
 
 
 async def complete_conta_azul_oauth_callback(
@@ -410,31 +485,53 @@ async def complete_conta_azul_oauth_callback(
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> tuple[str, uuid.UUID | None, str | None]:
     """Processa retorno OAuth do Conta Azul e retorna `(return_path, connection_id, error_reason)`."""
+    return_path = "/tools/conexoes/conta-azul"
     if not state:
-        return "/tools/conexoes/conta-azul", None, (error or "Parâmetro state ausente.")
+        return return_path, None, (error or "Parâmetro state ausente.")[:300]
 
-    state_data = verify_oauth_state(state)
-    workspace_id = uuid.UUID(str(state_data["workspace_id"]))
-    user_id = uuid.UUID(str(state_data["user_id"]))
-    return_path = str(state_data.get("return_path") or "/tools/conexoes/conta-azul")
+    try:
+        state_data = verify_oauth_state(state)
+        workspace_id = uuid.UUID(str(state_data["workspace_id"]))
+        user_id = uuid.UUID(str(state_data["user_id"]))
+    except AppException as exc:
+        return return_path, None, exc.message[:300]
+    except Exception:
+        return return_path, None, "Estado OAuth inválido ou expirado. Tente autorizar novamente."
+
+    raw_return = str(state_data.get("return_path") or "").strip()
+    if raw_return.startswith("/"):
+        return_path = raw_return
     custom_name = str(state_data.get("connection_name") or "").strip()
+    reconnect_conn_id: uuid.UUID | None = None
+    raw_reconnect = str(state_data.get("reconnect_connection_id") or "").strip()
+    if raw_reconnect:
+        try:
+            reconnect_conn_id = uuid.UUID(raw_reconnect)
+        except ValueError:
+            reconnect_conn_id = None
 
     if error:
-        return return_path, None, f"Autorização recusada pelo Conta Azul ({error})."
+        return return_path, None, f"Autorização recusada pelo Conta Azul ({error})."[:300]
     if not code:
         return return_path, None, "Código OAuth não retornado pelo Conta Azul."
 
-    client_id, client_secret, _ = await resolve_effective_conta_azul_oauth_credentials(
-        session, workspace_id
-    )
-    redirect_uri = resolve_conta_azul_redirect_uri(request)
-    token_bundle = await exchange_conta_azul_code(
-        code=code,
-        client_id=client_id,
-        client_secret=client_secret,
-        redirect_uri=redirect_uri,
-        transport=transport,
-    )
+    try:
+        client_id, client_secret, _ = await resolve_effective_conta_azul_oauth_credentials(
+            session, workspace_id
+        )
+        redirect_uri = resolve_conta_azul_redirect_uri(request)
+        token_bundle = await exchange_conta_azul_code(
+            code=code,
+            client_id=client_id,
+            client_secret=client_secret,
+            redirect_uri=redirect_uri,
+            transport=transport,
+        )
+    except AppException as exc:
+        return return_path, None, exc.message[:300]
+    except Exception as exc:
+        return return_path, None, f"Erro ao concluir autenticação OAuth no Conta Azul: {str(exc)}"[:300]
+
     expires_at = int(time.time()) + int(token_bundle.get("expires_in") or 3600)
     creds_payload = {
         "access_token": token_bundle["access_token"],
@@ -446,7 +543,7 @@ async def complete_conta_azul_oauth_callback(
     encrypted_creds = encrypt_json(creds_payload)
 
     company_name: str | None = None
-    conn_status = "connected"
+    external_company_id: str | None = None
     last_error: str | None = None
     try:
         probe = ContaAzulClient(
@@ -459,24 +556,69 @@ async def complete_conta_azul_oauth_callback(
         )
         info = await probe.test_connection()
         company_name = info.get("company_name")
+        if info.get("company_id"):
+            external_company_id = str(info["company_id"])[:120]
     except Exception as exc:
         last_error = str(exc)[:400]
 
     now = datetime.now(UTC)
+    existing = await _find_existing_conta_azul_connection(
+        session,
+        workspace_id=workspace_id,
+        reconnect_connection_id=reconnect_conn_id,
+        external_company_id=external_company_id,
+        company_name=company_name,
+        custom_name=custom_name,
+    )
+    if existing is not None:
+        if custom_name:
+            existing.name = custom_name[:160]
+        if company_name:
+            existing.company_name = company_name[:255]
+        if external_company_id:
+            existing.external_company_id = external_company_id
+        existing.credentials_encrypted = encrypted_creds
+        existing.status = "connected"
+        existing.last_tested_at = now
+        existing.last_error = last_error
+        existing.metadata_json = {**(existing.metadata_json or {}), "auth_mode": "oauth"}
+        await session.flush()
+        await log_audit_event(
+            action="toolbox.conta_azul.oauth_reconnected",
+            resource_type="toolbox_erp_connection",
+            resource_id=str(existing.id),
+            workspace_id=workspace_id,
+            user_id=user_id,
+            request=request,
+        )
+        await session.commit()
+        await session.refresh(existing)
+        return return_path, existing.id, None
+
     display_name = custom_name or company_name or f"Conta Azul ({now.strftime('%d/%m %H:%M')})"
     conn = ToolboxErpConnection(
         workspace_id=workspace_id,
         created_by_id=user_id,
         provider="conta_azul",
         name=display_name[:160],
+        external_company_id=external_company_id,
         company_name=company_name[:255] if company_name else None,
         credentials_encrypted=encrypted_creds,
-        status=conn_status,
+        status="connected",
         last_tested_at=now,
         last_error=last_error,
-        metadata_json={},
+        metadata_json={"auth_mode": "oauth"},
     )
     session.add(conn)
+    await session.flush()
+    await log_audit_event(
+        action="toolbox.conta_azul.oauth_connected",
+        resource_type="toolbox_erp_connection",
+        resource_id=str(conn.id),
+        workspace_id=workspace_id,
+        user_id=user_id,
+        request=request,
+    )
     await session.commit()
     await session.refresh(conn)
     return return_path, conn.id, None
@@ -505,6 +647,24 @@ async def _get_erp_connection_or_404(
     return conn
 
 
+async def _resolve_oauth_credentials_for_token(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    *,
+    has_refresh_token: bool,
+) -> tuple[str, str]:
+    await ensure_conta_azul_enabled_and_capabilities(session, workspace_id)
+    try:
+        client_id, client_secret, _ = await resolve_effective_conta_azul_oauth_credentials(
+            session, workspace_id
+        )
+        return client_id, client_secret
+    except AppException as exc:
+        if not has_refresh_token and exc.code == "TOOLBOX_CONTA_AZUL_OAUTH_NOT_CONFIGURED":
+            return "", ""
+        raise
+
+
 async def _build_conta_azul_client(
     session: AsyncSession,
     conn: ToolboxErpConnection,
@@ -522,21 +682,29 @@ async def _build_conta_azul_client(
             code="TOOLBOX_CONTA_AZUL_NO_CREDENTIALS",
         )
 
-    client_id, client_secret, _ = await resolve_effective_conta_azul_oauth_credentials(
-        session, conn.workspace_id
+    client_id, client_secret = await _resolve_oauth_credentials_for_token(
+        session,
+        conn.workspace_id,
+        has_refresh_token=bool(refresh_token),
     )
 
     async def _persist_refreshed_tokens(new_bundle: dict[str, Any]) -> None:
-        merged = {
-            **creds,
-            "access_token": new_bundle["access_token"],
-            "refresh_token": new_bundle["refresh_token"],
-            "expires_at": new_bundle["expires_at"],
-            "token_type": new_bundle.get("token_type") or "Bearer",
-        }
-        conn.credentials_encrypted = encrypt_json(merged)
+        creds.update(
+            {
+                "access_token": new_bundle["access_token"],
+                "refresh_token": new_bundle["refresh_token"],
+                "expires_at": new_bundle["expires_at"],
+                "token_type": new_bundle.get("token_type") or "Bearer",
+            }
+        )
+        conn.credentials_encrypted = encrypt_json(creds)
         conn.status = "connected"
         conn.last_error = None
+        await session.commit()
+
+    async def _mark_refresh_failed(reason: str) -> None:
+        conn.status = "expired"
+        conn.last_error = reason[:400]
         await session.commit()
 
     return ContaAzulClient(
@@ -546,6 +714,7 @@ async def _build_conta_azul_client(
         client_id=client_id,
         client_secret=client_secret,
         on_tokens_refreshed=_persist_refreshed_tokens,
+        on_refresh_failed=_mark_refresh_failed,
         transport=transport,
         base_backoff=0.01 if transport is not None else 0.5,
     )
@@ -579,9 +748,11 @@ async def create_conta_azul_manual_token_connection(
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> ToolboxErpConnectionRead:
     """Valida um Bearer token manual na API v2 do Conta Azul e persiste a conexão criptografada."""
-    await ensure_conta_azul_enabled_and_capabilities(session, workspace_id)
-    client_id, client_secret, _ = await resolve_effective_conta_azul_oauth_credentials(
-        session, workspace_id
+    refresh_token = (payload.refresh_token or "").strip()
+    client_id, client_secret = await _resolve_oauth_credentials_for_token(
+        session,
+        workspace_id,
+        has_refresh_token=bool(refresh_token),
     )
 
     access_token = payload.access_token.strip()
@@ -593,7 +764,6 @@ async def create_conta_azul_manual_token_connection(
             status_code=422,
             code="TOOLBOX_CONTA_AZUL_INVALID_TOKEN",
         )
-    refresh_token = (payload.refresh_token or "").strip()
     expires_at = int(time.time()) + int(payload.expires_in or 3600)
 
     client = ContaAzulClient(
@@ -679,13 +849,19 @@ async def test_conta_azul_connection(
             accounts_count=int(info["accounts_count"] or 0),
         )
     except Exception as exc:
-        conn.status = "error"
+        err_code = getattr(exc, "code", None)
+        err_msg = getattr(exc, "message", None) or str(exc)
+        conn.status = (
+            "expired"
+            if err_code in ("TOOLBOX_CONTA_AZUL_REFRESH_FAILED", "TOOLBOX_CONTA_AZUL_REFRESH_MISSING")
+            else "error"
+        )
         conn.last_tested_at = now
-        conn.last_error = str(exc)[:500]
+        conn.last_error = err_msg[:500]
         await session.commit()
         return ToolboxErpConnectionTestResponse(
             ok=False,
-            message=str(exc),
+            message=err_msg,
             accounts_count=0,
         )
 

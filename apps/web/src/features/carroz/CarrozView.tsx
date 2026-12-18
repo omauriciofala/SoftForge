@@ -178,10 +178,16 @@ export const CarrozView: React.FC<CarrozViewProps> = ({
     return () => window.clearInterval(timer);
   }, [wsId, hasActiveExternalSync]);
 
+  const isVehicleOwnStock = (v: CarrozVehicle): boolean => {
+    if (typeof v.is_own_stock === "boolean") return v.is_own_stock;
+    if (!v.external_source_id) return true;
+    return Boolean(v.external_source_summary?.is_own_stock);
+  };
+
   const filteredVehicles = vehicles.filter((v) => {
     if (statusFilter !== "all" && v.status !== statusFilter) return false;
-    if (originFilter === "own" && v.external_source_id) return false;
-    if (originFilter === "external" && !v.external_source_id) return false;
+    if (originFilter === "own" && !isVehicleOwnStock(v)) return false;
+    if (originFilter === "external" && isVehicleOwnStock(v)) return false;
     if (!search.trim()) return true;
     const q = search.trim().toLowerCase();
     return (
@@ -383,7 +389,9 @@ export const CarrozView: React.FC<CarrozViewProps> = ({
                         {veh.external_source_id && (
                           <div className="flex items-center gap-1.5 text-[11px] font-normal text-muted-foreground mt-0.5">
                             <span>
-                              Origem: {veh.external_source_summary?.name || "Vitrine Externa"}
+                              {isVehicleOwnStock(veh)
+                                ? `Estoque Próprio · Sincronizado (${veh.external_source_summary?.name || "Vitrine Própria"})`
+                                : `Origem: ${veh.external_source_summary?.name || "Vitrine Externa"}`}
                             </span>
                             {veh.external_url && (
                               <a

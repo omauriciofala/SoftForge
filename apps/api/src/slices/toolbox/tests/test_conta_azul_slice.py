@@ -360,7 +360,7 @@ async def test_conta_azul_oauth_config_coexists_with_google_and_rbac(
     assert ca_put.json()["workspace_override_configured"] is True
     assert "/toolbox/oauth/conta-azul/callback" in ca_put.json()["redirect_uri"]
 
-    # URL de autorização gerada corretamente com Cognito oauth2/authorize e default /tools/conexoes/conta-azul
+    # URL de autorização gerada corretamente com Portal 2026 login.contaazul.com e default /tools/conexoes/conta-azul
     auth_res = await client.post(
         f"/api/v1/workspaces/{ws_id}/toolbox/oauth/conta-azul/authorize",
         json={"connection_name": "Empresa Teste CA"},
@@ -368,7 +368,7 @@ async def test_conta_azul_oauth_config_coexists_with_google_and_rbac(
     )
     assert auth_res.status_code == 200
     assert auth_res.json()["authorization_url"].startswith(
-        "https://auth.contaazul.com/oauth2/authorize?"
+        "https://login.contaazul.com/#/oauth/authorize?"
     )
     assert "client_id=ca-cid-98765" in auth_res.json()["authorization_url"]
 
@@ -1210,7 +1210,7 @@ async def test_conta_azul_manual_token_connection_validation_rbac_and_oauth_url(
     )
     assert put_res.status_code == 200
 
-    # OAuth authorize usa /oauth2/authorize e default /tools/conexoes/conta-azul
+    # OAuth authorize usa login.contaazul.com/#/oauth/authorize e default /tools/conexoes/conta-azul
     auth_res = await client.post(
         f"/api/v1/workspaces/{ws_id}/toolbox/oauth/conta-azul/authorize",
         json={"connection_name": "Empresa Cognito"},
@@ -1218,7 +1218,7 @@ async def test_conta_azul_manual_token_connection_validation_rbac_and_oauth_url(
     )
     assert auth_res.status_code == 200
     assert auth_res.json()["authorization_url"].startswith(
-        "https://auth.contaazul.com/oauth2/authorize?"
+        "https://login.contaazul.com/#/oauth/authorize?"
     )
 
     seen_auth_headers: list[str] = []
@@ -1331,3 +1331,202 @@ async def test_conta_azul_manual_token_connection_validation_rbac_and_oauth_url(
     )
     assert disabled_res.status_code == 403
     assert disabled_res.json()["error"] == "TOOLBOX_CONTA_AZUL_DISABLED"
+
+
+@pytest.mark.asyncio
+async def test_conta_azul_oauth_v2_callback_reconnect_expired_and_financas_empty(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from urllib.parse import parse_qs, urlparse
+
+    from src.slices.financas.models import FinancasEntry
+    from src.slices.toolbox import oauth_conta_azul
+    from src.slices.toolbox.schemas import ToolboxContaAzulOAuthAuthorizeRequest
+
+    ws_id, owner_headers, owner_id = await _register_and_create_ws(client, "oauth_v2_reconnect")
+    ws_uuid = uuid.UUID(ws_id)
+    user_uuid = uuid.UUID(owner_id)
+
+    # 1. Config reflete Finanças vazio inicialmente
+    put_res = await client.put(
+        f"/api/v1/workspaces/{ws_id}/toolbox/oauth/conta-azul/config",
+        json={"client_id": "ca-v2-cid-123", "client_secret": "ca-v2-sec-456", "is_enabled": True},
+        headers=owner_headers,
+    )
+    assert put_res.status_code == 200
+    assert put_res.json()["financas_entries_count"] == 0
+    assert put_res.json()["financas_is_empty"] is True
+
+    # 2. Callback HTTP com state inválido redireciona 302 com erro amigável (sem JSON 400 cru)
+    bad_state_cb = await client.get(
+        "/api/v1/toolbox/oauth/conta-azul/callback",
+        params={"code": "abc", "state": "invalid.hmac.state"},
+        follow_redirects=False,
+    )
+    assert bad_state_cb.status_code == 302
+    loc_bad = bad_state_cb.headers["location"]
+    assert "/tools/conexoes/conta-azul?" in loc_bad
+    assert "oauth=error" in loc_bad
+    assert "provider=conta_azul" in loc_bad
+
+    # 3. Troca de code usando https://api-v2.contaazul.com/oauth/token (falha e sucesso)
+    seen_token_urls: list[str] = []
+    mode = {"token_fail": True, "refresh_fail": False, "token_seq": 0}
+
+    def _oauth_handler(request: httpx.Request) -> httpx.Response:
+        full_url = str(request.url)
+        if request.url.path == "/oauth/token":
+            seen_token_urls.append(full_url.split("?")[0])
+            body = request.content.decode("utf-8", errors="ignore")
+            if "grant_type=refresh_token" in body and mode["refresh_fail"]:
+                return httpx.Response(
+                    400,
+                    json={
+                        "error": "invalid_grant",
+                        "error_description": "O refresh_token é inválido ou já foi utilizado.",
+                    },
+                )
+            if mode["token_fail"]:
+                return httpx.Response(
+                    400,
+                    json={
+                        "error": "invalid_request",
+                        "error_description": "Código OAuth expirado.",
+                    },
+                )
+            mode["token_seq"] += 1
+            return httpx.Response(
+                200,
+                json={
+                    "access_token": f"access-v2-{mode['token_seq']}",
+                    "refresh_token": f"refresh-v2-{mode['token_seq']}",
+                    "expires_in": 3600,
+                    "token_type": "Bearer",
+                },
+            )
+        if request.url.path == "/v1/conta-financeira":
+            return httpx.Response(
+                200,
+                json={
+                    "itens": [{"id": "acc-1", "nome": "Itaú", "empresa": "Empresa Real LTDA"}],
+                    "itens_totais": 1,
+                },
+            )
+        return httpx.Response(404, json={"error": "not_found"})
+
+    oauth_transport = httpx.MockTransport(_oauth_handler)
+
+    auth_resp = await conta_azul_service.create_conta_azul_oauth_authorize(
+        db_session,
+        ws_uuid,
+        user_uuid,
+        ToolboxContaAzulOAuthAuthorizeRequest(connection_name="Matriz CA"),
+    )
+    assert auth_resp.authorization_url.startswith("https://login.contaazul.com/#/oauth/authorize?")
+    raw_query = auth_resp.authorization_url.split("?", 1)[1]
+    state_val = parse_qs(raw_query)["state"][0]
+
+    # Falha na troca de code -> retorna err_reason amigável para redirect 302
+    fail_path, fail_conn_id, fail_reason = await conta_azul_service.complete_conta_azul_oauth_callback(
+        db_session,
+        code="bad-code",
+        state=state_val,
+        error=None,
+        transport=oauth_transport,
+    )
+    assert fail_path == "/tools/conexoes/conta-azul"
+    assert fail_conn_id is None
+    assert fail_reason and "Código OAuth expirado" in fail_reason
+    assert seen_token_urls[-1] == "https://api-v2.contaazul.com/oauth/token"
+
+    # Sucesso na primeira autorização -> cria 1 conexão
+    mode["token_fail"] = False
+    ok_path, conn1_id, ok_err = await conta_azul_service.complete_conta_azul_oauth_callback(
+        db_session,
+        code="good-code-1",
+        state=state_val,
+        error=None,
+        transport=oauth_transport,
+    )
+    assert ok_path == "/tools/conexoes/conta-azul"
+    assert ok_err is None
+    assert conn1_id is not None
+
+    # Reautorizar via reconnect_connection_id -> atualiza mesma linha sem duplicar
+    reauth = await conta_azul_service.create_conta_azul_oauth_authorize(
+        db_session,
+        ws_uuid,
+        user_uuid,
+        ToolboxContaAzulOAuthAuthorizeRequest(
+            connection_name="Matriz CA Atualizada",
+            reconnect_connection_id=conn1_id,
+        ),
+    )
+    reauth_state = parse_qs(urlparse(reauth.authorization_url).fragment.split("?", 1)[1])["state"][0]
+    _, conn2_id, re_err = await conta_azul_service.complete_conta_azul_oauth_callback(
+        db_session,
+        code="good-code-2",
+        state=reauth_state,
+        error=None,
+        transport=oauth_transport,
+    )
+    assert re_err is None
+    assert conn2_id == conn1_id
+
+    # Reautorizar sem reconnect_connection_id mas mesma company_name -> também atualiza sem duplicar
+    _, conn3_id, match_err = await conta_azul_service.complete_conta_azul_oauth_callback(
+        db_session,
+        code="good-code-3",
+        state=state_val,
+        error=None,
+        transport=oauth_transport,
+    )
+    assert match_err is None
+    assert conn3_id == conn1_id
+
+    conns = await conta_azul_service.list_conta_azul_connections(db_session, ws_uuid)
+    assert len(conns) == 1
+    conn_row = await db_session.get(ToolboxErpConnection, conn1_id)
+    assert conn_row is not None
+    assert decrypt_json(conn_row.credentials_encrypted)["access_token"] == "access-v2-3"
+
+    # 4. Refresh rotativo expirado -> marca conexão como status='expired' com last_error
+    creds = decrypt_json(conn_row.credentials_encrypted)
+    creds["expires_at"] = 1
+    conn_row.credentials_encrypted = encrypt_json(creds)
+    await db_session.commit()
+
+    mode["refresh_fail"] = True
+    test_res = await conta_azul_service.test_conta_azul_connection(
+        db_session, ws_uuid, conn1_id, transport=oauth_transport
+    )
+    assert test_res.ok is False
+    assert "Reautorizar OAuth" in test_res.message
+    await db_session.refresh(conn_row)
+    assert conn_row.status == "expired"
+    assert conn_row.last_error and "refresh_token" in conn_row.last_error
+
+    # 5. Após existir lançamento no Finanças, financas_is_empty passa para False
+    _ = oauth_conta_azul
+    db_session.add(
+        FinancasEntry(
+            workspace_id=ws_uuid,
+            code="CR-TEST-001",
+            entry_type="receivable",
+            description="Venda teste",
+            due_date="2026-12-20",
+            competence_date="2026-12-20",
+            original_amount=100.0,
+            status="pending",
+        )
+    )
+    await db_session.commit()
+    cfg_after = await client.get(
+        f"/api/v1/workspaces/{ws_id}/toolbox/oauth/conta-azul/config",
+        headers=owner_headers,
+    )
+    assert cfg_after.status_code == 200
+    assert cfg_after.json()["financas_entries_count"] == 1
+    assert cfg_after.json()["financas_is_empty"] is False
