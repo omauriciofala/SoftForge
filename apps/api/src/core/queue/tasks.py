@@ -351,7 +351,7 @@ async def sweep_stalled_toolbox_imports_task(ctx: dict[str, Any]) -> dict[str, A
 
 
 async def sweep_auto_dispatch_and_timeouts_task(ctx: dict[str, Any]) -> dict[str, Any]:
-    """Watchdog cron de DevTasks: detecta timeouts (blocked) e drena fila de auto_execute."""
+    """Watchdog cron de DevTasks + Worker Carroz: detecta timeouts e drena fila."""
     try:
         from src.slices.dev_tasks.service import sweep_auto_dispatch_and_timeouts
     except ImportError:
@@ -360,8 +360,35 @@ async def sweep_auto_dispatch_and_timeouts_task(ctx: dict[str, Any]) -> dict[str
     session_maker = ctx.get("session_maker", AsyncSessionLocal)
     async with session_maker() as session:
         result = await sweep_auto_dispatch_and_timeouts(session=session)
+        carroz_timed_out = 0
+        try:
+            from src.slices.carroz.service import sweep_stalled_worker_external_syncs
+
+            carroz_timed_out = await sweep_stalled_worker_external_syncs(session=session)
+        except ImportError:
+            pass
         await session.commit()
-        return result
+        return {**result, "carroz_worker_timed_out": carroz_timed_out}
+
+
+async def run_carroz_external_source_sync_task(
+    ctx: dict[str, Any],
+    workspace_id: str,
+    source_id: str,
+) -> dict[str, Any]:
+    """Executa captação HTTP determinística de Vitrine Externa Carroz no Worker Arq."""
+    try:
+        from src.slices.carroz.service import run_external_source_worker_sync
+    except ImportError:
+        return {"status": "slice_unavailable"}
+
+    session_maker = ctx.get("session_maker", AsyncSessionLocal)
+    async with session_maker() as session:
+        return await run_external_source_worker_sync(
+            session=session,
+            workspace_id=uuid.UUID(workspace_id),
+            source_id=uuid.UUID(source_id),
+        )
 
 
 async def sweep_carroz_daily_external_syncs_task(ctx: dict[str, Any]) -> dict[str, Any]:

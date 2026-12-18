@@ -50,6 +50,15 @@ export interface CarrozExternalSource {
   agent_profile: CarrozExternalAgentProfile;
   last_dev_task_id?: string | null;
   last_dev_task_code?: string | null;
+  last_dev_task_status?: string | null;
+  sync_engine?: "worker_http" | "agentic" | "assisted" | string | null;
+  sync_started_at?: string | null;
+  sync_heartbeat_at?: string | null;
+  sync_stage?: string | null;
+  sync_progress_current?: number | null;
+  sync_progress_total?: number | null;
+  queue_position?: number | null;
+  active_blocking_task_code?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -65,6 +74,14 @@ export interface CarrozExternalSyncDispatchResponse {
   dev_task_id?: string | null;
   dev_task_code?: string | null;
   dispatch_status: string;
+  sync_engine?: string | null;
+  already_active?: boolean;
+}
+
+export interface CarrozExternalSyncCancelResponse {
+  source: CarrozExternalSource;
+  cancelled_dev_task_code?: string | null;
+  message: string;
 }
 
 export interface CarrozExternalPhotoBackfillResponse {
@@ -469,11 +486,21 @@ export const carrozApi = {
   syncExternalSource: async (
     wsId: string,
     sourceId: string,
-    data?: { agent_profile?: CarrozExternalAgentProfile }
+    data?: { agent_profile?: CarrozExternalAgentProfile; prefer_agent?: boolean }
   ): Promise<CarrozExternalSyncDispatchResponse> => {
     const res = await AXIOS_INSTANCE.post<CarrozExternalSyncDispatchResponse>(
       `/api/v1/workspaces/${wsId}/carroz/external-sources/${sourceId}/sync`,
       data || {}
+    );
+    return res.data;
+  },
+  cancelExternalSourceSync: async (
+    wsId: string,
+    sourceId: string
+  ): Promise<CarrozExternalSyncCancelResponse> => {
+    const res = await AXIOS_INSTANCE.post<CarrozExternalSyncCancelResponse>(
+      `/api/v1/workspaces/${wsId}/carroz/external-sources/${sourceId}/cancel-sync`,
+      {}
     );
     return res.data;
   },

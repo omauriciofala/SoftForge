@@ -22,6 +22,7 @@ from src.slices.carroz.schemas import (
     CarrozExternalSourceCreate,
     CarrozExternalSourceResponse,
     CarrozExternalSourceUpdate,
+    CarrozExternalSyncCancelResponse,
     CarrozExternalSyncDispatchRequest,
     CarrozExternalSyncDispatchResponse,
     CarrozLeadCreate,
@@ -63,6 +64,7 @@ from src.slices.carroz.service import (
     admin_moderate_store,
     attach_or_upload_vehicle_photo,
     backfill_external_source_photos,
+    cancel_external_source_sync,
     close_vehicle_sale,
     create_carroz_user,
     create_external_source,
@@ -664,7 +666,7 @@ async def delete_carroz_external_source_endpoint(
 @router.post(
     "/workspaces/{workspace_id}/carroz/external-sources/{source_id}/sync",
     response_model=CarrozExternalSyncDispatchResponse,
-    summary="Enfileirar sincronização sob demanda da vitrine externa no App Agêntico",
+    summary="Enfileirar sincronização sob demanda da vitrine externa (Worker HTTP ou Agêntico)",
 )
 async def sync_carroz_external_source_endpoint(
     workspace_id: uuid.UUID,
@@ -681,7 +683,25 @@ async def sync_carroz_external_source_endpoint(
         source_id,
         agent_profile=req.agent_profile if req else None,
         actor_user_id=current_user.id,
+        prefer_agent=bool(req.prefer_agent) if req else False,
     )
+
+
+@router.post(
+    "/workspaces/{workspace_id}/carroz/external-sources/{source_id}/cancel-sync",
+    response_model=CarrozExternalSyncCancelResponse,
+    summary="Cancelar e destravar sincronização em andamento ou na fila da vitrine externa",
+)
+async def cancel_carroz_external_source_sync_endpoint(
+    workspace_id: uuid.UUID,
+    source_id: uuid.UUID,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> CarrozExternalSyncCancelResponse:
+    _ = membership
+    res = await cancel_external_source_sync(session, workspace_id, source_id)
+    await session.commit()
+    return res
 
 
 @router.post(

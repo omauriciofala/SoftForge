@@ -132,6 +132,12 @@ class CarrozExternalSource(Base):
         index=True,
         nullable=True,
     )
+    sync_engine: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    sync_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    sync_heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    sync_stage: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    sync_progress_current: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    sync_progress_total: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
     store: Mapped[CarrozStore] = relationship("CarrozStore", back_populates="external_sources")
     vehicles: Mapped[list[CarrozVehicle]] = relationship(
