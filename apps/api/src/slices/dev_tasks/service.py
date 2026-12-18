@@ -2139,6 +2139,17 @@ async def fail_dev_task(
     )
     session.add(note)
     await session.flush()
+    try:
+        from src.slices.carroz.service import sync_external_source_from_dev_task_terminal_state
+
+        await sync_external_source_from_dev_task_terminal_state(
+            session,
+            task.id,
+            new_task_status=new_status,
+            reason=reason,
+        )
+    except ImportError:
+        pass
     if was_in_progress and task.parent_task_id is None:
         freed_profile = _resolve_agent_profile_for_resume(
             None,

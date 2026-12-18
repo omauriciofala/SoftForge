@@ -237,6 +237,15 @@ class CarrozExternalSourceResponse(BaseModel):
     agent_profile: str = "agy"
     last_dev_task_id: uuid.UUID | None = None
     last_dev_task_code: str | None = None
+    last_dev_task_status: str | None = None
+    sync_engine: str | None = None
+    sync_started_at: datetime | None = None
+    sync_heartbeat_at: datetime | None = None
+    sync_stage: str | None = None
+    sync_progress_current: int | None = None
+    sync_progress_total: int | None = None
+    queue_position: int | None = None
+    active_blocking_task_code: str | None = None
     created_at: datetime
     updated_at: datetime
 
@@ -249,6 +258,7 @@ class CarrozExternalSourceBatchResponse(BaseModel):
 
 class CarrozExternalSyncDispatchRequest(BaseModel):
     agent_profile: ExternalAgentProfile | None = None
+    prefer_agent: bool = False
 
 
 class CarrozExternalSyncDispatchResponse(BaseModel):
@@ -256,6 +266,14 @@ class CarrozExternalSyncDispatchResponse(BaseModel):
     dev_task_id: uuid.UUID | None = None
     dev_task_code: str | None = None
     dispatch_status: str
+    sync_engine: str | None = None
+    already_active: bool = False
+
+
+class CarrozExternalSyncCancelResponse(BaseModel):
+    source: CarrozExternalSourceResponse
+    cancelled_dev_task_code: str | None = None
+    message: str
 
 
 class CarrozAssistedImportRequest(BaseModel):

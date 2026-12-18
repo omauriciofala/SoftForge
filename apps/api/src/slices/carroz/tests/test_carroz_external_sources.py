@@ -9,6 +9,8 @@ from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.errors import AppException
+from src.core.queue.client import get_fake_queue
+from src.slices.carroz import extractors as carroz_extractors
 from src.slices.carroz import service as carroz_service
 from src.slices.carroz.mcp import execute_slice_tool
 from src.slices.carroz.tests.test_carroz_slice import _setup_workspace
@@ -59,7 +61,8 @@ async def test_carroz_external_sources_batch_mcp_photos_reconcile_and_privacy(
     batch_data = batch_resp.json()
     assert len(batch_data["created"]) == 3
     assert len(batch_data["skipped_urls"]) == 1
-    assert len(batch_data["dispatched_task_codes"]) == 3
+    # Plataformas conhecidas (autocerto/autoconf/multipla) seguem pelo motor rápido Worker HTTP
+    assert batch_data["dispatched_task_codes"] == []
 
     by_host = {item["platform_hint"]: item for item in batch_data["created"]}
     assert "autoconf" in by_host
@@ -69,13 +72,17 @@ async def test_carroz_external_sources_batch_mcp_photos_reconcile_and_privacy(
     pcar_source = by_host["autocerto"]
     pcar_id = pcar_source["id"]
     assert pcar_source["sync_status"] == "queued"
-    assert pcar_source["last_dev_task_id"] is not None
+    assert pcar_source["sync_engine"] == "worker_http"
+    assert pcar_source["last_dev_task_id"] is None
 
-    dev_task = await db_session.get(DevTask, uuid.UUID(pcar_source["last_dev_task_id"]))
-    assert dev_task is not None
-    assert dev_task.slice_name == "carroz"
-    assert dev_task.auto_execute is True
-    assert dev_task.status == "planned"
+    queued_worker_ids = {
+        str(job["args"][1])
+        for job in get_fake_queue().jobs
+        if job.get("function") == "run_carroz_external_source_sync_task" and len(job.get("args", ())) >= 2
+    }
+    assert {by_host["autoconf"]["id"], by_host["autocerto"]["id"], by_host["multipla"]["id"]}.issubset(
+        queued_worker_ids
+    )
 
     # 2. Proteção SSRF explícita
     with pytest.raises(AppException):
@@ -203,7 +210,7 @@ async def test_carroz_external_sources_batch_mcp_photos_reconcile_and_privacy(
     assert rec_payload["sync_status"] == "synced"
     assert rec_payload["vehicles_count"] == 1
     assert rec_payload["marked_sold"] == 1
-    assert rec_payload["dev_task_status"] == "completed"
+    assert rec_payload["dev_task_status"] is None
 
     veh2_check = await client.get(f"/api/v1/workspaces/{ws_id_str}/carroz/vehicles/{veh2_id}", headers=headers)
     assert veh2_check.status_code == 200
@@ -326,7 +333,7 @@ async def test_carroz_external_source_waf_blocked_and_assisted_import(
             "source_url": "https://www.metaveiculositz.com.br/multipla",
             "agent_profile": "agy",
             "auto_sync_daily": True,
-            "dispatch_now": True,
+            "dispatch_now": False,
         },
         headers=headers,
     )
@@ -334,7 +341,15 @@ async def test_carroz_external_source_waf_blocked_and_assisted_import(
     src = create_resp.json()
     assert src["platform_hint"] == "multipla"
     assert src["auto_sync_daily"] is True
-    first_task_id = src["last_dev_task_id"]
+
+    sync_agent_resp = await client.post(
+        f"/api/v1/workspaces/{ws_id_str}/carroz/external-sources/{src['id']}/sync",
+        json={"agent_profile": "agy", "prefer_agent": True},
+        headers=headers,
+    )
+    assert sync_agent_resp.status_code == 200
+    first_task_id = sync_agent_resp.json()["source"]["last_dev_task_id"]
+    assert first_task_id is not None
 
     # Agente detecta AWS WAF e registra blocked_waf sem tentar bypass
     waf_res = await execute_slice_tool(
@@ -436,6 +451,7 @@ async def test_carroz_external_source_dispatch_error_sync_and_reconcile_drains_q
         ws_id,
         source_id,
         agent_profile="agy",
+        prefer_agent=True,
     )
     assert err_res.dispatch_status == "blocked"
     assert err_res.source.sync_status == "error"
@@ -739,5 +755,434 @@ async def test_backfill_external_photos_marketplace_photo_priority_and_brand_nor
     assert by_ext_id["bf-3"]["model"] == "C3"
     assert by_ext_id["bf-1"]["cover_photo_url"].startswith(f"/api/v1/workspaces/{ws_id_str}/carroz/photos/")
     assert by_ext_id["bf-2"]["cover_photo_url"] is None
+
+
+def test_carroz_http_extractor_html_jsonld_and_waf_detection() -> None:
+    """UKQ-GWE: Extração HTML + JSON-LD determinística e detecção de WAF/SSRF."""
+    with pytest.raises(carroz_extractors.FallbackToAgentRequired):
+        carroz_extractors.validate_public_http_url("http://127.0.0.1/interno")
+
+    assert (
+        carroz_extractors.detect_waf_block(403, {"server": "cloudflare"}, "Just a moment... cf-turnstile")
+        is not None
+    )
+    assert (
+        carroz_extractors.detect_waf_block(202, {"x-amzn-waf-action": "challenge"}, "")
+        is not None
+    )
+    assert carroz_extractors.detect_waf_block(200, {}, "<html><body>Estoque normal</body></html>") is None
+
+    sample_html = """
+    <html>
+      <head>
+        <title>Garagem Modelo | Imperatriz - MA</title>
+        <script type="application/ld+json">
+        {
+          "@context": "https://schema.org",
+          "@type": "ItemList",
+          "itemListElement": [
+            {
+              "@type": "Car",
+              "name": "Toyota Corolla XEi 2.0",
+              "url": "/veiculos/toyota-corolla-xei-2023-101",
+              "vehicleModelDate": 2023,
+              "color": "Prata",
+              "mileageFromOdometer": {"@type": "QuantitativeValue", "value": "32.500 km"},
+              "image": "https://cdn.example-cars.com/corolla-1.jpg",
+              "offers": {"@type": "Offer", "price": "134900"}
+            }
+          ]
+        }
+        </script>
+      </head>
+      <body>
+        <header>
+          <a href="https://wa.me/5599988771122">WhatsApp</a>
+          <span>(99) 3524-9900</span>
+        </header>
+        <article class="vehicle-card">
+          <a href="/veiculos/honda-hr-v-touring-2022-202">
+            <h3>Honda HR-V Touring</h3>
+            <img src="/uploads/hrv-front.jpg" />
+            <span>2021/2022</span>
+            <span>R$ 149.900,00</span>
+            <span>41.000 km</span>
+          </a>
+        </article>
+      </body>
+    </html>
+    """
+    meta = carroz_extractors.extract_store_metadata_from_html(
+        sample_html, "https://garagemmodelo.example.com/estoque"
+    )
+    assert meta.whatsapp == "5599988771122"
+    assert meta.city == "Imperatriz"
+    assert meta.state == "MA"
+
+    vehicles_jsonld = carroz_extractors.extract_vehicles_from_html(
+        sample_html, "https://garagemmodelo.example.com/estoque"
+    )
+    assert len(vehicles_jsonld) == 1
+    assert vehicles_jsonld[0].brand.upper() == "TOYOTA"
+    assert vehicles_jsonld[0].model.upper() == "COROLLA"
+    assert vehicles_jsonld[0].asking_price_cents > 0
+
+    cards_only_html = """
+    <html><body>
+      <article class="vehicle-card">
+        <a href="/veiculos/honda-hr-v-touring-2022-202">
+          <h3>Honda HR-V Touring</h3>
+          <img src="https://cdn.example-cars.com/uploads/hrv-front.jpg" />
+          <span>2021/2022</span>
+          <span>R$ 149.900,00</span>
+          <span>41.000 km</span>
+        </a>
+      </article>
+    </body></html>
+    """
+    vehicles_cards = carroz_extractors.extract_vehicles_from_html(
+        cards_only_html, "https://garagemmodelo.example.com/estoque", platform_hint="autocerto"
+    )
+    assert len(vehicles_cards) == 1
+    assert vehicles_cards[0].brand.upper() == "HONDA"
+    assert vehicles_cards[0].model.upper() == "HR-V"
+    assert vehicles_cards[0].asking_price_cents == 14990000
+    assert all(p.startswith("https://") for p in vehicles_cards[0].photo_urls)
+
+
+@pytest.mark.asyncio
+async def test_carroz_worker_http_sync_progress_dedup_and_reconcile(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """UKQ-GWE: Worker HTTP grava progresso vivo, deduplica re-envios e reconcilia vendidos."""
+    ws_id_str, headers = await _setup_workspace(client, "workerhttp")
+    ws_id = uuid.UUID(ws_id_str)
+
+    async def _fake_download_photo(url: str) -> tuple[bytes, str, str] | None:
+        return (b"\x89PNG\r\n\x1a\nfake-bytes", "foto.png", "image/png")
+
+    monkeypatch.setattr(carroz_service, "_download_external_photo_bytes", _fake_download_photo)
+
+    create_resp = await client.post(
+        f"/api/v1/workspaces/{ws_id_str}/carroz/external-sources",
+        json={
+            "source_url": "https://pcarveiculos.com.br/Veiculos",
+            "agent_profile": "agy",
+            "auto_sync_daily": False,
+            "dispatch_now": True,
+        },
+        headers=headers,
+    )
+    assert create_resp.status_code == 201
+    created = create_resp.json()
+    source_id = uuid.UUID(created["id"])
+    assert created["sync_status"] == "queued"
+    assert created["sync_engine"] == "worker_http"
+    assert created["last_dev_task_id"] is None
+
+    # Deduplicação: novo clique em Sincronizar enquanto queued retorna already_active=True
+    dup_resp = await client.post(
+        f"/api/v1/workspaces/{ws_id_str}/carroz/external-sources/{created['id']}/sync",
+        json={"agent_profile": "agy"},
+        headers=headers,
+    )
+    assert dup_resp.status_code == 200
+    assert dup_resp.json()["already_active"] is True
+    assert dup_resp.json()["dispatch_status"] == "already_active"
+
+    # Execução determinística no Worker HTTP (2 veículos)
+    async def _fake_fetch_two(
+        source_url: str,
+        platform_hint: str = "generic",
+    ) -> carroz_extractors.ExtractedCatalogResult:
+        _ = platform_hint
+        return carroz_extractors.ExtractedCatalogResult(
+            store=carroz_extractors.ExtractedStoreMetadata(
+                name="PCar Worker HTTP",
+                whatsapp="5599912345678",
+                city="Imperatriz",
+                state="MA",
+            ),
+            vehicles=[
+                carroz_extractors.ExtractedVehicleItem(
+                    external_id="wk-1",
+                    brand="Toyota",
+                    model="Hilux",
+                    version="SRX",
+                    manufacture_year=2023,
+                    model_year=2024,
+                    asking_price_cents=26500000,
+                    mileage_km=12000,
+                    external_url="https://pcarveiculos.com.br/Veiculos/wk-1",
+                    photo_urls=["https://cdn.example-dealer.com/wk-1.jpg"],
+                ),
+                carroz_extractors.ExtractedVehicleItem(
+                    external_id="wk-2",
+                    brand="Fiat",
+                    model="Toro",
+                    version="Volcano",
+                    manufacture_year=2022,
+                    model_year=2023,
+                    asking_price_cents=14200000,
+                    mileage_km=29000,
+                    external_url="https://pcarveiculos.com.br/Veiculos/wk-2",
+                    photo_urls=["https://cdn.example-dealer.com/wk-2.jpg"],
+                ),
+            ],
+            final_url=source_url,
+        )
+
+    monkeypatch.setattr(carroz_service, "fetch_and_extract_catalog", _fake_fetch_two)
+    result = await carroz_service.run_external_source_worker_sync(db_session, ws_id, source_id)
+    assert result["status"] == "synced"
+    assert result["sync_status"] == "synced"
+    assert result["vehicles_count"] == 2
+
+    list_resp = await client.get(
+        f"/api/v1/workspaces/{ws_id_str}/carroz/external-sources",
+        headers=headers,
+    )
+    assert list_resp.status_code == 200
+    row = list_resp.json()[0]
+    assert row["name"] == "PCar Worker HTTP"
+    assert row["sync_status"] == "synced"
+    assert row["sync_engine"] == "worker_http"
+    assert row["sync_progress_current"] == 2
+    assert row["sync_progress_total"] == 2
+    assert row["sync_stage"] is None
+
+    # Segunda rodada só com wk-1 marca wk-2 como vendido automaticamente
+    async def _fake_fetch_one(
+        source_url: str,
+        platform_hint: str = "generic",
+    ) -> carroz_extractors.ExtractedCatalogResult:
+        _ = platform_hint
+        return carroz_extractors.ExtractedCatalogResult(
+            store=carroz_extractors.ExtractedStoreMetadata(name="PCar Worker HTTP"),
+            vehicles=[
+                carroz_extractors.ExtractedVehicleItem(
+                    external_id="wk-1",
+                    brand="Toyota",
+                    model="Hilux",
+                    version="SRX",
+                    manufacture_year=2023,
+                    model_year=2024,
+                    asking_price_cents=26500000,
+                    mileage_km=12000,
+                    external_url="https://pcarveiculos.com.br/Veiculos/wk-1",
+                    photo_urls=["https://cdn.example-dealer.com/wk-1.jpg"],
+                ),
+            ],
+            final_url=source_url,
+        )
+
+    monkeypatch.setattr(carroz_service, "fetch_and_extract_catalog", _fake_fetch_one)
+    await client.post(
+        f"/api/v1/workspaces/{ws_id_str}/carroz/external-sources/{created['id']}/sync",
+        json={"agent_profile": "agy"},
+        headers=headers,
+    )
+    second_res = await carroz_service.run_external_source_worker_sync(db_session, ws_id, source_id)
+    assert second_res["marked_sold"] == 1
+    assert second_res["vehicles_count"] == 1
+
+
+@pytest.mark.asyncio
+async def test_carroz_worker_waf_and_fallback_to_agent(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """UKQ-GWE: WAF marca blocked_waf sem gastar Agêntico; catálogo vazio faz fallback automático."""
+    ws_id_str, headers = await _setup_workspace(client, "fallback")
+
+    waf_src = await client.post(
+        f"/api/v1/workspaces/{ws_id_str}/carroz/external-sources",
+        json={
+            "source_url": "https://autoforte.com.br/multipla",
+            "agent_profile": "agy",
+            "dispatch_now": True,
+        },
+        headers=headers,
+    )
+    assert waf_src.status_code == 201
+    waf_id = uuid.UUID(waf_src.json()["id"])
+
+    async def _raise_waf(
+        source_url: str,
+        platform_hint: str = "generic",
+    ) -> carroz_extractors.ExtractedCatalogResult:
+        _ = (source_url, platform_hint)
+        raise carroz_extractors.WafBlockedError("Cloudflare Turnstile (HTTP 403)")
+
+    monkeypatch.setattr(carroz_service, "fetch_and_extract_catalog", _raise_waf)
+    waf_result = await carroz_service.run_external_source_worker_sync(
+        db_session, uuid.UUID(ws_id_str), waf_id
+    )
+    assert waf_result["status"] == "blocked_waf"
+
+    srcs_after_waf = (
+        await client.get(f"/api/v1/workspaces/{ws_id_str}/carroz/external-sources", headers=headers)
+    ).json()
+    assert srcs_after_waf[0]["sync_status"] == "blocked_waf"
+    assert srcs_after_waf[0]["last_dev_task_id"] is None
+
+    # Fallback para Agêntico quando HTTP retorna 0 veículos sem WAF
+    fb_src = await client.post(
+        f"/api/v1/workspaces/{ws_id_str}/carroz/external-sources",
+        json={
+            "source_url": "https://lojajs.com.br/Veiculos",
+            "agent_profile": "claude",
+            "dispatch_now": True,
+        },
+        headers=headers,
+    )
+    assert fb_src.status_code == 201
+    fb_id = uuid.UUID(fb_src.json()["id"])
+
+    async def _raise_fallback(
+        source_url: str,
+        platform_hint: str = "generic",
+    ) -> carroz_extractors.ExtractedCatalogResult:
+        _ = (source_url, platform_hint)
+        raise carroz_extractors.FallbackToAgentRequired("SPA sem JSON-LD nem cards")
+
+    monkeypatch.setattr(carroz_service, "fetch_and_extract_catalog", _raise_fallback)
+    fb_result = await carroz_service.run_external_source_worker_sync(
+        db_session, uuid.UUID(ws_id_str), fb_id
+    )
+    assert fb_result["status"] == "fallback_agentic"
+    assert fb_result["dev_task_code"] is not None
+
+    fb_list = (
+        await client.get(f"/api/v1/workspaces/{ws_id_str}/carroz/external-sources", headers=headers)
+    ).json()
+    fb_row = next(item for item in fb_list if item["id"] == str(fb_id))
+    assert fb_row["sync_engine"] == "agentic"
+    assert fb_row["sync_status"] == "queued"
+    assert fb_row["last_dev_task_id"] is not None
+
+
+@pytest.mark.asyncio
+async def test_carroz_cancel_sync_timeout_sweep_and_fail_dev_task_sync(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """UKQ-GWE: Cancelar/Destravar limpa fila e libera próximo; falha no Agêntico ou timeout Worker marca error."""
+    from datetime import UTC, datetime, timedelta
+
+    from src.slices.carroz.models import CarrozExternalSource
+    from src.slices.dev_tasks import service as dev_tasks_service
+    from src.slices.dev_tasks.models import DevTaskStatus
+
+    ws_id_str, headers = await _setup_workspace(client, "cancelsync")
+    ws_id = uuid.UUID(ws_id_str)
+
+    # Fonte genérica enviada para fila do Agêntico (prefer_agent=True)
+    s1 = await client.post(
+        f"/api/v1/workspaces/{ws_id_str}/carroz/external-sources",
+        json={
+            "source_url": "https://vitrine-generica-1.example.com/estoque",
+            "agent_profile": "agy",
+            "dispatch_now": False,
+        },
+        headers=headers,
+    )
+    assert s1.status_code == 201
+    s1_sync = await client.post(
+        f"/api/v1/workspaces/{ws_id_str}/carroz/external-sources/{s1.json()['id']}/sync",
+        json={"agent_profile": "agy", "prefer_agent": True},
+        headers=headers,
+    )
+    assert s1_sync.status_code == 200
+    s1_data = s1_sync.json()["source"]
+    assert s1_data["sync_engine"] == "agentic"
+    assert s1_data["last_dev_task_id"] is not None
+
+    # Telemetria de fila no GET
+    list_before = (
+        await client.get(f"/api/v1/workspaces/{ws_id_str}/carroz/external-sources", headers=headers)
+    ).json()
+    assert list_before[0]["last_dev_task_status"] == "planned"
+    assert list_before[0]["queue_position"] == 1
+
+    # Operador aciona Cancelar / Destravar via endpoint
+    cancel_resp = await client.post(
+        f"/api/v1/workspaces/{ws_id_str}/carroz/external-sources/{s1_data['id']}/cancel-sync",
+        headers=headers,
+    )
+    assert cancel_resp.status_code == 200
+    cancel_data = cancel_resp.json()
+    assert cancel_data["source"]["sync_status"] == "error"
+    assert cancel_data["cancelled_dev_task_code"] == s1_data["last_dev_task_code"]
+
+    t1 = await db_session.get(DevTask, uuid.UUID(s1_data["last_dev_task_id"]))
+    assert t1 is not None
+    assert t1.status == DevTaskStatus.CANCELLED.value
+
+    # fail_dev_task em tarefa de vitrine atualiza CarrozExternalSource.sync_status = "error"
+    s2 = await client.post(
+        f"/api/v1/workspaces/{ws_id_str}/carroz/external-sources",
+        json={
+            "source_url": "https://vitrine-generica-2.example.com/estoque",
+            "agent_profile": "agy",
+            "dispatch_now": False,
+        },
+        headers=headers,
+    )
+    s2_sync = await client.post(
+        f"/api/v1/workspaces/{ws_id_str}/carroz/external-sources/{s2.json()['id']}/sync",
+        json={"agent_profile": "agy", "prefer_agent": True},
+        headers=headers,
+    )
+    assert s2_sync.status_code == 200
+    s2_id = uuid.UUID(s2_sync.json()["source"]["id"])
+    t2_id = uuid.UUID(s2_sync.json()["source"]["last_dev_task_id"])
+    t2 = await db_session.get(DevTask, t2_id)
+    assert t2 is not None
+    t2.status = DevTaskStatus.IN_PROGRESS.value
+    await db_session.flush()
+
+    await dev_tasks_service.fail_dev_task(
+        db_session,
+        ws_id,
+        t2.id,
+        reason="Timeout simulado 20 min",
+        is_blocked=True,
+    )
+    s2_orm = await db_session.get(CarrozExternalSource, s2_id)
+    assert s2_orm is not None
+    assert s2_orm.sync_status == "error"
+    assert "Timeout simulado 20 min" in (s2_orm.sync_error or "")
+
+    # Sweep de timeout de Worker HTTP (> 5 min sem heartbeat) destrava fonte travada
+    s3 = await client.post(
+        f"/api/v1/workspaces/{ws_id_str}/carroz/external-sources",
+        json={
+            "source_url": "https://pcarveiculos2.com.br/Veiculos",
+            "agent_profile": "agy",
+            "dispatch_now": True,
+        },
+        headers=headers,
+    )
+    s3_id = uuid.UUID(s3.json()["id"])
+    s3_orm = await db_session.get(CarrozExternalSource, s3_id)
+    assert s3_orm is not None
+    s3_orm.sync_status = "running"
+    s3_orm.sync_engine = "worker_http"
+    stale_at = datetime.now(UTC) - timedelta(minutes=7)
+    s3_orm.sync_started_at = stale_at
+    s3_orm.sync_heartbeat_at = stale_at
+    await db_session.flush()
+
+    _ = monkeypatch
+    swept = await carroz_service.sweep_stalled_worker_external_syncs(db_session)
+    assert swept >= 1
+    await db_session.refresh(s3_orm)
+    assert s3_orm.sync_status == "error"
+    assert "Tempo limite" in (s3_orm.sync_error or "")
 
 

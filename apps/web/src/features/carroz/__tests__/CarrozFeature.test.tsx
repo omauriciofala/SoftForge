@@ -1,6 +1,6 @@
 import React from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "@/core/i18n";
 import { RouterProvider } from "@/core/router";
@@ -425,5 +425,110 @@ describe("Carroz — App Interno SoftForge (sf-design) e Moderação Global SaaS
     await waitFor(() => {
       expect(screen.getByText(/Garagem de Origem: Meta Veículos Parceira/i)).toBeInTheDocument();
     });
+  });
+
+  it("exibe telemetria viva, polling silencioso de 5s, desabilita sync em curso e aciona Cancelar / Destravar", async () => {
+    vi.spyOn(carrozApi, "getStore").mockResolvedValue({
+      id: "st-1",
+      workspace_id: "ws-carroz-1",
+      name: "Prime Motors",
+      slug: "prime-motors",
+      status: "active",
+      is_marketplace_visible: true,
+      created_at: "2026-12-14T10:00:00Z",
+      updated_at: "2026-12-14T10:00:00Z",
+    });
+    vi.spyOn(carrozApi, "listVehicles").mockResolvedValue([]);
+    vi.spyOn(carrozApi, "listLeads").mockResolvedValue([]);
+    vi.spyOn(carrozApi, "listProposals").mockResolvedValue([]);
+    vi.spyOn(carrozApi, "listSales").mockResolvedValue([]);
+
+    let pollCount = 0;
+    const listExtSpy = vi.spyOn(carrozApi, "listExternalSources").mockImplementation(async () => {
+      pollCount += 1;
+      const progress = pollCount >= 2 ? 9 : 4;
+      return [
+        {
+          id: "ext-live-1",
+          workspace_id: "ws-carroz-1",
+          store_id: "st-1",
+          source_url: "https://pcarveiculos.com.br/Veiculos",
+          platform_hint: "autocerto",
+          name: "PCar Ao Vivo",
+          sync_status: "running",
+          sync_engine: "worker_http",
+          sync_stage: "Coletando catálogo HTTP",
+          sync_progress_current: progress,
+          sync_progress_total: 12,
+          sync_started_at: new Date().toISOString(),
+          vehicles_count: 10,
+          auto_sync_daily: false,
+          agent_profile: "agy",
+          created_at: "2026-12-18T10:00:00Z",
+          updated_at: "2026-12-18T10:01:00Z",
+        },
+      ];
+    });
+    const cancelSpy = vi.spyOn(carrozApi, "cancelExternalSourceSync").mockResolvedValue({
+      cancelled_dev_task_code: null,
+      message: "Sincronização cancelada manualmente pelo operador.",
+      source: {
+        id: "ext-live-1",
+        workspace_id: "ws-carroz-1",
+        store_id: "st-1",
+        source_url: "https://pcarveiculos.com.br/Veiculos",
+        platform_hint: "autocerto",
+        name: "PCar Ao Vivo",
+        sync_status: "error",
+        sync_engine: "worker_http",
+        sync_error: "Cancelado manualmente pelo operador.",
+        vehicles_count: 10,
+        auto_sync_daily: false,
+        agent_profile: "agy",
+        created_at: "2026-12-18T10:00:00Z",
+        updated_at: "2026-12-18T10:02:00Z",
+      },
+    });
+
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      renderWithProviders(<CarrozView />, "/carroz/painel");
+      const extTabs = await screen.findAllByRole("button", { name: "Vitrines Externas" });
+      fireEvent.click(extTabs[0]);
+
+      await waitFor(() => {
+        expect(screen.getByText(/4\/12/)).toBeInTheDocument();
+        expect(screen.getByText(/Motor: Worker HTTP/i)).toBeInTheDocument();
+      });
+      const callsBeforePoll = listExtSpy.mock.calls.length;
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5100);
+      });
+
+      await waitFor(() => {
+        expect(listExtSpy.mock.calls.length).toBeGreaterThan(callsBeforePoll);
+        expect(screen.getByText(/9\/12/)).toBeInTheDocument();
+      });
+
+      // Abre menu kebab da linha e confirma item desabilitado + Cancelar / Destravar
+      const row = screen.getByText("PCar Ao Vivo").closest("tr");
+      expect(row).not.toBeNull();
+      const rowButtons = row!.querySelectorAll("button");
+      const kebabBtn = rowButtons[rowButtons.length - 1];
+      fireEvent.click(kebabBtn);
+
+      const inProgressItem = await screen.findByRole("button", { name: /Sincronização em curso/i });
+      expect(inProgressItem).toBeDisabled();
+
+      const cancelItem = screen.getByRole("button", { name: /Cancelar \/ Destravar/i });
+      fireEvent.click(cancelItem);
+
+      await waitFor(() => {
+        expect(cancelSpy).toHaveBeenCalledWith("ws-carroz-1", "ext-live-1");
+      });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

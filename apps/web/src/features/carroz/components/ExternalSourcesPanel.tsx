@@ -4,6 +4,7 @@ import {
   IconClipboardText,
   IconExternalLink,
   IconPhoto,
+  IconPlayerStop,
   IconPlus,
   IconRefresh,
   IconRobot,
@@ -44,6 +45,58 @@ const AGENT_OPTIONS: Array<{ value: CarrozExternalAgentProfile; label: string; s
   { value: "opencode", label: "OpenCode", subtitle: "Multi-provider" },
   { value: "hermes", label: "Hermes Agent", subtitle: "Pesquisa e web" },
 ];
+
+function formatElapsedSince(isoDate?: string | null): string | null {
+  if (!isoDate) return null;
+  const ts = new Date(isoDate).getTime();
+  if (Number.isNaN(ts)) return null;
+  const sec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+  if (sec < 60) return `há ${sec}s`;
+  const min = Math.floor(sec / 60);
+  const rem = sec % 60;
+  return rem > 0 ? `há ${min}m${rem}s` : `há ${min}m`;
+}
+
+function formatSyncTelemetryLine(src: CarrozExternalSource): string | null {
+  if (src.sync_status !== "queued" && src.sync_status !== "running") return null;
+  const elapsed = formatElapsedSince(src.sync_started_at || src.updated_at);
+  const parts: string[] = [];
+
+  if (src.sync_engine === "worker_http") {
+    parts.push("Worker HTTP");
+    if (
+      typeof src.sync_progress_total === "number" &&
+      src.sync_progress_total > 0
+    ) {
+      parts.push(`${src.sync_progress_current ?? 0}/${src.sync_progress_total} veículos`);
+    } else if (src.sync_stage === "fetching_catalog") {
+      parts.push("Buscando catálogo");
+    } else {
+      parts.push(src.sync_status === "queued" ? "Na fila rápida" : "Importando");
+    }
+  } else {
+    parts.push(`Agente ${src.agent_profile || "agy"}`);
+    if (src.sync_status === "queued") {
+      if (typeof src.queue_position === "number" && src.queue_position > 0) {
+        const blocking = src.active_blocking_task_code
+          ? ` (aguardando ${src.active_blocking_task_code})`
+          : "";
+        parts.push(`posição #${src.queue_position}${blocking}`);
+      } else if (src.active_blocking_task_code) {
+        parts.push(`aguardando ${src.active_blocking_task_code}`);
+      } else {
+        parts.push("Na fila");
+      }
+    } else {
+      parts.push("Captando");
+    }
+  }
+
+  if (elapsed) {
+    parts.push(elapsed);
+  }
+  return parts.join(" · ");
+}
 
 export interface ExternalSourcesPanelProps {
   workspaceId: string;
@@ -135,10 +188,26 @@ export const ExternalSourcesPanel: React.FC<ExternalSourcesPanelProps> = ({
     const res = await carrozApi.syncExternalSource(workspaceId, source.id, {
       agent_profile: source.agent_profile,
     });
+    if (res.already_active) {
+      onNotice?.("Esta vitrine já está em sincronização.");
+    } else if (res.sync_engine === "worker_http") {
+      onNotice?.("Sincronização rápida iniciada no Worker HTTP.");
+    } else {
+      onNotice?.(
+        `Sincronização enfileirada no App Agêntico${
+          res.dev_task_code ? ` (tarefa ${res.dev_task_code})` : ""
+        }.`
+      );
+    }
+    onRefresh();
+  };
+
+  const handleCancelSync = async (source: CarrozExternalSource) => {
+    const res = await carrozApi.cancelExternalSourceSync(workspaceId, source.id);
     onNotice?.(
-      `Sincronização enfileirada no App Agêntico${
-        res.dev_task_code ? ` (tarefa ${res.dev_task_code})` : ""
-      }.`
+      res.cancelled_dev_task_code
+        ? `Sincronização cancelada e tarefa ${res.cancelled_dev_task_code} destravada.`
+        : res.message || "Sincronização cancelada e vitrine destravada."
     );
     onRefresh();
   };
@@ -341,6 +410,12 @@ export const ExternalSourcesPanel: React.FC<ExternalSourcesPanelProps> = ({
                       <StatusBadge variant={statusInfo.variant} dot>
                         {statusInfo.label}
                       </StatusBadge>
+                      {(() => {
+                        const telemetry = formatSyncTelemetryLine(src);
+                        return telemetry ? (
+                          <p className="text-[11px] text-muted-foreground mt-1">{telemetry}</p>
+                        ) : null;
+                      })()}
                     </td>
                     <td className="py-2.5 px-3">
                       <Switch
@@ -351,11 +426,13 @@ export const ExternalSourcesPanel: React.FC<ExternalSourcesPanelProps> = ({
                     <td className="py-2.5 px-3">
                       <div className="flex flex-col gap-0.5">
                         <span className="text-[11px] text-muted-foreground">
-                          Agente: {src.agent_profile}
+                          {src.sync_engine === "worker_http"
+                            ? "Motor: Worker HTTP"
+                            : `Agente: ${src.agent_profile}`}
                         </span>
                         {src.last_dev_task_code && (
                           <a
-                            href="/ia/tarefas"
+                            href={`/ia/${src.agent_profile || "agy"}`}
                             className="inline-flex items-center gap-1 text-[11px] text-primary hover:underline"
                           >
                             <IconRobot size={12} />
@@ -368,10 +445,22 @@ export const ExternalSourcesPanel: React.FC<ExternalSourcesPanelProps> = ({
                       <ActionMenu>
                         <ActionMenuItem
                           icon={<IconRefresh size={14} />}
+                          disabled={src.sync_status === "queued" || src.sync_status === "running"}
                           onClick={() => void handleSyncNow(src)}
                         >
-                          Sincronizar agora
+                          {src.sync_status === "queued" || src.sync_status === "running"
+                            ? "Sincronização em curso..."
+                            : "Sincronizar agora"}
                         </ActionMenuItem>
+                        {(src.sync_status === "queued" || src.sync_status === "running") && (
+                          <ActionMenuItem
+                            icon={<IconPlayerStop size={14} />}
+                            variant="danger"
+                            onClick={() => void handleCancelSync(src)}
+                          >
+                            Cancelar / Destravar
+                          </ActionMenuItem>
+                        )}
                         <ActionMenuItem
                           icon={<IconPhoto size={14} />}
                           disabled={backfillingId === src.id}
@@ -416,7 +505,7 @@ export const ExternalSourcesPanel: React.FC<ExternalSourcesPanelProps> = ({
         size="lg"
         icon={<IconWorldDownload size={18} />}
         title="Adicionar Vitrines Externas"
-        subtitle="Informe 1 ou mais URLs públicas de estoque (uma por linha). Cada URL gera uma tarefa no App Agêntico."
+        subtitle="Informe 1 ou mais URLs públicas de estoque (uma por linha). Plataformas conhecidas sincronizam via Worker HTTP; demais sites usam o App Agêntico."
         footer={
           <div className="flex justify-end gap-2 w-full">
             <Button
