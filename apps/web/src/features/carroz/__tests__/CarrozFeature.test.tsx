@@ -531,4 +531,184 @@ describe("Carroz — App Interno SoftForge (sf-design) e Moderação Global SaaS
       vi.useRealTimers();
     }
   });
+
+  it("permite alternar Estoque Próprio em Vitrines Externas, classifica veículo próprio sincronizado e oculta bloco parceiro em Leads", async () => {
+    vi.spyOn(carrozApi, "getStore").mockResolvedValue({
+      id: "st-1",
+      workspace_id: "ws-carroz-1",
+      name: "Prime Motors",
+      slug: "prime-motors",
+      status: "active",
+      is_marketplace_visible: true,
+      created_at: "2026-12-14T10:00:00Z",
+      updated_at: "2026-12-14T10:00:00Z",
+    });
+
+    vi.spyOn(carrozApi, "listVehicles").mockResolvedValue([
+      {
+        id: "veh-own-sync",
+        workspace_id: "ws-carroz-1",
+        store_id: "st-1",
+        slug: "honda-hrv-2022",
+        status: "available",
+        vehicle_type: "carros",
+        brand: "Honda",
+        model: "HR-V",
+        manufacture_year: 2022,
+        model_year: 2022,
+        mileage_km: 24000,
+        asking_price_cents: 13490000,
+        acquisition_cost_cents: 11500000,
+        preparation_costs_cents: 0,
+        total_cost_cents: 11500000,
+        estimated_net_margin_cents: 1990000,
+        is_own_stock: true,
+        external_source_id: "src-zuc",
+        external_source_summary: {
+          id: "src-zuc",
+          name: "Zucatelli Veículos",
+          source_url: "https://zucatelliveiculos.com.br",
+          platform_hint: "autocerto",
+          is_own_stock: true,
+        },
+        photos: [],
+        created_at: "2026-12-18T10:00:00Z",
+        updated_at: "2026-12-18T10:00:00Z",
+      },
+      {
+        id: "veh-partner",
+        workspace_id: "ws-carroz-1",
+        store_id: "st-1",
+        slug: "toyota-corolla-2023",
+        status: "available",
+        vehicle_type: "carros",
+        brand: "Toyota",
+        model: "Corolla",
+        manufacture_year: 2023,
+        model_year: 2023,
+        mileage_km: 31000,
+        asking_price_cents: 14000000,
+        acquisition_cost_cents: 0,
+        preparation_costs_cents: 0,
+        total_cost_cents: 0,
+        estimated_net_margin_cents: 14000000,
+        is_own_stock: false,
+        external_source_id: "src-par",
+        external_source_summary: {
+          id: "src-par",
+          name: "Garagem Parceira",
+          source_url: "https://parceira.example.com",
+          platform_hint: "generic",
+          is_own_stock: false,
+        },
+        photos: [],
+        created_at: "2026-12-18T10:00:00Z",
+        updated_at: "2026-12-18T10:00:00Z",
+      },
+    ]);
+
+    vi.spyOn(carrozApi, "listExternalSources").mockResolvedValue([
+      {
+        id: "src-zuc",
+        workspace_id: "ws-carroz-1",
+        store_id: "st-1",
+        source_url: "https://zucatelliveiculos.com.br",
+        platform_hint: "autocerto",
+        name: "Zucatelli Veículos",
+        sync_status: "synced",
+        vehicles_count: 1,
+        is_own_stock: false,
+        auto_sync_daily: true,
+        agent_profile: "agy",
+        created_at: "2026-12-18T10:00:00Z",
+        updated_at: "2026-12-18T10:00:00Z",
+      },
+    ]);
+
+    const updateExtSpy = vi.spyOn(carrozApi, "updateExternalSource").mockResolvedValue({
+      id: "src-zuc",
+      workspace_id: "ws-carroz-1",
+      store_id: "st-1",
+      source_url: "https://zucatelliveiculos.com.br",
+      platform_hint: "autocerto",
+      name: "Zucatelli Veículos",
+      sync_status: "synced",
+      vehicles_count: 1,
+      is_own_stock: true,
+      auto_sync_daily: true,
+      agent_profile: "agy",
+      created_at: "2026-12-18T10:00:00Z",
+      updated_at: "2026-12-18T10:00:00Z",
+    });
+
+    vi.spyOn(carrozApi, "listLeads").mockResolvedValue([
+      {
+        id: "lead-own-sync",
+        workspace_id: "ws-carroz-1",
+        store_id: "st-1",
+        vehicle_id: "veh-own-sync",
+        vehicle_label: "Honda HR-V 2022",
+        external_source_summary: {
+          id: "src-zuc",
+          name: "Zucatelli Veículos",
+          source_url: "https://zucatelliveiculos.com.br",
+          platform_hint: "autocerto",
+          is_own_stock: true,
+        },
+        name: "Lucas Comprador",
+        phone: "99977776666",
+        source: "storefront",
+        stage: "new",
+        created_at: "2026-12-18T10:00:00Z",
+        updated_at: "2026-12-18T10:00:00Z",
+      },
+    ]);
+    vi.spyOn(carrozApi, "listProposals").mockResolvedValue([]);
+    vi.spyOn(carrozApi, "listSales").mockResolvedValue([]);
+
+    renderWithProviders(<CarrozView />, "/carroz/painel");
+
+    await waitFor(() => {
+      expect(screen.getByText(/HONDA HR-V/)).toBeInTheDocument();
+      expect(screen.getByText(/TOYOTA COROLLA/)).toBeInTheDocument();
+    });
+
+    // Filtro Estoque Próprio inclui veículo da vitrine própria e exclui parceiro
+    fireEvent.click(screen.getByRole("button", { name: "Estoque Próprio" }));
+    expect(screen.getByText(/HONDA HR-V/)).toBeInTheDocument();
+    expect(screen.queryByText(/TOYOTA COROLLA/)).not.toBeInTheDocument();
+
+    // Filtro Vitrines Externas exibe apenas parceiro
+    const extFilterBtn = screen
+      .getAllByRole("button", { name: "Vitrines Externas" })
+      .find((btn) => !btn.className.includes("rounded px-2.5"));
+    expect(extFilterBtn).toBeDefined();
+    fireEvent.click(extFilterBtn!);
+    expect(screen.getByText(/TOYOTA COROLLA/)).toBeInTheDocument();
+    expect(screen.queryByText(/HONDA HR-V/)).not.toBeInTheDocument();
+
+    // Aba Leads não exibe bloco "Garagem de Origem" para veículo de vitrine própria
+    fireEvent.click(screen.getByRole("button", { name: "Leads" }));
+    await waitFor(() => {
+      expect(screen.getByText("Lucas Comprador")).toBeInTheDocument();
+    });
+    expect(screen.queryByText(/Garagem de Origem:/i)).not.toBeInTheDocument();
+
+    // Aba Vitrines Externas alterna switch Estoque Próprio
+    const vitrinesTabBtn = screen
+      .getAllByRole("button", { name: "Vitrines Externas" })
+      .find((btn) => btn.className.includes("rounded px-2.5"));
+    fireEvent.click(vitrinesTabBtn!);
+
+    const toggleSwitch = await screen.findByRole("switch", {
+      name: /Estoque Próprio Zucatelli Veículos/i,
+    });
+    fireEvent.click(toggleSwitch);
+
+    await waitFor(() => {
+      expect(updateExtSpy).toHaveBeenCalledWith("ws-carroz-1", "src-zuc", {
+        is_own_stock: true,
+      });
+    });
+  });
 });

@@ -162,7 +162,7 @@ export const CarrozLeadsPanel: React.FC<LeadsPanelProps> = ({
                     <div className="uppercase">
                       {lead.vehicle_label ? formatVehicleUpper(lead.vehicle_label) : "-"}
                     </div>
-                    {lead.external_source_summary && (
+                    {lead.external_source_summary && !lead.external_source_summary.is_own_stock && (
                       <div className="mt-1 rounded border border-border bg-muted/30 px-2 py-1 text-[11px]">
                         <div className="font-medium text-foreground">
                           Garagem de Origem: {lead.external_source_summary.name || "Parceira"}
@@ -429,7 +429,7 @@ export const CarrozProposalsPanel: React.FC<ProposalsPanelProps> = ({
                     <div className="uppercase">
                       {pr.vehicle_label ? formatVehicleUpper(pr.vehicle_label) : "-"}
                     </div>
-                    {pr.external_source_summary && (
+                    {pr.external_source_summary && !pr.external_source_summary.is_own_stock && (
                       <div className="mt-1 rounded border border-border bg-muted/30 px-2 py-1 text-[11px] font-normal">
                         <span className="font-medium text-foreground">
                           Garagem de Origem: {pr.external_source_summary.name || "Parceira"}

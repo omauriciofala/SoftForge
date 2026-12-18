@@ -150,7 +150,16 @@ def _format_external_source_summary(
         state=source.state,
         source_url=source.source_url,
         platform_hint=source.platform_hint,
+        is_own_stock=bool(source.is_own_stock),
     )
+
+
+def _normalize_full_brazilian_plate(plate: str | None) -> str | None:
+    """Normaliza placa brasileira completa (7 chars antigo ou Mercosul); ignora parciais/mascaradas."""
+    cleaned = re.sub(r"[^A-Z0-9]", "", (plate or "").upper())
+    if re.fullmatch(r"[A-Z]{3}[0-9][A-Z0-9][0-9]{2}", cleaned):
+        return cleaned
+    return None
 
 
 def map_vehicle_to_response(
@@ -168,6 +177,9 @@ def map_vehicle_to_response(
     ext_source: CarrozExternalSource | None = None
     if "external_source" not in sa_inspect(vehicle).unloaded:
         ext_source = vehicle.external_source
+    is_own_stock = vehicle.external_source_id is None or bool(
+        ext_source and ext_source.is_own_stock
+    )
     return CarrozVehicleResponse(
         id=vehicle.id,
         workspace_id=vehicle.workspace_id,
@@ -197,6 +209,7 @@ def map_vehicle_to_response(
         estimated_net_margin_cents=margin if include_financials else 0,
         description=vehicle.description,
         origin_sale_id=vehicle.origin_sale_id,
+        is_own_stock=is_own_stock,
         external_source_id=vehicle.external_source_id,
         external_id=vehicle.external_id,
         external_url=vehicle.external_url,
@@ -372,9 +385,18 @@ async def list_vehicles(
             brand_variants.add("mercedes")
         stmt = stmt.where(func.lower(CarrozVehicle.brand).in_(brand_variants))
     if origin == "own":
-        stmt = stmt.where(CarrozVehicle.external_source_id.is_(None))
+        stmt = stmt.outerjoin(
+            CarrozExternalSource,
+            CarrozVehicle.external_source_id == CarrozExternalSource.id,
+        ).where(
+            CarrozVehicle.external_source_id.is_(None)
+            | CarrozExternalSource.is_own_stock.is_(True)
+        )
     elif origin == "external":
-        stmt = stmt.where(CarrozVehicle.external_source_id.is_not(None))
+        stmt = stmt.join(
+            CarrozExternalSource,
+            CarrozVehicle.external_source_id == CarrozExternalSource.id,
+        ).where(CarrozExternalSource.is_own_stock.is_(False))
     if external_source_id is not None:
         stmt = stmt.where(CarrozVehicle.external_source_id == external_source_id)
     if q and q.strip():
@@ -2571,6 +2593,7 @@ def map_external_source_to_response(
         sync_error=source.sync_error,
         last_synced_at=source.last_synced_at,
         vehicles_count=int(source.vehicles_count or 0),
+        is_own_stock=bool(source.is_own_stock),
         auto_sync_daily=bool(source.auto_sync_daily),
         agent_profile=source.agent_profile,
         last_dev_task_id=source.last_dev_task_id,
@@ -3265,6 +3288,7 @@ async def create_external_source(
         instagram_url=req.instagram_url,
         notes=req.notes,
         sync_status="pending",
+        is_own_stock=bool(req.is_own_stock),
         auto_sync_daily=req.auto_sync_daily,
         agent_profile=req.agent_profile,
     )
@@ -3320,6 +3344,7 @@ async def create_external_sources_batch(
             source_url=normalized_url,
             platform_hint=_detect_platform_hint(normalized_url),
             sync_status="pending",
+            is_own_stock=bool(req.is_own_stock),
             auto_sync_daily=req.auto_sync_daily,
             agent_profile=req.agent_profile,
         )
@@ -3566,6 +3591,33 @@ async def upsert_external_vehicle(
         )
     )
     vehicle = (await session.execute(existing_stmt)).scalar_one_or_none()
+    if vehicle is None and source.is_own_stock:
+        target_norm_plate = _normalize_full_brazilian_plate(plate)
+        if target_norm_plate is not None:
+            manual_candidates = (
+                await session.execute(
+                    select(CarrozVehicle)
+                    .options(
+                        selectinload(CarrozVehicle.photos),
+                        selectinload(CarrozVehicle.costs),
+                        selectinload(CarrozVehicle.external_source),
+                    )
+                    .where(
+                        CarrozVehicle.store_id == source.store_id,
+                        CarrozVehicle.external_source_id.is_(None),
+                        CarrozVehicle.status != "sold",
+                        CarrozVehicle.plate.is_not(None),
+                    )
+                    .order_by(CarrozVehicle.created_at.desc())
+                )
+            ).scalars().all()
+            for candidate in manual_candidates:
+                if _normalize_full_brazilian_plate(candidate.plate) == target_norm_plate:
+                    vehicle = candidate
+                    vehicle.external_source_id = source.id
+                    vehicle.external_id = ext_id
+                    break
+
     created = False
 
     if vehicle is None:
@@ -3628,7 +3680,15 @@ async def upsert_external_vehicle(
             vehicle.external_url = external_url
         vehicle.last_seen_at = now
         if vehicle.status == "sold":
-            vehicle.status = "available"
+            has_closed_sale = (
+                await session.execute(
+                    select(CarrozSale.id)
+                    .where(CarrozSale.vehicle_id == vehicle.id)
+                    .limit(1)
+                )
+            ).scalar_one_or_none() is not None
+            if not has_closed_sale:
+                vehicle.status = "available"
         if vehicle.published_at is None:
             vehicle.published_at = now
         session.add(vehicle)

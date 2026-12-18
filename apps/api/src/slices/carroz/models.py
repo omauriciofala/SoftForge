@@ -125,6 +125,7 @@ class CarrozExternalSource(Base):
     sync_error: Mapped[str | None] = mapped_column(Text, nullable=True)
     last_synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     vehicles_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    is_own_stock: Mapped[bool] = mapped_column(Boolean, default=False, index=True, nullable=False)
     auto_sync_daily: Mapped[bool] = mapped_column(Boolean, default=False, index=True, nullable=False)
     agent_profile: Mapped[str] = mapped_column(String(30), default="agy", nullable=False)
     last_dev_task_id: Mapped[uuid.UUID | None] = mapped_column(

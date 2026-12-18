@@ -1186,3 +1186,298 @@ async def test_carroz_cancel_sync_timeout_sweep_and_fail_dev_task_sync(
     assert "Tempo limite" in (s3_orm.sync_error or "")
 
 
+@pytest.mark.asyncio
+async def test_carroz_own_stock_external_source_dedup_and_status_protection(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """N25-S2B: Vitrine externa marcada como is_own_stock alimenta Estoque Próprio com dedup e proteção de venda."""
+    ws_id_str, headers = await _setup_workspace(client, "ownstock")
+    ws_id = uuid.UUID(ws_id_str)
+
+    async def fake_download_photo(url: str) -> tuple[bytes, str, str] | None:
+        return (b"\x89PNG\r\n\x1a\nfake-image-bytes", "foto.png", "image/png")
+
+    monkeypatch.setattr(carroz_service, "_download_external_photo_bytes", fake_download_photo)
+
+    # 1. Criar vitrine própria (is_own_stock=True) e vitrine parceira (is_own_stock=False)
+    own_src_resp = await client.post(
+        f"/api/v1/workspaces/{ws_id_str}/carroz/external-sources",
+        json={
+            "source_url": "https://zucatelli.example.com/estoque",
+            "name": "Zucatelli Veículos",
+            "is_own_stock": True,
+            "dispatch_now": False,
+        },
+        headers=headers,
+    )
+    assert own_src_resp.status_code == 201
+    own_src = own_src_resp.json()
+    assert own_src["is_own_stock"] is True
+
+    partner_src_resp = await client.post(
+        f"/api/v1/workspaces/{ws_id_str}/carroz/external-sources",
+        json={
+            "source_url": "https://parceiro.example.com/estoque",
+            "name": "Parceiro Externo",
+            "is_own_stock": False,
+            "dispatch_now": False,
+        },
+        headers=headers,
+    )
+    assert partner_src_resp.status_code == 201
+    partner_src = partner_src_resp.json()
+    assert partner_src["is_own_stock"] is False
+
+    # 2. Veículo manual em preparação com placa completa + dados internos (custo, FIPE, RENAVAM, chassi)
+    manual_resp = await client.post(
+        f"/api/v1/workspaces/{ws_id_str}/carroz/vehicles",
+        json={
+            "status": "preparation",
+            "brand": "Honda",
+            "model": "HR-V",
+            "manufacture_year": 2022,
+            "model_year": 2022,
+            "plate": "ABC-1D23",
+            "renavam": "12345678901",
+            "chassis": "9BWZZZ377VT004251",
+            "fipe_code": "014099-6",
+            "fipe_price_cents": 13500000,
+            "asking_price_cents": 13200000,
+            "acquisition_cost_cents": 11500000,
+        },
+        headers=headers,
+    )
+    assert manual_resp.status_code == 201
+    manual_id = manual_resp.json()["id"]
+
+    # Veículo manual com placa parcial/mascarada não deve sofrer merge indevido
+    masked_manual_resp = await client.post(
+        f"/api/v1/workspaces/{ws_id_str}/carroz/vehicles",
+        json={
+            "status": "available",
+            "brand": "Fiat",
+            "model": "Pulse",
+            "manufacture_year": 2023,
+            "model_year": 2023,
+            "plate": "***1234",
+            "asking_price_cents": 9900000,
+            "acquisition_cost_cents": 8500000,
+        },
+        headers=headers,
+    )
+    assert masked_manual_resp.status_code == 201
+
+    # 3. Sync da vitrine própria: faz merge por placa ABC1D23 preservando dados internos e status preparation
+    merged_mcp = await execute_slice_tool(
+        "upsert_carroz_external_vehicle",
+        {
+            "source_id": own_src["id"],
+            "external_id": "zuc-101",
+            "brand": "Honda",
+            "model": "HR-V",
+            "version": "EXL",
+            "manufacture_year": 2022,
+            "model_year": 2022,
+            "plate": "ABC1D23",
+            "asking_price_cents": 13490000,
+            "mileage_km": 24000,
+            "photo_urls": ["https://cdn.example.com/hrv1.jpg"],
+        },
+        session=db_session,
+        workspace_id=ws_id,
+    )
+    merged_data = json.loads(merged_mcp["content"][0]["text"])
+    assert merged_data["created"] is False
+    assert merged_data["vehicle"]["id"] == manual_id
+    assert merged_data["vehicle"]["status"] == "preparation"
+    assert merged_data["vehicle"]["acquisition_cost_cents"] == 11500000
+    assert merged_data["vehicle"]["fipe_code"] == "014099-6"
+    assert merged_data["vehicle"]["renavam"] == "12345678901"
+    assert merged_data["vehicle"]["chassis"] == "9BWZZZ377VT004251"
+    assert merged_data["vehicle"]["asking_price_cents"] == 13490000
+    assert merged_data["vehicle"]["is_own_stock"] is True
+    assert merged_data["vehicle"]["external_source_summary"]["is_own_stock"] is True
+
+    # Sync com placa parcial não casa com masked_manual_resp -> cria veículo próprio novo
+    masked_ext_mcp = await execute_slice_tool(
+        "upsert_carroz_external_vehicle",
+        {
+            "source_id": own_src["id"],
+            "external_id": "zuc-102",
+            "brand": "Fiat",
+            "model": "Pulse",
+            "manufacture_year": 2023,
+            "model_year": 2023,
+            "plate": "***1234",
+            "asking_price_cents": 10100000,
+        },
+        session=db_session,
+        workspace_id=ws_id,
+    )
+    masked_ext_data = json.loads(masked_ext_mcp["content"][0]["text"])
+    assert masked_ext_data["created"] is True
+    assert masked_ext_data["vehicle"]["id"] != masked_manual_resp.json()["id"]
+    zuc_102_id = masked_ext_data["vehicle"]["id"]
+
+    # Sync de veículo em vitrine parceira
+    partner_mcp = await execute_slice_tool(
+        "upsert_carroz_external_vehicle",
+        {
+            "source_id": partner_src["id"],
+            "external_id": "par-201",
+            "brand": "Toyota",
+            "model": "Corolla",
+            "manufacture_year": 2023,
+            "model_year": 2023,
+            "asking_price_cents": 14000000,
+        },
+        session=db_session,
+        workspace_id=ws_id,
+    )
+    partner_veh = json.loads(partner_mcp["content"][0]["text"])["vehicle"]
+    assert partner_veh["is_own_stock"] is False
+
+    # 4. Filtros origin=own vs origin=external e alternância dinâmica de is_own_stock
+    own_list = (
+        await client.get(
+            f"/api/v1/workspaces/{ws_id_str}/carroz/vehicles?origin=own",
+            headers=headers,
+        )
+    ).json()
+    own_ids = {v["id"] for v in own_list}
+    assert manual_id in own_ids
+    assert zuc_102_id in own_ids
+    assert partner_veh["id"] not in own_ids
+    assert all(v["is_own_stock"] is True for v in own_list)
+
+    ext_list = (
+        await client.get(
+            f"/api/v1/workspaces/{ws_id_str}/carroz/vehicles?origin=external",
+            headers=headers,
+        )
+    ).json()
+    assert [v["id"] for v in ext_list] == [partner_veh["id"]]
+    assert ext_list[0]["is_own_stock"] is False
+
+    # Alternar parceiro -> Estoque Próprio tem efeito imediato
+    toggle_on = await client.patch(
+        f"/api/v1/workspaces/{ws_id_str}/carroz/external-sources/{partner_src['id']}",
+        json={"is_own_stock": True},
+        headers=headers,
+    )
+    assert toggle_on.status_code == 200
+    assert toggle_on.json()["is_own_stock"] is True
+
+    own_after_toggle = (
+        await client.get(
+            f"/api/v1/workspaces/{ws_id_str}/carroz/vehicles?origin=own",
+            headers=headers,
+        )
+    ).json()
+    assert partner_veh["id"] in {v["id"] for v in own_after_toggle}
+
+    toggle_off = await client.patch(
+        f"/api/v1/workspaces/{ws_id_str}/carroz/external-sources/{partner_src['id']}",
+        json={"is_own_stock": False},
+        headers=headers,
+    )
+    assert toggle_off.status_code == 200
+    assert toggle_off.json()["is_own_stock"] is False
+
+    # 5. Proteção de status: reserved permanece reserved; sold com CarrozSale não reabre;
+    #    sold sem CarrozSale (baixa por reconcile) reabre se voltar ao site.
+    res_upd = await client.patch(
+        f"/api/v1/workspaces/{ws_id_str}/carroz/vehicles/{zuc_102_id}",
+        json={"status": "reserved"},
+        headers=headers,
+    )
+    assert res_upd.status_code == 200
+
+    res_sync = await execute_slice_tool(
+        "upsert_carroz_external_vehicle",
+        {
+            "source_id": own_src["id"],
+            "external_id": "zuc-102",
+            "brand": "Fiat",
+            "model": "Pulse",
+            "manufacture_year": 2023,
+            "model_year": 2023,
+            "asking_price_cents": 10050000,
+        },
+        session=db_session,
+        workspace_id=ws_id,
+    )
+    assert json.loads(res_sync["content"][0]["text"])["vehicle"]["status"] == "reserved"
+
+    # Fechar venda do manual_id (zuc-101)
+    sell_resp = await client.post(
+        f"/api/v1/workspaces/{ws_id_str}/carroz/vehicles/{manual_id}/sell",
+        json={
+            "buyer_name": "Cliente Zucatelli",
+            "buyer_phone": "99988887777",
+            "sale_price_cents": 13400000,
+            "commission_cents": 150000,
+            "payment_method": "pix",
+        },
+        headers=headers,
+    )
+    assert sell_resp.status_code == 201
+
+    # Nova sincronização com zuc-101 ainda no site NÃO reabre veículo vendido no Carroz
+    sold_resync = await execute_slice_tool(
+        "upsert_carroz_external_vehicle",
+        {
+            "source_id": own_src["id"],
+            "external_id": "zuc-101",
+            "brand": "Honda",
+            "model": "HR-V",
+            "manufacture_year": 2022,
+            "model_year": 2022,
+            "asking_price_cents": 13490000,
+        },
+        session=db_session,
+        workspace_id=ws_id,
+    )
+    assert json.loads(sold_resync["content"][0]["text"])["vehicle"]["status"] == "sold"
+
+    # Reconcile removendo zuc-102 (sem CarrozSale) dá baixa automática (sold)
+    await execute_slice_tool(
+        "reconcile_carroz_external_source",
+        {
+            "source_id": own_src["id"],
+            "seen_external_ids": ["zuc-101"],
+            "complete_scan": True,
+            "sync_status": "synced",
+        },
+        session=db_session,
+        workspace_id=ws_id,
+    )
+    after_rec = (
+        await client.get(
+            f"/api/v1/workspaces/{ws_id_str}/carroz/vehicles/{zuc_102_id}",
+            headers=headers,
+        )
+    ).json()
+    assert after_rec["status"] == "sold"
+
+    # Se zuc-102 voltar ao site (sem CarrozSale), reabre como available
+    reappear = await execute_slice_tool(
+        "upsert_carroz_external_vehicle",
+        {
+            "source_id": own_src["id"],
+            "external_id": "zuc-102",
+            "brand": "Fiat",
+            "model": "Pulse",
+            "manufacture_year": 2023,
+            "model_year": 2023,
+            "asking_price_cents": 10050000,
+        },
+        session=db_session,
+        workspace_id=ws_id,
+    )
+    assert json.loads(reappear["content"][0]["text"])["vehicle"]["status"] == "available"
+
+
+
