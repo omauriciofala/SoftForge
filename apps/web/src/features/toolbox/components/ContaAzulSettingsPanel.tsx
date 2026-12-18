@@ -240,10 +240,11 @@ export const ContaAzulSettingsPanel: React.FC<ContaAzulSettingsPanelProps> = ({
   });
 
   const authorizeDirectMutation = useMutation({
-    mutationFn: () =>
+    mutationFn: (opts?: { reconnectConnectionId?: string; connectionName?: string }) =>
       toolboxApi.authorizeContaAzulOAuth(workspaceId, {
-        connection_name: newCompanyName.trim() || undefined,
+        connection_name: (opts?.connectionName ?? newCompanyName).trim() || undefined,
         return_path: "/tools/conexoes/conta-azul",
+        reconnect_connection_id: opts?.reconnectConnectionId,
       }),
     onSuccess: (res) => {
       window.location.href = res.authorization_url;
@@ -610,7 +611,7 @@ export const ContaAzulSettingsPanel: React.FC<ContaAzulSettingsPanelProps> = ({
                   size="sm"
                   data-testid="ca-authorize-direct-btn"
                   disabled={!savedEffectiveActive || authorizeDirectMutation.isPending}
-                  onClick={() => authorizeDirectMutation.mutate()}
+                  onClick={() => authorizeDirectMutation.mutate(undefined)}
                 >
                   <IconExternalLink size={14} className="mr-1.5" />
                   {authorizeDirectMutation.isPending
@@ -869,13 +870,33 @@ export const ContaAzulSettingsPanel: React.FC<ContaAzulSettingsPanelProps> = ({
                         </td>
                         <td className="px-4 py-3">
                           <StatusBadge
-                            variant={conn.status === "connected" ? "success" : "danger"}
+                            variant={
+                              conn.status === "connected"
+                                ? "success"
+                                : conn.status === "expired"
+                                  ? "warning"
+                                  : "danger"
+                            }
                             dot
                           >
-                            {conn.status === "connected" ? "Conectado" : "Erro"}
+                            {conn.status === "connected"
+                              ? "Conectado"
+                              : conn.status === "expired"
+                                ? "Expirado"
+                                : "Erro"}
                           </StatusBadge>
                         </td>
-                        <td className="px-4 py-3 text-muted-foreground">ERP Financeiro</td>
+                        <td className="px-4 py-3 text-muted-foreground">
+                          <div>ERP Financeiro</div>
+                          {conn.status !== "connected" && conn.last_error && (
+                            <div
+                              className="max-w-[260px] truncate text-[11px] text-destructive"
+                              title={conn.last_error}
+                            >
+                              {conn.last_error}
+                            </div>
+                          )}
+                        </td>
                         <td className="px-4 py-3 text-right">
                           <ActionMenu>
                             {savedEffectiveActive && savedCaps.allow_import && (
@@ -883,6 +904,18 @@ export const ContaAzulSettingsPanel: React.FC<ContaAzulSettingsPanelProps> = ({
                                 icon={<IconPlayerPlay size={14} />}
                                 label="Nova Importação"
                                 onClick={() => onStartContaAzulImportFromConnection?.(conn.id)}
+                              />
+                            )}
+                            {savedEffectiveActive && (
+                              <ActionMenuItem
+                                icon={<IconPlugConnected size={14} />}
+                                label="Reautorizar OAuth"
+                                onClick={() =>
+                                  authorizeDirectMutation.mutate({
+                                    reconnectConnectionId: conn.id,
+                                    connectionName: conn.name,
+                                  })
+                                }
                               />
                             )}
                             {savedEffectiveActive && (

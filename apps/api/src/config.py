@@ -106,8 +106,8 @@ class Settings(BaseSettings):
     # Conta Azul API v2 (ToolBox)
     CONTA_AZUL_CLIENT_ID: str = ""
     CONTA_AZUL_CLIENT_SECRET: str = ""
-    CONTA_AZUL_AUTH_URL: str = "https://auth.contaazul.com/oauth2/authorize"
-    CONTA_AZUL_TOKEN_URL: str = "https://auth.contaazul.com/oauth2/token"
+    CONTA_AZUL_AUTH_URL: str = "https://login.contaazul.com/#/oauth/authorize"
+    CONTA_AZUL_TOKEN_URL: str = "https://api-v2.contaazul.com/oauth/token"
     CONTA_AZUL_API_BASE_URL: str = "https://api-v2.contaazul.com"
     CONTA_AZUL_OAUTH_SCOPES: str = "openid profile aws.cognito.signin.user.admin"
 

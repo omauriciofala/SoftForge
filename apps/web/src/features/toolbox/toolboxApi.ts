@@ -179,6 +179,8 @@ export interface ToolboxContaAzulOAuthConfig {
   is_enabled: boolean;
   redirect_uri: string;
   capabilities?: ToolboxContaAzulCapabilities;
+  financas_entries_count?: number;
+  financas_is_empty?: boolean;
 }
 
 export interface ToolboxContaAzulOAuthConfigUpsert {
@@ -497,7 +499,7 @@ export const toolboxApi = {
 
   async authorizeContaAzulOAuth(
     wsId: string,
-    payload: { connection_name?: string; return_path?: string }
+    payload: { connection_name?: string; return_path?: string; reconnect_connection_id?: string }
   ): Promise<ToolboxContaAzulOAuthAuthorizeResponse> {
     const res = await AXIOS_INSTANCE.post<ToolboxContaAzulOAuthAuthorizeResponse>(
       `${toolboxBase(wsId)}/oauth/conta-azul/authorize`,
