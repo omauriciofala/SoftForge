@@ -1,3 +1,4 @@
+import os
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -10,7 +11,8 @@ from src.config import settings
 
 def get_password_hash(password: str) -> str:
     """Gera um hash bcrypt seguro para a senha."""
-    salt = bcrypt.gensalt()
+    rounds = 4 if os.getenv("TESTING") == "1" else 12
+    salt = bcrypt.gensalt(rounds=rounds)
     return bcrypt.hashpw(password.encode("utf-8"), salt).decode("utf-8")
 
 
