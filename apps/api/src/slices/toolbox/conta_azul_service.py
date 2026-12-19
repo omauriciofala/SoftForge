@@ -26,6 +26,7 @@ from src.slices.toolbox.connectors.conta_azul_api import (
     ContaAzulClient,
     normalize_conta_azul_date,
     resolve_conta_azul_date_bounds,
+    split_conta_azul_date_windows,
 )
 from src.slices.toolbox.crypto import (
     decrypt_json,
@@ -1068,7 +1069,7 @@ async def create_conta_azul_job(
         provider="conta_azul",
         status="pending",
         options_json=opts,
-        cursor_json={"stages": stages, "stage_index": 0, "page": 1},
+        cursor_json={"stages": stages, "stage_index": 0, "page": 1, "window_index": 0},
         stats_by_entity_json={},
         current_stage=stages[0],
         started_at=now,
@@ -1156,7 +1157,7 @@ async def trigger_conta_azul_delta_sync(
     job.finished_at = None
     job.last_error = None
     job.heartbeat_at = datetime.now(UTC)
-    job.cursor_json = {"stages": stages, "stage_index": 0, "page": 1}
+    job.cursor_json = {"stages": stages, "stage_index": 0, "page": 1, "window_index": 0}
     job.current_stage = stages[0] if stages else None
     job.runs_count = int(job.runs_count or 1) + 1
     await session.commit()
@@ -2432,6 +2433,9 @@ async def _import_financial_parcela(
         "RENEGOCIADO",
         "EXCLUIDO",
         "CANCELLED",
+        "LOST",
+        "CANCELED",
+        "RENEGOTIATED",
     )
 
     description = str(
@@ -2775,7 +2779,7 @@ async def _import_financial_parcela(
     # 5. Baixas (FinancasSettlement) — embutidas ou via endpoint dedicado /parcelas/{id}/baixa
     raw_baixas = detail.get("baixas")
     if (not isinstance(raw_baixas, list) or len(raw_baixas) == 0) and (
-        ca_status in ("QUITADO", "PAGO", "RECEBIDO", "RECEBIDO_PARCIAL", "ACQUITTED")
+        ca_status in ("QUITADO", "PAGO", "RECEBIDO", "RECEBIDO_PARCIAL", "ACQUITTED", "PARTIAL")
         or float(detail.get("valor_pago") or 0.0) > 0.0
     ):
         raw_baixas = await client.list_parcela_baixas(ext_id)
@@ -3555,6 +3559,7 @@ async def process_conta_azul_import_batch(
     stages: list[str] = list(cursor.get("stages") or _build_stage_list(opts))
     stage_idx = int(cursor.get("stage_index") or 0)
     page = int(cursor.get("page") or 1)
+    window_idx = int(cursor.get("window_index") or 0)
 
     if stage_idx >= len(stages):
         job.status = "completed_with_errors" if int(job.failed_count or 0) > 0 else "completed"
@@ -3690,54 +3695,71 @@ async def process_conta_azul_import_batch(
         elif stage in ("payables", "receivables"):
             is_pay = stage == "payables"
             parcelas_page_size = 20
-            if is_pay:
-                items, total = await client.list_contas_a_pagar(
-                    date_from=date_from,
-                    date_to=date_to,
-                    status_filter=status_filter,
-                    page=page,
-                    page_size=parcelas_page_size,
-                )
-            else:
-                items, total = await client.list_contas_a_receber(
-                    date_from=date_from,
-                    date_to=date_to,
-                    status_filter=status_filter,
-                    page=page,
-                    page_size=parcelas_page_size,
-                )
-            if page == 1 and total > 0:
-                job.total_discovered = int(job.total_discovered or 0) + total
-            for idx, item in enumerate(items, start=1):
-                try:
-                    await _import_financial_parcela(
-                        session,
-                        job=job,
-                        client=client,
-                        summary_item=item,
-                        entry_type="payable" if is_pay else "receivable",
-                        conflict_mode=conflict_mode,
-                        pessoas_models=pessoas_models,
-                        fin_models=fin_models,
-                        fin_service=fin_service,
+            windows = split_conta_azul_date_windows(date_from, date_to)
+            items = []
+            total = 0
+            while window_idx < len(windows):
+                w_from, w_to = windows[window_idx]
+                if is_pay:
+                    items, total = await client.list_contas_a_pagar(
+                        date_from=w_from,
+                        date_to=w_to,
+                        status_filter=status_filter,
+                        page=page,
+                        page_size=parcelas_page_size,
                     )
-                except Exception as exc:
-                    _record_item(
-                        session,
-                        job=job,
-                        entity_type="payable" if is_pay else "receivable",
-                        external_id=str(item.get("id") or "unknown"),
-                        display_label=str(item.get("descricao") or ""),
-                        local_id=None,
-                        status="failed",
-                        error_message=str(exc),
+                else:
+                    items, total = await client.list_contas_a_receber(
+                        date_from=w_from,
+                        date_to=w_to,
+                        status_filter=status_filter,
+                        page=page,
+                        page_size=parcelas_page_size,
                     )
-                if idx % 5 == 0:
-                    job.heartbeat_at = datetime.now(UTC)
-            if not items or page * parcelas_page_size >= total or len(items) < parcelas_page_size:
+                if page == 1 and total > 0:
+                    job.total_discovered = int(job.total_discovered or 0) + total
+                if items:
+                    break
+                window_idx += 1
+                page = 1
+
+            if window_idx >= len(windows):
                 advance_stage = True
             else:
-                page += 1
+                for idx, item in enumerate(items, start=1):
+                    try:
+                        await _import_financial_parcela(
+                            session,
+                            job=job,
+                            client=client,
+                            summary_item=item,
+                            entry_type="payable" if is_pay else "receivable",
+                            conflict_mode=conflict_mode,
+                            pessoas_models=pessoas_models,
+                            fin_models=fin_models,
+                            fin_service=fin_service,
+                        )
+                    except Exception as exc:
+                        _record_item(
+                            session,
+                            job=job,
+                            entity_type="payable" if is_pay else "receivable",
+                            external_id=str(item.get("id") or "unknown"),
+                            display_label=str(item.get("descricao") or ""),
+                            local_id=None,
+                            status="failed",
+                            error_message=str(exc),
+                        )
+                    if idx % 5 == 0:
+                        job.heartbeat_at = datetime.now(UTC)
+                if not items or page * parcelas_page_size >= total or len(items) < parcelas_page_size:
+                    if window_idx + 1 < len(windows):
+                        window_idx += 1
+                        page = 1
+                    else:
+                        advance_stage = True
+                else:
+                    page += 1
 
         elif stage == "reconcile_balances":
             await _reconcile_account_balances(
@@ -3761,8 +3783,14 @@ async def process_conta_azul_import_batch(
     if advance_stage:
         stage_idx += 1
         page = 1
+        window_idx = 0
 
-    job.cursor_json = {"stages": stages, "stage_index": stage_idx, "page": page}
+    job.cursor_json = {
+        "stages": stages,
+        "stage_index": stage_idx,
+        "page": page,
+        "window_index": window_idx,
+    }
     if stage_idx >= len(stages):
         job.status = "completed_with_errors" if int(job.failed_count or 0) > 0 else "completed"
         job.current_stage = None
