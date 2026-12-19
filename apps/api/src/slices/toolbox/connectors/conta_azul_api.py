@@ -18,6 +18,38 @@ from src.slices.toolbox.oauth_conta_azul import refresh_conta_azul_access_token
 TokenRefreshCallback = Callable[[dict[str, Any]], Awaitable[None]]
 TokenRefreshFailedCallback = Callable[[str], Awaitable[None]]
 
+CONTA_AZUL_ALLOWED_PAGE_SIZES: tuple[int, ...] = (10, 20, 50, 100, 200, 500, 1000)
+CONTA_AZUL_MAX_DATE_SPAN_DAYS: int = 364
+
+
+def normalize_conta_azul_page_size(page_size: int) -> int:
+    """Normaliza `tamanho_pagina` para um dos valores aceitos pela API v2 do Conta Azul."""
+    requested = int(page_size)
+    for allowed in CONTA_AZUL_ALLOWED_PAGE_SIZES:
+        if requested <= allowed:
+            return allowed
+    return CONTA_AZUL_ALLOWED_PAGE_SIZES[-1]
+
+
+def split_conta_azul_date_windows(
+    date_from: str,
+    date_to: str,
+    max_span_days: int = CONTA_AZUL_MAX_DATE_SPAN_DAYS,
+) -> list[tuple[str, str]]:
+    """Fatia intervalos de vencimento em janelas contíguas de no máximo 365 dias inclusivos."""
+    start = date.fromisoformat(str(date_from).strip()[:10])
+    end = date.fromisoformat(str(date_to).strip()[:10])
+    if end < start:
+        start, end = end, start
+    span = max(0, int(max_span_days))
+    windows: list[tuple[str, str]] = []
+    cur = start
+    while cur <= end:
+        win_end = min(end, cur + timedelta(days=span))
+        windows.append((cur.isoformat(), win_end.isoformat()))
+        cur = win_end + timedelta(days=1)
+    return windows
+
 
 def normalize_conta_azul_date(raw: Any) -> str | None:
     """Normaliza datas da API Conta Azul (`DD/MM/YYYY`, `YYYY-MM-DD` ou ISO timestamp) para `YYYY-MM-DD`."""
@@ -236,7 +268,7 @@ class ContaAzulClient:
         data = await self._request(
             "GET",
             "/v1/pessoas",
-            params={"pagina": page, "tamanho_pagina": page_size},
+            params={"pagina": page, "tamanho_pagina": normalize_conta_azul_page_size(page_size)},
         )
         return _extract_paginated(data)
 
@@ -246,7 +278,7 @@ class ContaAzulClient:
         data = await self._request(
             "GET",
             "/v1/conta-financeira",
-            params={"pagina": page, "tamanho_pagina": page_size},
+            params={"pagina": page, "tamanho_pagina": normalize_conta_azul_page_size(page_size)},
         )
         return _extract_paginated(data)
 
@@ -265,7 +297,7 @@ class ContaAzulClient:
     ) -> tuple[list[dict[str, Any]], int]:
         data = await self._request_with_fallback(
             ["/v1/categorias", "/v1/financeiro/categorias"],
-            params={"pagina": page, "tamanho_pagina": page_size},
+            params={"pagina": page, "tamanho_pagina": normalize_conta_azul_page_size(page_size)},
         )
         return _extract_paginated(data)
 
@@ -274,7 +306,7 @@ class ContaAzulClient:
     ) -> tuple[list[dict[str, Any]], int]:
         data = await self._request_with_fallback(
             ["/v1/centro-de-custo", "/v1/financeiro/centros-de-custo"],
-            params={"pagina": page, "tamanho_pagina": page_size},
+            params={"pagina": page, "tamanho_pagina": normalize_conta_azul_page_size(page_size)},
         )
         return _extract_paginated(data)
 
@@ -289,7 +321,7 @@ class ContaAzulClient:
     ) -> tuple[list[dict[str, Any]], int]:
         params: dict[str, Any] = {
             "pagina": page,
-            "tamanho_pagina": page_size,
+            "tamanho_pagina": normalize_conta_azul_page_size(page_size),
             "data_vencimento_de": date_from,
             "data_vencimento_ate": date_to,
         }
@@ -315,7 +347,7 @@ class ContaAzulClient:
     ) -> tuple[list[dict[str, Any]], int]:
         params: dict[str, Any] = {
             "pagina": page,
-            "tamanho_pagina": page_size,
+            "tamanho_pagina": normalize_conta_azul_page_size(page_size),
             "data_vencimento_de": date_from,
             "data_vencimento_ate": date_to,
         }
@@ -352,7 +384,7 @@ class ContaAzulClient:
         return items
 
     async def test_connection(self) -> dict[str, Any]:
-        accounts, total = await self.list_contas_financeiras(page=1, page_size=5)
+        accounts, total = await self.list_contas_financeiras(page=1, page_size=10)
         company_name = None
         if accounts:
             first = accounts[0]
@@ -362,6 +394,34 @@ class ContaAzulClient:
             "accounts_count": total,
             "company_name": company_name,
         }
+
+    async def _preview_parcelas_across_windows(
+        self,
+        fetcher: Callable[..., Awaitable[tuple[list[dict[str, Any]], int]]],
+        *,
+        date_from: str,
+        date_to: str,
+        status_filter: str,
+        limit: int,
+    ) -> tuple[int, list[dict[str, Any]]]:
+        """Soma totais e coleta amostras respeitando janelas de até 365 dias da API v2."""
+        windows = split_conta_azul_date_windows(date_from, date_to)
+        fetch_size = normalize_conta_azul_page_size(limit)
+        total_sum = 0
+        collected: list[dict[str, Any]] = []
+        for w_from, w_to in windows:
+            items, w_total = await fetcher(
+                date_from=w_from,
+                date_to=w_to,
+                status_filter=status_filter,
+                page=1,
+                page_size=fetch_size,
+            )
+            total_sum += int(w_total or 0)
+            if len(collected) < limit and items:
+                needed = limit - len(collected)
+                collected.extend(_sanitize_parcela_sample(it) for it in items[:needed])
+        return total_sum, collected
 
     async def preview_summary(
         self,
@@ -374,9 +434,10 @@ class ContaAzulClient:
         date_from, date_to = resolve_conta_azul_date_bounds(options)
         status_filter = str(options.get("status_filter") or "all")
         limit = max(1, min(10, int(sample_limit)))
+        fetch_size = normalize_conta_azul_page_size(limit)
 
         if options.get("import_pessoas", True):
-            items, total = await self.list_pessoas(page=1, page_size=limit)
+            items, total = await self.list_pessoas(page=1, page_size=fetch_size)
             counts["pessoas"] = total
             samples["pessoas"] = [
                 {
@@ -388,7 +449,7 @@ class ContaAzulClient:
                 for it in items[:limit]
             ]
         if options.get("import_accounts", True):
-            items, total = await self.list_contas_financeiras(page=1, page_size=limit)
+            items, total = await self.list_contas_financeiras(page=1, page_size=fetch_size)
             counts["accounts"] = total
             samples["accounts"] = [
                 {
@@ -400,7 +461,7 @@ class ContaAzulClient:
                 for it in items[:limit]
             ]
         if options.get("import_categories", True):
-            items, total = await self.list_categorias(page=1, page_size=limit)
+            items, total = await self.list_categorias(page=1, page_size=fetch_size)
             counts["categories"] = total
             samples["categories"] = [
                 {
@@ -412,7 +473,7 @@ class ContaAzulClient:
                 for it in items[:limit]
             ]
         if options.get("import_cost_centers", True):
-            items, total = await self.list_centros_de_custo(page=1, page_size=limit)
+            items, total = await self.list_centros_de_custo(page=1, page_size=fetch_size)
             counts["cost_centers"] = total
             samples["cost_centers"] = [
                 {
@@ -423,25 +484,25 @@ class ContaAzulClient:
                 for it in items[:limit]
             ]
         if options.get("import_payables", True):
-            items, total = await self.list_contas_a_pagar(
+            total_pay, pay_samples = await self._preview_parcelas_across_windows(
+                self.list_contas_a_pagar,
                 date_from=date_from,
                 date_to=date_to,
                 status_filter=status_filter,
-                page=1,
-                page_size=limit,
+                limit=limit,
             )
-            counts["payables"] = total
-            samples["payables"] = [_sanitize_parcela_sample(it) for it in items[:limit]]
+            counts["payables"] = total_pay
+            samples["payables"] = pay_samples
         if options.get("import_receivables", True):
-            items, total = await self.list_contas_a_receber(
+            total_rec, rec_samples = await self._preview_parcelas_across_windows(
+                self.list_contas_a_receber,
                 date_from=date_from,
                 date_to=date_to,
                 status_filter=status_filter,
-                page=1,
-                page_size=limit,
+                limit=limit,
             )
-            counts["receivables"] = total
-            samples["receivables"] = [_sanitize_parcela_sample(it) for it in items[:limit]]
+            counts["receivables"] = total_rec
+            samples["receivables"] = rec_samples
         return counts, samples
 
     async def preview_counts(self, options: dict[str, Any]) -> dict[str, int]:
@@ -481,6 +542,6 @@ def resolve_conta_azul_date_bounds(options: dict[str, Any]) -> tuple[str, str]:
         if df and dt:
             return df, dt
     if mode == "all":
-        return "2000-01-01", (today + timedelta(days=3650)).isoformat()
+        return "2015-01-01", (today + timedelta(days=3650)).isoformat()
     # Padrão: último ano até 1 ano à frente (abrange títulos recentes e a vencer)
     return (today - timedelta(days=365)).isoformat(), (today + timedelta(days=365)).isoformat()
