@@ -2135,6 +2135,16 @@ _IGNORED_IMAGE_URL_PATTERNS = (
     "assets.autoconf.net.br/sites/",
     "/images/icons/",
     "/assets/img/",
+    "embreve",
+    "em-breve",
+    "em_breve",
+    "sem-foto",
+    "sem_foto",
+    "semfoto",
+    "no-photo",
+    "nophoto",
+    "placeholder",
+    "vehicle-placeholder",
 )
 _AUTOCERTO_PHOTO_RE = re.compile(
     r"https?://[^\"'<>\s]+autocerto\.com/fotos/\d+/\d+/[^\"'<>\s]+\.(?:jpg|jpeg|png|webp)(?:\?[^\"'<>\s]+)?",
@@ -2990,7 +3000,34 @@ async def run_external_source_worker_sync(
     await session.commit()
 
     try:
-        catalog = await fetch_and_extract_catalog(source.source_url, source.platform_hint)
+        existing_photo_rows = (
+            await session.execute(
+                select(CarrozVehicle.external_id, func.count(CarrozVehiclePhoto.id))
+                .outerjoin(
+                    CarrozVehiclePhoto,
+                    CarrozVehiclePhoto.vehicle_id == CarrozVehicle.id,
+                )
+                .where(
+                    CarrozVehicle.external_source_id == source.id,
+                    CarrozVehicle.external_id.is_not(None),
+                )
+                .group_by(CarrozVehicle.external_id)
+            )
+        ).all()
+        existing_photo_counts = {
+            str(ext_id): int(cnt or 0)
+            for ext_id, cnt in existing_photo_rows
+            if ext_id
+        }
+        fetch_sig = inspect.signature(fetch_and_extract_catalog)
+        if "existing_photo_counts" in fetch_sig.parameters:
+            catalog = await fetch_and_extract_catalog(
+                source.source_url,
+                source.platform_hint,
+                existing_photo_counts=existing_photo_counts,
+            )
+        else:
+            catalog = await fetch_and_extract_catalog(source.source_url, source.platform_hint)
     except WafBlockedError as exc:
         await reconcile_external_source(
             session,
@@ -3740,6 +3777,9 @@ def _is_ignored_image_url(url: str) -> bool:
         return True
     if lower.endswith(".svg") or ".svg?" in lower:
         return True
+    parsed_path = (urlparse(lower).path or "").rstrip("/")
+    if parsed_path.endswith("/fotos") or not parsed_path:
+        return True
     return any(pattern in lower for pattern in _IGNORED_IMAGE_URL_PATTERNS)
 
 
@@ -3982,6 +4022,7 @@ async def reconcile_external_source(
     source = await get_external_source(session, workspace_id, source_id)
     seen_clean = {str(x).strip() for x in (seen_external_ids or []) if str(x).strip()}
     marked_sold = 0
+    mass_drop_blocked = False
 
     if complete_scan and sync_status == "synced" and len(seen_clean) > 0:
         active_vehicles = (
@@ -3992,12 +4033,22 @@ async def reconcile_external_source(
                 )
             )
         ).scalars().all()
-        for veh in active_vehicles:
-            if veh.external_id and veh.external_id not in seen_clean:
+        tracked_active = [veh for veh in active_vehicles if veh.external_id]
+        missing_vehicles = [veh for veh in tracked_active if veh.external_id not in seen_clean]
+        if len(tracked_active) >= 10 and (len(missing_vehicles) / len(tracked_active)) >= 0.70:
+            mass_drop_blocked = True
+            sync_status = "error"
+            sync_error = (
+                "Baixa automática bloqueada por segurança: queda anormal detectada "
+                f"({len(missing_vehicles)}/{len(tracked_active)} veículos ausentes neste scan). "
+                "Verifique o layout da vitrine."
+            )
+        else:
+            for veh in missing_vehicles:
                 veh.status = "sold"
                 session.add(veh)
                 marked_sold += 1
-        await session.flush()
+            await session.flush()
 
     vehicles_count = await _recompute_external_source_count(session, source)
     source.sync_status = sync_status
@@ -4094,6 +4145,7 @@ async def reconcile_external_source(
         "sync_error": source.sync_error,
         "vehicles_count": vehicles_count,
         "marked_sold": marked_sold,
+        "mass_drop_blocked": mass_drop_blocked,
         "dev_task_id": str(source.last_dev_task_id) if source.last_dev_task_id else None,
         "dev_task_status": dev_task_status,
     }

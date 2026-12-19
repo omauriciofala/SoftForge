@@ -44,6 +44,16 @@ _IGNORED_PHOTO_MARKERS = (
     "assets.autoconf.net.br/sites/",
     "/images/icons/",
     "/assets/img/",
+    "embreve",
+    "em-breve",
+    "em_breve",
+    "sem-foto",
+    "sem_foto",
+    "semfoto",
+    "no-photo",
+    "nophoto",
+    "placeholder",
+    "vehicle-placeholder",
 )
 
 _PRICE_RE = re.compile(r"R\$\s*([\d.]+)(?:,(\d{2}))?", re.IGNORECASE)
@@ -56,6 +66,10 @@ _MAILTO_RE = re.compile(r"mailto:([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}
 _IG_RE = re.compile(r"https?://(?:www\.)?instagram\.com/([A-Za-z0-9_.]{2,60})", re.IGNORECASE)
 _AUTOCERTO_PHOTO_RE = re.compile(
     r"https?://[^\"'<>\s]+autocerto\.com/fotos/\d+/\d+/[^\"'<>\s]+\.(?:jpg|jpeg|png|webp)(?:\?[^\"'<>\s]+)?",
+    re.IGNORECASE,
+)
+_CARRO57_PHOTO_RE = re.compile(
+    r"https?://[^\"'<>\s]+carro57\.com\.br/[^\"'<>\s]+\.(?:jpg|jpeg|png|webp)(?:\?[^\"'<>\s]+)?",
     re.IGNORECASE,
 )
 
@@ -242,6 +256,9 @@ def _is_valid_photo_url(url: str) -> bool:
         return False
     if lower.endswith(".svg") or ".svg?" in lower:
         return False
+    parsed_path = (urlparse(lower).path or "").rstrip("/")
+    if parsed_path.endswith("/fotos") or not parsed_path:
+        return False
     return not any(marker in lower for marker in _IGNORED_PHOTO_MARKERS)
 
 
@@ -307,8 +324,15 @@ def _split_brand_model_version(raw_title: str) -> tuple[str, str, str | None]:
 def _extract_id_from_url(url: str, fallback_text: str) -> str:
     parsed = urlparse(url or "")
     path_parts = [p for p in parsed.path.split("/") if p]
+    if len(path_parts) >= 2 and path_parts[-1].lower() in ("detalhes", "details") and path_parts[-2].isdigit():
+        return path_parts[-2][:160]
     if path_parts:
         candidate = path_parts[-1]
+        html_id_match = re.search(r"-(\d{4,})\.html?$", candidate, re.IGNORECASE)
+        if html_id_match:
+            return html_id_match.group(1)[:160]
+        if candidate.isdigit():
+            return candidate[:160]
         if len(candidate) >= 2:
             return candidate[:160]
     digits = re.findall(r"\d+", url or "")
@@ -597,14 +621,276 @@ def _looks_like_vehicle_card(href: str, combined_text: str, platform_hint: str) 
     return "/veiculo" in lower_href and (has_price or has_year or "km" in lower_txt)
 
 
+def _infer_vehicle_type(brand: str, model: str, href: str) -> str:
+    lower_href = (href or "").lower()
+    if "/motos/" in lower_href or "moto" in (brand or "").lower():
+        return "motos"
+    if "/caminhoes/" in lower_href:
+        return "caminhoes"
+    b_up = (brand or "").upper()
+    m_up = (model or "").upper()
+    if b_up in ("YAMAHA", "DAF", "KAWASAKI", "HARLEY-DAVIDSON", "TRIUMPH", "ROYAL ENFIELD"):
+        if b_up == "YAMAHA" or "MOTO" in b_up:
+            return "motos"
+    if re.search(r"\b(?:LANDER|FAZER|TITAN|BROS|XRE|PCX|NMAX|CG\s*\d+|BIZ\s*\d+|CB\s*\d+|\d{3,4}CC)\b", m_up):
+        return "motos"
+    return "carros"
+
+
+def _extract_autocerto_result_items(html: str, page_url: str) -> list[ExtractedVehicleItem]:
+    blocks = re.split(
+        r'<div[^>]+class=["\'](?:[^"\']*\s)?result-item(?:\s[^"\']*)?["\'][^>]*>',
+        html or "",
+        flags=re.IGNORECASE,
+    )
+    if len(blocks) <= 1:
+        return []
+
+    items: list[ExtractedVehicleItem] = []
+    seen_ids: set[str] = set()
+
+    for block in blocks[1:]:
+        link_match = re.search(
+            r'<a[^>]+href=["\']([^"\']*?/Veiculo/[^"\']+)["\']',
+            block,
+            re.IGNORECASE,
+        )
+        if not link_match:
+            continue
+        external_url = urljoin(page_url, unescape(link_match.group(1).strip()))
+
+        brand_m = re.search(
+            r'<small[^>]+class=["\'][^"\']*vehicle-brand-name[^"\']*["\'][^>]*>(.*?)</small>',
+            block,
+            re.IGNORECASE | re.DOTALL,
+        )
+        model_m = re.search(
+            r'<strong[^>]+class=["\'][^"\']*vehicle-brand-model[^"\']*["\'][^>]*>(.*?)</strong>',
+            block,
+            re.IGNORECASE | re.DOTALL,
+        )
+        sub_m = re.search(
+            r'<h4[^>]+class=["\'][^"\']*result-item-sub-title[^"\']*["\'][^>]*>(.*?)</h4>',
+            block,
+            re.IGNORECASE | re.DOTALL,
+        )
+
+        brand = _strip_tags(brand_m.group(1)) if brand_m else ""
+        model = _strip_tags(model_m.group(1)) if model_m else ""
+        version = _strip_tags(sub_m.group(1)) if sub_m else None
+        if version == "":
+            version = None
+
+        if not brand or not model:
+            alt_m = re.search(r'<img[^>]+alt=["\']([^"\']+)["\']', block, re.IGNORECASE)
+            fallback_title = unescape(alt_m.group(1).strip()) if alt_m else f"{brand} {model}".strip()
+            fb_brand, fb_model, fb_ver = _split_brand_model_version(fallback_title)
+            brand = brand or fb_brand
+            model = model or fb_model
+            version = version or fb_ver
+
+        if not brand or not model:
+            continue
+
+        ext_id = _extract_id_from_url(external_url, f"{brand}-{model}")
+        if ext_id in seen_ids:
+            continue
+        seen_ids.add(ext_id)
+
+        price_m = re.search(
+            r'<div[^>]+class=["\'][^"\']*\bprice\b[^"\']*["\'][^>]*>(.*?)</div>',
+            block,
+            re.IGNORECASE | re.DOTALL,
+        )
+        asking_price_cents = _parse_price_cents(_strip_tags(price_m.group(1))) if price_m else 0
+
+        fuel: str | None = None
+        transmission: str | None = None
+        color: str | None = None
+        mileage_km = 0
+        mfg_yr: int | None = None
+        mod_yr: int | None = None
+
+        for spec_m in re.finditer(
+            r'<span[^>]+class=["\'][^"\']*\bvc-spec\b[^"\']*["\'][^>]*>.*?'
+            r'<small[^>]*>(.*?)</small>.*?<strong[^>]*>(.*?)</strong>',
+            block,
+            re.IGNORECASE | re.DOTALL,
+        ):
+            label = _strip_tags(spec_m.group(1)).lower()
+            val = _strip_tags(spec_m.group(2))
+            if not val:
+                continue
+            if "combust" in label:
+                fuel = val[:60]
+            elif "câmbio" in label or "cambio" in label:
+                transmission = val[:60]
+            elif "km" in label:
+                mileage_km = _parse_km(val)
+            elif "ano" in label:
+                mfg_yr, mod_yr = _parse_years(val)
+            elif "cor" in label:
+                color = val[:60]
+
+        if mod_yr is None:
+            mfg_yr, mod_yr = _parse_years(_strip_tags(block))
+
+        photos: list[str] = []
+        img_block_m = re.search(
+            r'<div[^>]+class=["\'][^"\']*result-item-image[^"\']*["\'][^>]*>(.*?)</div>',
+            block,
+            re.IGNORECASE | re.DOTALL,
+        )
+        img_scope = img_block_m.group(1) if img_block_m else block
+        for img_m in re.finditer(
+            r'<img[^>]+(?:data-src|data-lazy|data-original|src)=["\']([^"\']+)["\']',
+            img_scope,
+            re.IGNORECASE,
+        ):
+            cand = urljoin(page_url, unescape(img_m.group(1).strip()))
+            if _is_valid_photo_url(cand) and cand not in photos:
+                photos.append(cand)
+                if len(photos) >= 12:
+                    break
+
+        items.append(
+            ExtractedVehicleItem(
+                external_id=ext_id,
+                brand=brand[:80],
+                model=model[:120],
+                version=version[:160] if version else None,
+                manufacture_year=mfg_yr,
+                model_year=mod_yr,
+                asking_price_cents=asking_price_cents,
+                mileage_km=mileage_km,
+                color=color,
+                fuel=fuel,
+                transmission=transmission,
+                vehicle_type=_infer_vehicle_type(brand, model, external_url),
+                external_url=external_url[:500],
+                photo_urls=photos,
+            )
+        )
+
+    return items
+
+
+class _MultiplaDataCardParser(HTMLParser):
+    """Extrai cards da plataforma Múltipla que expõem atributos data-id/data-link/data-imglink."""
+
+    def __init__(self, page_url: str) -> None:
+        super().__init__()
+        self.page_url = page_url
+        self.cards: list[dict[str, str]] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        _ = tag
+        attr_map = {k.lower(): (v or "").strip() for k, v in attrs if k}
+        ext_id = attr_map.get("data-id", "")
+        link = attr_map.get("data-link", "")
+        desc = attr_map.get("data-description", "")
+        if ext_id and (link or desc):
+            self.cards.append(attr_map)
+
+
+def _extract_multipla_data_cards(html: str, page_url: str) -> list[ExtractedVehicleItem]:
+    parser = _MultiplaDataCardParser(page_url)
+    try:
+        parser.feed(html or "")
+        parser.close()
+    except Exception:
+        return []
+
+    items: list[ExtractedVehicleItem] = []
+    seen_ids: set[str] = set()
+    for card in parser.cards:
+        ext_id = card.get("data-id", "").strip()[:160]
+        if not ext_id or ext_id in seen_ids:
+            continue
+        raw_desc = unescape(card.get("data-description", "")).strip()
+        raw_link = unescape(card.get("data-link", "")).strip()
+        brand, model, version = _split_brand_model_version(raw_desc)
+        if not brand or not model:
+            continue
+        seen_ids.add(ext_id)
+
+        external_url = urljoin(page_url, raw_link) if raw_link else None
+        raw_price = card.get("data-price", "").strip()
+        price_cents = _parse_price_cents(f"R$ {raw_price}") if raw_price else 0
+        mfg_yr, mod_yr = _parse_years(card.get("data-year", ""))
+        raw_km = re.sub(r"\D", "", card.get("data-km", ""))
+        km = int(raw_km) if raw_km.isdigit() else 0
+        fuel = unescape(card.get("data-fuel", "")).strip()[:60] or None
+
+        photos: list[str] = []
+        raw_img = unescape(card.get("data-imglink", "")).strip()
+        if raw_img:
+            resolved_img = urljoin(page_url, raw_img)
+            if _is_valid_photo_url(resolved_img):
+                photos.append(resolved_img)
+
+        items.append(
+            ExtractedVehicleItem(
+                external_id=ext_id,
+                brand=brand[:80],
+                model=model[:120],
+                version=version[:160] if version else None,
+                manufacture_year=mfg_yr,
+                model_year=mod_yr,
+                asking_price_cents=price_cents,
+                mileage_km=km,
+                fuel=fuel,
+                vehicle_type=_infer_vehicle_type(brand, model, external_url or ""),
+                external_url=external_url[:500] if external_url else None,
+                photo_urls=photos,
+            )
+        )
+    return items
+
+
+def _dedupe_carro57_urls(urls: list[str]) -> list[str]:
+    """Deduplica variações de tamanho (_V_, _W_, _M_, _G_) da mesma foto no CDN carro57."""
+    rank = {"W": 4, "G": 3, "M": 2, "V": 1}
+    chosen: dict[str, tuple[int, str]] = {}
+    order: list[str] = []
+    for url in urls:
+        if not _is_valid_photo_url(url):
+            continue
+        m = re.search(r"/(\d+_\d+)_([A-Z])_[^/]+$", url, re.IGNORECASE)
+        if m:
+            key = m.group(1)
+            size_code = m.group(2).upper()
+            score = rank.get(size_code, 0)
+            if key not in chosen:
+                chosen[key] = (score, url)
+                order.append(key)
+            elif score > chosen[key][0]:
+                chosen[key] = (score, url)
+        else:
+            if url not in chosen:
+                chosen[url] = (10, url)
+                order.append(url)
+    return [chosen[k][1] for k in order[:12]]
+
+
 def extract_vehicles_from_html(
     html: str,
     page_url: str,
     platform_hint: str = "generic",
 ) -> list[ExtractedVehicleItem]:
-    """Extrai catálogo de veículos via JSON-LD ou cards HTML das plataformas suportadas."""
+    """Extrai catálogo de veículos via parser da plataforma, JSON-LD ou cards HTML."""
     if not html:
         return []
+
+    if platform_hint == "autocerto" or ('result-item' in html and '/Veiculo/' in html):
+        autocerto_items = _extract_autocerto_result_items(html, page_url)
+        if autocerto_items:
+            return autocerto_items
+
+    if platform_hint == "multipla" or 'data-imglink=' in html:
+        multipla_items = _extract_multipla_data_cards(html, page_url)
+        if multipla_items:
+            return multipla_items
 
     json_ld_items = _extract_from_json_ld(html, page_url)
     if json_ld_items:
@@ -718,11 +1004,195 @@ async def _fetch_html_with_redirects(
     raise FallbackToAgentRequired("Muitos redirecionamentos ao acessar vitrine externa.")
 
 
+def _clean_autoconf_brand(raw: str) -> str:
+    txt = re.sub(r"^(?:GM|VW)\s*[-–]\s*", "", (raw or "").strip(), flags=re.IGNORECASE)
+    return txt.strip()
+
+
+def _parse_autoconf_price_cents(entry: Mapping[str, Any]) -> int:
+    for key in ("valorpromocao", "valorvenda"):
+        raw = entry.get(key)
+        if raw is None or raw == "":
+            continue
+        try:
+            val = float(str(raw).replace(",", "."))
+            if val > 0:
+                return int(round(val * 100))
+        except Exception:
+            continue
+    return 0
+
+
+async def _fetch_autoconf_stock_api(
+    source_url: str,
+    client: httpx.AsyncClient,
+) -> list[ExtractedVehicleItem]:
+    parsed = urlparse(source_url)
+    if not parsed.scheme or not parsed.netloc:
+        return []
+    origin = f"{parsed.scheme}://{parsed.netloc}"
+    headers = {
+        "User-Agent": _DEFAULT_USER_AGENT,
+        "Accept": "application/json, text/plain, */*",
+        "Referer": source_url,
+    }
+    items: list[ExtractedVehicleItem] = []
+    seen_ids: set[str] = set()
+    total_pages = 1
+    page = 1
+
+    while page <= total_pages and page <= 50:
+        api_url = validate_public_http_url(f"{origin}/api/stock?pagina={page}")
+        try:
+            resp = await client.get(api_url, headers=headers)
+        except httpx.HTTPError:
+            break
+        waf_reason = detect_waf_block(resp.status_code, resp.headers, resp.text or "")
+        if waf_reason:
+            raise WafBlockedError(waf_reason)
+        if resp.status_code != 200:
+            break
+        try:
+            payload = resp.json()
+        except Exception:
+            break
+        if not isinstance(payload, dict) or not isinstance(payload.get("data"), list):
+            break
+
+        try:
+            total_pages = max(1, min(50, int(payload.get("total_paginas") or 1)))
+        except Exception:
+            total_pages = 1
+
+        rows = payload.get("data") or []
+        if not rows:
+            break
+
+        for entry in rows:
+            if not isinstance(entry, dict):
+                continue
+            ext_id = str(entry.get("id") or "").strip()[:160]
+            if not ext_id or ext_id in seen_ids:
+                continue
+
+            raw_brand = str(
+                entry.get("marca_semfipe")
+                or entry.get("marca_apelido")
+                or entry.get("marca_nome")
+                or ""
+            ).strip()
+            brand = _clean_autoconf_brand(raw_brand)
+            model_base = str(
+                entry.get("modelopai_semfipe")
+                or entry.get("modelopai_nome")
+                or entry.get("modelo_nome")
+                or ""
+            ).strip()
+            full_model = str(
+                entry.get("modelo_semfipe") or entry.get("modelo_nome") or ""
+            ).strip()
+            if not brand or not model_base:
+                continue
+            seen_ids.add(ext_id)
+
+            version: str | None = None
+            if full_model and full_model.lower() != model_base.lower():
+                if full_model.lower().startswith(model_base.lower()):
+                    version = full_model[len(model_base) :].strip(" -|/") or None
+                else:
+                    version = full_model
+            if not version:
+                desc_ver = str(entry.get("versao_descricao") or "").strip()
+                version = desc_ver or None
+
+            def _safe_int(v: Any) -> int | None:
+                try:
+                    n = int(str(v).strip())
+                    return n if 1900 <= n <= 2100 else None
+                except Exception:
+                    return None
+
+            mfg_yr = _safe_int(entry.get("anofabricacao"))
+            mod_yr = _safe_int(entry.get("anomodelo")) or mfg_yr
+            if mfg_yr is None and mod_yr is not None:
+                mfg_yr = mod_yr
+
+            try:
+                km = max(0, int(float(str(entry.get("km") or 0))))
+            except Exception:
+                km = 0
+
+            tipo_slug = str(entry.get("tipo_slug") or "carros").strip().lower()
+            vehicle_type = (
+                tipo_slug if tipo_slug in ("carros", "motos", "caminhoes") else "carros"
+            )
+            marca_slug = str(entry.get("marca_slug") or "").strip()
+            modelo_slug = str(entry.get("modelo_slug") or "").strip()
+            external_url: str | None = None
+            if tipo_slug and marca_slug and modelo_slug and mod_yr:
+                external_url = (
+                    f"{origin}/{tipo_slug}/{marca_slug}/{modelo_slug}/{mod_yr}/{ext_id}/"
+                )
+
+            photos: list[str] = []
+            raw_fotos = entry.get("fotos")
+            if isinstance(raw_fotos, list):
+                for fobj in raw_fotos:
+                    raw_u = (
+                        str(fobj.get("url") or fobj.get("photo_url") or "").strip()
+                        if isinstance(fobj, dict)
+                        else str(fobj or "").strip()
+                    )
+                    if raw_u:
+                        resolved = urljoin(origin, raw_u)
+                        if _is_valid_photo_url(resolved) and resolved not in photos:
+                            photos.append(resolved)
+                            if len(photos) >= 12:
+                                break
+            if not photos and entry.get("foto"):
+                cover_u = urljoin(origin, str(entry["foto"]).strip())
+                if _is_valid_photo_url(cover_u):
+                    photos.append(cover_u)
+
+            items.append(
+                ExtractedVehicleItem(
+                    external_id=ext_id,
+                    brand=brand[:80],
+                    model=model_base[:120],
+                    version=version[:160] if version else None,
+                    manufacture_year=mfg_yr,
+                    model_year=mod_yr,
+                    asking_price_cents=_parse_autoconf_price_cents(entry),
+                    mileage_km=km,
+                    color=str(entry.get("cor_nome") or "").strip()[:60] or None,
+                    fuel=str(entry.get("combustivel_nome") or "").strip()[:60] or None,
+                    transmission=str(entry.get("cambio_nome") or "").strip()[:60] or None,
+                    vehicle_type=vehicle_type,
+                    external_url=external_url[:500] if external_url else None,
+                    photo_urls=photos,
+                )
+            )
+        page += 1
+
+    return items
+
+
 async def _enrich_missing_photos(
     vehicles: list[ExtractedVehicleItem],
     client: httpx.AsyncClient,
+    *,
+    existing_photo_counts: Mapping[str, int] | None = None,
 ) -> None:
-    targets = [v for v in vehicles if not v.photo_urls and v.external_url][:20]
+    targets: list[ExtractedVehicleItem] = []
+    for v in vehicles:
+        if not v.external_url:
+            continue
+        if len(v.photo_urls) > 1:
+            continue
+        if existing_photo_counts is not None and existing_photo_counts.get(v.external_id, 0) >= 2:
+            continue
+        targets.append(v)
+    targets = targets[:60]
     if not targets:
         return
     sem = asyncio.Semaphore(4)
@@ -738,18 +1208,34 @@ async def _enrich_missing_photos(
                 u
                 for u in _AUTOCERTO_PHOTO_RE.findall(detail_html)
                 if _is_valid_photo_url(urljoin(final_detail_url, u))
-            ][:12]
+            ]
+            # Deduplica preservando ordem (até 12)
+            dedup_found: list[str] = []
+            for u in found:
+                resolved = urljoin(final_detail_url, u)
+                if resolved not in dedup_found:
+                    dedup_found.append(resolved)
+                    if len(dedup_found) >= 12:
+                        break
+            found = dedup_found
+
             if not found:
-                parser = _AnchorCardParser(final_detail_url)
-                # fallback simples para tags <img> no detalhe
+                carro57_raw = [
+                    urljoin(final_detail_url, u)
+                    for u in _CARRO57_PHOTO_RE.findall(detail_html)
+                ]
+                if carro57_raw:
+                    found = _dedupe_carro57_urls(carro57_raw)
+
+            if not found:
                 for m_img in re.finditer(r'<img[^>]+(?:data-src|src)=["\']([^"\']+)["\']', detail_html, re.IGNORECASE):
                     cand = urljoin(final_detail_url, m_img.group(1).strip())
                     if _is_valid_photo_url(cand) and cand not in found:
                         found.append(cand)
                         if len(found) >= 12:
                             break
-                _ = parser
-            item.photo_urls = found
+            if found:
+                item.photo_urls = found
 
     await asyncio.gather(*(_fetch_detail(v) for v in targets))
 
@@ -759,18 +1245,30 @@ async def fetch_and_extract_catalog(
     platform_hint: str,
     *,
     client: httpx.AsyncClient | None = None,
+    existing_photo_counts: Mapping[str, int] | None = None,
 ) -> ExtractedCatalogResult:
     """Busca a vitrine via HTTP e extrai metadados da loja e catálogo de veículos."""
     if client is None:
         async with httpx.AsyncClient(timeout=20.0, follow_redirects=False) as own_client:
-            return await fetch_and_extract_catalog(source_url, platform_hint, client=own_client)
+            return await fetch_and_extract_catalog(
+                source_url,
+                platform_hint,
+                client=own_client,
+                existing_photo_counts=existing_photo_counts,
+            )
 
     html, final_url = await _fetch_html_with_redirects(source_url, client)
     store_meta = extract_store_metadata_from_html(html, final_url)
+
+    if platform_hint == "autoconf":
+        api_vehicles = await _fetch_autoconf_stock_api(final_url, client)
+        if api_vehicles:
+            return ExtractedCatalogResult(store=store_meta, vehicles=api_vehicles, final_url=final_url)
+
     vehicles = extract_vehicles_from_html(html, final_url, platform_hint)
     if not vehicles:
         raise FallbackToAgentRequired(
             "Nenhum veículo estruturado identificado pelo extrator HTTP."
         )
-    await _enrich_missing_photos(vehicles, client)
+    await _enrich_missing_photos(vehicles, client, existing_photo_counts=existing_photo_counts)
     return ExtractedCatalogResult(store=store_meta, vehicles=vehicles, final_url=final_url)
