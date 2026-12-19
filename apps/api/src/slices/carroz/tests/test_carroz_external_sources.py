@@ -1480,4 +1480,338 @@ async def test_carroz_own_stock_external_source_dedup_and_status_protection(
     assert json.loads(reappear["content"][0]["text"])["vehicle"]["status"] == "available"
 
 
+def test_carroz_platform_extractors_autocerto_multipla_and_placeholders() -> None:
+    """WTY-A9K: Parsers dedicados AutoCerto/Múltipla extraem IDs numéricos exatos e ignoram placeholders."""
+    autocerto_html = """
+    <html><body>
+      <div class="result-item">
+        <div class="result-item-image">
+          <a href="/Veiculo/song-pro-1.5-dm-i/5678787/detalhes">
+            <img src="https://www.autocerto.com/fotos/6657/5678787/1_045401.jpg" alt="BYD SONG PRO" />
+          </a>
+        </div>
+        <div class="result-item-in">
+          <div class="vehicle-brand-row">
+            <img src="https://www.autocerto.com/fabricantes/byd.webp" class="vehicle-brand-logo" />
+            <span class="vehicle-brand-text">
+              <strong class="vehicle-brand-model">SONG PRO</strong>
+              <small class="vehicle-brand-name">BYD</small>
+            </span>
+          </div>
+          <h4 class="result-item-sub-title">1.5 DM-I HÍBRIDO GS AUTOMÁTICO</h4>
+          <div class="vehicle-card-specs">
+            <span class="vc-spec"><em class="vc-spec-txt"><small>Combustível</small><strong>Gasolina e Elétrico</strong></em></span>
+            <span class="vc-spec"><em class="vc-spec-txt"><small>Câmbio</small><strong>Automático</strong></em></span>
+            <span class="vc-spec"><em class="vc-spec-txt"><small>Km</small><strong>29.000 km</strong></em></span>
+            <span class="vc-spec"><em class="vc-spec-txt"><small>Ano</small><strong>2024/2025</strong></em></span>
+            <span class="vc-spec"><em class="vc-spec-txt"><small>Cor</small><strong>Cinza</strong></em></span>
+          </div>
+        </div>
+        <div class="result-item-cont">
+          <div class="price"><small>R$ </small>161.990,00</div>
+        </div>
+      </div>
+      <div class="result-item">
+        <div class="result-item-image">
+          <a href="/Veiculo/onix-1.0-turbo/5893693/detalhes">
+            <img src="https://www.autocerto.com/images/emBreve.jpg" alt="CHEVROLET ONIX" />
+          </a>
+        </div>
+        <div class="result-item-in">
+          <div class="vehicle-brand-row">
+            <span class="vehicle-brand-text">
+              <strong class="vehicle-brand-model">ONIX</strong>
+              <small class="vehicle-brand-name">CHEVROLET</small>
+            </span>
+          </div>
+          <h4 class="result-item-sub-title">1.0 TURBO LT</h4>
+          <div class="vehicle-card-specs">
+            <span class="vc-spec"><em class="vc-spec-txt"><small>Km</small><strong>45.000 km</strong></em></span>
+            <span class="vc-spec"><em class="vc-spec-txt"><small>Ano</small><strong>2020/2020</strong></em></span>
+          </div>
+        </div>
+        <div class="result-item-cont">
+          <div class="price"><small>R$ </small>60.990,00</div>
+        </div>
+      </div>
+      <div class="result-item">
+        <div class="result-item-image">
+          <a href="/Veiculo/xtz-250-lander-249cc/5734009/detalhes">
+            <img src="https://www.autocerto.com/fotos/" alt="YAMAHA XTZ 250 LANDER" />
+          </a>
+        </div>
+        <div class="result-item-in">
+          <div class="vehicle-brand-row">
+            <span class="vehicle-brand-text">
+              <strong class="vehicle-brand-model">XTZ 250 LANDER 249CC</strong>
+              <small class="vehicle-brand-name">YAMAHA</small>
+            </span>
+          </div>
+          <div class="vehicle-card-specs">
+            <span class="vc-spec"><em class="vc-spec-txt"><small>Ano</small><strong>2023/2023</strong></em></span>
+          </div>
+        </div>
+        <div class="result-item-cont">
+          <div class="price"><small>R$ </small>24.990,00</div>
+        </div>
+      </div>
+    </body></html>
+    """
+    ac_items = carroz_extractors.extract_vehicles_from_html(
+        autocerto_html, "https://zucatelliveiculositz.com/Veiculos", platform_hint="autocerto"
+    )
+    assert len(ac_items) == 3
+    assert [i.external_id for i in ac_items] == ["5678787", "5893693", "5734009"]
+    assert ac_items[0].brand == "BYD"
+    assert ac_items[0].model == "SONG PRO"
+    assert ac_items[0].asking_price_cents == 16199000
+    assert ac_items[0].mileage_km == 29000
+    assert ac_items[0].model_year == 2025
+    assert ac_items[0].color == "Cinza"
+    assert ac_items[0].photo_urls == ["https://www.autocerto.com/fotos/6657/5678787/1_045401.jpg"]
+    # emBreve.jpg e /fotos/ vazio são descartados
+    assert ac_items[1].photo_urls == []
+    assert ac_items[2].photo_urls == []
+    assert ac_items[2].vehicle_type == "motos"
+
+    assert carroz_service._is_ignored_image_url("https://www.autocerto.com/images/emBreve.jpg")
+    assert carroz_service._is_ignored_image_url("https://www.autocerto.com/fotos/")
+
+    multipla_html = """
+    <html><body>
+      <a class="fav" data-id="7811665" data-description="JEEP RENEGADE SPORT T270"
+         data-link="/carros/Jeep/Renegade/Sport-T270/Jeep-Renegade-Sport-T270-2022-Imperatriz-Maranhao-7811665.html"
+         data-imglink="https://s3.carro57.com.br/FC/10862/7811665_2_M_da5ff75a8a.jpeg"
+         data-price="98.990,00" data-year="2022" data-km="77.800" data-fuel="FLEX"></a>
+    </body></html>
+    """
+    m_items = carroz_extractors.extract_vehicles_from_html(
+        multipla_html, "https://mitsuruveiculos.com.br/multipla", platform_hint="multipla"
+    )
+    assert len(m_items) == 1
+    assert m_items[0].external_id == "7811665"
+    assert m_items[0].brand == "JEEP"
+    assert m_items[0].model == "RENEGADE"
+    assert m_items[0].asking_price_cents == 9899000
+    assert m_items[0].mileage_km == 77800
+    assert m_items[0].fuel == "FLEX"
+
+    deduped = carroz_extractors._dedupe_carro57_urls(
+        [
+            "https://s3.carro57.com.br/FC/10862/7811665_0_V_abc.jpeg",
+            "https://s3.carro57.com.br/FC/10862/7811665_0_W_abc.jpeg",
+            "https://s3.carro57.com.br/FC/10862/7811665_1_V_def.jpeg",
+        ]
+    )
+    assert deduped == [
+        "https://s3.carro57.com.br/FC/10862/7811665_0_W_abc.jpeg",
+        "https://s3.carro57.com.br/FC/10862/7811665_1_V_def.jpeg",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_carroz_autoconf_api_stock_manual_photo_preservation_and_mass_drop_guard(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """WTY-A9K: AutoConf /api/stock paginado, preservação de fotos/capa manuais e trava anti-baixa-em-massa."""
+    import httpx
+
+    # 1. Extrator AutoConf via /api/stock paginado
+    def _mock_handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/estoque/":
+            return httpx.Response(200, text="<html><head><title>Imperatriz Veículos</title></head></html>")
+        if request.url.path == "/api/stock":
+            page = request.url.params.get("pagina", "1")
+            if page == "1":
+                return httpx.Response(
+                    200,
+                    json={
+                        "pagina": 1,
+                        "total_paginas": 2,
+                        "data": [
+                            {
+                                "id": 1185754,
+                                "marca_nome": "GM - Chevrolet",
+                                "marca_apelido": "Chevrolet",
+                                "marca_slug": "gm-chevrolet",
+                                "modelopai_nome": "Onix",
+                                "modelo_nome": "Onix Activ 1.4",
+                                "modelo_slug": "onix-activ-1-4",
+                                "tipo_slug": "carros",
+                                "anofabricacao": "2019",
+                                "anomodelo": "2019",
+                                "km": 42000,
+                                "valorvenda": "69900.00",
+                                "fotos": [
+                                    {"url": "https://assets.autoconf.net.br/sites/site-001/vehicle-placeholder.svg"},
+                                    {"url": "https://autoconf-production.s3.amazonaws.com/veiculos/fotos/1185754/f1.jpg"},
+                                ],
+                            }
+                        ],
+                    },
+                )
+            return httpx.Response(
+                200,
+                json={
+                    "pagina": 2,
+                    "total_paginas": 2,
+                    "data": [
+                        {
+                            "id": 987440,
+                            "marca_nome": "BYD",
+                            "marca_slug": "byd",
+                            "modelopai_nome": "Dolphin",
+                            "modelo_nome": "Dolphin GS",
+                            "modelo_slug": "dolphin-gs",
+                            "tipo_slug": "carros",
+                            "anofabricacao": "2024",
+                            "anomodelo": "2024",
+                            "km": 1200,
+                            "valorvenda": "149900.00",
+                            "foto": "https://autoconf-production.s3.amazonaws.com/veiculos/fotos/987440/d1.jpg",
+                        }
+                    ],
+                },
+            )
+        return httpx.Response(404)
+
+    monkeypatch.setattr(carroz_extractors.socket, "getaddrinfo", lambda *_args, **_kw: [(2, 1, 6, "", ("93.184.216.34", 0))])
+    async with httpx.AsyncClient(transport=httpx.MockTransport(_mock_handler)) as mock_client:
+        cat = await carroz_extractors.fetch_and_extract_catalog(
+            "https://imperatrizveiculoss.com.br/estoque/",
+            "autoconf",
+            client=mock_client,
+        )
+    assert len(cat.vehicles) == 2
+    assert cat.vehicles[0].external_id == "1185754"
+    assert cat.vehicles[0].brand == "Chevrolet"
+    assert cat.vehicles[0].photo_urls == [
+        "https://autoconf-production.s3.amazonaws.com/veiculos/fotos/1185754/f1.jpg"
+    ]
+    assert cat.vehicles[1].external_id == "987440"
+    assert cat.vehicles[1].photo_urls == [
+        "https://autoconf-production.s3.amazonaws.com/veiculos/fotos/987440/d1.jpg"
+    ]
+
+    # 2. Preservação de foto e capa manual quando vitrine sincronizar fotos novas depois
+    ws_id_str, headers = await _setup_workspace(client, "photoguard")
+    ws_id = uuid.UUID(ws_id_str)
+
+    async def fake_download_photo(url: str) -> tuple[bytes, str, str] | None:
+        return (b"\x89PNG\r\n\x1a\nfake-bytes", "ext.png", "image/png")
+
+    monkeypatch.setattr(carroz_service, "_download_external_photo_bytes", fake_download_photo)
+
+    src_resp = await client.post(
+        f"/api/v1/workspaces/{ws_id_str}/carroz/external-sources",
+        json={
+            "source_url": "https://zucatelli-guard.example.com/Veiculos",
+            "is_own_stock": True,
+            "dispatch_now": False,
+        },
+        headers=headers,
+    )
+    src_id = src_resp.json()["id"]
+
+    # Cria 10 veículos na vitrine (sem foto no 1º veículo inicialmente)
+    veh_ids: list[str] = []
+    for idx in range(1, 11):
+        res = await execute_slice_tool(
+            "upsert_carroz_external_vehicle",
+            {
+                "source_id": src_id,
+                "external_id": f"ext-{idx}",
+                "brand": "Fiat",
+                "model": f"Argo {idx}",
+                "manufacture_year": 2024,
+                "model_year": 2024,
+                "asking_price_cents": 7000000,
+                "photo_urls": [] if idx == 1 else [f"https://cdn.example.com/v{idx}.jpg"],
+            },
+            session=db_session,
+            workspace_id=ws_id,
+        )
+        veh_ids.append(json.loads(res["content"][0]["text"])["vehicle"]["id"])
+
+    # Equipe sobe foto manual e marca como capa no ext-1
+    manual_upload = await client.post(
+        f"/api/v1/workspaces/{ws_id_str}/carroz/vehicles/{veh_ids[0]}/photos",
+        data={"is_cover": "true"},
+        files={"file": ("manual_cover.png", b"\x89PNG\r\n\x1a\nmanual", "image/png")},
+        headers=headers,
+    )
+    assert manual_upload.status_code == 201
+    manual_photo_id = manual_upload.json()["id"]
+
+    # Depois o sistema antigo publica 2 fotos -> deve complementar sem apagar nem trocar a capa manual
+    res_sync_photos = await execute_slice_tool(
+        "upsert_carroz_external_vehicle",
+        {
+            "source_id": src_id,
+            "external_id": "ext-1",
+            "brand": "Fiat",
+            "model": "Argo 1",
+            "manufacture_year": 2024,
+            "model_year": 2024,
+            "asking_price_cents": 7100000,
+            "photo_urls": [
+                "https://cdn.example.com/ext1_a.jpg",
+                "https://cdn.example.com/ext1_b.jpg",
+            ],
+        },
+        session=db_session,
+        workspace_id=ws_id,
+    )
+    synced_veh = json.loads(res_sync_photos["content"][0]["text"])["vehicle"]
+    assert len(synced_veh["photos"]) == 3
+    cover_photos = [p for p in synced_veh["photos"] if p["is_cover"]]
+    assert len(cover_photos) == 1
+    assert cover_photos[0]["id"] == manual_photo_id
+
+    # 3. Trava anti-baixa-em-massa: 10 ativos com apenas 2 vistos (80% de queda >= 70%) bloqueia
+    blocked_rec = json.loads(
+        (
+            await execute_slice_tool(
+                "reconcile_carroz_external_source",
+                {
+                    "source_id": src_id,
+                    "seen_external_ids": ["ext-1", "ext-2"],
+                    "complete_scan": True,
+                    "sync_status": "synced",
+                },
+                session=db_session,
+                workspace_id=ws_id,
+            )
+        )["content"][0]["text"]
+    )
+    assert blocked_rec["mass_drop_blocked"] is True
+    assert blocked_rec["marked_sold"] == 0
+    assert blocked_rec["sync_status"] == "error"
+    assert blocked_rec["vehicles_count"] == 10
+
+    # Queda normal (9 vistos, 1 vendido = 10% < 70%) dá baixa normalmente
+    normal_rec = json.loads(
+        (
+            await execute_slice_tool(
+                "reconcile_carroz_external_source",
+                {
+                    "source_id": src_id,
+                    "seen_external_ids": [f"ext-{i}" for i in range(1, 10)],
+                    "complete_scan": True,
+                    "sync_status": "synced",
+                },
+                session=db_session,
+                workspace_id=ws_id,
+            )
+        )["content"][0]["text"]
+    )
+    assert normal_rec["mass_drop_blocked"] is False
+    assert normal_rec["marked_sold"] == 1
+    assert normal_rec["sync_status"] == "synced"
+    assert normal_rec["vehicles_count"] == 9
+
+
+
 
