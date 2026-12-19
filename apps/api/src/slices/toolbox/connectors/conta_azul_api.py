@@ -140,10 +140,35 @@ class ContaAzulClient:
         self.base_backoff = max(0.0, float(base_backoff))
         self.max_backoff = max(0.0, float(max_backoff))
         if min_request_interval is None:
-            self.min_request_interval = 0.0 if transport is not None else 0.12
+            self.min_request_interval = 0.0 if transport is not None else 0.08
         else:
             self.min_request_interval = max(0.0, float(min_request_interval))
         self._last_request_ts: float = 0.0
+        self._http_client: httpx.AsyncClient | None = None
+
+    def _get_http_client(self) -> httpx.AsyncClient:
+        if self._http_client is None or self._http_client.is_closed:
+            self._http_client = httpx.AsyncClient(
+                timeout=25.0,
+                transport=self.transport,
+                limits=httpx.Limits(max_connections=10, max_keepalive_connections=5),
+            )
+        return self._http_client
+
+    async def aclose(self) -> None:
+        if self._http_client is not None and not self._http_client.is_closed:
+            await self._http_client.aclose()
+            self._http_client = None
+
+    async def __aenter__(self) -> ContaAzulClient:
+        return self
+
+    async def __aexit__(self, *args: Any) -> None:
+        await self.aclose()
+
+    async def ensure_fresh_token(self) -> None:
+        if self.expires_at and self.expires_at <= int(time.time()) + 120 and self.refresh_token:
+            await self._refresh_tokens()
 
     async def _refresh_tokens(self) -> None:
         try:
@@ -177,67 +202,66 @@ class ContaAzulClient:
         *,
         params: dict[str, Any] | None = None,
     ) -> Any:
-        if self.expires_at and self.expires_at <= int(time.time()) + 120 and self.refresh_token:
-            await self._refresh_tokens()
+        await self.ensure_fresh_token()
 
         url = f"{self.base_url}{path}"
         refreshed_after_401 = False
+        client = self._get_http_client()
 
-        async with httpx.AsyncClient(timeout=25.0, transport=self.transport) as client:
-            for attempt in range(self.max_retries + 1):
-                if self.min_request_interval > 0:
-                    elapsed = time.monotonic() - self._last_request_ts
-                    if elapsed < self.min_request_interval:
-                        await asyncio.sleep(self.min_request_interval - elapsed)
-                    self._last_request_ts = time.monotonic()
+        for attempt in range(self.max_retries + 1):
+            if self.min_request_interval > 0:
+                elapsed = time.monotonic() - self._last_request_ts
+                if elapsed < self.min_request_interval:
+                    await asyncio.sleep(self.min_request_interval - elapsed)
+                self._last_request_ts = time.monotonic()
 
-                resp = await client.request(
-                    method,
-                    url,
-                    params=params,
-                    headers={
-                        "Authorization": f"Bearer {self.access_token}",
-                        "Accept": "application/json",
-                    },
-                )
+            resp = await client.request(
+                method,
+                url,
+                params=params,
+                headers={
+                    "Authorization": f"Bearer {self.access_token}",
+                    "Accept": "application/json",
+                },
+            )
 
-                if resp.status_code == 401 and not refreshed_after_401 and self.refresh_token:
-                    refreshed_after_401 = True
-                    await self._refresh_tokens()
+            if resp.status_code == 401 and not refreshed_after_401 and self.refresh_token:
+                refreshed_after_401 = True
+                await self._refresh_tokens()
+                continue
+
+            if resp.status_code == 429 or resp.status_code >= 500:
+                if attempt < self.max_retries:
+                    retry_after_raw = resp.headers.get("Retry-After")
+                    delay = self.base_backoff * (2**attempt)
+                    if retry_after_raw:
+                        try:
+                            delay = float(retry_after_raw)
+                        except ValueError:
+                            pass
+                    delay = min(delay, self.max_backoff)
+                    if delay > 0:
+                        await asyncio.sleep(delay)
                     continue
 
-                if resp.status_code == 429 or resp.status_code >= 500:
-                    if attempt < self.max_retries:
-                        retry_after_raw = resp.headers.get("Retry-After")
-                        delay = self.base_backoff * (2**attempt)
-                        if retry_after_raw:
-                            try:
-                                delay = float(retry_after_raw)
-                            except ValueError:
-                                pass
-                        delay = min(delay, self.max_backoff)
-                        if delay > 0:
-                            await asyncio.sleep(delay)
-                        continue
+            if resp.status_code == 404:
+                raise AppException(
+                    message=f"Recurso não encontrado no Conta Azul ({path}).",
+                    status_code=404,
+                    code="CONTA_AZUL_NOT_FOUND",
+                )
 
-                if resp.status_code == 404:
-                    raise AppException(
-                        message=f"Recurso não encontrado no Conta Azul ({path}).",
-                        status_code=404,
-                        code="CONTA_AZUL_NOT_FOUND",
-                    )
+            if resp.status_code >= 400:
+                detail = resp.text[:300]
+                raise AppException(
+                    message=f"Erro na API do Conta Azul ({resp.status_code}): {detail}",
+                    status_code=502 if resp.status_code >= 500 else 400,
+                    code="CONTA_AZUL_API_ERROR",
+                )
 
-                if resp.status_code >= 400:
-                    detail = resp.text[:300]
-                    raise AppException(
-                        message=f"Erro na API do Conta Azul ({resp.status_code}): {detail}",
-                        status_code=502 if resp.status_code >= 500 else 400,
-                        code="CONTA_AZUL_API_ERROR",
-                    )
-
-                if not resp.content:
-                    return {}
-                return resp.json()
+            if not resp.content:
+                return {}
+            return resp.json()
 
         raise AppException(
             message="Limite de tentativas excedido ao comunicar com o Conta Azul.",

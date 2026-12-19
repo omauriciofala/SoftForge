@@ -277,6 +277,10 @@ export interface ToolboxErpImportJob {
   failed_count: number;
   progress_percent: number;
   current_stage?: string | null;
+  current_page?: number;
+  current_window_index?: number;
+  total_windows?: number;
+  current_window_label?: string | null;
   last_error?: string | null;
   started_at?: string | null;
   finished_at?: string | null;
@@ -315,6 +319,48 @@ export const toolboxKeys = {
 };
 
 const toolboxBase = (wsId: string): string => `/api/v1/workspaces/${wsId}/toolbox`;
+
+export const CONTA_AZUL_STAGE_LABEL: Record<string, string> = {
+  pessoas: "Pessoas & Favorecidos",
+  accounts: "Contas Financeiras",
+  categories: "Categorias / Plano de Contas",
+  cost_centers: "Centros de Custo",
+  cleanup_seed_catalogs: "Limpeza de Cadastros Padrão",
+  payables: "Contas a Pagar & Rateios",
+  receivables: "Contas a Receber & Baixas",
+  reconcile_balances: "Conciliação de Saldos",
+};
+
+const PAGINATED_CONTA_AZUL_STAGES = new Set([
+  "pessoas",
+  "accounts",
+  "cost_centers",
+  "payables",
+  "receivables",
+]);
+
+export function formatContaAzulJobProgressContext(job: ToolboxErpImportJob): string {
+  const parts: string[] = [];
+  if (job.current_stage) {
+    parts.push(CONTA_AZUL_STAGE_LABEL[job.current_stage] || job.current_stage);
+    if (
+      PAGINATED_CONTA_AZUL_STAGES.has(job.current_stage) &&
+      typeof job.current_page === "number" &&
+      job.current_page > 0
+    ) {
+      parts.push(`pág. ${job.current_page}`);
+    }
+    if (
+      typeof job.total_windows === "number" &&
+      job.total_windows > 0 &&
+      job.current_window_label
+    ) {
+      const winNum = (job.current_window_index ?? 0) + 1;
+      parts.push(`janela ${winNum}/${job.total_windows} (${job.current_window_label})`);
+    }
+  }
+  return parts.join(" · ");
+}
 
 export function getToolboxErrorMessage(error: unknown, fallback: string): string {
   const err = error as {
