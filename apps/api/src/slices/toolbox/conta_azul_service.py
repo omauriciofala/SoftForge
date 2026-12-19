@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import importlib
 import json
@@ -15,10 +16,11 @@ from typing import Any
 import httpx
 from fastapi import Request
 from loguru import logger
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from src.core.database import AsyncSessionLocal
 from src.core.errors import AppException, NotFoundException
 from src.core.queue import get_queue
 from src.slices.audit.service import log_audit_event
@@ -107,11 +109,85 @@ def _serialize_erp_connection(conn: ToolboxErpConnection) -> ToolboxErpConnectio
     )
 
 
+def _format_iso_date_br(iso_str: str) -> str:
+    clean = str(iso_str or "").strip()[:10]
+    parts = clean.split("-")
+    if len(parts) == 3 and all(p.isdigit() for p in parts):
+        return f"{parts[2]}/{parts[1]}/{parts[0]}"
+    return clean
+
+
+def _dedupe_items_by_external_id(
+    items: list[dict[str, Any]],
+    keys: tuple[str, ...] = ("id", "id_parcela"),
+) -> list[dict[str, Any]]:
+    """Mantém a primeira ocorrência de cada ID externo na página preservando itens sem ID para erro isolado."""
+    deduped: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
+    for item in items:
+        ext_id = ""
+        for k in keys:
+            val = str(item.get(k) or "").strip()
+            if val:
+                ext_id = val
+                break
+        if ext_id:
+            if ext_id in seen_ids:
+                continue
+            seen_ids.add(ext_id)
+        deduped.append(item)
+    return deduped
+
+
+def _is_postgres_session(session: AsyncSession) -> bool:
+    try:
+        bind = session.bind or session.get_bind()
+    except Exception:
+        return False
+    return bool(bind is not None and bind.dialect.name == "postgresql")
+
+
+def _job_advisory_lock_key(job_id: uuid.UUID) -> int:
+    digest = hashlib.blake2b(f"toolbox_ca_job:{job_id}".encode(), digest_size=8).digest()
+    return int.from_bytes(digest, byteorder="big", signed=True)
+
+
+async def _try_acquire_job_lock(session: AsyncSession, job_id: uuid.UUID) -> bool:
+    if not _is_postgres_session(session):
+        return True
+    acquired = await session.scalar(
+        text("SELECT pg_try_advisory_xact_lock(:key)"),
+        {"key": _job_advisory_lock_key(job_id)},
+    )
+    return bool(acquired)
+
+
+def _snapshot_job_counters(job: ToolboxErpImportJob) -> dict[str, Any]:
+    return {
+        "processed_count": int(job.processed_count or 0),
+        "created_count": int(job.created_count or 0),
+        "updated_count": int(job.updated_count or 0),
+        "skipped_count": int(job.skipped_count or 0),
+        "failed_count": int(job.failed_count or 0),
+        "stats_by_entity_json": copy.deepcopy(job.stats_by_entity_json or {}),
+    }
+
+
+def _restore_job_counters(job: ToolboxErpImportJob, snap: dict[str, Any]) -> None:
+    job.processed_count = snap["processed_count"]
+    job.created_count = snap["created_count"]
+    job.updated_count = snap["updated_count"]
+    job.skipped_count = snap["skipped_count"]
+    job.failed_count = snap["failed_count"]
+    job.stats_by_entity_json = copy.deepcopy(snap["stats_by_entity_json"])
+
+
 def _serialize_erp_job(
     job: ToolboxErpImportJob,
     connection_name: str | None = None,
 ) -> ToolboxErpImportJobRead:
-    opts = ToolboxContaAzulImportOptions(**(job.options_json or {}))
+    opts_dict = dict(job.options_json or {})
+    opts = ToolboxContaAzulImportOptions(**opts_dict)
     total = int(job.total_discovered or 0)
     processed = int(job.processed_count or 0)
     if job.status in ("completed", "completed_with_errors", "reverted"):
@@ -123,6 +199,20 @@ def _serialize_erp_job(
     resolved_conn_name = connection_name
     if resolved_conn_name is None and "connection" in job.__dict__ and job.__dict__["connection"] is not None:
         resolved_conn_name = job.__dict__["connection"].name
+
+    cursor = dict(job.cursor_json or {})
+    current_page = max(1, int(cursor.get("page") or 1))
+    current_window_index = max(0, int(cursor.get("window_index") or 0))
+    total_windows = 0
+    current_window_label: str | None = None
+    if job.current_stage in ("payables", "receivables"):
+        date_from, date_to = resolve_conta_azul_date_bounds(opts_dict)
+        windows = split_conta_azul_date_windows(date_from, date_to)
+        total_windows = len(windows)
+        if 0 <= current_window_index < total_windows:
+            w_from, w_to = windows[current_window_index]
+            current_window_label = f"{_format_iso_date_br(w_from)} a {_format_iso_date_br(w_to)}"
+
     return ToolboxErpImportJobRead(
         id=job.id,
         workspace_id=job.workspace_id,
@@ -140,6 +230,10 @@ def _serialize_erp_job(
         failed_count=int(job.failed_count or 0),
         progress_percent=progress,
         current_stage=job.current_stage,
+        current_page=current_page,
+        current_window_index=current_window_index,
+        total_windows=total_windows,
+        current_window_label=current_window_label,
         last_error=job.last_error,
         started_at=job.started_at,
         finished_at=job.finished_at,
@@ -689,6 +783,8 @@ async def _build_conta_azul_client(
         has_refresh_token=bool(refresh_token),
     )
 
+    conn_id = conn.id
+
     async def _persist_refreshed_tokens(new_bundle: dict[str, Any]) -> None:
         creds.update(
             {
@@ -698,15 +794,50 @@ async def _build_conta_azul_client(
                 "token_type": new_bundle.get("token_type") or "Bearer",
             }
         )
-        conn.credentials_encrypted = encrypt_json(creds)
+        encrypted = encrypt_json(creds)
+        if _is_postgres_session(session) and transport is None:
+            async with AsyncSessionLocal() as token_session:
+                db_conn = (
+                    await token_session.scalars(
+                        select(ToolboxErpConnection).where(ToolboxErpConnection.id == conn_id)
+                    )
+                ).first()
+                if db_conn is not None:
+                    db_conn.credentials_encrypted = encrypted
+                    db_conn.status = "connected"
+                    db_conn.last_error = None
+                    await token_session.commit()
+            return
+
+        conn.credentials_encrypted = encrypted
         conn.status = "connected"
         conn.last_error = None
-        await session.commit()
+        if session.in_nested_transaction():
+            await session.flush()
+        else:
+            await session.commit()
 
     async def _mark_refresh_failed(reason: str) -> None:
+        truncated_reason = reason[:400]
+        if _is_postgres_session(session) and transport is None:
+            async with AsyncSessionLocal() as token_session:
+                db_conn = (
+                    await token_session.scalars(
+                        select(ToolboxErpConnection).where(ToolboxErpConnection.id == conn_id)
+                    )
+                ).first()
+                if db_conn is not None:
+                    db_conn.status = "expired"
+                    db_conn.last_error = truncated_reason
+                    await token_session.commit()
+            return
+
         conn.status = "expired"
-        conn.last_error = reason[:400]
-        await session.commit()
+        conn.last_error = truncated_reason
+        if session.in_nested_transaction():
+            await session.flush()
+        else:
+            await session.commit()
 
     return ContaAzulClient(
         access_token=access_token,
@@ -777,7 +908,8 @@ async def create_conta_azul_manual_token_connection(
         base_backoff=0.01 if transport is not None else 0.5,
     )
     try:
-        info = await client.test_connection()
+        async with client:
+            info = await client.test_connection()
     except Exception as exc:
         detail = getattr(exc, "message", None) or str(exc)
         raise AppException(
@@ -837,7 +969,8 @@ async def test_conta_azul_connection(
     now = datetime.now(UTC)
     try:
         client = await _build_conta_azul_client(session, conn, transport=transport)
-        info = await client.test_connection()
+        async with client:
+            info = await client.test_connection()
         conn.status = "connected"
         conn.last_tested_at = now
         conn.last_error = None
@@ -900,7 +1033,8 @@ async def preview_conta_azul_import(
     )
     conn = await _get_erp_connection_or_404(session, workspace_id, connection_id)
     client = await _build_conta_azul_client(session, conn, transport=transport)
-    counts, samples = await client.preview_summary(opts_dict, sample_limit=5)
+    async with client:
+        counts, samples = await client.preview_summary(opts_dict, sample_limit=5)
     date_from, date_to = resolve_conta_azul_date_bounds(opts_dict)
     warnings: list[str] = []
     effective_reconcile = bool(options.reconcile_balances)
@@ -1216,6 +1350,15 @@ async def _find_external_link(
     entity_type: str,
     external_id: str,
 ) -> ToolboxErpExternalLink | None:
+    for pending in session.new:
+        if (
+            isinstance(pending, ToolboxErpExternalLink)
+            and pending.workspace_id == workspace_id
+            and pending.connection_id == connection_id
+            and pending.entity_type == entity_type
+            and pending.external_id == external_id
+        ):
+            return pending
     return (
         await session.scalars(
             select(ToolboxErpExternalLink).where(
@@ -1245,18 +1388,18 @@ async def _upsert_external_link(
         existing.external_hash = ext_hash
         existing.last_synced_at = now
     else:
-        session.add(
-            ToolboxErpExternalLink(
-                workspace_id=workspace_id,
-                connection_id=connection_id,
-                provider="conta_azul",
-                entity_type=entity_type,
-                external_id=external_id,
-                local_id=local_id,
-                external_hash=ext_hash,
-                last_synced_at=now,
-            )
+        link = ToolboxErpExternalLink(
+            workspace_id=workspace_id,
+            connection_id=connection_id,
+            provider="conta_azul",
+            entity_type=entity_type,
+            external_id=external_id,
+            local_id=local_id,
+            external_hash=ext_hash,
+            last_synced_at=now,
         )
+        session.add(link)
+        await session.flush()
 
 
 def _record_item(
@@ -1865,7 +2008,7 @@ async def _import_categories_catalog(
                 session,
                 job=job,
                 entity_type="category",
-                external_id=ext_id,
+                external_id=ext_id or "unknown",
                 display_label=None,
                 local_id=None,
                 status="failed",
@@ -1909,79 +2052,96 @@ async def _import_categories_catalog(
                 None,
             )
 
-        if local_cat is not None:
-            ext_to_local[ext_id] = local_cat.id
-            await _upsert_external_link(
+        snap = _snapshot_job_counters(job)
+        try:
+            async with session.begin_nested():
+                if local_cat is not None:
+                    await _upsert_external_link(
+                        session,
+                        workspace_id=ws_id,
+                        connection_id=conn_id,
+                        entity_type="category",
+                        external_id=ext_id,
+                        local_id=local_cat.id,
+                        ext_hash=ext_hash,
+                    )
+                    if conflict_mode == "upsert_imported":
+                        local_cat.name = effective_name[:140]
+                        local_cat.status = bool(item.get("ativo", True))
+                        _record_item(
+                            session,
+                            job=job,
+                            entity_type="category",
+                            external_id=ext_id,
+                            display_label=effective_name,
+                            local_id=local_cat.id,
+                            status="updated",
+                        )
+                    else:
+                        _record_item(
+                            session,
+                            job=job,
+                            entity_type="category",
+                            external_id=ext_id,
+                            display_label=effective_name,
+                            local_id=local_cat.id,
+                            status="skipped",
+                        )
+                    await session.flush()
+                    ext_to_local[ext_id] = local_cat.id
+                else:
+                    next_seq = seq
+                    candidate_code = raw_code[:30] if raw_code else f"CA-{next_seq}"
+                    while candidate_code in used_codes:
+                        next_seq += 1
+                        candidate_code = f"CA-{next_seq}"
+
+                    new_cat = FinancasCategory(
+                        workspace_id=ws_id,
+                        code=candidate_code,
+                        name=effective_name[:140],
+                        category_type=cat_type,
+                        parent_id=parent_local_id,
+                        status=bool(item.get("ativo", True)),
+                        description=f"Importado do Conta Azul (ID {ext_id}).",
+                    )
+                    session.add(new_cat)
+                    await session.flush()
+                    await _upsert_external_link(
+                        session,
+                        workspace_id=ws_id,
+                        connection_id=conn_id,
+                        entity_type="category",
+                        external_id=ext_id,
+                        local_id=new_cat.id,
+                        ext_hash=ext_hash,
+                    )
+                    _record_item(
+                        session,
+                        job=job,
+                        entity_type="category",
+                        external_id=ext_id,
+                        display_label=effective_name,
+                        local_id=new_cat.id,
+                        status="created",
+                    )
+                    await session.flush()
+                    used_codes.add(candidate_code)
+                    seq = next_seq + 1
+                    cat_by_id[new_cat.id] = new_cat
+                    ext_to_local[ext_id] = new_cat.id
+        except Exception as exc:
+            _restore_job_counters(job, snap)
+            _record_item(
                 session,
-                workspace_id=ws_id,
-                connection_id=conn_id,
+                job=job,
                 entity_type="category",
-                external_id=ext_id,
-                local_id=local_cat.id,
-                ext_hash=ext_hash,
+                external_id=ext_id or "unknown",
+                display_label=effective_name,
+                local_id=None,
+                status="failed",
+                error_message=str(exc),
             )
-            if conflict_mode == "upsert_imported":
-                local_cat.name = effective_name[:140]
-                local_cat.status = bool(item.get("ativo", True))
-                _record_item(
-                    session,
-                    job=job,
-                    entity_type="category",
-                    external_id=ext_id,
-                    display_label=effective_name,
-                    local_id=local_cat.id,
-                    status="updated",
-                )
-            else:
-                _record_item(
-                    session,
-                    job=job,
-                    entity_type="category",
-                    external_id=ext_id,
-                    display_label=effective_name,
-                    local_id=local_cat.id,
-                    status="skipped",
-                )
-            continue
-
-        candidate_code = raw_code[:30] if raw_code else f"CA-{seq}"
-        while candidate_code in used_codes:
-            seq += 1
-            candidate_code = f"CA-{seq}"
-        used_codes.add(candidate_code)
-        seq += 1
-
-        new_cat = FinancasCategory(
-            workspace_id=ws_id,
-            code=candidate_code,
-            name=effective_name[:140],
-            category_type=cat_type,
-            parent_id=parent_local_id,
-            status=bool(item.get("ativo", True)),
-            description=f"Importado do Conta Azul (ID {ext_id}).",
-        )
-        session.add(new_cat)
-        await session.flush()
-        cat_by_id[new_cat.id] = new_cat
-        ext_to_local[ext_id] = new_cat.id
-        await _upsert_external_link(
-            session,
-            workspace_id=ws_id,
-            connection_id=conn_id,
-            entity_type="category",
-            external_id=ext_id,
-            local_id=new_cat.id,
-            ext_hash=ext_hash,
-        )
-        _record_item(
-            session,
-            job=job,
-            entity_type="category",
-            external_id=ext_id,
-            display_label=effective_name,
-            local_id=new_cat.id,
-            status="created",
-        )
 
 
 async def _import_cost_center_item(
@@ -2381,6 +2541,38 @@ def _extract_conta_azul_metadata(
     return meta
 
 
+async def _fetch_parcela_detail_for_item(
+    client: ContaAzulClient,
+    summary_item: dict[str, Any],
+) -> dict[str, Any]:
+    """Busca detalhe completo e baixas da parcela antes de abrir SAVEPOINT no banco."""
+    ext_id = str(summary_item.get("id") or summary_item.get("id_parcela") or "").strip()
+    detail = dict(summary_item)
+    if not ext_id:
+        return detail
+
+    evento_raw = detail.get("evento")
+    has_rateios = "rateios" in detail or (isinstance(evento_raw, dict) and "rateio" in evento_raw)
+    if not has_rateios or "baixas" not in detail:
+        try:
+            fetched_detail = await client.get_parcela_detail(ext_id)
+            if fetched_detail:
+                detail = {**detail, **fetched_detail}
+        except AppException as exc:
+            if exc.status_code != 404:
+                raise
+
+    ca_status = str(detail.get("status") or summary_item.get("status") or "").strip().upper()
+    raw_baixas = detail.get("baixas")
+    if (not isinstance(raw_baixas, list) or len(raw_baixas) == 0) and (
+        ca_status in ("QUITADO", "PAGO", "RECEBIDO", "RECEBIDO_PARCIAL", "ACQUITTED", "PARTIAL")
+        or float(detail.get("valor_pago") or 0.0) > 0.0
+    ):
+        detail["baixas"] = await client.list_parcela_baixas(ext_id)
+    detail["_baixas_prefetched"] = True
+    return detail
+
+
 async def _import_financial_parcela(
     session: AsyncSession,
     *,
@@ -2392,6 +2584,7 @@ async def _import_financial_parcela(
     pessoas_models: Any,
     fin_models: Any,
     fin_service: Any,
+    prefetched_detail: dict[str, Any] | None = None,
 ) -> None:
     FinancasAccount = fin_models.FinancasAccount
     FinancasEntry = fin_models.FinancasEntry
@@ -2402,19 +2595,10 @@ async def _import_financial_parcela(
     if not ext_id:
         raise ValueError("Parcela financeira sem ID externo.")
 
-    detail = dict(summary_item)
-    evento_raw = detail.get("evento")
-    has_rateios = "rateios" in detail or (
-        isinstance(evento_raw, dict) and "rateio" in evento_raw
-    )
-    if not has_rateios or "baixas" not in detail:
-        try:
-            fetched_detail = await client.get_parcela_detail(ext_id)
-            if fetched_detail:
-                detail = {**detail, **fetched_detail}
-        except AppException as exc:
-            if exc.status_code != 404:
-                raise
+    if prefetched_detail is not None:
+        detail = dict(prefetched_detail)
+    else:
+        detail = await _fetch_parcela_detail_for_item(client, summary_item)
 
     ws_id = job.workspace_id
     conn_id = job.connection_id
@@ -2778,9 +2962,13 @@ async def _import_financial_parcela(
 
     # 5. Baixas (FinancasSettlement) — embutidas ou via endpoint dedicado /parcelas/{id}/baixa
     raw_baixas = detail.get("baixas")
-    if (not isinstance(raw_baixas, list) or len(raw_baixas) == 0) and (
-        ca_status in ("QUITADO", "PAGO", "RECEBIDO", "RECEBIDO_PARCIAL", "ACQUITTED", "PARTIAL")
-        or float(detail.get("valor_pago") or 0.0) > 0.0
+    if (
+        not detail.get("_baixas_prefetched")
+        and (not isinstance(raw_baixas, list) or len(raw_baixas) == 0)
+        and (
+            ca_status in ("QUITADO", "PAGO", "RECEBIDO", "RECEBIDO_PARCIAL", "ACQUITTED", "PARTIAL")
+            or float(detail.get("valor_pago") or 0.0) > 0.0
+        )
     ):
         raw_baixas = await client.list_parcela_baixas(ext_id)
     if not isinstance(raw_baixas, list):
@@ -3463,36 +3651,44 @@ async def _reconcile_account_balances(
         )
         if acc is None:
             continue
+        snap = _snapshot_job_counters(job)
         try:
             ca_balance = await client.get_conta_saldo_atual(lk.external_id)
-            mov_rows = (
-                await session.execute(
-                    select(
-                        FinancasEntry.entry_type,
-                        func.coalesce(func.sum(FinancasSettlement.net_amount), 0.0),
+            async with session.begin_nested():
+                mov_rows = (
+                    await session.execute(
+                        select(
+                            FinancasEntry.entry_type,
+                            func.coalesce(func.sum(FinancasSettlement.net_amount), 0.0),
+                        )
+                        .join(FinancasEntry, FinancasEntry.id == FinancasSettlement.entry_id)
+                        .where(
+                            FinancasSettlement.workspace_id == ws_id,
+                            FinancasSettlement.account_id == acc.id,
+                            FinancasEntry.status != "cancelled",
+                        )
+                        .group_by(FinancasEntry.entry_type)
                     )
-                    .join(FinancasEntry, FinancasEntry.id == FinancasSettlement.entry_id)
-                    .where(
-                        FinancasSettlement.workspace_id == ws_id,
-                        FinancasSettlement.account_id == acc.id,
-                        FinancasEntry.status != "cancelled",
-                    )
-                    .group_by(FinancasEntry.entry_type)
+                ).all()
+                inflows = sum(
+                    float(amt or 0.0) for etype, amt in mov_rows if etype in ("receivable", "transfer_in")
                 )
-            ).all()
-            inflows = sum(float(amt or 0.0) for etype, amt in mov_rows if etype in ("receivable", "transfer_in"))
-            outflows = sum(float(amt or 0.0) for etype, amt in mov_rows if etype in ("payable", "transfer_out"))
-            acc.initial_balance = round(ca_balance - (inflows - outflows), 2)
-            _record_item(
-                session,
-                job=job,
-                entity_type="balance_reconciliation",
-                external_id=lk.external_id,
-                display_label=acc.name,
-                local_id=acc.id,
-                status="updated",
-            )
+                outflows = sum(
+                    float(amt or 0.0) for etype, amt in mov_rows if etype in ("payable", "transfer_out")
+                )
+                acc.initial_balance = round(ca_balance - (inflows - outflows), 2)
+                _record_item(
+                    session,
+                    job=job,
+                    entity_type="balance_reconciliation",
+                    external_id=lk.external_id,
+                    display_label=acc.name,
+                    local_id=acc.id,
+                    status="updated",
+                )
+                await session.flush()
         except Exception as exc:
+            _restore_job_counters(job, snap)
             _record_item(
                 session,
                 job=job,
@@ -3510,6 +3706,34 @@ async def _reconcile_account_balances(
 # ----------------------------------------------------------------------
 
 
+async def _execute_isolated_item(
+    session: AsyncSession,
+    *,
+    job: ToolboxErpImportJob,
+    entity_type: str,
+    external_id: str,
+    display_label: str | None,
+    fn: Any,
+) -> None:
+    snap = _snapshot_job_counters(job)
+    try:
+        async with session.begin_nested():
+            await fn()
+            await session.flush()
+    except Exception as exc:
+        _restore_job_counters(job, snap)
+        _record_item(
+            session,
+            job=job,
+            entity_type=entity_type,
+            external_id=external_id or "unknown",
+            display_label=display_label or None,
+            local_id=None,
+            status="failed",
+            error_message=str(exc),
+        )
+
+
 async def process_conta_azul_import_batch(
     session: AsyncSession,
     *,
@@ -3517,6 +3741,9 @@ async def process_conta_azul_import_batch(
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> dict[str, Any]:
     """Processa 1 lote/etapa de um ToolboxErpImportJob e retorna `{continue, status}`."""
+    if not await _try_acquire_job_lock(session, job_id):
+        return {"continue": False, "status": "locked"}
+
     job = (
         await session.scalars(
             select(ToolboxErpImportJob).where(ToolboxErpImportJob.id == job_id)
@@ -3545,11 +3772,19 @@ async def process_conta_azul_import_batch(
         fin_service = _load_slice_module("src.slices.financas.service", "Finanças")
         client = await _build_conta_azul_client(session, conn, transport=transport)
     except Exception as exc:
-        job.status = "failed"
-        job.last_error = str(exc)[:500]
-        job.finished_at = datetime.now(UTC)
-        await session.commit()
-        return {"continue": False, "status": job.status}
+        await session.rollback()
+        failed_job = (
+            await session.scalars(
+                select(ToolboxErpImportJob).where(ToolboxErpImportJob.id == job_id)
+            )
+        ).first()
+        if failed_job is not None:
+            failed_job.status = "failed"
+            failed_job.last_error = str(exc)[:500]
+            failed_job.finished_at = datetime.now(UTC)
+            failed_job.heartbeat_at = datetime.now(UTC)
+            await session.commit()
+        return {"continue": False, "status": "failed"}
 
     job.status = "running"
     job.heartbeat_at = datetime.now(UTC)
@@ -3562,6 +3797,7 @@ async def process_conta_azul_import_batch(
     window_idx = int(cursor.get("window_index") or 0)
 
     if stage_idx >= len(stages):
+        await client.aclose()
         job.status = "completed_with_errors" if int(job.failed_count or 0) > 0 else "completed"
         job.current_stage = None
         job.finished_at = datetime.now(UTC)
@@ -3576,209 +3812,225 @@ async def process_conta_azul_import_batch(
     advance_stage = False
 
     try:
-        if stage == "pessoas":
-            items, total = await client.list_pessoas(page=page, page_size=page_size)
-            if page == 1 and total > 0:
-                job.total_discovered = int(job.total_discovered or 0) + total
-            for item in items:
-                try:
-                    await _import_pessoa_item(
-                        session,
-                        job=job,
-                        item=item,
-                        conflict_mode=conflict_mode,
-                        pessoas_models=pessoas_models,
-                        fin_models=fin_models,
-                    )
-                except Exception as exc:
-                    _record_item(
+        async with client:
+            await client.ensure_fresh_token()
+
+            if stage == "pessoas":
+                items, total = await client.list_pessoas(page=page, page_size=page_size)
+                raw_count = len(items)
+                if page == 1 and total > 0:
+                    job.total_discovered = int(job.total_discovered or 0) + total
+                for item in _dedupe_items_by_external_id(items, keys=("id",)):
+                    await _execute_isolated_item(
                         session,
                         job=job,
                         entity_type="person",
                         external_id=str(item.get("id") or "unknown"),
                         display_label=str(item.get("nome") or ""),
-                        local_id=None,
-                        status="failed",
-                        error_message=str(exc),
+                        fn=lambda it=item: _import_pessoa_item(
+                            session,
+                            job=job,
+                            item=it,
+                            conflict_mode=conflict_mode,
+                            pessoas_models=pessoas_models,
+                            fin_models=fin_models,
+                        ),
                     )
-            if not items or page * page_size >= total or len(items) < page_size:
-                advance_stage = True
-            else:
-                page += 1
+                if not items or page * page_size >= total or raw_count < page_size:
+                    advance_stage = True
+                else:
+                    page += 1
 
-        elif stage == "accounts":
-            items, total = await client.list_contas_financeiras(page=page, page_size=page_size)
-            if page == 1 and total > 0:
-                job.total_discovered = int(job.total_discovered or 0) + total
-            for item in items:
-                try:
-                    await _import_account_item(
-                        session,
-                        job=job,
-                        item=item,
-                        conflict_mode=conflict_mode,
-                        fin_models=fin_models,
-                    )
-                except Exception as exc:
-                    _record_item(
+            elif stage == "accounts":
+                items, total = await client.list_contas_financeiras(page=page, page_size=page_size)
+                raw_count = len(items)
+                if page == 1 and total > 0:
+                    job.total_discovered = int(job.total_discovered or 0) + total
+                for item in _dedupe_items_by_external_id(items, keys=("id",)):
+                    await _execute_isolated_item(
                         session,
                         job=job,
                         entity_type="account",
                         external_id=str(item.get("id") or "unknown"),
-                        display_label=str(item.get("nome") or ""),
-                        local_id=None,
-                        status="failed",
-                        error_message=str(exc),
+                        display_label=str(item.get("nome") or item.get("descricao") or ""),
+                        fn=lambda it=item: _import_account_item(
+                            session,
+                            job=job,
+                            item=it,
+                            conflict_mode=conflict_mode,
+                            fin_models=fin_models,
+                        ),
                     )
-            if not items or page * page_size >= total or len(items) < page_size:
+                if not items or page * page_size >= total or raw_count < page_size:
+                    advance_stage = True
+                else:
+                    page += 1
+
+            elif stage == "categories":
+                all_cats: list[dict[str, Any]] = []
+                c_page = 1
+                while True:
+                    c_items, c_total = await client.list_categorias(page=c_page, page_size=100)
+                    all_cats.extend(c_items)
+                    if not c_items or c_page * 100 >= c_total or len(c_items) < 100:
+                        break
+                    c_page += 1
+                job.total_discovered = int(job.total_discovered or 0) + len(all_cats)
+                await _import_categories_catalog(
+                    session,
+                    job=job,
+                    raw_items=all_cats,
+                    conflict_mode=conflict_mode,
+                    fin_models=fin_models,
+                )
                 advance_stage = True
-            else:
-                page += 1
 
-        elif stage == "categories":
-            all_cats: list[dict[str, Any]] = []
-            c_page = 1
-            while True:
-                c_items, c_total = await client.list_categorias(page=c_page, page_size=100)
-                all_cats.extend(c_items)
-                if not c_items or c_page * 100 >= c_total or len(c_items) < 100:
-                    break
-                c_page += 1
-            job.total_discovered = int(job.total_discovered or 0) + len(all_cats)
-            await _import_categories_catalog(
-                session,
-                job=job,
-                raw_items=all_cats,
-                conflict_mode=conflict_mode,
-                fin_models=fin_models,
-            )
-            advance_stage = True
-
-        elif stage == "cost_centers":
-            items, total = await client.list_centros_de_custo(page=page, page_size=100)
-            if page == 1 and total > 0:
-                job.total_discovered = int(job.total_discovered or 0) + total
-            for item in items:
-                try:
-                    await _import_cost_center_item(
-                        session,
-                        job=job,
-                        item=item,
-                        conflict_mode=conflict_mode,
-                        fin_models=fin_models,
-                    )
-                except Exception as exc:
-                    _record_item(
+            elif stage == "cost_centers":
+                items, total = await client.list_centros_de_custo(page=page, page_size=100)
+                raw_count = len(items)
+                if page == 1 and total > 0:
+                    job.total_discovered = int(job.total_discovered or 0) + total
+                for item in _dedupe_items_by_external_id(items, keys=("id",)):
+                    await _execute_isolated_item(
                         session,
                         job=job,
                         entity_type="cost_center",
                         external_id=str(item.get("id") or "unknown"),
-                        display_label=str(item.get("nome") or ""),
-                        local_id=None,
-                        status="failed",
-                        error_message=str(exc),
-                    )
-            if not items or page * 100 >= total or len(items) < 100:
-                advance_stage = True
-            else:
-                page += 1
-
-        elif stage == "cleanup_seed_catalogs":
-            await _cleanup_unused_seed_catalogs(
-                session,
-                job=job,
-                opts=opts,
-                fin_models=fin_models,
-            )
-            advance_stage = True
-
-        elif stage in ("payables", "receivables"):
-            is_pay = stage == "payables"
-            parcelas_page_size = 20
-            windows = split_conta_azul_date_windows(date_from, date_to)
-            items = []
-            total = 0
-            while window_idx < len(windows):
-                w_from, w_to = windows[window_idx]
-                if is_pay:
-                    items, total = await client.list_contas_a_pagar(
-                        date_from=w_from,
-                        date_to=w_to,
-                        status_filter=status_filter,
-                        page=page,
-                        page_size=parcelas_page_size,
-                    )
-                else:
-                    items, total = await client.list_contas_a_receber(
-                        date_from=w_from,
-                        date_to=w_to,
-                        status_filter=status_filter,
-                        page=page,
-                        page_size=parcelas_page_size,
-                    )
-                if page == 1 and total > 0:
-                    job.total_discovered = int(job.total_discovered or 0) + total
-                if items:
-                    break
-                window_idx += 1
-                page = 1
-
-            if window_idx >= len(windows):
-                advance_stage = True
-            else:
-                for idx, item in enumerate(items, start=1):
-                    try:
-                        await _import_financial_parcela(
+                        display_label=str(item.get("nome") or item.get("descricao") or ""),
+                        fn=lambda it=item: _import_cost_center_item(
                             session,
                             job=job,
-                            client=client,
-                            summary_item=item,
-                            entry_type="payable" if is_pay else "receivable",
+                            item=it,
                             conflict_mode=conflict_mode,
-                            pessoas_models=pessoas_models,
                             fin_models=fin_models,
-                            fin_service=fin_service,
-                        )
-                    except Exception as exc:
-                        _record_item(
-                            session,
-                            job=job,
-                            entity_type="payable" if is_pay else "receivable",
-                            external_id=str(item.get("id") or "unknown"),
-                            display_label=str(item.get("descricao") or ""),
-                            local_id=None,
-                            status="failed",
-                            error_message=str(exc),
-                        )
-                    if idx % 5 == 0:
-                        job.heartbeat_at = datetime.now(UTC)
-                if not items or page * parcelas_page_size >= total or len(items) < parcelas_page_size:
-                    if window_idx + 1 < len(windows):
-                        window_idx += 1
-                        page = 1
-                    else:
-                        advance_stage = True
+                        ),
+                    )
+                if not items or page * 100 >= total or raw_count < 100:
+                    advance_stage = True
                 else:
                     page += 1
 
-        elif stage == "reconcile_balances":
-            await _reconcile_account_balances(
-                session,
-                job=job,
-                client=client,
-                fin_models=fin_models,
-            )
-            advance_stage = True
+            elif stage == "cleanup_seed_catalogs":
+                await _cleanup_unused_seed_catalogs(
+                    session,
+                    job=job,
+                    opts=opts,
+                    fin_models=fin_models,
+                )
+                advance_stage = True
 
-        else:
-            advance_stage = True
+            elif stage in ("payables", "receivables"):
+                is_pay = stage == "payables"
+                parcelas_page_size = 20
+                windows = split_conta_azul_date_windows(date_from, date_to)
+                items = []
+                total = 0
+                while window_idx < len(windows):
+                    w_from, w_to = windows[window_idx]
+                    if is_pay:
+                        items, total = await client.list_contas_a_pagar(
+                            date_from=w_from,
+                            date_to=w_to,
+                            status_filter=status_filter,
+                            page=page,
+                            page_size=parcelas_page_size,
+                        )
+                    else:
+                        items, total = await client.list_contas_a_receber(
+                            date_from=w_from,
+                            date_to=w_to,
+                            status_filter=status_filter,
+                            page=page,
+                            page_size=parcelas_page_size,
+                        )
+                    if page == 1 and total > 0:
+                        job.total_discovered = int(job.total_discovered or 0) + total
+                    if items:
+                        break
+                    window_idx += 1
+                    page = 1
+
+                if window_idx >= len(windows):
+                    advance_stage = True
+                else:
+                    raw_count = len(items)
+                    deduped_items = _dedupe_items_by_external_id(items, keys=("id", "id_parcela"))
+                    entity_type = "payable" if is_pay else "receivable"
+                    for idx, item in enumerate(deduped_items, start=1):
+                        prefetched: dict[str, Any] | None = None
+                        try:
+                            prefetched = await _fetch_parcela_detail_for_item(client, item)
+                        except Exception as exc:
+                            _record_item(
+                                session,
+                                job=job,
+                                entity_type=entity_type,
+                                external_id=str(item.get("id") or item.get("id_parcela") or "unknown"),
+                                display_label=str(item.get("descricao") or ""),
+                                local_id=None,
+                                status="failed",
+                                error_message=str(exc),
+                            )
+                            if idx % 5 == 0:
+                                job.heartbeat_at = datetime.now(UTC)
+                            continue
+
+                        await _execute_isolated_item(
+                            session,
+                            job=job,
+                            entity_type=entity_type,
+                            external_id=str(item.get("id") or item.get("id_parcela") or "unknown"),
+                            display_label=str(item.get("descricao") or ""),
+                            fn=lambda it=item, pf=prefetched: _import_financial_parcela(
+                                session,
+                                job=job,
+                                client=client,
+                                summary_item=it,
+                                entry_type=entity_type,
+                                conflict_mode=conflict_mode,
+                                pessoas_models=pessoas_models,
+                                fin_models=fin_models,
+                                fin_service=fin_service,
+                                prefetched_detail=pf,
+                            ),
+                        )
+                        if idx % 5 == 0:
+                            job.heartbeat_at = datetime.now(UTC)
+                    if not items or page * parcelas_page_size >= total or raw_count < parcelas_page_size:
+                        if window_idx + 1 < len(windows):
+                            window_idx += 1
+                            page = 1
+                        else:
+                            advance_stage = True
+                    else:
+                        page += 1
+
+            elif stage == "reconcile_balances":
+                await _reconcile_account_balances(
+                    session,
+                    job=job,
+                    client=client,
+                    fin_models=fin_models,
+                )
+                advance_stage = True
+
+            else:
+                advance_stage = True
 
     except Exception as exc:
-        job.status = "failed"
-        job.last_error = str(exc)[:500]
-        job.finished_at = datetime.now(UTC)
-        await session.commit()
-        return {"continue": False, "status": job.status}
+        await session.rollback()
+        failed_job = (
+            await session.scalars(
+                select(ToolboxErpImportJob).where(ToolboxErpImportJob.id == job_id)
+            )
+        ).first()
+        if failed_job is not None:
+            failed_job.status = "failed"
+            failed_job.last_error = str(exc)[:500]
+            failed_job.finished_at = datetime.now(UTC)
+            failed_job.heartbeat_at = datetime.now(UTC)
+            await session.commit()
+        return {"continue": False, "status": "failed"}
 
     if advance_stage:
         stage_idx += 1
@@ -3805,8 +4057,8 @@ async def process_conta_azul_import_batch(
 
 
 async def sweep_stalled_conta_azul_jobs(session: AsyncSession) -> dict[str, int]:
-    """Recupera jobs Conta Azul `running` com heartbeat parado há mais de 3 minutos."""
-    cutoff = datetime.now(UTC) - timedelta(minutes=3)
+    """Recupera jobs Conta Azul `running` com heartbeat parado há mais de 5 minutos."""
+    cutoff = datetime.now(UTC) - timedelta(minutes=5)
     rows = (
         await session.scalars(
             select(ToolboxErpImportJob).where(

@@ -324,6 +324,12 @@ async def run_toolbox_conta_azul_import_batch_task(
     async with session_maker() as session:
         result = await process_conta_azul_import_batch(session=session, job_id=uuid.UUID(job_id))
 
+    if result.get("status") == "locked":
+        logger.info(
+            f"[ToolBox ContaAzul] Lote {job_id} ignorado neste worker porque já existe execução ativa."
+        )
+        return result
+
     if result.get("continue"):
         from src.core.queue import get_queue
 

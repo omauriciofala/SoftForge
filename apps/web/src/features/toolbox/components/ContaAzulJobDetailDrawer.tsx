@@ -13,6 +13,7 @@ import { DataTableCard, EmptyState } from "@/components/ui/data-table-card";
 import { Modal } from "@/components/ui/modal";
 import { StatusBadge, type StatusBadgeVariant } from "@/components/ui/status-badge";
 import {
+  formatContaAzulJobProgressContext,
   getToolboxErrorMessage,
   resolveContaAzulCapabilities,
   toolboxApi,
@@ -272,6 +273,19 @@ export const ContaAzulJobDetailDrawer: React.FC<ContaAzulJobDetailDrawerProps> =
               <div className="text-base font-bold text-destructive">{job.failed_count}</div>
             </div>
           </div>
+
+          {(job.current_stage || job.heartbeat_at) && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-muted/20 px-3 py-2 text-xs text-muted-foreground">
+              <span>
+                {formatContaAzulJobProgressContext(job) || "Processamento concluído"}
+              </span>
+              {job.heartbeat_at && (
+                <span>
+                  Último sinal: {new Date(job.heartbeat_at).toLocaleString("pt-BR")}
+                </span>
+              )}
+            </div>
+          )}
 
           {confirmRevert && (
             <div className="rounded-md border border-destructive/30 bg-destructive/10 p-3 text-xs space-y-2">
