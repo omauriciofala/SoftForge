@@ -18,6 +18,7 @@ import { KpiCard, KpiGrid } from "@/components/ui/kpi-card";
 import { ListingFilters } from "@/components/ui/page-header";
 import { StatusBadge, type StatusBadgeVariant } from "@/components/ui/status-badge";
 import {
+  formatContaAzulJobProgressContext,
   getToolboxErrorMessage,
   resolveContaAzulCapabilities,
   toolboxApi,
@@ -38,17 +39,6 @@ const JOB_STATUS_BADGE: Record<string, { label: string; variant: StatusBadgeVari
   failed: { label: "Falhou", variant: "danger" },
   cancelled: { label: "Cancelado", variant: "neutral" },
   reverted: { label: "Revertido", variant: "neutral" },
-};
-
-const STAGE_LABEL: Record<string, string> = {
-  pessoas: "Pessoas & Favorecidos",
-  accounts: "Contas Financeiras",
-  categories: "Categorias / Plano de Contas",
-  cost_centers: "Centros de Custo",
-  cleanup_seed_catalogs: "Limpeza de Cadastros Padrão",
-  payables: "Contas a Pagar & Rateios",
-  receivables: "Contas a Receber & Baixas",
-  reconcile_balances: "Conciliação de Saldos",
 };
 
 export const ContaAzulJobsPanel: React.FC<ContaAzulJobsPanelProps> = ({ workspaceId }) => {
@@ -263,10 +253,19 @@ export const ContaAzulJobsPanel: React.FC<ContaAzulJobsPanelProps> = ({ workspac
                       </button>
                       <div className="text-[11px] text-muted-foreground">
                         Execução #{job.runs_count}
-                        {job.current_stage
-                          ? ` · ${STAGE_LABEL[job.current_stage] || job.current_stage}`
-                          : ""}
+                        {(() => {
+                          const stageCtx = formatContaAzulJobProgressContext(job);
+                          return stageCtx ? ` · ${stageCtx}` : "";
+                        })()}
                       </div>
+                      {job.last_error && (
+                        <div
+                          className="mt-1 max-w-[380px] truncate text-[11px] text-destructive"
+                          title={job.last_error}
+                        >
+                          {job.last_error}
+                        </div>
+                      )}
                     </td>
                     <td className="px-4 py-3">
                       <StatusBadge variant={stMeta.variant} dot>

@@ -1259,4 +1259,130 @@ describe("ToolBox — Rotas /api/v1, Resiliência e Telas", () => {
     });
     wiz2.unmount();
   });
+
+  it("exibe página/janela atual, last_error, Último sinal no drawer e ação Retomar funcional", async () => {
+    const { ContaAzulJobsPanel } = await import("../components/ContaAzulJobsPanel");
+    const { ContaAzulJobDetailDrawer } = await import("../components/ContaAzulJobDetailDrawer");
+
+    const failedJobPayload = {
+      id: "job-ca-fail-1",
+      workspace_id: "ws-tb-1",
+      connection_id: "conn-ca-1",
+      connection_name: "Conta Azul Matriz",
+      provider: "conta_azul",
+      status: "failed",
+      options: {
+        import_pessoas: true,
+        import_accounts: true,
+        import_categories: true,
+        import_cost_centers: true,
+        import_payables: true,
+        import_receivables: true,
+        period_mode: "all",
+        status_filter: "all",
+        conflict_mode: "create_only",
+        reconcile_balances: true,
+      },
+      stats_by_entity: {
+        person: { created: 43, updated: 0, skipped: 7, failed: 1 },
+      },
+      total_discovered: 1084,
+      processed_count: 50,
+      created_count: 43,
+      updated_count: 0,
+      skipped_count: 7,
+      failed_count: 1,
+      progress_percent: 4.6,
+      current_stage: "payables",
+      current_page: 3,
+      current_window_index: 1,
+      total_windows: 22,
+      current_window_label: "01/01/2016 a 30/12/2016",
+      last_error: "Falha ao processar lote da página 3.",
+      heartbeat_at: "2026-12-19T20:10:00Z",
+      runs_count: 1,
+      created_at: "2026-12-19T20:00:00Z",
+      updated_at: "2026-12-19T20:10:00Z",
+    };
+
+    mockGet.mockImplementation(async (url: string) => {
+      if (url.endsWith("/conta-azul/jobs")) {
+        return { data: [failedJobPayload] };
+      }
+      if (url.endsWith("/conta-azul/jobs/job-ca-fail-1")) {
+        return { data: failedJobPayload };
+      }
+      if (url.endsWith("/conta-azul/jobs/job-ca-fail-1/errors")) {
+        return { data: [] };
+      }
+      if (url.endsWith("/oauth/conta-azul/config")) {
+        return {
+          data: {
+            server_configured: false,
+            workspace_override_configured: true,
+            effective_configured: true,
+            is_enabled: true,
+            redirect_uri: "https://sf.redepronta.com/api/v1/toolbox/oauth/conta-azul/callback",
+            capabilities: {
+              allow_import: true,
+              allow_delta_sync: true,
+              allow_reconcile_balances: true,
+              allow_revert: true,
+            },
+          },
+        };
+      }
+      return { data: [] };
+    });
+    mockPost.mockResolvedValue({ data: { ...failedJobPayload, status: "pending" } });
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const panelView = render(
+      <QueryClientProvider client={qc}>
+        <ContaAzulJobsPanel workspaceId="ws-tb-1" />
+      </QueryClientProvider>
+    );
+
+    await waitFor(() => {
+      expect(
+        screen.getByText(/pág\. 3 · janela 2\/22 \(01\/01\/2016 a 30\/12\/2016\)/i)
+      ).toBeTruthy();
+      expect(screen.getByText("Falha ao processar lote da página 3.")).toBeTruthy();
+    });
+
+    const menuTrigger = document.querySelector(
+      "table tbody button[aria-haspopup='menu'], table tbody button:last-child"
+    ) as HTMLElement | null;
+    expect(menuTrigger).toBeTruthy();
+    if (menuTrigger) {
+      fireEvent.click(menuTrigger);
+      const resumeItem = await screen.findByText("Retomar");
+      fireEvent.click(resumeItem);
+      await waitFor(() => {
+        expect(mockPost).toHaveBeenCalledWith(
+          "/api/v1/workspaces/ws-tb-1/toolbox/conta-azul/jobs/job-ca-fail-1/resume"
+        );
+      });
+    }
+    panelView.unmount();
+
+    const drawerView = render(
+      <QueryClientProvider client={qc}>
+        <ContaAzulJobDetailDrawer
+          workspaceId="ws-tb-1"
+          jobId="job-ca-fail-1"
+          onClose={vi.fn()}
+        />
+      </QueryClientProvider>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText(/Último sinal:/i)).toBeTruthy();
+      expect(
+        screen.getByText(/Contas a Pagar & Rateios · pág\. 3 · janela 2\/22/i)
+      ).toBeTruthy();
+      expect(screen.getByRole("button", { name: /Retomar/i })).toBeTruthy();
+    });
+    drawerView.unmount();
+  });
 });

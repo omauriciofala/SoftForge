@@ -1766,3 +1766,232 @@ async def test_conta_azul_page_size_normalization_365d_windows_and_english_statu
     assert by_desc["Despesa Perdida 2026"].status == "cancelled"
     assert by_desc["Mensalidade 2024"].status == "partial"
     assert by_desc["Mensalidade 2026"].status == "pending"
+
+
+@pytest.mark.asyncio
+async def test_conta_azul_dedup_same_page_savepoint_isolation_rollback_and_keepalive(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from sqlalchemy import func
+    from sqlalchemy.exc import IntegrityError
+
+    from src.slices.pessoas.models import PessoasPerson
+    from src.slices.toolbox.connectors.conta_azul_api import ContaAzulClient
+    from src.slices.toolbox.models import ToolboxErpImportJob
+    from src.slices.toolbox.schemas import (
+        ToolboxContaAzulImportOptions,
+        ToolboxErpImportJobCreate,
+    )
+
+    ws_id, owner_headers, user_id = await _register_and_create_ws(client, "blindagem_ca")
+    ws_uuid = uuid.UUID(ws_id)
+    await client.put(
+        f"/api/v1/workspaces/{ws_id}/toolbox/oauth/conta-azul/config",
+        json={"client_id": "ca-blind-cid", "client_secret": "ca-blind-sec", "is_enabled": True},
+        headers=owner_headers,
+    )
+    conn = ToolboxErpConnection(
+        workspace_id=ws_uuid,
+        created_by_id=uuid.UUID(user_id),
+        provider="conta_azul",
+        name="Matriz Blindagem",
+        credentials_encrypted=encrypt_json(
+            {"access_token": "tok-b-1", "refresh_token": "ref-b-1", "expires_at": 9999999999}
+        ),
+        status="connected",
+    )
+    db_session.add(conn)
+    await db_session.commit()
+    await db_session.refresh(conn)
+
+    # 1. Caso real de produção: página 1 com 50 itens contendo 1 external_id duplicado + página 2 com 1 item
+    dup_id = "c6070c44-4455-489f-8402-bee22e26d7b0"
+    page1_items = [
+        {"id": dup_id, "nome": "Pessoa Duplicada Orig", "perfis": ["CLIENTE"], "ativo": True},
+        {"id": dup_id, "nome": "Pessoa Duplicada Dup", "perfis": ["FORNECEDOR"], "ativo": True},
+    ] + [
+        {"id": f"ca-p1-{idx}", "nome": f"Pessoa Página 1 #{idx}", "perfis": ["CLIENTE"], "ativo": True}
+        for idx in range(48)
+    ]
+    page2_items = [
+        {"id": "ca-p2-final", "nome": "Pessoa Página 2 Única", "perfis": ["CLIENTE"], "ativo": True}
+    ]
+
+    def _dedup_handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/v1/pessoas":
+            page = int(request.url.params.get("pagina") or "1")
+            if page == 1:
+                return httpx.Response(200, json={"itens": page1_items, "itens_totais": 51})
+            if page == 2:
+                return httpx.Response(200, json={"itens": page2_items, "itens_totais": 51})
+            return httpx.Response(200, json={"itens": [], "itens_totais": 51})
+        if request.url.path == "/v1/conta-financeira":
+            return httpx.Response(200, json={"itens": [], "itens_totais": 0})
+        return httpx.Response(200, json={"itens": [], "itens_totais": 0})
+
+    dedup_transport = httpx.MockTransport(_dedup_handler)
+    opts_pessoas = ToolboxContaAzulImportOptions(
+        import_pessoas=True,
+        import_accounts=False,
+        import_categories=False,
+        import_cost_centers=False,
+        import_payables=False,
+        import_receivables=False,
+        reconcile_balances=False,
+    )
+    job_dedup = await conta_azul_service.create_conta_azul_job(
+        db_session,
+        ws_uuid,
+        uuid.UUID(user_id),
+        ToolboxErpImportJobCreate(connection_id=conn.id, options=opts_pessoas),
+        enqueue=False,
+    )
+    for _ in range(5):
+        res = await conta_azul_service.process_conta_azul_import_batch(
+            db_session, job_id=uuid.UUID(str(job_dedup.id)), transport=dedup_transport
+        )
+        if not res["continue"]:
+            break
+
+    done_dedup = await conta_azul_service.get_conta_azul_job(
+        db_session, ws_uuid, uuid.UUID(str(job_dedup.id))
+    )
+    assert done_dedup.status == "completed"
+    assert done_dedup.failed_count == 0
+    assert done_dedup.created_count == 50  # 49 únicos da pág 1 + 1 único da pág 2
+    persons_total = await db_session.scalar(
+        select(func.count(PessoasPerson.id)).where(PessoasPerson.workspace_id == ws_uuid)
+    )
+    assert int(persons_total or 0) == 50
+
+    # 2. SAVEPOINT por item: erro de DB dentro de 1 item faz rollback só do savepoint e segue o lote
+    orig_import_pessoa = conta_azul_service._import_pessoa_item
+
+    async def _flaky_import_pessoa(session: AsyncSession, **kwargs: Any) -> None:
+        item = kwargs["item"]
+        if item.get("id") == "ca-sp-bad":
+            # Simula violação de integridade dentro do SAVEPOINT sem travar a sessão inteira
+            raise IntegrityError("INSERT", {}, Exception("simulated unique failure"))
+        await orig_import_pessoa(session, **kwargs)
+
+    monkeypatch.setattr(conta_azul_service, "_import_pessoa_item", _flaky_import_pessoa)
+    sp_items = [
+        {"id": "ca-sp-ok-1", "nome": "Cliente Válido Um", "perfis": ["CLIENTE"], "ativo": True},
+        {"id": "ca-sp-bad", "nome": "Cliente Falha Savepoint", "perfis": ["CLIENTE"], "ativo": True},
+        {"id": "ca-sp-ok-2", "nome": "Cliente Válido Dois", "perfis": ["CLIENTE"], "ativo": True},
+    ]
+
+    def _sp_handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/v1/pessoas":
+            return httpx.Response(200, json={"itens": sp_items, "itens_totais": 3})
+        return httpx.Response(200, json={"itens": [], "itens_totais": 0})
+
+    job_sp = await conta_azul_service.create_conta_azul_job(
+        db_session,
+        ws_uuid,
+        uuid.UUID(user_id),
+        ToolboxErpImportJobCreate(connection_id=conn.id, options=opts_pessoas),
+        enqueue=False,
+    )
+    res_sp = await conta_azul_service.process_conta_azul_import_batch(
+        db_session,
+        job_id=uuid.UUID(str(job_sp.id)),
+        transport=httpx.MockTransport(_sp_handler),
+    )
+    assert res_sp["continue"] is False
+    assert res_sp["status"] == "completed_with_errors"
+
+    done_sp = await conta_azul_service.get_conta_azul_job(
+        db_session, ws_uuid, uuid.UUID(str(job_sp.id))
+    )
+    assert done_sp.status == "completed_with_errors"
+    assert done_sp.created_count == 2
+    assert done_sp.failed_count == 1
+    errs_sp = await conta_azul_service.list_conta_azul_job_errors(
+        db_session, ws_uuid, uuid.UUID(str(job_sp.id))
+    )
+    assert len(errs_sp) == 1
+    assert errs_sp[0].external_id == "ca-sp-bad"
+    assert errs_sp[0].status == "failed"
+
+    # 3. Falha fatal externa executa rollback limpo e grava job.status="failed" com last_error
+    monkeypatch.setattr(conta_azul_service, "_import_pessoa_item", orig_import_pessoa)
+
+    def _fatal_handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(500, json={"error": "upstream crash"})
+
+    job_fatal = await conta_azul_service.create_conta_azul_job(
+        db_session,
+        ws_uuid,
+        uuid.UUID(user_id),
+        ToolboxErpImportJobCreate(connection_id=conn.id, options=opts_pessoas),
+        enqueue=False,
+    )
+    res_fatal = await conta_azul_service.process_conta_azul_import_batch(
+        db_session,
+        job_id=uuid.UUID(str(job_fatal.id)),
+        transport=httpx.MockTransport(_fatal_handler),
+    )
+    assert res_fatal["continue"] is False
+    assert res_fatal["status"] == "failed"
+    done_fatal = await conta_azul_service.get_conta_azul_job(
+        db_session, ws_uuid, uuid.UUID(str(job_fatal.id))
+    )
+    assert done_fatal.status == "failed"
+    assert done_fatal.last_error and "Conta Azul" in done_fatal.last_error
+
+    # 4. Keep-alive HTTP reutiliza mesmo AsyncClient e fecha em aclose + serialização de janela/página
+    ka_transport = httpx.MockTransport(
+        lambda _req: httpx.Response(200, json={"itens": [], "itens_totais": 0})
+    )
+    ka_client = ContaAzulClient(
+        access_token="tok-ka",
+        refresh_token="ref-ka",
+        expires_at=9999999999,
+        client_id="cid",
+        client_secret="sec",
+        transport=ka_transport,
+    )
+    async with ka_client:
+        await ka_client.list_pessoas(page=1, page_size=50)
+        first_client_ref = ka_client._http_client
+        await ka_client.list_contas_financeiras(page=1, page_size=50)
+        assert first_client_ref is not None
+        assert ka_client._http_client is first_client_ref
+    assert ka_client._http_client is None
+
+    job_win = await conta_azul_service.create_conta_azul_job(
+        db_session,
+        ws_uuid,
+        uuid.UUID(user_id),
+        ToolboxErpImportJobCreate(
+            connection_id=conn.id,
+            options=ToolboxContaAzulImportOptions(
+                period_mode="custom",
+                date_from="2024-01-01",
+                date_to="2025-12-31",
+                reconcile_balances=False,
+            ),
+        ),
+        enqueue=False,
+    )
+    job_win_row = await db_session.get(ToolboxErpImportJob, uuid.UUID(str(job_win.id)))
+    assert job_win_row is not None
+    job_win_row.current_stage = "payables"
+    job_win_row.cursor_json = {
+        "stages": ["payables"],
+        "stage_index": 0,
+        "page": 3,
+        "window_index": 1,
+    }
+    await db_session.commit()
+    win_read = await conta_azul_service.get_conta_azul_job(
+        db_session, ws_uuid, uuid.UUID(str(job_win.id))
+    )
+    assert win_read.current_page == 3
+    assert win_read.current_window_index == 1
+    assert win_read.total_windows == 3
+    assert win_read.current_window_label is not None
+    assert " a " in win_read.current_window_label

@@ -292,6 +292,10 @@ class ToolboxErpImportJobRead(BaseModel):
     failed_count: int
     progress_percent: float
     current_stage: str | None = None
+    current_page: int = 1
+    current_window_index: int = 0
+    total_windows: int = 0
+    current_window_label: str | None = None
     last_error: str | None = None
     started_at: datetime | None = None
     finished_at: datetime | None = None
