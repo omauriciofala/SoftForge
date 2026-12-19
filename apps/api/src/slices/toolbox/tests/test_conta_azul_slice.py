@@ -53,9 +53,41 @@ async def _register_and_create_ws(client: AsyncClient, suffix: str) -> tuple[str
 
 
 def _build_mock_conta_azul_transport(state: dict[str, Any]) -> httpx.MockTransport:
+    from datetime import date as _date
+
+    from src.slices.toolbox.connectors.conta_azul_api import (
+        CONTA_AZUL_ALLOWED_PAGE_SIZES,
+        normalize_conta_azul_date,
+    )
+
+    def _filter_by_window(items: list[dict[str, Any]], d_de: str | None, d_ate: str | None) -> list[dict[str, Any]]:
+        if not d_de or not d_ate:
+            return items
+        matched: list[dict[str, Any]] = []
+        for it in items:
+            nd = normalize_conta_azul_date(it.get("data_vencimento"))
+            if nd is None or (d_de <= nd <= d_ate):
+                matched.append(it)
+        return matched
+
     def _handler(request: httpx.Request) -> httpx.Response:
         path = request.url.path
-        state["calls"].append((request.method, path, dict(request.url.params)))
+        params_dict = dict(request.url.params)
+        state["calls"].append((request.method, path, params_dict))
+
+        tp_raw = request.url.params.get("tamanho_pagina")
+        if tp_raw is not None:
+            try:
+                tp_val = int(tp_raw)
+            except ValueError:
+                tp_val = -1
+            if tp_val not in CONTA_AZUL_ALLOWED_PAGE_SIZES:
+                return httpx.Response(
+                    400,
+                    json={
+                        "error": "O tamanho da página deve ser um dos seguintes valores: 10, 20, 50, 100, 200, 500 ou 1000"
+                    },
+                )
 
         # Token OAuth exchange / refresh
         if path.endswith("/oauth2/token") or path.endswith("/oauth/token"):
@@ -134,21 +166,28 @@ def _build_mock_conta_azul_transport(state: dict[str, Any]) -> httpx.MockTranspo
                 },
             )
 
-        if path == "/v1/financeiro/eventos-financeiros/contas-a-pagar/buscar":
+        if path in (
+            "/v1/financeiro/eventos-financeiros/contas-a-pagar/buscar",
+            "/v1/financeiro/eventos-financeiros/contas-a-receber/buscar",
+        ):
+            d_de = request.url.params.get("data_vencimento_de")
+            d_ate = request.url.params.get("data_vencimento_ate")
+            if d_de and d_ate:
+                span = (_date.fromisoformat(d_ate[:10]) - _date.fromisoformat(d_de[:10])).days
+                if span > 365:
+                    return httpx.Response(
+                        400,
+                        json={
+                            "error": "O intervalo de data de vencimento excede o limite máximo permitido de 365 dias. Reduza o período e tente novamente."
+                        },
+                    )
+            key = "payables" if path.endswith("contas-a-pagar/buscar") else "receivables"
+            filtered = _filter_by_window(state[key], d_de, d_ate)
             return httpx.Response(
                 200,
                 json={
-                    "itens": state["payables"],
-                    "itens_totais": len(state["payables"]),
-                },
-            )
-
-        if path == "/v1/financeiro/eventos-financeiros/contas-a-receber/buscar":
-            return httpx.Response(
-                200,
-                json={
-                    "itens": state["receivables"],
-                    "itens_totais": len(state["receivables"]),
+                    "itens": filtered,
+                    "itens_totais": len(filtered),
                 },
             )
 
@@ -1530,3 +1569,200 @@ async def test_conta_azul_oauth_v2_callback_reconnect_expired_and_financas_empty
     assert cfg_after.status_code == 200
     assert cfg_after.json()["financas_entries_count"] == 1
     assert cfg_after.json()["financas_is_empty"] is False
+
+
+@pytest.mark.asyncio
+async def test_conta_azul_page_size_normalization_365d_windows_and_english_statuses(
+    client: AsyncClient,
+    db_session: AsyncSession,
+) -> None:
+    from datetime import date as _date
+
+    from src.slices.financas.models import FinancasEntry
+    from src.slices.toolbox.connectors.conta_azul_api import (
+        normalize_conta_azul_page_size,
+        split_conta_azul_date_windows,
+    )
+    from src.slices.toolbox.schemas import (
+        ToolboxContaAzulImportOptions,
+        ToolboxErpImportJobCreate,
+    )
+
+    # 1. Normalização estrita para enum permitido {10, 20, 50, 100, 200, 500, 1000}
+    assert normalize_conta_azul_page_size(1) == 10
+    assert normalize_conta_azul_page_size(5) == 10
+    assert normalize_conta_azul_page_size(10) == 10
+    assert normalize_conta_azul_page_size(15) == 20
+    assert normalize_conta_azul_page_size(50) == 50
+    assert normalize_conta_azul_page_size(1500) == 1000
+
+    # 2. Fatiamento contíguo de janelas <= 365 dias inclusivos (inclusive em ano bissexto)
+    windows = split_conta_azul_date_windows("2024-01-01", "2026-12-31")
+    assert len(windows) >= 3
+    for i, (w_from, w_to) in enumerate(windows):
+        d1 = _date.fromisoformat(w_from)
+        d2 = _date.fromisoformat(w_to)
+        assert 0 <= (d2 - d1).days <= 364
+        if i > 0:
+            prev_end = _date.fromisoformat(windows[i - 1][1])
+            assert (d1 - prev_end).days == 1
+    assert windows[0][0] == "2024-01-01"
+    assert windows[-1][1] == "2026-12-31"
+
+    ws_id, owner_headers, user_id = await _register_and_create_ws(client, "windows_365")
+    ws_uuid = uuid.UUID(ws_id)
+    await client.put(
+        f"/api/v1/workspaces/{ws_id}/toolbox/oauth/conta-azul/config",
+        json={"client_id": "ca-win-cid", "client_secret": "ca-win-sec", "is_enabled": True},
+        headers=owner_headers,
+    )
+    conn = ToolboxErpConnection(
+        workspace_id=ws_uuid,
+        created_by_id=uuid.UUID(user_id),
+        provider="conta_azul",
+        name="Matriz Multi-Ano",
+        credentials_encrypted=encrypt_json(
+            {"access_token": "tok-win-1", "refresh_token": "ref-win-1", "expires_at": 9999999999}
+        ),
+        status="connected",
+    )
+    db_session.add(conn)
+    await db_session.commit()
+    await db_session.refresh(conn)
+
+    state = _default_mock_dataset()
+    state["payables"] = [
+        {
+            "id": "ca-pag-2024",
+            "descricao": "Aluguel 2024",
+            "data_vencimento": "2024-06-15",
+            "status": "ACQUITTED",
+            "valor": 400.0,
+        },
+        {
+            "id": "ca-pag-2026-lost",
+            "descricao": "Despesa Perdida 2026",
+            "data_vencimento": "2026-08-10",
+            "status": "LOST",
+            "valor": 120.0,
+        },
+    ]
+    state["receivables"] = [
+        {
+            "id": "ca-rec-2024-partial",
+            "descricao": "Mensalidade 2024",
+            "data_vencimento": "2024-03-10",
+            "status": "PARTIAL",
+            "valor": 700.0,
+        },
+        {
+            "id": "ca-rec-2026-overdue",
+            "descricao": "Mensalidade 2026",
+            "data_vencimento": "2026-09-20",
+            "status": "OVERDUE",
+            "valor": 300.0,
+        },
+    ]
+    state["parcela_details"] = {
+        "ca-pag-2024": {
+            "id": "ca-pag-2024",
+            "descricao": "Aluguel 2024",
+            "data_vencimento": "2024-06-15",
+            "status": "ACQUITTED",
+            "valor_composicao": {"valor_bruto": 400.0},
+            "fornecedor": {"id": "ca-pes-1", "nome": "Empresa Fornecedora Alfa Ltda"},
+            "conta_financeira": {"id": "ca-acc-1"},
+        },
+        "ca-pag-2026-lost": {
+            "id": "ca-pag-2026-lost",
+            "descricao": "Despesa Perdida 2026",
+            "data_vencimento": "2026-08-10",
+            "status": "LOST",
+            "valor_composicao": {"valor_bruto": 120.0},
+            "fornecedor": {"id": "ca-pes-1", "nome": "Empresa Fornecedora Alfa Ltda"},
+            "conta_financeira": {"id": "ca-acc-1"},
+        },
+        "ca-rec-2024-partial": {
+            "id": "ca-rec-2024-partial",
+            "descricao": "Mensalidade 2024",
+            "data_vencimento": "2024-03-10",
+            "status": "PARTIAL",
+            "valor_composicao": {"valor_bruto": 700.0},
+            "cliente": {"id": "ca-pes-2", "nome": "Maria Oliveira"},
+            "conta_financeira": {"id": "ca-acc-1"},
+        },
+        "ca-rec-2026-overdue": {
+            "id": "ca-rec-2026-overdue",
+            "descricao": "Mensalidade 2026",
+            "data_vencimento": "2026-09-20",
+            "status": "OVERDUE",
+            "valor_composicao": {"valor_bruto": 300.0},
+            "cliente": {"id": "ca-pes-2", "nome": "Maria Oliveira"},
+            "conta_financeira": {"id": "ca-acc-1"},
+        },
+    }
+    state["parcela_baixas"] = {
+        "ca-pag-2024": [
+            {
+                "id": "bx-pag-2024",
+                "data_pagamento": "2024-06-15",
+                "conta_financeira": {"id": "ca-acc-1"},
+                "valor_composicao": {"valor_bruto": 400.0, "valor_liquido": 400.0},
+            }
+        ],
+        "ca-rec-2024-partial": [
+            {
+                "id": "bx-rec-2024",
+                "data_pagamento": "2024-03-11",
+                "conta_financeira": {"id": "ca-acc-1"},
+                "valor_composicao": {"valor_bruto": 350.0, "valor_liquido": 350.0},
+            }
+        ],
+    }
+    transport = _build_mock_conta_azul_transport(state)
+
+    # 3. Preview com period_mode="all" deve somar ambos os anos respeitando <=365d e tamanho_pagina >= 10
+    opts = ToolboxContaAzulImportOptions(
+        period_mode="all",
+        import_cancelled=True,
+        reconcile_balances=False,
+    )
+    preview = await conta_azul_service.preview_conta_azul_import(
+        db_session, ws_uuid, conn.id, opts, transport=transport
+    )
+    assert preview.counts["payables"] == 2
+    assert preview.counts["receivables"] == 2
+
+    # 4. Worker atravessa janelas vazias (2015-2023) e janelas com títulos (2024 e 2026) com window_index
+    job = await conta_azul_service.create_conta_azul_job(
+        db_session,
+        ws_uuid,
+        uuid.UUID(user_id),
+        ToolboxErpImportJobCreate(connection_id=conn.id, options=opts),
+        enqueue=False,
+    )
+    for _ in range(40):
+        res = await conta_azul_service.process_conta_azul_import_batch(
+            db_session, job_id=uuid.UUID(str(job.id)), transport=transport
+        )
+        if not res["continue"]:
+            break
+
+    final_job = await conta_azul_service.get_conta_azul_job(db_session, ws_uuid, uuid.UUID(str(job.id)))
+    assert final_job.status == "completed"
+    assert final_job.failed_count == 0
+    assert final_job.stats_by_entity["payable"]["created"] == 2
+    assert final_job.stats_by_entity["receivable"]["created"] == 2
+
+    entries = list(
+        (
+            await db_session.scalars(
+                select(FinancasEntry).where(FinancasEntry.workspace_id == ws_uuid)
+            )
+        ).all()
+    )
+    by_desc = {e.description: e for e in entries}
+    assert by_desc["Aluguel 2024"].status == "paid"
+    assert by_desc["Despesa Perdida 2026"].status == "cancelled"
+    assert by_desc["Mensalidade 2024"].status == "partial"
+    assert by_desc["Mensalidade 2026"].status == "pending"
