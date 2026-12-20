@@ -1600,11 +1600,10 @@ export const FinancasEntriesWorkspace: React.FC<FinancasEntriesWorkspaceProps> =
               <thead className="border-b border-border/60 bg-muted/30 text-[11px] uppercase tracking-wider text-muted-foreground">
                 <tr>
                   <th className="px-4 py-3 font-semibold">Vencimento</th>
-                  <th className="px-4 py-3 font-semibold">Descrição & Código</th>
+                  <th className="px-4 py-3 font-semibold">Resumo de Lançamento</th>
                   <th className="px-4 py-3 font-semibold">
                     {isPayable ? "Fornecedor" : "Cliente"}
                   </th>
-                  <th className="px-4 py-3 font-semibold">Classificação</th>
                   <th className="px-4 py-3 text-right font-semibold">Valor Original</th>
                   <th className="px-4 py-3 text-right font-semibold">
                     {isPayable ? "Pago" : "Recebido"}
@@ -1619,6 +1618,10 @@ export const FinancasEntriesWorkspace: React.FC<FinancasEntriesWorkspaceProps> =
                   const isPaid = r.status === "paid";
                   const isCancelled = r.status === "cancelled";
                   const isOverdue = r.is_overdue;
+                  const classificationSummary = [r.category_name, r.cost_center_name]
+                    .filter((part): part is string => typeof part === "string" && part.trim().length > 0)
+                    .join(" • ");
+                  const hasMultipleAllocations = Array.isArray(r.allocations) && r.allocations.length > 1;
                   return (
                     <tr key={r.id} className="hover:bg-muted/30">
                       <td className="px-4 py-3 font-mono whitespace-nowrap">
@@ -1627,7 +1630,7 @@ export const FinancasEntriesWorkspace: React.FC<FinancasEntriesWorkspaceProps> =
                         </div>
                         {r.last_settlement_date && (
                           <div className="text-[10px] text-emerald-600">
-                            Baixa: {formatDateBr(r.last_settlement_date)}
+                            PG: {formatDateBr(r.last_settlement_date)}
                           </div>
                         )}
                       </td>
@@ -1639,12 +1642,25 @@ export const FinancasEntriesWorkspace: React.FC<FinancasEntriesWorkspaceProps> =
                         >
                           {r.description}
                         </div>
-                        <div className="font-mono text-[10px] text-muted-foreground">
-                          {r.code}
-                          {r.installment_total > 1
-                            ? ` • Parcela ${r.installment_number}/${r.installment_total}`
-                            : ""}
-                          {r.external_source === "conta_azul" ? " • Conta Azul" : ""}
+                        <div
+                          className="text-[11px] text-muted-foreground truncate max-w-[320px]"
+                          title={
+                            hasMultipleAllocations
+                              ? r.allocations
+                                  .map(
+                                    (a: any) =>
+                                      `${a.category_name || a.cost_center_name || "Item"}: R$ ${formatBrl(a.amount)}`
+                                  )
+                                  .join(" | ")
+                              : classificationSummary || undefined
+                          }
+                        >
+                          {classificationSummary || "--"}
+                          {hasMultipleAllocations && (
+                            <span className="ml-1 text-[10px] font-medium text-primary">
+                              (+{r.allocations.length - 1} rateios)
+                            </span>
+                          )}
                         </div>
                       </td>
                       <td className="px-4 py-3 text-muted-foreground">
@@ -1652,33 +1668,6 @@ export const FinancasEntriesWorkspace: React.FC<FinancasEntriesWorkspaceProps> =
                         {r.party_document && (
                           <div className="font-mono text-[10px]">{r.party_document}</div>
                         )}
-                      </td>
-                      <td className="px-4 py-3 text-muted-foreground">
-                        <div
-                          className="truncate max-w-[200px]"
-                          title={
-                            Array.isArray(r.allocations) && r.allocations.length > 1
-                              ? r.allocations
-                                  .map(
-                                    (a: any) =>
-                                      `${a.category_name || a.cost_center_name || "Item"}: R$ ${formatBrl(a.amount)}`
-                                  )
-                                  .join(" | ")
-                              : undefined
-                          }
-                        >
-                          {r.category_code ? `${r.category_code} - ` : ""}
-                          {r.category_name || "--"}
-                          {Array.isArray(r.allocations) && r.allocations.length > 1 && (
-                            <span className="ml-1 text-[10px] font-medium text-primary">
-                              (+{r.allocations.length - 1} rateios)
-                            </span>
-                          )}
-                        </div>
-                        <div className="text-[10px] opacity-75 truncate max-w-[200px]">
-                          {r.cost_center_code ? `${r.cost_center_code} - ` : ""}
-                          {r.cost_center_name || "--"}
-                        </div>
                       </td>
                       <td className="px-4 py-3 text-right font-mono">
                         R$ {formatBrl(r.original_amount)}
