@@ -82,6 +82,72 @@ export const HOME_ELEMENTS_CATALOG: HomeElementConfigMeta[] = [
 ];
 
 const HOME_CONFIG_STORAGE_PREFIX = "softforge_home_elements_config_";
+const HOME_ICON_SIZE_STORAGE_PREFIX = "softforge_home_icon_size_";
+
+export type StartpageIconSize = "compact" | "medium" | "large";
+
+export const STARTPAGE_ICON_SIZE_OPTIONS: Array<{
+  value: StartpageIconSize;
+  label: string;
+}> = [
+  { value: "compact", label: "Compacto" },
+  { value: "medium", label: "Médio" },
+  { value: "large", label: "Grande" },
+];
+
+export interface StartpageIconSizePreset {
+  gridClassName: string;
+  tileClassName: string;
+  iconBoxClassName: string;
+  iconSize: number;
+  titleClassName: string;
+  showSubtitle: boolean;
+  subtitleClassName: string | null;
+  openDotPositionClassName: string;
+}
+
+export const STARTPAGE_ICON_SIZE_PRESETS: Record<
+  StartpageIconSize,
+  StartpageIconSizePreset
+> = {
+  compact: {
+    gridClassName: "grid-cols-3 sm:grid-cols-5 md:grid-cols-6 gap-2.5",
+    tileClassName: "p-3 rounded-xl",
+    iconBoxClassName: "h-10 w-10 rounded-xl mb-2",
+    iconSize: 20,
+    titleClassName: "text-xs font-semibold leading-tight line-clamp-1",
+    showSubtitle: false,
+    subtitleClassName: null,
+    openDotPositionClassName: "top-2 right-2",
+  },
+  medium: {
+    gridClassName: "grid-cols-2 sm:grid-cols-4 md:grid-cols-5 gap-3",
+    tileClassName: "p-3.5 rounded-xl",
+    iconBoxClassName: "h-11 w-11 rounded-xl mb-2.5",
+    iconSize: 22,
+    titleClassName: "text-xs font-semibold",
+    showSubtitle: true,
+    subtitleClassName: "text-[11px] text-muted-foreground mt-0.5 line-clamp-1",
+    openDotPositionClassName: "top-2.5 right-2.5",
+  },
+  large: {
+    gridClassName: "grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3.5",
+    tileClassName: "p-5 rounded-xl",
+    iconBoxClassName: "h-14 w-14 rounded-2xl mb-3",
+    iconSize: 28,
+    titleClassName: "text-sm font-semibold",
+    showSubtitle: true,
+    subtitleClassName: "text-xs text-muted-foreground mt-0.5 line-clamp-1",
+    openDotPositionClassName: "top-3 right-3",
+  },
+};
+
+function parseStartpageIconSize(raw: string | null): StartpageIconSize {
+  if (raw === "compact" || raw === "medium" || raw === "large") {
+    return raw;
+  }
+  return "compact";
+}
 
 interface StartpageAppTile {
   id: string;
@@ -118,9 +184,11 @@ export const StartpageView: React.FC = () => {
   const [now, setNow] = useState<Date>(() => new Date());
   const [isHomeDrawerOpen, setIsHomeDrawerOpen] = useState(false);
   const [elementsVisibility, setElementsVisibility] = useState<Record<string, boolean>>({});
+  const [iconSize, setIconSize] = useState<StartpageIconSize>("compact");
   const searchInputRef = useRef<HTMLInputElement>(null);
 
   const storageKey = `${HOME_CONFIG_STORAGE_PREFIX}${activeWorkspace?.id || "default"}_${user?.id || "anon"}`;
+  const iconSizeStorageKey = `${HOME_ICON_SIZE_STORAGE_PREFIX}${activeWorkspace?.id || "default"}_${user?.id || "anon"}`;
 
   // Carrega preferências dos elementos da Home do localStorage e sincroniza com custom_params da fatia
   useEffect(() => {
@@ -139,6 +207,30 @@ export const StartpageView: React.FC = () => {
       setElementsVisibility({});
     }
   }, [storageKey]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    try {
+      const raw = window.localStorage.getItem(iconSizeStorageKey);
+      setIconSize(parseStartpageIconSize(raw));
+    } catch {
+      setIconSize("compact");
+    }
+  }, [iconSizeStorageKey]);
+
+  const handleChangeIconSize = useCallback(
+    (nextSize: StartpageIconSize) => {
+      setIconSize(nextSize);
+      if (typeof window !== "undefined") {
+        try {
+          window.localStorage.setItem(iconSizeStorageKey, nextSize);
+        } catch {
+          // ignore
+        }
+      }
+    },
+    [iconSizeStorageKey]
+  );
 
   const isElementEnabled = useCallback(
     (key: string, defaultEnabled = true): boolean => {
@@ -169,14 +261,16 @@ export const StartpageView: React.FC = () => {
 
   const handleResetHomeElements = useCallback(() => {
     setElementsVisibility({});
+    setIconSize("compact");
     if (typeof window !== "undefined") {
       try {
         window.localStorage.removeItem(storageKey);
+        window.localStorage.removeItem(iconSizeStorageKey);
       } catch {
         // ignore
       }
     }
-  }, [storageKey]);
+  }, [storageKey, iconSizeStorageKey]);
 
   useEffect(() => {
     const timer = window.setInterval(() => {
@@ -468,6 +562,7 @@ export const StartpageView: React.FC = () => {
   const showGreeting = isElementEnabled("greeting", true);
   const showSearchBar = isElementEnabled("search_bar", true);
   const showAppsGrid = isElementEnabled("apps_grid", true);
+  const activeIconPreset = STARTPAGE_ICON_SIZE_PRESETS[iconSize];
   const hasAnyHeaderElement = showClock || showDate || showGreeting;
   const hasAnyVisibleElement = hasAnyHeaderElement || showSearchBar || showAppsGrid;
 
@@ -670,16 +765,24 @@ export const StartpageView: React.FC = () => {
         {showAppsGrid && (
         <div className="w-full">
           {filteredApps.length > 0 ? (
-            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3.5">
+            <div
+              data-testid="startpage-apps-grid"
+              data-icon-size={iconSize}
+              className={cn("grid", activeIconPreset.gridClassName)}
+            >
               {filteredApps.map((tile) => {
                 const AppIcon = tile.icon;
                 const isOpenInOtherTab =
                   tile.appId !== "home" && openAppTabs.has(tile.appId);
+                const tileTooltip = tile.subtitle
+                  ? `${tile.label} — ${tile.subtitle}`
+                  : tile.description || tile.label;
 
                 return (
                   <a
                     key={tile.id}
                     href={tile.href}
+                    title={tileTooltip}
                     onClick={(e) => {
                       if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
                         e.preventDefault();
@@ -687,7 +790,8 @@ export const StartpageView: React.FC = () => {
                       }
                     }}
                     className={cn(
-                      "group relative flex flex-col items-center text-center p-5 rounded-xl border bg-card transition-all select-none",
+                      "group relative flex flex-col items-center text-center border bg-card transition-all select-none",
+                      activeIconPreset.tileClassName,
                       isOpenInOtherTab
                         ? "border-emerald-500/35 hover:border-emerald-500/60 hover:shadow-md"
                         : "border-border hover:border-primary/40 hover:shadow-md"
@@ -696,30 +800,42 @@ export const StartpageView: React.FC = () => {
                     {isOpenInOtherTab && (
                       <span
                         title="Aba aberta na barra superior — clique para alternar"
-                        className="absolute top-3 right-3 inline-flex items-center gap-1 text-[10px] font-medium text-emerald-600 dark:text-emerald-400"
+                        aria-label="Aba aberta"
+                        className={cn(
+                          "absolute inline-flex items-center justify-center",
+                          activeIconPreset.openDotPositionClassName
+                        )}
                       >
                         <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
-                        Aberta
                       </span>
                     )}
 
                     <div
                       className={cn(
-                        "flex h-14 w-14 items-center justify-center rounded-2xl mb-3 transition-colors",
+                        "flex items-center justify-center transition-colors",
+                        activeIconPreset.iconBoxClassName,
                         isOpenInOtherTab
                           ? "bg-emerald-500/12 text-emerald-600 dark:text-emerald-400 group-hover:bg-emerald-600 group-hover:text-white"
                           : "bg-primary/10 text-primary group-hover:bg-primary group-hover:text-primary-foreground"
                       )}
                     >
-                      <AppIcon size={28} stroke={1.75} />
+                      <AppIcon size={activeIconPreset.iconSize} stroke={1.75} />
                     </div>
 
-                    <span className="text-sm font-semibold tracking-tight text-foreground group-hover:text-primary transition-colors">
+                    <span
+                      className={cn(
+                        activeIconPreset.titleClassName,
+                        "tracking-tight text-foreground group-hover:text-primary transition-colors"
+                      )}
+                    >
                       {tile.label}
                     </span>
-                    <span className="text-xs text-muted-foreground mt-0.5 line-clamp-1">
-                      {tile.subtitle}
-                    </span>
+                    {activeIconPreset.showSubtitle &&
+                      activeIconPreset.subtitleClassName && (
+                        <span className={activeIconPreset.subtitleClassName}>
+                          {tile.subtitle}
+                        </span>
+                      )}
                   </a>
                 );
               })}
@@ -843,7 +959,7 @@ export const StartpageView: React.FC = () => {
                 </div>
               </div>
 
-              {/* Seção 2: Liga / Desliga Individual de cada Botão de Aplicativo na Grade */}
+              {/* Seção 2: Tamanho dos ícones e Liga / Desliga Individual de cada Botão de Aplicativo na Grade */}
               {showAppsGrid && (
                 <div className="space-y-3">
                   <div>
@@ -851,8 +967,45 @@ export const StartpageView: React.FC = () => {
                       2. Aplicativos Visíveis na Grade
                     </h3>
                     <p className="text-[11px] text-muted-foreground mt-0.5">
-                      Escolha quais botões de aplicativos devem aparecer nos atalhos da Home.
+                      Ajuste o tamanho dos ícones e escolha quais atalhos aparecem na Home.
                     </p>
+                  </div>
+
+                  <div className="rounded-lg border border-border bg-muted/15 p-3.5 space-y-2.5">
+                    <div>
+                      <div className="text-xs font-semibold text-foreground">
+                        Tamanho dos ícones
+                      </div>
+                      <div className="text-[11px] text-muted-foreground">
+                        Define a densidade da grade de aplicativos em /home/inicio.
+                      </div>
+                    </div>
+                    <div
+                      role="radiogroup"
+                      aria-label="Tamanho dos ícones"
+                      className="grid grid-cols-3 gap-1.5 rounded-lg border border-border bg-background p-1"
+                    >
+                      {STARTPAGE_ICON_SIZE_OPTIONS.map((option) => {
+                        const isActive = iconSize === option.value;
+                        return (
+                          <button
+                            key={option.value}
+                            type="button"
+                            role="radio"
+                            aria-checked={isActive}
+                            onClick={() => handleChangeIconSize(option.value)}
+                            className={cn(
+                              "rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors focus:outline-none focus:ring-2 focus:ring-ring",
+                              isActive
+                                ? "bg-primary text-primary-foreground shadow-sm"
+                                : "text-muted-foreground hover:bg-muted/60 hover:text-foreground"
+                            )}
+                          >
+                            {option.label}
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
 
                   <div className="rounded-lg border border-border bg-muted/15 divide-y divide-border">
