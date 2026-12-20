@@ -811,3 +811,15 @@ export function formatVehicleTitle(vehicle: {
   const ver = vehicle.version ? formatVehicleUpper(vehicle.version).trim() : "";
   return ver ? `${base} ${ver}` : base;
 }
+
+export function getCarrozStorefrontUrl(hostname?: string): string {
+  const host =
+    typeof hostname === "string"
+      ? hostname
+      : typeof window !== "undefined"
+        ? window.location.hostname
+        : "";
+  return host.toLowerCase().startsWith("dev-")
+    ? "https://dev-carroz.redepronta.com"
+    : "https://carroz.redepronta.com";
+}
