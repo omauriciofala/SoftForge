@@ -1,4 +1,5 @@
 import uuid
+from datetime import date
 
 import pytest
 from httpx import AsyncClient
@@ -14,6 +15,35 @@ def test_financas_period_and_recurrence_helpers() -> None:
     assert period == "2026-11"
     assert start == "2026-11-01"
     assert end == "2026-11-30"
+
+    ref = date(2026, 12, 20)  # domingo
+    assert _resolve_period_bounds("today", today=ref) == ("2026-12-20", "2026-12-20", "2026-12-20")
+    assert _resolve_period_bounds("2026-12-20", today=ref) == ("2026-12-20", "2026-12-20", "2026-12-20")
+    assert _resolve_period_bounds("this_week", today=ref) == ("week:2026-12-14", "2026-12-14", "2026-12-20")
+    assert _resolve_period_bounds("week:2026-12-14", today=ref) == ("week:2026-12-14", "2026-12-14", "2026-12-20")
+    assert _resolve_period_bounds("week:2026-12-16", today=ref) == ("week:2026-12-14", "2026-12-14", "2026-12-20")
+    assert _resolve_period_bounds("last_30_days", today=ref) == ("last_30_days", "2026-11-21", "2026-12-20")
+    assert _resolve_period_bounds("last_12_months", today=ref) == ("last_12_months", "2025-12-20", "2026-12-20")
+    assert _resolve_period_bounds("last_12_months", today=date(2024, 2, 29)) == (
+        "last_12_months",
+        "2023-02-28",
+        "2024-02-29",
+    )
+    assert _resolve_period_bounds("2026-12-01..2026-12-15", today=ref) == (
+        "2026-12-01..2026-12-15",
+        "2026-12-01",
+        "2026-12-15",
+    )
+    assert _resolve_period_bounds("2026-12-15..2026-12-01", today=ref) == (
+        "2026-12-01..2026-12-15",
+        "2026-12-01",
+        "2026-12-15",
+    )
+    assert _resolve_period_bounds(None, date_from="2026-12-05", date_to="2026-12-10", today=ref) == (
+        "2026-12-05..2026-12-10",
+        "2026-12-05",
+        "2026-12-10",
+    )
 
     assert _advance_date_iso("2026-01-31", 1, "monthly") == "2026-02-28"
     assert _advance_date_iso("2026-11-05", 2, "weekly") == "2026-11-19"
@@ -177,4 +207,63 @@ async def test_financas_fee_account_types_and_cancelled_filter(
     assert cancelled_list.status_code == 200
     assert len(cancelled_list.json()["rows"]) == 1
     assert cancelled_list.json()["rows"][0]["status"] == "cancelled"
+
+    # 4. Novos formatos de período personalizado em entries, statement e cash-flow
+    custom_entries_in = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/financas/entries?entry_type=receivable&period=2026-12-08..2026-12-12",
+        headers=headers,
+    )
+    assert custom_entries_in.status_code == 200
+    assert custom_entries_in.json()["metrics"]["total_count"] == 1
+
+    custom_entries_out = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/financas/entries?entry_type=receivable&period=2026-12-01..2026-12-05",
+        headers=headers,
+    )
+    assert custom_entries_out.status_code == 200
+    assert custom_entries_out.json()["metrics"]["total_count"] == 0
+
+    custom_entries_q = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/financas/entries?entry_type=receivable&date_from=2026-12-09&date_to=2026-12-11",
+        headers=headers,
+    )
+    assert custom_entries_q.status_code == 200
+    assert custom_entries_q.json()["metrics"]["total_count"] == 1
+
+    stmt_res = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/financas/statement?period=2026-12-09..2026-12-11",
+        headers=headers,
+    )
+    assert stmt_res.status_code == 200
+    assert len(stmt_res.json()["rows"]) == 1
+
+    stmt_empty = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/financas/statement?period=2026-12-01..2026-12-05",
+        headers=headers,
+    )
+    assert stmt_empty.status_code == 200
+    assert len(stmt_empty.json()["rows"]) == 0
+
+    cf_res = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/financas/cash-flow?period=2026-12-09..2026-12-11",
+        headers=headers,
+    )
+    assert cf_res.status_code == 200
+    assert cf_res.json()["filters"]["period"] == "2026-12-09..2026-12-11"
+    assert len(cf_res.json()["rows"]) == 1
+
+    cf_week = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/financas/cash-flow?period=week:2026-12-07",
+        headers=headers,
+    )
+    assert cf_week.status_code == 200
+    assert cf_week.json()["filters"]["period"] == "week:2026-12-07"
+    assert len(cf_week.json()["rows"]) == 1
+
+    cf_last30 = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/financas/cash-flow?period=last_30_days",
+        headers=headers,
+    )
+    assert cf_last30.status_code == 200
+    assert cf_last30.json()["filters"]["period"] == "last_30_days"
 

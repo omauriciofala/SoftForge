@@ -101,43 +101,99 @@ def _advance_date_iso(base_iso: str, steps: int, frequency: str) -> str:
     return date(year, month, min(dt.day, max_day)).isoformat()
 
 
+def _parse_iso_day(value: str) -> date | None:
+    s = value.strip()[:10]
+    if len(s) != 10:
+        return None
+    try:
+        return date.fromisoformat(s)
+    except ValueError:
+        return None
+
+
 def _resolve_period_bounds(
     period: str | None,
     date_from: str | None = None,
     date_to: str | None = None,
+    today: date | None = None,
 ) -> tuple[str, str, str]:
     p = (period or "").strip()
     df = (date_from or "").strip()
     dt = (date_to or "").strip()
-    today = date.today()
+    ref = today or date.today()
     if df and dt:
-        return (p or df[:7], df[:10], dt[:10])
+        d_start = _parse_iso_day(df)
+        d_end = _parse_iso_day(dt)
+        if d_start and d_end:
+            start_iso, end_iso = (
+                (d_start.isoformat(), d_end.isoformat())
+                if d_start <= d_end
+                else (d_end.isoformat(), d_start.isoformat())
+            )
+            return (p or f"{start_iso}..{end_iso}", start_iso, end_iso)
     if p == "all":
         return ("all", "2000-01-01", "2099-12-31")
+    if p == "today":
+        iso = ref.isoformat()
+        return (iso, iso, iso)
+    if p == "this_week":
+        monday = ref - timedelta(days=ref.weekday())
+        sunday = monday + timedelta(days=6)
+        return (f"week:{monday.isoformat()}", monday.isoformat(), sunday.isoformat())
+    if p.startswith("week:"):
+        week_day = _parse_iso_day(p[5:])
+        if week_day:
+            monday = week_day - timedelta(days=week_day.weekday())
+            sunday = monday + timedelta(days=6)
+            return (f"week:{monday.isoformat()}", monday.isoformat(), sunday.isoformat())
+    if p == "last_30_days":
+        start = (ref - timedelta(days=29)).isoformat()
+        return ("last_30_days", start, ref.isoformat())
+    if p == "last_12_months":
+        target_year = ref.year - 1
+        max_day = calendar.monthrange(target_year, ref.month)[1]
+        start = date(target_year, ref.month, min(ref.day, max_day)).isoformat()
+        return ("last_12_months", start, ref.isoformat())
+    if ".." in p:
+        left, right = p.split("..", 1)
+        d_start = _parse_iso_day(left)
+        d_end = _parse_iso_day(right)
+        if d_start and d_end:
+            start_iso, end_iso = (
+                (d_start.isoformat(), d_end.isoformat())
+                if d_start <= d_end
+                else (d_end.isoformat(), d_start.isoformat())
+            )
+            return (f"{start_iso}..{end_iso}", start_iso, end_iso)
+    if len(p) == 10:
+        single_day = _parse_iso_day(p)
+        if single_day:
+            iso = single_day.isoformat()
+            return (iso, iso, iso)
     if p == "this_month":
-        y, m = today.year, today.month
+        y, m = ref.year, ref.month
         last_day = calendar.monthrange(y, m)[1]
         return (f"{y:04d}-{m:02d}", f"{y:04d}-{m:02d}-01", f"{y:04d}-{m:02d}-{last_day:02d}")
     if p == "last_month":
-        m = today.month - 1
-        y = today.year
+        m = ref.month - 1
+        y = ref.year
         if m == 0:
             m = 12
             y -= 1
         last_day = calendar.monthrange(y, m)[1]
         return (f"{y:04d}-{m:02d}", f"{y:04d}-{m:02d}-01", f"{y:04d}-{m:02d}-{last_day:02d}")
     if p == "next_month":
-        m = today.month + 1
-        y = today.year
+        m = ref.month + 1
+        y = ref.year
         if m == 13:
             m = 1
             y += 1
         last_day = calendar.monthrange(y, m)[1]
         return (f"{y:04d}-{m:02d}", f"{y:04d}-{m:02d}-01", f"{y:04d}-{m:02d}-{last_day:02d}")
     if p == "this_year":
-        return (f"{today.year:04d}", f"{today.year:04d}-01-01", f"{today.year:04d}-12-31")
+        return (f"{ref.year:04d}", f"{ref.year:04d}-01-01", f"{ref.year:04d}-12-31")
     if p == "last_year":
-        y = today.year - 1
+        y = ref.year - 1
         return (f"{y:04d}", f"{y:04d}-01-01", f"{y:04d}-12-31")
     if len(p) == 4 and p.isdigit():
         return (p, f"{p}-01-01", f"{p}-12-31")
@@ -147,7 +203,7 @@ def _resolve_period_bounds(
         m = max(1, min(12, m))
         last_day = calendar.monthrange(y, m)[1]
         return (f"{y:04d}-{m:02d}", f"{y:04d}-{m:02d}-01", f"{y:04d}-{m:02d}-{last_day:02d}")
-    y, m = today.year, today.month
+    y, m = ref.year, ref.month
     last_day = calendar.monthrange(y, m)[1]
     return (f"{y:04d}-{m:02d}", f"{y:04d}-{m:02d}-01", f"{y:04d}-{m:02d}-{last_day:02d}")
 
@@ -2252,6 +2308,8 @@ async def list_entries(
     workspace_id: uuid.UUID,
     entry_type: str = "payable",
     period: str | None = None,
+    date_from: str | None = None,
+    date_to: str | None = None,
     status_tab: str = "all",
     account_id: uuid.UUID | None = None,
     category_id: uuid.UUID | None = None,
@@ -2260,7 +2318,7 @@ async def list_entries(
     q: str | None = None,
 ) -> FinancasEntriesListResponse:
     await ensure_financas_defaults(db, workspace_id)
-    resolved_period, date_from, date_to = _resolve_period_bounds(period)
+    resolved_period, date_from, date_to = _resolve_period_bounds(period, date_from, date_to)
     today_iso = date.today().isoformat()
 
     stmt = select(FinancasEntry).where(
@@ -2920,6 +2978,8 @@ async def get_statement(
     db: AsyncSession,
     workspace_id: uuid.UUID,
     period: str | None = None,
+    date_from: str | None = None,
+    date_to: str | None = None,
     account_id: uuid.UUID | None = None,
     direction: str = "all",
     category_id: uuid.UUID | None = None,
@@ -2928,7 +2988,7 @@ async def get_statement(
 ) -> FinancasStatementResponse:
     """Retorna o Extrato Bancário / Razão de Movimentações Efetivadas (settlements) com saldo acumulado."""
     await ensure_financas_defaults(db, workspace_id)
-    resolved_period, date_from, date_to = _resolve_period_bounds(period)
+    resolved_period, date_from, date_to = _resolve_period_bounds(period, date_from, date_to)
     deps = await get_form_dependencies(db, workspace_id)
 
     # 1. Saldo Inicial Acumulado antes de date_from
@@ -3091,6 +3151,8 @@ async def get_cash_flow(
     db: AsyncSession,
     workspace_id: uuid.UUID,
     period: str | None = None,
+    date_from: str | None = None,
+    date_to: str | None = None,
     regime: str = "all",
     situation: str = "all",
     direction: str = "all",
@@ -3100,7 +3162,7 @@ async def get_cash_flow(
     q: str | None = None,
 ) -> FinancasCashFlowResponse:
     await ensure_financas_defaults(db, workspace_id)
-    resolved_period, date_from, date_to = _resolve_period_bounds(period)
+    resolved_period, date_from, date_to = _resolve_period_bounds(period, date_from, date_to)
     today_iso = date.today().isoformat()
     deps = await get_form_dependencies(db, workspace_id)
 

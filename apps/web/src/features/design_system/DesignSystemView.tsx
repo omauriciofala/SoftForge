@@ -1671,7 +1671,7 @@ export const DesignSystemView: React.FC = () => {
                     Bloco Canônico de Filtros por Período (&lt;PeriodListingFilters /&gt;)
                   </h3>
                   <p className="text-xs text-muted-foreground">
-                    Componente reutilizável para listagens orientadas a data com atalhos de período, chips removíveis, filtros avançados e faixa conectada de totalizadores.
+                    Componente reutilizável para listagens orientadas a data com menu vertical de período estilo Conta Azul (incluindo intervalo personalizado com máscara DD/MM/AAAA e mini calendário clicável), chips removíveis, filtros avançados e faixa conectada de totalizadores.
                   </p>
                 </div>
 
