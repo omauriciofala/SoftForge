@@ -8,6 +8,7 @@ import {
   IconEdit,
   IconExternalLink,
   IconHelpCircle,
+  IconPaperclip,
   IconPlus,
   IconRefresh,
   IconSearch,
@@ -1326,6 +1327,41 @@ export const FinancasEntriesWorkspace: React.FC<FinancasEntriesWorkspaceProps> =
                   )}
                 </div>
               )}
+
+              {editingEntryId &&
+                Array.isArray(editingExternalMeta?.conta_azul_attachments) &&
+                editingExternalMeta.conta_azul_attachments.some(
+                  (att: { status?: string }) => att?.status && att.status !== "linked"
+                ) && (
+                  <div className="md:col-span-4 rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] text-foreground space-y-1">
+                    <div className="flex flex-wrap items-center justify-between gap-2 font-medium">
+                      <span className="inline-flex items-center gap-1.5">
+                        <IconPaperclip size={13} className="text-amber-600 dark:text-amber-400" />
+                        Anexos catalogados no Conta Azul aguardando arquivo físico:
+                      </span>
+                      <a
+                        href="/tools/conexoes/conta-azul?tab=anexos"
+                        className="text-primary hover:underline font-medium"
+                      >
+                        Abrir ToolBox › Anexos
+                      </a>
+                    </div>
+                    <div className="text-muted-foreground">
+                      {(
+                        editingExternalMeta.conta_azul_attachments as Array<{
+                          filename?: string;
+                          tipo?: string | null;
+                          status?: string;
+                        }>
+                      )
+                        .filter((att) => att?.status && att.status !== "linked")
+                        .map((att) =>
+                          att.tipo ? `${att.filename || "Anexo"} (${att.tipo})` : att.filename || "Anexo"
+                        )
+                        .join(" · ")}
+                    </div>
+                  </div>
+                )}
 
               {editingEntryId && (
                 <div className="md:col-span-4 pt-1">

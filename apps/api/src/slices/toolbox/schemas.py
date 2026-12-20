@@ -316,3 +316,74 @@ class ToolboxErpImportItemRead(BaseModel):
     status: str
     error_message: str | None = None
     created_at: datetime
+
+
+class ToolboxErpAttachmentRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    workspace_id: uuid.UUID
+    connection_id: uuid.UUID | None = None
+    provider: str
+    external_attachment_id: str
+    external_reference: str | None = None
+    external_parcela_id: str
+    external_baixa_id: str | None = None
+    source_scope: str
+    entry_id: uuid.UUID
+    entry_type: str
+    entry_description: str | None = None
+    entry_due_date: str | None = None
+    person_id: uuid.UUID | None = None
+    filename: str
+    attachment_type: str | None = None
+    content_kind: str
+    description: str | None = None
+    external_url: str | None = None
+    status: str
+    stored_file_id: uuid.UUID | None = None
+    last_error: str | None = None
+    linked_at: datetime | None = None
+    created_at: datetime
+    updated_at: datetime
+
+
+class ToolboxErpAttachmentsSummaryResponse(BaseModel):
+    total: int = 0
+    linked: int = 0
+    pending_file: int = 0
+    external_link: int = 0
+    download_failed: int = 0
+    entries_with_pending: int = 0
+    active_sync_job_id: uuid.UUID | None = None
+
+
+class ToolboxErpAttachmentsListResponse(BaseModel):
+    items: list[ToolboxErpAttachmentRead] = Field(default_factory=list)
+    total: int = 0
+    summary: ToolboxErpAttachmentsSummaryResponse = Field(
+        default_factory=ToolboxErpAttachmentsSummaryResponse
+    )
+
+
+class ToolboxContaAzulAttachmentsSyncRequest(BaseModel):
+    connection_id: uuid.UUID
+    date_from: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    date_to: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+
+
+class ToolboxContaAzulAttachmentsUploadItem(BaseModel):
+    filename: str
+    matched_count: int = 0
+    stored_file_id: uuid.UUID | None = None
+    entry_ids: list[uuid.UUID] = Field(default_factory=list)
+
+
+class ToolboxContaAzulAttachmentsUploadResponse(BaseModel):
+    processed_files: int = 0
+    matched_files: int = 0
+    linked_attachments_count: int = 0
+    already_linked_count: int = 0
+    unmatched_files: list[str] = Field(default_factory=list)
+    errors: list[str] = Field(default_factory=list)
+    matches: list[ToolboxContaAzulAttachmentsUploadItem] = Field(default_factory=list)

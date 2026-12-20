@@ -22,7 +22,7 @@ import {
   toolboxApi,
   toolboxKeys,
 } from "../toolboxApi";
-import { ContaAzulSettingsPanel } from "./ContaAzulSettingsPanel";
+import { ContaAzulSettingsPanel, type ContaAzulTab } from "./ContaAzulSettingsPanel";
 import { SecretInput } from "./SecretInput";
 
 export type ToolboxConnectionService = "todas" | "email" | "conta-azul";
@@ -30,8 +30,8 @@ export type ToolboxConnectionService = "todas" | "email" | "conta-azul";
 interface ConnectionsPanelProps {
   workspaceId: string;
   activeService?: ToolboxConnectionService;
-  activeContaAzulTab?: "conexao" | "importacoes";
-  onContaAzulTabChange?: (tab: "conexao" | "importacoes") => void;
+  activeContaAzulTab?: ContaAzulTab;
+  onContaAzulTabChange?: (tab: ContaAzulTab) => void;
   onStartImportFromConnection: (connectionId: string) => void;
   onStartContaAzulImportFromConnection?: (connectionId?: string) => void;
 }
