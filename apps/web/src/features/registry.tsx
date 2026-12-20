@@ -50,6 +50,7 @@ import {
   IconMessageCircle,
   IconMessageSearch,
   IconMessages,
+  IconMountain,
   IconPackages,
   IconPalette,
   IconPlugConnected,
@@ -329,6 +330,16 @@ export const APP_CATALOG: Record<string, AppMetadata> = {
     description: "Gestão multi-tenant de revendas de veículos, Tabela FIPE, vitrine pública, leads, propostas e vendas.",
     icon: IconCar,
     order: 8.9,
+  },
+  legendarios: {
+    id: "legendarios",
+    slug: "legendarios",
+    aliases: ["legendarios", "valedasmesas", "bora-legendario", "patches"],
+    label: "Legendários",
+    subtitle: "Comunidade, TOPs, Patches & Servos",
+    description: "Painel integrado da Plataforma Bora Legendário (Vale das Mesas) com KPIs, busca na base e validação de patches.",
+    icon: IconMountain,
+    order: 8.95,
   },
   conta: {
     id: "conta",
@@ -1953,6 +1964,22 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     order: 1,
     showInSidebar: true,
     sidebarSection: "Revenda",
+  },
+  // =========================================================================
+  // APP: Legendários (`appId: "legendarios"` — rotas `/legendarios/<slug>`)
+  // =========================================================================
+  legendarios: {
+    id: "legendarios",
+    appId: "legendarios",
+    slug: "painel",
+    aliases: ["legendarios", "valedasmesas", "bora-legendario", "patches"],
+    label: "Legendários",
+    icon: IconMountain,
+    exportName: "LegendariosView",
+    category: "addon",
+    order: 1,
+    showInSidebar: true,
+    sidebarSection: "Comunidade",
   },
 };
 
