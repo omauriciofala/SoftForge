@@ -2210,5 +2210,249 @@ async def test_carroz_assisted_import_f12_html_deterministic_without_120kb_limit
     assert len(mobi["photos"]) == 1
 
 
+@pytest.mark.asyncio
+async def test_carroz_catalog_sync_diff_events_windows_origin_and_day1_fallback(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """ZN2-882: Painel de Diff completo registra added/price_changed/removed_sold, respeita janelas/origens, trava e fallback Dia 1."""
+    from datetime import UTC, datetime, timedelta
+
+    from src.slices.carroz.models import CarrozExternalSource, CarrozVehicle
+
+    ws_id_str, headers = await _setup_workspace(client, "syncdiff")
+    ws_id = uuid.UUID(ws_id_str)
+
+    async def fake_download_photo(url: str) -> tuple[bytes, str, str] | None:
+        return (b"\x89PNG\r\n\x1a\ndiff-photo", "foto.png", "image/png")
+
+    monkeypatch.setattr(carroz_service, "_download_external_photo_bytes", fake_download_photo)
+
+    own_src = (
+        await client.post(
+            f"/api/v1/workspaces/{ws_id_str}/carroz/external-sources",
+            json={
+                "source_url": "https://zucatelli-diff.example.com/Veiculos",
+                "name": "Zucatelli Próprio",
+                "is_own_stock": True,
+                "dispatch_now": False,
+            },
+            headers=headers,
+        )
+    ).json()
+    ext_src = (
+        await client.post(
+            f"/api/v1/workspaces/{ws_id_str}/carroz/external-sources",
+            json={
+                "source_url": "https://parceira-diff.example.com/Veiculos",
+                "name": "Parceira Diff",
+                "is_own_stock": False,
+                "dispatch_now": False,
+            },
+            headers=headers,
+        )
+    ).json()
+    day1_src = (
+        await client.post(
+            f"/api/v1/workspaces/{ws_id_str}/carroz/external-sources",
+            json={
+                "source_url": "https://legada-dia1.example.com/Veiculos",
+                "name": "Vitrine Dia 1",
+                "is_own_stock": False,
+                "dispatch_now": False,
+            },
+            headers=headers,
+        )
+    ).json()
+
+    own_id = uuid.UUID(own_src["id"])
+    ext_id = uuid.UUID(ext_src["id"])
+    day1_id = uuid.UUID(day1_src["id"])
+
+    # Fallback Dia 1: vitrine já sincronizada antes desta migração (last_sync_run_id=None)
+    day1_orm = await db_session.get(CarrozExternalSource, day1_id)
+    assert day1_orm is not None
+    now = datetime.now(UTC)
+    day1_orm.sync_status = "synced"
+    day1_orm.last_synced_at = now
+    db_session.add(
+        CarrozVehicle(
+            workspace_id=ws_id,
+            store_id=day1_orm.store_id,
+            slug="fiat-argo-dia1-2024",
+            status="available",
+            vehicle_type="carros",
+            brand="FIAT",
+            model="ARGO",
+            manufacture_year=2024,
+            model_year=2024,
+            asking_price_cents=7990000,
+            external_source_id=day1_id,
+            external_id="dia1-1",
+            created_at=now - timedelta(minutes=10),
+        )
+    )
+    await db_session.commit()
+
+    # Rodada 1: Parceira recebe 1 carro e Zucatelli recebe 2 carros
+    async def _run_sync(source_uuid: uuid.UUID, catalog: carroz_extractors.ExtractedCatalogResult) -> dict[str, object]:
+        async def _fake_catalog(
+            source_url: str,
+            platform_hint: str = "generic",
+        ) -> carroz_extractors.ExtractedCatalogResult:
+            _ = (source_url, platform_hint)
+            return catalog
+
+        monkeypatch.setattr(carroz_service, "fetch_and_extract_catalog", _fake_catalog)
+        src_obj = await db_session.get(CarrozExternalSource, source_uuid)
+        assert src_obj is not None
+        src_obj.sync_status = "queued"
+        await db_session.commit()
+        return await carroz_service.run_external_source_worker_sync(db_session, ws_id, source_uuid)
+
+    r1_ext = await _run_sync(
+        ext_id,
+        carroz_extractors.ExtractedCatalogResult(
+            store=carroz_extractors.ExtractedStoreMetadata(name="Parceira Diff"),
+            vehicles=[
+                carroz_extractors.ExtractedVehicleItem(
+                    external_id="p-1",
+                    brand="Toyota",
+                    model="Corolla",
+                    manufacture_year=2024,
+                    model_year=2024,
+                    asking_price_cents=14900000,
+                    photo_urls=["https://cdn.example.com/p1.jpg"],
+                )
+            ],
+            final_url=ext_src["source_url"],
+        ),
+    )
+    assert r1_ext["status"] == "synced"
+
+    r1_own = await _run_sync(
+        own_id,
+        carroz_extractors.ExtractedCatalogResult(
+            store=carroz_extractors.ExtractedStoreMetadata(name="Zucatelli Próprio"),
+            vehicles=[
+                carroz_extractors.ExtractedVehicleItem(
+                    external_id="z-1",
+                    brand="Volkswagen",
+                    model="Nivus",
+                    manufacture_year=2024,
+                    model_year=2025,
+                    asking_price_cents=13000000,
+                    photo_urls=["https://cdn.example.com/z1.jpg"],
+                ),
+                carroz_extractors.ExtractedVehicleItem(
+                    external_id="z-2",
+                    brand="Honda",
+                    model="Civic",
+                    manufacture_year=2023,
+                    model_year=2023,
+                    asking_price_cents=15500000,
+                    photo_urls=["https://cdn.example.com/z2.jpg"],
+                ),
+            ],
+            final_url=own_src["source_url"],
+        ),
+    )
+    assert r1_own["status"] == "synced"
+
+    # Rodada 2 na Zucatelli: z-1 reduz preço, z-2 sai (vendido), z-3 entra (novo)
+    r2_own = await _run_sync(
+        own_id,
+        carroz_extractors.ExtractedCatalogResult(
+            store=carroz_extractors.ExtractedStoreMetadata(name="Zucatelli Próprio"),
+            vehicles=[
+                carroz_extractors.ExtractedVehicleItem(
+                    external_id="z-1",
+                    brand="Volkswagen",
+                    model="Nivus",
+                    manufacture_year=2024,
+                    model_year=2025,
+                    asking_price_cents=12490000,
+                    photo_urls=["https://cdn.example.com/z1.jpg"],
+                ),
+                carroz_extractors.ExtractedVehicleItem(
+                    external_id="z-3",
+                    brand="Jeep",
+                    model="Compass",
+                    manufacture_year=2025,
+                    model_year=2025,
+                    asking_price_cents=17990000,
+                    photo_urls=["https://cdn.example.com/z3.jpg"],
+                ),
+            ],
+            final_url=own_src["source_url"],
+        ),
+    )
+    assert r2_own["status"] == "synced"
+    assert r2_own["marked_sold"] == 1
+
+    # Confirma previous_synced_at e last_sync_run_id preenchidos
+    own_after = (
+        await client.get(f"/api/v1/workspaces/{ws_id_str}/carroz/external-sources", headers=headers)
+    ).json()
+    own_row = next(row for row in own_after if row["id"] == own_src["id"])
+    assert own_row["previous_synced_at"] is not None
+    assert own_row["last_sync_run_id"] is not None
+
+    # Consulta default (window=last_sync): Zucatelli traz 1 added (z-3), 1 price_changed (z-1), 1 removed_sold (z-2); Parceira traz 1 added (p-1); Dia 1 traz 1 added
+    diff_all = (
+        await client.get(
+            f"/api/v1/workspaces/{ws_id_str}/carroz/catalog/sync-diff?window=last_sync",
+            headers=headers,
+        )
+    ).json()
+    assert diff_all["summary"]["added_count"] == 3
+    assert diff_all["summary"]["price_changed_count"] == 1
+    assert diff_all["summary"]["removed_sold_count"] == 1
+    assert diff_all["summary"]["total_changes"] == 5
+
+    price_ev = next(i for i in diff_all["items"] if i["event_type"] == "price_changed")
+    assert price_ev["previous_price_cents"] == 13000000
+    assert price_ev["new_price_cents"] == 12490000
+    assert price_ev["price_delta_cents"] == -510000
+    assert price_ev["is_own_stock"] is True
+
+    sold_ev = next(i for i in diff_all["items"] if i["event_type"] == "removed_sold")
+    assert sold_ev["vehicle"]["external_id"] == "z-2"
+    assert sold_ev["vehicle"]["status"] == "sold"
+
+    # Filtro origin=own restringe à Zucatelli (3 eventos na última sync)
+    diff_own = (
+        await client.get(
+            f"/api/v1/workspaces/{ws_id_str}/carroz/catalog/sync-diff?window=last_sync&origin=own",
+            headers=headers,
+        )
+    ).json()
+    assert diff_own["summary"]["total_changes"] == 3
+    assert all(item["is_own_stock"] for item in diff_own["items"])
+
+    # Janela 24h inclui eventos históricos da Rodada 1 da Zucatelli (z-1 e z-2 added) + Rodada 2 + Parceira + Dia 1
+    diff_24h = (
+        await client.get(
+            f"/api/v1/workspaces/{ws_id_str}/carroz/catalog/sync-diff?window=24h&source_id={own_src['id']}",
+            headers=headers,
+        )
+    ).json()
+    assert diff_24h["summary"]["added_count"] == 3
+    assert diff_24h["summary"]["price_changed_count"] == 1
+    assert diff_24h["summary"]["removed_sold_count"] == 1
+
+    # Filtro event_type mantém os totais do summary mas filtra a lista items
+    diff_price_only = (
+        await client.get(
+            f"/api/v1/workspaces/{ws_id_str}/carroz/catalog/sync-diff?window=last_sync&event_type=price_changed",
+            headers=headers,
+        )
+    ).json()
+    assert diff_price_only["summary"]["total_changes"] == 5
+    assert len(diff_price_only["items"]) == 1
+    assert diff_price_only["items"][0]["event_type"] == "price_changed"
+
+
 
 
