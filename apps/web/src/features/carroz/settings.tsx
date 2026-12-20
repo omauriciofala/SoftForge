@@ -1,8 +1,10 @@
-import { IconBuildingStore, IconCar } from "@tabler/icons-react";
+import { IconBuildingStore, IconCar, IconCopy, IconExternalLink } from "@tabler/icons-react";
+import { Button } from "@/components/ui/button";
 import type {
   AuxiliaryPageRouteLink,
   SliceSettingsContribution,
 } from "@/features/settings-registry";
+import { getCarrozStorefrontUrl } from "./carrozApi";
 
 const CARROZ_AUXILIARY_ROUTES: AuxiliaryPageRouteLink[] = [
   {
@@ -33,11 +35,41 @@ export const SLICE_SETTINGS: SliceSettingsContribution = {
       defaultValue: true,
     },
   ],
-  renderTopBlocks: () => (
-    <div className="rounded-md border border-border bg-muted/20 px-3 py-2 text-xs text-muted-foreground">
-      Configurações operacionais da revenda e vitrine Carroz.
-    </div>
-  ),
+  renderTopBlocks: (ctx) => {
+    const storefrontUrl = getCarrozStorefrontUrl();
+    return (
+      <div className="space-y-2 rounded-md border border-border bg-muted/20 p-3">
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0">
+            <p className="text-xs font-semibold text-foreground">Vitrine / Marketplace Carroz</p>
+            <p className="mt-0.5 break-all font-mono text-[11px] text-muted-foreground">
+              {storefrontUrl}
+            </p>
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center gap-2 pt-1">
+          <a
+            href={storefrontUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex h-8 items-center gap-1.5 rounded-md bg-primary px-3 text-xs font-medium text-primary-foreground transition-colors hover:bg-primary/90"
+          >
+            <IconExternalLink size={14} />
+            <span>Abrir</span>
+          </a>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() => void ctx.copyToClipboard(storefrontUrl, "Link do Carroz")}
+          >
+            <IconCopy size={14} className="mr-1.5" />
+            <span>Copiar link</span>
+          </Button>
+        </div>
+      </div>
+    );
+  },
 };
 
 export default SLICE_SETTINGS;
