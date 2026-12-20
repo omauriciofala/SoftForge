@@ -18,6 +18,9 @@ CarrozProposalStatus = Literal["pending", "accepted", "rejected", "expired"]
 ExternalSyncStatus = Literal["pending", "queued", "running", "synced", "blocked_waf", "error"]
 ExternalAgentProfile = Literal["agy", "claude", "codex", "opencode", "hermes"]
 VehicleOriginFilter = Literal["all", "own", "external"]
+CatalogSyncDiffWindow = Literal["last_sync", "24h", "7d", "30d"]
+CatalogSyncDiffEventType = Literal["added", "price_changed", "removed_sold"]
+CatalogSyncDiffEventFilter = Literal["all", "added", "price_changed", "removed_sold"]
 
 
 def _clean_opt(val: str | None) -> str | None:
@@ -252,6 +255,8 @@ class CarrozExternalSourceResponse(BaseModel):
     sync_status: str
     sync_error: str | None = None
     last_synced_at: datetime | None = None
+    previous_synced_at: datetime | None = None
+    last_sync_run_id: uuid.UUID | None = None
     vehicles_count: int = 0
     is_own_stock: bool = False
     auto_sync_daily: bool = False
@@ -351,6 +356,48 @@ class CarrozExternalFeedTestResponse(BaseModel):
     store_name: str | None = None
     sample: list[CarrozExternalFeedPreviewItem] = Field(default_factory=list)
     warning: str | None = None
+
+
+class CarrozCatalogSyncDiffSourceSummary(BaseModel):
+    id: uuid.UUID
+    name: str
+    is_own_stock: bool = False
+    last_synced_at: datetime | None = None
+    previous_synced_at: datetime | None = None
+    added_count: int = 0
+    price_changed_count: int = 0
+    removed_sold_count: int = 0
+    total_changes: int = 0
+
+
+class CarrozCatalogSyncDiffSummary(BaseModel):
+    window: CatalogSyncDiffWindow
+    added_count: int = 0
+    price_changed_count: int = 0
+    removed_sold_count: int = 0
+    total_changes: int = 0
+    sources_count: int = 0
+    latest_synced_at: datetime | None = None
+
+
+class CarrozCatalogSyncDiffItem(BaseModel):
+    id: str
+    event_type: CatalogSyncDiffEventType
+    detected_at: datetime
+    source_id: uuid.UUID
+    source_name: str
+    is_own_stock: bool = False
+    previous_price_cents: int | None = None
+    new_price_cents: int | None = None
+    price_delta_cents: int | None = None
+    price_delta_percent: float | None = None
+    vehicle: CarrozVehicleResponse
+
+
+class CarrozCatalogSyncDiffResponse(BaseModel):
+    summary: CarrozCatalogSyncDiffSummary
+    sources: list[CarrozCatalogSyncDiffSourceSummary] = Field(default_factory=list)
+    items: list[CarrozCatalogSyncDiffItem] = Field(default_factory=list)
 
 
 # ---------------------------------------------------------------------------

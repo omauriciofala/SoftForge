@@ -23,6 +23,7 @@ import {
   formatKm,
   formatVehicleTitle,
   formatVehicleUpper,
+  getCarrozStorefrontUrl,
   type CarrozAdminStoreRow,
   type CarrozExternalSource,
   type CarrozLead,
@@ -269,24 +270,36 @@ export const CarrozView: React.FC<CarrozViewProps> = ({
           setVehicleModalOpen(true);
         }}
         actions={
-          !forcedSection ? (
-            <div className="inline-flex h-8 items-center gap-0.5 rounded-md bg-muted/60 p-0.5 border border-border">
-              {navButtons.map((btn) => (
-                <button
-                  key={btn.id}
-                  type="button"
-                  onClick={() => setTab(btn.id)}
-                  className={`h-full rounded px-2.5 text-xs font-medium transition-colors ${
-                    activeTab === btn.id
-                      ? "bg-background text-foreground shadow-2xs"
-                      : "text-muted-foreground hover:text-foreground"
-                  }`}
-                >
-                  {btn.label}
-                </button>
-              ))}
-            </div>
-          ) : undefined
+          <div className="flex flex-wrap items-center gap-2">
+            {!forcedSection && (
+              <div className="inline-flex h-8 items-center gap-0.5 rounded-md bg-muted/60 p-0.5 border border-border">
+                {navButtons.map((btn) => (
+                  <button
+                    key={btn.id}
+                    type="button"
+                    onClick={() => setTab(btn.id)}
+                    className={`h-full rounded px-2.5 text-xs font-medium transition-colors ${
+                      activeTab === btn.id
+                        ? "bg-background text-foreground shadow-2xs"
+                        : "text-muted-foreground hover:text-foreground"
+                    }`}
+                  >
+                    {btn.label}
+                  </button>
+                ))}
+              </div>
+            )}
+            <a
+              href={getCarrozStorefrontUrl()}
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label="Abrir Vitrine Carroz"
+              className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-background px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-muted"
+            >
+              <IconExternalLink size={14} />
+              <span>Abrir Carroz</span>
+            </a>
+          </div>
         }
       />
 

@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import {
   IconCheck,
   IconFlask,
+  IconPhoneCall,
   IconPlayerPlay,
   IconRefresh,
 } from "@tabler/icons-react";
@@ -33,6 +34,11 @@ interface AgentConfigData {
   external_bot_enabled: boolean;
   external_bot_url?: string | null;
   external_bot_token_last4?: string | null;
+  voice_call_tool_enabled?: boolean;
+  voice_call_require_customer_reply?: boolean;
+  voice_call_offer_ttl_minutes?: number;
+  voice_call_offer_prompt?: string;
+  voice_call_trigger_keywords?: string[];
 }
 
 interface LabRunItem {
@@ -89,6 +95,17 @@ export const ConversaAgentView: React.FC = () => {
   const [extUrl, setExtUrl] = useState("");
   const [extToken, setExtToken] = useState("");
 
+  // Voice call tool policy fields
+  const [voiceCallToolEnabled, setVoiceCallToolEnabled] = useState(false);
+  const [voiceCallRequireReply, setVoiceCallRequireReply] = useState(true);
+  const [voiceCallOfferTtl, setVoiceCallOfferTtl] = useState("15");
+  const [voiceCallOfferPrompt, setVoiceCallOfferPrompt] = useState(
+    "Posso pedir para um especialista da nossa equipe te ligar por voz agora no WhatsApp?"
+  );
+  const [voiceCallTriggerKeywordsText, setVoiceCallTriggerKeywordsText] = useState(
+    "ligar, ligação, falar por voz, chamada"
+  );
+
   // Lab simulator fields
   const [personaName, setPersonaName] = useState("Cliente Interessado");
   const [scenarioPrompt, setScenarioPrompt] = useState(
@@ -123,6 +140,18 @@ export const ConversaAgentView: React.FC = () => {
       setCoalesceMs(String(c.coalesce_window_ms));
       setExtEnabled(c.external_bot_enabled);
       setExtUrl(c.external_bot_url || "");
+      setVoiceCallToolEnabled(Boolean(c.voice_call_tool_enabled));
+      setVoiceCallRequireReply(c.voice_call_require_customer_reply ?? true);
+      setVoiceCallOfferTtl(String(c.voice_call_offer_ttl_minutes ?? 15));
+      setVoiceCallOfferPrompt(
+        c.voice_call_offer_prompt ||
+          "Posso pedir para um especialista da nossa equipe te ligar por voz agora no WhatsApp?"
+      );
+      setVoiceCallTriggerKeywordsText(
+        (c.voice_call_trigger_keywords || ["ligar", "ligação", "falar por voz", "chamada"]).join(
+          ", "
+        )
+      );
       setLabRuns(runsRes.data);
     } catch (err) {
       console.error("Erro ao carregar configurações do Agente IA:", err);
@@ -149,6 +178,12 @@ export const ConversaAgentView: React.FC = () => {
         .split(",")
         .map((s) => s.trim())
         .filter(Boolean);
+      const voiceCallTriggerKeywords = voiceCallTriggerKeywordsText
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const parsedTtl = Number.parseInt(voiceCallOfferTtl, 10);
+      const safeTtl = Number.isFinite(parsedTtl) ? Math.min(60, Math.max(1, parsedTtl)) : 15;
 
       const payload: Record<string, unknown> = {
         agent_name: agentName.trim() || "Assistente Conversa IA",
@@ -161,6 +196,11 @@ export const ConversaAgentView: React.FC = () => {
         coalesce_window_ms: Number.parseInt(coalesceMs, 10) || 3500,
         external_bot_enabled: extEnabled,
         external_bot_url: extUrl.trim() || null,
+        voice_call_tool_enabled: voiceCallToolEnabled,
+        voice_call_require_customer_reply: voiceCallRequireReply,
+        voice_call_offer_ttl_minutes: safeTtl,
+        voice_call_offer_prompt: voiceCallOfferPrompt.trim(),
+        voice_call_trigger_keywords: voiceCallTriggerKeywords,
       };
       if (extToken.trim()) {
         payload.external_bot_token = extToken.trim();
@@ -339,7 +379,23 @@ export const ConversaAgentView: React.FC = () => {
                   required
                 />
               </div>
-              <div className="md:col-span-3 flex justify-end">
+              <div className="md:col-span-3 flex flex-wrap items-center justify-end gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    setScenarioPrompt(
+                      "Cliente pediu explicação técnica e quer confirmar se pode receber ligação."
+                    );
+                    setCustomerMessage(
+                      "Prefiro tirar essa dúvida por ligação de voz, vocês conseguem me ligar?"
+                    );
+                  }}
+                >
+                  <IconPhoneCall className="mr-1.5 h-4 w-4" stroke={1.75} />
+                  Cenário: Pedir ligação
+                </Button>
                 <Button type="submit" size="sm" disabled={runningSim}>
                   <IconPlayerPlay className="mr-1.5 h-4 w-4" />
                   {runningSim ? "Executando Simulação..." : "Executar Simulação + Juiz IA"}
@@ -526,6 +582,104 @@ export const ConversaAgentView: React.FC = () => {
                 className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-primary/30"
                 placeholder="Descreva o tom de voz, regras comerciais e perguntas de qualificação..."
               />
+            </div>
+
+            <div className="space-y-4 rounded-md border border-border p-4">
+              <div className="flex items-start gap-2.5">
+                <IconPhoneCall className="mt-0.5 h-4 w-4 shrink-0 text-primary" stroke={1.75} />
+                <div>
+                  <div className="text-sm font-medium text-foreground">
+                    Chamadas de Voz WhatsApp 1:1 (Handoff Assistido)
+                  </div>
+                  <div className="text-xs text-muted-foreground">
+                    A IA nunca disca automaticamente: segue o fluxo obrigatório em 2 passos até um operador humano iniciar a chamada no navegador.
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid gap-3 md:grid-cols-2">
+                <div className="flex items-center justify-between rounded-md border border-border p-3">
+                  <div>
+                    <div className="text-sm font-medium text-foreground">
+                      Permitir oferta de chamadas de voz WhatsApp pela IA
+                    </div>
+                    <div className="text-xs text-muted-foreground">
+                      Habilita as tools MCP de oferta e handoff assistido.
+                    </div>
+                  </div>
+                  <Switch
+                    checked={voiceCallToolEnabled}
+                    onCheckedChange={setVoiceCallToolEnabled}
+                  />
+                </div>
+                <div className="flex items-center justify-between rounded-md border border-border p-3">
+                  <div>
+                    <div className="text-sm font-medium text-foreground">
+                      Exigir resposta recebida do cliente após a oferta
+                    </div>
+                    <div className="text-xs text-muted-foreground">
+                      Bloqueia o handoff se não houver mensagem inbound posterior.
+                    </div>
+                  </div>
+                  <Switch
+                    checked={voiceCallRequireReply}
+                    onCheckedChange={setVoiceCallRequireReply}
+                  />
+                </div>
+              </div>
+
+              <div className="grid gap-4 md:grid-cols-4">
+                <div className="space-y-1.5">
+                  <label className="text-xs font-normal text-muted-foreground">
+                    Validade da oferta (minutos)
+                  </label>
+                  <ClearableInput
+                    type="number"
+                    min={1}
+                    max={60}
+                    value={voiceCallOfferTtl}
+                    onChange={(e) => setVoiceCallOfferTtl(e.target.value)}
+                    onClear={() => setVoiceCallOfferTtl("15")}
+                    placeholder="15"
+                  />
+                </div>
+                <div className="space-y-1.5 md:col-span-3">
+                  <label className="text-xs font-normal text-muted-foreground">
+                    Gatilhos de intenção de chamada (separados por vírgula)
+                  </label>
+                  <ClearableInput
+                    value={voiceCallTriggerKeywordsText}
+                    onChange={(e) => setVoiceCallTriggerKeywordsText(e.target.value)}
+                    onClear={() => setVoiceCallTriggerKeywordsText("")}
+                    placeholder="ligar, ligação, falar por voz, chamada"
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-xs font-normal text-muted-foreground">
+                  Pergunta padrão de confirmação ao cliente
+                </label>
+                <ClearableInput
+                  value={voiceCallOfferPrompt}
+                  onChange={(e) => setVoiceCallOfferPrompt(e.target.value)}
+                  onClear={() =>
+                    setVoiceCallOfferPrompt(
+                      "Posso pedir para um especialista da nossa equipe te ligar por voz agora no WhatsApp?"
+                    )
+                  }
+                  placeholder="Posso pedir para um especialista da nossa equipe te ligar por voz agora no WhatsApp?"
+                />
+              </div>
+
+              <div className="rounded-md border border-border bg-muted/30 p-3 text-xs text-muted-foreground">
+                Fluxo determinístico obrigatório: <strong>1.</strong>{" "}
+                <code>offer_conversa_voice_call</code> registra oferta com TTL e envia a pergunta
+                ao cliente → <strong>2.</strong> após confirmação explícita,{" "}
+                <code>request_conversa_voice_call</code> abre o pop-up de handoff nos navegadores
+                dos operadores livres; o áudio WebRTC só inicia quando o operador clicar em{" "}
+                <strong>Iniciar / Assumir ligação</strong>.
+              </div>
             </div>
 
             <div className="flex items-center justify-end gap-3">

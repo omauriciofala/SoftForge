@@ -13,9 +13,22 @@ from sqlalchemy.ext.asyncio import AsyncSession
 import src.core.database as core_db
 from src.core.database import get_db
 from src.core.errors import ForbiddenException
+from src.core.ratelimit import check_rate_limit
 from src.slices.apikeys.dependencies import get_current_api_key
 from src.slices.auth.dependencies import get_current_user
 from src.slices.auth.models import User
+from src.slices.conversa.calls_service import (
+    accept_call,
+    confirm_call_offer_and_request_handoff,
+    create_call_offer,
+    end_call,
+    exchange_call_sdp,
+    list_calls,
+    mute_call,
+    reconcile_orphaned_calls,
+    reject_call,
+    start_outbound_call,
+)
 from src.slices.conversa.events_bus import subscribe_conversa_events
 from src.slices.conversa.schemas import (
     ConversaAgentConfigResponse,
@@ -24,6 +37,17 @@ from src.slices.conversa.schemas import (
     ConversaBookingCreate,
     ConversaBookingResponse,
     ConversaBookingUpdate,
+    ConversaCallAcceptRequest,
+    ConversaCallActionResponse,
+    ConversaCallEndRequest,
+    ConversaCallMuteRequest,
+    ConversaCallOfferConfirmRequest,
+    ConversaCallOfferCreateRequest,
+    ConversaCallOfferResponse,
+    ConversaCallOutboundRequest,
+    ConversaCallReconcileResponse,
+    ConversaCallResponse,
+    ConversaCallSDPRequest,
     ConversaCapiEventCreate,
     ConversaCapiEventResponse,
     ConversaChannelCreate,
@@ -1832,6 +1856,21 @@ async def stream_conversa_events_endpoint(
     async def event_generator() -> AsyncIterator[str]:
         ready_payload = json.dumps({"workspace_id": str(workspace_id)})
         yield f"event: ready\ndata: {ready_payload}\n\n"
+        try:
+            async with core_db.AsyncSessionLocal() as snap_session:
+                active_calls = await list_calls(
+                    snap_session,
+                    workspace_id,
+                    active_only=True,
+                    limit=50,
+                )
+            snapshot_payload = json.dumps(
+                {"calls": [c.model_dump(mode="json") for c in active_calls]},
+                default=str,
+            )
+            yield f"event: call.snapshot\ndata: {snapshot_payload}\n\n"
+        except Exception:
+            pass
         if once and max_events is None:
             return
 
@@ -1959,6 +1998,193 @@ async def delete_message_template_endpoint(
 ) -> None:
     _ = membership
     await delete_message_template(session, workspace_id, template_id)
+
+
+# =========================================================================
+# 11. Chamadas de Voz WhatsApp 1:1 (`/workspaces/{workspace_id}/conversa/calls`)
+# =========================================================================
+
+
+@router.get(
+    "/workspaces/{workspace_id}/conversa/calls",
+    response_model=list[ConversaCallResponse],
+    summary="Listar chamadas de voz 1:1 do workspace (ativas ou histórico)",
+    dependencies=[Depends(check_rate_limit(requests=120, window_seconds=60, by="auto", action="conversa_calls_list"))],
+)
+async def list_voice_calls_endpoint(
+    workspace_id: uuid.UUID,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+    active_only: bool = Query(default=False),
+    thread_id: uuid.UUID | None = Query(default=None),
+    limit: int = Query(default=50, ge=1, le=200),
+) -> list[ConversaCallResponse]:
+    _ = membership
+    return await list_calls(
+        session,
+        workspace_id,
+        active_only=active_only,
+        thread_id=thread_id,
+        limit=limit,
+    )
+
+
+@router.post(
+    "/workspaces/{workspace_id}/conversa/calls/outbound",
+    response_model=ConversaCallActionResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Iniciar chamada de voz 1:1 de saída para um contato da conversa",
+    dependencies=[Depends(check_rate_limit(requests=30, window_seconds=60, by="auto", action="conversa_calls_outbound"))],
+)
+async def start_outbound_voice_call_endpoint(
+    workspace_id: uuid.UUID,
+    req: ConversaCallOutboundRequest,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
+    current_user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> ConversaCallActionResponse:
+    _ = membership
+    return await start_outbound_call(session, workspace_id, current_user.id, req)
+
+
+@router.post(
+    "/workspaces/{workspace_id}/conversa/calls/offers",
+    response_model=ConversaCallOfferResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Criar oferta de chamada de voz (Passo 1 do fluxo de confirmação IA)",
+    dependencies=[Depends(check_rate_limit(requests=60, window_seconds=60, by="auto", action="conversa_calls_offer"))],
+)
+async def create_voice_call_offer_endpoint(
+    workspace_id: uuid.UUID,
+    req: ConversaCallOfferCreateRequest,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> ConversaCallOfferResponse:
+    _ = membership
+    return await create_call_offer(session, workspace_id, req)
+
+
+@router.post(
+    "/workspaces/{workspace_id}/conversa/calls/offers/{offer_id}/confirm",
+    response_model=ConversaCallResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Confirmar oferta de chamada e solicitar handoff assistido para operador (Passo 2)",
+    dependencies=[Depends(check_rate_limit(requests=60, window_seconds=60, by="auto", action="conversa_calls_offer_confirm"))],
+)
+async def confirm_voice_call_offer_endpoint(
+    workspace_id: uuid.UUID,
+    offer_id: uuid.UUID,
+    req: ConversaCallOfferConfirmRequest,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> ConversaCallResponse:
+    _ = membership
+    return await confirm_call_offer_and_request_handoff(session, workspace_id, offer_id, req)
+
+
+@router.post(
+    "/workspaces/{workspace_id}/conversa/calls/reconcile",
+    response_model=ConversaCallReconcileResponse,
+    summary="Reconciliar chamadas órfãs com o estado vivo do gateway WhatsApp",
+    dependencies=[Depends(check_rate_limit(requests=20, window_seconds=60, by="auto", action="conversa_calls_reconcile"))],
+)
+async def reconcile_voice_calls_endpoint(
+    workspace_id: uuid.UUID,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> ConversaCallReconcileResponse:
+    _ = membership
+    return await reconcile_orphaned_calls(session, workspace_id=workspace_id)
+
+
+@router.post(
+    "/workspaces/{workspace_id}/conversa/calls/{call_id}/accept",
+    response_model=ConversaCallActionResponse,
+    summary="Aceitar chamada entrante ou assumir handoff IA (trava otimista de primeiro-a-atender)",
+    dependencies=[Depends(check_rate_limit(requests=60, window_seconds=60, by="auto", action="conversa_calls_accept"))],
+)
+async def accept_voice_call_endpoint(
+    workspace_id: uuid.UUID,
+    call_id: uuid.UUID,
+    req: ConversaCallAcceptRequest,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
+    current_user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> ConversaCallActionResponse:
+    _ = membership
+    return await accept_call(session, workspace_id, current_user.id, call_id, req)
+
+
+@router.post(
+    "/workspaces/{workspace_id}/conversa/calls/{call_id}/reject",
+    response_model=ConversaCallResponse,
+    summary="Recusar chamada de voz entrante ou cancelar handoff IA",
+    dependencies=[Depends(check_rate_limit(requests=60, window_seconds=60, by="auto", action="conversa_calls_reject"))],
+)
+async def reject_voice_call_endpoint(
+    workspace_id: uuid.UUID,
+    call_id: uuid.UUID,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
+    current_user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_db)],
+    req: ConversaCallEndRequest | None = None,
+) -> ConversaCallResponse:
+    _ = membership
+    return await reject_call(session, workspace_id, current_user.id, call_id, req)
+
+
+@router.post(
+    "/workspaces/{workspace_id}/conversa/calls/{call_id}/end",
+    response_model=ConversaCallResponse,
+    summary="Encerrar chamada de voz ativa",
+    dependencies=[Depends(check_rate_limit(requests=60, window_seconds=60, by="auto", action="conversa_calls_end"))],
+)
+async def end_voice_call_endpoint(
+    workspace_id: uuid.UUID,
+    call_id: uuid.UUID,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
+    current_user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_db)],
+    req: ConversaCallEndRequest | None = None,
+) -> ConversaCallResponse:
+    _ = membership
+    return await end_call(session, workspace_id, current_user.id, call_id, req)
+
+
+@router.post(
+    "/workspaces/{workspace_id}/conversa/calls/{call_id}/sdp",
+    response_model=ConversaCallActionResponse,
+    summary="Trocar ou renegociar oferta SDP WebRTC com o gateway WhatsApp",
+    dependencies=[Depends(check_rate_limit(requests=60, window_seconds=60, by="auto", action="conversa_calls_sdp"))],
+)
+async def exchange_voice_call_sdp_endpoint(
+    workspace_id: uuid.UUID,
+    call_id: uuid.UUID,
+    req: ConversaCallSDPRequest,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
+    current_user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> ConversaCallActionResponse:
+    is_admin = membership.role in (WorkspaceRole.ADMIN, WorkspaceRole.OWNER)
+    return await exchange_call_sdp(session, workspace_id, current_user.id, is_admin, call_id, req)
+
+
+@router.post(
+    "/workspaces/{workspace_id}/conversa/calls/{call_id}/mute",
+    response_model=ConversaCallResponse,
+    summary="Alternar microfone mudo em chamada de voz ativa",
+    dependencies=[Depends(check_rate_limit(requests=60, window_seconds=60, by="auto", action="conversa_calls_mute"))],
+)
+async def mute_voice_call_endpoint(
+    workspace_id: uuid.UUID,
+    call_id: uuid.UUID,
+    req: ConversaCallMuteRequest,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
+    current_user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> ConversaCallResponse:
+    is_admin = membership.role in (WorkspaceRole.ADMIN, WorkspaceRole.OWNER)
+    return await mute_call(session, workspace_id, current_user.id, is_admin, call_id, req)
 
 
 

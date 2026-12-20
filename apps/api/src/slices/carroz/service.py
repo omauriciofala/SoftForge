@@ -17,7 +17,7 @@ from urllib.parse import urljoin, urlparse, urlunparse
 
 import httpx
 from PIL import Image, ImageOps, UnidentifiedImageError
-from sqlalchemy import case, exists, func, select
+from sqlalchemy import case, exists, func, or_, select, update
 from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -40,6 +40,7 @@ from src.slices.carroz.extractors import (
 )
 from src.slices.carroz.models import (
     CarrozExternalSource,
+    CarrozExternalSyncEvent,
     CarrozLead,
     CarrozProposal,
     CarrozSale,
@@ -55,6 +56,10 @@ from src.slices.carroz.normalization import (
 )
 from src.slices.carroz.schemas import (
     CarrozAdminStoreRow,
+    CarrozCatalogSyncDiffItem,
+    CarrozCatalogSyncDiffResponse,
+    CarrozCatalogSyncDiffSourceSummary,
+    CarrozCatalogSyncDiffSummary,
     CarrozExternalFeedPreviewItem,
     CarrozExternalFeedTestResponse,
     CarrozExternalPhotoBackfillResponse,
@@ -2626,6 +2631,8 @@ def map_external_source_to_response(
         sync_status=source.sync_status,
         sync_error=source.sync_error,
         last_synced_at=source.last_synced_at,
+        previous_synced_at=source.previous_synced_at,
+        last_sync_run_id=source.last_sync_run_id,
         vehicles_count=int(source.vehicles_count or 0),
         is_own_stock=bool(source.is_own_stock),
         auto_sync_daily=bool(source.auto_sync_daily),
@@ -3141,6 +3148,7 @@ async def _apply_extracted_catalog_to_source(
     seen_ids: list[str] = []
     photos_added_total = 0
     photo_failures = 0
+    sync_run_id = uuid.uuid4()
     for idx, item in enumerate(catalog.vehicles, start=1):
         if check_cancellation:
             live_status = (
@@ -3177,6 +3185,7 @@ async def _apply_extracted_catalog_to_source(
                     "photo_urls": item.photo_urls,
                 },
                 actor_user_id=actor_user_id,
+                sync_run_id=sync_run_id,
             )
             photos_added_total += int(added_cnt or 0)
             photo_failures += int(failed_cnt or 0)
@@ -3207,6 +3216,7 @@ async def _apply_extracted_catalog_to_source(
         complete_scan=True,
         sync_status="synced",
         sync_error=sync_warn,
+        sync_run_id=sync_run_id,
     )
     await session.commit()
     return {
@@ -3724,6 +3734,7 @@ async def upsert_external_vehicle(
     payload: dict[str, Any],
     *,
     actor_user_id: uuid.UUID | None = None,
+    sync_run_id: uuid.UUID | None = None,
 ) -> tuple[CarrozVehicle, bool, int, int, list[str]]:
     source = await get_external_source(session, workspace_id, source_id)
     ext_id = str(payload.get("external_id") or "").strip()[:160]
@@ -3805,6 +3816,8 @@ async def upsert_external_vehicle(
                     break
 
     created = False
+    previous_price_cents = int(vehicle.asking_price_cents or 0) if vehicle is not None else 0
+    effective_run_id = sync_run_id or uuid.uuid4()
 
     if vehicle is None:
         created = True
@@ -3843,6 +3856,20 @@ async def upsert_external_vehicle(
         )
         session.add(vehicle)
         await session.flush()
+        session.add(
+            CarrozExternalSyncEvent(
+                workspace_id=workspace_id,
+                store_id=source.store_id,
+                external_source_id=source.id,
+                vehicle_id=vehicle.id,
+                sync_run_id=effective_run_id,
+                event_type="added",
+                previous_price_cents=None,
+                new_price_cents=asking_price_cents or None,
+                detected_at=now,
+            )
+        )
+        await session.flush()
     else:
         vehicle.brand = brand
         vehicle.model = model
@@ -3878,6 +3905,24 @@ async def upsert_external_vehicle(
         if vehicle.published_at is None:
             vehicle.published_at = now
         session.add(vehicle)
+        if (
+            previous_price_cents > 0
+            and asking_price_cents > 0
+            and previous_price_cents != asking_price_cents
+        ):
+            session.add(
+                CarrozExternalSyncEvent(
+                    workspace_id=workspace_id,
+                    store_id=source.store_id,
+                    external_source_id=source.id,
+                    vehicle_id=vehicle.id,
+                    sync_run_id=effective_run_id,
+                    event_type="price_changed",
+                    previous_price_cents=previous_price_cents,
+                    new_price_cents=asking_price_cents,
+                    detected_at=now,
+                )
+            )
         await session.flush()
 
     loaded_vehicle = await _load_vehicle_or_404(session, workspace_id, vehicle.id)
@@ -4230,11 +4275,14 @@ async def reconcile_external_source(
     complete_scan: bool = True,
     sync_status: str = "synced",
     sync_error: str | None = None,
+    sync_run_id: uuid.UUID | None = None,
 ) -> dict[str, Any]:
     source = await get_external_source(session, workspace_id, source_id)
     seen_clean = {str(x).strip() for x in (seen_external_ids or []) if str(x).strip()}
     marked_sold = 0
     mass_drop_blocked = False
+    now = datetime.now(UTC)
+    effective_run_id = sync_run_id or uuid.uuid4()
 
     if complete_scan and sync_status == "synced" and len(seen_clean) > 0:
         active_vehicles = (
@@ -4259,6 +4307,19 @@ async def reconcile_external_source(
             for veh in missing_vehicles:
                 veh.status = "sold"
                 session.add(veh)
+                session.add(
+                    CarrozExternalSyncEvent(
+                        workspace_id=workspace_id,
+                        store_id=source.store_id,
+                        external_source_id=source.id,
+                        vehicle_id=veh.id,
+                        sync_run_id=effective_run_id,
+                        event_type="removed_sold",
+                        previous_price_cents=int(veh.asking_price_cents or 0) or None,
+                        new_price_cents=None,
+                        detected_at=now,
+                    )
+                )
                 marked_sold += 1
             await session.flush()
 
@@ -4266,9 +4327,28 @@ async def reconcile_external_source(
     source.sync_status = sync_status
     source.sync_error = sync_error.strip() if sync_error else None
     source.sync_stage = None
-    source.sync_heartbeat_at = datetime.now(UTC)
+    source.sync_heartbeat_at = now
     if sync_status == "synced":
-        source.last_synced_at = datetime.now(UTC)
+        prev_run_id = source.last_sync_run_id
+        if sync_run_id is None:
+            since_ref = _ensure_utc(source.sync_started_at or source.last_synced_at) or (
+                now - timedelta(minutes=30)
+            )
+            upd = (
+                update(CarrozExternalSyncEvent)
+                .where(
+                    CarrozExternalSyncEvent.external_source_id == source.id,
+                    CarrozExternalSyncEvent.detected_at >= since_ref,
+                )
+                .values(sync_run_id=effective_run_id)
+            )
+            if prev_run_id is not None:
+                upd = upd.where(CarrozExternalSyncEvent.sync_run_id != prev_run_id)
+            await session.execute(upd)
+        if source.last_synced_at is not None:
+            source.previous_synced_at = source.last_synced_at
+        source.last_synced_at = now
+        source.last_sync_run_id = effective_run_id
     session.add(source)
 
     dev_task_status: str | None = None
@@ -4388,3 +4468,283 @@ async def sweep_daily_external_syncs(session: AsyncSession) -> dict[str, int]:
         enqueued += 1
     await session.flush()
     return {"enqueued": enqueued}
+
+
+async def get_catalog_sync_diff(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    *,
+    window: str = "last_sync",
+    event_type: str = "all",
+    origin: str = "all",
+    source_id: uuid.UUID | None = None,
+    include_financials: bool = True,
+) -> CarrozCatalogSyncDiffResponse:
+    """Retorna painel completo de diferenças das sincronizações (novos, preço e vendidos)."""
+    valid_window = window if window in ("last_sync", "24h", "7d", "30d") else "last_sync"
+    all_sources = list(
+        (
+            await session.execute(
+                select(CarrozExternalSource)
+                .where(CarrozExternalSource.workspace_id == workspace_id)
+                .order_by(CarrozExternalSource.is_own_stock.desc(), CarrozExternalSource.name.asc())
+            )
+        )
+        .scalars()
+        .all()
+    )
+
+    target_sources = [
+        src
+        for src in all_sources
+        if (origin != "own" or src.is_own_stock)
+        and (origin != "external" or not src.is_own_stock)
+        and (source_id is None or src.id == source_id)
+    ]
+
+    if not target_sources:
+        return CarrozCatalogSyncDiffResponse(
+            summary=CarrozCatalogSyncDiffSummary(window=valid_window),  # type: ignore[arg-type]
+            sources=[],
+            items=[],
+        )
+
+    source_map = {src.id: src for src in target_sources}
+    now = datetime.now(UTC)
+    window_delta_map = {
+        "24h": timedelta(hours=24),
+        "7d": timedelta(days=7),
+        "30d": timedelta(days=30),
+    }
+
+    events: list[CarrozExternalSyncEvent] = []
+    if valid_window == "last_sync":
+        run_pairs = [
+            (src.id, src.last_sync_run_id)
+            for src in target_sources
+            if src.last_sync_run_id is not None
+        ]
+        if run_pairs:
+            run_conds = [
+                (CarrozExternalSyncEvent.external_source_id == sid)
+                & (CarrozExternalSyncEvent.sync_run_id == rid)
+                for sid, rid in run_pairs
+            ]
+            events = list(
+                (
+                    await session.execute(
+                        select(CarrozExternalSyncEvent)
+                        .options(
+                            selectinload(CarrozExternalSyncEvent.vehicle).selectinload(
+                                CarrozVehicle.photos
+                            ),
+                            selectinload(CarrozExternalSyncEvent.vehicle).selectinload(
+                                CarrozVehicle.costs
+                            ),
+                            selectinload(CarrozExternalSyncEvent.vehicle).selectinload(
+                                CarrozVehicle.external_source
+                            ),
+                        )
+                        .where(
+                            CarrozExternalSyncEvent.workspace_id == workspace_id,
+                            or_(*run_conds),
+                        )
+                        .order_by(CarrozExternalSyncEvent.detected_at.desc())
+                    )
+                )
+                .scalars()
+                .all()
+            )
+        fallback_sources = [
+            src
+            for src in target_sources
+            if src.last_sync_run_id is None and src.last_synced_at is not None
+        ]
+    else:
+        since_dt = now - window_delta_map[valid_window]
+        target_ids = list(source_map.keys())
+        events = list(
+            (
+                await session.execute(
+                    select(CarrozExternalSyncEvent)
+                    .options(
+                        selectinload(CarrozExternalSyncEvent.vehicle).selectinload(
+                            CarrozVehicle.photos
+                        ),
+                        selectinload(CarrozExternalSyncEvent.vehicle).selectinload(
+                            CarrozVehicle.costs
+                        ),
+                        selectinload(CarrozExternalSyncEvent.vehicle).selectinload(
+                            CarrozVehicle.external_source
+                        ),
+                    )
+                    .where(
+                        CarrozExternalSyncEvent.workspace_id == workspace_id,
+                        CarrozExternalSyncEvent.external_source_id.in_(target_ids),
+                        CarrozExternalSyncEvent.detected_at >= since_dt,
+                    )
+                    .order_by(CarrozExternalSyncEvent.detected_at.desc())
+                )
+            )
+            .scalars()
+            .all()
+        )
+        sources_with_events = {ev.external_source_id for ev in events}
+        fallback_sources = [
+            src
+            for src in target_sources
+            if src.last_sync_run_id is None and src.id not in sources_with_events
+        ]
+
+    raw_items: list[CarrozCatalogSyncDiffItem] = []
+    seen_fallback_pairs: set[tuple[uuid.UUID, str]] = {
+        (ev.vehicle_id, ev.event_type) for ev in events
+    }
+
+    for ev in events:
+        if ev.vehicle is None or ev.external_source_id not in source_map:
+            continue
+        src = source_map[ev.external_source_id]
+        ev_type = ev.event_type if ev.event_type in ("added", "price_changed", "removed_sold") else "added"
+        prev_c = ev.previous_price_cents
+        new_c = ev.new_price_cents
+        delta_c: int | None = None
+        delta_pct: float | None = None
+        if ev_type == "price_changed" and prev_c is not None and new_c is not None and prev_c > 0:
+            delta_c = new_c - prev_c
+            delta_pct = round((delta_c / prev_c) * 100.0, 2)
+        raw_items.append(
+            CarrozCatalogSyncDiffItem(
+                id=str(ev.id),
+                event_type=ev_type,  # type: ignore[arg-type]
+                detected_at=_ensure_utc(ev.detected_at) or now,
+                source_id=src.id,
+                source_name=src.name or src.source_url,
+                is_own_stock=bool(src.is_own_stock),
+                previous_price_cents=prev_c,
+                new_price_cents=new_c,
+                price_delta_cents=delta_c,
+                price_delta_percent=delta_pct,
+                vehicle=map_vehicle_to_response(ev.vehicle, include_financials=include_financials),
+            )
+        )
+
+    # Fallback Dia 1: vitrines sincronizadas antes desta migração (sem last_sync_run_id ainda)
+    if fallback_sources:
+        fb_conds = []
+        for src in fallback_sources:
+            if valid_window == "last_sync" and src.last_synced_at is not None:
+                ref_dt = (_ensure_utc(src.last_synced_at) or now) - timedelta(hours=2)
+            else:
+                ref_dt = now - window_delta_map.get(valid_window, timedelta(days=7))
+            fb_conds.append(
+                (CarrozVehicle.external_source_id == src.id) & (CarrozVehicle.created_at >= ref_dt)
+            )
+        if fb_conds:
+            fb_vehicles = (
+                await session.execute(
+                    select(CarrozVehicle)
+                    .options(
+                        selectinload(CarrozVehicle.photos),
+                        selectinload(CarrozVehicle.costs),
+                        selectinload(CarrozVehicle.external_source),
+                    )
+                    .where(
+                        CarrozVehicle.workspace_id == workspace_id,
+                        CarrozVehicle.status != "sold",
+                        or_(*fb_conds),
+                    )
+                    .order_by(CarrozVehicle.created_at.desc())
+                )
+            ).scalars().all()
+            for veh in fb_vehicles:
+                if veh.external_source_id is None or veh.external_source_id not in source_map:
+                    continue
+                if (veh.id, "added") in seen_fallback_pairs:
+                    continue
+                seen_fallback_pairs.add((veh.id, "added"))
+                src = source_map[veh.external_source_id]
+                raw_items.append(
+                    CarrozCatalogSyncDiffItem(
+                        id=f"fallback-{veh.id}",
+                        event_type="added",
+                        detected_at=_ensure_utc(veh.created_at) or now,
+                        source_id=src.id,
+                        source_name=src.name or src.source_url,
+                        is_own_stock=bool(src.is_own_stock),
+                        previous_price_cents=None,
+                        new_price_cents=int(veh.asking_price_cents or 0) or None,
+                        price_delta_cents=None,
+                        price_delta_percent=None,
+                        vehicle=map_vehicle_to_response(
+                            veh, include_financials=include_financials
+                        ),
+                    )
+                )
+
+    raw_items.sort(key=lambda item: item.detected_at, reverse=True)
+
+    counts_by_source: dict[uuid.UUID, dict[str, int]] = {
+        src.id: {"added": 0, "price_changed": 0, "removed_sold": 0}
+        for src in all_sources
+    }
+    added_count = 0
+    price_changed_count = 0
+    removed_sold_count = 0
+    for item in raw_items:
+        bucket = counts_by_source.setdefault(
+            item.source_id, {"added": 0, "price_changed": 0, "removed_sold": 0}
+        )
+        bucket[item.event_type] += 1
+        if item.event_type == "added":
+            added_count += 1
+        elif item.event_type == "price_changed":
+            price_changed_count += 1
+        elif item.event_type == "removed_sold":
+            removed_sold_count += 1
+
+    filtered_items = (
+        [item for item in raw_items if item.event_type == event_type]
+        if event_type in ("added", "price_changed", "removed_sold")
+        else raw_items
+    )
+
+    latest_synced = max(
+        (
+            dt
+            for src in target_sources
+            if src.last_synced_at is not None
+            for dt in [_ensure_utc(src.last_synced_at)]
+            if dt is not None
+        ),
+        default=None,
+    )
+    source_summaries = [
+        CarrozCatalogSyncDiffSourceSummary(
+            id=src.id,
+            name=src.name or src.source_url,
+            is_own_stock=bool(src.is_own_stock),
+            last_synced_at=src.last_synced_at,
+            previous_synced_at=src.previous_synced_at,
+            added_count=counts_by_source[src.id]["added"],
+            price_changed_count=counts_by_source[src.id]["price_changed"],
+            removed_sold_count=counts_by_source[src.id]["removed_sold"],
+            total_changes=sum(counts_by_source[src.id].values()),
+        )
+        for src in all_sources
+        if (origin != "own" or src.is_own_stock) and (origin != "external" or not src.is_own_stock)
+    ]
+
+    return CarrozCatalogSyncDiffResponse(
+        summary=CarrozCatalogSyncDiffSummary(
+            window=valid_window,  # type: ignore[arg-type]
+            added_count=added_count,
+            price_changed_count=price_changed_count,
+            removed_sold_count=removed_sold_count,
+            total_changes=added_count + price_changed_count + removed_sold_count,
+            sources_count=len(target_sources),
+            latest_synced_at=latest_synced,
+        ),
+        sources=source_summaries,
+        items=filtered_items,
+    )

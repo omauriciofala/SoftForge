@@ -2,7 +2,18 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint, Uuid
+from sqlalchemy import (
+    JSON,
+    Boolean,
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+    Uuid,
+)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from src.core.database import Base
@@ -104,6 +115,7 @@ class ConversaFavoriteFolder(Base):
         server_default="0",
         nullable=False,
     )
+
 
 
 class ConversaContact(Base):
@@ -791,6 +803,27 @@ class ConversaAgentConfig(Base):
     external_bot_enabled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     external_bot_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
     external_bot_token_last4: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    voice_call_tool_enabled: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default="false", nullable=False
+    )
+    voice_call_require_customer_reply: Mapped[bool] = mapped_column(
+        Boolean, default=True, server_default="true", nullable=False
+    )
+    voice_call_offer_ttl_minutes: Mapped[int] = mapped_column(
+        Integer, default=15, server_default="15", nullable=False
+    )
+    voice_call_offer_prompt: Mapped[str] = mapped_column(
+        Text,
+        default="Posso pedir para um especialista da nossa equipe te ligar por voz agora no WhatsApp?",
+        server_default="Posso pedir para um especialista da nossa equipe te ligar por voz agora no WhatsApp?",
+        nullable=False,
+    )
+    voice_call_trigger_keywords: Mapped[list[str]] = mapped_column(
+        JSON,
+        default=list,
+        server_default="[]",
+        nullable=False,
+    )
 
 
 class ConversaLabRun(Base):
@@ -1075,6 +1108,176 @@ class ConversaMessageTemplate(Base):
         default=0,
         server_default="0",
         nullable=False,
+    )
+
+
+# =========================================================================
+# 13. Chamadas de Voz WhatsApp 1:1 & Ofertas do Agente IA (`conversa_calls`)
+# =========================================================================
+
+
+class ConversaCallOffer(Base):
+    """Oferta de chamada de voz registrada pelo Agente IA aguardando confirmação explícita do cliente."""
+
+    __tablename__ = "conversa_call_offers"
+    __table_args__ = (
+        Index("ix_conversa_call_offers_ws_status", "workspace_id", "status"),
+    )
+
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    thread_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("conversa_threads.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    contact_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("conversa_contacts.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    status: Mapped[str] = mapped_column(
+        String(32),
+        default="pending_confirmation",
+        server_default="pending_confirmation",
+        index=True,
+        nullable=False,
+    )  # pending_confirmation | consumed | expired | cancelled
+    reason: Mapped[str] = mapped_column(String(500), nullable=False)
+    summary: Mapped[str | None] = mapped_column(Text, nullable=True)
+    message_to_customer: Mapped[str | None] = mapped_column(Text, nullable=True)
+    offered_by: Mapped[str] = mapped_column(
+        String(60),
+        default="ai_agent",
+        server_default="ai_agent",
+        nullable=False,
+    )
+    offered_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(UTC),
+        index=True,
+        nullable=False,
+    )
+    expires_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        index=True,
+        nullable=False,
+    )
+    confirmed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+    confirmation_evidence: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class ConversaCall(Base):
+    """Histórico e estado de chamadas de voz 1:1 do WhatsApp (sem gravação de áudio na v1)."""
+
+    __tablename__ = "conversa_calls"
+    __table_args__ = (
+        Index("ix_conversa_calls_ws_status", "workspace_id", "status"),
+        Index("ix_conversa_calls_ws_wa_call", "workspace_id", "whatsapp_call_id"),
+    )
+
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    instance_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        index=True,
+        nullable=True,
+    )
+    thread_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("conversa_threads.id", ondelete="SET NULL"),
+        index=True,
+        nullable=True,
+    )
+    contact_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("conversa_contacts.id", ondelete="SET NULL"),
+        index=True,
+        nullable=True,
+    )
+    operator_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        index=True,
+        nullable=True,
+    )
+    ai_offer_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("conversa_call_offers.id", ondelete="SET NULL"),
+        index=True,
+        nullable=True,
+    )
+    whatsapp_call_id: Mapped[str | None] = mapped_column(
+        String(140),
+        index=True,
+        nullable=True,
+    )
+    direction: Mapped[str] = mapped_column(
+        String(24),
+        index=True,
+        nullable=False,
+    )  # inbound | outbound | ai_handoff
+    status: Mapped[str] = mapped_column(
+        String(32),
+        default="ringing",
+        server_default="ringing",
+        index=True,
+        nullable=False,
+    )  # ringing | handoff_pending | connecting | active | reconnecting | ended | rejected | missed | failed
+    peer_jid: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    peer_phone: Mapped[str | None] = mapped_column(String(40), index=True, nullable=True)
+    peer_name: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    ai_reason: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    ai_summary: Mapped[str | None] = mapped_column(Text, nullable=True)
+    muted: Mapped[bool] = mapped_column(
+        Boolean,
+        default=False,
+        server_default="false",
+        nullable=False,
+    )
+    end_reason: Mapped[str | None] = mapped_column(String(60), nullable=True)
+    duration_seconds: Mapped[int] = mapped_column(
+        Integer,
+        default=0,
+        server_default="0",
+        nullable=False,
+    )
+    telemetry_json: Mapped[dict[str, Any]] = mapped_column(
+        JSON,
+        default=dict,
+        server_default="{}",
+        nullable=False,
+    )
+    started_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(UTC),
+        index=True,
+        nullable=False,
+    )
+    answered_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+    ended_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+    timeline_message_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        nullable=True,
     )
 
 

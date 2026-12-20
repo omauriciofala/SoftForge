@@ -81,6 +81,7 @@ function summarizeInstanceSettings(inst: WhatsAppInstance): string {
   }
   const extras: string[] = [readLabel];
   if (cfg.reject_calls) extras.push("Recusa chamadas");
+  if (cfg.enable_voice_calls) extras.push("Voz 1:1 ativa");
   if (cfg.auto_view_status) extras.push("Vê Status");
   if (cfg.always_online) extras.push("Sempre online");
   if (cfg.ignore_groups) extras.push("Ignora grupos");

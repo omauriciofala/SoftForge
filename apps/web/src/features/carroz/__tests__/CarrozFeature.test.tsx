@@ -4,9 +4,10 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "@/core/i18n";
 import { RouterProvider } from "@/core/router";
-import { carrozApi } from "../carrozApi";
+import { carrozApi, getCarrozStorefrontUrl } from "../carrozApi";
 import { CarrozView } from "../CarrozView";
 import { VehicleFormDrawer } from "../components/VehicleFormDrawer";
+import { SLICE_SETTINGS } from "../settings";
 
 const mockAuthState: {
   user: { id: string; full_name: string; email: string; is_superuser: boolean } | null;
@@ -913,5 +914,67 @@ describe("Carroz — App Interno SoftForge (sf-design) e Moderação Global SaaS
         screen.getByText(/Importação concluída: 21 veículo\(s\) processado\(s\)/i)
       ).toBeInTheDocument();
     });
+  });
+
+  it("resolve URL da vitrine por ambiente e exibe link para o Carroz no cabeçalho e no Drawer de configurações", async () => {
+    expect(getCarrozStorefrontUrl("dev-sf.redepronta.com")).toBe(
+      "https://dev-carroz.redepronta.com"
+    );
+    expect(getCarrozStorefrontUrl("sf.redepronta.com")).toBe("https://carroz.redepronta.com");
+
+    vi.spyOn(carrozApi, "getStore").mockResolvedValue({
+      id: "st-1",
+      workspace_id: "ws-carroz-1",
+      name: "Prime Motors",
+      slug: "prime-motors",
+      status: "active",
+      is_marketplace_visible: true,
+      created_at: "2026-12-14T10:00:00Z",
+      updated_at: "2026-12-14T10:00:00Z",
+    });
+    vi.spyOn(carrozApi, "listVehicles").mockResolvedValue([]);
+    vi.spyOn(carrozApi, "listExternalSources").mockResolvedValue([]);
+    vi.spyOn(carrozApi, "listLeads").mockResolvedValue([]);
+    vi.spyOn(carrozApi, "listProposals").mockResolvedValue([]);
+    vi.spyOn(carrozApi, "listSales").mockResolvedValue([]);
+
+    renderWithProviders(<CarrozView />, "/carroz/painel");
+
+    const headerLink = await screen.findByRole("link", { name: /Abrir Vitrine Carroz/i });
+    expect(headerLink).toHaveAttribute("href", "https://carroz.redepronta.com");
+    expect(headerLink).toHaveAttribute("target", "_blank");
+
+    // Card no Drawer (engrenagem)
+    cleanup();
+    const copySpy = vi.fn().mockResolvedValue(undefined);
+    const block = SLICE_SETTINGS.renderTopBlocks?.({
+      sliceId: "carroz",
+      sliceLabel: "Carroz",
+      sliceSlug: "carroz/painel",
+      workspaceId: "ws-carroz-1",
+      workspaceName: "Prime Motors",
+      workspaceSlug: "prime-motors",
+      userRole: "owner",
+      customParams: {},
+      setCustomParams: vi.fn(),
+      saving: false,
+      activeCustomModalKey: null,
+      openCustomModal: vi.fn(),
+      closeModal: vi.fn(),
+      openParametersModal: vi.fn(),
+      closeDrawer: vi.fn(),
+      navigate: vi.fn(),
+      persistSettingsAndCloseModal: vi.fn().mockResolvedValue(undefined),
+      copyToClipboard: copySpy,
+    });
+    renderWithProviders(<>{block}</>, "/carroz/painel");
+
+    expect(screen.getByText("Vitrine / Marketplace Carroz")).toBeInTheDocument();
+    const drawerOpenLink = screen.getByRole("link", { name: /^Abrir$/i });
+    expect(drawerOpenLink).toHaveAttribute("href", "https://carroz.redepronta.com");
+    expect(drawerOpenLink).toHaveAttribute("target", "_blank");
+
+    fireEvent.click(screen.getByRole("button", { name: /Copiar link/i }));
+    expect(copySpy).toHaveBeenCalledWith("https://carroz.redepronta.com", "Link do Carroz");
   });
 });

@@ -19,6 +19,7 @@ import {
   IconLayoutSidebarRightExpand,
   IconLink,
   IconMessagePlus,
+  IconPhoneCall,
   IconPhoto,
   IconPlus,
   IconRefresh,
@@ -162,6 +163,7 @@ import {
 } from "@/features/conversa_favorites/conversaFavoritesApi";
 import { useSafeCurrentAgentName } from "@/features/conversa_inbox/conversaMessageTemplatesApi";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
+import { startOutboundCall, useVoiceCallsState } from "./voice/voiceCallsStore";
 import { cn } from "@/lib/utils";
 
 // customShellLayout: true (definido em ./meta.ts)
@@ -1325,6 +1327,7 @@ export const ConversaInboxView: React.FC<ConversaInboxViewProps> = ({
     activeWorkspace && activeWorkspace.role !== "viewer"
   );
   useExclusiveMediaPlayback();
+  const voiceState = useVoiceCallsState();
 
   const [threads, setThreads] = useState<ConversaThreadItem[]>([]);
   const [activeContact, setActiveContact] = useState<ConversaContactItem | null>(null);
@@ -3296,6 +3299,35 @@ export const ConversaInboxView: React.FC<ConversaInboxViewProps> = ({
                     </div>
                   );
                 })()}
+
+                {isOpenRealThread &&
+                (activeThread.channel === "whatsapp" ||
+                  activeThread.channel === "whatsapp_cloud") &&
+                activeWorkspace?.role !== "viewer" ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    data-testid="inbox-thread-call-button"
+                    disabled={
+                      !voiceState.voiceEnabled ||
+                      Boolean(voiceState.activeCall) ||
+                      voiceState.busyAction === "outbound"
+                    }
+                    onClick={() => void startOutboundCall(activeThread.id)}
+                    title={
+                      voiceState.activeCall
+                        ? "Você já está em uma chamada ativa"
+                        : voiceState.voiceEnabled
+                          ? "Iniciar chamada de voz WhatsApp 1:1"
+                          : "Habilite Chamadas de Voz nas configurações da instância WhatsApp"
+                    }
+                    className="h-8 text-xs"
+                  >
+                    <IconPhoneCall className="mr-1 h-3.5 w-3.5" stroke={1.75} />
+                    Ligar
+                  </Button>
+                ) : null}
 
                 {!isFavoriteMode && (
                   <Button

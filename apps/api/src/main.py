@@ -29,6 +29,19 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, Any]:
         f"Iniciando {settings.PROJECT_NAME} v{settings.VERSION} no ambiente '{settings.ENVIRONMENT}'"
     )
     await init_queue_pool()
+    if os.getenv("TESTING") != "1":
+        try:
+            from src.core.database import AsyncSessionLocal
+            from src.slices.conversa.calls_service import reconcile_orphaned_calls
+
+            async with AsyncSessionLocal() as rec_session:
+                rec_res = await reconcile_orphaned_calls(rec_session)
+                if rec_res.reconciled_ids:
+                    logger.info(
+                        f"[ConversaCalls] {len(rec_res.reconciled_ids)} chamada(s) órfã(s) reconciliada(s) no boot."
+                    )
+        except Exception as exc:
+            logger.debug(f"[ConversaCalls] Reconciliação de boot ignorada: {exc}")
     yield
     logger.info("Encerrando conexões com fila e banco de dados...")
     await close_queue_pool()
