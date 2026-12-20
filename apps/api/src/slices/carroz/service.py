@@ -9,7 +9,9 @@ import os
 import posixpath
 import re
 import socket
+import unicodedata
 import uuid
+from collections.abc import Iterable, Sequence
 from datetime import UTC, date, datetime, timedelta
 from html.parser import HTMLParser
 from typing import Any
@@ -30,10 +32,12 @@ from src.slices.auth.service import create_tokens_for_user, create_user, get_use
 from src.slices.carroz.extractors import (
     HTTP_SUPPORTED_PLATFORMS,
     ExtractedCatalogResult,
+    ExtractedVehicleItem,
     FallbackToAgentRequired,
     FeedExtractionError,
     WafBlockedError,
     extract_assisted_content,
+    extract_olx_catalog_from_contents,
     fetch_and_extract_catalog,
     fetch_and_extract_feed,
     validate_public_http_url,
@@ -161,8 +165,10 @@ def _format_external_source_summary(
         city=source.city,
         state=source.state,
         source_url=source.source_url,
+        feed_url=source.feed_url,
         platform_hint=source.platform_hint,
         is_own_stock=bool(source.is_own_stock),
+        olx_seller_filter=source.olx_seller_filter,
     )
 
 
@@ -225,6 +231,9 @@ def map_vehicle_to_response(
         external_source_id=vehicle.external_source_id,
         external_id=vehicle.external_id,
         external_url=vehicle.external_url,
+        external_seller_name=vehicle.external_seller_name,
+        external_seller_type=vehicle.external_seller_type,
+        external_location=vehicle.external_location,
         last_seen_at=vehicle.last_seen_at,
         external_source_summary=_format_external_source_summary(ext_source),
         published_at=vehicle.published_at,
@@ -469,6 +478,8 @@ async def create_vehicle(
     )
     session.add(vehicle)
     await session.flush()
+    if vehicle.status != "sold":
+        await _suppress_matching_olx_vehicles(session, workspace_id, store.id, vehicle)
     return await _load_vehicle_or_404(session, workspace_id, vehicle.id)
 
 
@@ -509,6 +520,8 @@ async def update_vehicle(
 
     session.add(vehicle)
     await session.flush()
+    if vehicle.status != "sold":
+        await _suppress_matching_olx_vehicles(session, workspace_id, vehicle.store_id, vehicle)
     return await _load_vehicle_or_404(session, workspace_id, vehicle.id)
 
 
@@ -1420,6 +1433,12 @@ async def get_public_marketplace(
             CarrozStore.status == "active",
             CarrozStore.is_marketplace_visible.is_(True),
             CarrozVehicle.status == "available",
+            ~exists(
+                select(1).where(
+                    CarrozExternalSource.id == CarrozVehicle.external_source_id,
+                    CarrozExternalSource.platform_hint == "olx",
+                )
+            ),
         )
     )
 
@@ -1526,6 +1545,12 @@ async def get_public_store_detail(
                 .where(
                     CarrozVehicle.store_id == store.id,
                     CarrozVehicle.status == "available",
+                    ~exists(
+                        select(1).where(
+                            CarrozExternalSource.id == CarrozVehicle.external_source_id,
+                            CarrozExternalSource.platform_hint == "olx",
+                        )
+                    ),
                 )
                 .order_by(
                     has_photo_rank.asc(),
@@ -1565,6 +1590,12 @@ async def get_public_vehicle_detail(
                 CarrozVehicle.store_id == store.id,
                 CarrozVehicle.slug == vehicle_slug.strip().lower(),
                 CarrozVehicle.status == "available",
+                ~exists(
+                    select(1).where(
+                        CarrozExternalSource.id == CarrozVehicle.external_source_id,
+                        CarrozExternalSource.platform_hint == "olx",
+                    )
+                ),
             )
         )
     ).scalar_one_or_none()
@@ -2213,6 +2244,8 @@ def _normalize_optional_feed_url(raw: str | None) -> str | None:
 
 def _detect_platform_hint(url: str) -> str:
     lower = url.lower()
+    if "olx.com.br" in lower:
+        return "olx"
     if "/multipla" in lower:
         return "multipla"
     if "/veiculos" in lower:
@@ -2220,6 +2253,346 @@ def _detect_platform_hint(url: str) -> str:
     if "/estoque" in lower:
         return "autoconf"
     return "generic"
+
+
+_DEDUP_GENERIC_STORE_WORDS = frozenset(
+    {
+        "veiculos",
+        "veiculo",
+        "multimarcas",
+        "motors",
+        "motor",
+        "automoveis",
+        "automovel",
+        "seminovos",
+        "comercio",
+        "garagem",
+        "loja",
+        "revenda",
+        "ltda",
+        "eireli",
+        "me",
+        "epp",
+        "e",
+        "de",
+        "da",
+        "do",
+        "das",
+        "dos",
+    }
+)
+_DEDUP_VERSION_STOPWORDS = frozenset(
+    {
+        "flex",
+        "gasolina",
+        "etanol",
+        "alcool",
+        "manual",
+        "automatico",
+        "automatica",
+        "4p",
+        "2p",
+        "portas",
+        "completo",
+        "completa",
+        "unico",
+        "unica",
+        "dono",
+        "novo",
+        "nova",
+        "seminovo",
+        "seminova",
+        "carro",
+        "veiculo",
+        "ipva",
+        "pago",
+    }
+)
+
+
+def _normalize_dedup_text(value: str | None) -> str:
+    decomposed = unicodedata.normalize("NFKD", (value or "").strip())
+    ascii_only = "".join(ch for ch in decomposed if not unicodedata.combining(ch))
+    cleaned = re.sub(r"[^a-zA-Z0-9]+", " ", ascii_only).strip().lower()
+    return re.sub(r"\s+", " ", cleaned)
+
+
+def _extract_significant_version_tokens(text: str | None) -> set[str]:
+    norm = _normalize_dedup_text(text)
+    if not norm:
+        return set()
+    tokens: set[str] = set()
+    for match in re.finditer(r"\b(\d\.\d)\b", (text or "").lower()):
+        tokens.add(match.group(1))
+    for tok in norm.split():
+        if len(tok) < 2 or tok in _DEDUP_VERSION_STOPWORDS or re.fullmatch(r"(?:19|20)\d{2}", tok):
+            continue
+        tokens.add(tok)
+    return tokens
+
+
+def _extract_dealership_name_tokens(
+    names: Iterable[str],
+    *,
+    city_names: Iterable[str] = (),
+) -> list[str]:
+    blocked_city_roots = {_normalize_dedup_text(c) for c in city_names if _normalize_dedup_text(c)}
+    patterns: list[str] = []
+    seen: set[str] = set()
+    for raw in names:
+        norm_full = _normalize_dedup_text(raw)
+        if not norm_full or len(norm_full) < 4:
+            continue
+        if norm_full not in seen and norm_full not in blocked_city_roots:
+            seen.add(norm_full)
+            patterns.append(norm_full)
+
+        meaningful = [w for w in norm_full.split() if w not in _DEDUP_GENERIC_STORE_WORDS]
+        if meaningful:
+            root = " ".join(meaningful).strip()
+            if len(root) >= 4 and root not in blocked_city_roots and root not in seen:
+                seen.add(root)
+                patterns.append(root)
+            compact = "".join(meaningful)
+            if len(compact) >= 4 and compact not in blocked_city_roots and compact not in seen:
+                seen.add(compact)
+                patterns.append(compact)
+    return patterns
+
+
+def is_vehicle_fingerprint_match(
+    *,
+    cand_brand: str,
+    cand_model: str,
+    cand_version: str | None,
+    cand_mfg_year: int | None,
+    cand_mod_year: int | None,
+    cand_price_cents: int,
+    cand_km: int,
+    cand_color: str | None,
+    cand_plate: str | None,
+    existing: CarrozVehicle,
+) -> bool:
+    """Camada 3 de deduplicação: compara placa completa ou marca+modelo+ano + >=2 sinais fortes."""
+    plate_a = _normalize_full_brazilian_plate(cand_plate)
+    plate_b = _normalize_full_brazilian_plate(existing.plate)
+    if plate_a and plate_b and plate_a == plate_b:
+        return True
+
+    if normalize_vehicle_brand(cand_brand) != normalize_vehicle_brand(existing.brand):
+        return False
+    if normalize_vehicle_model(cand_model) != normalize_vehicle_model(existing.model):
+        return False
+
+    cand_years = {y for y in (cand_mfg_year, cand_mod_year) if y and y > 1900}
+    exist_years = {y for y in (existing.manufacture_year, existing.model_year) if y and y > 1900}
+    if not (cand_years & exist_years):
+        return False
+
+    signals = 0
+    if cand_price_cents > 0 and int(existing.asking_price_cents or 0) > 0:
+        exist_price = int(existing.asking_price_cents)
+        tol = max(250_000, int(max(cand_price_cents, exist_price) * 0.05))
+        if abs(cand_price_cents - exist_price) <= tol:
+            signals += 1
+
+    if cand_km > 0 and int(existing.mileage_km or 0) > 0:
+        if abs(cand_km - int(existing.mileage_km)) <= 2000:
+            signals += 1
+
+    norm_color_a = _normalize_dedup_text(cand_color)
+    norm_color_b = _normalize_dedup_text(existing.color)
+    if norm_color_a and norm_color_b:
+        if norm_color_a == norm_color_b or norm_color_a.split()[0] == norm_color_b.split()[0]:
+            signals += 1
+
+    ver_tokens_a = _extract_significant_version_tokens(cand_version)
+    ver_tokens_b = _extract_significant_version_tokens(existing.version)
+    if ver_tokens_a and ver_tokens_b and (ver_tokens_a & ver_tokens_b):
+        signals += 1
+
+    return signals >= 2
+
+
+def match_olx_duplicate_against_dealerships(
+    item: ExtractedVehicleItem,
+    dealership_vehicles: Sequence[CarrozVehicle],
+    dealership_name_tokens: Sequence[str],
+) -> str | None:
+    """Verifica Camada 2 (nome de garagem) e Camada 3 (assinatura de veículo) contra garagens."""
+    if dealership_name_tokens:
+        haystack = _normalize_dedup_text(
+            " ".join(
+                part
+                for part in (
+                    item.external_seller_name or "",
+                    item.description or "",
+                    item.version or "",
+                )
+                if part
+            )
+        )
+        if haystack:
+            for token in dealership_name_tokens:
+                if re.search(rf"(?:^|\s){re.escape(token)}(?:\s|$)", haystack):
+                    return "store_name"
+
+    for existing in dealership_vehicles:
+        if is_vehicle_fingerprint_match(
+            cand_brand=item.brand,
+            cand_model=item.model,
+            cand_version=item.version,
+            cand_mfg_year=item.manufacture_year,
+            cand_mod_year=item.model_year,
+            cand_price_cents=item.asking_price_cents,
+            cand_km=item.mileage_km,
+            cand_color=item.color,
+            cand_plate=item.plate,
+            existing=existing,
+        ):
+            return "vehicle_fingerprint"
+    return None
+
+
+async def _load_dealership_dedup_context(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    store_id: uuid.UUID,
+) -> tuple[list[CarrozVehicle], list[str]]:
+    store = await session.get(CarrozStore, store_id)
+    non_olx_sources = (
+        await session.execute(
+            select(CarrozExternalSource).where(
+                CarrozExternalSource.workspace_id == workspace_id,
+                CarrozExternalSource.store_id == store_id,
+                CarrozExternalSource.platform_hint != "olx",
+            )
+        )
+    ).scalars().all()
+    olx_source_ids = (
+        await session.execute(
+            select(CarrozExternalSource.id).where(
+                CarrozExternalSource.workspace_id == workspace_id,
+                CarrozExternalSource.store_id == store_id,
+                CarrozExternalSource.platform_hint == "olx",
+            )
+        )
+    ).scalars().all()
+
+    veh_stmt = select(CarrozVehicle).where(
+        CarrozVehicle.workspace_id == workspace_id,
+        CarrozVehicle.store_id == store_id,
+        CarrozVehicle.status != "sold",
+    )
+    if olx_source_ids:
+        veh_stmt = veh_stmt.where(
+            or_(
+                CarrozVehicle.external_source_id.is_(None),
+                CarrozVehicle.external_source_id.notin_(list(olx_source_ids)),
+            )
+        )
+    dealership_vehicles = list((await session.execute(veh_stmt)).scalars().all())
+
+    raw_names: list[str] = []
+    city_names: list[str] = []
+    if store and store.name:
+        raw_names.append(store.name)
+    if store and store.city:
+        city_names.append(store.city)
+    for src in non_olx_sources:
+        if src.name:
+            raw_names.append(src.name)
+        if src.city:
+            city_names.append(src.city)
+    name_tokens = _extract_dealership_name_tokens(raw_names, city_names=city_names)
+    return dealership_vehicles, name_tokens
+
+
+async def _suppress_matching_olx_vehicles(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    store_id: uuid.UUID,
+    dealership_vehicle: CarrozVehicle,
+    *,
+    sync_run_id: uuid.UUID | None = None,
+) -> int:
+    """Prevalência contínua da garagem: baixa anúncios OLX equivalentes ao entrar carro em garagem."""
+    olx_sources = (
+        await session.execute(
+            select(CarrozExternalSource).where(
+                CarrozExternalSource.workspace_id == workspace_id,
+                CarrozExternalSource.store_id == store_id,
+                CarrozExternalSource.platform_hint == "olx",
+            )
+        )
+    ).scalars().all()
+    if not olx_sources:
+        return 0
+
+    olx_source_map = {src.id: src for src in olx_sources}
+    norm_brand = normalize_vehicle_brand(dealership_vehicle.brand)
+    norm_model = normalize_vehicle_model(dealership_vehicle.model)
+    olx_candidates = (
+        await session.execute(
+            select(CarrozVehicle).where(
+                CarrozVehicle.workspace_id == workspace_id,
+                CarrozVehicle.store_id == store_id,
+                CarrozVehicle.external_source_id.in_(list(olx_source_map.keys())),
+                CarrozVehicle.status.in_(["available", "preparation", "reserved"]),
+                CarrozVehicle.brand == norm_brand,
+                CarrozVehicle.model == norm_model,
+            )
+        )
+    ).scalars().all()
+
+    if not olx_candidates:
+        return 0
+
+    now = datetime.now(UTC)
+    effective_run_id = sync_run_id or uuid.uuid4()
+    suppressed = 0
+    touched_sources: set[uuid.UUID] = set()
+    for olx_veh in olx_candidates:
+        if olx_veh.id == dealership_vehicle.id:
+            continue
+        if is_vehicle_fingerprint_match(
+            cand_brand=olx_veh.brand,
+            cand_model=olx_veh.model,
+            cand_version=olx_veh.version,
+            cand_mfg_year=olx_veh.manufacture_year,
+            cand_mod_year=olx_veh.model_year,
+            cand_price_cents=int(olx_veh.asking_price_cents or 0),
+            cand_km=int(olx_veh.mileage_km or 0),
+            cand_color=olx_veh.color,
+            cand_plate=olx_veh.plate,
+            existing=dealership_vehicle,
+        ):
+            olx_veh.status = "sold"
+            session.add(olx_veh)
+            if olx_veh.external_source_id is not None:
+                touched_sources.add(olx_veh.external_source_id)
+                session.add(
+                    CarrozExternalSyncEvent(
+                        workspace_id=workspace_id,
+                        store_id=store_id,
+                        external_source_id=olx_veh.external_source_id,
+                        vehicle_id=olx_veh.id,
+                        sync_run_id=effective_run_id,
+                        event_type="removed_sold",
+                        previous_price_cents=int(olx_veh.asking_price_cents or 0) or None,
+                        new_price_cents=None,
+                        detected_at=now,
+                    )
+                )
+            suppressed += 1
+
+    if suppressed > 0:
+        await session.flush()
+        for sid in touched_sources:
+            src_obj = olx_source_map.get(sid)
+            if src_obj is not None:
+                await _recompute_external_source_count(session, src_obj)
+    return suppressed
 
 
 def _is_forbidden_ip(ip_obj: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
@@ -2635,6 +3008,7 @@ def map_external_source_to_response(
         last_sync_run_id=source.last_sync_run_id,
         vehicles_count=int(source.vehicles_count or 0),
         is_own_stock=bool(source.is_own_stock),
+        olx_seller_filter=source.olx_seller_filter,
         auto_sync_daily=bool(source.auto_sync_daily),
         agent_profile=source.agent_profile,
         last_dev_task_id=source.last_dev_task_id,
@@ -2959,6 +3333,20 @@ async def dispatch_external_source_sync(
         resolved_profile = "agy"
 
     has_feed = bool((source.feed_url or "").strip())
+    if source.platform_hint == "olx" and not has_feed and assisted_content is None:
+        return CarrozExternalSyncDispatchResponse(
+            source=await _build_external_source_response(session, source),
+            dev_task_id=source.last_dev_task_id,
+            dev_task_code=None,
+            dispatch_status="assisted_required",
+            sync_engine="assisted",
+            already_active=False,
+            message=(
+                "Vitrines OLX utilizam Importação Assistida pelo navegador "
+                "(Snippet 1-clique ou HTML do F12)."
+            ),
+        )
+
     use_agent = (
         assisted_content is not None
         or prefer_agent
@@ -3181,6 +3569,10 @@ async def _apply_extracted_catalog_to_source(
                     "transmission": item.transmission,
                     "vehicle_type": item.vehicle_type,
                     "external_url": item.external_url,
+                    "external_seller_name": item.external_seller_name,
+                    "external_seller_type": item.external_seller_type,
+                    "external_location": item.external_location,
+                    "plate": item.plate,
                     "description": item.description,
                     "photo_urls": item.photo_urls,
                 },
@@ -3233,17 +3625,148 @@ async def run_assisted_external_source_import(
     workspace_id: uuid.UUID,
     source_id: uuid.UUID,
     *,
-    raw_content: str,
+    raw_content: str | None = None,
+    raw_contents: list[str] | None = None,
     agent_profile: str | None = None,
     actor_user_id: uuid.UUID | None = None,
     prefer_agent: bool = False,
 ) -> CarrozExternalSyncDispatchResponse:
-    """Importa HTML completo (F12), JSON ou XML colado pelo operador de forma determinística, com fallback para Agêntico."""
+    """Importa HTML completo (F12), JSON (Snippet OLX) ou XML colado pelo operador."""
     source = await get_external_source(session, workspace_id, source_id)
+    blocks = [
+        b.strip()
+        for b in (raw_contents if raw_contents else ([raw_content] if raw_content else []))
+        if b and b.strip()
+    ]
+    joined_fallback = "\n".join(blocks)
+
+    if source.platform_hint == "olx" or "olx.com.br" in (source.source_url or "").lower():
+        catalog, olx_stats = extract_olx_catalog_from_contents(
+            blocks,
+            source.source_url,
+            target_state=source.state,
+            target_city_spec=source.city,
+            seller_filter=source.olx_seller_filter or "private",
+        )
+        if olx_stats.raw_ads_found == 0:
+            raise AppException(
+                message=(
+                    "Nenhum anúncio OLX foi identificado no conteúdo enviado. "
+                    "Abra a página da OLX no navegador, use o botão Copiar Snippet no Console "
+                    "(F12) ou copie o <html> completo."
+                ),
+                status_code=422,
+                code="OLX_NO_ADS_FOUND",
+            )
+
+        dealership_vehicles, dealership_name_tokens = await _load_dealership_dedup_context(
+            session, workspace_id, source.store_id
+        )
+        unique_items: list[ExtractedVehicleItem] = []
+        filtered_duplicates = 0
+        for item in catalog.vehicles:
+            dup_reason = match_olx_duplicate_against_dealerships(
+                item, dealership_vehicles, dealership_name_tokens
+            )
+            if dup_reason is not None:
+                filtered_duplicates += 1
+                continue
+            unique_items.append(item)
+        catalog.vehicles = unique_items
+
+        filter_summary = (
+            f"{olx_stats.filtered_professional} profissional(is), "
+            f"{olx_stats.filtered_out_of_region} fora da região/cidade, "
+            f"{filtered_duplicates} duplicado(s) de garagens"
+        )
+
+        if not catalog.vehicles:
+            now = datetime.now(UTC)
+            source.sync_engine = "assisted"
+            source.sync_status = "synced"
+            source.sync_error = None
+            source.sync_stage = None
+            source.sync_heartbeat_at = now
+            if source.last_synced_at is not None:
+                source.previous_synced_at = source.last_synced_at
+            source.last_synced_at = now
+            session.add(source)
+            await session.commit()
+            await session.refresh(source)
+            return CarrozExternalSyncDispatchResponse(
+                source=await _build_external_source_response(session, source),
+                dev_task_id=source.last_dev_task_id,
+                dev_task_code=None,
+                dispatch_status="completed_deterministic",
+                sync_engine="assisted",
+                already_active=False,
+                vehicles_processed=0,
+                marked_sold=0,
+                photos_added=0,
+                filtered_professional=olx_stats.filtered_professional,
+                filtered_out_of_region=olx_stats.filtered_out_of_region,
+                filtered_duplicates=filtered_duplicates,
+                message=(
+                    f"Nenhum anúncio novo mantido ({olx_stats.raw_ads_found} lido(s); "
+                    f"filtrados: {filter_summary})."
+                ),
+            )
+
+        now = datetime.now(UTC)
+        source.sync_status = "running"
+        source.sync_engine = "assisted"
+        source.sync_started_at = now
+        source.sync_heartbeat_at = now
+        source.sync_stage = "importing_vehicles"
+        source.sync_progress_current = 0
+        source.sync_progress_total = len(catalog.vehicles)
+        source.sync_error = None
+        session.add(source)
+        await session.commit()
+
+        res = await _apply_extracted_catalog_to_source(
+            session,
+            workspace_id,
+            source,
+            catalog,
+            actor_user_id=actor_user_id,
+            check_cancellation=False,
+        )
+        await session.refresh(source)
+        processed = int(res.get("vehicles_processed") or 0)
+        marked_sold = int(res.get("marked_sold") or 0)
+        photos_added = int(res.get("photos_added") or 0)
+        blocked_mass = bool(res.get("mass_drop_blocked"))
+        dispatch_status = "mass_drop_blocked" if blocked_mass else "completed_deterministic"
+        message = (
+            res.get("sync_error")
+            if blocked_mass
+            else (
+                f"Importação OLX concluída ({olx_stats.pages_parsed} página(s)): "
+                f"{processed} particular(es) importado(s), {photos_added} foto(s) e "
+                f"{marked_sold} baixa(s) conciliada(s). Filtrados: {filter_summary}."
+            )
+        )
+        return CarrozExternalSyncDispatchResponse(
+            source=await _build_external_source_response(session, source),
+            dev_task_id=source.last_dev_task_id,
+            dev_task_code=None,
+            dispatch_status=dispatch_status,
+            sync_engine="assisted",
+            already_active=False,
+            vehicles_processed=processed,
+            marked_sold=marked_sold,
+            photos_added=photos_added,
+            filtered_professional=olx_stats.filtered_professional,
+            filtered_out_of_region=olx_stats.filtered_out_of_region,
+            filtered_duplicates=filtered_duplicates,
+            message=message,
+        )
+
     parsed = (
         None
-        if prefer_agent
-        else extract_assisted_content(raw_content, source.source_url, source.platform_hint)
+        if prefer_agent or not joined_fallback
+        else extract_assisted_content(joined_fallback, source.source_url, source.platform_hint)
     )
     if parsed is None:
         return await dispatch_external_source_sync(
@@ -3252,7 +3775,7 @@ async def run_assisted_external_source_import(
             source_id,
             agent_profile=agent_profile,
             actor_user_id=actor_user_id,
-            assisted_content=raw_content,
+            assisted_content=joined_fallback,
         )
 
     catalog, _mode = parsed
@@ -3462,12 +3985,16 @@ async def create_external_source(
             code="EXTERNAL_SOURCE_DUPLICATE",
         )
 
+    detected_hint = (req.platform_hint or "").strip().lower()[:40] or _detect_platform_hint(
+        normalized_url
+    )
+    is_olx = detected_hint == "olx"
     source = CarrozExternalSource(
         workspace_id=workspace_id,
         store_id=store.id,
         source_url=normalized_url,
-        feed_url=_normalize_optional_feed_url(req.feed_url),
-        platform_hint=_detect_platform_hint(normalized_url),
+        feed_url=None if is_olx else _normalize_optional_feed_url(req.feed_url),
+        platform_hint=detected_hint,
         name=req.name,
         whatsapp=req.whatsapp,
         phone=req.phone,
@@ -3478,15 +4005,16 @@ async def create_external_source(
         instagram_url=req.instagram_url,
         notes=req.notes,
         sync_status="pending",
-        is_own_stock=bool(req.is_own_stock),
-        auto_sync_daily=req.auto_sync_daily,
+        is_own_stock=False if is_olx else bool(req.is_own_stock),
+        olx_seller_filter=(req.olx_seller_filter or "private") if is_olx else req.olx_seller_filter,
+        auto_sync_daily=False if is_olx else req.auto_sync_daily,
         agent_profile=req.agent_profile,
     )
     session.add(source)
     await session.flush()
     await session.refresh(source)
 
-    if req.dispatch_now:
+    if req.dispatch_now and not is_olx:
         res = await dispatch_external_source_sync(
             session,
             workspace_id,
@@ -3577,6 +4105,19 @@ async def update_external_source(
 ) -> CarrozExternalSourceResponse:
     source = await get_external_source(session, workspace_id, source_id)
     data = req.model_dump(exclude_unset=True)
+    if source.platform_hint == "olx":
+        if data.get("is_own_stock") is True:
+            raise AppException(
+                message="Vitrines OLX não podem ser marcadas como Estoque Próprio.",
+                status_code=422,
+                code="OLX_OWN_STOCK_FORBIDDEN",
+            )
+        if data.get("auto_sync_daily") is True:
+            raise AppException(
+                message="Vitrines OLX usam Importação Assistida e não suportam Sync Diário automático.",
+                status_code=422,
+                code="OLX_AUTO_SYNC_FORBIDDEN",
+            )
     if "feed_url" in data:
         normalized_feed = _normalize_optional_feed_url(data["feed_url"])
         data["feed_url"] = normalized_feed
@@ -3772,6 +4313,13 @@ async def upsert_external_vehicle(
     plate = str(payload.get("plate") or "").strip().upper()[:16] or None
     description = str(payload.get("description") or "").strip()[:5000] or None
     external_url = str(payload.get("external_url") or "").strip()[:500] or None
+    external_seller_name = (
+        str(payload.get("external_seller_name") or "").strip()[:160] or None
+    )
+    external_seller_type = (
+        str(payload.get("external_seller_type") or "").strip()[:20] or None
+    )
+    external_location = str(payload.get("external_location") or "").strip()[:160] or None
 
     now = datetime.now(UTC)
     existing_stmt = (
@@ -3851,6 +4399,9 @@ async def upsert_external_vehicle(
             external_source_id=source.id,
             external_id=ext_id,
             external_url=external_url,
+            external_seller_name=external_seller_name,
+            external_seller_type=external_seller_type,
+            external_location=external_location,
             last_seen_at=now,
             published_at=now,
         )
@@ -3891,6 +4442,12 @@ async def upsert_external_vehicle(
             vehicle.description = description
         if external_url is not None:
             vehicle.external_url = external_url
+        if external_seller_name is not None:
+            vehicle.external_seller_name = external_seller_name
+        if external_seller_type is not None:
+            vehicle.external_seller_type = external_seller_type
+        if external_location is not None:
+            vehicle.external_location = external_location
         vehicle.last_seen_at = now
         if vehicle.status == "sold":
             has_closed_sale = (
@@ -3957,6 +4514,14 @@ async def upsert_external_vehicle(
 
     if source.sync_status in ("pending", "queued"):
         source.sync_status = "running"
+    if source.platform_hint != "olx" and loaded_vehicle.status != "sold":
+        await _suppress_matching_olx_vehicles(
+            session,
+            workspace_id,
+            source.store_id,
+            loaded_vehicle,
+            sync_run_id=effective_run_id,
+        )
     await _recompute_external_source_count(session, source)
 
     final_vehicle = await _load_vehicle_or_404(session, workspace_id, loaded_vehicle.id)
@@ -4448,6 +5013,7 @@ async def sweep_daily_external_syncs(session: AsyncSession) -> dict[str, int]:
     cutoff = datetime.now(UTC) - timedelta(hours=20)
     stmt = select(CarrozExternalSource).where(
         CarrozExternalSource.auto_sync_daily.is_(True),
+        CarrozExternalSource.platform_hint != "olx",
         CarrozExternalSource.sync_status.notin_(["blocked_waf", "queued", "running"]),
     )
     sources = list((await session.execute(stmt)).scalars().all())

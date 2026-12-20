@@ -4,7 +4,7 @@ import uuid
 from datetime import date, datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
 
 from src.slices.workspaces.models import WorkspaceRole
 
@@ -17,6 +17,7 @@ CarrozLeadStage = Literal["new", "contacted", "negotiation", "won", "lost"]
 CarrozProposalStatus = Literal["pending", "accepted", "rejected", "expired"]
 ExternalSyncStatus = Literal["pending", "queued", "running", "synced", "blocked_waf", "error"]
 ExternalAgentProfile = Literal["agy", "claude", "codex", "opencode", "hermes"]
+OlxSellerFilter = Literal["private", "all", "professional"]
 VehicleOriginFilter = Literal["all", "own", "external"]
 CatalogSyncDiffWindow = Literal["last_sync", "24h", "7d", "30d"]
 CatalogSyncDiffEventType = Literal["added", "price_changed", "removed_sold"]
@@ -153,11 +154,13 @@ class CarrozExternalSourceSummary(BaseModel):
     feed_url: str | None = None
     platform_hint: str
     is_own_stock: bool = False
+    olx_seller_filter: str | None = None
 
 
 class CarrozExternalSourceCreate(BaseModel):
     source_url: str = Field(min_length=4, max_length=500)
     feed_url: str | None = Field(default=None, max_length=1000)
+    platform_hint: str | None = Field(default=None, max_length=40)
     name: str | None = Field(default=None, max_length=160)
     whatsapp: str | None = Field(default=None, max_length=40)
     phone: str | None = Field(default=None, max_length=40)
@@ -168,12 +171,14 @@ class CarrozExternalSourceCreate(BaseModel):
     instagram_url: str | None = Field(default=None, max_length=255)
     notes: str | None = Field(default=None, max_length=5000)
     is_own_stock: bool = False
+    olx_seller_filter: OlxSellerFilter | None = None
     auto_sync_daily: bool = False
     agent_profile: ExternalAgentProfile = "agy"
     dispatch_now: bool = True
 
     @field_validator(
         "feed_url",
+        "platform_hint",
         "name",
         "whatsapp",
         "phone",
@@ -212,6 +217,7 @@ class CarrozExternalSourceUpdate(BaseModel):
     sync_status: ExternalSyncStatus | None = None
     sync_error: str | None = Field(default=None, max_length=5000)
     is_own_stock: bool | None = None
+    olx_seller_filter: OlxSellerFilter | None = None
     auto_sync_daily: bool | None = None
     agent_profile: ExternalAgentProfile | None = None
 
@@ -259,6 +265,7 @@ class CarrozExternalSourceResponse(BaseModel):
     last_sync_run_id: uuid.UUID | None = None
     vehicles_count: int = 0
     is_own_stock: bool = False
+    olx_seller_filter: str | None = None
     auto_sync_daily: bool = False
     agent_profile: str = "agy"
     last_dev_task_id: uuid.UUID | None = None
@@ -297,6 +304,10 @@ class CarrozExternalSyncDispatchResponse(BaseModel):
     vehicles_processed: int | None = None
     marked_sold: int | None = None
     photos_added: int | None = None
+    filtered_professional: int | None = None
+    filtered_out_of_region: int | None = None
+    filtered_duplicates: int | None = None
+    olx_suppressed: int | None = None
     message: str | None = None
 
 
@@ -307,9 +318,30 @@ class CarrozExternalSyncCancelResponse(BaseModel):
 
 
 class CarrozAssistedImportRequest(BaseModel):
-    raw_content: str = Field(min_length=20, max_length=5_000_000)
+    raw_content: str | None = Field(default=None, max_length=5_000_000)
+    raw_contents: list[str] | None = Field(default=None, max_length=25)
     agent_profile: ExternalAgentProfile | None = None
     prefer_agent: bool = False
+
+    @model_validator(mode="after")
+    def validate_assisted_payload(self) -> CarrozAssistedImportRequest:
+        blocks: list[str] = []
+        if self.raw_contents:
+            for item in self.raw_contents:
+                if item and item.strip():
+                    blocks.append(item)
+        if not blocks and self.raw_content and self.raw_content.strip():
+            blocks.append(self.raw_content)
+
+        valid_blocks = [b for b in blocks if len(b.strip()) >= 20]
+        if not valid_blocks:
+            raise ValueError(
+                "Cole ao menos uma página válida (mínimo de 20 caracteres)."
+            )
+        total_chars = sum(len(b) for b in valid_blocks)
+        if total_chars > 15_000_000:
+            raise ValueError("O lote excede o limite máximo de 15 MB.")
+        return self
 
 
 class CarrozExternalPhotoBackfillRequest(BaseModel):
@@ -486,6 +518,9 @@ class CarrozVehicleResponse(BaseModel):
     external_source_id: uuid.UUID | None = None
     external_id: str | None = None
     external_url: str | None = None
+    external_seller_name: str | None = None
+    external_seller_type: str | None = None
+    external_location: str | None = None
     last_seen_at: datetime | None = None
     external_source_summary: CarrozExternalSourceSummary | None = None
     published_at: datetime | None = None

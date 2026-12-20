@@ -24,8 +24,10 @@ export interface CarrozExternalSourceSummary {
   city?: string | null;
   state?: string | null;
   source_url: string;
+  feed_url?: string | null;
   platform_hint: string;
   is_own_stock?: boolean;
+  olx_seller_filter?: string | null;
 }
 
 export interface CarrozExternalSource {
@@ -49,6 +51,7 @@ export interface CarrozExternalSource {
   last_synced_at?: string | null;
   vehicles_count: number;
   is_own_stock?: boolean;
+  olx_seller_filter?: string | null;
   auto_sync_daily: boolean;
   agent_profile: CarrozExternalAgentProfile;
   last_dev_task_id?: string | null;
@@ -82,6 +85,10 @@ export interface CarrozExternalSyncDispatchResponse {
   vehicles_processed?: number | null;
   marked_sold?: number | null;
   photos_added?: number | null;
+  filtered_professional?: number | null;
+  filtered_out_of_region?: number | null;
+  filtered_duplicates?: number | null;
+  olx_suppressed?: number | null;
   message?: string | null;
 }
 
@@ -202,6 +209,9 @@ export interface CarrozVehicle {
   external_source_id?: string | null;
   external_id?: string | null;
   external_url?: string | null;
+  external_seller_name?: string | null;
+  external_seller_type?: string | null;
+  external_location?: string | null;
   last_seen_at?: string | null;
   external_source_summary?: CarrozExternalSourceSummary | null;
   published_at?: string | null;
@@ -468,6 +478,7 @@ export const carrozApi = {
     wsId: string,
     data: {
       source_url: string;
+      platform_hint?: string | null;
       name?: string | null;
       whatsapp?: string | null;
       phone?: string | null;
@@ -475,6 +486,7 @@ export const carrozApi = {
       state?: string | null;
       notes?: string | null;
       is_own_stock?: boolean;
+      olx_seller_filter?: "private" | "all" | "professional" | null;
       auto_sync_daily?: boolean;
       agent_profile?: CarrozExternalAgentProfile;
       dispatch_now?: boolean;
@@ -540,7 +552,7 @@ export const carrozApi = {
   assistedImportExternalSource: async (
     wsId: string,
     sourceId: string,
-    data: { raw_content: string; agent_profile?: CarrozExternalAgentProfile }
+    data: { raw_content?: string; raw_contents?: string[]; agent_profile?: CarrozExternalAgentProfile }
   ): Promise<CarrozExternalSyncDispatchResponse> => {
     const res = await AXIOS_INSTANCE.post<CarrozExternalSyncDispatchResponse>(
       `/api/v1/workspaces/${wsId}/carroz/external-sources/${sourceId}/assisted-import`,
@@ -823,3 +835,46 @@ export function getCarrozStorefrontUrl(hostname?: string): string {
     ? "https://dev-carroz.redepronta.com"
     : "https://carroz.redepronta.com";
 }
+
+const OLX_MA_CITY_PATHS: Record<string, string> = {
+  imperatriz: "regiao-de-imperatriz/imperatriz",
+  acailandia: "regiao-de-imperatriz/acailandia",
+  balsas: "regiao-de-imperatriz/balsas",
+  "joao-lisboa": "regiao-de-imperatriz/joao-lisboa",
+  "sao-luis": "regiao-de-sao-luis/sao-luis",
+  "sao-jose-de-ribamar": "regiao-de-sao-luis/sao-jose-de-ribamar",
+  "paco-do-lumiar": "regiao-de-sao-luis/paco-do-lumiar",
+  caxias: "regiao-de-caxias/caxias",
+  timon: "regiao-de-caxias/timon",
+  codo: "regiao-de-caxias/codo",
+};
+
+function slugifyGeo(value: string): string {
+  return value
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+}
+
+export function buildOlxRegionalUrl(
+  state: string,
+  citySpec?: string,
+  sellerFilter: "private" | "all" | "professional" = "private"
+): string {
+  const ufSlug = slugifyGeo(state || "MA") || "ma";
+  const cities = (citySpec || "")
+    .split(/[,;/]+/)
+    .map((c) => slugifyGeo(c))
+    .filter(Boolean);
+  let base = `https://www.olx.com.br/autos-e-pecas/carros-vans-e-utilitarios/estado-${ufSlug}`;
+  if (cities.length === 1 && ufSlug === "ma" && OLX_MA_CITY_PATHS[cities[0]]) {
+    base = `${base}/${OLX_MA_CITY_PATHS[cities[0]]}`;
+  }
+  return sellerFilter === "private" ? `${base}?f=p` : base;
+}
+
+export const OLX_CONSOLE_SNIPPET =
+  `(()=>{const nd=document.getElementById('__NEXT_DATA__');const nextData=nd?JSON.parse(nd.textContent||'{}'):null;const domCards=[...document.querySelectorAll('a[href*="/autos-e-pecas/"]')].map(a=>{const card=a.closest('section,li,article')||a;const imgs=[...card.querySelectorAll('img')].map(i=>i.src||i.dataset?.src).filter(Boolean);const t=card.innerText||'';const m=a.href.match(/-(\\d{7,12})(?:\\?|$|\\/)/);return m?{listId:m[1],url:a.href,subject:a.title||card.querySelector('h2')?.innerText||t.split('\\n')[0],price:(t.match(/R\\$\\s*[\\d.]+/)||[''])[0],location:(t.split('\\n').find(l=>l.includes(' - ')||l.includes(','))||''),professionalAd:/profissional|concession/i.test(t),images:imgs.map(u=>({original:u}))}:null;}).filter(Boolean);const out=JSON.stringify({source:'olx_next_data',url:location.href,nextData,domCards});if(typeof copy==='function'){copy(out);console.log('Carroz OLX copiado!',domCards.length,'cards');}else{navigator.clipboard.writeText(out).then(()=>console.log('Carroz OLX copiado!'));}})();`;
