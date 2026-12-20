@@ -30,6 +30,10 @@ from src.slices.toolbox.connectors.conta_azul_api import (
     resolve_conta_azul_date_bounds,
     split_conta_azul_date_windows,
 )
+from src.slices.toolbox.conta_azul_attachments import (
+    extract_conta_azul_attachments_from_detail,
+    sync_entry_conta_azul_attachments,
+)
 from src.slices.toolbox.crypto import (
     decrypt_json,
     decrypt_secret,
@@ -51,6 +55,7 @@ from src.slices.toolbox.oauth_conta_azul import (
     resolve_effective_conta_azul_oauth_credentials,
 )
 from src.slices.toolbox.schemas import (
+    ToolboxContaAzulAttachmentsSyncRequest,
     ToolboxContaAzulCapabilities,
     ToolboxContaAzulImportOptions,
     ToolboxContaAzulManualTokenCreate,
@@ -2883,6 +2888,10 @@ async def _import_financial_parcela(
         else None
     )
     ext_meta = _extract_conta_azul_metadata(detail, evento_obj, ext_id, ca_status)
+    if entry is not None:
+        existing_meta = dict(entry.external_metadata_json or {})
+        if "conta_azul_attachments" in existing_meta:
+            ext_meta["conta_azul_attachments"] = existing_meta["conta_azul_attachments"]
     prefix = "CP" if entry_type == "payable" else "CR"
 
     outcome = "created"
@@ -3111,6 +3120,24 @@ async def _import_financial_parcela(
         local_id=entry.id,
         ext_hash=ext_hash,
     )
+    detail_with_baixas = {**detail, "baixas": raw_baixas}
+    if extract_conta_azul_attachments_from_detail(detail_with_baixas, ext_id):
+        try:
+            async with session.begin_nested():
+                await sync_entry_conta_azul_attachments(
+                    session,
+                    workspace_id=ws_id,
+                    connection_id=conn_id,
+                    entry=entry,
+                    detail=detail_with_baixas,
+                    fin_models=fin_models,
+                    user_id=job.created_by_id,
+                    transport=client.transport,
+                )
+        except Exception as att_exc:
+            logger.warning(
+                f"[ToolBox ContaAzul] Falha não-fatal ao catalogar anexos da parcela {ext_id}: {att_exc}"
+            )
     _record_item(
         session,
         job=job,
@@ -3795,6 +3822,7 @@ async def process_conta_azul_import_batch(
     stage_idx = int(cursor.get("stage_index") or 0)
     page = int(cursor.get("page") or 1)
     window_idx = int(cursor.get("window_index") or 0)
+    offset = int(cursor.get("offset") or 0)
 
     if stage_idx >= len(stages):
         await client.aclose()
@@ -4014,6 +4042,153 @@ async def process_conta_azul_import_batch(
                 )
                 advance_stage = True
 
+            elif stage == "sync_attachments":
+                FinancasEntry = fin_models.FinancasEntry
+                batch_limit = 25
+                base_stmt = select(FinancasEntry).where(
+                    FinancasEntry.workspace_id == job.workspace_id,
+                    FinancasEntry.external_source == "conta_azul",
+                )
+                opt_from = str(opts.get("date_from") or "").strip()
+                opt_to = str(opts.get("date_to") or "").strip()
+                if opt_from:
+                    base_stmt = base_stmt.where(FinancasEntry.due_date >= opt_from)
+                if opt_to:
+                    base_stmt = base_stmt.where(FinancasEntry.due_date <= opt_to)
+
+                if offset == 0:
+                    total_entries = int(
+                        (
+                            await session.scalar(
+                                select(func.count()).select_from(base_stmt.subquery())
+                            )
+                        )
+                        or 0
+                    )
+                    job.total_discovered = total_entries
+
+                batch_entries = list(
+                    (
+                        await session.scalars(
+                            base_stmt.order_by(
+                                FinancasEntry.due_date.desc(), FinancasEntry.id.asc()
+                            )
+                            .offset(offset)
+                            .limit(batch_limit)
+                        )
+                    ).all()
+                )
+                if not batch_entries:
+                    advance_stage = True
+                else:
+                    for idx, entry in enumerate(batch_entries, start=1):
+                        ext_meta = dict(entry.external_metadata_json or {})
+                        parcela_id = str(ext_meta.get("conta_azul_parcela_id") or "").strip()
+                        if not parcela_id:
+                            _record_item(
+                                session,
+                                job=job,
+                                entity_type="attachment",
+                                external_id=str(entry.id),
+                                display_label=entry.description,
+                                local_id=entry.id,
+                                status="skipped",
+                                error_message="Lançamento sem conta_azul_parcela_id.",
+                            )
+                            continue
+                        try:
+                            prefetched_detail = await _fetch_parcela_detail_for_item(
+                                client,
+                                {
+                                    "id": parcela_id,
+                                    "status": ext_meta.get("conta_azul_status"),
+                                },
+                            )
+                        except AppException as exc:
+                            if exc.status_code == 404:
+                                _record_item(
+                                    session,
+                                    job=job,
+                                    entity_type="attachment",
+                                    external_id=parcela_id,
+                                    display_label=entry.description,
+                                    local_id=entry.id,
+                                    status="skipped",
+                                    error_message="Parcela não localizada no Conta Azul (404).",
+                                )
+                            else:
+                                _record_item(
+                                    session,
+                                    job=job,
+                                    entity_type="attachment",
+                                    external_id=parcela_id,
+                                    display_label=entry.description,
+                                    local_id=entry.id,
+                                    status="failed",
+                                    error_message=exc.message,
+                                )
+                            continue
+                        except Exception as exc:
+                            _record_item(
+                                session,
+                                job=job,
+                                entity_type="attachment",
+                                external_id=parcela_id,
+                                display_label=entry.description,
+                                local_id=entry.id,
+                                status="failed",
+                                error_message=str(exc),
+                            )
+                            continue
+
+                        async def _sync_one(
+                            e_row: Any = entry,
+                            p_detail: dict[str, Any] = prefetched_detail,
+                            p_id: str = parcela_id,
+                        ) -> None:
+                            att_stats = await sync_entry_conta_azul_attachments(
+                                session,
+                                workspace_id=job.workspace_id,
+                                connection_id=conn.id,
+                                entry=e_row,
+                                detail=p_detail,
+                                fin_models=fin_models,
+                                user_id=job.created_by_id,
+                                transport=client.transport,
+                            )
+                            _record_item(
+                                session,
+                                job=job,
+                                entity_type="attachment",
+                                external_id=p_id,
+                                display_label=e_row.description,
+                                local_id=e_row.id,
+                                status="created" if att_stats["discovered"] > 0 else "skipped",
+                            )
+
+                        await _execute_isolated_item(
+                            session,
+                            job=job,
+                            entity_type="attachment",
+                            external_id=parcela_id,
+                            display_label=entry.description,
+                            fn=_sync_one,
+                        )
+                        if idx % 5 == 0:
+                            job.heartbeat_at = datetime.now(UTC)
+
+                    offset += len(batch_entries)
+                    if (
+                        len(batch_entries) < batch_limit
+                        or (
+                            int(job.total_discovered or 0) > 0
+                            and offset >= int(job.total_discovered or 0)
+                        )
+                    ):
+                        advance_stage = True
+                    else:
+                        page = (offset // batch_limit) + 1
+
             else:
                 advance_stage = True
 
@@ -4036,12 +4211,14 @@ async def process_conta_azul_import_batch(
         stage_idx += 1
         page = 1
         window_idx = 0
+        offset = 0
 
     job.cursor_json = {
         "stages": stages,
         "stage_index": stage_idx,
         "page": page,
         "window_index": window_idx,
+        "offset": offset,
     }
     if stage_idx >= len(stages):
         job.status = "completed_with_errors" if int(job.failed_count or 0) > 0 else "completed"
@@ -4075,3 +4252,58 @@ async def sweep_stalled_conta_azul_jobs(session: AsyncSession) -> dict[str, int]
     if rescued:
         await session.commit()
     return {"rescued": rescued}
+
+
+async def create_conta_azul_attachments_sync_job(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    user_id: uuid.UUID,
+    payload: ToolboxContaAzulAttachmentsSyncRequest,
+    *,
+    enqueue: bool = True,
+) -> ToolboxErpImportJobRead:
+    """Cria e enfileira job em lotes para catalogar anexos dos lançamentos já importados."""
+    opts: dict[str, Any] = {
+        "import_pessoas": False,
+        "import_accounts": False,
+        "import_categories": False,
+        "import_cost_centers": False,
+        "import_payables": False,
+        "import_receivables": False,
+        "reconcile_balances": False,
+        "period_mode": "custom" if (payload.date_from or payload.date_to) else "all",
+        "date_from": payload.date_from,
+        "date_to": payload.date_to,
+        "sync_mode": "attachments_only",
+    }
+    await ensure_conta_azul_enabled_and_capabilities(
+        session,
+        workspace_id,
+        required_operations=("allow_import",),
+        options=opts,
+    )
+    conn = await _get_erp_connection_or_404(session, workspace_id, payload.connection_id)
+    job = ToolboxErpImportJob(
+        workspace_id=workspace_id,
+        connection_id=conn.id,
+        created_by_id=user_id,
+        provider="conta_azul",
+        status="pending",
+        options_json=opts,
+        cursor_json={
+            "stages": ["sync_attachments"],
+            "stage_index": 0,
+            "page": 1,
+            "window_index": 0,
+            "offset": 0,
+        },
+        stats_by_entity_json={},
+        current_stage="sync_attachments",
+        heartbeat_at=datetime.now(UTC),
+    )
+    session.add(job)
+    await session.commit()
+    await session.refresh(job)
+    if enqueue:
+        await _enqueue_conta_azul_batch(job.id)
+    return _serialize_erp_job(job, connection_name=conn.name)

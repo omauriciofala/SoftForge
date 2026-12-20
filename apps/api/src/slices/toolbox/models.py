@@ -424,3 +424,87 @@ class ToolboxErpExternalLink(Base):
         DateTime(timezone=True),
         nullable=True,
     )
+
+
+class ToolboxErpAttachment(Base):
+    """Catálogo persistente de anexos de parcelas/baixas do ERP e vínculo com Storage Hub."""
+
+    __tablename__ = "toolbox_erp_attachments"
+    __table_args__ = (
+        UniqueConstraint(
+            "workspace_id",
+            "provider",
+            "external_parcela_id",
+            "external_attachment_id",
+            name="uq_toolbox_erp_attachment",
+        ),
+    )
+
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    connection_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey(
+            "toolbox_erp_connections.id",
+            name="fk_toolbox_erp_attachments_connection_id",
+            ondelete="SET NULL",
+        ),
+        index=True,
+        nullable=True,
+    )
+    provider: Mapped[str] = mapped_column(
+        String(32),
+        default="conta_azul",
+        index=True,
+        nullable=False,
+    )
+    external_attachment_id: Mapped[str] = mapped_column(String(160), index=True, nullable=False)
+    external_reference: Mapped[str | None] = mapped_column(String(160), index=True, nullable=True)
+    external_parcela_id: Mapped[str] = mapped_column(String(160), index=True, nullable=False)
+    external_baixa_id: Mapped[str | None] = mapped_column(String(160), index=True, nullable=True)
+    source_scope: Mapped[str] = mapped_column(
+        String(24),
+        default="parcela",
+        nullable=False,
+    )  # parcela | baixa
+    # Soft-links Uuid sem FK cross-slice para preservar Deletion Test (ADR-0007)
+    entry_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), index=True, nullable=False)
+    entry_type: Mapped[str] = mapped_column(
+        String(24),
+        default="payable",
+        nullable=False,
+    )  # payable | receivable
+    entry_description: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    entry_due_date: Mapped[str | None] = mapped_column(String(16), index=True, nullable=True)
+    person_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        index=True,
+        nullable=True,
+    )
+    filename: Mapped[str] = mapped_column(String(255), nullable=False)
+    normalized_filename: Mapped[str] = mapped_column(String(255), index=True, nullable=False)
+    attachment_type: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    content_kind: Mapped[str] = mapped_column(
+        String(24),
+        default="FILE",
+        nullable=False,
+    )  # FILE | LINK
+    description: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    external_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    status: Mapped[str] = mapped_column(
+        String(24),
+        default="pending_file",
+        index=True,
+        nullable=False,
+    )  # pending_file | linked | external_link | download_failed
+    stored_file_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        index=True,
+        nullable=True,
+    )
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    linked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

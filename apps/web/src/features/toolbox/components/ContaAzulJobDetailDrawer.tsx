@@ -48,6 +48,7 @@ const ENTITY_NAMES: Record<string, string> = {
   receivable: "Contas a Receber",
   balance_reconciliation: "Conciliação de Saldos",
   seed_cleanup: "Limpeza de Cadastros Seed",
+  attachment: "Anexos",
   reverted: "Registros Revertidos",
 };
 

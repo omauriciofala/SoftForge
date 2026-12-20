@@ -1995,3 +1995,378 @@ async def test_conta_azul_dedup_same_page_savepoint_isolation_rollback_and_keepa
     assert win_read.total_windows == 3
     assert win_read.current_window_label is not None
     assert " a " in win_read.current_window_label
+
+
+@pytest.mark.asyncio
+async def test_conta_azul_attachments_catalog_sync_zip_matching_and_single_upload(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    tmp_path: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import io
+    import zipfile
+
+    from sqlalchemy import func
+
+    from src.config import settings
+    from src.slices.financas.models import FinancasEntry, FinancasParty
+    from src.slices.pessoas.models import PessoasPerson
+    from src.slices.storage.models import (
+        StorageFileModuleLink,
+        StorageFilePersonLink,
+        StoredFile,
+    )
+    from src.slices.toolbox.models import ToolboxErpAttachment
+    from src.slices.toolbox.schemas import (
+        ToolboxContaAzulImportOptions,
+        ToolboxErpImportJobCreate,
+    )
+
+    monkeypatch.setattr(settings, "STORAGE_LOCAL_DIR", str(tmp_path / "storage_att"))
+
+    ws_id, owner_headers, user_id = await _register_and_create_ws(client, "anexos_ca")
+    ws_uuid = uuid.UUID(ws_id)
+    await client.put(
+        f"/api/v1/workspaces/{ws_id}/toolbox/oauth/conta-azul/config",
+        json={"client_id": "ca-att-cid", "client_secret": "ca-att-sec", "is_enabled": True},
+        headers=owner_headers,
+    )
+    conn = ToolboxErpConnection(
+        workspace_id=ws_uuid,
+        created_by_id=uuid.UUID(user_id),
+        provider="conta_azul",
+        name="Matriz Anexos",
+        credentials_encrypted=encrypt_json(
+            {"access_token": "tok-att-1", "refresh_token": "ref-att-1", "expires_at": 9999999999}
+        ),
+        status="connected",
+    )
+    db_session.add(conn)
+    await db_session.commit()
+    await db_session.refresh(conn)
+
+    # 1. Importação automática captura anexo na parcela (url baixável) + anexos na baixa (url=None)
+    state = _default_mock_dataset()
+    state["payables"] = [
+        {
+            "id": "ca-pag-att-1",
+            "descricao": "REF OBRAS - MARINALDO",
+            "data_vencimento": "2026-09-25",
+            "status": "QUITADO",
+            "valor": 1000.0,
+        }
+    ]
+    state["receivables"] = []
+    state["parcela_details"] = {
+        "ca-pag-att-1": {
+            "id": "ca-pag-att-1",
+            "descricao": "REF OBRAS - MARINALDO",
+            "data_vencimento": "2026-09-25",
+            "status": "QUITADO",
+            "valor_composicao": {"valor_bruto": 1000.0},
+            "fornecedor": {"id": "ca-pes-1", "nome": "Empresa Fornecedora Alfa Ltda"},
+            "conta_financeira": {"id": "ca-acc-1"},
+            "anexos": [
+                {
+                    "id": "att-url-1",
+                    "referencia": "ref-url-1",
+                    "nome": "boleto-remoto.pdf",
+                    "descricao": "Boleto Remoto",
+                    "tipo": "BOLETO",
+                    "tipo_conteudo": "FILE",
+                    "url": "https://files.contaazul.test/boleto-remoto.pdf",
+                }
+            ],
+        }
+    }
+    state["parcela_baixas"] = {
+        "ca-pag-att-1": [
+            {
+                "id": "bx-att-1",
+                "data_pagamento": "2026-09-25",
+                "conta_financeira": {"id": "ca-acc-1"},
+                "valor_composicao": {"valor_bruto": 600.0, "valor_liquido": 600.0},
+                "anexos": [
+                    {
+                        "id": "att-bx-1",
+                        "referencia": "ref-bx-1",
+                        "nome": "06.08.2026 ADIANTAMENTO MARINALDO.jpeg",
+                        "descricao": "ADIANTAMENTO",
+                        "tipo": "RECIBO",
+                        "tipo_conteudo": "FILE",
+                        "url": None,
+                    }
+                ],
+            },
+            {
+                "id": "bx-att-2",
+                "data_pagamento": "2026-09-26",
+                "conta_financeira": {"id": "ca-acc-1"},
+                "valor_composicao": {"valor_bruto": 400.0, "valor_liquido": 400.0},
+                "anexos": [
+                    {
+                        "id": "att-bx-2",
+                        "referencia": "ref-bx-2",
+                        "nome": "06.08.2026 ADIANTAMENTO MARINALDO.jpeg",
+                        "descricao": "COMPROVANTE ADIANTAMENTO",
+                        "tipo": "RECIBO",
+                        "tipo_conteudo": "FILE",
+                        "url": None,
+                    }
+                ],
+            },
+        ]
+    }
+    base_transport = _build_mock_conta_azul_transport(state)
+
+    def _att_handler(request: httpx.Request) -> httpx.Response:
+        if str(request.url) == "https://files.contaazul.test/boleto-remoto.pdf":
+            return httpx.Response(
+                200,
+                content=b"%PDF-1.4 mock boleto bytes",
+                headers={"content-type": "application/pdf"},
+            )
+        return base_transport.handle_request(request)
+
+    att_transport = httpx.MockTransport(_att_handler)
+
+    opts = ToolboxContaAzulImportOptions(
+        import_pessoas=True,
+        import_accounts=True,
+        import_categories=False,
+        import_cost_centers=False,
+        import_payables=True,
+        import_receivables=False,
+        reconcile_balances=False,
+    )
+    job = await conta_azul_service.create_conta_azul_job(
+        db_session,
+        ws_uuid,
+        uuid.UUID(user_id),
+        ToolboxErpImportJobCreate(connection_id=conn.id, options=opts),
+        enqueue=False,
+    )
+    for _ in range(10):
+        res = await conta_azul_service.process_conta_azul_import_batch(
+            db_session, job_id=uuid.UUID(str(job.id)), transport=att_transport
+        )
+        if not res["continue"]:
+            break
+
+    entry_1 = await db_session.scalar(
+        select(FinancasEntry).where(
+            FinancasEntry.workspace_id == ws_uuid,
+            FinancasEntry.description == "REF OBRAS - MARINALDO",
+        )
+    )
+    assert entry_1 is not None
+    meta_atts = (entry_1.external_metadata_json or {}).get("conta_azul_attachments") or []
+    assert len(meta_atts) == 3
+
+    cat_rows = list(
+        (
+            await db_session.scalars(
+                select(ToolboxErpAttachment).where(
+                    ToolboxErpAttachment.workspace_id == ws_uuid,
+                    ToolboxErpAttachment.entry_id == entry_1.id,
+                )
+            )
+        ).all()
+    )
+    by_ext = {r.external_attachment_id: r for r in cat_rows}
+    assert by_ext["att-url-1"].status == "linked"
+    assert by_ext["att-url-1"].stored_file_id is not None
+    assert by_ext["att-bx-1"].status == "pending_file"
+    assert by_ext["att-bx-2"].status == "pending_file"
+
+    # Confirma vínculo com Finanças › Lançamentos e Pessoa no Storage Hub
+    mod_links = list(
+        (
+            await db_session.scalars(
+                select(StorageFileModuleLink).where(
+                    StorageFileModuleLink.workspace_id == ws_uuid,
+                    StorageFileModuleLink.module_key == "financas",
+                    StorageFileModuleLink.context_id == str(entry_1.id),
+                )
+            )
+        ).all()
+    )
+    assert len(mod_links) == 1
+    assert entry_1.party_id is not None
+    person_row = await db_session.scalar(
+        select(PessoasPerson).where(
+            PessoasPerson.workspace_id == ws_uuid,
+            PessoasPerson.financas_party_id == entry_1.party_id,
+        )
+    )
+    assert person_row is not None
+    p_links = list(
+        (
+            await db_session.scalars(
+                select(StorageFilePersonLink).where(
+                    StorageFilePersonLink.workspace_id == ws_uuid,
+                    StorageFilePersonLink.person_id == person_row.id,
+                )
+            )
+        ).all()
+    )
+    assert len(p_links) == 1
+
+    # 2. Job dedicado sync_attachments cataloga anexos de lançamento pré-existente sem alterar valores
+    legacy_party = FinancasParty(
+        workspace_id=ws_uuid,
+        name="Cliente Legacy Anexos",
+        is_customer=True,
+    )
+    db_session.add(legacy_party)
+    await db_session.flush()
+    legacy_person = PessoasPerson(
+        workspace_id=ws_uuid,
+        name="Cliente Legacy Anexos",
+        financas_party_id=legacy_party.id,
+        is_customer=True,
+    )
+    db_session.add(legacy_person)
+    await db_session.flush()
+    legacy_entry = FinancasEntry(
+        workspace_id=ws_uuid,
+        code="CR-202506-LEG01",
+        entry_type="receivable",
+        description="NF 02 LEGACY CAPEX",
+        party_id=legacy_party.id,
+        party_name=legacy_party.name,
+        competence_date="2025-06-12",
+        due_date="2025-06-12",
+        original_amount=5432.10,
+        paid_amount=5432.10,
+        balance_amount=0.0,
+        status="paid",
+        external_source="conta_azul",
+        external_metadata_json={"conta_azul_parcela_id": "ca-rec-legacy-1", "conta_azul_status": "QUITADO"},
+    )
+    db_session.add(legacy_entry)
+    await db_session.commit()
+
+    def _sync_att_handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/v1/financeiro/eventos-financeiros/parcelas/ca-rec-legacy-1":
+            return httpx.Response(
+                200,
+                json={
+                    "id": "ca-rec-legacy-1",
+                    "status": "QUITADO",
+                    "anexos": [
+                        {
+                            "id": "att-rec-prefix",
+                            "referencia": "ref-rec-prefix",
+                            "nome": "Nota Fiscal 02.pdf",
+                            "tipo": "NF",
+                            "tipo_conteudo": "FILE",
+                            "url": None,
+                        },
+                        {
+                            "id": "att-rec-unit",
+                            "referencia": "ref-rec-unit",
+                            "nome": "comprovante-unitario.jpg",
+                            "tipo": "RECIBO",
+                            "tipo_conteudo": "FILE",
+                            "url": None,
+                        },
+                    ],
+                    "baixas": [],
+                },
+            )
+        if request.url.path == "/v1/financeiro/eventos-financeiros/parcelas/ca-rec-legacy-1/baixa":
+            return httpx.Response(200, json=[])
+        return base_transport.handle_request(request)
+
+    sync_resp = await client.post(
+        f"/api/v1/workspaces/{ws_id}/toolbox/conta-azul/attachments/sync",
+        json={"connection_id": str(conn.id), "date_from": "2025-01-01", "date_to": "2025-12-31"},
+        headers=owner_headers,
+    )
+    assert sync_resp.status_code == 201
+    sync_job_id = uuid.UUID(sync_resp.json()["id"])
+    res_sync = await conta_azul_service.process_conta_azul_import_batch(
+        db_session, job_id=sync_job_id, transport=httpx.MockTransport(_sync_att_handler)
+    )
+    assert res_sync["continue"] is False
+    assert res_sync["status"] == "completed"
+
+    await db_session.refresh(legacy_entry)
+    assert float(legacy_entry.original_amount) == 5432.10
+    assert float(legacy_entry.paid_amount) == 5432.10
+    assert legacy_entry.status == "paid"
+
+    # 3. Upload ZIP com casamento exato + prefixo <uuid>_ + dedup SHA-256 + arquivo não identificado (zero órfão)
+    zip_buf = io.BytesIO()
+    shared_jpeg_bytes = b"\xff\xd8\xff\xe0MOCKJPEGCOMPROVANTE"
+    with zipfile.ZipFile(zip_buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("pasta_export/06.08.2026 ADIANTAMENTO MARINALDO.jpeg", shared_jpeg_bytes)
+        zf.writestr(
+            "pasta_export/11111111-2222-3333-4444-555555555555_Nota Fiscal 02.pdf",
+            b"%PDF-1.4 mock nota fiscal 02",
+        )
+        zf.writestr("pasta_export/desconhecido_sem_lancamento.pdf", b"%PDF-1.4 orphan payload")
+
+    upload_resp = await client.post(
+        f"/api/v1/workspaces/{ws_id}/toolbox/conta-azul/attachments/upload-archive",
+        files=[("files", ("anexos_exportados.zip", zip_buf.getvalue(), "application/zip"))],
+        headers=owner_headers,
+    )
+    assert upload_resp.status_code == 200
+    up_data = upload_resp.json()
+    assert up_data["processed_files"] == 3
+    assert up_data["matched_files"] == 2
+    assert up_data["linked_attachments_count"] == 3  # att-bx-1 + att-bx-2 + att-rec-prefix
+    assert up_data["unmatched_files"] == ["desconhecido_sem_lancamento.pdf"]
+
+    # Mesmo binário casou em 2 anexos diferentes -> apenas 1 StoredFile físico pelo SHA-256
+    # Total esperado em StoredFile: 1 (boleto remoto) + 1 (shared jpeg) + 1 (NF 02) = 3 (nunca o órfão)
+    stored_total = await db_session.scalar(
+        select(func.count(StoredFile.id)).where(StoredFile.workspace_id == ws_uuid)
+    )
+    assert int(stored_total or 0) == 3
+
+    await db_session.refresh(entry_1)
+    assert all(
+        item["status"] == "linked"
+        for item in ((entry_1.external_metadata_json or {}).get("conta_azul_attachments") or [])
+    )
+
+    # 4. Upload unitário para o anexo restante (`att-rec-unit`) + endpoints de summary/list
+    unit_row = await db_session.scalar(
+        select(ToolboxErpAttachment).where(
+            ToolboxErpAttachment.workspace_id == ws_uuid,
+            ToolboxErpAttachment.external_attachment_id == "att-rec-unit",
+        )
+    )
+    assert unit_row is not None and unit_row.status == "pending_file"
+
+    unit_resp = await client.post(
+        f"/api/v1/workspaces/{ws_id}/toolbox/conta-azul/attachments/{unit_row.id}/upload",
+        files={"file": ("comprovante-unitario.jpg", b"\xff\xd8\xff\xe0UNITJPEG", "image/jpeg")},
+        headers=owner_headers,
+    )
+    assert unit_resp.status_code == 200
+    assert unit_resp.json()["status"] == "linked"
+    assert unit_resp.json()["stored_file_id"] is not None
+
+    sum_resp = await client.get(
+        f"/api/v1/workspaces/{ws_id}/toolbox/conta-azul/attachments/summary",
+        headers=owner_headers,
+    )
+    assert sum_resp.status_code == 200
+    s_data = sum_resp.json()
+    assert s_data["total"] == 5
+    assert s_data["linked"] == 5
+    assert s_data["pending_file"] == 0
+
+    list_resp = await client.get(
+        f"/api/v1/workspaces/{ws_id}/toolbox/conta-azul/attachments",
+        params={"status": "linked", "q": "Nota Fiscal"},
+        headers=owner_headers,
+    )
+    assert list_resp.status_code == 200
+    assert list_resp.json()["total"] == 1
+    assert list_resp.json()["items"][0]["filename"] == "Nota Fiscal 02.pdf"
