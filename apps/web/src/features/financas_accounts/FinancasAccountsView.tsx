@@ -521,13 +521,13 @@ export const FinancasAccountsView: React.FC = () => {
             <table className="w-full text-left text-xs">
               <thead className="border-b border-border/60 bg-muted/30 text-[11px] uppercase tracking-wider text-muted-foreground">
                 <tr>
-                  <th className="px-4 py-3 font-semibold">Conta / Carteira</th>
-                  <th className="px-4 py-3 font-semibold">Modalidade</th>
-                  <th className="px-4 py-3 font-semibold">Dados Bancários / PIX</th>
-                  <th className="px-4 py-3 text-right font-semibold">Saldo Inicial</th>
-                  <th className="px-4 py-3 text-right font-semibold">Saldo Atual</th>
-                  <th className="px-4 py-3 text-right font-semibold">Saldo Projetado</th>
-                  <th className="px-4 py-3 text-right font-semibold">Ações</th>
+                  <th className="px-4 py-3 font-semibold whitespace-nowrap">Conta / Carteira</th>
+                  <th className="px-4 py-3 font-semibold whitespace-nowrap">Modalidade</th>
+                  <th className="px-4 py-3 font-semibold whitespace-nowrap">Dados Bancários / PIX</th>
+                  <th className="px-4 py-3 text-right font-semibold whitespace-nowrap">Saldo Inicial</th>
+                  <th className="px-4 py-3 text-right font-semibold whitespace-nowrap">Saldo Atual</th>
+                  <th className="px-4 py-3 text-right font-semibold whitespace-nowrap">Saldo Projetado</th>
+                  <th className="px-4 py-3 text-right font-semibold whitespace-nowrap">Ações</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border/60">
@@ -586,24 +586,24 @@ export const FinancasAccountsView: React.FC = () => {
                         </div>
                       )}
                     </td>
-                    <td className="px-4 py-3 text-right font-mono text-muted-foreground">
+                    <td className="px-4 py-3 text-right font-mono text-muted-foreground whitespace-nowrap tabular-nums">
                       R$ {formatBrl(acc.initial_balance)}
                     </td>
                     <td
-                      className={`px-4 py-3 text-right font-mono font-bold ${
+                      className={`px-4 py-3 text-right font-mono font-bold whitespace-nowrap tabular-nums ${
                         acc.current_balance >= 0 ? "text-foreground" : "text-rose-600"
                       }`}
                     >
                       R$ {formatBrl(acc.current_balance)}
                     </td>
                     <td
-                      className={`px-4 py-3 text-right font-mono font-semibold ${
+                      className={`px-4 py-3 text-right font-mono font-semibold whitespace-nowrap tabular-nums ${
                         acc.projected_balance >= 0 ? "text-emerald-600" : "text-rose-600"
                       }`}
                     >
                       R$ {formatBrl(acc.projected_balance)}
                     </td>
-                    <td className="px-4 py-3 text-right">
+                    <td className="px-4 py-3 text-right whitespace-nowrap">
                       <ActionMenu align="right" title={`Ações de ${acc.name}`}>
                         <ActionMenuItem
                           icon={<IconEdit className="h-4 w-4" />}

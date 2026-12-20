@@ -536,17 +536,17 @@ export const FinancasCashFlowView: React.FC = () => {
               <table className="w-full text-left text-xs">
                 <thead className="border-b border-border/60 bg-muted/30 text-[11px] uppercase tracking-wider text-muted-foreground">
                   <tr>
-                    <th className="px-4 py-3 font-semibold">Data</th>
-                    <th className="px-4 py-3 text-right font-semibold text-emerald-600">
+                    <th className="px-4 py-3 font-semibold whitespace-nowrap">Data</th>
+                    <th className="px-4 py-3 text-right font-semibold text-emerald-600 whitespace-nowrap">
                       Entradas do Dia (+)
                     </th>
-                    <th className="px-4 py-3 text-right font-semibold text-rose-600">
+                    <th className="px-4 py-3 text-right font-semibold text-rose-600 whitespace-nowrap">
                       Saídas do Dia (-)
                     </th>
-                    <th className="px-4 py-3 text-right font-semibold">
+                    <th className="px-4 py-3 text-right font-semibold whitespace-nowrap">
                       Resultado do Dia
                     </th>
-                    <th className="px-4 py-3 text-right font-semibold">
+                    <th className="px-4 py-3 text-right font-semibold whitespace-nowrap">
                       Saldo Final Acumulado
                     </th>
                   </tr>
@@ -554,24 +554,24 @@ export const FinancasCashFlowView: React.FC = () => {
                 <tbody className="divide-y divide-border/60">
                   {dailySummary.map((d) => (
                     <tr key={d.date} className="hover:bg-muted/30">
-                      <td className="px-4 py-3 font-mono font-medium text-foreground">
+                      <td className="px-4 py-3 font-mono font-medium text-foreground whitespace-nowrap tabular-nums">
                         {formatDateBrShort(d.date)}
                       </td>
-                      <td className="px-4 py-3 text-right font-mono text-emerald-600">
+                      <td className="px-4 py-3 text-right font-mono text-emerald-600 whitespace-nowrap tabular-nums">
                         + R$ {formatBrl(d.inflows)}
                       </td>
-                      <td className="px-4 py-3 text-right font-mono text-rose-600">
+                      <td className="px-4 py-3 text-right font-mono text-rose-600 whitespace-nowrap tabular-nums">
                         - R$ {formatBrl(d.outflows)}
                       </td>
                       <td
-                        className={`px-4 py-3 text-right font-mono font-semibold ${
+                        className={`px-4 py-3 text-right font-mono font-semibold whitespace-nowrap tabular-nums ${
                           d.net >= 0 ? "text-emerald-600" : "text-rose-600"
                         }`}
                       >
                         {d.net >= 0 ? "+" : ""} R$ {formatBrl(d.net)}
                       </td>
                       <td
-                        className={`px-4 py-3 text-right font-mono font-bold ${
+                        className={`px-4 py-3 text-right font-mono font-bold whitespace-nowrap tabular-nums ${
                           d.closing_balance >= 0 ? "text-foreground" : "text-rose-600"
                         }`}
                       >
@@ -597,14 +597,14 @@ export const FinancasCashFlowView: React.FC = () => {
               <table className="w-full text-left text-xs">
                 <thead className="border-b border-border/60 bg-muted/30 text-[11px] uppercase tracking-wider text-muted-foreground">
                   <tr>
-                    <th className="px-4 py-3 font-semibold">Data</th>
-                    <th className="px-4 py-3 font-semibold">Regime / Status</th>
-                    <th className="px-4 py-3 font-semibold">Descrição & Código</th>
-                    <th className="px-4 py-3 font-semibold">Favorecido / Cliente</th>
-                    <th className="px-4 py-3 font-semibold">Categoria & Centro de Custo</th>
-                    <th className="px-4 py-3 font-semibold">Conta / Carteira</th>
-                    <th className="px-4 py-3 text-right font-semibold">Valor (R$)</th>
-                    <th className="px-4 py-3 text-right font-semibold">Saldo Acumulado</th>
+                    <th className="px-4 py-3 font-semibold whitespace-nowrap">Data</th>
+                    <th className="px-4 py-3 font-semibold whitespace-nowrap">Regime / Status</th>
+                    <th className="px-4 py-3 font-semibold whitespace-nowrap">Descrição & Código</th>
+                    <th className="px-4 py-3 font-semibold whitespace-nowrap">Favorecido / Cliente</th>
+                    <th className="px-4 py-3 font-semibold whitespace-nowrap">Categoria & Centro de Custo</th>
+                    <th className="px-4 py-3 font-semibold whitespace-nowrap">Conta / Carteira</th>
+                    <th className="px-4 py-3 text-right font-semibold whitespace-nowrap">Valor (R$)</th>
+                    <th className="px-4 py-3 text-right font-semibold whitespace-nowrap">Saldo Acumulado</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border/60">
@@ -659,14 +659,14 @@ export const FinancasCashFlowView: React.FC = () => {
                           </div>
                         </td>
                         <td
-                          className={`px-4 py-3 text-right font-mono font-semibold whitespace-nowrap ${
+                          className={`px-4 py-3 text-right font-mono font-semibold whitespace-nowrap tabular-nums ${
                             isIn ? "text-emerald-600" : "text-rose-600"
                           }`}
                         >
                           {isIn ? "+" : "-"} R$ {formatBrl(m.amount)}
                         </td>
                         <td
-                          className={`px-4 py-3 text-right font-mono font-bold whitespace-nowrap ${
+                          className={`px-4 py-3 text-right font-mono font-bold whitespace-nowrap tabular-nums ${
                             m.running_balance >= 0 ? "text-foreground" : "text-rose-600"
                           }`}
                         >

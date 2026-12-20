@@ -43,6 +43,19 @@ const VALUE_MODE_OPTIONS: SearchableOption[] = [
   { value: "divide", label: "Dividir valor total entre as parcelas" },
 ];
 
+export const SUMMARY_MAX_CHARS = 55;
+
+export function truncateSummaryText(
+  value: string | null | undefined,
+  maxChars = SUMMARY_MAX_CHARS
+): string {
+  const normalized = String(value ?? "").trim();
+  if (!normalized || normalized.length <= maxChars) {
+    return normalized;
+  }
+  return `${normalized.slice(0, maxChars).trimEnd()}...`;
+}
+
 function formatBrl(val: number | undefined | null): string {
   const n = typeof val === "number" && !Number.isNaN(val) ? val : 0;
   return n.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -1599,18 +1612,18 @@ export const FinancasEntriesWorkspace: React.FC<FinancasEntriesWorkspaceProps> =
             <table className="w-full text-left text-xs">
               <thead className="border-b border-border/60 bg-muted/30 text-[11px] uppercase tracking-wider text-muted-foreground">
                 <tr>
-                  <th className="px-4 py-3 font-semibold">Vencimento</th>
-                  <th className="px-4 py-3 font-semibold">Resumo de Lançamento</th>
-                  <th className="px-4 py-3 font-semibold">
+                  <th className="px-4 py-3 font-semibold whitespace-nowrap">Vencimento</th>
+                  <th className="px-4 py-3 font-semibold whitespace-nowrap">Resumo de Lançamento</th>
+                  <th className="px-4 py-3 font-semibold whitespace-nowrap">
                     {isPayable ? "Fornecedor" : "Cliente"}
                   </th>
-                  <th className="px-4 py-3 text-right font-semibold">Valor Original</th>
-                  <th className="px-4 py-3 text-right font-semibold">
+                  <th className="px-4 py-3 text-right font-semibold whitespace-nowrap">Valor Original</th>
+                  <th className="px-4 py-3 text-right font-semibold whitespace-nowrap">
                     {isPayable ? "Pago" : "Recebido"}
                   </th>
-                  <th className="px-4 py-3 text-right font-semibold">Saldo Aberto</th>
-                  <th className="px-4 py-3 font-semibold">Situação</th>
-                  <th className="px-4 py-3 text-right font-semibold">Ações</th>
+                  <th className="px-4 py-3 text-right font-semibold whitespace-nowrap">Saldo Aberto</th>
+                  <th className="px-4 py-3 font-semibold whitespace-nowrap">Situação</th>
+                  <th className="px-4 py-3 text-right font-semibold whitespace-nowrap">Ações</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border/60">
@@ -1618,9 +1631,14 @@ export const FinancasEntriesWorkspace: React.FC<FinancasEntriesWorkspaceProps> =
                   const isPaid = r.status === "paid";
                   const isCancelled = r.status === "cancelled";
                   const isOverdue = r.is_overdue;
+                  const fullDescription = String(r.description || "").trim();
+                  const displayDescription = truncateSummaryText(fullDescription);
                   const classificationSummary = [r.category_name, r.cost_center_name]
                     .filter((part): part is string => typeof part === "string" && part.trim().length > 0)
                     .join(" • ");
+                  const displayClassification = classificationSummary
+                    ? truncateSummaryText(classificationSummary)
+                    : "--";
                   const hasMultipleAllocations = Array.isArray(r.allocations) && r.allocations.length > 1;
                   return (
                     <tr key={r.id} className="hover:bg-muted/30">
@@ -1636,14 +1654,15 @@ export const FinancasEntriesWorkspace: React.FC<FinancasEntriesWorkspaceProps> =
                       </td>
                       <td className="px-4 py-3">
                         <div
-                          className={`font-semibold ${
+                          className={`font-semibold whitespace-nowrap ${
                             isCancelled ? "line-through text-muted-foreground" : "text-foreground"
                           }`}
+                          title={fullDescription || undefined}
                         >
-                          {r.description}
+                          {displayDescription}
                         </div>
                         <div
-                          className="text-[11px] text-muted-foreground truncate max-w-[320px]"
+                          className="text-[11px] text-muted-foreground whitespace-nowrap"
                           title={
                             hasMultipleAllocations
                               ? r.allocations
@@ -1655,7 +1674,7 @@ export const FinancasEntriesWorkspace: React.FC<FinancasEntriesWorkspaceProps> =
                               : classificationSummary || undefined
                           }
                         >
-                          {classificationSummary || "--"}
+                          {displayClassification}
                           {hasMultipleAllocations && (
                             <span className="ml-1 text-[10px] font-medium text-primary">
                               (+{r.allocations.length - 1} rateios)
@@ -1664,24 +1683,31 @@ export const FinancasEntriesWorkspace: React.FC<FinancasEntriesWorkspaceProps> =
                         </div>
                       </td>
                       <td className="px-4 py-3 text-muted-foreground">
-                        <div className="font-medium text-foreground">{r.party_name}</div>
+                        <div
+                          className="font-medium text-foreground truncate max-w-[220px]"
+                          title={r.party_name || undefined}
+                        >
+                          {r.party_name}
+                        </div>
                         {r.party_document && (
-                          <div className="font-mono text-[10px]">{r.party_document}</div>
+                          <div className="font-mono text-[10px] whitespace-nowrap">
+                            {r.party_document}
+                          </div>
                         )}
                       </td>
-                      <td className="px-4 py-3 text-right font-mono">
+                      <td className="px-4 py-3 text-right font-mono whitespace-nowrap tabular-nums">
                         R$ {formatBrl(r.original_amount)}
                       </td>
-                      <td className="px-4 py-3 text-right font-mono text-emerald-600">
+                      <td className="px-4 py-3 text-right font-mono text-emerald-600 whitespace-nowrap tabular-nums">
                         <div>R$ {formatBrl(r.paid_amount)}</div>
                         {Number(r.fee_amount || 0) > 0 && (
-                          <div className="text-[10px] text-muted-foreground">
+                          <div className="text-[10px] text-muted-foreground whitespace-nowrap">
                             Taxa: R$ {formatBrl(r.fee_amount)}
                           </div>
                         )}
                       </td>
                       <td
-                        className={`px-4 py-3 text-right font-mono font-bold ${
+                        className={`px-4 py-3 text-right font-mono font-bold whitespace-nowrap tabular-nums ${
                           r.balance_amount > 0
                             ? isOverdue
                               ? "text-rose-600"
@@ -1719,7 +1745,7 @@ export const FinancasEntriesWorkspace: React.FC<FinancasEntriesWorkspaceProps> =
                                   : "Em aberto"}
                         </span>
                       </td>
-                      <td className="px-4 py-3 text-right">
+                      <td className="px-4 py-3 text-right whitespace-nowrap">
                         <div className="inline-flex items-center justify-end gap-1">
                           {!isPaid && !isCancelled && (
                             <Button
