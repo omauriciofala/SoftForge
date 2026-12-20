@@ -977,4 +977,108 @@ describe("Carroz — App Interno SoftForge (sf-design) e Moderação Global SaaS
     fireEvent.click(screen.getByRole("button", { name: /Copiar link/i }));
     expect(copySpy).toHaveBeenCalledWith("https://carroz.redepronta.com", "Link do Carroz");
   });
+
+  it("cadastra Vitrine OLX Regional (Imperatriz/MA) e envia lote multi-página na Importação OLX", async () => {
+    vi.spyOn(carrozApi, "getStore").mockResolvedValue({
+      id: "st-1",
+      workspace_id: "ws-carroz-1",
+      name: "Prime Motors",
+      slug: "prime-motors",
+      status: "active",
+      is_marketplace_visible: true,
+      created_at: "2026-12-14T10:00:00Z",
+      updated_at: "2026-12-14T10:00:00Z",
+    });
+    vi.spyOn(carrozApi, "listVehicles").mockResolvedValue([]);
+    vi.spyOn(carrozApi, "listExternalSources").mockResolvedValue([]);
+    vi.spyOn(carrozApi, "listLeads").mockResolvedValue([]);
+    vi.spyOn(carrozApi, "listProposals").mockResolvedValue([]);
+    vi.spyOn(carrozApi, "listSales").mockResolvedValue([]);
+
+    const createdOlxSource = {
+      id: "src-olx-itz",
+      workspace_id: "ws-carroz-1",
+      store_id: "st-1",
+      source_url:
+        "https://www.olx.com.br/autos-e-pecas/carros-vans-e-utilitarios/estado-ma/regiao-de-imperatriz/imperatriz?f=p",
+      platform_hint: "olx",
+      name: "OLX — Imperatriz (MA)",
+      city: "Imperatriz",
+      state: "MA",
+      olx_seller_filter: "private",
+      sync_status: "pending" as const,
+      vehicles_count: 0,
+      is_own_stock: false,
+      auto_sync_daily: false,
+      agent_profile: "agy" as const,
+      created_at: "2026-12-20T19:30:00Z",
+      updated_at: "2026-12-20T19:30:00Z",
+    };
+    const createOlxSpy = vi
+      .spyOn(carrozApi, "createExternalSource")
+      .mockResolvedValue(createdOlxSource);
+    const assistedOlxSpy = vi
+      .spyOn(carrozApi, "assistedImportExternalSource")
+      .mockResolvedValue({
+        dispatch_status: "completed_deterministic",
+        sync_engine: "assisted",
+        vehicles_processed: 8,
+        marked_sold: 0,
+        photos_added: 24,
+        filtered_professional: 3,
+        filtered_out_of_region: 1,
+        filtered_duplicates: 2,
+        message:
+          "Importação OLX concluída (2 página(s)): 8 particular(es) importado(s), 24 foto(s) e 0 baixa(s) conciliada(s).",
+        source: { ...createdOlxSource, sync_status: "synced", vehicles_count: 8 },
+      });
+
+    renderWithProviders(<CarrozView />, "/carroz/painel");
+    const extTabs = await screen.findAllByRole("button", { name: "Vitrines Externas" });
+    fireEvent.click(extTabs[0]);
+
+    fireEvent.click(await screen.findByRole("button", { name: /Vitrine OLX/i }));
+    const urlInput = await screen.findByLabelText(/URL OLX filtrada/i);
+    expect(urlInput).toHaveValue(
+      "https://www.olx.com.br/autos-e-pecas/carros-vans-e-utilitarios/estado-ma/regiao-de-imperatriz/imperatriz?f=p"
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /^Salvar$/i }));
+
+    await waitFor(() => {
+      expect(createOlxSpy).toHaveBeenCalledWith(
+        "ws-carroz-1",
+        expect.objectContaining({
+          platform_hint: "olx",
+          city: "Imperatriz",
+          state: "MA",
+          olx_seller_filter: "private",
+          is_own_stock: false,
+          auto_sync_daily: false,
+          dispatch_now: false,
+        })
+      );
+    });
+
+    // Modal Importação OLX (Multi-Página) abre automaticamente após criar
+    const textInput = await screen.findByLabelText(/Conteúdo Snippet \(JSON\)/i);
+    expect(screen.getByRole("button", { name: /Copiar Snippet/i })).toBeInTheDocument();
+
+    const p1 = '{"source":"olx_next_data","ads":[{"listId":1,"title":"HB20"}]}';
+    const p2 = '{"source":"olx_next_data","ads":[{"listId":2,"title":"Onix"}]}';
+    fireEvent.change(textInput, { target: { value: p1 } });
+    fireEvent.click(screen.getByRole("button", { name: /\+ Página/i }));
+    expect(screen.getByText(/Pág\. 1/i)).toBeInTheDocument();
+
+    fireEvent.change(textInput, { target: { value: p2 } });
+    fireEvent.click(screen.getByRole("button", { name: /^Importar$/i }));
+
+    await waitFor(() => {
+      expect(assistedOlxSpy).toHaveBeenCalledWith("ws-carroz-1", "src-olx-itz", {
+        raw_contents: [p1, p2],
+        agent_profile: "agy",
+      });
+      expect(screen.getByText(/Importação OLX concluída \(2 página\(s\)\)/i)).toBeInTheDocument();
+    });
+  });
 });

@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 from html import unescape
 from html.parser import HTMLParser
 from typing import Any
-from urllib.parse import urljoin, urlparse
+from urllib.parse import parse_qs, urljoin, urlparse
 
 import httpx
 
@@ -164,6 +164,20 @@ class ExtractedVehicleItem:
     external_url: str | None = None
     description: str | None = None
     photo_urls: list[str] = field(default_factory=list)
+    plate: str | None = None
+    external_seller_name: str | None = None
+    external_seller_type: str | None = None
+    external_location: str | None = None
+
+
+@dataclass
+class OlxExtractionStats:
+    """Telemetria de captação e filtragem na extração da Vitrine OLX."""
+
+    raw_ads_found: int = 0
+    filtered_professional: int = 0
+    filtered_out_of_region: int = 0
+    pages_parsed: int = 0
 
 
 @dataclass
@@ -1914,6 +1928,12 @@ def extract_assisted_content(
     if not body:
         return None
 
+    if platform_hint == "olx" or "olx.com.br" in (source_url or "").lower():
+        catalog, stats = extract_olx_catalog_from_contents([body], source_url)
+        if stats.raw_ads_found == 0:
+            return None
+        return catalog, "assisted_olx"
+
     snippet = body[:512].lower()
     is_html = "<html" in snippet or "<!doctype html" in snippet
     if not is_html and (body.startswith(("{", "[")) or body.startswith("<")):
@@ -1931,3 +1951,584 @@ def extract_assisted_content(
         ExtractedCatalogResult(store=store_meta, vehicles=vehicles, final_url=source_url),
         "assisted_html",
     )
+
+
+# ---------------------------------------------------------------------------
+# Extrator Determinístico OLX Brasil (Regional / Particulares)
+# ---------------------------------------------------------------------------
+
+_OLX_MA_REGIONS: dict[str, str] = {
+    "imperatriz": "regiao-de-imperatriz/imperatriz",
+    "acailandia": "regiao-de-imperatriz/acailandia",
+    "balsas": "regiao-de-imperatriz/balsas",
+    "joao-lisboa": "regiao-de-imperatriz/joao-lisboa",
+    "sao-luis": "regiao-de-sao-luis/sao-luis",
+    "sao-jose-de-ribamar": "regiao-de-sao-luis/sao-jose-de-ribamar",
+    "paco-do-lumiar": "regiao-de-sao-luis/paco-do-lumiar",
+    "caxias": "regiao-de-caxias/caxias",
+    "timon": "regiao-de-caxias/timon",
+    "codo": "regiao-de-caxias/codo",
+}
+
+_OLX_PROF_TYPES = frozenset({"professional", "dealer", "pro", "lojista", "store", "pj"})
+_OLX_UF_LIST = frozenset(
+    {
+        "AC", "AL", "AP", "AM", "BA", "CE", "DF", "ES", "GO", "MA", "MT", "MS", "MG",
+        "PA", "PB", "PR", "PE", "PI", "RJ", "RN", "RS", "RO", "RR", "SC", "SP", "SE", "TO",
+    }
+)
+_OLX_AD_ID_RE = re.compile(r"-(\d{7,12})(?:\?|$|/)")
+_OLX_NEXT_DATA_RE = re.compile(
+    r'<script[^>]+id=["\']__NEXT_DATA__["\'][^>]*>(.*?)</script>',
+    re.IGNORECASE | re.DOTALL,
+)
+_OLX_PLATE_RE = re.compile(r"\b([A-Z]{3}[-\s]?\d[A-Z0-9]\d{2})\b", re.IGNORECASE)
+
+
+def _norm_geo_text(value: str | None) -> str:
+    decomposed = unicodedata.normalize("NFKD", (value or "").strip())
+    ascii_only = "".join(ch for ch in decomposed if not unicodedata.combining(ch))
+    cleaned = re.sub(r"[^a-zA-Z0-9]+", " ", ascii_only).strip().lower()
+    return re.sub(r"\s+", " ", cleaned)
+
+
+def _slugify_geo(value: str | None) -> str:
+    return _norm_geo_text(value).replace(" ", "-")
+
+
+def _parse_target_cities(city_spec: str | None) -> list[str]:
+    if not city_spec:
+        return []
+    parts = [p.strip() for p in re.split(r"[,;/]+", city_spec) if p.strip()]
+    normalized = [_norm_geo_text(p) for p in parts if _norm_geo_text(p)]
+    if any(p in ("todo o estado", "estado", "todos", "todas", "ma") for p in normalized):
+        return []
+    return normalized
+
+
+def build_olx_regional_url(
+    state: str | None,
+    cities: Iterable[str] | None = None,
+    *,
+    seller_filter: str = "private",
+) -> str:
+    """Monta a URL canônica da OLX Brasil para veículos por UF e cidade."""
+    uf_slug = _slugify_geo(state or "ma") or "ma"
+    clean_cities = [_slugify_geo(c) for c in (cities or []) if _slugify_geo(c)]
+    base = f"https://www.olx.com.br/autos-e-pecas/carros-vans-e-utilitarios/estado-{uf_slug}"
+    if len(clean_cities) == 1 and uf_slug == "ma":
+        region_path = _OLX_MA_REGIONS.get(clean_cities[0])
+        if region_path:
+            base = f"{base}/{region_path}"
+    if seller_filter == "private":
+        return f"{base}?f=p"
+    return base
+
+
+def _extract_olx_next_data_from_html(html: str) -> dict[str, Any] | None:
+    match = _OLX_NEXT_DATA_RE.search(html or "")
+    if not match:
+        return None
+    raw_json = unescape((match.group(1) or "").strip())
+    if not raw_json:
+        return None
+    try:
+        parsed = json.loads(raw_json)
+    except json.JSONDecodeError:
+        return None
+    return parsed if isinstance(parsed, dict) else None
+
+
+def _looks_like_olx_ad_dict(item: Any) -> bool:
+    if not isinstance(item, Mapping):
+        return False
+    has_id = bool(item.get("listId") or item.get("adId") or item.get("id"))
+    has_title = bool(item.get("subject") or item.get("title") or item.get("name"))
+    has_signal = any(
+        k in item for k in ("price", "priceValue", "properties", "location", "url", "images")
+    )
+    return bool(has_title and (has_id or has_signal))
+
+
+def _find_olx_ads_in_payload(payload: Any) -> list[dict[str, Any]]:
+    if isinstance(payload, list):
+        return [dict(x) for x in payload if _looks_like_olx_ad_dict(x)]
+    if not isinstance(payload, Mapping):
+        return []
+
+    props = payload.get("props")
+    if isinstance(props, Mapping):
+        page_props = props.get("pageProps")
+        if isinstance(page_props, Mapping):
+            direct_paths = (
+                page_props.get("ads"),
+                (page_props.get("initialState") or {}).get("adList", {}).get("ads")
+                if isinstance(page_props.get("initialState"), Mapping)
+                and isinstance((page_props.get("initialState") or {}).get("adList"), Mapping)
+                else None,
+                (page_props.get("listing") or {}).get("ads")
+                if isinstance(page_props.get("listing"), Mapping)
+                else None,
+            )
+            for candidate in direct_paths:
+                if isinstance(candidate, list):
+                    matched = [dict(x) for x in candidate if _looks_like_olx_ad_dict(x)]
+                    if matched:
+                        return matched
+
+    queue: list[Any] = [payload]
+    visited = 0
+    while queue and visited < 250:
+        cur = queue.pop(0)
+        visited += 1
+        if isinstance(cur, list):
+            matched = [dict(x) for x in cur if _looks_like_olx_ad_dict(x)]
+            if matched:
+                return matched
+            for elem in cur[:20]:
+                if isinstance(elem, (dict, list)):
+                    queue.append(elem)
+        elif isinstance(cur, Mapping):
+            for key in ("ads", "adList", "listing", "items", "results", "data"):
+                val = cur.get(key)
+                if isinstance(val, list):
+                    matched = [dict(x) for x in val if _looks_like_olx_ad_dict(x)]
+                    if matched:
+                        return matched
+                if isinstance(val, (dict, list)):
+                    queue.append(val)
+            for val in cur.values():
+                if isinstance(val, (dict, list)):
+                    queue.append(val)
+    return []
+
+
+def _extract_olx_ad_id_from_url(url: str | None) -> str | None:
+    if not url:
+        return None
+    m = _OLX_AD_ID_RE.search(url)
+    if m:
+        return m.group(1)
+    digits = re.findall(r"\d{7,12}", url)
+    return digits[-1] if digits else None
+
+
+def _collect_olx_raw_ads_from_block(
+    raw_block: str,
+    base_url: str,
+) -> tuple[list[dict[str, Any]], str]:
+    """Extrai lista bruta de anúncios OLX de JSON do Snippet ou HTML F12."""
+    text = (raw_block or "").lstrip("\ufeff \t\r\n")
+    if not text:
+        return [], base_url
+
+    if text.startswith(("{", "[")):
+        try:
+            parsed = json.loads(text)
+        except json.JSONDecodeError:
+            parsed = None
+        if isinstance(parsed, Mapping) and (
+            "nextData" in parsed or "domCards" in parsed or parsed.get("source") == "olx_next_data"
+        ):
+            page_url = str(parsed.get("url") or base_url).strip() or base_url
+            next_data = parsed.get("nextData")
+            dom_cards = parsed.get("domCards")
+            next_ads = _find_olx_ads_in_payload(next_data) if isinstance(next_data, (dict, list)) else []
+            dom_ads = (
+                [dict(c) for c in dom_cards if _looks_like_olx_ad_dict(c)]
+                if isinstance(dom_cards, list)
+                else []
+            )
+            if dom_ads and next_ads:
+                url_page = parse_qs(urlparse(page_url).query).get("o", [None])[0]
+                next_page = None
+                if isinstance(next_data, Mapping):
+                    q = next_data.get("query")
+                    if isinstance(q, Mapping) and q.get("o") is not None:
+                        next_page = str(q.get("o"))
+                next_ids = {
+                    str(a.get("listId") or a.get("adId") or _extract_olx_ad_id_from_url(a.get("url")) or "")
+                    for a in next_ads
+                } - {""}
+                dom_ids = {
+                    str(a.get("listId") or a.get("adId") or _extract_olx_ad_id_from_url(a.get("url")) or "")
+                    for a in dom_ads
+                } - {""}
+                page_mismatch = bool(url_page and url_page != "1" and url_page != next_page)
+                disjoint = bool(next_ids and dom_ids and len(next_ids & dom_ids) == 0)
+                if page_mismatch or disjoint:
+                    return dom_ads, page_url
+            if next_ads:
+                return next_ads, page_url
+            return dom_ads, page_url
+        if parsed is not None:
+            return _find_olx_ads_in_payload(parsed), base_url
+
+    next_data = _extract_olx_next_data_from_html(text)
+    if next_data is not None:
+        next_ads = _find_olx_ads_in_payload(next_data)
+        if next_ads:
+            return next_ads, base_url
+
+    # Fallback para cards HTML da OLX quando __NEXT_DATA__ não estiver presente
+    parser = _AnchorCardParser(base_url)
+    try:
+        parser.feed(text)
+        parser.close()
+    except Exception:
+        pass
+
+    fallback_ads: list[dict[str, Any]] = []
+    seen_urls: set[str] = set()
+    for card in parser.cards:
+        href = str(card.get("href") or "").strip()
+        if not href or href in seen_urls:
+            continue
+        lower_href = href.lower()
+        if "olx.com.br/" not in lower_href or "/autos-e-pecas/" not in lower_href:
+            continue
+        ad_id = _extract_olx_ad_id_from_url(href)
+        if not ad_id:
+            continue
+        texts = [t for t in (card.get("texts") or []) if t]
+        combined = " · ".join(texts)
+        price_cents = _parse_price_cents(combined)
+        if price_cents <= 0 and not _YEAR_SINGLE_RE.search(combined):
+            continue
+        seen_urls.add(href)
+        title = str(card.get("title") or "").strip()
+        if not title:
+            for t in texts:
+                if not _PRICE_RE.search(t) and len(t) >= 5:
+                    title = t
+                    break
+        loc_text = ""
+        for t in reversed(texts):
+            if " - " in t or "," in t or any(uf in t.upper().split() for uf in _OLX_UF_LIST):
+                loc_text = t
+                break
+        is_prof = any(tok in combined.lower() for tok in ("profissional", "concessionária", "concessionaria"))
+        fallback_ads.append(
+            {
+                "listId": ad_id,
+                "subject": title or f"Veículo {ad_id}",
+                "price": price_cents / 100 if price_cents > 0 else 0,
+                "url": href,
+                "location": loc_text,
+                "professionalAd": is_prof,
+                "images": [{"original": img} for img in (card.get("images") or [])],
+                "rawText": combined,
+            }
+        )
+    return fallback_ads, base_url
+
+
+def _is_olx_professional_ad(ad: Mapping[str, Any]) -> bool:
+    if ad.get("professionalAd") is True or ad.get("isProfessional") is True:
+        return True
+    for key in ("sellerType", "accountType", "advertiserType", "publisherType"):
+        val = str(ad.get(key) or "").strip().lower()
+        if val in _OLX_PROF_TYPES:
+            return True
+    for nested_key in ("user", "seller", "advertiser"):
+        nested = ad.get(nested_key)
+        if isinstance(nested, Mapping):
+            if nested.get("professionalAd") is True or nested.get("isProfessional") is True:
+                return True
+            n_type = str(nested.get("type") or nested.get("accountType") or "").strip().lower()
+            if n_type in _OLX_PROF_TYPES:
+                return True
+    for list_key in ("tags", "badges"):
+        entries = ad.get(list_key)
+        if isinstance(entries, list):
+            for entry in entries:
+                label = (
+                    str(entry.get("label") or entry.get("name") or "")
+                    if isinstance(entry, Mapping)
+                    else str(entry or "")
+                ).lower()
+                if any(tok in label for tok in ("profissional", "loja", "concessionaria", "concessionária")):
+                    return True
+    return False
+
+
+def _extract_olx_location(ad: Mapping[str, Any]) -> tuple[str | None, str | None, str | None]:
+    loc = ad.get("location")
+    if isinstance(loc, Mapping):
+        city = str(
+            loc.get("municounty") or loc.get("municipality") or loc.get("city") or ""
+        ).strip() or None
+        neighborhood = str(
+            loc.get("neighbourhood") or loc.get("neighborhood") or loc.get("zone") or ""
+        ).strip() or None
+        state_uf = str(loc.get("state") or loc.get("uf") or "").strip().upper()[:2] or None
+        if city or state_uf:
+            return city, neighborhood, state_uf
+
+    details = ad.get("locationDetails")
+    if isinstance(details, Mapping):
+        city = str(
+            details.get("municipality") or details.get("municounty") or details.get("city") or ""
+        ).strip() or None
+        neighborhood = str(
+            details.get("neighbourhood") or details.get("neighborhood") or details.get("zone") or ""
+        ).strip() or None
+        state_uf = str(details.get("uf") or details.get("state") or "").strip().upper()[:2] or None
+        if city or state_uf:
+            return city, neighborhood, state_uf
+
+    raw_str = str(loc if isinstance(loc, str) else ad.get("locationText") or "").strip()
+    if not raw_str:
+        return None, None, None
+
+    state_uf = None
+    uf_match = re.search(r"(?:^|[,\-\s/])([A-Z]{2})\s*$", raw_str.upper())
+    if uf_match and uf_match.group(1) in _OLX_UF_LIST:
+        state_uf = uf_match.group(1)
+        raw_str = raw_str[: uf_match.start()].strip(" ,-/")
+
+    parts = [p.strip() for p in re.split(r"[,·]+", raw_str) if p.strip()]
+    city = parts[0] if parts else None
+    neighborhood = parts[1] if len(parts) > 1 else None
+    return city, neighborhood, state_uf
+
+
+def _matches_olx_region(
+    city: str | None,
+    state_uf: str | None,
+    target_state: str | None,
+    target_cities: list[str],
+) -> bool:
+    norm_target_state = _norm_geo_text(target_state)
+    norm_ad_state = _norm_geo_text(state_uf)
+    if norm_target_state and norm_ad_state and norm_ad_state != norm_target_state:
+        return False
+    if not target_cities:
+        return True
+    if not city:
+        return False
+    norm_ad_city = _norm_geo_text(city)
+    return any(norm_ad_city == tc or norm_ad_city.startswith(f"{tc} ") for tc in target_cities)
+
+
+def _extract_olx_properties_map(raw_props: Any) -> dict[str, str]:
+    result: dict[str, str] = {}
+    if isinstance(raw_props, Mapping):
+        for k, v in raw_props.items():
+            if v is not None and str(v).strip():
+                result[_norm_feed_key(str(k))] = str(v).strip()
+        return result
+    if isinstance(raw_props, list):
+        for entry in raw_props:
+            if not isinstance(entry, Mapping):
+                continue
+            key = _norm_feed_key(str(entry.get("name") or entry.get("label") or ""))
+            val = entry.get("value")
+            if key and val is not None and str(val).strip():
+                result[key] = str(val).strip()
+    return result
+
+
+def _normalize_olx_ad_to_item(
+    ad: Mapping[str, Any],
+    base_url: str,
+    *,
+    city: str | None,
+    neighborhood: str | None,
+    state_uf: str | None,
+    is_professional: bool,
+) -> ExtractedVehicleItem | None:
+    title = str(ad.get("subject") or ad.get("title") or ad.get("name") or "").strip()
+    raw_url = str(ad.get("url") or ad.get("permalink") or "").strip()
+    external_url = urljoin(base_url, raw_url)[:500] if raw_url else None
+    raw_id = ad.get("listId") or ad.get("adId") or ad.get("id") or _extract_olx_ad_id_from_url(external_url)
+    ext_id_suffix = str(raw_id or "").strip()
+    if not ext_id_suffix:
+        ext_id_suffix = _extract_id_from_url(external_url or "", title)
+    if not ext_id_suffix:
+        return None
+    ext_id = ext_id_suffix if ext_id_suffix.startswith("olx-") else f"olx-{ext_id_suffix}"
+
+    props = _extract_olx_properties_map(ad.get("properties"))
+    raw_brand = props.get("vehicle_brand") or props.get("brand") or props.get("marca")
+    raw_model = props.get("vehicle_model") or props.get("car_model") or props.get("model") or props.get("modelo")
+    raw_version = props.get("vehicle_version") or props.get("version") or props.get("cartype")
+
+    brand = _clean_autoconf_brand(raw_brand) if raw_brand else ""
+    model = (raw_model or "").strip()
+    version = (raw_version or "").strip() or None
+
+    if brand and model:
+        if not version and " " in model:
+            parts = model.split(" ", 1)
+            model = parts[0].strip()
+            version = parts[1].strip() or None
+    else:
+        parsed_b, parsed_m, parsed_v = _split_brand_model_version(title)
+        brand = brand or parsed_b
+        model = model or parsed_m
+        version = version or parsed_v
+
+    if not brand or not model:
+        return None
+
+    raw_year = (
+        props.get("regdate")
+        or props.get("reg_date")
+        or props.get("year")
+        or props.get("model_year")
+        or props.get("ano")
+        or title
+    )
+    mfg_yr, mod_yr = _parse_years(str(raw_year))
+    if mfg_yr is None and mod_yr is None and title:
+        mfg_yr, mod_yr = _parse_years(title)
+
+    raw_km = props.get("mileage") or props.get("km") or props.get("quilometragem")
+    mileage_km = _parse_feed_int(raw_km) if raw_km else _parse_km(f"{title} {ad.get('rawText') or ''}")
+
+    asking_price_cents = _parse_feed_price_cents(ad.get("price") or ad.get("priceValue"))
+
+    color = (props.get("carcolor") or props.get("color") or props.get("cor") or "").strip()[:60] or None
+    fuel = (props.get("fuel") or props.get("combustivel") or "").strip()[:60] or None
+    transmission = (props.get("gearbox") or props.get("transmission") or props.get("cambio") or "").strip()[:60] or None
+
+    plate = None
+    raw_plate = props.get("plate") or props.get("placa")
+    if raw_plate:
+        plate = re.sub(r"[^A-Z0-9]", "", raw_plate.upper())[:16] or None
+    else:
+        pm = _OLX_PLATE_RE.search(f"{title} {ad.get('description') or ''}")
+        if pm:
+            plate = re.sub(r"[^A-Z0-9]", "", pm.group(1).upper())[:16] or None
+
+    photos: list[str] = []
+    seen_photos: set[str] = set()
+    raw_images = ad.get("images")
+    if isinstance(raw_images, list):
+        for img_entry in raw_images:
+            if isinstance(img_entry, Mapping):
+                cand = str(
+                    img_entry.get("original")
+                    or img_entry.get("originalWebp")
+                    or img_entry.get("url")
+                    or img_entry.get("src")
+                    or ""
+                ).strip()
+            else:
+                cand = str(img_entry or "").strip()
+            if cand:
+                resolved = urljoin(base_url, cand)
+                if _is_valid_photo_url(resolved) and resolved not in seen_photos:
+                    seen_photos.add(resolved)
+                    photos.append(resolved)
+                    if len(photos) >= 12:
+                        break
+    thumb = str(ad.get("thumbnail") or "").strip()
+    if thumb:
+        resolved_thumb = urljoin(base_url, thumb)
+        if _is_valid_photo_url(resolved_thumb) and resolved_thumb not in seen_photos and len(photos) < 12:
+            photos.append(resolved_thumb)
+
+    seller_name = None
+    user_obj = ad.get("user") or ad.get("seller")
+    if isinstance(user_obj, Mapping):
+        seller_name = str(user_obj.get("name") or user_obj.get("fullName") or "").strip()[:160] or None
+    if not seller_name:
+        seller_name = str(
+            ad.get("sellerName") or ad.get("accountName") or ad.get("advertiserName") or ""
+        ).strip()[:160] or None
+
+    loc_parts: list[str] = []
+    if city:
+        loc_parts.append(city)
+    if neighborhood and _norm_geo_text(neighborhood) != _norm_geo_text(city):
+        loc_parts.append(neighborhood)
+    ext_location = " · ".join(loc_parts)
+    if not ext_location and state_uf:
+        ext_location = state_uf
+    elif ext_location and state_uf and len(loc_parts) == 1:
+        ext_location = f"{ext_location} - {state_uf}"
+
+    desc = str(ad.get("description") or title or "").strip()[:4000] or None
+
+    return ExtractedVehicleItem(
+        external_id=ext_id[:160],
+        brand=brand[:80],
+        model=model[:120],
+        version=version[:160] if version else None,
+        manufacture_year=mfg_yr,
+        model_year=mod_yr,
+        asking_price_cents=asking_price_cents,
+        mileage_km=mileage_km,
+        color=color,
+        fuel=fuel,
+        transmission=transmission,
+        vehicle_type=_infer_vehicle_type(brand, model, external_url or ""),
+        external_url=external_url,
+        description=desc,
+        photo_urls=photos,
+        plate=plate,
+        external_seller_name=seller_name,
+        external_seller_type="professional" if is_professional else "private",
+        external_location=ext_location[:160] if ext_location else None,
+    )
+
+
+def extract_olx_catalog_from_contents(
+    raw_contents: Iterable[str],
+    source_url: str,
+    *,
+    target_state: str | None = None,
+    target_city_spec: str | None = None,
+    seller_filter: str = "private",
+) -> tuple[ExtractedCatalogResult, OlxExtractionStats]:
+    """Extrai catálogo regional da OLX a partir de 1 ou mais páginas (Snippet JSON ou HTML F12)."""
+    target_cities = _parse_target_cities(target_city_spec)
+    eff_seller_filter = seller_filter if seller_filter in ("private", "all", "professional") else "private"
+    stats = OlxExtractionStats()
+    vehicles: list[ExtractedVehicleItem] = []
+    seen_ids: set[str] = set()
+    final_url = source_url
+
+    for block in raw_contents:
+        clean_block = (block or "").strip()
+        if not clean_block:
+            continue
+        raw_ads, block_url = _collect_olx_raw_ads_from_block(clean_block, source_url)
+        final_url = block_url or final_url
+        if not raw_ads:
+            continue
+        stats.pages_parsed += 1
+        for ad in raw_ads:
+            stats.raw_ads_found += 1
+            is_prof = _is_olx_professional_ad(ad)
+            if eff_seller_filter == "private" and is_prof:
+                stats.filtered_professional += 1
+                continue
+            if eff_seller_filter == "professional" and not is_prof:
+                continue
+
+            city, neighborhood, state_uf = _extract_olx_location(ad)
+            if not _matches_olx_region(city, state_uf, target_state, target_cities):
+                stats.filtered_out_of_region += 1
+                continue
+
+            item = _normalize_olx_ad_to_item(
+                ad,
+                block_url,
+                city=city,
+                neighborhood=neighborhood,
+                state_uf=state_uf,
+                is_professional=is_prof,
+            )
+            if item is None or item.external_id in seen_ids:
+                continue
+            seen_ids.add(item.external_id)
+            vehicles.append(item)
+
+    store_meta = ExtractedStoreMetadata(
+        city=target_city_spec.strip()[:120] if target_city_spec and target_city_spec.strip() else None,
+        state=target_state.strip().upper()[:10] if target_state and target_state.strip() else None,
+    )
+    return ExtractedCatalogResult(store=store_meta, vehicles=vehicles, final_url=final_url), stats

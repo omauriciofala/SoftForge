@@ -132,6 +132,7 @@ class CarrozExternalSource(Base):
     last_sync_run_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True)
     vehicles_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     is_own_stock: Mapped[bool] = mapped_column(Boolean, default=False, index=True, nullable=False)
+    olx_seller_filter: Mapped[str | None] = mapped_column(String(20), nullable=True)
     auto_sync_daily: Mapped[bool] = mapped_column(Boolean, default=False, index=True, nullable=False)
     agent_profile: Mapped[str] = mapped_column(String(30), default="agy", nullable=False)
     last_dev_task_id: Mapped[uuid.UUID | None] = mapped_column(
@@ -222,6 +223,9 @@ class CarrozVehicle(Base):
     )
     external_id: Mapped[str | None] = mapped_column(String(160), index=True, nullable=True)
     external_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    external_seller_name: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    external_seller_type: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    external_location: Mapped[str | None] = mapped_column(String(160), nullable=True)
     last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
