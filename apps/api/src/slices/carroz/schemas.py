@@ -147,12 +147,14 @@ class CarrozExternalSourceSummary(BaseModel):
     city: str | None = None
     state: str | None = None
     source_url: str
+    feed_url: str | None = None
     platform_hint: str
     is_own_stock: bool = False
 
 
 class CarrozExternalSourceCreate(BaseModel):
     source_url: str = Field(min_length=4, max_length=500)
+    feed_url: str | None = Field(default=None, max_length=1000)
     name: str | None = Field(default=None, max_length=160)
     whatsapp: str | None = Field(default=None, max_length=40)
     phone: str | None = Field(default=None, max_length=40)
@@ -167,7 +169,18 @@ class CarrozExternalSourceCreate(BaseModel):
     agent_profile: ExternalAgentProfile = "agy"
     dispatch_now: bool = True
 
-    @field_validator("name", "whatsapp", "phone", "email", "city", "state", "address", "instagram_url", "notes")
+    @field_validator(
+        "feed_url",
+        "name",
+        "whatsapp",
+        "phone",
+        "email",
+        "city",
+        "state",
+        "address",
+        "instagram_url",
+        "notes",
+    )
     @classmethod
     def clean_ext_strings(cls, val: str | None) -> str | None:
         return _clean_opt(val)
@@ -182,6 +195,7 @@ class CarrozExternalSourceBatchCreate(BaseModel):
 
 
 class CarrozExternalSourceUpdate(BaseModel):
+    feed_url: str | None = Field(default=None, max_length=1000)
     name: str | None = Field(default=None, max_length=160)
     whatsapp: str | None = Field(default=None, max_length=40)
     phone: str | None = Field(default=None, max_length=40)
@@ -199,6 +213,7 @@ class CarrozExternalSourceUpdate(BaseModel):
     agent_profile: ExternalAgentProfile | None = None
 
     @field_validator(
+        "feed_url",
         "name",
         "whatsapp",
         "phone",
@@ -223,6 +238,7 @@ class CarrozExternalSourceResponse(BaseModel):
     workspace_id: uuid.UUID
     store_id: uuid.UUID
     source_url: str
+    feed_url: str | None = None
     platform_hint: str
     name: str | None = None
     whatsapp: str | None = None
@@ -298,6 +314,38 @@ class CarrozExternalPhotoBackfillResponse(BaseModel):
     photos_added: int
     photos_failed: int
     errors: list[str] = Field(default_factory=list)
+
+
+class CarrozExternalFeedTestRequest(BaseModel):
+    feed_url: str | None = Field(default=None, max_length=1000)
+
+    @field_validator("feed_url")
+    @classmethod
+    def clean_feed_url(cls, val: str | None) -> str | None:
+        return _clean_opt(val)
+
+
+class CarrozExternalFeedPreviewItem(BaseModel):
+    external_id: str
+    brand: str
+    model: str
+    version: str | None = None
+    model_year: int | None = None
+    asking_price_cents: int = 0
+    mileage_km: int = 0
+    photos_count: int = 0
+    external_url: str | None = None
+
+
+class CarrozExternalFeedTestResponse(BaseModel):
+    feed_url: str
+    detected_format: str
+    vehicles_found: int
+    vehicles_with_photos: int
+    total_photos: int
+    store_name: str | None = None
+    sample: list[CarrozExternalFeedPreviewItem] = Field(default_factory=list)
+    warning: str | None = None
 
 
 # ---------------------------------------------------------------------------

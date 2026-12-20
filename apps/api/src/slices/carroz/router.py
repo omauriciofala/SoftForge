@@ -15,6 +15,8 @@ from src.slices.carroz.schemas import (
     CarrozAdminStoreModerationRequest,
     CarrozAdminStoreRow,
     CarrozAssistedImportRequest,
+    CarrozExternalFeedTestRequest,
+    CarrozExternalFeedTestResponse,
     CarrozExternalPhotoBackfillRequest,
     CarrozExternalPhotoBackfillResponse,
     CarrozExternalSourceBatchCreate,
@@ -95,6 +97,7 @@ from src.slices.carroz.service import (
     reset_carroz_user_password,
     resolve_workspace_photo_file,
     resolve_workspace_store_logo_file,
+    test_external_source_feed,
     update_carroz_user,
     update_external_source,
     update_lead,
@@ -751,6 +754,27 @@ async def backfill_carroz_external_source_photos_endpoint(
     )
     await session.commit()
     return res
+
+
+@router.post(
+    "/workspaces/{workspace_id}/carroz/external-sources/{source_id}/test-feed",
+    response_model=CarrozExternalFeedTestResponse,
+    summary="Testar leitura e prévia de feed oficial XML/JSON da vitrine sem gravar no banco",
+)
+async def test_carroz_external_source_feed_endpoint(
+    workspace_id: uuid.UUID,
+    source_id: uuid.UUID,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+    req: CarrozExternalFeedTestRequest | None = None,
+) -> CarrozExternalFeedTestResponse:
+    _ = membership
+    return await test_external_source_feed(
+        session,
+        workspace_id,
+        source_id,
+        feed_url=req.feed_url if req else None,
+    )
 
 
 # ---------------------------------------------------------------------------

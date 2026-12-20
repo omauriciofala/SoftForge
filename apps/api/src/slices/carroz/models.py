@@ -106,6 +106,7 @@ class CarrozExternalSource(Base):
         nullable=False,
     )
     source_url: Mapped[str] = mapped_column(String(500), nullable=False)
+    feed_url: Mapped[str | None] = mapped_column(String(1000), nullable=True)
     platform_hint: Mapped[str] = mapped_column(String(40), default="unknown", nullable=False)
     name: Mapped[str | None] = mapped_column(String(160), nullable=True)
     whatsapp: Mapped[str | None] = mapped_column(String(40), nullable=True)

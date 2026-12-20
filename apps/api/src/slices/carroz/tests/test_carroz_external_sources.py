@@ -1813,5 +1813,300 @@ async def test_carroz_autoconf_api_stock_manual_photo_preservation_and_mass_drop
     assert normal_rec["vehicles_count"] == 9
 
 
+def test_feed_parsers_xml_carro57_webmotors_meta_and_json() -> None:
+    """HFS-GLA: Parser genérico XML/JSON aceita formatos automotivos BR, deduplica Carro57 e filtra placeholders."""
+    xml_carro57 = """<?xml version="1.0" encoding="utf-8"?>
+    <estoque>
+      <loja>
+        <nome>Meta Veículos</nome>
+        <cidade>Imperatriz</cidade>
+        <estado>ma</estado>
+      </loja>
+      <veiculo>
+        <id>8405081</id>
+        <marca>VOLKSWAGEN</marca>
+        <modelo>NIVUS</modelo>
+        <versao>Comfortline 200 TSI</versao>
+        <ano_fabricacao>2025</ano_fabricacao>
+        <ano_modelo>2026</ano_modelo>
+        <preco>R$ 134.900,00</preco>
+        <km>12.500 km</km>
+        <cor>Cinza</cor>
+        <combustivel>Flex</combustivel>
+        <cambio>Automático</cambio>
+        <url>https://www.metaveiculositz.com.br/carros/Volkswagen/Nivus/8405081.html</url>
+        <fotos>
+          <foto>https://s3.carro57.com.br/FC/11717/8405081_0_V_abc.jpeg</foto>
+          <foto>https://s3.carro57.com.br/FC/11717/8405081_0_W_abc.jpeg</foto>
+          <foto>https://s3.carro57.com.br/FC/11717/emBreve.jpg</foto>
+          <item>https://s3.carro57.com.br/FC/11717/8405081_1_G_def.jpeg</item>
+        </fotos>
+      </veiculo>
+    </estoque>
+    """
+    res_c57, fmt_c57 = carroz_extractors.parse_feed_content(
+        xml_carro57,
+        "https://feeds.example.com/carro57.xml",
+        content_type="application/xml",
+    )
+    assert fmt_c57 == "xml_feed"
+    assert res_c57.store.name == "Meta Veículos"
+    assert res_c57.store.state == "MA"
+    assert len(res_c57.vehicles) == 1
+    v1 = res_c57.vehicles[0]
+    assert v1.external_id == "8405081"
+    assert v1.brand == "VOLKSWAGEN"
+    assert v1.model == "NIVUS"
+    assert v1.asking_price_cents == 13490000
+    assert v1.mileage_km == 12500
+    assert v1.photo_urls == [
+        "https://s3.carro57.com.br/FC/11717/8405081_0_W_abc.jpeg",
+        "https://s3.carro57.com.br/FC/11717/8405081_1_G_def.jpeg",
+    ]
+
+    xml_meta_catalog = """<?xml version="1.0" encoding="UTF-8"?>
+    <listings>
+      <listing>
+        <vehicle_id>M-901</vehicle_id>
+        <make>HYUNDAI</make>
+        <model>HB20 1.0 Comfort</model>
+        <year>2025</year>
+        <price>84900.00 BRL</price>
+        <mileage><value>18000</value></mileage>
+        <url>https://www.metaveiculositz.com.br/carros/hyundai-hb20-901.html</url>
+        <image_link>https://s3.carro57.com.br/FC/11717/901_0_G.jpg</image_link>
+        <additional_image_link>https://s3.carro57.com.br/FC/11717/901_1_G.jpg, https://s3.carro57.com.br/FC/11717/sem-foto.png</additional_image_link>
+      </listing>
+    </listings>
+    """
+    res_meta, fmt_meta = carroz_extractors.parse_feed_content(
+        xml_meta_catalog,
+        "https://feeds.example.com/meta.xml",
+    )
+    assert fmt_meta == "xml_feed"
+    assert len(res_meta.vehicles) == 1
+    assert res_meta.vehicles[0].external_id == "M-901"
+    assert res_meta.vehicles[0].model == "HB20"
+    assert res_meta.vehicles[0].version == "1.0 Comfort"
+    assert res_meta.vehicles[0].asking_price_cents == 8490000
+    assert res_meta.vehicles[0].mileage_km == 18000
+    assert len(res_meta.vehicles[0].photo_urls) == 2
+
+    json_payload = json.dumps(
+        {
+            "loja": {"nome": "Revenda JSON", "cidade": "São Luís", "uf": "MA"},
+            "data": {
+                "items": [
+                    {
+                        "codigo": "J-77",
+                        "titulo": "Toyota Corolla Cross XRE",
+                        "ano_fabricacao": 2023,
+                        "ano_modelo": 2024,
+                        "preco": 162500.5,
+                        "km": "22.100",
+                        "fotos": [{"url": "https://cdn.example.com/j77_1.jpg"}],
+                    }
+                ]
+            },
+        }
+    )
+    res_json, fmt_json = carroz_extractors.parse_feed_content(
+        json_payload,
+        "https://feeds.example.com/estoque.json",
+    )
+    assert fmt_json == "json_feed"
+    assert res_json.store.name == "Revenda JSON"
+    assert res_json.vehicles[0].external_id == "J-77"
+    assert res_json.vehicles[0].asking_price_cents == 16250050
+    assert res_json.vehicles[0].mileage_km == 22100
+    assert res_json.vehicles[0].photo_urls == ["https://cdn.example.com/j77_1.jpg"]
+
+
+def test_feed_parser_rejects_xxe_and_html_challenge() -> None:
+    """HFS-GLA: Bloqueia DOCTYPE/ENTITY (XXE) e HTML disfarçado de feed."""
+    xxe_xml = '<?xml version="1.0"?><!DOCTYPE foo [<!ENTITY xxe SYSTEM "file:///etc/passwd">]><estoque/>'
+    with pytest.raises(carroz_extractors.FeedExtractionError, match="DOCTYPE/ENTITY"):
+        carroz_extractors.parse_feed_content(xxe_xml, "https://feeds.example.com/xxe.xml")
+
+    with pytest.raises(carroz_extractors.FeedExtractionError, match="HTML"):
+        carroz_extractors.parse_feed_content("<!DOCTYPE html><html><body>WAF</body></html>", "https://feeds.example.com/feed.xml")
+
+
+@pytest.mark.asyncio
+async def test_carroz_feed_url_test_preview_sync_priority_and_unblock_waf(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """HFS-GLA: test-feed pré-visualiza sem gravar; salvar feed_url libera blocked_waf e prioriza feed no Sync."""
+    ws_id_str, headers = await _setup_workspace(client, "feedflow")
+    ws_id = uuid.UUID(ws_id_str)
+
+    async def fake_download_photo(url: str) -> tuple[bytes, str, str] | None:
+        return (b"\x89PNG\r\n\x1a\nfeed-photo", "foto.png", "image/png")
+
+    monkeypatch.setattr(carroz_service, "_download_external_photo_bytes", fake_download_photo)
+
+    # Cadastra vitrine com platform_hint unknown/multipla e marca blocked_waf
+    src_resp = await client.post(
+        f"/api/v1/workspaces/{ws_id_str}/carroz/external-sources",
+        json={
+            "source_url": "https://www.metaveiculositz.com.br/multipla",
+            "name": "Meta Veículos",
+            "dispatch_now": False,
+        },
+        headers=headers,
+    )
+    assert src_resp.status_code == 201
+    src_id = src_resp.json()["id"]
+    src_uuid = uuid.UUID(src_id)
+
+    # Garante um veículo pré-existente com mesmo external_id para testar upsert sem duplicação
+    await execute_slice_tool(
+        "upsert_carroz_external_vehicle",
+        {
+            "source_id": src_id,
+            "external_id": "8405081",
+            "brand": "VOLKSWAGEN",
+            "model": "NIVUS",
+            "manufacture_year": 2025,
+            "model_year": 2026,
+            "asking_price_cents": 13000000,
+            "photo_urls": ["https://s3.carro57.com.br/FC/11717/8405081_0_G_old.jpeg"],
+        },
+        session=db_session,
+        workspace_id=ws_id,
+    )
+
+    patch_waf = await client.patch(
+        f"/api/v1/workspaces/{ws_id_str}/carroz/external-sources/{src_id}",
+        json={"sync_status": "blocked_waf", "sync_error": "AWS WAF"},
+        headers=headers,
+    )
+    assert patch_waf.status_code == 200
+    assert patch_waf.json()["sync_status"] == "blocked_waf"
+
+    # Rejeita SSRF em feed_url
+    bad_patch = await client.patch(
+        f"/api/v1/workspaces/{ws_id_str}/carroz/external-sources/{src_id}",
+        json={"feed_url": "http://127.0.0.1/interno.xml"},
+        headers=headers,
+    )
+    assert bad_patch.status_code == 422
+
+    sample_catalog = carroz_extractors.ExtractedCatalogResult(
+        store=carroz_extractors.ExtractedStoreMetadata(name="Meta Veículos"),
+        vehicles=[
+            carroz_extractors.ExtractedVehicleItem(
+                external_id="8405081",
+                brand="VOLKSWAGEN",
+                model="NIVUS",
+                version="Comfortline",
+                manufacture_year=2025,
+                model_year=2026,
+                asking_price_cents=13290000,
+                mileage_km=9500,
+                external_url="https://www.metaveiculositz.com.br/carros/nivus-8405081.html",
+                photo_urls=["https://s3.carro57.com.br/FC/11717/8405081_0_G_new.jpeg"],
+            ),
+            carroz_extractors.ExtractedVehicleItem(
+                external_id="8675296",
+                brand="FIAT",
+                model="MOBI",
+                version="Like",
+                manufacture_year=2025,
+                model_year=2025,
+                asking_price_cents=6890000,
+                mileage_km=4200,
+                external_url="https://www.metaveiculositz.com.br/carros/mobi-8675296.html",
+                photo_urls=[],
+            ),
+        ],
+        final_url="https://integracao.example-feeds.com.br/meta.xml",
+    )
+
+    async def _fake_fetch_feed(feed_url: str) -> tuple[carroz_extractors.ExtractedCatalogResult, str]:
+        assert "meta.xml" in feed_url
+        return sample_catalog, "xml_feed"
+
+    async def _fail_if_html_called(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError("Não deve consultar HTML de source_url quando feed_url está configurado.")
+
+    monkeypatch.setattr(carroz_service, "fetch_and_extract_feed", _fake_fetch_feed)
+    monkeypatch.setattr(carroz_service, "fetch_and_extract_catalog", _fail_if_html_called)
+    monkeypatch.setattr("src.slices.carroz.extractors.socket.getaddrinfo", lambda *_a, **_kw: [])
+
+    # 1. Testar Feed antes de salvar (não grava veículos nem altera status da vitrine)
+    test_resp = await client.post(
+        f"/api/v1/workspaces/{ws_id_str}/carroz/external-sources/{src_id}/test-feed",
+        json={"feed_url": "https://integracao.example-feeds.com.br/meta.xml"},
+        headers=headers,
+    )
+    assert test_resp.status_code == 200
+    preview = test_resp.json()
+    assert preview["detected_format"] == "xml_feed"
+    assert preview["vehicles_found"] == 2
+    assert preview["vehicles_with_photos"] == 1
+    assert preview["total_photos"] == 1
+    assert "sem URL de foto" in (preview["warning"] or "")
+    assert len(preview["sample"]) == 2
+
+    # Vitrine continua intacta (blocked_waf, 1 veículo)
+    src_check = (
+        await client.get(f"/api/v1/workspaces/{ws_id_str}/carroz/external-sources", headers=headers)
+    ).json()[0]
+    assert src_check["sync_status"] == "blocked_waf"
+    assert src_check["vehicles_count"] == 1
+
+    # 2. Salvar feed_url e auto_sync_daily=True desbloqueia blocked_waf
+    save_resp = await client.patch(
+        f"/api/v1/workspaces/{ws_id_str}/carroz/external-sources/{src_id}",
+        json={
+            "feed_url": "https://integracao.example-feeds.com.br/meta.xml",
+            "auto_sync_daily": True,
+        },
+        headers=headers,
+    )
+    assert save_resp.status_code == 200
+    saved = save_resp.json()
+    assert saved["feed_url"] == "https://integracao.example-feeds.com.br/meta.xml"
+    assert saved["auto_sync_daily"] is True
+    assert saved["sync_status"] == "pending"
+
+    # 3. Sincronização usa worker_http + fetch_and_extract_feed sem tocar HTML/WAF e sem duplicar 8405081
+    sync_disp = await client.post(
+        f"/api/v1/workspaces/{ws_id_str}/carroz/external-sources/{src_id}/sync",
+        json={},
+        headers=headers,
+    )
+    assert sync_disp.status_code == 200
+    assert sync_disp.json()["sync_engine"] == "worker_http"
+
+    worker_res = await carroz_service.run_external_source_worker_sync(db_session, ws_id, src_uuid)
+    assert worker_res["status"] == "synced"
+    assert worker_res["vehicles_count"] == 2
+
+    vehicles = (
+        await client.get(f"/api/v1/workspaces/{ws_id_str}/carroz/vehicles", headers=headers)
+    ).json()
+    nivus_list = [v for v in vehicles if v["external_id"] == "8405081"]
+    assert len(nivus_list) == 1
+    assert nivus_list[0]["asking_price_cents"] == 13290000
+
+    # 4. Erro de leitura no feed marca sync_status="error" sem fallback Agêntico
+    async def _raise_feed_err(_url: str) -> tuple[carroz_extractors.ExtractedCatalogResult, str]:
+        raise carroz_extractors.FeedExtractionError("XML inválido no feed oficial.")
+
+    monkeypatch.setattr(carroz_service, "fetch_and_extract_feed", _raise_feed_err)
+    await client.post(
+        f"/api/v1/workspaces/{ws_id_str}/carroz/external-sources/{src_id}/sync",
+        json={},
+        headers=headers,
+    )
+    err_res = await carroz_service.run_external_source_worker_sync(db_session, ws_id, src_uuid)
+    assert err_res["status"] == "error"
+    assert "XML inválido" in err_res["error"]
+
+
 
 
