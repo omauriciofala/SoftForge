@@ -9,9 +9,19 @@ from typing import Any
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.errors import AppException
-from src.slices.conversa.schemas import ConversaContactResponse, ConversaThreadMessageResponse
+from src.slices.conversa.calls_service import (
+    confirm_call_offer_and_request_handoff,
+    create_call_offer,
+)
+from src.slices.conversa.schemas import (
+    ConversaCallOfferConfirmRequest,
+    ConversaCallOfferCreateRequest,
+    ConversaContactResponse,
+    ConversaThreadMessageResponse,
+)
 from src.slices.conversa.service import (
     get_conversa_sidebar_summary,
+    get_or_create_agent_config,
     get_results_summary,
     get_thread_by_ref,
     list_contacts,
@@ -25,8 +35,9 @@ SLICE_MCP_META = {
     "slice_label": "Conversa & CRM",
     "category": "addon",
     "description": (
-        "Consulta somente leitura de conversas da caixa de entrada 1:1, mensagens por conversa, "
-        "contatos do CRM, leads do funil Kanban e resumo consolidado de atendimento/vendas."
+        "Consulta de conversas 1:1, mensagens, contatos do CRM, leads Kanban, resumo consolidado "
+        "e fluxo em 2 passos para oferta/handoff assistido de chamadas de voz WhatsApp 1:1 "
+        "com confirmação explícita do cliente."
     ),
 }
 
@@ -143,6 +154,75 @@ TOOLS_DEFINITIONS: list[dict[str, Any]] = [
             "properties": {},
         },
     },
+    {
+        "name": "offer_conversa_voice_call",
+        "description": (
+            "Passo 1 obrigatório para chamadas de voz 1:1 do WhatsApp: registra oferta em "
+            "pending_confirmation (com TTL) e envia/sugere a pergunta de confirmação ao cliente. "
+            "NUNCA dispara ligação diretamente."
+        ),
+        "required_scope": "write",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "thread_ref": {
+                    "type": "string",
+                    "description": "UUID da conversa ou código curto CNV-XXXX",
+                },
+                "reason": {
+                    "type": "string",
+                    "description": "Motivo objetivo para oferecer a ligação de voz",
+                },
+                "summary": {
+                    "type": "string",
+                    "description": "Resumo curto do contexto para o operador humano",
+                },
+                "message_to_customer": {
+                    "type": "string",
+                    "description": "Pergunta de confirmação ao cliente (opcional; usa prompt padrão do workspace)",
+                },
+                "send_message": {
+                    "type": "boolean",
+                    "default": True,
+                    "description": "Registrar a pergunta de confirmação na conversa",
+                },
+                "ttl_minutes": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 60,
+                    "description": "Validade da oferta em minutos (opcional; usa padrão do workspace)",
+                },
+            },
+            "required": ["thread_ref", "reason"],
+        },
+    },
+    {
+        "name": "request_conversa_voice_call",
+        "description": (
+            "Passo 2 obrigatório para chamadas de voz 1:1: exige offer_id válido/não expirado e "
+            "customer_confirmed=true (além de resposta recebida do cliente quando exigido pelo workspace). "
+            "Cria handoff_pending para operadores humanos iniciarem a ligação no navegador."
+        ),
+        "required_scope": "write",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "offer_id": {
+                    "type": "string",
+                    "description": "UUID da oferta retornada por offer_conversa_voice_call",
+                },
+                "customer_confirmed": {
+                    "type": "boolean",
+                    "description": "Confirmação explícita do cliente (deve ser true)",
+                },
+                "confirmation_evidence": {
+                    "type": "string",
+                    "description": "Trecho da mensagem em que o cliente confirmou",
+                },
+            },
+            "required": ["offer_id", "customer_confirmed"],
+        },
+    },
 ]
 
 
@@ -241,6 +321,90 @@ async def execute_slice_tool(
                 "results": results.model_dump(mode="json"),
                 "leads_by_stage": stage_counts,
                 "total_active_leads": len(leads),
+            }
+        )
+
+    if tool_name == "offer_conversa_voice_call":
+        cfg = await get_or_create_agent_config(session, workspace_id)
+        if not cfg.voice_call_tool_enabled:
+            raise AppException(
+                message="Tool de chamadas de voz do Agente IA está desabilitada nas configurações do workspace.",
+                status_code=409,
+                code="VOICE_CALL_TOOL_DISABLED",
+            )
+        thread_ref = str(arguments.get("thread_ref") or "").strip()
+        if not thread_ref:
+            raise AppException(
+                message="Parâmetro 'thread_ref' (UUID ou CNV-XXXX) é obrigatório.",
+                status_code=400,
+                code="MISSING_THREAD_REF",
+            )
+        reason = str(arguments.get("reason") or "").strip()
+        if len(reason) < 3:
+            raise AppException(
+                message="Parâmetro 'reason' deve ter pelo menos 3 caracteres.",
+                status_code=400,
+                code="INVALID_REASON",
+            )
+        thread = await get_thread_by_ref(session, workspace_id, thread_ref)
+        ttl_raw = arguments.get("ttl_minutes")
+        ttl_val = int(ttl_raw) if ttl_raw is not None else int(cfg.voice_call_offer_ttl_minutes or 15)
+        msg_raw = str(arguments.get("message_to_customer") or "").strip()
+        offer = await create_call_offer(
+            session,
+            workspace_id,
+            ConversaCallOfferCreateRequest(
+                thread_id=thread.id,
+                reason=reason,
+                summary=str(arguments.get("summary") or "").strip() or None,
+                message_to_customer=msg_raw or cfg.voice_call_offer_prompt,
+                send_message=bool(arguments.get("send_message", True)),
+                ttl_minutes=max(1, min(60, ttl_val)),
+            ),
+            offered_by="ai_agent_mcp",
+        )
+        return _ok(
+            {
+                "offer": offer.model_dump(mode="json"),
+                "next_step": (
+                    "Aguarde a confirmação explícita do cliente antes de chamar "
+                    "request_conversa_voice_call com offer_id e customer_confirmed=true."
+                ),
+            }
+        )
+
+    if tool_name == "request_conversa_voice_call":
+        cfg = await get_or_create_agent_config(session, workspace_id)
+        if not cfg.voice_call_tool_enabled:
+            raise AppException(
+                message="Tool de chamadas de voz do Agente IA está desabilitada nas configurações do workspace.",
+                status_code=409,
+                code="VOICE_CALL_TOOL_DISABLED",
+            )
+        offer_uuid = _parse_uuid(arguments.get("offer_id"), "offer_id")
+        if offer_uuid is None:
+            raise AppException(
+                message="Parâmetro 'offer_id' (UUID) é obrigatório.",
+                status_code=400,
+                code="MISSING_OFFER_ID",
+            )
+        call_dto = await confirm_call_offer_and_request_handoff(
+            session,
+            workspace_id,
+            offer_uuid,
+            ConversaCallOfferConfirmRequest(
+                customer_confirmed=bool(arguments.get("customer_confirmed", False)),
+                confirmation_evidence=str(arguments.get("confirmation_evidence") or "").strip() or None,
+                require_customer_reply=bool(cfg.voice_call_require_customer_reply),
+            ),
+        )
+        return _ok(
+            {
+                "call": call_dto.model_dump(mode="json"),
+                "handoff_notice": (
+                    "Solicitação enviada aos operadores humanos disponíveis. A ligação só será "
+                    "discada quando um operador clicar em Iniciar / Assumir ligação."
+                ),
             }
         )
 

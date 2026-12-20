@@ -928,6 +928,11 @@ class ConversaAgentConfigUpdate(BaseModel):
     external_bot_enabled: bool | None = None
     external_bot_url: str | None = Field(default=None, max_length=500)
     external_bot_token: str | None = Field(default=None, max_length=500)
+    voice_call_tool_enabled: bool | None = None
+    voice_call_require_customer_reply: bool | None = None
+    voice_call_offer_ttl_minutes: int | None = Field(default=None, ge=1, le=60)
+    voice_call_offer_prompt: str | None = Field(default=None, max_length=1000)
+    voice_call_trigger_keywords: list[str] | None = None
 
 
 class ConversaAgentConfigResponse(BaseModel):
@@ -947,6 +952,13 @@ class ConversaAgentConfigResponse(BaseModel):
     external_bot_enabled: bool
     external_bot_url: str | None = None
     external_bot_token_last4: str | None = None
+    voice_call_tool_enabled: bool = False
+    voice_call_require_customer_reply: bool = True
+    voice_call_offer_ttl_minutes: int = 15
+    voice_call_offer_prompt: str = (
+        "Posso pedir para um especialista da nossa equipe te ligar por voz agora no WhatsApp?"
+    )
+    voice_call_trigger_keywords: list[str] = Field(default_factory=list)
     created_at: datetime
     updated_at: datetime
 
@@ -1216,6 +1228,124 @@ class ConversaMessageTemplateResponse(BaseModel):
     sort_order: int
     created_at: datetime
     updated_at: datetime
+
+
+# =========================================================================
+# 13. Chamadas de Voz WhatsApp 1:1 & Ofertas do Agente IA (`conversa_calls`)
+# =========================================================================
+
+CallDirectionLiteral = Literal["inbound", "outbound", "ai_handoff"]
+CallStatusLiteral = Literal[
+    "ringing",
+    "handoff_pending",
+    "connecting",
+    "active",
+    "reconnecting",
+    "ended",
+    "rejected",
+    "missed",
+    "failed",
+]
+CallOfferStatusLiteral = Literal["pending_confirmation", "consumed", "expired", "cancelled"]
+
+
+class ConversaCallResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    workspace_id: uuid.UUID
+    instance_id: uuid.UUID | None = None
+    thread_id: uuid.UUID | None = None
+    contact_id: uuid.UUID | None = None
+    operator_user_id: uuid.UUID | None = None
+    ai_offer_id: uuid.UUID | None = None
+    whatsapp_call_id: str | None = None
+    direction: str
+    status: str
+    peer_jid: str | None = None
+    peer_phone: str | None = None
+    peer_name: str | None = None
+    contact_name: str | None = None
+    contact_avatar_url: str | None = None
+    thread_code: str | None = None
+    ai_reason: str | None = None
+    ai_summary: str | None = None
+    muted: bool = False
+    end_reason: str | None = None
+    duration_seconds: int = 0
+    telemetry: dict[str, Any] = Field(default_factory=dict)
+    started_at: datetime
+    answered_at: datetime | None = None
+    ended_at: datetime | None = None
+    created_at: datetime
+    updated_at: datetime
+
+
+class ConversaCallOutboundRequest(BaseModel):
+    thread_id: uuid.UUID
+    sdp_offer: str | None = None
+    instance_id: uuid.UUID | None = None
+
+
+class ConversaCallAcceptRequest(BaseModel):
+    sdp_offer: str | None = None
+
+
+class ConversaCallSDPRequest(BaseModel):
+    sdp_offer: str = Field(..., min_length=10)
+
+
+class ConversaCallEndRequest(BaseModel):
+    reason: str | None = Field(default=None, max_length=60)
+
+
+class ConversaCallMuteRequest(BaseModel):
+    muted: bool
+
+
+class ConversaCallActionResponse(BaseModel):
+    call: ConversaCallResponse
+    sdp_answer: str | None = None
+
+
+class ConversaCallOfferCreateRequest(BaseModel):
+    thread_id: uuid.UUID
+    reason: str = Field(..., min_length=3, max_length=500)
+    summary: str | None = Field(default=None, max_length=2000)
+    message_to_customer: str | None = Field(default=None, max_length=1000)
+    send_message: bool = False
+    ttl_minutes: int = Field(default=15, ge=1, le=60)
+
+
+class ConversaCallOfferConfirmRequest(BaseModel):
+    customer_confirmed: bool
+    confirmation_evidence: str | None = Field(default=None, max_length=1000)
+    require_customer_reply: bool = False
+
+
+class ConversaCallOfferResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    workspace_id: uuid.UUID
+    thread_id: uuid.UUID
+    contact_id: uuid.UUID
+    status: str
+    reason: str
+    summary: str | None = None
+    message_to_customer: str | None = None
+    offered_by: str
+    offered_at: datetime
+    expires_at: datetime
+    confirmed_at: datetime | None = None
+    confirmation_evidence: str | None = None
+    created_at: datetime
+    updated_at: datetime
+
+
+class ConversaCallReconcileResponse(BaseModel):
+    checked: int
+    reconciled_ids: list[uuid.UUID] = Field(default_factory=list)
 
 
 

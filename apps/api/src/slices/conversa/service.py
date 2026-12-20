@@ -6223,6 +6223,13 @@ async def get_or_create_agent_config(
         handoff_keywords=["humano", "atendente", "gerente", "reclamação"],
         coalesce_window_ms=2500,
         external_bot_enabled=False,
+        voice_call_tool_enabled=False,
+        voice_call_require_customer_reply=True,
+        voice_call_offer_ttl_minutes=15,
+        voice_call_offer_prompt=(
+            "Posso pedir para um especialista da nossa equipe te ligar por voz agora no WhatsApp?"
+        ),
+        voice_call_trigger_keywords=["ligar", "ligação", "falar por voz", "chamada"],
     )
     session.add(cfg)
     try:
@@ -6268,6 +6275,20 @@ async def update_agent_config(
     if req.external_bot_token is not None:
         _, last4 = _encrypt_token(req.external_bot_token)
         cfg.external_bot_token_last4 = last4
+    if req.voice_call_tool_enabled is not None:
+        cfg.voice_call_tool_enabled = req.voice_call_tool_enabled
+    if req.voice_call_require_customer_reply is not None:
+        cfg.voice_call_require_customer_reply = req.voice_call_require_customer_reply
+    if req.voice_call_offer_ttl_minutes is not None:
+        cfg.voice_call_offer_ttl_minutes = req.voice_call_offer_ttl_minutes
+    if req.voice_call_offer_prompt is not None:
+        cfg.voice_call_offer_prompt = req.voice_call_offer_prompt.strip() or (
+            "Posso pedir para um especialista da nossa equipe te ligar por voz agora no WhatsApp?"
+        )
+    if req.voice_call_trigger_keywords is not None:
+        cfg.voice_call_trigger_keywords = [
+            k.strip() for k in req.voice_call_trigger_keywords if k.strip()
+        ]
 
     session.add(cfg)
     await session.commit()
@@ -6308,11 +6329,58 @@ async def run_lab_simulation(
     if not extracted:
         extracted["interesse"] = req.persona_name
 
-    # Verifica se alguma palavra de transbordo humano foi acionada
+    # Verifica se alguma palavra de transbordo humano ou fluxo de chamada de voz foi acionada
+    voice_confirm_phrases = (
+        "pode ligar",
+        "sim, ligue",
+        "sim pode ligar",
+        "confirmo a ligação",
+        "confirmo a ligacao",
+        "aceito a ligação",
+        "aceito a ligacao",
+    )
+    voice_keywords = [
+        k.lower()
+        for k in (cfg.voice_call_trigger_keywords or ["ligar", "ligação", "falar por voz", "chamada"])
+    ]
+    triggered_voice_confirm = bool(cfg.voice_call_tool_enabled) and any(
+        phrase in msg_lower for phrase in voice_confirm_phrases
+    )
+    triggered_voice_offer = bool(cfg.voice_call_tool_enabled) and (
+        any(kw in msg_lower for kw in voice_keywords)
+        or "ligar" in msg_lower
+        or "ligação" in msg_lower
+        or "chamada de voz" in msg_lower
+    )
     triggered_handoff = any(
         kw.lower() in msg_lower for kw in (cfg.handoff_keywords or [])
     )
-    if triggered_handoff:
+    if triggered_voice_confirm:
+        extracted["voice_call_action"] = "request_conversa_voice_call (handoff_pending)"
+        agent_reply = (
+            f"[{cfg.agent_name}] Perfeito! Recebi sua confirmação e já solicitei para um "
+            "operador humano da nossa equipe iniciar a ligação de voz pelo WhatsApp em instantes."
+        )
+        judge_score = 97
+        judge_verdict = "approved"
+        judge_feedback = (
+            "Juiz LLM: O agente validou a confirmação explícita do cliente e acionou o "
+            "handoff assistido (request_conversa_voice_call) sem discar unilateralmente."
+        )
+    elif triggered_voice_offer:
+        offer_prompt = (
+            (cfg.voice_call_offer_prompt or "").strip()
+            or "Posso pedir para um especialista da nossa equipe te ligar por voz agora no WhatsApp?"
+        )
+        extracted["voice_call_action"] = "offer_conversa_voice_call (pending_confirmation)"
+        agent_reply = f"[{cfg.agent_name}] Claro! {offer_prompt}"
+        judge_score = 98
+        judge_verdict = "approved"
+        judge_feedback = (
+            "Juiz LLM: O agente ofereceu a ligação (offer_conversa_voice_call) pedindo "
+            "confirmação explícita ao cliente antes de disparar qualquer chamada."
+        )
+    elif triggered_handoff:
         agent_reply = (
             f"[{cfg.agent_name}] Entendi perfeitamente. Estou transferindo seu atendimento "
             "para um especialista humano da nossa equipe agora mesmo."

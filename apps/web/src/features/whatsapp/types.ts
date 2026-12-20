@@ -10,6 +10,7 @@ export interface WhatsAppInstanceSettings {
   auto_read_delay_seconds: number;
   reject_calls: boolean;
   reject_calls_message: string;
+  enable_voice_calls?: boolean;
   auto_view_status: boolean;
   always_online: boolean;
   sync_phone_read: boolean;

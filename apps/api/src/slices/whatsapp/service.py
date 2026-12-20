@@ -353,6 +353,7 @@ async def push_instance_config_to_gateway(instance: WhatsAppInstance) -> bool:
         "always_online": cfg.always_online,
         "reject_calls": cfg.reject_calls,
         "reject_calls_message": cfg.reject_calls_message,
+        "enable_voice_calls": cfg.enable_voice_calls,
         "auto_view_status": cfg.auto_view_status,
         "ignore_groups": cfg.ignore_groups,
     }
@@ -900,6 +901,7 @@ async def start_session(
                         "always_online": cfg.always_online,
                         "reject_calls": cfg.reject_calls,
                         "reject_calls_message": cfg.reject_calls_message,
+                        "enable_voice_calls": cfg.enable_voice_calls,
                         "auto_view_status": cfg.auto_view_status,
                         "ignore_groups": cfg.ignore_groups,
                     },
@@ -4197,6 +4199,24 @@ async def handle_webhook_event(
                     increment_unread=False,
                     instance_id=instance.id,
                 )
+                await session.flush()
+
+        await fanout_instance_event(session, instance, event_type, data)
+        return {"status": "processed", "event": event_type}
+
+    elif event_type in (
+        "whatsapp.call.offer",
+        "whatsapp.call.accepted",
+        "whatsapp.call.state",
+        "whatsapp.call.terminated",
+    ):
+        if getattr(instance, "enable_conversa", True):
+            try:
+                from src.slices.conversa.calls_service import handle_gateway_call_webhook
+            except ImportError:
+                handle_gateway_call_webhook = None  # type: ignore[assignment]
+            if handle_gateway_call_webhook is not None:
+                await handle_gateway_call_webhook(session, instance, event_type, data)
                 await session.flush()
 
         await fanout_instance_event(session, instance, event_type, data)

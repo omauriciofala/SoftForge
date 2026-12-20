@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { IconBrandWhatsapp, IconPhoneOff, IconSettings, IconWifi } from "@tabler/icons-react";
+import { IconBrandWhatsapp, IconPhoneCall, IconPhoneOff, IconSettings, IconWifi } from "@tabler/icons-react";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
 import { Button } from "@/components/ui/button";
 import { ClearableInput } from "@/components/ui/clearable-input";
@@ -21,6 +21,7 @@ export const DEFAULT_INSTANCE_SETTINGS: WhatsAppInstanceSettings = {
   auto_read_delay_seconds: 5,
   reject_calls: false,
   reject_calls_message: DEFAULT_REJECT_CALLS_MESSAGE,
+  enable_voice_calls: false,
   auto_view_status: false,
   always_online: false,
   sync_phone_read: true,
@@ -113,6 +114,7 @@ export const WhatsAppInstanceSettingsModal: React.FC<
         payload
       );
       onSaved(res.data);
+      window.dispatchEvent(new CustomEvent("softforge:whatsapp-settings-updated"));
       onClose();
     } catch (err: unknown) {
       const apiErr = err as {
@@ -286,7 +288,11 @@ export const WhatsAppInstanceSettingsModal: React.FC<
               size="sm"
               checked={settings.reject_calls}
               onCheckedChange={(val) =>
-                setSettings((prev) => ({ ...prev, reject_calls: val }))
+                setSettings((prev) => ({
+                  ...prev,
+                  reject_calls: val,
+                  enable_voice_calls: val ? false : prev.enable_voice_calls,
+                }))
               }
               aria-label="Recusar chamadas de voz e vídeo automaticamente"
             />
@@ -309,6 +315,39 @@ export const WhatsAppInstanceSettingsModal: React.FC<
                 placeholder="Deixe vazio para apenas recusar sem enviar resposta automática."
                 className="w-full rounded-md border border-input bg-background px-3 py-2 text-xs text-foreground shadow-2xs placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
               />
+            </div>
+          ) : null}
+
+          <div className="border-t border-border pt-3 flex items-start justify-between gap-3">
+            <div className="space-y-0.5">
+              <div className="flex items-center gap-1.5 text-xs font-medium text-foreground">
+                <IconPhoneCall size={14} className="text-primary" stroke={1.75} />
+                <span>Habilitar chamadas de voz 1:1 no App Conversas (WebRTC)</span>
+              </div>
+              <div className="text-[11px] text-muted-foreground">
+                Permite fazer e atender ligações de voz pelo navegador usando esta mesma sessão (sem novo QR Code).
+              </div>
+            </div>
+            <Switch
+              size="sm"
+              checked={Boolean(settings.enable_voice_calls)}
+              onCheckedChange={(val) =>
+                setSettings((prev) => ({
+                  ...prev,
+                  enable_voice_calls: val,
+                  reject_calls: val ? false : prev.reject_calls,
+                }))
+              }
+              aria-label="Habilitar chamadas de voz 1:1 no App Conversas (WebRTC)"
+            />
+          </div>
+
+          {settings.enable_voice_calls ? (
+            <div className="rounded-md border border-amber-500/40 bg-amber-500/10 p-2.5 text-[11px] text-foreground">
+              <strong>Aviso operacional:</strong> mantenha no máximo{" "}
+              <strong>2 outros aparelhos vinculados</strong> além do SoftForge (em contas WhatsApp
+              Business com 4 aparelhos, ligações podem tocar só no celular) e{" "}
+              <strong>evite discagem fria ou em massa</strong> para proteger o número.
             </div>
           ) : null}
         </section>

@@ -99,6 +99,19 @@ const LazyAgentTerminalDrawer =
       )
     : null;
 
+const voiceCallsOverlayModules = import.meta.glob<{
+  VoiceCallsGlobalOverlay: React.ComponentType;
+}>("../conversa_inbox/components/VoiceCallsGlobalOverlay.tsx");
+
+const LazyVoiceCallsGlobalOverlay =
+  Object.keys(voiceCallsOverlayModules).length > 0
+    ? React.lazy(() =>
+        Object.values(voiceCallsOverlayModules)[0]().then((m) => ({
+          default: m.VoiceCallsGlobalOverlay,
+        }))
+      )
+    : null;
+
 const STORAGE_PRIMARY_COLLAPSED_KEY = "softforge_primary_sidebar_collapsed";
 
 export type DashboardTab = string;
@@ -1769,6 +1782,15 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
             />
           </React.Suspense>
         )}
+
+      {LazyVoiceCallsGlobalOverlay &&
+      activeWorkspace &&
+      activeWorkspace.role !== "viewer" &&
+      accessibleFeatures.some((f) => f.id === "conversa_inbox") ? (
+        <React.Suspense fallback={null}>
+          <LazyVoiceCallsGlobalOverlay />
+        </React.Suspense>
+      ) : null}
     </div>
   );
 };

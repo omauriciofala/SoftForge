@@ -2,7 +2,7 @@ import uuid
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 DEFAULT_REJECT_CALLS_MESSAGE = (
     "Olá! Este canal não recebe chamadas de voz ou vídeo. Por favor, envie uma mensagem de texto ou áudio."
@@ -17,10 +17,19 @@ class WhatsAppInstanceSettings(BaseModel):
     auto_read_delay_seconds: int = Field(default=5, ge=0, le=3600)
     reject_calls: bool = False
     reject_calls_message: str = Field(default=DEFAULT_REJECT_CALLS_MESSAGE, max_length=500)
+    enable_voice_calls: bool = False
     auto_view_status: bool = False
     always_online: bool = False
     sync_phone_read: bool = True
     ignore_groups: bool = False
+
+    @model_validator(mode="after")
+    def _validate_call_flags(self) -> "WhatsAppInstanceSettings":
+        if self.reject_calls and self.enable_voice_calls:
+            raise ValueError(
+                "Não é possível ativar 'enable_voice_calls' e 'reject_calls' simultaneamente na mesma instância."
+            )
+        return self
 
 
 class WhatsAppInstanceCreate(BaseModel):
