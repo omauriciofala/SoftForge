@@ -206,6 +206,8 @@ def test_transform_config_and_generate_idempotent_sql() -> None:
     )
     assert "BEGIN;" in sql and "COMMIT;" in sql
     assert '["legendarios"]' in sql
+    assert "'MEMBER'" in sql
+    assert "'OWNER'" in sql
     assert "ON CONFLICT (workspace_id, user_id) DO UPDATE" in sql
     assert "42" in sql
     assert "Lista Legada" in sql

@@ -28,6 +28,64 @@
         ".vite/",
         "coverage/"
       ]
+    },
+    {
+      "slug": "valedasmesas-site",
+      "domain": "valedasmesas.com",
+      "dev_path": "/var/www/dev2.valedasmesas.com",
+      "prod_path": "/var/www/valedasmesas.com",
+      "verify_cmd": "npm run typecheck && npm run build",
+      "health_url": "https://valedasmesas.com/",
+      "obsidian_project": "valedasmesas.com",
+      "tag_prefix": "v",
+      "diff_excludes": [
+        ".git/",
+        ".env*",
+        "*.bak*",
+        "AGENTS.md",
+        "node_modules/",
+        "dist/",
+        ".vite/",
+        "coverage/"
+      ],
+      "rsync_excludes": [
+        ".git/",
+        ".env*",
+        "*.bak*",
+        "AGENTS.md",
+        "node_modules/",
+        ".vite/",
+        "coverage/"
+      ]
+    },
+    {
+      "slug": "valedasmesas-app",
+      "domain": "app.valedasmesas.com",
+      "dev_path": "/var/www/dev2.app.valedasmesas.com",
+      "prod_path": "/var/www/app.valedasmesas.com",
+      "verify_cmd": "npm run typecheck && npm run build",
+      "health_url": "https://valedasmesas.com/login",
+      "obsidian_project": "valedasmesas.com",
+      "tag_prefix": "v",
+      "diff_excludes": [
+        ".git/",
+        ".env*",
+        "*.bak*",
+        "AGENTS.md",
+        "node_modules/",
+        "dist/",
+        ".vite/",
+        "coverage/"
+      ],
+      "rsync_excludes": [
+        ".git/",
+        ".env*",
+        "*.bak*",
+        "AGENTS.md",
+        "node_modules/",
+        ".vite/",
+        "coverage/"
+      ]
     }
   ]
 }

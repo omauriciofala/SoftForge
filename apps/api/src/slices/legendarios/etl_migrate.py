@@ -416,13 +416,16 @@ def generate_migration_sql(
         mapped_uid = map_user_id(row.get("user_id"), user_id_map)
         if not mapped_uid:
             continue
-        role = (row.get("role") or "member").strip().lower()
-        allowed_sql = "NULL" if role == "owner" else sql_json([LEGENDARIOS_ALLOWED_MODULE])
+        role_lower = (row.get("role") or "member").strip().lower()
+        if role_lower not in {"owner", "admin", "member", "viewer"}:
+            role_lower = "member"
+        role_db = role_lower.upper()
+        allowed_sql = "NULL" if role_lower == "owner" else sql_json([LEGENDARIOS_ALLOWED_MODULE])
         lines.append(
             "INSERT INTO workspace_members (id, workspace_id, user_id, role, custom_role_key, open_tabs, allowed_modules, "
             "created_at, updated_at) VALUES ("
             f"{sql_str(row['id'])}::uuid, {sql_str(row['workspace_id'])}::uuid, {sql_str(mapped_uid)}::uuid, "
-            f"{sql_str(role)}, {sql_str(row.get('custom_role_key'))}, '[]'::json, {allowed_sql}, "
+            f"{sql_str(role_db)}, {sql_str(row.get('custom_role_key'))}, '[]'::json, {allowed_sql}, "
             f"{sql_ts(row.get('created_at'), default_now=True)}, {sql_ts(row.get('updated_at'), default_now=True)}"
             ") ON CONFLICT (workspace_id, user_id) DO UPDATE SET "
             "role = EXCLUDED.role, custom_role_key = EXCLUDED.custom_role_key, "
@@ -436,8 +439,8 @@ def generate_migration_sql(
                 "INSERT INTO workspace_members (id, workspace_id, user_id, role, custom_role_key, open_tabs, allowed_modules, "
                 "created_at, updated_at) VALUES ("
                 f"gen_random_uuid(), {sql_str(ws_id)}::uuid, {sql_str(pg_uid)}::uuid, "
-                "'owner', 'administrador', '[]'::json, NULL, NOW(), NOW()"
-                ") ON CONFLICT (workspace_id, user_id) DO NOTHING;"
+                "'OWNER', 'administrador', '[]'::json, NULL, NOW(), NOW()"
+                ") ON CONFLICT (workspace_id, user_id) DO UPDATE SET role = 'OWNER', allowed_modules = NULL;"
             )
 
     # 5. legendarios_cidades
