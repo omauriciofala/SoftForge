@@ -827,4 +827,91 @@ describe("Carroz — App Interno SoftForge (sf-design) e Moderação Global SaaS
       });
     });
   });
+
+  it("permite colar HTML copiado do F12 na Importação Assistida e exibir retorno determinístico imediato", async () => {
+    vi.spyOn(carrozApi, "getStore").mockResolvedValue({
+      id: "st-1",
+      workspace_id: "ws-carroz-1",
+      name: "Prime Motors",
+      slug: "prime-motors",
+      status: "active",
+      is_marketplace_visible: true,
+      created_at: "2026-12-14T10:00:00Z",
+      updated_at: "2026-12-14T10:00:00Z",
+    });
+    vi.spyOn(carrozApi, "listVehicles").mockResolvedValue([]);
+    vi.spyOn(carrozApi, "listLeads").mockResolvedValue([]);
+    vi.spyOn(carrozApi, "listProposals").mockResolvedValue([]);
+    vi.spyOn(carrozApi, "listSales").mockResolvedValue([]);
+    vi.spyOn(carrozApi, "listExternalSources").mockResolvedValue([
+      {
+        id: "src-meta-f12",
+        workspace_id: "ws-carroz-1",
+        store_id: "st-1",
+        source_url: "https://www.metaveiculositz.com.br/multipla",
+        platform_hint: "multipla",
+        name: "Meta Veículos",
+        sync_status: "blocked_waf",
+        sync_error: "AWS WAF",
+        vehicles_count: 13,
+        auto_sync_daily: false,
+        agent_profile: "agy",
+        created_at: "2026-12-15T10:00:00Z",
+        updated_at: "2026-12-17T10:00:00Z",
+      },
+    ]);
+
+    const assistedSpy = vi.spyOn(carrozApi, "assistedImportExternalSource").mockResolvedValue({
+      dispatch_status: "completed_deterministic",
+      sync_engine: "assisted",
+      vehicles_processed: 21,
+      marked_sold: 1,
+      photos_added: 12,
+      message: "Importação concluída: 21 veículo(s) processado(s), 12 foto(s) baixada(s) e 1 baixa(s) conciliada(s).",
+      source: {
+        id: "src-meta-f12",
+        workspace_id: "ws-carroz-1",
+        store_id: "st-1",
+        source_url: "https://www.metaveiculositz.com.br/multipla",
+        platform_hint: "multipla",
+        name: "Meta Veículos",
+        sync_status: "synced",
+        vehicles_count: 21,
+        auto_sync_daily: false,
+        agent_profile: "agy",
+        created_at: "2026-12-15T10:00:00Z",
+        updated_at: "2026-12-20T14:50:00Z",
+      },
+    });
+
+    renderWithProviders(<CarrozView />, "/carroz/painel");
+    const extTabs = await screen.findAllByRole("button", { name: "Vitrines Externas" });
+    fireEvent.click(extTabs[0]);
+
+    const row = (await screen.findByText("Meta Veículos")).closest("tr");
+    expect(row).not.toBeNull();
+    const rowButtons = row!.querySelectorAll("button");
+    fireEvent.click(rowButtons[rowButtons.length - 1]);
+
+    const assistedMenuItem = await screen.findByRole("button", {
+      name: /Importação Assistida/i,
+    });
+    fireEvent.click(assistedMenuItem);
+
+    const htmlInput = await screen.findByLabelText(/Conteúdo HTML \(F12\)/i);
+    const sampleHtml = '<html lang="pt-BR"><body><div data-id="8405081" data-description="VW Nivus"></div></body></html>';
+    fireEvent.change(htmlInput, { target: { value: sampleHtml } });
+
+    fireEvent.click(screen.getByRole("button", { name: /^Importar$/i }));
+
+    await waitFor(() => {
+      expect(assistedSpy).toHaveBeenCalledWith("ws-carroz-1", "src-meta-f12", {
+        raw_content: sampleHtml,
+        agent_profile: "agy",
+      });
+      expect(
+        screen.getByText(/Importação concluída: 21 veículo\(s\) processado\(s\)/i)
+      ).toBeInTheDocument();
+    });
+  });
 });

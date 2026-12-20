@@ -97,6 +97,7 @@ from src.slices.carroz.service import (
     reset_carroz_user_password,
     resolve_workspace_photo_file,
     resolve_workspace_store_logo_file,
+    run_assisted_external_source_import,
     test_external_source_feed,
     update_carroz_user,
     update_external_source,
@@ -710,7 +711,7 @@ async def cancel_carroz_external_source_sync_endpoint(
 @router.post(
     "/workspaces/{workspace_id}/carroz/external-sources/{source_id}/assisted-import",
     response_model=CarrozExternalSyncDispatchResponse,
-    summary="Enviar HTML/JSON colado do navegador para importação assistida no Agêntico",
+    summary="Importar HTML (F12)/JSON/XML colado do navegador com fallback opcional para Agêntico",
 )
 async def assisted_import_carroz_external_source_endpoint(
     workspace_id: uuid.UUID,
@@ -721,13 +722,14 @@ async def assisted_import_carroz_external_source_endpoint(
     session: Annotated[AsyncSession, Depends(get_db)],
 ) -> CarrozExternalSyncDispatchResponse:
     _ = membership
-    return await dispatch_external_source_sync(
+    return await run_assisted_external_source_import(
         session,
         workspace_id,
         source_id,
+        raw_content=req.raw_content,
         agent_profile=req.agent_profile,
         actor_user_id=current_user.id,
-        assisted_content=req.raw_content,
+        prefer_agent=req.prefer_agent,
     )
 
 
