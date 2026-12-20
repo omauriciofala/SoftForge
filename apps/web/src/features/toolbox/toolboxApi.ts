@@ -301,6 +301,73 @@ export interface ToolboxErpImportItem {
   created_at: string;
 }
 
+export type ToolboxErpAttachmentStatus =
+  | "pending_file"
+  | "linked"
+  | "external_link"
+  | "download_failed";
+
+export interface ToolboxErpAttachment {
+  id: string;
+  workspace_id: string;
+  connection_id?: string | null;
+  provider: string;
+  external_attachment_id: string;
+  external_reference?: string | null;
+  external_parcela_id: string;
+  external_baixa_id?: string | null;
+  source_scope: string;
+  entry_id: string;
+  entry_type: string;
+  entry_description?: string | null;
+  entry_due_date?: string | null;
+  person_id?: string | null;
+  filename: string;
+  attachment_type?: string | null;
+  content_kind: string;
+  description?: string | null;
+  external_url?: string | null;
+  status: ToolboxErpAttachmentStatus | string;
+  stored_file_id?: string | null;
+  last_error?: string | null;
+  linked_at?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ToolboxErpAttachmentsSummary {
+  total: number;
+  linked: number;
+  pending_file: number;
+  external_link: number;
+  download_failed: number;
+  entries_with_pending: number;
+  active_sync_job_id?: string | null;
+}
+
+export interface ToolboxErpAttachmentsListResponse {
+  items: ToolboxErpAttachment[];
+  total: number;
+  summary: ToolboxErpAttachmentsSummary;
+}
+
+export interface ToolboxContaAzulAttachmentsUploadItem {
+  filename: string;
+  matched_count: number;
+  stored_file_id?: string | null;
+  entry_ids: string[];
+}
+
+export interface ToolboxContaAzulAttachmentsUploadResponse {
+  processed_files: number;
+  matched_files: number;
+  linked_attachments_count: number;
+  already_linked_count: number;
+  unmatched_files: string[];
+  errors: string[];
+  matches: ToolboxContaAzulAttachmentsUploadItem[];
+}
+
 export const toolboxKeys = {
   all: (wsId: string) => ["toolbox", wsId] as const,
   oauthConfig: (wsId: string) => [...toolboxKeys.all(wsId), "oauth-config"] as const,
@@ -316,6 +383,10 @@ export const toolboxKeys = {
     [...toolboxKeys.contaAzulJobs(wsId), jobId] as const,
   contaAzulJobErrors: (wsId: string, jobId: string) =>
     [...toolboxKeys.contaAzulJobDetail(wsId, jobId), "errors"] as const,
+  contaAzulAttachmentsSummary: (wsId: string) =>
+    [...toolboxKeys.all(wsId), "ca-attachments-summary"] as const,
+  contaAzulAttachments: (wsId: string, params?: string) =>
+    [...toolboxKeys.all(wsId), "ca-attachments", params || "all"] as const,
 };
 
 const toolboxBase = (wsId: string): string => `/api/v1/workspaces/${wsId}/toolbox`;
@@ -329,6 +400,7 @@ export const CONTA_AZUL_STAGE_LABEL: Record<string, string> = {
   payables: "Contas a Pagar & Rateios",
   receivables: "Contas a Receber & Baixas",
   reconcile_balances: "Conciliação de Saldos",
+  sync_attachments: "Anexos & Comprovantes",
 };
 
 const PAGINATED_CONTA_AZUL_STAGES = new Set([
@@ -337,6 +409,7 @@ const PAGINATED_CONTA_AZUL_STAGES = new Set([
   "cost_centers",
   "payables",
   "receivables",
+  "sync_attachments",
 ]);
 
 export function formatContaAzulJobProgressContext(job: ToolboxErpImportJob): string {
@@ -666,6 +739,64 @@ export const toolboxApi = {
   async revertContaAzulJob(wsId: string, jobId: string): Promise<ToolboxContaAzulRevertResponse> {
     const res = await AXIOS_INSTANCE.post<ToolboxContaAzulRevertResponse>(
       `${toolboxBase(wsId)}/conta-azul/jobs/${jobId}/revert`
+    );
+    return res.data;
+  },
+
+  async getContaAzulAttachmentsSummary(wsId: string): Promise<ToolboxErpAttachmentsSummary> {
+    const res = await AXIOS_INSTANCE.get<ToolboxErpAttachmentsSummary>(
+      `${toolboxBase(wsId)}/conta-azul/attachments/summary`
+    );
+    return res.data;
+  },
+
+  async listContaAzulAttachments(
+    wsId: string,
+    params?: { status?: string; q?: string; limit?: number; offset?: number }
+  ): Promise<ToolboxErpAttachmentsListResponse> {
+    const res = await AXIOS_INSTANCE.get<ToolboxErpAttachmentsListResponse>(
+      `${toolboxBase(wsId)}/conta-azul/attachments`,
+      { params }
+    );
+    return res.data;
+  },
+
+  async syncContaAzulAttachments(
+    wsId: string,
+    payload: { connection_id: string; date_from?: string; date_to?: string }
+  ): Promise<ToolboxErpImportJob> {
+    const res = await AXIOS_INSTANCE.post<ToolboxErpImportJob>(
+      `${toolboxBase(wsId)}/conta-azul/attachments/sync`,
+      payload
+    );
+    return res.data;
+  },
+
+  async uploadContaAzulAttachmentsArchive(
+    wsId: string,
+    files: File[]
+  ): Promise<ToolboxContaAzulAttachmentsUploadResponse> {
+    const formData = new FormData();
+    for (const file of files) {
+      formData.append("files", file);
+    }
+    const res = await AXIOS_INSTANCE.post<ToolboxContaAzulAttachmentsUploadResponse>(
+      `${toolboxBase(wsId)}/conta-azul/attachments/upload-archive`,
+      formData
+    );
+    return res.data;
+  },
+
+  async uploadSingleContaAzulAttachment(
+    wsId: string,
+    attachmentId: string,
+    file: File
+  ): Promise<ToolboxErpAttachment> {
+    const formData = new FormData();
+    formData.append("file", file);
+    const res = await AXIOS_INSTANCE.post<ToolboxErpAttachment>(
+      `${toolboxBase(wsId)}/conta-azul/attachments/${attachmentId}/upload`,
+      formData
     );
     return res.data;
   },

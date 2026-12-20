@@ -7,6 +7,7 @@ import { ListingHeader } from "@/components/ui/page-header";
 import { parseAppRouteSegments } from "@/features/registry";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
 import { ConnectionsPanel } from "./components/ConnectionsPanel";
+import { type ContaAzulTab } from "./components/ContaAzulSettingsPanel";
 import { ContaAzulImportWizardDialog } from "./components/ContaAzulImportWizardDialog";
 import { ImportJobsPanel } from "./components/ImportJobsPanel";
 import { MailImportWizardDialog } from "./components/MailImportWizardDialog";
@@ -44,10 +45,11 @@ export const ToolBoxView: React.FC = () => {
     return "todas";
   }, [activeSection, parsedRoute.subSegment]);
 
-  const [contaAzulTab, setContaAzulTab] = useState<"conexao" | "importacoes">(() => {
+  const [contaAzulTab, setContaAzulTab] = useState<ContaAzulTab>(() => {
     if (typeof window !== "undefined") {
-      const params = new URLSearchParams(window.location.search);
-      if (params.get("tab") === "importacoes") return "importacoes";
+      const tab = new URLSearchParams(window.location.search).get("tab");
+      if (tab === "importacoes") return "importacoes";
+      if (tab === "anexos") return "anexos";
     }
     return "conexao";
   });
@@ -70,14 +72,19 @@ export const ToolBoxView: React.FC = () => {
     const oauthState = params.get("oauth");
 
     if (activeSection === "conta-azul" && !oauthState) {
-      const tabParam = params.get("tab") === "importacoes" ? "?tab=importacoes" : "";
+      const rawTab = params.get("tab");
+      const tabParam =
+        rawTab === "importacoes" || rawTab === "anexos" ? `?tab=${rawTab}` : "";
       navigate(`/tools/conexoes/conta-azul${tabParam}`);
       return;
     }
 
     if (!oauthState) {
-      if (params.get("tab") === "importacoes") {
+      const rawTab = params.get("tab");
+      if (rawTab === "importacoes") {
         setContaAzulTab("importacoes");
+      } else if (rawTab === "anexos") {
+        setContaAzulTab("anexos");
       }
       return;
     }

@@ -160,7 +160,7 @@ const SAMPLE_ROWS: SampleRow[] = [
     lpu: "3.13",
     title: "Implantação de Enlace Óptico Subterrâneo",
     city: "Belo Horizonte",
-    date: "24/10/2026",
+    date: "23/10/2026",
     amount: "R$ 18.450,00",
     status: "active",
   },
@@ -170,7 +170,7 @@ const SAMPLE_ROWS: SampleRow[] = [
     lpu: "2.55",
     title: "Vistoria Técnica e Certificação de POP",
     city: "São Paulo",
-    date: "23/10/2026",
+    date: "25/10/2026",
     amount: "R$ 4.920,00",
     status: "pending",
   },
@@ -180,7 +180,7 @@ const SAMPLE_ROWS: SampleRow[] = [
     lpu: "1.08",
     title: "Substituição de Retificadora de Energia -48V",
     city: "Curitiba",
-    date: "22/10/2026",
+    date: "21/10/2026",
     amount: "R$ 32.100,00",
     status: "critical",
   },
@@ -1671,7 +1671,7 @@ export const DesignSystemView: React.FC = () => {
                     Bloco Canônico de Filtros por Período (&lt;PeriodListingFilters /&gt;)
                   </h3>
                   <p className="text-xs text-muted-foreground">
-                    Componente reutilizável para listagens orientadas a data com atalhos de período, chips removíveis, filtros avançados e faixa conectada de totalizadores.
+                    Componente reutilizável para listagens orientadas a data com menu vertical de período estilo Conta Azul (incluindo intervalo personalizado com máscara DD/MM/AAAA e mini calendário clicável), chips removíveis, filtros avançados e faixa conectada de totalizadores.
                   </p>
                 </div>
 

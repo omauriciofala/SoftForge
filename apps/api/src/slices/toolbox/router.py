@@ -6,7 +6,7 @@ import uuid
 from typing import Annotated
 from urllib.parse import urlencode
 
-from fastapi import APIRouter, Depends, Query, Request, Response, status
+from fastapi import APIRouter, Depends, File, Query, Request, Response, UploadFile, status
 from fastapi.responses import RedirectResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -14,9 +14,11 @@ from src.config import settings
 from src.core.database import get_db
 from src.slices.auth.dependencies import get_current_user
 from src.slices.auth.models import User
-from src.slices.toolbox import conta_azul_service, service
+from src.slices.toolbox import conta_azul_attachments, conta_azul_service, service
 from src.slices.toolbox.schemas import (
     ToolboxConnectionTestResponse,
+    ToolboxContaAzulAttachmentsSyncRequest,
+    ToolboxContaAzulAttachmentsUploadResponse,
     ToolboxContaAzulManualTokenCreate,
     ToolboxContaAzulOAuthAuthorizeRequest,
     ToolboxContaAzulOAuthAuthorizeResponse,
@@ -25,6 +27,9 @@ from src.slices.toolbox.schemas import (
     ToolboxContaAzulPreviewRequest,
     ToolboxContaAzulPreviewResponse,
     ToolboxContaAzulRevertResponse,
+    ToolboxErpAttachmentRead,
+    ToolboxErpAttachmentsListResponse,
+    ToolboxErpAttachmentsSummaryResponse,
     ToolboxErpConnectionRead,
     ToolboxErpConnectionTestResponse,
     ToolboxErpImportItemRead,
@@ -575,3 +580,96 @@ async def revert_conta_azul_job(
 ) -> ToolboxContaAzulRevertResponse:
     _ = membership
     return await conta_azul_service.revert_conta_azul_job(db, workspace_id, job_id)
+
+
+@router.get(
+    "/conta-azul/attachments/summary",
+    response_model=ToolboxErpAttachmentsSummaryResponse,
+)
+async def get_conta_azul_attachments_summary(
+    workspace_id: uuid.UUID,
+    membership: Annotated[WorkspaceMember, Depends(_ADMIN_ROLES)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ToolboxErpAttachmentsSummaryResponse:
+    _ = membership
+    return await conta_azul_attachments.get_conta_azul_attachments_summary(db, workspace_id)
+
+
+@router.get("/conta-azul/attachments", response_model=ToolboxErpAttachmentsListResponse)
+async def list_conta_azul_attachments(
+    workspace_id: uuid.UUID,
+    membership: Annotated[WorkspaceMember, Depends(_ADMIN_ROLES)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    status_filter: str | None = Query(default=None, alias="status"),
+    q: str | None = Query(default=None),
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+) -> ToolboxErpAttachmentsListResponse:
+    _ = membership
+    return await conta_azul_attachments.list_conta_azul_attachments(
+        db, workspace_id, status=status_filter, q=q, limit=limit, offset=offset
+    )
+
+
+@router.post(
+    "/conta-azul/attachments/sync",
+    response_model=ToolboxErpImportJobRead,
+    status_code=status.HTTP_201_CREATED,
+)
+async def sync_conta_azul_attachments(
+    workspace_id: uuid.UUID,
+    payload: ToolboxContaAzulAttachmentsSyncRequest,
+    current_user: Annotated[User, Depends(get_current_user)],
+    membership: Annotated[WorkspaceMember, Depends(_ADMIN_ROLES)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ToolboxErpImportJobRead:
+    _ = membership
+    return await conta_azul_service.create_conta_azul_attachments_sync_job(
+        db, workspace_id, current_user.id, payload
+    )
+
+
+@router.post(
+    "/conta-azul/attachments/upload-archive",
+    response_model=ToolboxContaAzulAttachmentsUploadResponse,
+)
+async def upload_conta_azul_attachments_archive(
+    workspace_id: uuid.UUID,
+    current_user: Annotated[User, Depends(get_current_user)],
+    membership: Annotated[WorkspaceMember, Depends(_ADMIN_ROLES)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    files: Annotated[list[UploadFile], File(...)],
+) -> ToolboxContaAzulAttachmentsUploadResponse:
+    _ = membership
+    payloads: list[tuple[str, str, bytes]] = []
+    for f in files:
+        raw = await f.read()
+        payloads.append((f.filename or "anexo", f.content_type or "application/octet-stream", raw))
+    return await conta_azul_attachments.upload_conta_azul_attachments_archive(
+        db, workspace_id, current_user.id, payloads
+    )
+
+
+@router.post(
+    "/conta-azul/attachments/{attachment_id}/upload",
+    response_model=ToolboxErpAttachmentRead,
+)
+async def upload_single_conta_azul_attachment(
+    workspace_id: uuid.UUID,
+    attachment_id: uuid.UUID,
+    current_user: Annotated[User, Depends(get_current_user)],
+    membership: Annotated[WorkspaceMember, Depends(_ADMIN_ROLES)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    file: Annotated[UploadFile, File(...)],
+) -> ToolboxErpAttachmentRead:
+    _ = membership
+    raw = await file.read()
+    return await conta_azul_attachments.upload_single_conta_azul_attachment(
+        db,
+        workspace_id,
+        current_user.id,
+        attachment_id,
+        filename=file.filename or "anexo",
+        content_type=file.content_type or "application/octet-stream",
+        data=raw,
+    )

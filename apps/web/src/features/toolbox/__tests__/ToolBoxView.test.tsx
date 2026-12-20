@@ -93,7 +93,7 @@ describe("ToolBox — Rotas /api/v1, Resiliência e Telas", () => {
     cleanup();
   });
 
-  it("todos os 35 métodos de toolboxApi usam o prefixo /api/v1/workspaces/{wsId}/toolbox/", async () => {
+  it("todos os 40 métodos de toolboxApi usam o prefixo /api/v1/workspaces/{wsId}/toolbox/", async () => {
     mockGet.mockResolvedValue({ data: {} });
     mockPost.mockResolvedValue({ data: {} });
     mockPut.mockResolvedValue({ data: {} });
@@ -180,6 +180,17 @@ describe("ToolBox — Rotas /api/v1, Resiliência e Telas", () => {
     await toolboxApi.cancelContaAzulJob(wsId, jobId);
     await toolboxApi.deltaSyncContaAzulJob(wsId, jobId);
     await toolboxApi.revertContaAzulJob(wsId, jobId);
+    await toolboxApi.getContaAzulAttachmentsSummary(wsId);
+    await toolboxApi.listContaAzulAttachments(wsId, { status: "pending" });
+    await toolboxApi.syncContaAzulAttachments(wsId, { connection_id: connId });
+    await toolboxApi.uploadContaAzulAttachmentsArchive(wsId, [
+      new File(["abc"], "anexos.zip", { type: "application/zip" }),
+    ]);
+    await toolboxApi.uploadSingleContaAzulAttachment(
+      wsId,
+      "att-1",
+      new File(["pdf"], "recibo.pdf", { type: "application/pdf" })
+    );
 
     const allUrls = [
       ...mockGet.mock.calls.map((c) => c[0]),
@@ -187,7 +198,7 @@ describe("ToolBox — Rotas /api/v1, Resiliência e Telas", () => {
       ...mockPut.mock.calls.map((c) => c[0]),
       ...mockDelete.mock.calls.map((c) => c[0]),
     ];
-    expect(allUrls).toHaveLength(35);
+    expect(allUrls).toHaveLength(40);
     for (const url of allUrls) {
       expect(typeof url).toBe("string");
       expect(url.startsWith(`/api/v1/workspaces/${wsId}/toolbox/`)).toBe(true);
@@ -1384,5 +1395,141 @@ describe("ToolBox — Rotas /api/v1, Resiliência e Telas", () => {
       expect(screen.getByRole("button", { name: /Retomar/i })).toBeTruthy();
     });
     drawerView.unmount();
+  });
+
+  it("renderiza aba Anexos em /tools/conexoes/conta-azul?tab=anexos, sincroniza via API v2 e exibe relatório de ZIP", async () => {
+    window.history.replaceState({}, "", "/tools/conexoes/conta-azul?tab=anexos");
+    mockSegments = ["tools", "conexoes", "conta-azul"];
+    mockSearch = "?tab=anexos";
+
+    mockGet.mockImplementation(async (url: string) => {
+      if (url.endsWith("/conta-azul/connections")) {
+        return {
+          data: [
+            {
+              id: "conn-att-1",
+              workspace_id: "ws-tb-1",
+              provider: "conta_azul",
+              name: "Conta Azul Matriz",
+              company_name: "Matriz LTDA",
+              has_credentials: true,
+              status: "connected",
+              created_at: "2026-12-20T00:00:00Z",
+              updated_at: "2026-12-20T00:00:00Z",
+            },
+          ],
+        };
+      }
+      if (url.endsWith("/oauth/conta-azul/config")) {
+        return {
+          data: {
+            server_configured: false,
+            workspace_override_configured: true,
+            effective_configured: true,
+            is_enabled: true,
+            redirect_uri: "https://sf.redepronta.com/api/v1/toolbox/oauth/conta-azul/callback",
+            capabilities: {
+              allow_import: true,
+              allow_delta_sync: true,
+              allow_reconcile_balances: true,
+              allow_revert: true,
+            },
+          },
+        };
+      }
+      if (url.endsWith("/conta-azul/attachments")) {
+        return {
+          data: {
+            total: 2,
+            summary: {
+              total: 2,
+              linked: 1,
+              pending_file: 1,
+              external_link: 0,
+              download_failed: 0,
+              entries_with_pending: 1,
+              active_sync_job_id: null,
+            },
+            items: [
+              {
+                id: "att-row-1",
+                workspace_id: "ws-tb-1",
+                provider: "conta_azul",
+                external_attachment_id: "ext-1",
+                external_parcela_id: "parc-1",
+                source_scope: "baixa",
+                entry_id: "entry-1",
+                entry_type: "payable",
+                entry_description: "REF OBRAS - MARINALDO",
+                entry_due_date: "2026-09-25",
+                filename: "06.08.2026 ADIANTAMENTO MARINALDO.jpeg",
+                attachment_type: "RECIBO",
+                content_kind: "FILE",
+                status: "pending_file",
+                created_at: "2026-12-20T00:00:00Z",
+                updated_at: "2026-12-20T00:00:00Z",
+              },
+            ],
+          },
+        };
+      }
+      return { data: [] };
+    });
+
+    mockPost.mockImplementation(async (url: string) => {
+      if (url.endsWith("/conta-azul/attachments/sync")) {
+        return { data: { id: "sync-job-1", status: "pending" } };
+      }
+      if (url.endsWith("/conta-azul/attachments/upload-archive")) {
+        return {
+          data: {
+            processed_files: 2,
+            matched_files: 1,
+            linked_attachments_count: 1,
+            already_linked_count: 0,
+            unmatched_files: ["nao_encontrado.pdf"],
+            errors: [],
+            matches: [
+              {
+                filename: "06.08.2026 ADIANTAMENTO MARINALDO.jpeg",
+                matched_count: 1,
+                stored_file_id: "file-1",
+                entry_ids: ["entry-1"],
+              },
+            ],
+          },
+        };
+      }
+      return { data: {} };
+    });
+
+    const view = renderToolBox();
+
+    await waitFor(() => {
+      expect(screen.getByTestId("conta-azul-tab-anexos").getAttribute("aria-selected")).toBe("true");
+      expect(screen.getByText("06.08.2026 ADIANTAMENTO MARINALDO.jpeg")).toBeTruthy();
+      expect(screen.getByText("REF OBRAS - MARINALDO")).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByTestId("conta-azul-sync-attachments-btn"));
+    await waitFor(() => {
+      expect(mockPost).toHaveBeenCalledWith(
+        "/api/v1/workspaces/ws-tb-1/toolbox/conta-azul/attachments/sync",
+        { connection_id: "conn-att-1" }
+      );
+    });
+
+    const archiveInput = screen.getByTestId("conta-azul-archive-input") as HTMLInputElement;
+    fireEvent.change(archiveInput, {
+      target: {
+        files: [new File(["zipdata"], "anexos.zip", { type: "application/zip" })],
+      },
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId("conta-azul-upload-report")).toBeTruthy();
+      expect(screen.getByText(/nao_encontrado\.pdf/i)).toBeTruthy();
+    });
+    view.unmount();
   });
 });

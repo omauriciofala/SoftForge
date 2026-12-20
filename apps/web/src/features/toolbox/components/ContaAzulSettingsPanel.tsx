@@ -32,13 +32,16 @@ import {
   toolboxKeys,
   type ToolboxContaAzulCapabilities,
 } from "../toolboxApi";
+import { ContaAzulAttachmentsPanel } from "./ContaAzulAttachmentsPanel";
 import { ContaAzulJobsPanel } from "./ContaAzulJobsPanel";
 import { SecretInput } from "./SecretInput";
 
+export type ContaAzulTab = "conexao" | "importacoes" | "anexos";
+
 interface ContaAzulSettingsPanelProps {
   workspaceId: string;
-  activeTab?: "conexao" | "importacoes";
-  onTabChange?: (tab: "conexao" | "importacoes") => void;
+  activeTab?: ContaAzulTab;
+  onTabChange?: (tab: ContaAzulTab) => void;
   onStartContaAzulImportFromConnection?: (connectionId?: string) => void;
 }
 
@@ -124,9 +127,9 @@ export const ContaAzulSettingsPanel: React.FC<ContaAzulSettingsPanelProps> = ({
   onStartContaAzulImportFromConnection,
 }) => {
   const queryClient = useQueryClient();
-  const [internalTab, setInternalTab] = useState<"conexao" | "importacoes">("conexao");
+  const [internalTab, setInternalTab] = useState<ContaAzulTab>("conexao");
   const activeTab = controlledTab ?? internalTab;
-  const setTab = (next: "conexao" | "importacoes") => {
+  const setTab = (next: ContaAzulTab) => {
     setInternalTab(next);
     onTabChange?.(next);
   };
@@ -400,9 +403,30 @@ export const ContaAzulSettingsPanel: React.FC<ContaAzulSettingsPanelProps> = ({
         >
           Importações
         </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === "anexos"}
+          data-testid="conta-azul-tab-anexos"
+          onClick={() => setTab("anexos")}
+          className={`px-3.5 py-2 text-xs font-medium border-b-2 transition-colors ${
+            activeTab === "anexos"
+              ? "border-primary text-primary"
+              : "border-transparent text-muted-foreground hover:text-foreground"
+          }`}
+        >
+          Anexos
+        </button>
       </div>
 
-      {activeTab === "importacoes" ? (
+      {activeTab === "anexos" ? (
+        <ContaAzulAttachmentsPanel
+          workspaceId={workspaceId}
+          connections={caConnections}
+          integrationActive={savedEffectiveActive}
+          allowImport={savedCaps.allow_import}
+        />
+      ) : activeTab === "importacoes" ? (
         <div className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-card px-4 py-3">
             <div>

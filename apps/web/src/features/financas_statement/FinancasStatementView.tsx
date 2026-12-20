@@ -1,50 +1,29 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   IconArrowDownLeft,
   IconArrowUpRight,
   IconArrowsLeftRight,
-  IconChevronDown,
-  IconChevronLeft,
-  IconChevronRight,
   IconFileSpreadsheet,
-  IconHelpCircle,
   IconPaperclip,
   IconPlus,
   IconRefresh,
-  IconSearch,
   IconTrash,
-  IconX,
 } from "@tabler/icons-react";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
 import { ActionMenu, ActionMenuDivider, ActionMenuItem } from "@/components/ui/action-menu";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { ClearableInput } from "@/components/ui/clearable-input";
-import { ColumnSelector } from "@/components/ui/column-selector";
 import { DataTableCard, EmptyState } from "@/components/ui/data-table-card";
 import { MaskedInput } from "@/components/ui/masked-input";
 import { ListingHeader } from "@/components/ui/page-header";
 import { Modal } from "@/components/ui/modal";
+import { PeriodListingFilters } from "@/components/ui/period-listing-filters";
 import { SearchableSelect, type SearchableOption } from "@/components/ui/searchable-select";
 import { EntityAttachments } from "@/features/storage/EntityAttachments";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
 
 export { FEATURE_META } from "./meta";
-
-const MONTH_NAMES = [
-  "Janeiro",
-  "Fevereiro",
-  "Março",
-  "Abril",
-  "Maio",
-  "Junho",
-  "Julho",
-  "Agosto",
-  "Setembro",
-  "Outubro",
-  "Novembro",
-  "Dezembro",
-];
 
 const DIRECTION_LABELS: Record<string, string> = {
   all: "Todas as movimentações",
@@ -113,36 +92,6 @@ export const FinancasStatementView: React.FC = () => {
   const [feedback, setFeedback] = useState<string | null>(null);
   const [attachmentRow, setAttachmentRow] = useState<any | null>(null);
 
-  // Popovers de Período e Mais Filtros
-  const [showPeriodDropdown, setShowPeriodDropdown] = useState(false);
-  const [pickerYear, setPickerYear] = useState<number>(() => {
-    const y = parseInt(String(period).slice(0, 4), 10);
-    return !Number.isNaN(y) ? y : new Date().getFullYear();
-  });
-  const [showMoreFilters, setShowMoreFilters] = useState(false);
-
-  const periodDropdownRef = useRef<HTMLDivElement>(null);
-  const moreFiltersRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    const handleClickOutside = (e: MouseEvent) => {
-      if (
-        periodDropdownRef.current &&
-        !periodDropdownRef.current.contains(e.target as Node)
-      ) {
-        setShowPeriodDropdown(false);
-      }
-      if (
-        moreFiltersRef.current &&
-        !moreFiltersRef.current.contains(e.target as Node)
-      ) {
-        setShowMoreFilters(false);
-      }
-    };
-    document.addEventListener("mousedown", handleClickOutside);
-    return () => document.removeEventListener("mousedown", handleClickOutside);
-  }, []);
-
   // Formulário de Lançamento Avulso Direto no Extrato
   const [showDirectForm, setShowDirectForm] = useState(false);
   const [directDirection, setDirectDirection] = useState<"in" | "out">("out");
@@ -204,41 +153,6 @@ export const FinancasStatementView: React.FC = () => {
   useEffect(() => {
     fetchStatement();
   }, [fetchStatement]);
-
-  const handleStepPeriod = (delta: number) => {
-    if (/^\d{4}$/.test(period)) {
-      const nextYear = String(Number(period) + delta);
-      setPeriod(nextYear);
-      setPickerYear(Number(nextYear));
-      return;
-    }
-    const base = /^\d{4}-\d{2}$/.test(period)
-      ? period
-      : new Date().toISOString().slice(0, 7);
-    const [y, m] = base.split("-").map(Number);
-    const d = new Date(y, (m || 1) - 1 + delta, 1);
-    const nextPeriod = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
-    setPeriod(nextPeriod);
-    setPickerYear(d.getFullYear());
-  };
-
-  const handleSelectPeriodShortcut = (targetPeriod: string) => {
-    setPeriod(targetPeriod);
-    if (/^\d{4}/.test(targetPeriod)) {
-      setPickerYear(Number(targetPeriod.slice(0, 4)));
-    }
-    setShowPeriodDropdown(false);
-  };
-
-  const periodDisplayLabel = useMemo(() => {
-    if (period === "all") return "Todo o período";
-    if (/^\d{4}$/.test(period)) return `Ano de ${period}`;
-    if (/^\d{4}-\d{2}$/.test(period)) {
-      const [y, m] = period.split("-").map(Number);
-      return `${MONTH_NAMES[(m || 1) - 1] || ""} de ${y}`;
-    }
-    return period;
-  }, [period]);
 
   const handleSaveDirectMovement = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -451,15 +365,6 @@ export const FinancasStatementView: React.FC = () => {
     setSearchInput("");
     setAppliedSearch("");
   };
-
-  // Period shortcuts
-  const nowDate = new Date();
-  const currentMonthIso = `${nowDate.getFullYear()}-${String(nowDate.getMonth() + 1).padStart(2, "0")}`;
-  const prevMonthDate = new Date(nowDate.getFullYear(), nowDate.getMonth() - 1, 1);
-  const prevMonthIso = `${prevMonthDate.getFullYear()}-${String(prevMonthDate.getMonth() + 1).padStart(2, "0")}`;
-  const nextMonthDate = new Date(nowDate.getFullYear(), nowDate.getMonth() + 1, 1);
-  const nextMonthIso = `${nextMonthDate.getFullYear()}-${String(nextMonthDate.getMonth() + 1).padStart(2, "0")}`;
-  const currentYearIso = String(nowDate.getFullYear());
 
   const hasAdvancedFilterActive = direction !== "all" || categoryId !== "all" || costCenterId !== "all";
 
@@ -683,173 +588,15 @@ export const FinancasStatementView: React.FC = () => {
         </Card>
       )}
 
-      {/* BARRA DE FILTROS + CHIPS SELECIONADOS + 5 TOTALIZADORES CONECTADOS (PADRÃO /fi/cash_flow) */}
-      <div className="bg-card border border-border rounded-xl shadow-xs p-4 space-y-4">
-        {/* Linha 1: Período | Pesquisar no período selecionado | Conta | Mais filtros ▾ */}
-        <div className="flex flex-col lg:flex-row lg:items-end gap-3">
-          {/* 1. Período */}
-          <div ref={periodDropdownRef} className="relative flex flex-col gap-1">
-            <label className="text-xs font-normal text-muted-foreground">
-              Período
-            </label>
-            <div className="inline-flex items-center h-9 rounded-lg border border-input bg-muted/20">
-              <button
-                type="button"
-                onClick={() => handleStepPeriod(-1)}
-                title="Período anterior"
-                aria-label="Período anterior"
-                className="px-2.5 h-full border-r border-border hover:bg-muted text-foreground rounded-l-lg transition-colors cursor-pointer"
-              >
-                <IconChevronLeft size={15} />
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setShowPeriodDropdown((prev) => !prev)}
-                className="px-4 h-full min-w-[165px] text-xs font-semibold text-foreground hover:text-primary flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
-              >
-                <span>{periodDisplayLabel}</span>
-                <IconChevronDown
-                  size={14}
-                  className={`transition-transform ${
-                    showPeriodDropdown ? "rotate-180 text-primary" : "text-muted-foreground"
-                  }`}
-                />
-              </button>
-
-              <button
-                type="button"
-                onClick={() => handleStepPeriod(1)}
-                title="Próximo período"
-                aria-label="Próximo período"
-                className="px-2.5 h-full border-l border-border hover:bg-muted text-foreground rounded-r-lg transition-colors cursor-pointer"
-              >
-                <IconChevronRight size={15} />
-              </button>
-            </div>
-
-            {/* Dropdown de Seleção de Período */}
-            {showPeriodDropdown && (
-              <div className="absolute left-0 top-full mt-1.5 z-40 w-72 rounded-xl border border-border bg-card shadow-xl p-3 space-y-3">
-                <div className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-                  Atalhos de Período
-                </div>
-                <div className="grid grid-cols-2 gap-1.5">
-                  {[
-                    { label: "Este mês", val: currentMonthIso },
-                    { label: "Mês passado", val: prevMonthIso },
-                    { label: "Próximo mês", val: nextMonthIso },
-                    { label: `Este ano (${currentYearIso})`, val: currentYearIso },
-                    { label: "Todo o período", val: "all" },
-                  ].map((item) => (
-                    <button
-                      key={item.val}
-                      type="button"
-                      onClick={() => handleSelectPeriodShortcut(item.val)}
-                      className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold text-left border transition-colors cursor-pointer ${
-                        period === item.val
-                          ? "border-primary bg-primary/10 text-primary"
-                          : "border-border hover:bg-muted/60 text-foreground"
-                      }`}
-                    >
-                      {item.label}
-                    </button>
-                  ))}
-                </div>
-
-                <div className="border-t border-border pt-2.5 space-y-2">
-                  <div className="flex items-center justify-between">
-                    <button
-                      type="button"
-                      onClick={() => setPickerYear((y) => y - 1)}
-                      className="p-1 rounded hover:bg-muted text-muted-foreground hover:text-foreground cursor-pointer"
-                      aria-label="Ano anterior"
-                    >
-                      <IconChevronLeft size={14} />
-                    </button>
-                    <span className="text-xs font-bold text-foreground font-mono">
-                      {pickerYear}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setPickerYear((y) => y + 1)}
-                      className="p-1 rounded hover:bg-muted text-muted-foreground hover:text-foreground cursor-pointer"
-                      aria-label="Próximo ano"
-                    >
-                      <IconChevronRight size={14} />
-                    </button>
-                  </div>
-
-                  <div className="grid grid-cols-3 gap-1">
-                    {MONTH_NAMES.map((mName, idx) => {
-                      const mIso = `${pickerYear}-${String(idx + 1).padStart(2, "0")}`;
-                      const isSel = period === mIso;
-                      return (
-                        <button
-                          key={mIso}
-                          type="button"
-                          onClick={() => handleSelectPeriodShortcut(mIso)}
-                          className={`py-1.5 rounded-md text-[11px] font-semibold transition-colors cursor-pointer ${
-                            isSel
-                              ? "bg-primary text-primary-foreground"
-                              : "hover:bg-muted text-foreground"
-                          }`}
-                        >
-                          {mName.slice(0, 3)}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              </div>
-            )}
-          </div>
-
-          {/* 2. Pesquisar no período selecionado */}
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              setAppliedSearch(searchInput);
-            }}
-            className="flex flex-col gap-1 flex-1 max-w-xs"
-          >
-            <label className="text-xs font-normal text-muted-foreground">
-              Pesquisar no período selecionado
-            </label>
-            <div className="flex items-center h-9 rounded-lg border border-input bg-background overflow-hidden focus-within:border-primary focus-within:ring-1 focus-within:ring-primary/30">
-              <input
-                type="text"
-                value={searchInput}
-                onChange={(e) => setSearchInput(e.target.value)}
-                placeholder="Pesquisar"
-                className="w-full h-full px-3 text-xs bg-transparent text-foreground placeholder:text-muted-foreground focus:outline-none"
-              />
-              {searchInput && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSearchInput("");
-                    setAppliedSearch("");
-                  }}
-                  title="Limpar pesquisa"
-                  aria-label="Limpar pesquisa"
-                  className="px-1.5 text-muted-foreground hover:text-foreground cursor-pointer"
-                >
-                  <IconX size={13} />
-                </button>
-              )}
-              <button
-                type="submit"
-                title="Pesquisar"
-                aria-label="Pesquisar"
-                className="px-3 h-full border-l border-border bg-muted/40 hover:bg-primary/10 text-foreground hover:text-primary transition-colors cursor-pointer flex items-center justify-center"
-              >
-                <IconSearch size={15} />
-              </button>
-            </div>
-          </form>
-
-          {/* 3. Conta */}
+      {/* BARRA DE FILTROS + CHIPS SELECIONADOS + 5 TOTALIZADORES CONECTADOS (<PeriodListingFilters />) */}
+      <PeriodListingFilters
+        period={period}
+        onPeriodChange={setPeriod}
+        searchValue={searchInput}
+        onSearchChange={setSearchInput}
+        onSearchSubmit={() => setAppliedSearch(searchInput)}
+        onSearchClear={() => setAppliedSearch("")}
+        primaryFilterSlot={
           <div className="flex flex-col gap-1 min-w-[210px]">
             <label className="text-xs font-normal text-muted-foreground">
               Conta
@@ -867,233 +614,112 @@ export const FinancasStatementView: React.FC = () => {
               ))}
             </select>
           </div>
-
-          {/* 4. Mais filtros ▾ */}
-          <div ref={moreFiltersRef} className="relative flex items-center gap-2 lg:self-end">
-            <button
-              type="button"
-              onClick={() => setShowMoreFilters((prev) => !prev)}
-              className={`h-9 px-3.5 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
-                showMoreFilters || hasAdvancedFilterActive
-                  ? "border-primary bg-primary/10 text-primary"
-                  : "border-input bg-muted/20 hover:bg-muted text-foreground"
-              }`}
-            >
-              <span>Mais filtros</span>
-              <IconChevronDown
-                size={14}
-                className={`transition-transform ${showMoreFilters ? "rotate-180" : ""}`}
-              />
-            </button>
-
-            {/* Popover "Mais filtros" */}
-            {showMoreFilters && (
-              <div className="absolute left-0 lg:left-auto lg:right-0 top-full mt-1.5 z-40 w-80 sm:w-96 rounded-xl border border-border bg-card shadow-xl p-4 space-y-3.5">
-                <div className="flex items-center justify-between border-b border-border pb-2">
-                  <span className="text-xs font-bold uppercase tracking-wider text-foreground">
-                    Filtros Avançados
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setShowMoreFilters(false)}
-                    className="text-muted-foreground hover:text-foreground cursor-pointer"
-                    aria-label="Fechar filtros avançados"
-                  >
-                    <IconX size={15} />
-                  </button>
-                </div>
-
-                <div className="space-y-3">
-                  {/* Tipo de Movimentação */}
-                  <div className="space-y-1">
-                    <label className="text-xs font-normal text-muted-foreground">
-                      Tipo de Movimentação
-                    </label>
-                    <select
-                      value={direction}
-                      onChange={(e) => setDirection(e.target.value)}
-                      className="w-full h-8 px-2.5 text-xs font-medium rounded-lg border border-input bg-background text-foreground focus:outline-none focus:border-primary"
-                    >
-                      <option value="all">Todas as movimentações</option>
-                      <option value="in">Somente Entradas (+)</option>
-                      <option value="out">Somente Saídas (-)</option>
-                    </select>
-                  </div>
-
-                  {/* Natureza Financeira (Categoria) */}
-                  <div className="space-y-1">
-                    <label className="text-xs font-normal text-muted-foreground">
-                      Natureza Financeira (Categoria)
-                    </label>
-                    <select
-                      value={categoryId}
-                      onChange={(e) => setCategoryId(e.target.value)}
-                      className="w-full h-8 px-2.5 text-xs font-medium rounded-lg border border-input bg-background text-foreground focus:outline-none focus:border-primary"
-                    >
-                      <option value="all">Todas as categorias</option>
-                      {categories.map((cat: any) => (
-                        <option key={cat.id} value={String(cat.id)}>
-                          {"— ".repeat(Math.max(0, (cat.level || 1) - 1))}
-                          {cat.code ? `${cat.code} - ` : ""}
-                          {cat.name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  {/* Centro de Custo */}
-                  <div className="space-y-1">
-                    <label className="text-xs font-normal text-muted-foreground">
-                      Centro de Custo
-                    </label>
-                    <select
-                      value={costCenterId}
-                      onChange={(e) => setCostCenterId(e.target.value)}
-                      className="w-full h-8 px-2.5 text-xs font-medium rounded-lg border border-input bg-background text-foreground focus:outline-none focus:border-primary"
-                    >
-                      <option value="all">Todos os centros de custo</option>
-                      {costCenters.map((cc: any) => (
-                        <option key={cc.id} value={String(cc.id)}>
-                          {cc.code ? `${cc.code} - ` : ""}
-                          {cc.name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
-
-                <div className="flex items-center justify-between pt-2 border-t border-border">
-                  <button
-                    type="button"
-                    onClick={handleClearAllFilters}
-                    className="text-xs font-semibold text-destructive hover:underline cursor-pointer"
-                  >
-                    Limpar filtros
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setShowMoreFilters(false)}
-                    className="px-3 py-1.5 rounded-lg bg-primary hover:bg-primary/90 text-primary-foreground text-xs font-semibold cursor-pointer"
-                  >
-                    Concluir
-                  </button>
-                </div>
-              </div>
-            )}
-          </div>
-
-          <div className="lg:ml-auto lg:self-end">
-            <ColumnSelector />
-          </div>
-        </div>
-
-        {/* Linha 2: "Mais filtros selecionados" (Chips ativos + Limpar filtros) */}
-        {activeFilterChips.length > 0 && (
-          <div className="pt-1 space-y-1.5">
-            <div className="text-[11px] font-semibold text-muted-foreground">
-              Mais filtros selecionados
-            </div>
-            <div className="flex items-center gap-2 flex-wrap">
-              {activeFilterChips.map((chip) => (
-                <span
-                  key={chip.key}
-                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-muted/70 border border-border text-foreground"
-                >
-                  <span>{chip.label}</span>
-                  <button
-                    type="button"
-                    onClick={chip.onClear}
-                    title="Remover filtro"
-                    aria-label={`Remover filtro ${chip.label}`}
-                    className="text-muted-foreground hover:text-destructive cursor-pointer"
-                  >
-                    <IconX size={13} />
-                  </button>
-                </span>
-              ))}
-
-              <button
-                type="button"
-                onClick={handleClearAllFilters}
-                className="inline-flex items-center gap-1 px-2 py-1 text-xs font-semibold text-primary hover:underline cursor-pointer"
+        }
+        hasMoreFiltersActive={hasAdvancedFilterActive}
+        onClearAllFilters={handleClearAllFilters}
+        chips={activeFilterChips}
+        moreFiltersContent={
+          <>
+            {/* Tipo de Movimentação */}
+            <div className="space-y-1">
+              <label className="text-xs font-normal text-muted-foreground">
+                Tipo de Movimentação
+              </label>
+              <select
+                value={direction}
+                onChange={(e) => setDirection(e.target.value)}
+                className="w-full h-8 px-2.5 text-xs font-medium rounded-lg border border-input bg-background text-foreground focus:outline-none focus:border-primary"
               >
-                <IconTrash size={14} />
-                <span>Limpar filtros</span>
-              </button>
+                <option value="all">Todas as movimentações</option>
+                <option value="in">Somente Entradas (+)</option>
+                <option value="out">Somente Saídas (-)</option>
+              </select>
             </div>
-          </div>
-        )}
 
-        {/* Linha 3: Faixa Conectada de 5 Totalizadores do Período */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 divide-y sm:divide-y-0 sm:divide-x divide-border border border-border rounded-xl overflow-hidden bg-muted/20">
-          {/* 1. Saldo Inicial (R$) */}
-          <div className="p-3.5 text-center flex flex-col items-center justify-center">
-            <span className="text-[11px] font-medium text-muted-foreground">
-              Saldo Inicial (R$)
-            </span>
-            <span className="text-base font-bold font-mono text-foreground mt-0.5">
-              {formatBrl(metrics.opening_balance)}
-            </span>
-          </div>
+            {/* Natureza Financeira (Categoria) */}
+            <div className="space-y-1">
+              <label className="text-xs font-normal text-muted-foreground">
+                Natureza Financeira (Categoria)
+              </label>
+              <select
+                value={categoryId}
+                onChange={(e) => setCategoryId(e.target.value)}
+                className="w-full h-8 px-2.5 text-xs font-medium rounded-lg border border-input bg-background text-foreground focus:outline-none focus:border-primary"
+              >
+                <option value="all">Todas as categorias</option>
+                {categories.map((cat: any) => (
+                  <option key={cat.id} value={String(cat.id)}>
+                    {"— ".repeat(Math.max(0, (cat.level || 1) - 1))}
+                    {cat.code ? `${cat.code} - ` : ""}
+                    {cat.name}
+                  </option>
+                ))}
+              </select>
+            </div>
 
-          {/* 2. Créditos Efetivados (R$) */}
-          <div className="p-3.5 text-center flex flex-col items-center justify-center">
-            <span className="text-[11px] font-medium text-muted-foreground">
-              Créditos Efetivados (R$)
-            </span>
-            <span className="text-base font-bold font-mono text-emerald-600 dark:text-emerald-400 mt-0.5">
-              + {formatBrl(metrics.total_inflows)}
-            </span>
-          </div>
-
-          {/* 3. Débitos Efetivados (R$) */}
-          <div className="p-3.5 text-center flex flex-col items-center justify-center">
-            <span className="text-[11px] font-medium text-muted-foreground">
-              Débitos Efetivados (R$)
-            </span>
-            <span className="text-base font-bold font-mono text-rose-600 dark:text-rose-400 mt-0.5">
-              - {formatBrl(metrics.total_outflows)}
-            </span>
-          </div>
-
-          {/* 4. Resultado do Período (R$) */}
-          <div className="p-3.5 text-center flex flex-col items-center justify-center">
-            <span className="text-[11px] font-medium text-muted-foreground">
-              Resultado do Período (R$)
-            </span>
-            <span
-              className={`text-base font-bold font-mono mt-0.5 ${
-                metrics.net_result >= 0
-                  ? "text-emerald-600 dark:text-emerald-400"
-                  : "text-rose-600 dark:text-rose-400"
-              }`}
-            >
-              {metrics.net_result >= 0 ? "+ " : ""}
-              {formatBrl(metrics.net_result)}
-            </span>
-          </div>
-
-          {/* 5. Saldo Final Conciliado (R$) */}
-          <div className="p-3.5 text-center flex flex-col items-center justify-center bg-card border-t-2 border-t-primary">
-            <span
-              className="text-[11px] font-semibold text-foreground inline-flex items-center gap-1"
-              title="Saldo Inicial + Créditos Efetivados - Débitos Efetivados no período selecionado"
-            >
-              <span>Saldo Final Conciliado (R$)</span>
-              <IconHelpCircle size={13} className="text-muted-foreground" />
-            </span>
-            <span
-              className={`text-base font-bold font-mono mt-0.5 ${
-                metrics.closing_balance >= 0
-                  ? "text-foreground dark:text-primary"
-                  : "text-rose-600 dark:text-rose-400"
-              }`}
-            >
-              {formatBrl(metrics.closing_balance)}
-            </span>
-          </div>
-        </div>
-      </div>
+            {/* Centro de Custo */}
+            <div className="space-y-1">
+              <label className="text-xs font-normal text-muted-foreground">
+                Centro de Custo
+              </label>
+              <select
+                value={costCenterId}
+                onChange={(e) => setCostCenterId(e.target.value)}
+                className="w-full h-8 px-2.5 text-xs font-medium rounded-lg border border-input bg-background text-foreground focus:outline-none focus:border-primary"
+              >
+                <option value="all">Todos os centros de custo</option>
+                {costCenters.map((cc: any) => (
+                  <option key={cc.id} value={String(cc.id)}>
+                    {cc.code ? `${cc.code} - ` : ""}
+                    {cc.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </>
+        }
+        totals={[
+          {
+            key: "opening_balance",
+            label: "Saldo Inicial (R$)",
+            value: formatBrl(metrics.opening_balance),
+            valueClassName: "text-foreground",
+          },
+          {
+            key: "total_inflows",
+            label: "Créditos Efetivados (R$)",
+            value: `+ ${formatBrl(metrics.total_inflows)}`,
+            valueClassName: "text-emerald-600 dark:text-emerald-400",
+          },
+          {
+            key: "total_outflows",
+            label: "Débitos Efetivados (R$)",
+            value: `- ${formatBrl(metrics.total_outflows)}`,
+            valueClassName: "text-rose-600 dark:text-rose-400",
+          },
+          {
+            key: "net_result",
+            label: "Resultado do Período (R$)",
+            value: `${metrics.net_result >= 0 ? "+ " : ""}${formatBrl(metrics.net_result)}`,
+            valueClassName:
+              metrics.net_result >= 0
+                ? "text-emerald-600 dark:text-emerald-400"
+                : "text-rose-600 dark:text-rose-400",
+          },
+          {
+            key: "closing_balance",
+            label: "Saldo Final Conciliado (R$)",
+            value: formatBrl(metrics.closing_balance),
+            highlight: true,
+            tooltip:
+              "Saldo Inicial + Créditos Efetivados - Débitos Efetivados no período selecionado",
+            valueClassName:
+              metrics.closing_balance >= 0
+                ? "text-foreground dark:text-primary"
+                : "text-rose-600 dark:text-rose-400",
+          },
+        ]}
+      />
 
       <DataTableCard>
         {rows.length === 0 ? (
