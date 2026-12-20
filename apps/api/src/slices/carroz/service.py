@@ -29,9 +29,11 @@ from src.slices.auth.schemas import TokenResponse, UserRegisterRequest
 from src.slices.auth.service import create_tokens_for_user, create_user, get_user_by_email
 from src.slices.carroz.extractors import (
     HTTP_SUPPORTED_PLATFORMS,
+    ExtractedCatalogResult,
     FallbackToAgentRequired,
     FeedExtractionError,
     WafBlockedError,
+    extract_assisted_content,
     fetch_and_extract_catalog,
     fetch_and_extract_feed,
     validate_public_http_url,
@@ -3104,6 +3106,24 @@ async def run_external_source_worker_sync(
         return {"status": "error", "error": source.sync_error}
 
     # Atualiza metadados privados da loja se ainda ausentes
+    return await _apply_extracted_catalog_to_source(
+        session,
+        workspace_id,
+        source,
+        catalog,
+        check_cancellation=True,
+    )
+
+
+async def _apply_extracted_catalog_to_source(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    source: CarrozExternalSource,
+    catalog: ExtractedCatalogResult,
+    *,
+    actor_user_id: uuid.UUID | None = None,
+    check_cancellation: bool = True,
+) -> dict[str, Any]:
     store_meta = catalog.store
     for attr in ("name", "whatsapp", "phone", "email", "city", "state", "address", "instagram_url"):
         extracted_val = getattr(store_meta, attr, None)
@@ -3119,20 +3139,23 @@ async def run_external_source_worker_sync(
     await session.commit()
 
     seen_ids: list[str] = []
+    photos_added_total = 0
     photo_failures = 0
     for idx, item in enumerate(catalog.vehicles, start=1):
-        # Checagem cooperativa de cancelamento antes de cada veículo
-        live_status = (
-            await session.execute(
-                select(CarrozExternalSource.sync_status).where(CarrozExternalSource.id == source.id)
-            )
-        ).scalar_one_or_none()
-        if live_status not in ("queued", "running"):
-            return {"status": "cancelled_mid_flight", "processed": idx - 1}
+        if check_cancellation:
+            live_status = (
+                await session.execute(
+                    select(CarrozExternalSource.sync_status).where(
+                        CarrozExternalSource.id == source.id
+                    )
+                )
+            ).scalar_one_or_none()
+            if live_status not in ("queued", "running"):
+                return {"status": "cancelled_mid_flight", "processed": idx - 1}
 
         seen_ids.append(item.external_id)
         try:
-            _veh, _created, _added, failed_cnt, _errs = await upsert_external_vehicle(
+            _veh, _created, added_cnt, failed_cnt, _errs = await upsert_external_vehicle(
                 session,
                 workspace_id,
                 source.id,
@@ -3153,7 +3176,9 @@ async def run_external_source_worker_sync(
                     "description": item.description,
                     "photo_urls": item.photo_urls,
                 },
+                actor_user_id=actor_user_id,
             )
+            photos_added_total += int(added_cnt or 0)
             photo_failures += int(failed_cnt or 0)
         except Exception as exc:
             logger.warning(
@@ -3184,7 +3209,89 @@ async def run_external_source_worker_sync(
         sync_error=sync_warn,
     )
     await session.commit()
-    return {"status": "synced", **rec}
+    return {
+        "status": "synced",
+        "vehicles_processed": len(seen_ids),
+        "photos_added": photos_added_total,
+        "photo_failures": photo_failures,
+        **rec,
+    }
+
+
+async def run_assisted_external_source_import(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    source_id: uuid.UUID,
+    *,
+    raw_content: str,
+    agent_profile: str | None = None,
+    actor_user_id: uuid.UUID | None = None,
+    prefer_agent: bool = False,
+) -> CarrozExternalSyncDispatchResponse:
+    """Importa HTML completo (F12), JSON ou XML colado pelo operador de forma determinística, com fallback para Agêntico."""
+    source = await get_external_source(session, workspace_id, source_id)
+    parsed = (
+        None
+        if prefer_agent
+        else extract_assisted_content(raw_content, source.source_url, source.platform_hint)
+    )
+    if parsed is None:
+        return await dispatch_external_source_sync(
+            session,
+            workspace_id,
+            source_id,
+            agent_profile=agent_profile,
+            actor_user_id=actor_user_id,
+            assisted_content=raw_content,
+        )
+
+    catalog, _mode = parsed
+    now = datetime.now(UTC)
+    source.sync_status = "running"
+    source.sync_engine = "assisted"
+    source.sync_started_at = now
+    source.sync_heartbeat_at = now
+    source.sync_stage = "importing_vehicles"
+    source.sync_progress_current = 0
+    source.sync_progress_total = len(catalog.vehicles)
+    source.sync_error = None
+    session.add(source)
+    await session.commit()
+
+    res = await _apply_extracted_catalog_to_source(
+        session,
+        workspace_id,
+        source,
+        catalog,
+        actor_user_id=actor_user_id,
+        check_cancellation=False,
+    )
+    await session.refresh(source)
+    processed = int(res.get("vehicles_processed") or 0)
+    marked_sold = int(res.get("marked_sold") or 0)
+    photos_added = int(res.get("photos_added") or 0)
+    blocked_mass = bool(res.get("mass_drop_blocked"))
+    dispatch_status = "mass_drop_blocked" if blocked_mass else "completed_deterministic"
+    message = (
+        res.get("sync_error")
+        if blocked_mass
+        else (
+            f"Importação concluída: {processed} veículo(s) processado(s), "
+            f"{photos_added} foto(s) baixada(s) e {marked_sold} baixa(s) conciliada(s)."
+        )
+    )
+    return CarrozExternalSyncDispatchResponse(
+        source=await _build_external_source_response(session, source),
+        dev_task_id=source.last_dev_task_id,
+        dev_task_code=None,
+        dispatch_status=dispatch_status,
+        sync_engine="assisted",
+        already_active=False,
+        vehicles_processed=processed,
+        marked_sold=marked_sold,
+        photos_added=photos_added,
+        message=message,
+    )
 
 
 async def cancel_external_source_sync(

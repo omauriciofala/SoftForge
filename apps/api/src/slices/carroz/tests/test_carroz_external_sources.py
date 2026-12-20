@@ -368,11 +368,11 @@ async def test_carroz_external_source_waf_blocked_and_assisted_import(
     assert waf_payload["sync_status"] == "blocked_waf"
     assert waf_payload["dev_task_status"] == "blocked"
 
-    # Operador cola HTML/JSON no endpoint de Importação Assistida
+    # Operador cola texto livre não estruturado -> faz fallback para fila do Agêntico
     assisted_resp = await client.post(
         f"/api/v1/workspaces/{ws_id_str}/carroz/external-sources/{src['id']}/assisted-import",
         json={
-            "raw_content": '{"veiculos": [{"id": "meta-1", "marca": "Jeep", "modelo": "Compass", "valor": 139900}]}',
+            "raw_content": "Lista manual copiada: Jeep Compass Longitude 2023 prata 139.900 reais",
             "agent_profile": "claude",
         },
         headers=headers,
@@ -2106,6 +2106,108 @@ async def test_carroz_feed_url_test_preview_sync_priority_and_unblock_waf(
     err_res = await carroz_service.run_external_source_worker_sync(db_session, ws_id, src_uuid)
     assert err_res["status"] == "error"
     assert "XML inválido" in err_res["error"]
+
+
+@pytest.mark.asyncio
+async def test_carroz_assisted_import_f12_html_deterministic_without_120kb_limit(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """FQJ-XLH: Importação Assistida com HTML F12 (>150 KB, sem corte em 120 KB) processa veículos e fotos deterministicamente."""
+    ws_id_str, headers = await _setup_workspace(client, "f12assist")
+    ws_id = uuid.UUID(ws_id_str)
+
+    async def fake_download_photo(url: str) -> tuple[bytes, str, str] | None:
+        return (b"\x89PNG\r\n\x1a\nf12-photo", "foto.png", "image/png")
+
+    monkeypatch.setattr(carroz_service, "_download_external_photo_bytes", fake_download_photo)
+
+    src_resp = await client.post(
+        f"/api/v1/workspaces/{ws_id_str}/carroz/external-sources",
+        json={
+            "source_url": "https://www.metaveiculositz.com.br/multipla",
+            "name": "Meta Veículos",
+            "dispatch_now": False,
+        },
+        headers=headers,
+    )
+    assert src_resp.status_code == 201
+    src_id = src_resp.json()["id"]
+
+    # Pré-cadastra 1 veículo para garantir atualização por external_id sem duplicação
+    await execute_slice_tool(
+        "upsert_carroz_external_vehicle",
+        {
+            "source_id": src_id,
+            "external_id": "8405081",
+            "brand": "VOLKSWAGEN",
+            "model": "NIVUS",
+            "manufacture_year": 2025,
+            "model_year": 2026,
+            "asking_price_cents": 13000000,
+            "photo_urls": ["https://s3.carro57.com.br/FC/11717/8405081_0_V_old.jpeg"],
+        },
+        session=db_session,
+        workspace_id=ws_id,
+    )
+
+    padding = "<!-- " + ("x" * 135_000) + " -->"
+    f12_html = f"""<!DOCTYPE html>
+    <html lang="pt-BR">
+      <body>
+        <div class="card-veiculo"
+          data-id="8405081"
+          data-link="/carros/Volkswagen/Nivus/8405081.html"
+          data-description="VOLKSWAGEN NIVUS COMFORTLINE 200 TSI"
+          data-price="133.900,00"
+          data-year="2025/2026"
+          data-km="11.200"
+          data-fuel="Flex"
+          data-imglink="https://s3.carro57.com.br/FC/11717/8405081_0_W_new.jpeg">
+          <img src="https://s3.carro57.com.br/FC/11717/8405081_1_G_extra.jpeg" />
+          <img src="https://s3.carro57.com.br/FC/11717/emBreve.jpg" />
+        </div>
+        {padding}
+        <div class="card-veiculo"
+          data-id="8675296"
+          data-link="/carros/Fiat/Mobi/8675296.html"
+          data-description="FIAT MOBI LIKE 1.0"
+          data-price="69900.00"
+          data-year="2025"
+          data-km="3500"
+          data-fuel="Flex"
+          data-imglink="https://s3.carro57.com.br/FC/11717/8675296_0_G_mobi.jpeg">
+        </div>
+      </body>
+    </html>
+    """
+    assert len(f12_html) > 135_000
+
+    resp = await client.post(
+        f"/api/v1/workspaces/{ws_id_str}/carroz/external-sources/{src_id}/assisted-import",
+        json={"raw_content": f12_html, "agent_profile": "agy"},
+        headers=headers,
+    )
+    assert resp.status_code == 200
+    payload = resp.json()
+    assert payload["dispatch_status"] == "completed_deterministic"
+    assert payload["sync_engine"] == "assisted"
+    assert payload["dev_task_id"] is None
+    assert payload["vehicles_processed"] == 2
+    assert payload["source"]["sync_status"] == "synced"
+    assert payload["source"]["vehicles_count"] == 2
+
+    vehicles = (
+        await client.get(f"/api/v1/workspaces/{ws_id_str}/carroz/vehicles", headers=headers)
+    ).json()
+    assert len(vehicles) == 2
+    nivus = next(v for v in vehicles if v["external_id"] == "8405081")
+    mobi = next(v for v in vehicles if v["external_id"] == "8675296")
+    assert nivus["asking_price_cents"] == 13390000
+    assert len(nivus["photos"]) >= 2
+    assert mobi["asking_price_cents"] == 6990000
+    assert len(mobi["photos"]) == 1
 
 
 
