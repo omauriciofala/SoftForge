@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { computeResolvedColumns } from "@/components/ui/column-selector";
 import {
@@ -8,15 +8,23 @@ import {
 } from "../FinancasEntriesShared";
 
 const mockGet = vi.fn();
+const mockPost = vi.fn();
+const mockPatch = vi.fn();
 
 vi.mock("@/lib/api-client", () => ({
   AXIOS_INSTANCE: {
     get: (...args: any[]) => mockGet(...args),
-    post: vi.fn(),
-    patch: vi.fn(),
+    post: (...args: any[]) => mockPost(...args),
+    patch: (...args: any[]) => mockPatch(...args),
     put: vi.fn(),
     delete: vi.fn(),
   },
+}));
+
+vi.mock("@/features/storage/EntityAttachments", () => ({
+  EntityAttachments: ({ title }: { title?: string }) => (
+    <div data-testid="entity-attachments-mock">{title || "Anexos"}</div>
+  ),
 }));
 
 vi.mock("@/features/workspaces/WorkspaceContext", () => {
@@ -59,6 +67,8 @@ describe("FinancasEntriesWorkspace (Resumo de Lançamento e prefixo PG:)", () =>
   beforeEach(() => {
     window.localStorage.clear();
     mockGet.mockReset();
+    mockPost.mockReset();
+    mockPatch.mockReset();
   });
 
   afterEach(() => {
@@ -374,5 +384,190 @@ describe("FinancasEntriesWorkspace (Resumo de Lançamento e prefixo PG:)", () =>
       expect(screen.getByText(/Novo Lançamento de Contas a Receber/i)).toBeTruthy();
     });
     expect(window.location.search).toBe("");
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByText("Informações do lançamento")).toBeTruthy();
+    expect(within(dialog).getByText("Classificação e Rateio")).toBeTruthy();
+    expect(within(dialog).getByText("Pagamento e Recorrência")).toBeTruthy();
+    expect(within(dialog).getByText("Observações e Anexos")).toBeTruthy();
+  });
+
+  it("abre modal Tela Cheia de Novo Lançamento com Data de Competência, Observações e fluxo Salvar e criar outro", async () => {
+    window.history.pushState({}, "", "/fin/pagar");
+
+    mockGet.mockResolvedValue({
+      data: {
+        rows: [],
+        metrics: EMPTY_METRICS,
+        deps: {
+          accounts: [{ id: "acc-1", name: "Caixa", account_type_label: "Caixa", is_default: true }],
+          categories: [{ id: "cat-1", code: "3.1.01", name: "Aluguel", category_type: "expense" }],
+          cost_centers: [{ id: "cc-1", code: "CC-01", name: "Matriz" }],
+          parties: [{ id: "party-1", display_name: "Imobiliária Central" }],
+          payment_methods: [{ id: "pm-1", name: "PIX" }],
+        },
+      },
+    });
+    mockPost.mockResolvedValueOnce({
+      data: { message: "Título registrado com sucesso." },
+    });
+
+    render(<FinancasEntriesWorkspace entryType="payable" />);
+
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: /Nova Conta a Pagar/i })).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /Nova Conta a Pagar/i }));
+
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByText("Novo Lançamento de Contas a Pagar")).toBeTruthy();
+    expect(within(dialog).getByText("Informações do lançamento")).toBeTruthy();
+    expect(within(dialog).getByText("Classificação e Rateio")).toBeTruthy();
+    expect(within(dialog).getByText("Pagamento e Recorrência")).toBeTruthy();
+    expect(within(dialog).getByText("Observações e Anexos")).toBeTruthy();
+
+    const descInput = within(dialog).getByLabelText("Descrição do Lançamento") as HTMLInputElement;
+    const amountInput = within(dialog).getByLabelText("Valor (R$)") as HTMLInputElement;
+    const compInput = within(dialog).getByLabelText("Data de Competência") as HTMLInputElement;
+    const obsInput = within(dialog).getByLabelText("Observações") as HTMLTextAreaElement;
+
+    fireEvent.change(descInput, { target: { value: "Internet Matriz" } });
+    fireEvent.change(amountInput, { target: { value: "350,00" } });
+    fireEvent.change(compInput, { target: { value: "01/12/2026" } });
+    fireEvent.change(obsInput, { target: { value: "Contrato fibra mensal" } });
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Criar e adicionar outro" }));
+
+    await waitFor(() => {
+      expect(mockPost).toHaveBeenCalledTimes(1);
+    });
+    expect(mockPost).toHaveBeenCalledWith(
+      "/api/v1/workspaces/ws-fin-1/financas/entries",
+      expect.objectContaining({
+        entry_type: "payable",
+        description: "Internet Matriz",
+        original_amount: 350,
+        competence_date: "2026-12-01",
+        observations: "Contrato fibra mensal",
+      })
+    );
+
+    await waitFor(() => {
+      expect(within(dialog).getByRole("status").textContent).toContain("Título registrado com sucesso.");
+    });
+    expect(descInput.value).toBe("");
+    expect(amountInput.value).toBe("");
+    expect(obsInput.value).toBe("");
+  });
+
+  it("abre modal de edição ao clicar na descrição da tabela preenchido com Competência, Observações e Anexos", async () => {
+    window.history.pushState({}, "", "/fin/pagar");
+
+    mockGet.mockResolvedValueOnce({
+      data: {
+        rows: [
+          {
+            id: "entry-edit-1",
+            code: "CP-202612-EDIT01",
+            description: "Aluguel Dezembro",
+            due_date: "2026-12-15",
+            competence_date: "2026-12-01",
+            observations: "Referente ao imóvel da sede",
+            party_name: "Imobiliária Central",
+            category_name: "Aluguel",
+            cost_center_name: "Matriz",
+            original_amount: 3500,
+            paid_amount: 0,
+            balance_amount: 3500,
+            fee_amount: 0,
+            status: "pending",
+            is_overdue: false,
+            allocations: [],
+          },
+        ],
+        metrics: { ...EMPTY_METRICS, total_count: 1, total_amount: 3500 },
+        deps: EMPTY_DEPS,
+      },
+    });
+
+    render(<FinancasEntriesWorkspace entryType="payable" />);
+
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Aluguel Dezembro" })).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Aluguel Dezembro" }));
+
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByText("Editar Título Financeiro")).toBeTruthy();
+    expect((within(dialog).getByLabelText("Descrição do Lançamento") as HTMLInputElement).value).toBe(
+      "Aluguel Dezembro"
+    );
+    expect((within(dialog).getByLabelText("Data de Competência") as HTMLInputElement).value).toBe(
+      "01/12/2026"
+    );
+    expect((within(dialog).getByLabelText("Observações") as HTMLTextAreaElement).value).toBe(
+      "Referente ao imóvel da sede"
+    );
+    expect(within(dialog).getByTestId("entity-attachments-mock")).toBeTruthy();
+    expect(within(dialog).queryByRole("button", { name: "Criar e adicionar outro" })).toBeNull();
+  });
+
+  it("abre modal Registrar Baixa ao clicar em Baixar e exibe erro da API dentro do modal", async () => {
+    window.history.pushState({}, "", "/fin/pagar");
+
+    mockGet.mockResolvedValueOnce({
+      data: {
+        rows: [
+          {
+            id: "entry-settle-1",
+            code: "CP-202612-SET01",
+            description: "Fatura Energia",
+            due_date: "2026-12-20",
+            account_id: "acc-1",
+            party_name: "Equatorial",
+            category_name: "Energia",
+            original_amount: 420,
+            paid_amount: 0,
+            balance_amount: 420,
+            fee_amount: 0,
+            status: "pending",
+            is_overdue: false,
+            allocations: [],
+          },
+        ],
+        metrics: { ...EMPTY_METRICS, total_count: 1, total_amount: 420 },
+        deps: {
+          accounts: [{ id: "acc-1", name: "Banco X", account_type_label: "Conta Corrente", is_default: true }],
+          categories: [],
+          cost_centers: [],
+          parties: [],
+          payment_methods: [{ id: "pm-1", name: "PIX" }],
+        },
+      },
+    });
+    mockPost.mockRejectedValueOnce({
+      response: { data: { detail: "Saldo insuficiente na conta selecionada." } },
+    });
+
+    render(<FinancasEntriesWorkspace entryType="payable" />);
+
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: /^Baixar$/i })).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /^Baixar$/i }));
+
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByText(/Registrar Baixa — Fatura Energia/i)).toBeTruthy();
+
+    fireEvent.click(within(dialog).getByRole("button", { name: /Confirmar Baixa no Caixa/i }));
+
+    await waitFor(() => {
+      expect(within(dialog).getByRole("alert").textContent).toContain(
+        "Saldo insuficiente na conta selecionada."
+      );
+    });
+    expect(screen.getByRole("dialog")).toBeTruthy();
   });
 });
