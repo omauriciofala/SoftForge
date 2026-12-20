@@ -1,9 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  IconCash,
   IconCheck,
   IconClock,
   IconEdit,
   IconExternalLink,
+  IconFileInvoice,
   IconPaperclip,
   IconPlus,
   IconRefresh,
@@ -14,10 +16,10 @@ import {
 import { AXIOS_INSTANCE } from "@/lib/api-client";
 import { ActionMenu, ActionMenuItem, ActionMenuSeparator } from "@/components/ui/action-menu";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { ClearableInput } from "@/components/ui/clearable-input";
 import { DataTableCard, EmptyState } from "@/components/ui/data-table-card";
 import { MaskedInput } from "@/components/ui/masked-input";
+import { Modal } from "@/components/ui/modal";
 import { ListingHeader } from "@/components/ui/page-header";
 import { PeriodListingFilters } from "@/components/ui/period-listing-filters";
 import { SearchableSelect, type SearchableOption } from "@/components/ui/searchable-select";
@@ -167,6 +169,8 @@ export const FinancasEntriesWorkspace: React.FC<FinancasEntriesWorkspaceProps> =
   const [allocationLines, setAllocationLines] = useState<EntryAllocationDraft[]>([]);
   const [editingExternalMeta, setEditingExternalMeta] = useState<Record<string, any> | null>(null);
   const [editingExternalSource, setEditingExternalSource] = useState<string | null>(null);
+  const [entryModalError, setEntryModalError] = useState<string | null>(null);
+  const [entryModalNotice, setEntryModalNotice] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
   // Cadastro rápido de Fornecedor / Cliente (com BrasilAPI CNPJ)
@@ -175,7 +179,7 @@ export const FinancasEntriesWorkspace: React.FC<FinancasEntriesWorkspaceProps> =
   const [quickPartyName, setQuickPartyName] = useState("");
   const [quickPartyLoading, setQuickPartyLoading] = useState(false);
 
-  // Modal/Card de Baixa Parcial ou Total
+  // Modal de Baixa Parcial ou Total
   const [settlingEntry, setSettlingEntry] = useState<any | null>(null);
   const [settleAccountId, setSettleAccountId] = useState("");
   const [settlePaymentMethodId, setSettlePaymentMethodId] = useState("");
@@ -185,6 +189,7 @@ export const FinancasEntriesWorkspace: React.FC<FinancasEntriesWorkspaceProps> =
   const [settleDiscount, setSettleDiscount] = useState("0,00");
   const [settleFee, setSettleFee] = useState("0,00");
   const [settleDocRef, setSettleDocRef] = useState("");
+  const [settleModalError, setSettleModalError] = useState<string | null>(null);
 
   const fetchEntries = useCallback(async () => {
     if (!activeWorkspace) return;
@@ -261,6 +266,9 @@ export const FinancasEntriesWorkspace: React.FC<FinancasEntriesWorkspaceProps> =
     setAllocationLines([]);
     setEditingExternalMeta(null);
     setEditingExternalSource(null);
+    setEntryModalError(null);
+    setEntryModalNotice(null);
+    setShowQuickParty(false);
     setSettlingEntry(null);
     setShowEntryForm(true);
   }, [accounts, categories, costCenters, parties, paymentMethods]);
@@ -322,6 +330,9 @@ export const FinancasEntriesWorkspace: React.FC<FinancasEntriesWorkspaceProps> =
       setUseAllocations(false);
       setAllocationLines([]);
     }
+    setEntryModalError(null);
+    setEntryModalNotice(null);
+    setShowQuickParty(false);
     setSettlingEntry(null);
     setShowEntryForm(true);
   };
@@ -346,6 +357,8 @@ export const FinancasEntriesWorkspace: React.FC<FinancasEntriesWorkspaceProps> =
   const handleSaveQuickParty = async () => {
     if (!activeWorkspace || (!quickPartyName.trim() && !quickPartyDoc.trim())) return;
     setQuickPartyLoading(true);
+    setEntryModalError(null);
+    setEntryModalNotice(null);
     try {
       const res = await AXIOS_INSTANCE.post(
         `/api/v1/workspaces/${activeWorkspace.id}/financas/parties`,
@@ -365,9 +378,9 @@ export const FinancasEntriesWorkspace: React.FC<FinancasEntriesWorkspaceProps> =
       if (created?.id) {
         setPartyId(String(created.id));
       }
-      setFeedback(`Favorecido "${created.display_name}" cadastrado com sucesso!`);
+      setEntryModalNotice(`Favorecido "${created.display_name}" cadastrado com sucesso!`);
     } catch (err: any) {
-      setFeedback(err?.response?.data?.detail || "Erro ao cadastrar favorecido.");
+      setEntryModalError(err?.response?.data?.detail || "Erro ao cadastrar favorecido.");
     } finally {
       setQuickPartyLoading(false);
     }
@@ -438,11 +451,20 @@ export const FinancasEntriesWorkspace: React.FC<FinancasEntriesWorkspaceProps> =
     );
   };
 
-  const handleSaveEntry = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!activeWorkspace || !description.trim()) return;
+  const submitEntry = async (keepOpenAfterSave: boolean) => {
+    if (!activeWorkspace) return;
+    setEntryModalError(null);
+    setEntryModalNotice(null);
+
+    if (!description.trim()) {
+      setEntryModalError("Informe a descrição do lançamento.");
+      return;
+    }
     const amt = parseBrlNumber(originalAmount);
-    if (amt <= 0) return;
+    if (amt <= 0) {
+      setEntryModalError("Informe um valor maior que zero.");
+      return;
+    }
 
     let allocationsPayload:
       | Array<{ category_id?: string; cost_center_id?: string; amount: number; percentage?: number }>
@@ -450,7 +472,7 @@ export const FinancasEntriesWorkspace: React.FC<FinancasEntriesWorkspaceProps> =
 
     if (useAllocations) {
       if (allocationLines.length === 0) {
-        setFeedback("Adicione ao menos uma linha no rateio.");
+        setEntryModalError("Adicione ao menos uma linha no rateio.");
         return;
       }
       const mapped: Array<{
@@ -464,7 +486,7 @@ export const FinancasEntriesWorkspace: React.FC<FinancasEntriesWorkspaceProps> =
         const line = allocationLines[i];
         const lineAmt = parseBrlNumber(line.amount);
         if (lineAmt <= 0 || (!line.category_id && !line.cost_center_id)) {
-          setFeedback(
+          setEntryModalError(
             `Linha ${i + 1} do rateio deve informar categoria ou centro de custo e valor maior que zero.`
           );
           return;
@@ -479,7 +501,7 @@ export const FinancasEntriesWorkspace: React.FC<FinancasEntriesWorkspaceProps> =
         });
       }
       if (Math.abs(sumAlloc - amt) > 0.02) {
-        setFeedback(
+        setEntryModalError(
           `A soma do rateio (R$ ${formatBrl(sumAlloc)}) deve ser igual ao valor do título (R$ ${formatBrl(amt)}).`
         );
         return;
@@ -490,7 +512,6 @@ export const FinancasEntriesWorkspace: React.FC<FinancasEntriesWorkspaceProps> =
     }
 
     setSubmitting(true);
-    setFeedback(null);
     const isoDue = brDateToIso(dueDate);
     const isoComp = brDateToIso(competenceDate || dueDate);
     try {
@@ -513,6 +534,9 @@ export const FinancasEntriesWorkspace: React.FC<FinancasEntriesWorkspaceProps> =
           }
         );
         setFeedback(res.data?.message || "Título atualizado.");
+        setShowEntryForm(false);
+        setShowQuickParty(false);
+        await fetchEntries();
       } else {
         const res = await AXIOS_INSTANCE.post(
           `/api/v1/workspaces/${activeWorkspace.id}/financas/entries`,
@@ -538,12 +562,28 @@ export const FinancasEntriesWorkspace: React.FC<FinancasEntriesWorkspaceProps> =
             observations: observations.trim() || undefined,
           }
         );
-        setFeedback(res.data?.message || "Título registrado.");
+        await fetchEntries();
+        if (keepOpenAfterSave) {
+          setDescription("");
+          setDocumentNumber("");
+          setOriginalAmount("");
+          setObservations("");
+          setUseAllocations(false);
+          setAllocationLines([]);
+          setSettleNow(false);
+          setRecurrenceType("single");
+          setInstallmentTotal("2");
+          setEntryModalNotice(
+            res.data?.message || "Título registrado. Pronto para o próximo lançamento."
+          );
+        } else {
+          setFeedback(res.data?.message || "Título registrado.");
+          setShowEntryForm(false);
+          setShowQuickParty(false);
+        }
       }
-      setShowEntryForm(false);
-      await fetchEntries();
     } catch (err: any) {
-      setFeedback(err?.response?.data?.detail || "Falha ao salvar título.");
+      setEntryModalError(err?.response?.data?.detail || "Falha ao salvar título.");
     } finally {
       setSubmitting(false);
     }
@@ -551,6 +591,8 @@ export const FinancasEntriesWorkspace: React.FC<FinancasEntriesWorkspaceProps> =
 
   const handleOpenSettlement = (row: any) => {
     setShowEntryForm(false);
+    setShowQuickParty(false);
+    setSettleModalError(null);
     setSettlingEntry(row);
     const defAcc = row.account_id || accounts.find((a) => a.is_default)?.id || accounts[0]?.id || "";
     setSettleAccountId(String(defAcc));
@@ -573,15 +615,23 @@ export const FinancasEntriesWorkspace: React.FC<FinancasEntriesWorkspaceProps> =
 
   const handleSaveSettlement = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!activeWorkspace || !settlingEntry || !settleAccountId) return;
+    if (!activeWorkspace || !settlingEntry) return;
+    setSettleModalError(null);
+
+    if (!settleAccountId) {
+      setSettleModalError("Selecione a conta / carteira da movimentação.");
+      return;
+    }
     const principal = parseBrlNumber(settlePrincipal);
     const interest = parseBrlNumber(settleInterest);
     const discount = parseBrlNumber(settleDiscount);
     const fee = Math.max(0, parseBrlNumber(settleFee));
-    if (principal <= 0) return;
+    if (principal <= 0) {
+      setSettleModalError("Informe um valor amortizado maior que zero.");
+      return;
+    }
 
     setSubmitting(true);
-    setFeedback(null);
     try {
       const res = await AXIOS_INSTANCE.post(
         `/api/v1/workspaces/${activeWorkspace.id}/financas/entries/${settlingEntry.id}/settlements`,
@@ -600,7 +650,7 @@ export const FinancasEntriesWorkspace: React.FC<FinancasEntriesWorkspaceProps> =
       setSettlingEntry(null);
       await fetchEntries();
     } catch (err: any) {
-      setFeedback(err?.response?.data?.detail || "Erro ao registrar baixa do título.");
+      setSettleModalError(err?.response?.data?.detail || "Erro ao registrar baixa do título.");
     } finally {
       setSubmitting(false);
     }
@@ -850,131 +900,265 @@ export const FinancasEntriesWorkspace: React.FC<FinancasEntriesWorkspaceProps> =
         </div>
       )}
 
-      {/* Formulário de Criação / Edição de Título */}
-      {showEntryForm && (
-        <Card className="border-primary/40">
-          <CardHeader className="pb-3">
-            <div className="flex items-center justify-between">
-              <div>
-                <CardTitle className="text-sm">
-                  {editingEntryId
-                    ? "Editar Título Financeiro"
-                    : isPayable
-                      ? "Novo Lançamento de Contas a Pagar"
-                      : "Novo Lançamento de Contas a Receber"}
-                </CardTitle>
-                <CardDescription className="text-xs">
-                  Suporta lançamento único, parcelado ou recorrente, além de cadastro rápido de CNPJ via BrasilAPI.
-                </CardDescription>
-              </div>
+      {/* Modal Tela Cheia de Criação / Edição de Título */}
+      <Modal
+        open={showEntryForm}
+        onClose={() => {
+          if (!submitting) {
+            setShowEntryForm(false);
+            setShowQuickParty(false);
+          }
+        }}
+        size="full"
+        closeOnBackdrop={false}
+        icon={<IconFileInvoice className="h-4 w-4" />}
+        title={
+          editingEntryId
+            ? "Editar Título Financeiro"
+            : isPayable
+              ? "Novo Lançamento de Contas a Pagar"
+              : "Novo Lançamento de Contas a Receber"
+        }
+        subtitle="Suporta lançamento único, parcelado ou recorrente, rateio multi-categoria e cadastro rápido por CNPJ."
+        headerActions={
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => setShowQuickParty((v) => !v)}
+          >
+            <IconUserPlus className="mr-1.5 h-3.5 w-3.5" />
+            {isPayable ? "Novo Fornecedor (CNPJ)" : "Novo Cliente (CNPJ)"}
+          </Button>
+        }
+        bodyClassName="p-5 sm:p-6 pb-20"
+        footer={
+          <>
+            <div className="text-xs text-muted-foreground">
+              {editingEntryId
+                ? "As alterações serão salvas diretamente no lançamento selecionado."
+                : isPayable
+                  ? "Preencha os dados do compromisso e salve para registrar em Contas a Pagar."
+                  : "Preencha os dados do recebível e salve para registrar em Contas a Receber."}
+            </div>
+            <div className="flex items-center gap-2">
               <Button
                 type="button"
                 variant="outline"
                 size="sm"
-                onClick={() => setShowQuickParty((v) => !v)}
+                disabled={submitting}
+                onClick={() => {
+                  setShowEntryForm(false);
+                  setShowQuickParty(false);
+                }}
               >
-                <IconUserPlus className="mr-1.5 h-3.5 w-3.5" />
-                {isPayable ? "Novo Fornecedor (CNPJ)" : "Novo Cliente (CNPJ)"}
+                Cancelar
+              </Button>
+              {!editingEntryId && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={submitting}
+                  onClick={() => void submitEntry(true)}
+                >
+                  Criar e adicionar outro
+                </Button>
+              )}
+              <Button type="submit" form="financas-entry-form" size="sm" disabled={submitting}>
+                {submitting ? "Salvando..." : "Salvar"}
               </Button>
             </div>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            {showQuickParty && (
-              <div className="rounded-md border border-primary/30 bg-primary/5 p-3 space-y-2">
-                <div className="text-xs font-semibold text-foreground">
-                  Cadastro Rápido de {isPayable ? "Fornecedor" : "Cliente"} (com enriquecimento BrasilAPI CNPJ)
-                </div>
-                <div className="grid grid-cols-1 gap-2 md:grid-cols-4">
-                  <ClearableInput
-                    value={quickPartyDoc}
-                    onChange={(e) => setQuickPartyDoc(e.target.value)}
-                    onClear={() => setQuickPartyDoc("")}
-                    placeholder="CNPJ (14 dígitos) ou CPF"
-                  />
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={handleLookupQuickPartyCnpj}
-                    disabled={quickPartyLoading}
-                  >
-                    Buscar CNPJ na Receita
-                  </Button>
-                  <ClearableInput
-                    value={quickPartyName}
-                    onChange={(e) => setQuickPartyName(e.target.value)}
-                    onClear={() => setQuickPartyName("")}
-                    placeholder="Nome / Razão Social"
-                  />
-                  <Button
-                    type="button"
-                    size="sm"
-                    onClick={handleSaveQuickParty}
-                    disabled={quickPartyLoading}
-                  >
-                    {quickPartyLoading ? "Salvando..." : "Salvar"}
-                  </Button>
-                </div>
-              </div>
-            )}
+          </>
+        }
+      >
+        <div className="mx-auto max-w-5xl space-y-6">
+          {entryModalError && (
+            <div
+              role="alert"
+              className="rounded-md border border-destructive/40 bg-destructive/10 px-4 py-2.5 text-xs font-medium text-destructive"
+            >
+              {entryModalError}
+            </div>
+          )}
 
-            <form onSubmit={handleSaveEntry} className="grid grid-cols-1 gap-3 md:grid-cols-4">
-              <div className="md:col-span-2 space-y-1">
-                <label className="text-xs font-normal text-muted-foreground">
-                  Descrição do Lançamento
-                </label>
+          {entryModalNotice && (
+            <div
+              role="status"
+              className="rounded-md border border-emerald-500/40 bg-emerald-500/10 px-4 py-2.5 text-xs font-medium text-emerald-700 dark:text-emerald-300"
+            >
+              {entryModalNotice}
+            </div>
+          )}
+
+          {showQuickParty && (
+            <div className="rounded-lg border border-primary/30 bg-primary/5 p-4 space-y-3">
+              <div className="text-xs font-semibold text-foreground">
+                Cadastro Rápido de {isPayable ? "Fornecedor" : "Cliente"} (com enriquecimento BrasilAPI CNPJ)
+              </div>
+              <div className="grid grid-cols-1 gap-2 md:grid-cols-4">
                 <ClearableInput
-                  value={description}
-                  onChange={(e) => setDescription(e.target.value)}
-                  onClear={() => setDescription("")}
-                  placeholder={
-                    isPayable
-                      ? "Ex: Link Dedicado Fibra / Energia Elétrica"
-                      : "Ex: Mensalidade Contrato Corporativo"
-                  }
-                  required
+                  value={quickPartyDoc}
+                  onChange={(e) => setQuickPartyDoc(e.target.value)}
+                  onClear={() => setQuickPartyDoc("")}
+                  placeholder="CNPJ (14 dígitos) ou CPF"
                 />
-              </div>
-
-              <div className="space-y-1">
-                <label className="text-xs font-normal text-muted-foreground">
-                  {isPayable ? "Fornecedor / Favorecido" : "Cliente / Pagador"}
-                </label>
-                <SearchableSelect
-                  options={partyOptions}
-                  value={partyId}
-                  onChange={setPartyId}
-                  placeholder="Selecionar pessoa..."
-                />
-              </div>
-
-              <div className="space-y-1">
-                <label className="text-xs font-normal text-muted-foreground">
-                  Valor (R$)
-                </label>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={handleLookupQuickPartyCnpj}
+                  disabled={quickPartyLoading}
+                >
+                  Buscar CNPJ na Receita
+                </Button>
                 <ClearableInput
-                  value={originalAmount}
-                  onChange={(e) => setOriginalAmount(e.target.value)}
-                  onClear={() => setOriginalAmount("")}
-                  placeholder="Ex: 1.250,00"
-                  required
+                  value={quickPartyName}
+                  onChange={(e) => setQuickPartyName(e.target.value)}
+                  onClear={() => setQuickPartyName("")}
+                  placeholder="Nome / Razão Social"
                 />
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={handleSaveQuickParty}
+                  disabled={quickPartyLoading}
+                >
+                  {quickPartyLoading ? "Salvando..." : "Salvar"}
+                </Button>
+              </div>
+            </div>
+          )}
+
+          <form
+            id="financas-entry-form"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void submitEntry(false);
+            }}
+            className="space-y-6"
+          >
+            {/* Seção 1: Informações do lançamento */}
+            <section className="rounded-lg border border-border bg-background/60 p-4 space-y-4">
+              <h4 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground border-b border-border/60 pb-2">
+                Informações do lançamento
+              </h4>
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-4">
+                <div className="md:col-span-2 space-y-1">
+                  <label
+                    htmlFor="entry-description-input"
+                    className="text-xs font-normal text-muted-foreground"
+                  >
+                    Descrição do Lançamento
+                  </label>
+                  <ClearableInput
+                    id="entry-description-input"
+                    value={description}
+                    onChange={(e) => setDescription(e.target.value)}
+                    onClear={() => setDescription("")}
+                    placeholder={
+                      isPayable
+                        ? "Ex: Link Dedicado Fibra / Energia Elétrica"
+                        : "Ex: Mensalidade Contrato Corporativo"
+                    }
+                    required
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-xs font-normal text-muted-foreground">
+                    {isPayable ? "Fornecedor / Favorecido" : "Cliente / Pagador"}
+                  </label>
+                  <SearchableSelect
+                    options={partyOptions}
+                    value={partyId}
+                    onChange={setPartyId}
+                    placeholder="Selecionar pessoa..."
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <label
+                    htmlFor="entry-amount-input"
+                    className="text-xs font-normal text-muted-foreground"
+                  >
+                    Valor (R$)
+                  </label>
+                  <ClearableInput
+                    id="entry-amount-input"
+                    value={originalAmount}
+                    onChange={(e) => setOriginalAmount(e.target.value)}
+                    onClear={() => setOriginalAmount("")}
+                    placeholder="Ex: 1.250,00"
+                    required
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <label
+                    htmlFor="entry-competence-date-input"
+                    className="text-xs font-normal text-muted-foreground"
+                  >
+                    Data de Competência
+                  </label>
+                  <MaskedInput
+                    id="entry-competence-date-input"
+                    mask="date"
+                    value={competenceDate}
+                    onChange={(e) => setCompetenceDate(e.target.value)}
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <label
+                    htmlFor="entry-due-date-input"
+                    className="text-xs font-normal text-muted-foreground"
+                  >
+                    Data de Vencimento
+                  </label>
+                  <MaskedInput
+                    id="entry-due-date-input"
+                    mask="date"
+                    value={dueDate}
+                    onChange={(e) => setDueDate(e.target.value)}
+                    required
+                  />
+                </div>
+
+                <div className="md:col-span-2 space-y-1">
+                  <label
+                    htmlFor="entry-doc-number-input"
+                    className="text-xs font-normal text-muted-foreground"
+                  >
+                    Nº Documento / NF / Boleto
+                  </label>
+                  <ClearableInput
+                    id="entry-doc-number-input"
+                    value={documentNumber}
+                    onChange={(e) => setDocumentNumber(e.target.value)}
+                    onClear={() => setDocumentNumber("")}
+                    placeholder="NF-00123"
+                  />
+                </div>
+              </div>
+            </section>
+
+            {/* Seção 2: Classificação e Rateio */}
+            <section className="rounded-lg border border-border bg-background/60 p-4 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 pb-2">
+                <h4 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                  Classificação e Rateio
+                </h4>
+                <div className="flex items-center gap-2">
+                  <span className="text-xs text-muted-foreground">
+                    Ratear entre múltiplas categorias / centros de custo
+                  </span>
+                  <Switch checked={useAllocations} onCheckedChange={handleToggleAllocations} />
+                </div>
               </div>
 
-              <div className="space-y-1">
-                <label className="text-xs font-normal text-muted-foreground">
-                  Data de Vencimento
-                </label>
-                <MaskedInput
-                  mask="date"
-                  value={dueDate}
-                  onChange={(e) => setDueDate(e.target.value)}
-                  required
-                />
-              </div>
-
-              {!useAllocations && (
-                <>
+              {!useAllocations ? (
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                   <div className="space-y-1">
                     <label className="text-xs font-normal text-muted-foreground">
                       Categoria Financeira
@@ -998,231 +1182,238 @@ export const FinancasEntriesWorkspace: React.FC<FinancasEntriesWorkspaceProps> =
                       placeholder="Centro de Custo..."
                     />
                   </div>
-                </>
-              )}
-
-              <div className="md:col-span-4 rounded-lg border border-border bg-muted/20 p-3 space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <div className="text-xs font-semibold text-foreground">
-                      Ratear entre múltiplas categorias / centros de custo
-                    </div>
-                    <div className="text-[11px] text-muted-foreground">
-                      Distribua o valor total do título em múltiplas classificações proporcionais.
-                    </div>
-                  </div>
-                  <Switch checked={useAllocations} onCheckedChange={handleToggleAllocations} />
                 </div>
-
-                {useAllocations && (
-                  <div className="space-y-2 pt-1">
-                    {allocationLines.map((line, idx) => (
-                      <div
-                        key={`alloc-${idx}`}
-                        className="grid grid-cols-1 gap-2 md:grid-cols-12 items-end rounded-md border border-border bg-card p-2.5"
-                      >
-                        <div className="md:col-span-4 space-y-1">
-                          <label className="text-[11px] text-muted-foreground">Categoria</label>
-                          <SearchableSelect
-                            options={categoryOptions}
-                            value={line.category_id}
-                            onChange={(v) => handleUpdateAllocationLine(idx, "category_id", v)}
-                            placeholder="Categoria..."
-                          />
-                        </div>
-                        <div className="md:col-span-3 space-y-1">
-                          <label className="text-[11px] text-muted-foreground">Centro de Custo</label>
-                          <SearchableSelect
-                            options={costCenterOptions}
-                            value={line.cost_center_id}
-                            onChange={(v) => handleUpdateAllocationLine(idx, "cost_center_id", v)}
-                            placeholder="Centro de Custo..."
-                          />
-                        </div>
-                        <div className="md:col-span-2 space-y-1">
-                          <label className="text-[11px] text-muted-foreground">Valor (R$)</label>
-                          <ClearableInput
-                            value={line.amount}
-                            onChange={(e) => handleUpdateAllocationLine(idx, "amount", e.target.value)}
-                            onClear={() => handleUpdateAllocationLine(idx, "amount", "")}
-                            placeholder="0,00"
-                          />
-                        </div>
-                        <div className="md:col-span-2 space-y-1">
-                          <label className="text-[11px] text-muted-foreground">%</label>
-                          <ClearableInput
-                            value={line.percentage}
-                            onChange={(e) => handleUpdateAllocationLine(idx, "percentage", e.target.value)}
-                            onClear={() => handleUpdateAllocationLine(idx, "percentage", "")}
-                            placeholder="0,00"
-                          />
-                        </div>
-                        <div className="md:col-span-1 flex justify-end">
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="sm"
-                            disabled={allocationLines.length <= 1}
-                            onClick={() =>
-                              setAllocationLines((prev) => prev.filter((_, i) => i !== idx))
-                            }
-                            aria-label="Remover linha de rateio"
-                          >
-                            <IconTrash className="h-4 w-4 text-destructive" />
-                          </Button>
-                        </div>
-                      </div>
-                    ))}
-
-                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        onClick={() =>
-                          setAllocationLines((prev) => [
-                            ...prev,
-                            {
-                              category_id: "",
-                              cost_center_id: "",
-                              amount:
-                                allocationSummary.diff > 0 ? formatBrl(allocationSummary.diff) : "",
-                              percentage:
-                                parsedEntryAmount > 0 && allocationSummary.diff > 0
-                                  ? ((allocationSummary.diff / parsedEntryAmount) * 100)
-                                      .toFixed(2)
-                                      .replace(".", ",")
-                                  : "",
-                            },
-                          ])
-                        }
-                      >
-                        <IconPlus className="mr-1 h-3.5 w-3.5" />
-                        Adicionar linha
-                      </Button>
-
-                      <div className="flex flex-wrap items-center gap-3 text-xs font-mono">
-                        <span className="text-muted-foreground">
-                          Rateado: <strong className="text-foreground">R$ {formatBrl(allocationSummary.sum)}</strong>
-                        </span>
-                        <span
-                          className={
-                            Math.abs(allocationSummary.diff) <= 0.02
-                              ? "text-emerald-600 font-semibold"
-                              : "text-rose-600 font-semibold"
-                          }
-                        >
-                          Diferença: R$ {formatBrl(allocationSummary.diff)}
-                        </span>
-                      </div>
-                    </div>
+              ) : (
+                <div className="space-y-2">
+                  <div className="text-[11px] text-muted-foreground">
+                    Distribua o valor total do título em múltiplas classificações proporcionais.
                   </div>
-                )}
-              </div>
-
-              <div className="space-y-1">
-                <label className="text-xs font-normal text-muted-foreground">
-                  Conta / Carteira Prevista
-                </label>
-                <SearchableSelect
-                  options={accountOptions}
-                  value={accountId}
-                  onChange={setAccountId}
-                  placeholder="Conta..."
-                />
-              </div>
-
-              <div className="space-y-1">
-                <label className="text-xs font-normal text-muted-foreground">
-                  Meio de Pagamento
-                </label>
-                <SearchableSelect
-                  options={paymentMethodOptions}
-                  value={paymentMethodId}
-                  onChange={setPaymentMethodId}
-                  placeholder="Forma de Pagamento..."
-                />
-              </div>
-
-              <div className="space-y-1">
-                <label className="text-xs font-normal text-muted-foreground">
-                  Nº Documento / NF / Boleto
-                </label>
-                <ClearableInput
-                  value={documentNumber}
-                  onChange={(e) => setDocumentNumber(e.target.value)}
-                  onClear={() => setDocumentNumber("")}
-                  placeholder="NF-00123"
-                />
-              </div>
-
-              {!editingEntryId && (
-                <>
-                  <div className="space-y-1">
-                    <label className="text-xs font-normal text-muted-foreground">
-                      Recorrência / Parcelamento
-                    </label>
-                    <SearchableSelect
-                      options={RECURRENCE_TYPE_OPTIONS}
-                      value={recurrenceType}
-                      onChange={setRecurrenceType}
-                      placeholder="Recorrência"
-                    />
-                  </div>
-
-                  {recurrenceType !== "single" && (
-                    <>
-                      <div className="space-y-1">
-                        <label className="text-xs font-normal text-muted-foreground">
-                          Quantidade de Ocorrências (2 a 60)
-                        </label>
-                        <ClearableInput
-                          value={installmentTotal}
-                          onChange={(e) => setInstallmentTotal(e.target.value)}
-                          onClear={() => setInstallmentTotal("2")}
-                          placeholder="12"
+                  {allocationLines.map((line, idx) => (
+                    <div
+                      key={`alloc-${idx}`}
+                      className="grid grid-cols-1 gap-2 md:grid-cols-12 items-end rounded-md border border-border bg-card p-2.5"
+                    >
+                      <div className="md:col-span-4 space-y-1">
+                        <label className="text-[11px] text-muted-foreground">Categoria</label>
+                        <SearchableSelect
+                          options={categoryOptions}
+                          value={line.category_id}
+                          onChange={(v) => handleUpdateAllocationLine(idx, "category_id", v)}
+                          placeholder="Categoria..."
                         />
                       </div>
+                      <div className="md:col-span-3 space-y-1">
+                        <label className="text-[11px] text-muted-foreground">Centro de Custo</label>
+                        <SearchableSelect
+                          options={costCenterOptions}
+                          value={line.cost_center_id}
+                          onChange={(v) => handleUpdateAllocationLine(idx, "cost_center_id", v)}
+                          placeholder="Centro de Custo..."
+                        />
+                      </div>
+                      <div className="md:col-span-2 space-y-1">
+                        <label className="text-[11px] text-muted-foreground">Valor (R$)</label>
+                        <ClearableInput
+                          value={line.amount}
+                          onChange={(e) => handleUpdateAllocationLine(idx, "amount", e.target.value)}
+                          onClear={() => handleUpdateAllocationLine(idx, "amount", "")}
+                          placeholder="0,00"
+                        />
+                      </div>
+                      <div className="md:col-span-2 space-y-1">
+                        <label className="text-[11px] text-muted-foreground">%</label>
+                        <ClearableInput
+                          value={line.percentage}
+                          onChange={(e) => handleUpdateAllocationLine(idx, "percentage", e.target.value)}
+                          onClear={() => handleUpdateAllocationLine(idx, "percentage", "")}
+                          placeholder="0,00"
+                        />
+                      </div>
+                      <div className="md:col-span-1 flex justify-end">
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          disabled={allocationLines.length <= 1}
+                          onClick={() =>
+                            setAllocationLines((prev) => prev.filter((_, i) => i !== idx))
+                          }
+                          aria-label="Remover linha de rateio"
+                        >
+                          <IconTrash className="h-4 w-4 text-destructive" />
+                        </Button>
+                      </div>
+                    </div>
+                  ))}
 
-                      {recurrenceType === "recurring" ? (
-                        <div className="space-y-1">
-                          <label className="text-xs font-normal text-muted-foreground">
-                            Periodicidade
-                          </label>
-                          <SearchableSelect
-                            options={FREQUENCY_OPTIONS}
-                            value={recurrenceFrequency}
-                            onChange={setRecurrenceFrequency}
-                            placeholder="Periodicidade"
-                          />
-                        </div>
-                      ) : (
-                        <div className="space-y-1">
-                          <label className="text-xs font-normal text-muted-foreground">
-                            Regra de Valor das Parcelas
-                          </label>
-                          <SearchableSelect
-                            options={VALUE_MODE_OPTIONS}
-                            value={installmentValueMode}
-                            onChange={setInstallmentValueMode}
-                            placeholder="Modo"
-                          />
-                        </div>
-                      )}
-                    </>
-                  )}
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() =>
+                        setAllocationLines((prev) => [
+                          ...prev,
+                          {
+                            category_id: "",
+                            cost_center_id: "",
+                            amount:
+                              allocationSummary.diff > 0 ? formatBrl(allocationSummary.diff) : "",
+                            percentage:
+                              parsedEntryAmount > 0 && allocationSummary.diff > 0
+                                ? ((allocationSummary.diff / parsedEntryAmount) * 100)
+                                    .toFixed(2)
+                                    .replace(".", ",")
+                                : "",
+                          },
+                        ])
+                      }
+                    >
+                      <IconPlus className="mr-1 h-3.5 w-3.5" />
+                      Adicionar linha
+                    </Button>
 
-                  <div className="flex items-center justify-between rounded-md border border-border px-3 py-2">
-                    <span className="text-xs font-medium text-foreground">
-                      {isPayable ? "Já foi pago (baixar agora)" : "Já foi recebido (baixar agora)"}
-                    </span>
-                    <Switch checked={settleNow} onCheckedChange={setSettleNow} />
+                    <div className="flex flex-wrap items-center gap-3 text-xs font-mono">
+                      <span className="text-muted-foreground">
+                        Rateado: <strong className="text-foreground">R$ {formatBrl(allocationSummary.sum)}</strong>
+                      </span>
+                      <span
+                        className={
+                          Math.abs(allocationSummary.diff) <= 0.02
+                            ? "text-emerald-600 font-semibold"
+                            : "text-rose-600 font-semibold"
+                        }
+                      >
+                        Diferença: R$ {formatBrl(allocationSummary.diff)}
+                      </span>
+                    </div>
                   </div>
-                </>
+                </div>
               )}
+            </section>
+
+            {/* Seção 3: Pagamento e Recorrência */}
+            <section className="rounded-lg border border-border bg-background/60 p-4 space-y-4">
+              <h4 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground border-b border-border/60 pb-2">
+                Pagamento e Recorrência
+              </h4>
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-4">
+                <div className="md:col-span-2 space-y-1">
+                  <label className="text-xs font-normal text-muted-foreground">
+                    Conta / Carteira Prevista
+                  </label>
+                  <SearchableSelect
+                    options={accountOptions}
+                    value={accountId}
+                    onChange={setAccountId}
+                    placeholder="Conta..."
+                  />
+                </div>
+
+                <div className="md:col-span-2 space-y-1">
+                  <label className="text-xs font-normal text-muted-foreground">
+                    Meio de Pagamento
+                  </label>
+                  <SearchableSelect
+                    options={paymentMethodOptions}
+                    value={paymentMethodId}
+                    onChange={setPaymentMethodId}
+                    placeholder="Forma de Pagamento..."
+                  />
+                </div>
+
+                {!editingEntryId && (
+                  <>
+                    <div className="space-y-1">
+                      <label className="text-xs font-normal text-muted-foreground">
+                        Recorrência / Parcelamento
+                      </label>
+                      <SearchableSelect
+                        options={RECURRENCE_TYPE_OPTIONS}
+                        value={recurrenceType}
+                        onChange={setRecurrenceType}
+                        placeholder="Recorrência"
+                      />
+                    </div>
+
+                    {recurrenceType !== "single" && (
+                      <>
+                        <div className="space-y-1">
+                          <label className="text-xs font-normal text-muted-foreground">
+                            Quantidade de Ocorrências (2 a 60)
+                          </label>
+                          <ClearableInput
+                            value={installmentTotal}
+                            onChange={(e) => setInstallmentTotal(e.target.value)}
+                            onClear={() => setInstallmentTotal("2")}
+                            placeholder="12"
+                          />
+                        </div>
+
+                        {recurrenceType === "recurring" ? (
+                          <div className="space-y-1">
+                            <label className="text-xs font-normal text-muted-foreground">
+                              Periodicidade
+                            </label>
+                            <SearchableSelect
+                              options={FREQUENCY_OPTIONS}
+                              value={recurrenceFrequency}
+                              onChange={setRecurrenceFrequency}
+                              placeholder="Periodicidade"
+                            />
+                          </div>
+                        ) : (
+                          <div className="space-y-1">
+                            <label className="text-xs font-normal text-muted-foreground">
+                              Regra de Valor das Parcelas
+                            </label>
+                            <SearchableSelect
+                              options={VALUE_MODE_OPTIONS}
+                              value={installmentValueMode}
+                              onChange={setInstallmentValueMode}
+                              placeholder="Modo"
+                            />
+                          </div>
+                        )}
+                      </>
+                    )}
+
+                    <div className="md:col-span-2 flex items-center justify-between rounded-md border border-border bg-card px-3 py-2 self-end">
+                      <span className="text-xs font-medium text-foreground">
+                        {isPayable ? "Já foi pago (baixar agora)" : "Já foi recebido (baixar agora)"}
+                      </span>
+                      <Switch checked={settleNow} onCheckedChange={setSettleNow} />
+                    </div>
+                  </>
+                )}
+              </div>
+            </section>
+
+            {/* Seção 4: Observações e Anexos */}
+            <section className="rounded-lg border border-border bg-background/60 p-4 space-y-4">
+              <h4 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground border-b border-border/60 pb-2">
+                Observações e Anexos
+              </h4>
+
+              <div className="space-y-1">
+                <label
+                  htmlFor="entry-observations-input"
+                  className="text-xs font-normal text-muted-foreground"
+                >
+                  Observações
+                </label>
+                <textarea
+                  id="entry-observations-input"
+                  value={observations}
+                  onChange={(e) => setObservations(e.target.value)}
+                  rows={3}
+                  placeholder="Anotações internas, referências ou detalhes adicionais do lançamento..."
+                  className="w-full rounded-md border border-input bg-background px-3 py-2 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary/30"
+                />
+              </div>
 
               {editingEntryId && editingExternalSource === "conta_azul" && editingExternalMeta && (
-                <div className="md:col-span-4 rounded-lg border border-border bg-muted/20 p-3 text-xs space-y-1.5">
+                <div className="rounded-lg border border-border bg-muted/20 p-3 text-xs space-y-1.5">
                   <div className="font-semibold text-foreground">
                     Origem Conta Azul & Dados de Cobrança
                   </div>
@@ -1269,7 +1460,7 @@ export const FinancasEntriesWorkspace: React.FC<FinancasEntriesWorkspaceProps> =
                 editingExternalMeta.conta_azul_attachments.some(
                   (att: { status?: string }) => att?.status && att.status !== "linked"
                 ) && (
-                  <div className="md:col-span-4 rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] text-foreground space-y-1">
+                  <div className="rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] text-foreground space-y-1">
                     <div className="flex flex-wrap items-center justify-between gap-2 font-medium">
                       <span className="inline-flex items-center gap-1.5">
                         <IconPaperclip size={13} className="text-amber-600 dark:text-amber-400" />
@@ -1300,7 +1491,7 @@ export const FinancasEntriesWorkspace: React.FC<FinancasEntriesWorkspaceProps> =
                 )}
 
               {editingEntryId && (
-                <div className="md:col-span-4 pt-1">
+                <div className="pt-1">
                   <EntityAttachments
                     entityType="financas"
                     entityId={editingEntryId}
@@ -1313,39 +1504,79 @@ export const FinancasEntriesWorkspace: React.FC<FinancasEntriesWorkspaceProps> =
                   />
                 </div>
               )}
+            </section>
+          </form>
+        </div>
+      </Modal>
 
-              <div className="md:col-span-4 flex items-center justify-end gap-2 pt-2">
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => setShowEntryForm(false)}
-                >
-                  Cancelar
-                </Button>
-                <Button type="submit" size="sm" disabled={submitting}>
-                  {submitting ? "Salvando..." : "Salvar"}
-                </Button>
-              </div>
-            </form>
-          </CardContent>
-        </Card>
-      )}
-
-      {/* Modal/Card de Baixa Parcial ou Total */}
-      {settlingEntry && (
-        <Card className="border-emerald-500/40 bg-emerald-500/5">
-          <CardHeader className="pb-3">
-            <CardTitle className="text-sm">
-              Registrar Baixa — {settlingEntry.description} ({settlingEntry.code})
-            </CardTitle>
-            <CardDescription className="text-xs">
+      {/* Modal de Baixa Parcial ou Total */}
+      <Modal
+        open={Boolean(settlingEntry)}
+        onClose={() => {
+          if (!submitting) setSettlingEntry(null);
+        }}
+        size="lg"
+        closeOnBackdrop={false}
+        icon={<IconCash className="h-4 w-4" />}
+        title={
+          settlingEntry
+            ? `Registrar Baixa — ${settlingEntry.description} (${settlingEntry.code})`
+            : "Registrar Baixa"
+        }
+        subtitle={
+          settlingEntry ? (
+            <>
               Saldo em aberto atual: <strong>R$ {formatBrl(settlingEntry.balance_amount)}</strong>. Você pode registrar uma baixa parcial ou total.
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            <form onSubmit={handleSaveSettlement} className="grid grid-cols-1 gap-3 md:grid-cols-6">
-              <div className="md:col-span-2 space-y-1">
+            </>
+          ) : undefined
+        }
+        bodyClassName="p-5 pb-16"
+        footer={
+          <>
+            <div className="text-xs text-muted-foreground">
+              Líquido no caixa:{" "}
+              <strong className="font-mono text-foreground">R$ {formatBrl(settleNetPreview)}</strong>
+            </div>
+            <div className="flex items-center gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={submitting}
+                onClick={() => setSettlingEntry(null)}
+              >
+                Cancelar
+              </Button>
+              <Button
+                type="submit"
+                form="financas-settlement-form"
+                size="sm"
+                disabled={submitting}
+              >
+                <IconCheck className="mr-1.5 h-4 w-4" />
+                Confirmar Baixa no Caixa
+              </Button>
+            </div>
+          </>
+        }
+      >
+        {settlingEntry && (
+          <form
+            id="financas-settlement-form"
+            onSubmit={handleSaveSettlement}
+            className="space-y-4"
+          >
+            {settleModalError && (
+              <div
+                role="alert"
+                className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs font-medium text-destructive"
+              >
+                {settleModalError}
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div className="sm:col-span-2 space-y-1">
                 <label className="text-xs font-normal text-muted-foreground">
                   Conta / Carteira da Movimentação
                 </label>
@@ -1357,10 +1588,14 @@ export const FinancasEntriesWorkspace: React.FC<FinancasEntriesWorkspaceProps> =
                 />
               </div>
               <div className="space-y-1">
-                <label className="text-xs font-normal text-muted-foreground">
+                <label
+                  htmlFor="settle-principal-input"
+                  className="text-xs font-normal text-muted-foreground"
+                >
                   Valor Amortizado (R$)
                 </label>
                 <ClearableInput
+                  id="settle-principal-input"
                   value={settlePrincipal}
                   onChange={(e) => setSettlePrincipal(e.target.value)}
                   onClear={() => setSettlePrincipal(formatBrl(settlingEntry.balance_amount))}
@@ -1368,77 +1603,91 @@ export const FinancasEntriesWorkspace: React.FC<FinancasEntriesWorkspaceProps> =
                 />
               </div>
               <div className="space-y-1">
-                <label className="text-xs font-normal text-muted-foreground">
+                <label
+                  htmlFor="settle-date-input"
+                  className="text-xs font-normal text-muted-foreground"
+                >
+                  Data da Baixa
+                </label>
+                <MaskedInput
+                  id="settle-date-input"
+                  mask="date"
+                  value={settleDate}
+                  onChange={(e) => setSettleDate(e.target.value)}
+                />
+              </div>
+              <div className="space-y-1">
+                <label
+                  htmlFor="settle-interest-input"
+                  className="text-xs font-normal text-muted-foreground"
+                >
                   Juros / Multa (+)
                 </label>
                 <ClearableInput
+                  id="settle-interest-input"
                   value={settleInterest}
                   onChange={(e) => setSettleInterest(e.target.value)}
                   onClear={() => setSettleInterest("0,00")}
                 />
               </div>
               <div className="space-y-1">
-                <label className="text-xs font-normal text-muted-foreground">
+                <label
+                  htmlFor="settle-discount-input"
+                  className="text-xs font-normal text-muted-foreground"
+                >
                   Desconto (-)
                 </label>
                 <ClearableInput
+                  id="settle-discount-input"
                   value={settleDiscount}
                   onChange={(e) => setSettleDiscount(e.target.value)}
                   onClear={() => setSettleDiscount("0,00")}
                 />
               </div>
               <div className="space-y-1">
-                <label className="text-xs font-normal text-muted-foreground">
+                <label
+                  htmlFor="settle-fee-input"
+                  className="text-xs font-normal text-muted-foreground"
+                >
                   {isPayable ? "Taxa / Tarifa (+)" : "Taxa / Tarifa (-)"}
                 </label>
                 <ClearableInput
+                  id="settle-fee-input"
                   value={settleFee}
                   onChange={(e) => setSettleFee(e.target.value)}
                   onClear={() => setSettleFee("0,00")}
                 />
               </div>
               <div className="space-y-1">
-                <label className="text-xs font-normal text-muted-foreground">
-                  Data da Baixa
-                </label>
-                <MaskedInput
-                  mask="date"
-                  value={settleDate}
-                  onChange={(e) => setSettleDate(e.target.value)}
-                />
-                <div className="text-[11px] text-muted-foreground">
-                  Líquido no caixa: <strong className="font-mono text-foreground">R$ {formatBrl(settleNetPreview)}</strong>
-                </div>
-              </div>
-              <div className="md:col-span-6">
-                <EntityAttachments
-                  entityType="financas"
-                  entityId={settlingEntry.id}
-                  entityLabel={`${settlingEntry.code} — ${settlingEntry.description}`}
-                  contextGroup="lancamentos"
-                  targetRoute={isPayable ? "/fin/pagar" : "/fin/receber"}
-                  defaultCategory="comprovante"
-                  title="Comprovante de Pagamento / Recibo da Baixa"
-                />
-              </div>
-              <div className="md:col-span-6 flex items-center justify-end gap-2">
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => setSettlingEntry(null)}
+                <label
+                  htmlFor="settle-doc-ref-input"
+                  className="text-xs font-normal text-muted-foreground"
                 >
-                  Cancelar
-                </Button>
-                <Button type="submit" size="sm" disabled={submitting}>
-                  <IconCheck className="mr-1.5 h-4 w-4" />
-                  Confirmar Baixa no Caixa
-                </Button>
+                  Nº Documento / Comprovante
+                </label>
+                <ClearableInput
+                  id="settle-doc-ref-input"
+                  value={settleDocRef}
+                  onChange={(e) => setSettleDocRef(e.target.value)}
+                  onClear={() => setSettleDocRef("")}
+                />
               </div>
-            </form>
-          </CardContent>
-        </Card>
-      )}
+            </div>
+
+            <div className="pt-1">
+              <EntityAttachments
+                entityType="financas"
+                entityId={settlingEntry.id}
+                entityLabel={`${settlingEntry.code} — ${settlingEntry.description}`}
+                contextGroup="lancamentos"
+                targetRoute={isPayable ? "/fin/pagar" : "/fin/receber"}
+                defaultCategory="comprovante"
+                title="Comprovante de Pagamento / Recibo da Baixa"
+              />
+            </div>
+          </form>
+        )}
+      </Modal>
 
       {/* BARRA DE FILTROS + CHIPS SELECIONADOS + 5 TOTALIZADORES CONECTADOS (<PeriodListingFilters />) */}
       <PeriodListingFilters
@@ -1670,14 +1919,16 @@ export const FinancasEntriesWorkspace: React.FC<FinancasEntriesWorkspaceProps> =
                         )}
                       </td>
                       <td className="px-4 py-3">
-                        <div
-                          className={`font-semibold whitespace-nowrap ${
+                        <button
+                          type="button"
+                          onClick={() => handleOpenEditEntry(r)}
+                          className={`block text-left font-semibold whitespace-nowrap transition-colors hover:text-primary hover:underline cursor-pointer ${
                             isCancelled ? "line-through text-muted-foreground" : "text-foreground"
                           }`}
                           title={fullDescription || undefined}
                         >
                           {displayDescription}
-                        </div>
+                        </button>
                         <div
                           className="text-[11px] text-muted-foreground whitespace-nowrap"
                           title={
