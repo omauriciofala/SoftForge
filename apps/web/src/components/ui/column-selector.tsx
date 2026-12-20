@@ -99,9 +99,8 @@ const DEFAULT_ROUTE_COLUMNS_BASE: Record<string, TableColumnConfig[]> = {
   ],
   "/fin/pagar": [
     { id: "vencimento", label: "Vencimento", visible: true },
-    { id: "descricao-codigo", label: "Descrição & Código", visible: true },
+    { id: "resumo-de-lancamento", label: "Resumo de Lançamento", visible: true },
     { id: "fornecedor", label: "Fornecedor", visible: true },
-    { id: "classificacao", label: "Classificação", visible: true },
     { id: "valor-original", label: "Valor Original", visible: true },
     { id: "pago", label: "Pago", visible: true },
     { id: "saldo-aberto", label: "Saldo Aberto", visible: true },
@@ -110,9 +109,8 @@ const DEFAULT_ROUTE_COLUMNS_BASE: Record<string, TableColumnConfig[]> = {
   ],
   "/fin/receber": [
     { id: "vencimento", label: "Vencimento", visible: true },
-    { id: "descricao-codigo", label: "Descrição & Código", visible: true },
+    { id: "resumo-de-lancamento", label: "Resumo de Lançamento", visible: true },
     { id: "cliente", label: "Cliente", visible: true },
-    { id: "classificacao", label: "Classificação", visible: true },
     { id: "valor-original", label: "Valor Original", visible: true },
     { id: "recebido", label: "Recebido", visible: true },
     { id: "saldo-aberto", label: "Saldo Aberto", visible: true },
