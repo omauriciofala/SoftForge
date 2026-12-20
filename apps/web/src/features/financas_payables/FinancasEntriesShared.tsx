@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   IconCheck,
   IconClock,
@@ -234,7 +234,9 @@ export const FinancasEntriesWorkspace: React.FC<FinancasEntriesWorkspaceProps> =
   const parties: any[] = deps.parties || [];
   const paymentMethods: any[] = deps.payment_methods || [];
 
-  const handleOpenCreateEntry = () => {
+  const autoActionHandledRef = useRef(false);
+
+  const handleOpenCreateEntry = useCallback(() => {
     setEditingEntryId(null);
     setDescription("");
     setDocumentNumber("");
@@ -261,7 +263,22 @@ export const FinancasEntriesWorkspace: React.FC<FinancasEntriesWorkspaceProps> =
     setEditingExternalSource(null);
     setSettlingEntry(null);
     setShowEntryForm(true);
-  };
+  }, [accounts, categories, costCenters, parties, paymentMethods]);
+
+  useEffect(() => {
+    if (autoActionHandledRef.current || !payload || typeof window === "undefined") {
+      return;
+    }
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("action") === "new") {
+      autoActionHandledRef.current = true;
+      handleOpenCreateEntry();
+      params.delete("action");
+      const nextSearch = params.toString();
+      const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ""}${window.location.hash}`;
+      window.history.replaceState({}, "", nextUrl);
+    }
+  }, [payload, handleOpenCreateEntry]);
 
   const handleOpenEditEntry = (row: any) => {
     setEditingEntryId(row.id);

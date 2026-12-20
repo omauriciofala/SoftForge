@@ -346,3 +346,42 @@ class FinancasPersonEntryCreate(BaseModel):
     observations: str | None = None
     settle_now: bool = False
     settlement_date: str | None = None
+
+
+class FinancasOverviewSideSummary(BaseModel):
+    overdue: float = 0.0
+    due_today: float = 0.0
+    rest_of_month: float = 0.0
+    overdue_count: int = 0
+    due_today_count: int = 0
+    rest_of_month_count: int = 0
+    today_iso: str
+    tomorrow_iso: str
+    month_end_iso: str
+
+
+class FinancasOverviewCashFlowPoint(BaseModel):
+    date: str
+    label: str
+    inflows: float = 0.0
+    outflows: float = 0.0
+    balance: float = 0.0
+
+
+class FinancasOverviewRevenuePoint(BaseModel):
+    key: str
+    label: str
+    amount: float = 0.0
+
+
+class FinancasOverviewResponse(BaseModel):
+    generated_at: str
+    receivable: FinancasOverviewSideSummary
+    payable: FinancasOverviewSideSummary
+    accounts_total_balance: float = 0.0
+    accounts: list[FinancasAccountResponse] = Field(default_factory=list)
+    cash_flow_window: str = "7d"
+    cash_flow_regime: str = "all"
+    cash_flow_points: list[FinancasOverviewCashFlowPoint] = Field(default_factory=list)
+    revenue_window: str = "6m"
+    revenue_points: list[FinancasOverviewRevenuePoint] = Field(default_factory=list)
