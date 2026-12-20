@@ -282,13 +282,28 @@ export const ExternalSourcesPanel: React.FC<ExternalSourcesPanelProps> = ({
         raw_content: assistedContent,
         agent_profile: assistedAgent,
       });
+      if (res.dispatch_status === "mass_drop_blocked") {
+        setAssistedError(
+          res.message ||
+            "Baixa em massa bloqueada por segurança. Cole o <html> completo do estoque no F12 e tente novamente."
+        );
+        onRefresh();
+        return;
+      }
       setAssistedTarget(null);
       setAssistedContent("");
-      onNotice?.(
-        `Importação assistida enviada ao Agêntico${
-          res.dev_task_code ? ` (tarefa ${res.dev_task_code})` : ""
-        }.`
-      );
+      if (res.dispatch_status === "completed_deterministic") {
+        onNotice?.(
+          res.message ||
+            `Importação concluída: ${res.vehicles_processed ?? 0} veículo(s) processado(s).`
+        );
+      } else {
+        onNotice?.(
+          `Importação assistida enviada ao Agêntico${
+            res.dev_task_code ? ` (tarefa ${res.dev_task_code})` : ""
+          }.`
+        );
+      }
       onRefresh();
     } catch (err: any) {
       setAssistedError(
@@ -699,10 +714,10 @@ export const ExternalSourcesPanel: React.FC<ExternalSourcesPanelProps> = ({
         onClose={() => setAssistedTarget(null)}
         size="lg"
         icon={<IconClipboardText size={18} />}
-        title="Importação Assistida (HTML / Texto / JSON)"
+        title="Importação Assistida (HTML do F12 / JSON / XML)"
         subtitle={
           assistedTarget
-            ? `Cole o conteúdo copiado do navegador para ${assistedTarget.name || assistedTarget.source_url}`
+            ? `Cole o HTML completo copiado do navegador para ${assistedTarget.name || assistedTarget.source_url}`
             : undefined
         }
         footer={
@@ -721,7 +736,7 @@ export const ExternalSourcesPanel: React.FC<ExternalSourcesPanelProps> = ({
               size="sm"
               disabled={submittingAssisted}
             >
-              {submittingAssisted ? "Enviando..." : "Enviar para Agêntico"}
+              {submittingAssisted ? "Importando..." : "Importar"}
             </Button>
           </div>
         }
@@ -733,26 +748,60 @@ export const ExternalSourcesPanel: React.FC<ExternalSourcesPanelProps> = ({
             </div>
           )}
 
-          <p className="text-xs text-muted-foreground">
-            Quando o site remoto usa proteção WAF/anti-bot, abra a vitrine no seu navegador, copie
-            o código-fonte HTML ou JSON da lista de veículos e cole abaixo para que o agente
-            processe sem contornar bloqueios.
-          </p>
+          <div className="rounded-md border border-border bg-muted/30 p-3 space-y-1.5 text-xs text-muted-foreground">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="font-medium text-foreground">Como copiar o HTML completo pelo F12:</p>
+              {assistedTarget?.source_url && (
+                <a
+                  href={assistedTarget.source_url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 text-primary hover:underline font-medium"
+                >
+                  <span>Abrir vitrine</span>
+                  <IconExternalLink size={12} />
+                </a>
+              )}
+            </div>
+            <ol className="list-decimal list-inside space-y-0.5 text-[11px]">
+              <li>Abra o site da vitrine no navegador normalmente.</li>
+              <li>
+                Pressione <kbd className="rounded border px-1 py-0.5 font-mono text-[10px]">F12</kbd> →
+                aba <strong>Elements</strong> → clique direito em{" "}
+                <code className="font-mono">&lt;html&gt;</code> →{" "}
+                <strong>Copy → Copy outerHTML</strong> (ou use <code className="font-mono">Ctrl + U</code> e{" "}
+                <code className="font-mono">Ctrl + A</code>).
+              </li>
+              <li>Cole tudo abaixo e clique em <strong>Importar</strong> (sem limite de 120 KB).</li>
+            </ol>
+          </div>
 
           <div>
-            <label className="block text-xs font-medium mb-1">Conteúdo HTML / Texto / JSON</label>
+            <div className="flex items-center justify-between mb-1">
+              <label htmlFor="carroz-assisted-content-input" className="block text-xs font-medium">
+                Conteúdo HTML (F12) / JSON / XML
+              </label>
+              {assistedContent.trim().length > 0 && (
+                <span className="text-[11px] font-mono tabular-nums text-muted-foreground">
+                  {Math.max(1, Math.round(assistedContent.length / 1024))} KB colado(s)
+                </span>
+              )}
+            </div>
             <textarea
+              id="carroz-assisted-content-input"
               required
               rows={8}
               value={assistedContent}
               onChange={(e) => setAssistedContent(e.target.value)}
-              placeholder="Cole aqui o HTML da página de estoque ou JSON dos veículos..."
+              placeholder="Cole aqui o outerHTML completo copiado no F12 (ou JSON/XML)..."
               className="w-full rounded-md border border-input bg-background px-3 py-2 text-xs font-mono"
             />
           </div>
 
           <div>
-            <label className="block text-xs font-medium mb-1">Agente executor</label>
+            <label className="block text-xs font-medium mb-1">
+              Agente de fallback (usado apenas se o HTML/JSON não for reconhecido)
+            </label>
             <SearchableSelect
               options={AGENT_OPTIONS}
               value={assistedAgent}

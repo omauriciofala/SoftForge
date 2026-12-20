@@ -79,6 +79,10 @@ export interface CarrozExternalSyncDispatchResponse {
   dispatch_status: string;
   sync_engine?: string | null;
   already_active?: boolean;
+  vehicles_processed?: number | null;
+  marked_sold?: number | null;
+  photos_added?: number | null;
+  message?: string | null;
 }
 
 export interface CarrozExternalSyncCancelResponse {

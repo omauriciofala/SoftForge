@@ -289,6 +289,10 @@ class CarrozExternalSyncDispatchResponse(BaseModel):
     dispatch_status: str
     sync_engine: str | None = None
     already_active: bool = False
+    vehicles_processed: int | None = None
+    marked_sold: int | None = None
+    photos_added: int | None = None
+    message: str | None = None
 
 
 class CarrozExternalSyncCancelResponse(BaseModel):
@@ -298,8 +302,9 @@ class CarrozExternalSyncCancelResponse(BaseModel):
 
 
 class CarrozAssistedImportRequest(BaseModel):
-    raw_content: str = Field(min_length=20, max_length=2_000_000)
+    raw_content: str = Field(min_length=20, max_length=5_000_000)
     agent_profile: ExternalAgentProfile | None = None
+    prefer_agent: bool = False
 
 
 class CarrozExternalPhotoBackfillRequest(BaseModel):

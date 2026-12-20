@@ -822,18 +822,20 @@ def _extract_multipla_data_cards(html: str, page_url: str) -> list[ExtractedVehi
 
         external_url = urljoin(page_url, raw_link) if raw_link else None
         raw_price = card.get("data-price", "").strip()
-        price_cents = _parse_price_cents(f"R$ {raw_price}") if raw_price else 0
+        price_cents = _parse_feed_price_cents(raw_price)
         mfg_yr, mod_yr = _parse_years(card.get("data-year", ""))
         raw_km = re.sub(r"\D", "", card.get("data-km", ""))
         km = int(raw_km) if raw_km.isdigit() else 0
         fuel = unescape(card.get("data-fuel", "")).strip()[:60] or None
 
-        photos: list[str] = []
+        photo_candidates: list[str] = []
         raw_img = unescape(card.get("data-imglink", "")).strip()
         if raw_img:
-            resolved_img = urljoin(page_url, raw_img)
-            if _is_valid_photo_url(resolved_img):
-                photos.append(resolved_img)
+            photo_candidates.append(urljoin(page_url, raw_img))
+        for dom_photo in _CARRO57_PHOTO_RE.findall(html):
+            if f"/{ext_id}_" in dom_photo:
+                photo_candidates.append(urljoin(page_url, dom_photo))
+        photos = _dedupe_carro57_urls(photo_candidates) if photo_candidates else []
 
         items.append(
             ExtractedVehicleItem(
@@ -1900,3 +1902,32 @@ async def fetch_and_extract_feed(
 
     body, final_url, content_type = await _fetch_feed_payload_with_redirects(feed_url, client)
     return parse_feed_content(body, final_url, content_type=content_type)
+
+
+def extract_assisted_content(
+    raw_content: str,
+    source_url: str,
+    platform_hint: str = "generic",
+) -> tuple[ExtractedCatalogResult, str] | None:
+    """Extrai catálogo completo de conteúdo colado do navegador (HTML F12, JSON ou XML) sem corte de 120 KB."""
+    body = (raw_content or "").lstrip("\ufeff \t\r\n")
+    if not body:
+        return None
+
+    snippet = body[:512].lower()
+    is_html = "<html" in snippet or "<!doctype html" in snippet
+    if not is_html and (body.startswith(("{", "[")) or body.startswith("<")):
+        try:
+            catalog, fmt = parse_feed_content(body, source_url)
+            return catalog, f"assisted_{fmt}"
+        except FeedExtractionError:
+            pass
+
+    store_meta = extract_store_metadata_from_html(body, source_url)
+    vehicles = extract_vehicles_from_html(body, source_url, platform_hint)
+    if not vehicles:
+        return None
+    return (
+        ExtractedCatalogResult(store=store_meta, vehicles=vehicles, final_url=source_url),
+        "assisted_html",
+    )
