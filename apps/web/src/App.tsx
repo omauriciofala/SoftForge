@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef } from "react";
-import { IconBolt, IconBook, IconCar, IconExternalLink, IconLogout } from "@tabler/icons-react";
+import { IconBolt, IconBook, IconCar, IconExternalLink, IconLogout, IconMountain } from "@tabler/icons-react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { I18nProvider, LanguageSwitcher } from "./core/i18n";
 import { RouterProvider, updateDocumentFavicon, useRouter } from "./core/router";
@@ -107,6 +107,19 @@ export function resolveCarrozOriginFromWindow(): string {
   }
   return `${protocol}//carroz.${host}`;
 }
+
+export function resolveLegendariosOriginFromWindow(): string {
+  if (typeof window === "undefined") return "http://localhost:5173/dashboard";
+  const host = (window.location.hostname || "").trim().toLowerCase();
+  const protocol = window.location.protocol || "https:";
+  if (!host || host === "localhost" || host === "127.0.0.1") {
+    return "http://localhost:5173/dashboard";
+  }
+  if (host.startsWith("dev-sf.") || host.startsWith("dev-softforge.") || host.startsWith("dev-")) {
+    return "https://dev2-valedasmesas.agy1.redepronta.com/dashboard";
+  }
+  return `${protocol}//valedasmesas.com/dashboard`;
+}
 const REDIRECT_STORAGE_KEY = "softforge_redirect_after_login";
 
 function extractAutoCadastroToken(pathname: string, search: string): string | null {
@@ -159,7 +172,7 @@ export const AuthenticatedShell: React.FC<{ onOpenDocs: () => void }> = ({ onOpe
     return <LoadingScreen />;
   }
 
-  const isCarrozOnlyRestricted = Boolean(
+  const isRestrictedToAllowedModules = Boolean(
     user &&
       !user.is_superuser &&
       workspaces.length > 0 &&
@@ -170,6 +183,67 @@ export const AuthenticatedShell: React.FC<{ onOpenDocs: () => void }> = ({ onOpe
           ws.allowed_modules.length > 0
       )
   );
+
+  const isLegendariosOnlyRestricted = Boolean(
+    isRestrictedToAllowedModules &&
+      workspaces.every(
+        (ws) =>
+          ws.allowed_modules?.includes("legendarios") &&
+          !ws.allowed_modules?.includes("carroz")
+      )
+  );
+
+  if (isLegendariosOnlyRestricted) {
+    const legendariosOrigin = resolveLegendariosOriginFromWindow();
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-background p-6">
+        <div className="w-full max-w-md rounded-lg border border-border bg-card p-6 shadow-xs space-y-5">
+          <div className="flex items-start gap-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md bg-primary/10 text-primary">
+              <IconMountain size={20} stroke={1.75} />
+            </div>
+            <div className="space-y-1">
+              <h1 className="text-lg font-bold tracking-tight text-foreground">
+                Acesso restrito à Plataforma Bora Legendário
+              </h1>
+              <p className="text-xs leading-relaxed text-muted-foreground">
+                Esta conta possui acesso exclusivo à Plataforma Bora Legendário e não tem permissão
+                para acessar o painel geral do SoftForge.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 pt-1">
+            <Button
+              type="button"
+              size="sm"
+              className="gap-1.5"
+              onClick={() => {
+                window.location.href = legendariosOrigin;
+              }}
+            >
+              <IconExternalLink size={15} stroke={1.75} />
+              <span>Abrir Bora Legendário</span>
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="gap-1.5"
+              onClick={() => {
+                void logout();
+              }}
+            >
+              <IconLogout size={15} stroke={1.75} />
+              <span>Sair / Trocar conta</span>
+            </Button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const isCarrozOnlyRestricted = isRestrictedToAllowedModules;
 
   if (isCarrozOnlyRestricted) {
     const carrozOrigin = resolveCarrozOriginFromWindow();
