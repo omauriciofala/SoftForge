@@ -920,9 +920,16 @@ describe("DevTasksView — Pipeline de 6 Estágios, Subtarefas e Homologação",
     expect(screen.getByText("15/10/2026")).toBeInTheDocument();
     expect(screen.getByText("22/11/2026")).toBeInTheDocument();
 
-    // Selecionar mês específico no popover
+    // Selecionar intervalo de outubro via "Período personalizado"
     fireEvent.click(screen.getByTestId("period-selector-trigger"));
-    fireEvent.click(screen.getByRole("button", { name: "Out" }));
+    fireEvent.click(screen.getByRole("button", { name: "Período personalizado" }));
+    fireEvent.change(screen.getByLabelText("Data inicial"), {
+      target: { value: "01/10/2026" },
+    });
+    fireEvent.change(screen.getByLabelText("Data final"), {
+      target: { value: "31/10/2026" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Filtrar" }));
 
     await waitFor(() => {
       expect(screen.getByText("OCT-111")).toBeInTheDocument();
