@@ -287,6 +287,7 @@ describe("PrimarySidebarSections — Seções semânticas por objetivos (ZONA 1.
         ids: s.items.map((i) => i.id),
       }))
     ).toEqual([
+      { label: "Visão Geral", ids: ["financas_overview"] },
       { label: "Caixa", ids: ["financas_cash_flow", "financas_statement"] },
       { label: "Contas", ids: ["financas_payables", "financas_receivables"] },
     ]);

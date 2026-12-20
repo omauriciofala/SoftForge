@@ -38,6 +38,31 @@ export const SLICE_SETTINGS: SliceSettingsContribution[] = [
     auxiliaryRoutes: FINANCAS_AUXILIARY_ROUTES,
   },
   {
+    sliceIds: ["financas_overview"],
+    relatedLinks: [
+      {
+        title: "Fluxo de Caixa",
+        description: "Projeção consolidada, realizada e prevista.",
+        href: "/fin/fluxo",
+      },
+      {
+        title: "Extrato",
+        description: "Razão linha a linha e transferências entre contas.",
+        href: "/fin/extrato",
+      },
+      {
+        title: "Contas a Pagar",
+        description: "Despesas, fornecedores e baixas parciais/totais.",
+        href: "/fin/pagar",
+      },
+      {
+        title: "Contas a Receber",
+        description: "Receitas, clientes e liquidações.",
+        href: "/fin/receber",
+      },
+    ],
+  },
+  {
     sliceIds: ["financas_cash_flow"],
     relatedLinks: [
       {

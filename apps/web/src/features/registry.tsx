@@ -1274,6 +1274,19 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
   // =========================================================================
   // APP: Finanças (`appId: "financas"` — rotas `/fin/<slug>`)
   // =========================================================================
+  financas_overview: {
+    id: "financas_overview",
+    appId: "financas",
+    slug: "inicio",
+    aliases: ["visao-geral", "overview", "dashboard"],
+    label: "Início",
+    icon: IconHome,
+    exportName: "FinancasOverviewView",
+    category: "addon",
+    order: 5,
+    showInSidebar: true,
+    sidebarSection: "Visão Geral",
+  },
   financas_cash_flow: {
     id: "financas_cash_flow",
     appId: "financas",

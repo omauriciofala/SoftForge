@@ -1,7 +1,11 @@
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { computeResolvedColumns } from "@/components/ui/column-selector";
-import { FinancasEntriesWorkspace } from "../FinancasEntriesShared";
+import {
+  FinancasEntriesWorkspace,
+  SUMMARY_MAX_CHARS,
+  truncateSummaryText,
+} from "../FinancasEntriesShared";
 
 const mockGet = vi.fn();
 
@@ -242,5 +246,133 @@ describe("FinancasEntriesWorkspace (Resumo de Lançamento e prefixo PG:)", () =>
       expect(cols.some((c) => c.id === "descricao-codigo")).toBe(false);
       expect(cols.some((c) => c.id === "classificacao")).toBe(false);
     }
+  });
+
+  it("trunca textos no helper truncateSummaryText exatamente no limite de 55 caracteres", () => {
+    expect(SUMMARY_MAX_CHARS).toBe(55);
+    expect(truncateSummaryText("")).toBe("");
+    expect(truncateSummaryText(null)).toBe("");
+    expect(truncateSummaryText(undefined)).toBe("");
+    expect(truncateSummaryText("  Texto curto  ")).toBe("Texto curto");
+
+    const exact55 = "A".repeat(55);
+    expect(truncateSummaryText(exact55)).toBe(exact55);
+
+    const exact56 = `${"B".repeat(55)}C`;
+    expect(truncateSummaryText(exact56)).toBe(`${"B".repeat(55)}...`);
+
+    const trailingSpaceAt55 = `${"D".repeat(53)}  EFGH`;
+    expect(truncateSummaryText(trailingSpaceAt55)).toBe(`${"D".repeat(53)}...`);
+  });
+
+  it("trunca descrição e classificação longas em 55 caracteres mantendo rateios e proteção contra quebra", async () => {
+    window.history.pushState({}, "", "/fin/pagar");
+
+    const longDescription =
+      "Pagamento referente ao contrato anual de link dedicado de fibra óptica redundante";
+    const longCategory = "Serviços de Telecomunicações e Conectividade Corporativa";
+    const longCostCenter = "Matriz Administrativa Nacional";
+    const fullClassification = `${longCategory} • ${longCostCenter}`;
+    const longPartyName =
+      "Companhia Brasileira de Telecomunicações e Serviços Integrados Ltda";
+
+    mockGet.mockResolvedValueOnce({
+      data: {
+        rows: [
+          {
+            id: "entry-long-1",
+            code: "CP-202612-LONG01",
+            description: longDescription,
+            external_source: null,
+            installment_number: 1,
+            installment_total: 1,
+            due_date: "2026-12-22",
+            last_settlement_date: "2026-12-20",
+            party_name: longPartyName,
+            party_document: "12.345.678/0001-99",
+            category_name: longCategory,
+            cost_center_name: longCostCenter,
+            original_amount: 6085.03,
+            paid_amount: 6085.03,
+            balance_amount: 0,
+            fee_amount: 12.5,
+            status: "paid",
+            is_overdue: false,
+            allocations: [
+              { category_name: longCategory, cost_center_name: longCostCenter, amount: 4000 },
+              { category_name: "Infraestrutura", cost_center_name: "Filial", amount: 2085.03 },
+            ],
+          },
+        ],
+        metrics: { ...EMPTY_METRICS, total_count: 1, total_amount: 6085.03, paid_count: 1, paid_amount: 6085.03 },
+        deps: EMPTY_DEPS,
+      },
+    });
+
+    render(<FinancasEntriesWorkspace entryType="payable" />);
+
+    const expectedDesc = `${longDescription.slice(0, 55).trimEnd()}...`;
+    const expectedClass = `${fullClassification.slice(0, 55).trimEnd()}...`;
+
+    await waitFor(() => {
+      expect(screen.getByText(expectedDesc)).toBeTruthy();
+    });
+
+    const table = screen.getByRole("table");
+    const headers = within(table).getAllByRole("columnheader");
+    for (const th of headers) {
+      expect(th.className).toContain("whitespace-nowrap");
+    }
+
+    const descEl = within(table).getByText(expectedDesc);
+    expect(descEl.className).toContain("whitespace-nowrap");
+    expect(descEl.getAttribute("title")).toBe(longDescription);
+
+    const rateioBadge = within(table).getByText("(+1 rateios)");
+    const classEl = rateioBadge.parentElement;
+    expect(classEl?.textContent).toContain(expectedClass);
+    expect(classEl?.className).toContain("whitespace-nowrap");
+    expect(classEl?.getAttribute("title")).toBe(
+      `${longCategory}: R$ 4.000,00 | Infraestrutura: R$ 2.085,03`
+    );
+
+    const partyEl = within(table).getByText(longPartyName);
+    expect(partyEl.className).toContain("truncate");
+    expect(partyEl.getAttribute("title")).toBe(longPartyName);
+
+    const docEl = within(table).getByText("12.345.678/0001-99");
+    expect(docEl.className).toContain("whitespace-nowrap");
+
+    const rows = within(table).getAllByRole("row");
+    const dataCells = within(rows[1]).getAllByRole("cell");
+    // Valor Original (3), Pago (4), Saldo Aberto (5), Ações (7)
+    expect(dataCells[3].className).toContain("whitespace-nowrap");
+    expect(dataCells[3].className).toContain("tabular-nums");
+    expect(dataCells[4].className).toContain("whitespace-nowrap");
+    expect(dataCells[4].className).toContain("tabular-nums");
+    expect(dataCells[5].className).toContain("whitespace-nowrap");
+    expect(dataCells[5].className).toContain("tabular-nums");
+    expect(dataCells[7].className).toContain("whitespace-nowrap");
+
+    const feeEl = within(table).getByText("Taxa: R$ 12,50");
+    expect(feeEl.className).toContain("whitespace-nowrap");
+  });
+
+  it("abre automaticamente o formulário de novo título quando URL contém ?action=new e limpa o parâmetro", async () => {
+    window.history.pushState({}, "", "/fin/receber?action=new");
+    mockGet.mockResolvedValueOnce({
+      data: {
+        rows: [],
+        metrics: EMPTY_METRICS,
+        deps: EMPTY_DEPS,
+      },
+    });
+
+    render(<FinancasEntriesWorkspace entryType="receivable" />);
+
+    await waitFor(() => {
+      expect(screen.getByText(/Novo Lançamento de Contas a Receber/i)).toBeTruthy();
+    });
+    expect(window.location.search).toBe("");
   });
 });

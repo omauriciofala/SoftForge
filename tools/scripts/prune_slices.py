@@ -170,6 +170,7 @@ SLICE_WEB_FEATURES: dict[str, tuple[str, ...]] = {
         "financas_cash_flow",
         "financas_categories",
         "financas_cost_centers",
+        "financas_overview",
         "financas_payables",
         "financas_receivables",
         "financas_statement",
