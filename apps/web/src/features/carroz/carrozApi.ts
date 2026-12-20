@@ -33,6 +33,7 @@ export interface CarrozExternalSource {
   workspace_id: string;
   store_id: string;
   source_url: string;
+  feed_url?: string | null;
   platform_hint: string;
   name?: string | null;
   whatsapp?: string | null;
@@ -94,6 +95,29 @@ export interface CarrozExternalPhotoBackfillResponse {
   photos_added: number;
   photos_failed: number;
   errors: string[];
+}
+
+export interface CarrozExternalFeedPreviewItem {
+  external_id: string;
+  brand: string;
+  model: string;
+  version?: string | null;
+  model_year?: number | null;
+  asking_price_cents: number;
+  mileage_km: number;
+  photos_count: number;
+  external_url?: string | null;
+}
+
+export interface CarrozExternalFeedTestResponse {
+  feed_url: string;
+  detected_format: string;
+  vehicles_found: number;
+  vehicles_with_photos: number;
+  total_photos: number;
+  store_name?: string | null;
+  sample: CarrozExternalFeedPreviewItem[];
+  warning?: string | null;
 }
 
 export interface CarrozStore {
@@ -528,6 +552,17 @@ export const carrozApi = {
     const res = await AXIOS_INSTANCE.post<CarrozExternalPhotoBackfillResponse>(
       `/api/v1/workspaces/${wsId}/carroz/external-sources/${sourceId}/backfill-photos`,
       { limit }
+    );
+    return res.data;
+  },
+  testExternalSourceFeed: async (
+    wsId: string,
+    sourceId: string,
+    data?: { feed_url?: string | null }
+  ): Promise<CarrozExternalFeedTestResponse> => {
+    const res = await AXIOS_INSTANCE.post<CarrozExternalFeedTestResponse>(
+      `/api/v1/workspaces/${wsId}/carroz/external-sources/${sourceId}/test-feed`,
+      data || {}
     );
     return res.data;
   },

@@ -30,8 +30,11 @@ from src.slices.auth.service import create_tokens_for_user, create_user, get_use
 from src.slices.carroz.extractors import (
     HTTP_SUPPORTED_PLATFORMS,
     FallbackToAgentRequired,
+    FeedExtractionError,
     WafBlockedError,
     fetch_and_extract_catalog,
+    fetch_and_extract_feed,
+    validate_public_http_url,
 )
 from src.slices.carroz.models import (
     CarrozExternalSource,
@@ -50,6 +53,8 @@ from src.slices.carroz.normalization import (
 )
 from src.slices.carroz.schemas import (
     CarrozAdminStoreRow,
+    CarrozExternalFeedPreviewItem,
+    CarrozExternalFeedTestResponse,
     CarrozExternalPhotoBackfillResponse,
     CarrozExternalSourceBatchCreate,
     CarrozExternalSourceBatchResponse,
@@ -2183,6 +2188,22 @@ def _normalize_source_url(raw: str) -> str:
     return normalized[:500]
 
 
+def _normalize_optional_feed_url(raw: str | None) -> str | None:
+    candidate = (raw or "").strip()
+    if not candidate:
+        return None
+    if "://" not in candidate:
+        candidate = f"https://{candidate}"
+    try:
+        return validate_public_http_url(candidate, max_len=1000)
+    except FallbackToAgentRequired as exc:
+        raise AppException(
+            message=str(exc),
+            status_code=422,
+            code="INVALID_FEED_URL",
+        ) from exc
+
+
 def _detect_platform_hint(url: str) -> str:
     lower = url.lower()
     if "/multipla" in lower:
@@ -2589,6 +2610,7 @@ def map_external_source_to_response(
         workspace_id=source.workspace_id,
         store_id=source.store_id,
         source_url=source.source_url,
+        feed_url=source.feed_url,
         platform_hint=source.platform_hint,
         name=source.name,
         whatsapp=source.whatsapp,
@@ -2927,10 +2949,11 @@ async def dispatch_external_source_sync(
     if resolved_profile not in ("agy", "claude", "codex", "opencode", "hermes"):
         resolved_profile = "agy"
 
+    has_feed = bool((source.feed_url or "").strip())
     use_agent = (
         assisted_content is not None
         or prefer_agent
-        or (source.platform_hint not in HTTP_SUPPORTED_PLATFORMS)
+        or (not has_feed and source.platform_hint not in HTTP_SUPPORTED_PLATFORMS)
     )
     if use_agent:
         return await _dispatch_external_source_via_agent(
@@ -3019,15 +3042,27 @@ async def run_external_source_worker_sync(
             for ext_id, cnt in existing_photo_rows
             if ext_id
         }
-        fetch_sig = inspect.signature(fetch_and_extract_catalog)
-        if "existing_photo_counts" in fetch_sig.parameters:
-            catalog = await fetch_and_extract_catalog(
-                source.source_url,
-                source.platform_hint,
-                existing_photo_counts=existing_photo_counts,
-            )
+        feed_url = (source.feed_url or "").strip()
+        if feed_url:
+            catalog, _detected_fmt = await fetch_and_extract_feed(feed_url)
         else:
-            catalog = await fetch_and_extract_catalog(source.source_url, source.platform_hint)
+            fetch_sig = inspect.signature(fetch_and_extract_catalog)
+            if "existing_photo_counts" in fetch_sig.parameters:
+                catalog = await fetch_and_extract_catalog(
+                    source.source_url,
+                    source.platform_hint,
+                    existing_photo_counts=existing_photo_counts,
+                )
+            else:
+                catalog = await fetch_and_extract_catalog(source.source_url, source.platform_hint)
+    except FeedExtractionError as exc:
+        source.sync_status = "error"
+        source.sync_stage = None
+        source.sync_heartbeat_at = datetime.now(UTC)
+        source.sync_error = str(exc)[:500]
+        session.add(source)
+        await session.commit()
+        return {"status": "error", "error": source.sync_error}
     except WafBlockedError as exc:
         await reconcile_external_source(
             session,
@@ -3314,6 +3349,7 @@ async def create_external_source(
         workspace_id=workspace_id,
         store_id=store.id,
         source_url=normalized_url,
+        feed_url=_normalize_optional_feed_url(req.feed_url),
         platform_hint=_detect_platform_hint(normalized_url),
         name=req.name,
         whatsapp=req.whatsapp,
@@ -3424,6 +3460,12 @@ async def update_external_source(
 ) -> CarrozExternalSourceResponse:
     source = await get_external_source(session, workspace_id, source_id)
     data = req.model_dump(exclude_unset=True)
+    if "feed_url" in data:
+        normalized_feed = _normalize_optional_feed_url(data["feed_url"])
+        data["feed_url"] = normalized_feed
+        if normalized_feed and source.sync_status == "blocked_waf" and "sync_status" not in data:
+            source.sync_status = "pending"
+            source.sync_error = None
     for field, val in data.items():
         if field == "state" and isinstance(val, str):
             val = val.strip().upper()[:10] or None
@@ -4006,6 +4048,69 @@ async def backfill_external_source_photos(
         photos_added=total_photos_added,
         photos_failed=total_photos_failed,
         errors=errors[:20],
+    )
+
+
+async def test_external_source_feed(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    source_id: uuid.UUID,
+    *,
+    feed_url: str | None = None,
+) -> CarrozExternalFeedTestResponse:
+    """Lê o feed oficial XML/JSON e retorna prévia estruturada sem gravar no banco."""
+    source = await get_external_source(session, workspace_id, source_id)
+    candidate_url = feed_url if feed_url is not None else source.feed_url
+    normalized_url = _normalize_optional_feed_url(candidate_url)
+    if not normalized_url:
+        raise AppException(
+            message="Informe a URL do feed XML ou JSON para testar.",
+            status_code=422,
+            code="MISSING_FEED_URL",
+        )
+
+    try:
+        catalog, detected_format = await fetch_and_extract_feed(normalized_url)
+    except (FeedExtractionError, WafBlockedError) as exc:
+        raise AppException(
+            message=str(exc),
+            status_code=422,
+            code="FEED_TEST_FAILED",
+        ) from exc
+
+    vehicles = catalog.vehicles
+    vehicles_found = len(vehicles)
+    vehicles_with_photos = sum(1 for item in vehicles if item.photo_urls)
+    total_photos = sum(len(item.photo_urls) for item in vehicles)
+    without_photos = vehicles_found - vehicles_with_photos
+    warning = (
+        f"{without_photos} veículo(s) no feed estão sem URL de foto."
+        if without_photos > 0
+        else None
+    )
+    sample = [
+        CarrozExternalFeedPreviewItem(
+            external_id=item.external_id,
+            brand=item.brand,
+            model=item.model,
+            version=item.version,
+            model_year=item.model_year,
+            asking_price_cents=item.asking_price_cents,
+            mileage_km=item.mileage_km,
+            photos_count=len(item.photo_urls),
+            external_url=item.external_url,
+        )
+        for item in vehicles[:5]
+    ]
+    return CarrozExternalFeedTestResponse(
+        feed_url=normalized_url,
+        detected_format=detected_format,
+        vehicles_found=vehicles_found,
+        vehicles_with_photos=vehicles_with_photos,
+        total_photos=total_photos,
+        store_name=catalog.store.name,
+        sample=sample,
+        warning=warning,
     )
 
 

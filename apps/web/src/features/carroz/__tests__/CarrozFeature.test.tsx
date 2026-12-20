@@ -711,4 +711,120 @@ describe("Carroz — App Interno SoftForge (sf-design) e Moderação Global SaaS
       });
     });
   });
+
+  it("permite configurar feed oficial XML/JSON, testar prévia sem gravar e salvar feed_url com Sync Diário", async () => {
+    vi.spyOn(carrozApi, "getStore").mockResolvedValue({
+      id: "st-1",
+      workspace_id: "ws-carroz-1",
+      name: "Prime Motors",
+      slug: "prime-motors",
+      status: "active",
+      is_marketplace_visible: true,
+      created_at: "2026-12-14T10:00:00Z",
+      updated_at: "2026-12-14T10:00:00Z",
+    });
+    vi.spyOn(carrozApi, "listVehicles").mockResolvedValue([]);
+    vi.spyOn(carrozApi, "listLeads").mockResolvedValue([]);
+    vi.spyOn(carrozApi, "listProposals").mockResolvedValue([]);
+    vi.spyOn(carrozApi, "listSales").mockResolvedValue([]);
+    vi.spyOn(carrozApi, "listExternalSources").mockResolvedValue([
+      {
+        id: "src-meta-waf",
+        workspace_id: "ws-carroz-1",
+        store_id: "st-1",
+        source_url: "https://www.metaveiculositz.com.br/multipla",
+        feed_url: null,
+        platform_hint: "multipla",
+        name: "Meta Veículos",
+        sync_status: "blocked_waf",
+        sync_error: "AWS WAF",
+        vehicles_count: 13,
+        auto_sync_daily: false,
+        agent_profile: "agy",
+        created_at: "2026-12-15T10:00:00Z",
+        updated_at: "2026-12-17T10:00:00Z",
+      },
+    ]);
+
+    const testFeedSpy = vi.spyOn(carrozApi, "testExternalSourceFeed").mockResolvedValue({
+      feed_url: "https://integracao.example-feeds.com.br/meta.xml",
+      detected_format: "xml_feed",
+      vehicles_found: 21,
+      vehicles_with_photos: 21,
+      total_photos: 148,
+      store_name: "Meta Veículos",
+      sample: [
+        {
+          external_id: "8405081",
+          brand: "VOLKSWAGEN",
+          model: "NIVUS",
+          version: "Comfortline",
+          model_year: 2026,
+          asking_price_cents: 13490000,
+          mileage_km: 12500,
+          photos_count: 8,
+        },
+      ],
+      warning: null,
+    });
+    const updateExtSpy = vi.spyOn(carrozApi, "updateExternalSource").mockResolvedValue({
+      id: "src-meta-waf",
+      workspace_id: "ws-carroz-1",
+      store_id: "st-1",
+      source_url: "https://www.metaveiculositz.com.br/multipla",
+      feed_url: "https://integracao.example-feeds.com.br/meta.xml",
+      platform_hint: "multipla",
+      name: "Meta Veículos",
+      sync_status: "pending",
+      vehicles_count: 13,
+      auto_sync_daily: true,
+      agent_profile: "agy",
+      created_at: "2026-12-15T10:00:00Z",
+      updated_at: "2026-12-20T11:00:00Z",
+    });
+
+    renderWithProviders(<CarrozView />, "/carroz/painel");
+    const extTabs = await screen.findAllByRole("button", { name: "Vitrines Externas" });
+    fireEvent.click(extTabs[0]);
+
+    await waitFor(() => {
+      expect(screen.getByText("Meta Veículos")).toBeInTheDocument();
+    });
+
+    const row = screen.getByText("Meta Veículos").closest("tr");
+    expect(row).not.toBeNull();
+    const rowButtons = row!.querySelectorAll("button");
+    fireEvent.click(rowButtons[rowButtons.length - 1]);
+
+    const feedMenuItem = await screen.findByRole("button", {
+      name: /Configurar Feed \(XML\/JSON\)/i,
+    });
+    fireEvent.click(feedMenuItem);
+
+    const feedInput = await screen.findByLabelText(/URL do Feed Oficial/i);
+    fireEvent.change(feedInput, {
+      target: { value: "https://integracao.example-feeds.com.br/meta.xml" },
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /Testar Feed/i }));
+    await waitFor(() => {
+      expect(testFeedSpy).toHaveBeenCalledWith("ws-carroz-1", "src-meta-waf", {
+        feed_url: "https://integracao.example-feeds.com.br/meta.xml",
+      });
+      expect(screen.getByText(/21 veículo\(s\)/i)).toBeInTheDocument();
+      expect(screen.getByText(/VOLKSWAGEN NIVUS Comfortline/i)).toBeInTheDocument();
+    });
+
+    fireEvent.click(
+      screen.getByRole("switch", { name: /Ativar sincronização diária automática do feed/i })
+    );
+    fireEvent.click(screen.getByRole("button", { name: /^Salvar$/i }));
+
+    await waitFor(() => {
+      expect(updateExtSpy).toHaveBeenCalledWith("ws-carroz-1", "src-meta-waf", {
+        feed_url: "https://integracao.example-feeds.com.br/meta.xml",
+        auto_sync_daily: true,
+      });
+    });
+  });
 });

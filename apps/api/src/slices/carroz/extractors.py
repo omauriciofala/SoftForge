@@ -12,7 +12,9 @@ import ipaddress
 import json
 import re
 import socket
-from collections.abc import Mapping
+import unicodedata
+import xml.etree.ElementTree as ET
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from html import unescape
 from html.parser import HTMLParser
@@ -129,6 +131,10 @@ class FallbackToAgentRequired(RuntimeError):
     """Indica que o parser HTTP não conseguiu extrair catálogo e deve acionar o Agêntico."""
 
 
+class FeedExtractionError(RuntimeError):
+    """Indica falha determinística ao ler ou interpretar feed oficial XML/JSON."""
+
+
 @dataclass
 class ExtractedStoreMetadata:
     name: str | None = None
@@ -178,7 +184,7 @@ def _is_forbidden_ip(ip_obj: ipaddress.IPv4Address | ipaddress.IPv6Address) -> b
     )
 
 
-def validate_public_http_url(url: str) -> str:
+def validate_public_http_url(url: str, *, max_len: int = 500) -> str:
     """Valida URL HTTP/HTTPS pública contra SSRF antes de executar GET."""
     candidate = (url or "").strip()
     parsed = urlparse(candidate)
@@ -207,7 +213,7 @@ def validate_public_http_url(url: str) -> str:
                     raise FallbackToAgentRequired("DNS resolve para endereço interno bloqueado.")
         except socket.gaierror:
             pass
-    return candidate[:500]
+    return candidate[:max_len]
 
 
 def detect_waf_block(status_code: int, headers: Mapping[str, str], html: str) -> str | None:
@@ -1272,3 +1278,625 @@ async def fetch_and_extract_catalog(
         )
     await _enrich_missing_photos(vehicles, client, existing_photo_counts=existing_photo_counts)
     return ExtractedCatalogResult(store=store_meta, vehicles=vehicles, final_url=final_url)
+
+
+# ---------------------------------------------------------------------------
+# Extrator de Feed Oficial (XML / JSON automotivo padrão BR)
+# ---------------------------------------------------------------------------
+
+_MAX_FEED_BYTES = 20 * 1024 * 1024
+_XML_UNSAFE_RE = re.compile(r"<!(?:DOCTYPE|ENTITY)\b", re.IGNORECASE)
+_FEED_VEHICLE_NODE_TAGS = frozenset(
+    {
+        "veiculo",
+        "vehicle",
+        "carro",
+        "anuncio",
+        "ad",
+        "item",
+        "listing",
+        "automovel",
+        "moto",
+        "caminhao",
+        "oferta",
+    }
+)
+_FEED_VEHICLE_SIGNAL_KEYS = frozenset(
+    {
+        "id",
+        "codigo",
+        "id_veiculo",
+        "codigo_veiculo",
+        "vehicle_id",
+        "listing_id",
+        "anuncio_id",
+        "ad_id",
+        "sku",
+        "referencia",
+        "marca",
+        "make",
+        "brand",
+        "fabricante",
+        "modelo",
+        "model",
+        "titulo",
+        "title",
+        "nome",
+        "preco",
+        "valor",
+        "price",
+        "valor_venda",
+    }
+)
+_FEED_STORE_NODE_TAGS = frozenset({"loja", "revenda", "store", "dealer", "concessionaria"})
+_FEED_PHOTO_CONTAINER_TAGS = frozenset({"fotos", "imagens", "images", "photos", "galeria", "gallery"})
+_FEED_PHOTO_LEAF_KEYS = frozenset(
+    {
+        "foto",
+        "fotos",
+        "imagem",
+        "imagens",
+        "image",
+        "images",
+        "image_link",
+        "additional_image_link",
+        "photo",
+        "photos",
+        "photo_url",
+        "image_url",
+        "foto_capa",
+        "imagem_principal",
+        "thumbnail",
+    }
+)
+
+
+def _norm_feed_key(raw: str) -> str:
+    local = (raw or "").rsplit("}", 1)[-1].strip().lower()
+    decomposed = unicodedata.normalize("NFKD", local)
+    ascii_only = "".join(ch for ch in decomposed if not unicodedata.combining(ch))
+    return re.sub(r"[\s\-]+", "_", ascii_only).strip("_")
+
+
+def _parse_feed_price_cents(raw: Any) -> int:
+    if raw is None or isinstance(raw, bool):
+        return 0
+    if isinstance(raw, (int, float)):
+        return max(0, int(round(float(raw) * 100))) if raw > 0 else 0
+
+    cleaned = re.sub(r"(?i)\b(?:brl|r\$)\b", "", str(raw)).replace("R$", "").strip()
+    cleaned = re.sub(r"[^\d.,]", "", cleaned)
+    if not cleaned:
+        return 0
+
+    if "," in cleaned and "." in cleaned:
+        if cleaned.rfind(",") > cleaned.rfind("."):
+            normalized = cleaned.replace(".", "").replace(",", ".")
+        else:
+            normalized = cleaned.replace(",", "")
+    elif "," in cleaned:
+        parts = cleaned.split(",")
+        if len(parts) == 2 and len(parts[1]) == 3 and len(parts[0]) <= 3:
+            normalized = cleaned.replace(",", "")
+        elif len(parts) > 2:
+            normalized = cleaned.replace(",", "")
+        else:
+            normalized = cleaned.replace(",", ".")
+    elif "." in cleaned:
+        parts = cleaned.split(".")
+        if len(parts) == 2 and len(parts[1]) == 3 and parts[0].isdigit():
+            normalized = cleaned.replace(".", "")
+        elif len(parts) > 2:
+            normalized = cleaned.replace(".", "")
+        else:
+            normalized = cleaned
+    else:
+        normalized = cleaned
+
+    try:
+        val = float(normalized)
+        return max(0, int(round(val * 100))) if val > 0 else 0
+    except ValueError:
+        return 0
+
+
+def _parse_feed_int(raw: Any) -> int:
+    if raw is None or isinstance(raw, bool):
+        return 0
+    if isinstance(raw, (int, float)):
+        return max(0, int(round(float(raw))))
+    digits = re.sub(r"\D", "", str(raw))
+    return int(digits) if digits else 0
+
+
+def _parse_feed_year(raw: Any) -> int | None:
+    yr = _parse_feed_int(raw)
+    if 1900 <= yr <= 2039:
+        return yr
+    return None
+
+
+def _normalize_feed_vehicle_type(raw: Any, fallback_url: str = "") -> str:
+    txt = _norm_feed_key(str(raw or ""))
+    if any(tok in txt for tok in ("moto", "motorcycle", "scooter", "quadriciclo")):
+        return "motos"
+    if any(tok in txt for tok in ("caminh", "truck", "pesado", "carreta", "onibus")):
+        return "caminhoes"
+    if "/motos/" in fallback_url.lower():
+        return "motos"
+    if "/caminhoes/" in fallback_url.lower():
+        return "caminhoes"
+    return "carros"
+
+
+def _split_photo_text_candidates(raw: str) -> list[str]:
+    txt = unescape((raw or "").strip())
+    if not txt:
+        return []
+    if any(sep in txt for sep in (",", ";", "|", "\n")):
+        return [part.strip() for part in re.split(r"[,;|\r\n]+", txt) if part.strip()]
+    return [txt]
+
+
+def _extract_feed_photo_urls(raw_urls: Iterable[str], base_url: str) -> list[str]:
+    resolved_all: list[str] = []
+    for raw in raw_urls:
+        for candidate in _split_photo_text_candidates(raw):
+            resolved = urljoin(base_url, candidate)
+            if _is_valid_photo_url(resolved) and resolved not in resolved_all:
+                resolved_all.append(resolved)
+
+    if any("carro57.com.br/" in u.lower() for u in resolved_all):
+        carro57_urls = [u for u in resolved_all if "carro57.com.br/" in u.lower()]
+        other_urls = [u for u in resolved_all if "carro57.com.br/" not in u.lower()]
+        deduped = _dedupe_carro57_urls(carro57_urls)
+        for u in other_urls:
+            if u not in deduped:
+                deduped.append(u)
+        return deduped[:12]
+
+    return resolved_all[:12]
+
+
+def _first_feed_value(mapping: Mapping[str, Any], keys: tuple[str, ...]) -> Any:
+    for key in keys:
+        val = mapping.get(key)
+        if val is not None and str(val).strip() != "":
+            return val
+    return None
+
+
+def _build_vehicle_from_feed_fields(
+    fields: Mapping[str, Any],
+    photo_candidates: Iterable[str],
+    base_url: str,
+) -> ExtractedVehicleItem | None:
+    raw_brand = _first_feed_value(fields, ("marca", "make", "brand", "fabricante", "brand_name"))
+    raw_model = _first_feed_value(fields, ("modelo", "model", "model_name"))
+    raw_version = _first_feed_value(fields, ("versao", "version", "trim", "modelo_versao", "submodelo"))
+    raw_title = _first_feed_value(fields, ("titulo", "title", "nome", "name", "veiculo", "descricao_curta"))
+
+    brand = _clean_autoconf_brand(str(raw_brand)) if raw_brand else ""
+    model = str(raw_model).strip() if raw_model else ""
+    version = str(raw_version).strip() if raw_version else None
+
+    if brand and model:
+        if not version and " " in model:
+            model_parts = model.split(" ", 1)
+            model = model_parts[0].strip()
+            version = model_parts[1].strip() or None
+    else:
+        combined_title = " ".join(part for part in (brand, model, str(raw_title or "").strip()) if part).strip()
+        if not combined_title:
+            return None
+        parsed_brand, parsed_model, parsed_version = _split_brand_model_version(combined_title)
+        brand = brand or parsed_brand
+        model = model or parsed_model
+        version = version or parsed_version
+
+    if not brand or not model:
+        return None
+
+    mfg_yr = _parse_feed_year(
+        _first_feed_value(fields, ("ano_fabricacao", "anofabricacao", "ano_fab", "manufacture_year", "year_fab"))
+    )
+    mod_yr = _parse_feed_year(
+        _first_feed_value(fields, ("ano_modelo", "anomodelo", "ano_mod", "model_year", "ano", "year"))
+    )
+    if mfg_yr is None and mod_yr is not None:
+        mfg_yr = mod_yr
+    if mod_yr is None and mfg_yr is not None:
+        mod_yr = mfg_yr
+    if mfg_yr is None and mod_yr is None and raw_title:
+        mfg_yr, mod_yr = _parse_years(str(raw_title))
+
+    raw_price = _first_feed_value(
+        fields,
+        (
+            "preco_promocional",
+            "valor_promocao",
+            "valorpromocao",
+            "sale_price",
+            "preco",
+            "valor",
+            "valor_venda",
+            "valorvenda",
+            "price",
+            "asking_price",
+        ),
+    )
+    asking_price_cents = _parse_feed_price_cents(raw_price)
+
+    mileage_km = _parse_feed_int(
+        _first_feed_value(fields, ("km", "quilometragem", "kilometragem", "mileage", "odometro", "odometer"))
+    )
+    color = str(_first_feed_value(fields, ("cor", "color", "cor_nome")) or "").strip()[:60] or None
+    fuel = str(_first_feed_value(fields, ("combustivel", "fuel", "fuel_type", "combustivel_nome")) or "").strip()[:60] or None
+    transmission = str(
+        _first_feed_value(fields, ("cambio", "transmissao", "transmission", "cambio_nome")) or ""
+    ).strip()[:60] or None
+    description = str(
+        _first_feed_value(fields, ("descricao", "description", "observacao", "observacoes", "obs")) or ""
+    ).strip()[:4000] or None
+
+    raw_url = _first_feed_value(
+        fields,
+        ("url", "link", "url_anuncio", "link_anuncio", "external_url", "permalink"),
+    )
+    external_url = urljoin(base_url, str(raw_url).strip())[:500] if raw_url else None
+
+    raw_id = _first_feed_value(
+        fields,
+        (
+            "id",
+            "codigo",
+            "id_veiculo",
+            "codigo_veiculo",
+            "vehicle_id",
+            "listing_id",
+            "anuncio_id",
+            "ad_id",
+            "sku",
+            "referencia",
+            "cod",
+            "id_anuncio",
+            "external_id",
+        ),
+    )
+    ext_id = str(raw_id).strip()[:160] if raw_id is not None and str(raw_id).strip() else ""
+    if not ext_id:
+        ext_id = _extract_id_from_url(external_url or "", f"{brand}-{model}-{mod_yr or ''}")
+
+    vehicle_type = _normalize_feed_vehicle_type(
+        _first_feed_value(fields, ("tipo", "type", "categoria", "category", "vehicle_type")),
+        external_url or "",
+    )
+    photos = _extract_feed_photo_urls(photo_candidates, base_url)
+
+    return ExtractedVehicleItem(
+        external_id=ext_id,
+        brand=brand[:80],
+        model=model[:120],
+        version=version[:160] if version else None,
+        manufacture_year=mfg_yr,
+        model_year=mod_yr,
+        asking_price_cents=asking_price_cents,
+        mileage_km=mileage_km,
+        color=color,
+        fuel=fuel,
+        transmission=transmission,
+        vehicle_type=vehicle_type,
+        external_url=external_url,
+        description=description,
+        photo_urls=photos,
+    )
+
+
+def _collect_xml_vehicle_nodes(elem: ET.Element, out: list[ET.Element]) -> None:
+    tag = _norm_feed_key(elem.tag)
+    if tag in _FEED_VEHICLE_NODE_TAGS:
+        child_keys = {_norm_feed_key(c.tag) for c in elem}
+        attr_keys = {_norm_feed_key(k) for k in elem.attrib}
+        if (child_keys | attr_keys) & _FEED_VEHICLE_SIGNAL_KEYS:
+            out.append(elem)
+            return
+    for child in elem:
+        _collect_xml_vehicle_nodes(child, out)
+
+
+def _collect_xml_photos(elem: ET.Element) -> list[str]:
+    urls: list[str] = []
+
+    def _walk_photo_branch(node: ET.Element) -> None:
+        if node.text and node.text.strip():
+            urls.append(node.text.strip())
+        for attr_name in ("url", "src", "href", "link"):
+            attr_val = node.attrib.get(attr_name)
+            if attr_val and attr_val.strip():
+                urls.append(attr_val.strip())
+        for sub in node:
+            _walk_photo_branch(sub)
+
+    for child in elem:
+        key = _norm_feed_key(child.tag)
+        if key in _FEED_PHOTO_CONTAINER_TAGS or key in _FEED_PHOTO_LEAF_KEYS or key.startswith(("foto", "imagem", "image")):
+            _walk_photo_branch(child)
+
+    for attr_k, attr_v in elem.attrib.items():
+        if _norm_feed_key(attr_k) in _FEED_PHOTO_LEAF_KEYS and attr_v.strip():
+            urls.append(attr_v.strip())
+    return urls
+
+
+def _extract_store_meta_from_mapping(fields: Mapping[str, Any]) -> ExtractedStoreMetadata:
+    return ExtractedStoreMetadata(
+        name=str(_first_feed_value(fields, ("nome", "name", "razao_social", "loja")) or "").strip()[:160] or None,
+        whatsapp=str(_first_feed_value(fields, ("whatsapp", "celular", "fone_whatsapp")) or "").strip()[:40] or None,
+        phone=str(_first_feed_value(fields, ("telefone", "phone", "fone")) or "").strip()[:40] or None,
+        email=str(_first_feed_value(fields, ("email", "e_mail")) or "").strip()[:255] or None,
+        city=str(_first_feed_value(fields, ("cidade", "city")) or "").strip()[:120] or None,
+        state=str(_first_feed_value(fields, ("estado", "uf", "state")) or "").strip().upper()[:10] or None,
+        address=str(_first_feed_value(fields, ("endereco", "address", "logradouro")) or "").strip()[:255] or None,
+        instagram_url=str(_first_feed_value(fields, ("instagram", "instagram_url")) or "").strip()[:255] or None,
+    )
+
+
+def parse_vehicles_from_xml_feed(
+    xml_text: str,
+    base_url: str,
+) -> tuple[ExtractedStoreMetadata, list[ExtractedVehicleItem]]:
+    """Extrai catálogo e metadados opcionais da loja a partir de feed XML automotivo."""
+    clean_xml = (xml_text or "").lstrip("\ufeff \t\r\n")
+    if _XML_UNSAFE_RE.search(clean_xml[:16_000]):
+        raise FeedExtractionError("XML rejeitado pela política de segurança (DOCTYPE/ENTITY não permitido).")
+    try:
+        root = ET.fromstring(clean_xml)
+    except ET.ParseError as exc:
+        raise FeedExtractionError(f"XML inválido no feed oficial: {exc}") from exc
+
+    store_meta = ExtractedStoreMetadata()
+    for node in root.iter():
+        if _norm_feed_key(node.tag) in _FEED_STORE_NODE_TAGS:
+            store_fields = {_norm_feed_key(k): v for k, v in node.attrib.items() if v and v.strip()}
+            for sub in node:
+                if sub.text and sub.text.strip():
+                    store_fields.setdefault(_norm_feed_key(sub.tag), sub.text.strip())
+            store_meta = _extract_store_meta_from_mapping(store_fields)
+            break
+
+    vehicle_nodes: list[ET.Element] = []
+    _collect_xml_vehicle_nodes(root, vehicle_nodes)
+
+    items: list[ExtractedVehicleItem] = []
+    seen_ids: set[str] = set()
+    for vnode in vehicle_nodes:
+        fields: dict[str, Any] = {
+            _norm_feed_key(k): v.strip()
+            for k, v in vnode.attrib.items()
+            if v and v.strip()
+        }
+        for child in vnode:
+            ckey = _norm_feed_key(child.tag)
+            if ckey in _FEED_PHOTO_CONTAINER_TAGS or ckey in _FEED_PHOTO_LEAF_KEYS:
+                continue
+            if len(child) == 0 and child.text and child.text.strip():
+                fields.setdefault(ckey, unescape(child.text.strip()))
+            elif len(child) > 0:
+                # Suporte a sub-blocos simples como <preco><valor>...</valor></preco> ou <mileage><value>...</value></mileage>
+                nested_val = _first_feed_value(
+                    {_norm_feed_key(sc.tag): (sc.text or "").strip() for sc in child if sc.text},
+                    ("valor", "value", "nome", "name", "url"),
+                )
+                if nested_val:
+                    fields.setdefault(ckey, unescape(str(nested_val)))
+        photos = _collect_xml_photos(vnode)
+        item = _build_vehicle_from_feed_fields(fields, photos, base_url)
+        if item is None or item.external_id in seen_ids:
+            continue
+        seen_ids.add(item.external_id)
+        items.append(item)
+
+    return store_meta, items
+
+
+def _collect_json_photos(entry: Mapping[str, Any]) -> list[str]:
+    urls: list[str] = []
+    norm_map = {_norm_feed_key(str(k)): v for k, v in entry.items()}
+
+    def _consume(val: Any) -> None:
+        if isinstance(val, str) and val.strip():
+            urls.append(val.strip())
+        elif isinstance(val, Mapping):
+            u = _first_feed_value(
+                {_norm_feed_key(str(k)): v for k, v in val.items()},
+                ("url", "src", "href", "link", "imagem", "foto", "photo_url", "image_url", "arquivo", "path"),
+            )
+            if u:
+                urls.append(str(u).strip())
+        elif isinstance(val, list):
+            for elem in val:
+                _consume(elem)
+
+    for key in (
+        "fotos",
+        "photos",
+        "imagens",
+        "images",
+        "galeria",
+        "gallery",
+        "foto_capa",
+        "imagem_principal",
+        "image_link",
+        "additional_image_link",
+        "foto",
+        "imagem",
+        "image",
+    ):
+        if key in norm_map:
+            _consume(norm_map[key])
+    return urls
+
+
+def _extract_json_vehicle_records(payload: Any) -> tuple[ExtractedStoreMetadata, list[Mapping[str, Any]]]:
+    store_meta = ExtractedStoreMetadata()
+    if isinstance(payload, list):
+        return store_meta, [item for item in payload if isinstance(item, Mapping)]
+
+    if not isinstance(payload, Mapping):
+        return store_meta, []
+
+    norm_root = {_norm_feed_key(str(k)): v for k, v in payload.items()}
+    for store_key in ("loja", "revenda", "store", "dealer", "concessionaria"):
+        sub = norm_root.get(store_key)
+        if isinstance(sub, Mapping):
+            store_meta = _extract_store_meta_from_mapping(
+                {_norm_feed_key(str(k)): v for k, v in sub.items()}
+            )
+            break
+
+    container_keys = (
+        "veiculos",
+        "vehicles",
+        "estoque",
+        "items",
+        "data",
+        "ads",
+        "anuncios",
+        "listings",
+        "results",
+        "carros",
+        "rows",
+    )
+    queue: list[Any] = [norm_root]
+    visited = 0
+    while queue and visited < 10:
+        cur = queue.pop(0)
+        visited += 1
+        if not isinstance(cur, Mapping):
+            continue
+        cur_norm = {_norm_feed_key(str(k)): v for k, v in cur.items()}
+        for key in container_keys:
+            val = cur_norm.get(key)
+            if isinstance(val, list):
+                return store_meta, [elem for elem in val if isinstance(elem, Mapping)]
+            if isinstance(val, Mapping):
+                queue.append(val)
+    return store_meta, []
+
+
+def parse_vehicles_from_json_feed(
+    json_text: str,
+    base_url: str,
+) -> tuple[ExtractedStoreMetadata, list[ExtractedVehicleItem]]:
+    """Extrai catálogo e metadados opcionais da loja a partir de feed JSON automotivo."""
+    clean_json = (json_text or "").lstrip("\ufeff \t\r\n")
+    try:
+        payload = json.loads(clean_json)
+    except json.JSONDecodeError as exc:
+        raise FeedExtractionError(f"JSON inválido no feed oficial: {exc}") from exc
+
+    store_meta, records = _extract_json_vehicle_records(payload)
+    items: list[ExtractedVehicleItem] = []
+    seen_ids: set[str] = set()
+    for rec in records:
+        fields = {_norm_feed_key(str(k)): v for k, v in rec.items() if not isinstance(v, (list, dict))}
+        photos = _collect_json_photos(rec)
+        item = _build_vehicle_from_feed_fields(fields, photos, base_url)
+        if item is None or item.external_id in seen_ids:
+            continue
+        seen_ids.add(item.external_id)
+        items.append(item)
+
+    return store_meta, items
+
+
+def parse_feed_content(
+    content: str,
+    feed_url: str,
+    *,
+    content_type: str | None = None,
+) -> tuple[ExtractedCatalogResult, str]:
+    """Identifica formato XML/JSON, valida segurança e retorna ExtractedCatalogResult."""
+    body = (content or "").lstrip("\ufeff \t\r\n")
+    if not body:
+        raise FeedExtractionError("O feed retornou conteúdo vazio.")
+
+    ct_lower = (content_type or "").lower()
+    snippet_lower = body[:512].lower()
+    if "<html" in snippet_lower or "<!doctype html" in snippet_lower or "text/html" in ct_lower:
+        raise FeedExtractionError("A URL retornou uma página HTML em vez de um feed XML ou JSON.")
+
+    if body.startswith(("{", "[")) or "application/json" in ct_lower:
+        detected_format = "json_feed"
+        store_meta, vehicles = parse_vehicles_from_json_feed(body, feed_url)
+    elif body.startswith("<") or "xml" in ct_lower:
+        detected_format = "xml_feed"
+        store_meta, vehicles = parse_vehicles_from_xml_feed(body, feed_url)
+    else:
+        raise FeedExtractionError("Formato de feed não reconhecido (esperado XML ou JSON válido).")
+
+    if not vehicles:
+        raise FeedExtractionError("Feed lido com sucesso, mas nenhum veículo válido foi identificado.")
+
+    return ExtractedCatalogResult(store=store_meta, vehicles=vehicles, final_url=feed_url), detected_format
+
+
+async def _fetch_feed_payload_with_redirects(
+    feed_url: str,
+    client: httpx.AsyncClient,
+) -> tuple[str, str, str]:
+    try:
+        current_url = validate_public_http_url(feed_url, max_len=1000)
+    except FallbackToAgentRequired as exc:
+        raise FeedExtractionError(str(exc)) from exc
+
+    headers = {
+        "User-Agent": _DEFAULT_USER_AGENT,
+        "Accept": "application/xml, text/xml, application/json, text/plain, */*",
+        "Accept-Language": "pt-BR,pt;q=0.9,en-US;q=0.8,en;q=0.7",
+    }
+    for _ in range(4):
+        try:
+            current_url = validate_public_http_url(current_url, max_len=1000)
+            resp = await client.get(current_url, headers=headers)
+        except FallbackToAgentRequired as exc:
+            raise FeedExtractionError(str(exc)) from exc
+        except httpx.HTTPError as exc:
+            raise FeedExtractionError(
+                f"Falha HTTP ao acessar feed oficial ({exc.__class__.__name__})."
+            ) from exc
+
+        if resp.status_code in (301, 302, 303, 307, 308):
+            location = resp.headers.get("location")
+            if not location:
+                raise FeedExtractionError(f"Redirect HTTP {resp.status_code} sem cabeçalho Location no feed.")
+            current_url = urljoin(current_url, location)
+            continue
+
+        raw_bytes = resp.content or b""
+        if len(raw_bytes) > _MAX_FEED_BYTES:
+            raise FeedExtractionError("O arquivo de feed excede o limite máximo de 20 MB.")
+
+        body = resp.text or ""
+        waf_reason = detect_waf_block(resp.status_code, resp.headers, body)
+        if waf_reason:
+            raise WafBlockedError(waf_reason)
+        if resp.status_code >= 400:
+            raise FeedExtractionError(f"HTTP {resp.status_code} ao acessar feed oficial.")
+        return body, current_url, resp.headers.get("content-type", "")
+
+    raise FeedExtractionError("Muitos redirecionamentos ao acessar feed oficial.")
+
+
+async def fetch_and_extract_feed(
+    feed_url: str,
+    *,
+    client: httpx.AsyncClient | None = None,
+) -> tuple[ExtractedCatalogResult, str]:
+    """Baixa e interpreta feed oficial XML/JSON sem interagir com o HTML da loja."""
+    if client is None:
+        async with httpx.AsyncClient(timeout=25.0, follow_redirects=False) as own_client:
+            return await fetch_and_extract_feed(feed_url, client=own_client)
+
+    body, final_url, content_type = await _fetch_feed_payload_with_redirects(feed_url, client)
+    return parse_feed_content(body, final_url, content_type=content_type)
