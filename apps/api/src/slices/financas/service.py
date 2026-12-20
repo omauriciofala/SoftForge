@@ -2,7 +2,7 @@ import calendar
 import random
 import re
 import uuid
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 from fastapi import HTTPException, status
@@ -45,6 +45,10 @@ from src.slices.financas.schemas import (
     FinancasEntryAllocationInput,
     FinancasEntryCreate,
     FinancasEntryUpdate,
+    FinancasOverviewCashFlowPoint,
+    FinancasOverviewResponse,
+    FinancasOverviewRevenuePoint,
+    FinancasOverviewSideSummary,
     FinancasPartyCreate,
     FinancasPartyResponse,
     FinancasPersonEntryCreate,
@@ -3801,3 +3805,344 @@ async def get_dre_summary(
         "revenues": revenue_groups,
         "expenses": expense_groups,
     }
+
+
+_PT_MONTH_ABBR = (
+    "",
+    "jan",
+    "fev",
+    "mar",
+    "abr",
+    "mai",
+    "jun",
+    "jul",
+    "ago",
+    "set",
+    "out",
+    "nov",
+    "dez",
+)
+
+_OVERVIEW_NON_CARD_ACCOUNT_TYPES = (
+    "cash",
+    "checking",
+    "savings",
+    "investment",
+    "digital_wallet",
+)
+
+_OVERVIEW_CF_WINDOWS: dict[str, tuple[int, int]] = {
+    "5d": (2, 2),
+    "7d": (3, 3),
+    "15d": (7, 7),
+    "30d": (14, 15),
+}
+
+
+def _format_pt_day_short(d: date) -> str:
+    return f"{d.day:02d} {_PT_MONTH_ABBR[d.month]}"
+
+
+def _format_pt_month_short(year: int, month: int) -> str:
+    abbr = _PT_MONTH_ABBR[month].capitalize()
+    return f"{abbr}/{str(year)[-2:]}"
+
+
+def _shift_year_month(year: int, month: int, delta_months: int) -> tuple[int, int]:
+    total = (year * 12 + (month - 1)) + delta_months
+    return total // 12, (total % 12) + 1
+
+
+async def get_financas_overview(
+    db: AsyncSession,
+    workspace_id: uuid.UUID,
+    cash_flow_window: str = "7d",
+    cash_flow_regime: str = "all",
+    revenue_window: str = "6m",
+    reference_date: date | None = None,
+) -> FinancasOverviewResponse:
+    """Consolida KPIs de A receber/A pagar, Contas financeiras, Fluxo de caixa diário e Receitas."""
+    await ensure_financas_defaults(db, workspace_id)
+
+    today = reference_date or date.today()
+    today_iso = today.isoformat()
+    tomorrow_iso = (today + timedelta(days=1)).isoformat()
+    last_day = calendar.monthrange(today.year, today.month)[1]
+    month_end_iso = date(today.year, today.month, last_day).isoformat()
+
+    cf_window = cash_flow_window if cash_flow_window in _OVERVIEW_CF_WINDOWS else "7d"
+    cf_regime = cash_flow_regime if cash_flow_regime in ("all", "realized") else "all"
+    rev_window = revenue_window if revenue_window in ("6m", "12m", "30d") else "6m"
+
+    # 1. Contas financeiras ativas (Valor total exclui cartões de crédito)
+    accounts_overview = await list_accounts_overview(db, workspace_id)
+    active_accounts = [a for a in accounts_overview.rows if a.status]
+    non_card_accounts = [
+        a for a in active_accounts if a.account_type in _OVERVIEW_NON_CARD_ACCOUNT_TYPES
+    ]
+    non_card_account_ids = [a.id for a in non_card_accounts]
+    accounts_total_balance = round(sum(float(a.current_balance or 0.0) for a in non_card_accounts), 2)
+
+    # 2. KPIs de A receber e A pagar (consulta única sem N+1)
+    kpi_stmt = select(
+        FinancasEntry.entry_type,
+        FinancasEntry.due_date,
+        FinancasEntry.balance_amount,
+    ).where(
+        FinancasEntry.workspace_id == workspace_id,
+        FinancasEntry.entry_type.in_(["receivable", "payable"]),
+        FinancasEntry.status.in_(["pending", "partial"]),
+        FinancasEntry.balance_amount > 0,
+        FinancasEntry.due_date <= month_end_iso,
+    )
+    kpi_rows = (await db.execute(kpi_stmt)).all()
+
+    buckets: dict[str, dict[str, float | int]] = {
+        "receivable": {
+            "overdue": 0.0,
+            "due_today": 0.0,
+            "rest_of_month": 0.0,
+            "overdue_count": 0,
+            "due_today_count": 0,
+            "rest_of_month_count": 0,
+        },
+        "payable": {
+            "overdue": 0.0,
+            "due_today": 0.0,
+            "rest_of_month": 0.0,
+            "overdue_count": 0,
+            "due_today_count": 0,
+            "rest_of_month_count": 0,
+        },
+    }
+    for entry_type, due_date, balance_amount in kpi_rows:
+        target = buckets.get(entry_type)
+        if target is None or not due_date:
+            continue
+        amt = float(balance_amount or 0.0)
+        if due_date < today_iso:
+            target["overdue"] = float(target["overdue"]) + amt
+            target["overdue_count"] = int(target["overdue_count"]) + 1
+        elif due_date == today_iso:
+            target["due_today"] = float(target["due_today"]) + amt
+            target["due_today_count"] = int(target["due_today_count"]) + 1
+        elif due_date <= month_end_iso:
+            target["rest_of_month"] = float(target["rest_of_month"]) + amt
+            target["rest_of_month_count"] = int(target["rest_of_month_count"]) + 1
+
+    def _build_side(key: str) -> FinancasOverviewSideSummary:
+        b = buckets[key]
+        return FinancasOverviewSideSummary(
+            overdue=round(float(b["overdue"]), 2),
+            due_today=round(float(b["due_today"]), 2),
+            rest_of_month=round(float(b["rest_of_month"]), 2),
+            overdue_count=int(b["overdue_count"]),
+            due_today_count=int(b["due_today_count"]),
+            rest_of_month_count=int(b["rest_of_month_count"]),
+            today_iso=today_iso,
+            tomorrow_iso=tomorrow_iso,
+            month_end_iso=month_end_iso,
+        )
+
+    # 3. Fluxo de caixa diário (alinhado ao saldo das contas de caixa/banco/carteira)
+    days_before, days_after = _OVERVIEW_CF_WINDOWS[cf_window]
+    cf_start = today - timedelta(days=days_before)
+    cf_end = today + timedelta(days=days_after)
+    cf_start_iso = cf_start.isoformat()
+    cf_end_iso = cf_end.isoformat()
+
+    base_initial = sum(float(a.initial_balance or 0.0) for a in non_card_accounts)
+    prior_in = 0.0
+    prior_out = 0.0
+    daily_inflows: dict[str, float] = {}
+    daily_outflows: dict[str, float] = {}
+
+    if non_card_account_ids:
+        prior_stmt = (
+            select(
+                FinancasEntry.entry_type,
+                func.coalesce(func.sum(FinancasSettlement.net_amount), 0.0),
+            )
+            .join(FinancasEntry, FinancasEntry.id == FinancasSettlement.entry_id)
+            .where(
+                FinancasSettlement.workspace_id == workspace_id,
+                FinancasSettlement.account_id.in_(non_card_account_ids),
+                FinancasSettlement.settlement_date < cf_start_iso,
+                FinancasEntry.status != "cancelled",
+            )
+            .group_by(FinancasEntry.entry_type)
+        )
+        prior_rows = (await db.execute(prior_stmt)).all()
+        prior_in = sum(
+            float(amt or 0.0)
+            for etype, amt in prior_rows
+            if etype in ("receivable", "transfer_in")
+        )
+        prior_out = sum(
+            float(amt or 0.0)
+            for etype, amt in prior_rows
+            if etype in ("payable", "transfer_out")
+        )
+
+        win_r_stmt = (
+            select(
+                FinancasSettlement.settlement_date,
+                FinancasEntry.entry_type,
+                func.coalesce(func.sum(FinancasSettlement.net_amount), 0.0),
+            )
+            .join(FinancasEntry, FinancasEntry.id == FinancasSettlement.entry_id)
+            .where(
+                FinancasSettlement.workspace_id == workspace_id,
+                FinancasSettlement.account_id.in_(non_card_account_ids),
+                FinancasSettlement.settlement_date >= cf_start_iso,
+                FinancasSettlement.settlement_date <= cf_end_iso,
+                FinancasEntry.status != "cancelled",
+            )
+            .group_by(FinancasSettlement.settlement_date, FinancasEntry.entry_type)
+        )
+        for s_date, etype, amt in (await db.execute(win_r_stmt)).all():
+            if not s_date:
+                continue
+            val = float(amt or 0.0)
+            if etype in ("receivable", "transfer_in"):
+                daily_inflows[s_date] = daily_inflows.get(s_date, 0.0) + val
+            else:
+                daily_outflows[s_date] = daily_outflows.get(s_date, 0.0) + val
+
+    if cf_regime == "all":
+        card_account_ids = [
+            a.id for a in active_accounts if a.account_type == "credit_card"
+        ]
+        win_p_stmt = (
+            select(
+                FinancasEntry.due_date,
+                FinancasEntry.entry_type,
+                func.coalesce(func.sum(FinancasEntry.balance_amount), 0.0),
+            )
+            .where(
+                FinancasEntry.workspace_id == workspace_id,
+                FinancasEntry.entry_type.in_(["receivable", "payable"]),
+                FinancasEntry.status.in_(["pending", "partial"]),
+                FinancasEntry.balance_amount > 0,
+                FinancasEntry.due_date >= cf_start_iso,
+                FinancasEntry.due_date <= cf_end_iso,
+            )
+        )
+        if card_account_ids:
+            win_p_stmt = win_p_stmt.where(
+                or_(
+                    FinancasEntry.account_id.is_(None),
+                    FinancasEntry.account_id.not_in(card_account_ids),
+                )
+            )
+        win_p_stmt = win_p_stmt.group_by(FinancasEntry.due_date, FinancasEntry.entry_type)
+        for d_date, etype, amt in (await db.execute(win_p_stmt)).all():
+            if not d_date:
+                continue
+            val = float(amt or 0.0)
+            if etype == "receivable":
+                daily_inflows[d_date] = daily_inflows.get(d_date, 0.0) + val
+            elif etype == "payable":
+                daily_outflows[d_date] = daily_outflows.get(d_date, 0.0) + val
+
+    running_balance = round(base_initial + prior_in - prior_out, 2)
+    cash_flow_points: list[FinancasOverviewCashFlowPoint] = []
+    cursor = cf_start
+    while cursor <= cf_end:
+        d_iso = cursor.isoformat()
+        inf = round(daily_inflows.get(d_iso, 0.0), 2)
+        outf = round(daily_outflows.get(d_iso, 0.0), 2)
+        running_balance = round(running_balance + inf - outf, 2)
+        cash_flow_points.append(
+            FinancasOverviewCashFlowPoint(
+                date=d_iso,
+                label=_format_pt_day_short(cursor),
+                inflows=inf,
+                outflows=outf,
+                balance=running_balance,
+            )
+        )
+        cursor += timedelta(days=1)
+
+    # 4. Gráfico de Receitas / Faturamento (competência, fallback due_date)
+    ref_date_expr = func.coalesce(FinancasEntry.competence_date, FinancasEntry.due_date)
+    if rev_window == "30d":
+        rev_start = today - timedelta(days=29)
+        rev_start_iso = rev_start.isoformat()
+        rev_end_iso = today_iso
+        rev_stmt = select(
+            ref_date_expr,
+            FinancasEntry.original_amount,
+        ).where(
+            FinancasEntry.workspace_id == workspace_id,
+            FinancasEntry.entry_type == "receivable",
+            FinancasEntry.status != "cancelled",
+            ref_date_expr >= rev_start_iso,
+            ref_date_expr <= rev_end_iso,
+        )
+        rev_by_day: dict[str, float] = {}
+        for ref_val, amt in (await db.execute(rev_stmt)).all():
+            if not ref_val:
+                continue
+            k = str(ref_val)[:10]
+            rev_by_day[k] = rev_by_day.get(k, 0.0) + float(amt or 0.0)
+
+        revenue_points: list[FinancasOverviewRevenuePoint] = []
+        r_cursor = rev_start
+        while r_cursor <= today:
+            k = r_cursor.isoformat()
+            revenue_points.append(
+                FinancasOverviewRevenuePoint(
+                    key=k,
+                    label=_format_pt_day_short(r_cursor),
+                    amount=round(rev_by_day.get(k, 0.0), 2),
+                )
+            )
+            r_cursor += timedelta(days=1)
+    else:
+        months_count = 12 if rev_window == "12m" else 6
+        start_year, start_month = _shift_year_month(today.year, today.month, -(months_count - 1))
+        rev_start_iso = date(start_year, start_month, 1).isoformat()
+        rev_end_iso = month_end_iso
+
+        rev_stmt = select(
+            ref_date_expr,
+            FinancasEntry.original_amount,
+        ).where(
+            FinancasEntry.workspace_id == workspace_id,
+            FinancasEntry.entry_type == "receivable",
+            FinancasEntry.status != "cancelled",
+            ref_date_expr >= rev_start_iso,
+            ref_date_expr <= rev_end_iso,
+        )
+        rev_by_month: dict[str, float] = {}
+        for ref_val, amt in (await db.execute(rev_stmt)).all():
+            if not ref_val:
+                continue
+            k = str(ref_val)[:7]
+            rev_by_month[k] = rev_by_month.get(k, 0.0) + float(amt or 0.0)
+
+        revenue_points = []
+        for idx in range(months_count):
+            y, m = _shift_year_month(start_year, start_month, idx)
+            k = f"{y:04d}-{m:02d}"
+            revenue_points.append(
+                FinancasOverviewRevenuePoint(
+                    key=k,
+                    label=_format_pt_month_short(y, m),
+                    amount=round(rev_by_month.get(k, 0.0), 2),
+                )
+            )
+
+    return FinancasOverviewResponse(
+        generated_at=datetime.now(UTC).isoformat().replace("+00:00", "Z"),
+        receivable=_build_side("receivable"),
+        payable=_build_side("payable"),
+        accounts_total_balance=accounts_total_balance,
+        accounts=active_accounts,
+        cash_flow_window=cf_window,
+        cash_flow_regime=cf_regime,
+        cash_flow_points=cash_flow_points,
+        revenue_window=rev_window,
+        revenue_points=revenue_points,
+    )

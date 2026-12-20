@@ -267,3 +267,212 @@ async def test_financas_fee_account_types_and_cancelled_filter(
     assert cf_last30.status_code == 200
     assert cf_last30.json()["filters"]["period"] == "last_30_days"
 
+
+@pytest.mark.asyncio
+async def test_financas_overview_endpoint(
+    client: AsyncClient,
+    db_session: AsyncSession,
+) -> None:
+    import calendar
+    from datetime import timedelta
+
+    workspace_id, headers = await _setup_workspace(client)
+    _, other_headers = await _setup_workspace(client)
+
+    today = date.today()
+    today_iso = today.isoformat()
+    prev_month_overdue = (today.replace(day=1) - timedelta(days=5)).isoformat()
+    last_day = calendar.monthrange(today.year, today.month)[1]
+    month_end = date(today.year, today.month, last_day)
+    has_rest_of_month = today < month_end
+    rest_of_month_iso = month_end.isoformat()
+    tomorrow_iso = (today + timedelta(days=1)).isoformat()
+
+    # 1. Contas: conta corrente ativa (saldo 1.000) + cartão de crédito (fatura em aberto 300)
+    cc_resp = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/financas/accounts",
+        json={"name": "Banco Alpha", "account_type": "checking", "initial_balance": 1000.0},
+        headers=headers,
+    )
+    assert cc_resp.status_code == 200
+    checking_id = cc_resp.json()["id"]
+
+    card_resp = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/financas/accounts",
+        json={"name": "Cartão Corporativo", "account_type": "credit_card", "credit_limit": 5000.0},
+        headers=headers,
+    )
+    assert card_resp.status_code == 200
+    card_id = card_resp.json()["id"]
+
+    # 2. Títulos a receber: vencido de mês anterior (400), hoje (250), restante do mês (150), cancelado (999)
+    for payload in [
+        {
+            "entry_type": "receivable",
+            "description": "Rec vencido mês anterior",
+            "account_id": checking_id,
+            "competence_date": prev_month_overdue,
+            "due_date": prev_month_overdue,
+            "original_amount": 400.0,
+        },
+        {
+            "entry_type": "receivable",
+            "description": "Rec vence hoje",
+            "account_id": checking_id,
+            "competence_date": today_iso,
+            "due_date": today_iso,
+            "original_amount": 250.0,
+        },
+        {
+            "entry_type": "receivable",
+            "description": "Rec já recebido hoje",
+            "account_id": checking_id,
+            "competence_date": today_iso,
+            "due_date": today_iso,
+            "original_amount": 100.0,
+            "settle_now": True,
+            "settlement_date": today_iso,
+        },
+    ]:
+        r = await client.post(
+            f"/api/v1/workspaces/{workspace_id}/financas/entries",
+            json=payload,
+            headers=headers,
+        )
+        assert r.status_code == 200
+
+    if has_rest_of_month:
+        r_rest = await client.post(
+            f"/api/v1/workspaces/{workspace_id}/financas/entries",
+            json={
+                "entry_type": "receivable",
+                "description": "Rec restante do mês",
+                "account_id": checking_id,
+                "competence_date": rest_of_month_iso,
+                "due_date": rest_of_month_iso,
+                "original_amount": 150.0,
+            },
+            headers=headers,
+        )
+        assert r_rest.status_code == 200
+
+    cancelled_r = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/financas/entries",
+        json={
+            "entry_type": "receivable",
+            "description": "Rec cancelado",
+            "account_id": checking_id,
+            "competence_date": today_iso,
+            "due_date": today_iso,
+            "original_amount": 999.0,
+        },
+        headers=headers,
+    )
+    assert cancelled_r.status_code == 200
+    cancelled_id = uuid.UUID(cancelled_r.json()["id"])
+    await db_session.execute(
+        update(FinancasEntry).where(FinancasEntry.id == cancelled_id).values(status="cancelled")
+    )
+    await db_session.commit()
+
+    # 3. Títulos a pagar: vencido (500), hoje na conta corrente (120), hoje no cartão (300 - fora do total de contas)
+    for payload in [
+        {
+            "entry_type": "payable",
+            "description": "Pag vencido",
+            "account_id": checking_id,
+            "competence_date": prev_month_overdue,
+            "due_date": prev_month_overdue,
+            "original_amount": 500.0,
+        },
+        {
+            "entry_type": "payable",
+            "description": "Pag vence hoje",
+            "account_id": checking_id,
+            "competence_date": today_iso,
+            "due_date": today_iso,
+            "original_amount": 120.0,
+        },
+        {
+            "entry_type": "payable",
+            "description": "Fatura cartão",
+            "account_id": card_id,
+            "competence_date": today_iso,
+            "due_date": tomorrow_iso if has_rest_of_month else today_iso,
+            "original_amount": 300.0,
+        },
+    ]:
+        p = await client.post(
+            f"/api/v1/workspaces/{workspace_id}/financas/entries",
+            json=payload,
+            headers=headers,
+        )
+        assert p.status_code == 200
+
+    # 4. Consulta padrão (7d / all / 6m)
+    ov_resp = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/financas/overview",
+        headers=headers,
+    )
+    assert ov_resp.status_code == 200
+    data = ov_resp.json()
+
+    assert data["receivable"]["overdue"] == 400.0
+    assert data["receivable"]["due_today"] == 250.0
+    assert data["receivable"]["rest_of_month"] == (150.0 if has_rest_of_month else 0.0)
+    assert data["payable"]["overdue"] == 500.0
+    if has_rest_of_month:
+        assert data["payable"]["due_today"] == 120.0
+        assert data["payable"]["rest_of_month"] == 300.0
+    else:
+        assert data["payable"]["due_today"] == 420.0
+
+    # Valor total soma apenas contas de caixa/banco/carteira (1000 inicial + 100 recebido = 1100), sem fatura de cartão
+    assert data["accounts_total_balance"] == 1100.0
+    acc_ids = {a["id"] for a in data["accounts"]}
+    assert checking_id in acc_ids
+    assert card_id in acc_ids
+
+    assert data["cash_flow_window"] == "7d"
+    assert len(data["cash_flow_points"]) == 7
+    today_cf = next(p for p in data["cash_flow_points"] if p["date"] == today_iso)
+    # Realizado (100 in) + previsto não-cartão (250 in, 120 out)
+    assert today_cf["inflows"] == 350.0
+    assert today_cf["outflows"] == 120.0
+
+    assert data["revenue_window"] == "6m"
+    assert len(data["revenue_points"]) == 6
+    current_month_key = today_iso[:7]
+    cur_rev = next(p for p in data["revenue_points"] if p["key"] == current_month_key)
+    expected_cur_rev = 250.0 + 100.0 + (150.0 if has_rest_of_month else 0.0)
+    assert cur_rev["amount"] == expected_cur_rev
+
+    # 5. Janela 5d + regime realized (apenas baixa de 100) + receitas 12m e 30d
+    ov_5d = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/financas/overview?cash_flow_window=5d&cash_flow_regime=realized&revenue_window=12m",
+        headers=headers,
+    )
+    assert ov_5d.status_code == 200
+    data_5d = ov_5d.json()
+    assert len(data_5d["cash_flow_points"]) == 5
+    today_5d = next(p for p in data_5d["cash_flow_points"] if p["date"] == today_iso)
+    assert today_5d["inflows"] == 100.0
+    assert today_5d["outflows"] == 0.0
+    assert today_5d["balance"] == 1100.0
+    assert len(data_5d["revenue_points"]) == 12
+
+    ov_30d = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/financas/overview?revenue_window=30d",
+        headers=headers,
+    )
+    assert ov_30d.status_code == 200
+    assert len(ov_30d.json()["revenue_points"]) == 30
+
+    # 6. Isolamento multi-tenant
+    forbidden = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/financas/overview",
+        headers=other_headers,
+    )
+    assert forbidden.status_code in (403, 404)
+
+

@@ -21,6 +21,7 @@ from src.slices.financas.schemas import (
     FinancasEntriesListResponse,
     FinancasEntryCreate,
     FinancasEntryUpdate,
+    FinancasOverviewResponse,
     FinancasPartyCreate,
     FinancasPartyResponse,
     FinancasPersonEntryCreate,
@@ -46,6 +47,7 @@ from src.slices.financas.service import (
     delete_entry,
     delete_settlement,
     get_cash_flow,
+    get_financas_overview,
     get_person_financial_overview,
     get_statement,
     list_accounts_overview,
@@ -68,6 +70,28 @@ router = APIRouter(
     prefix="/workspaces/{workspace_id}/financas",
     tags=["Finanças (Fluxo de Caixa, Extrato, Contas a Pagar/Receber)"],
 )
+
+
+# 0. Visão Geral (/fin/inicio)
+@router.get("/overview", response_model=FinancasOverviewResponse)
+async def financas_overview_endpoint(
+    workspace_id: uuid.UUID,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    membership: Annotated[
+        WorkspaceMember,
+        Depends(require_workspace_role(WorkspaceRole.VIEWER)),
+    ],
+    cash_flow_window: str = Query(default="7d"),
+    cash_flow_regime: str = Query(default="all"),
+    revenue_window: str = Query(default="6m"),
+) -> FinancasOverviewResponse:
+    return await get_financas_overview(
+        db=db,
+        workspace_id=workspace_id,
+        cash_flow_window=cash_flow_window,
+        cash_flow_regime=cash_flow_regime,
+        revenue_window=revenue_window,
+    )
 
 
 # 1. Fluxo de Caixa (/app/financas/fluxo-de-caixa)

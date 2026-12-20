@@ -357,4 +357,22 @@ describe("FinancasEntriesWorkspace (Resumo de Lançamento e prefixo PG:)", () =>
     const feeEl = within(table).getByText("Taxa: R$ 12,50");
     expect(feeEl.className).toContain("whitespace-nowrap");
   });
+
+  it("abre automaticamente o formulário de novo título quando URL contém ?action=new e limpa o parâmetro", async () => {
+    window.history.pushState({}, "", "/fin/receber?action=new");
+    mockGet.mockResolvedValueOnce({
+      data: {
+        rows: [],
+        metrics: EMPTY_METRICS,
+        deps: EMPTY_DEPS,
+      },
+    });
+
+    render(<FinancasEntriesWorkspace entryType="receivable" />);
+
+    await waitFor(() => {
+      expect(screen.getByText(/Novo Lançamento de Contas a Receber/i)).toBeTruthy();
+    });
+    expect(window.location.search).toBe("");
+  });
 });
