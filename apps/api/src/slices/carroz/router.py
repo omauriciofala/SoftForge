@@ -15,6 +15,7 @@ from src.slices.carroz.schemas import (
     CarrozAdminStoreModerationRequest,
     CarrozAdminStoreRow,
     CarrozAssistedImportRequest,
+    CarrozCatalogSyncDiffResponse,
     CarrozExternalFeedTestRequest,
     CarrozExternalFeedTestResponse,
     CarrozExternalPhotoBackfillRequest,
@@ -57,6 +58,8 @@ from src.slices.carroz.schemas import (
     CarrozVehiclePhotoUpdate,
     CarrozVehicleResponse,
     CarrozVehicleUpdate,
+    CatalogSyncDiffEventFilter,
+    CatalogSyncDiffWindow,
     VehicleOriginFilter,
 )
 from src.slices.carroz.service import (
@@ -82,6 +85,7 @@ from src.slices.carroz.service import (
     delete_vehicle_photo,
     dispatch_external_source_sync,
     ensure_superuser,
+    get_catalog_sync_diff,
     get_or_create_workspace_store,
     get_vehicle,
     list_carroz_pessoas,
@@ -181,6 +185,31 @@ async def list_carroz_vehicles_endpoint(
     )
     include_financials = membership.role != WorkspaceRole.VIEWER
     return [map_vehicle_to_response(v, include_financials=include_financials) for v in vehicles]
+
+
+@router.get(
+    "/workspaces/{workspace_id}/carroz/catalog/sync-diff",
+    response_model=CarrozCatalogSyncDiffResponse,
+    summary="Listar novidades, alterações de preço e vendidos das sincronizações (Novos Carros)",
+)
+async def get_carroz_catalog_sync_diff_endpoint(
+    workspace_id: uuid.UUID,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.VIEWER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+    window: CatalogSyncDiffWindow = Query(default="last_sync"),
+    event_type: CatalogSyncDiffEventFilter = Query(default="all"),
+    origin: VehicleOriginFilter = Query(default="all"),
+    source_id: uuid.UUID | None = Query(default=None),
+) -> CarrozCatalogSyncDiffResponse:
+    return await get_catalog_sync_diff(
+        session,
+        workspace_id,
+        window=window,
+        event_type=event_type,
+        origin=origin,
+        source_id=source_id,
+        include_financials=membership.role != WorkspaceRole.VIEWER,
+    )
 
 
 @router.post(

@@ -125,6 +125,11 @@ class CarrozExternalSource(Base):
     )  # pending | queued | running | synced | blocked_waf | error
     sync_error: Mapped[str | None] = mapped_column(Text, nullable=True)
     last_synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    previous_synced_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+    last_sync_run_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True)
     vehicles_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     is_own_stock: Mapped[bool] = mapped_column(Boolean, default=False, index=True, nullable=False)
     auto_sync_daily: Mapped[bool] = mapped_column(Boolean, default=False, index=True, nullable=False)
@@ -145,6 +150,11 @@ class CarrozExternalSource(Base):
     vehicles: Mapped[list[CarrozVehicle]] = relationship(
         "CarrozVehicle",
         back_populates="external_source",
+    )
+    sync_events: Mapped[list[CarrozExternalSyncEvent]] = relationship(
+        "CarrozExternalSyncEvent",
+        back_populates="external_source",
+        cascade="all, delete-orphan",
     )
 
 
@@ -231,6 +241,11 @@ class CarrozVehicle(Base):
         back_populates="vehicle",
         cascade="all, delete-orphan",
     )
+    sync_events: Mapped[list[CarrozExternalSyncEvent]] = relationship(
+        "CarrozExternalSyncEvent",
+        back_populates="vehicle",
+        cascade="all, delete-orphan",
+    )
 
     @validates("brand", "model", "version")
     def _normalize_identity_fields(self, key: str, value: str | None) -> str | None:
@@ -269,6 +284,63 @@ class CarrozVehiclePhoto(Base):
     source_url: Mapped[str | None] = mapped_column(String(500), index=True, nullable=True)
 
     vehicle: Mapped[CarrozVehicle] = relationship("CarrozVehicle", back_populates="photos")
+
+
+class CarrozExternalSyncEvent(Base):
+    """Evento de diferença (novo, alteração de preço ou baixa) detectado em sincronização."""
+
+    __tablename__ = "carroz_external_sync_events"
+
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    store_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("carroz_stores.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    external_source_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("carroz_external_sources.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    vehicle_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("carroz_vehicles.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    sync_run_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        index=True,
+        nullable=False,
+    )
+    event_type: Mapped[str] = mapped_column(
+        String(24),
+        index=True,
+        nullable=False,
+    )  # added | price_changed | removed_sold
+    previous_price_cents: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    new_price_cents: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    detected_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        index=True,
+        nullable=False,
+    )
+
+    external_source: Mapped[CarrozExternalSource] = relationship(
+        "CarrozExternalSource",
+        back_populates="sync_events",
+    )
+    vehicle: Mapped[CarrozVehicle] = relationship(
+        "CarrozVehicle",
+        back_populates="sync_events",
+    )
 
 
 class CarrozVehicleCost(Base):
