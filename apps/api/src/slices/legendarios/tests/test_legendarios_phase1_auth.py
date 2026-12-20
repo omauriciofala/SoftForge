@@ -61,7 +61,7 @@ async def test_legendarios_schema_tables_and_health(
     assert resp.json() == {"status": "ok", "slice": "legendarios"}
 
     def _get_tables(sync_conn: object) -> set[str]:
-        return set(inspect(sync_conn).get_table_names())  # type: ignore[arg-type]
+        return set(inspect(sync_conn).get_table_names())
 
     conn = await db_session.connection()
     tables = await conn.run_sync(_get_tables)
