@@ -13,18 +13,21 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"log/slog"
 	"mime"
 	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
 
 	_ "github.com/lib/pq"
+	"github.com/pion/webrtc/v4"
 	"github.com/skip2/go-qrcode"
 	"go.mau.fi/whatsmeow"
 	waE2E "go.mau.fi/whatsmeow/proto/waE2E"
@@ -70,6 +73,11 @@ type Config struct {
 	SQLiteMigratePath string
 	WebhookURL        string
 	WebhookSecret     string
+	WebRTCUDPPort     int
+	WebRTCPublicIPs   []string
+	WebRTCSTUNURLs    []string
+	CallMaxPerSession int
+	CallGraceSeconds  int
 }
 
 // SessionBehaviorConfig guarda preferências em tempo real de presença, chamadas, status e grupos da conexão.
@@ -77,6 +85,7 @@ type SessionBehaviorConfig struct {
 	AlwaysOnline       bool   `json:"always_online"`
 	RejectCalls        bool   `json:"reject_calls"`
 	RejectCallsMessage string `json:"reject_calls_message"`
+	EnableVoiceCalls   bool   `json:"enable_voice_calls"`
 	AutoViewStatus     bool   `json:"auto_view_status"`
 	IgnoreGroups       bool   `json:"ignore_groups"`
 }
@@ -85,6 +94,7 @@ type SessionBehaviorConfig struct {
 type InstanceSession struct {
 	InstanceID string
 	Client     *whatsmeow.Client
+	calls      *SessionCallController
 	QRCode     string
 	QRBase64   string
 	Status     string // "disconnected", "qr_ready", "connected", "error"
@@ -122,6 +132,10 @@ type GatewayServer struct {
 	groupCache        sync.Map // key: groupJID (string), value: groupMeta
 	avatarMissCache   sync.Map // key: jid (string), value: time.Time (expireAt)
 	mediaRetryWaiters sync.Map // key: messageID (string), value: chan *events.MediaRetry
+	webrtcMu          sync.Mutex
+	webrtcAPI         *webrtc.API
+	webrtcCfg         webrtc.Configuration
+	callLog           *slog.Logger
 	logger            waLog.Logger
 }
 
@@ -133,6 +147,11 @@ type groupMeta struct {
 func main() {
 	configureWhatsmeowDeviceProps()
 
+	stunURLs := parseCSVEnv("WEBRTC_STUN_URLS", "stun:stun.l.google.com:19302")
+	if len(stunURLs) == 1 && strings.EqualFold(stunURLs[0], "none") {
+		stunURLs = nil
+	}
+
 	cfg := Config{
 		Port:              getEnv("PORT", "8085"),
 		DBDialect:         getEnv("DB_DIALECT", "sqlite"),
@@ -140,6 +159,11 @@ func main() {
 		SQLiteMigratePath: getEnv("SQLITE_MIGRATE_PATH", "/app/data/sessions.db"),
 		WebhookURL:        getEnv("WEBHOOK_URL", "http://127.0.0.1:8002/api/v1/whatsapp/webhook"),
 		WebhookSecret:     getEnv("WEBHOOK_SECRET", "whatsapp-webhook-secret-dev"),
+		WebRTCUDPPort:     getEnvInt("WEBRTC_UDP_PORT", 0),
+		WebRTCPublicIPs:   parseCSVEnv("WEBRTC_PUBLIC_IP", ""),
+		WebRTCSTUNURLs:    stunURLs,
+		CallMaxPerSession: getEnvInt("CALL_MAX_PER_SESSION", 20),
+		CallGraceSeconds:  getEnvInt("CALL_GRACE_SECONDS", 15),
 	}
 
 	logger := waLog.Stdout("Gateway", "INFO", true)
@@ -212,7 +236,14 @@ func main() {
 		config:    cfg,
 		container: container,
 		db:        rawDB,
+		callLog:   slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo})),
 		logger:    logger,
+	}
+
+	if _, _, rtcErr := server.ensureWebRTCAPI(); rtcErr != nil {
+		logger.Warnf("Aviso ao inicializar WebRTC UDP mux (porta=%d): %v", cfg.WebRTCUDPPort, rtcErr)
+	} else {
+		logger.Infof("WebRTC pronto (udp_port=%d, public_ips=%v, stun=%v)", cfg.WebRTCUDPPort, cfg.WebRTCPublicIPs, cfg.WebRTCSTUNURLs)
 	}
 
 	// Restaura sessões ativas previamente pareadas
@@ -249,6 +280,7 @@ func main() {
 
 	server.sessions.Range(func(key, value any) bool {
 		sess := value.(*InstanceSession)
+		server.teardownSessionCalls(sess)
 		sess.mu.Lock()
 		if sess.Client != nil && sess.Client.IsConnected() {
 			sess.Client.Disconnect()
@@ -288,6 +320,14 @@ func (s *GatewayServer) buildMux() *http.ServeMux {
 	mux.HandleFunc("POST /api/sessions/{id}/history-sync", s.handleHistorySyncOnDemand)
 	mux.HandleFunc("POST /api/sessions/{id}/download-media", s.handleDownloadRawMedia)
 	mux.HandleFunc("GET /api/sessions/{id}/avatar", s.handleGetAvatar)
+	mux.HandleFunc("GET /api/calls", s.handleListAllCalls)
+	mux.HandleFunc("GET /api/sessions/{id}/calls", s.handleListSessionCalls)
+	mux.HandleFunc("POST /api/sessions/{id}/calls/outbound", s.handleOutboundCall)
+	mux.HandleFunc("POST /api/sessions/{id}/calls/{call_id}/sdp", s.handleCallSDP)
+	mux.HandleFunc("POST /api/sessions/{id}/calls/{call_id}/accept", s.handleAcceptCall)
+	mux.HandleFunc("POST /api/sessions/{id}/calls/{call_id}/reject", s.handleRejectCall)
+	mux.HandleFunc("POST /api/sessions/{id}/calls/{call_id}/end", s.handleEndCall)
+	mux.HandleFunc("POST /api/sessions/{id}/calls/{call_id}/mute", s.handleMuteCall)
 	mux.HandleFunc("GET /media/", s.handleServeMedia)
 	return mux
 }
@@ -298,10 +338,12 @@ func (s *GatewayServer) buildMux() *http.ServeMux {
 
 func (s *GatewayServer) handleHealth(w http.ResponseWriter, r *http.Request) {
 	respondJSON(w, http.StatusOK, map[string]any{
-		"status":    "healthy",
-		"service":   "whatsapp-gateway",
-		"dialect":   s.config.DBDialect,
-		"timestamp": time.Now().UTC().Format(time.RFC3339),
+		"status":          "healthy",
+		"service":         "whatsapp-gateway",
+		"dialect":         s.config.DBDialect,
+		"webrtc_udp_port": s.config.WebRTCUDPPort,
+		"active_calls":    len(s.snapshotAllCalls()),
+		"timestamp":       time.Now().UTC().Format(time.RFC3339),
 	})
 }
 
@@ -437,8 +479,13 @@ func (s *GatewayServer) handleStartSession(w http.ResponseWriter, r *http.Reques
 
 	if session.Client != nil {
 		oldClient := session.Client
+		oldCalls := session.calls
 		session.Client = nil
+		session.calls = nil
 		go func() {
+			if oldCalls != nil {
+				oldCalls.Teardown()
+			}
 			oldClient.Disconnect()
 		}()
 	}
@@ -447,6 +494,7 @@ func (s *GatewayServer) handleStartSession(w http.ResponseWriter, r *http.Reques
 	clientLog := waLog.Stdout(fmt.Sprintf("Client-%s", req.InstanceID), "INFO", true)
 	client := whatsmeow.NewClient(deviceStore, clientLog)
 	session.Client = client
+	session.calls = newSessionCallController(s, session.InstanceID, client)
 	session.Status = "qr_ready"
 
 	client.AddEventHandler(func(rawEv any) {
@@ -652,8 +700,15 @@ func (s *GatewayServer) handleDisconnect(w http.ResponseWriter, r *http.Request)
 	}
 
 	sess := val.(*InstanceSession)
+	s.teardownSessionCalls(sess)
 	sess.mu.Lock()
 	defer sess.mu.Unlock()
+
+	if sess.calls != nil {
+		oldCalls := sess.calls
+		sess.calls = nil
+		go oldCalls.Teardown()
+	}
 
 	if sess.Client != nil {
 		if sess.Client.IsConnected() {
@@ -1780,6 +1835,22 @@ func (s *GatewayServer) handleWhatsAppEvent(sess *InstanceSession, rawEv any) {
 	case *events.MediaRetry:
 		s.dispatchMediaRetryEvent(evt)
 
+	case *events.OfflineSyncPreview:
+		sess.mu.RLock()
+		ctrl := sess.calls
+		sess.mu.RUnlock()
+		if ctrl != nil {
+			ctrl.armReplayWindow()
+		}
+
+	case *events.OfflineSyncCompleted:
+		sess.mu.RLock()
+		ctrl := sess.calls
+		sess.mu.RUnlock()
+		if ctrl != nil {
+			ctrl.clearReplayWindow()
+		}
+
 	case *events.CallOffer:
 		callerJID := evt.CallCreator
 		if callerJID.IsEmpty() {
@@ -1799,6 +1870,7 @@ func (s *GatewayServer) handleWhatsAppEvent(sess *InstanceSession, rawEv any) {
 		autoReplySent := ""
 		sess.mu.RLock()
 		cRef := sess.Client
+		callCtrl := sess.calls
 		sess.mu.RUnlock()
 		if beh.RejectCalls && cRef != nil {
 			if err := cRef.RejectCall(context.Background(), evt.From, evt.CallID); err != nil {
@@ -1833,6 +1905,62 @@ func (s *GatewayServer) handleWhatsAppEvent(sess *InstanceSession, rawEv any) {
 			"auto_reply_message": autoReplySent,
 			"timestamp":          evt.Timestamp.Format(time.RFC3339),
 		})
+		// Encaminha ao motor de voz 1:1 somente quando habilitado, sem reject_calls, áudio e não-grupo.
+		if !beh.RejectCalls && beh.EnableVoiceCalls && mediaType == "audio" && evt.GroupJID.IsEmpty() && callCtrl != nil {
+			callCtrl.HandleOffer(context.Background(), evt.From, evt.Data, evt.Timestamp)
+		}
+
+	case *events.CallAccept:
+		sess.mu.RLock()
+		callCtrl := sess.calls
+		sess.mu.RUnlock()
+		if callCtrl != nil {
+			callCtrl.HandleAccept(context.Background(), evt.From, evt.Data)
+		}
+
+	case *events.CallTransport:
+		sess.mu.RLock()
+		callCtrl := sess.calls
+		sess.mu.RUnlock()
+		if callCtrl != nil {
+			callCtrl.HandleTransport(context.Background(), evt.From, evt.Data)
+		}
+
+	case *events.CallRelayLatency:
+		sess.mu.RLock()
+		callCtrl := sess.calls
+		sess.mu.RUnlock()
+		if callCtrl != nil {
+			callCtrl.HandleRelayLatency(context.Background(), evt.From, evt.Data)
+		}
+
+	case *events.CallTerminate:
+		sess.mu.RLock()
+		callCtrl := sess.calls
+		sess.mu.RUnlock()
+		if callCtrl != nil {
+			callCtrl.HandleTerminate(evt.From, evt.Data)
+		}
+
+	case *events.CallReject:
+		sess.mu.RLock()
+		callCtrl := sess.calls
+		sess.mu.RUnlock()
+		if callCtrl != nil {
+			callCtrl.HandleTerminate(evt.From, evt.Data)
+		}
+
+	case *events.UnknownCallEvent:
+		if evt.Node != nil {
+			if _, ok := evt.Node.GetOptionalChildByTag("mute_v2"); ok {
+				sess.mu.RLock()
+				callCtrl := sess.calls
+				sess.mu.RUnlock()
+				if callCtrl != nil {
+					callCtrl.HandleMute(evt.Node)
+				}
+			}
+		}
 
 	case *events.Message:
 		if strings.Contains(evt.Info.Chat.String(), "@newsletter") {
@@ -2770,6 +2898,7 @@ func (s *GatewayServer) restoreSessions() {
 				Status:     "connected",
 				Phone:      d.ID.User,
 			}
+			s.bindSessionCallController(sess, client)
 			client.AddEventHandler(func(rawEv any) {
 				s.handleWhatsAppEvent(sess, rawEv)
 			})
@@ -2831,6 +2960,7 @@ func (s *GatewayServer) getOrRestoreSession(instanceID string) *InstanceSession 
 				Status:     "connected",
 				Phone:      matchedDevice.ID.User,
 			}
+			s.bindSessionCallController(sess, client)
 			client.AddEventHandler(func(rawEv any) {
 				s.handleWhatsAppEvent(sess, rawEv)
 			})
@@ -3286,4 +3416,34 @@ func getEnv(key, defaultVal string) string {
 		return val
 	}
 	return defaultVal
+}
+
+func getEnvInt(key string, defaultVal int) int {
+	val := strings.TrimSpace(os.Getenv(key))
+	if val == "" {
+		return defaultVal
+	}
+	parsed, err := strconv.Atoi(val)
+	if err != nil {
+		return defaultVal
+	}
+	return parsed
+}
+
+func parseCSVEnv(key, defaultVal string) []string {
+	raw := strings.TrimSpace(os.Getenv(key))
+	if raw == "" {
+		raw = defaultVal
+	}
+	if raw == "" {
+		return nil
+	}
+	parts := strings.Split(raw, ",")
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if trimmed := strings.TrimSpace(p); trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	return out
 }

@@ -33,6 +33,12 @@ CONVERSA_EVENT_TYPES = (
     "lead.updated",
     "booking.updated",
     "lab.run",
+    "call.snapshot",
+    "call.incoming",
+    "call.handoff_requested",
+    "call.accepted",
+    "call.updated",
+    "call.ended",
 )
 
 _redis_pub_client: Redis | None = None
