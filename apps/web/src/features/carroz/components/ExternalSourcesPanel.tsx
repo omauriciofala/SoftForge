@@ -8,6 +8,7 @@ import {
   IconPlus,
   IconRefresh,
   IconRobot,
+  IconRss,
   IconTrash,
   IconWorldDownload,
 } from "@tabler/icons-react";
@@ -21,7 +22,9 @@ import { StatusBadge, type StatusBadgeVariant } from "@/components/ui/status-bad
 import { Switch } from "@/components/ui/switch";
 import {
   carrozApi,
+  formatCurrencyBRL,
   type CarrozExternalAgentProfile,
+  type CarrozExternalFeedTestResponse,
   type CarrozExternalSource,
   type CarrozExternalSyncStatus,
 } from "../carrozApi";
@@ -134,6 +137,15 @@ export const ExternalSourcesPanel: React.FC<ExternalSourcesPanelProps> = ({
   const [deleteTarget, setDeleteTarget] = useState<CarrozExternalSource | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [backfillingId, setBackfillingId] = useState<string | null>(null);
+
+  // Modal Configurar / Testar Feed Oficial (XML/JSON)
+  const [feedTarget, setFeedTarget] = useState<CarrozExternalSource | null>(null);
+  const [feedUrlInput, setFeedUrlInput] = useState("");
+  const [feedAutoSync, setFeedAutoSync] = useState(false);
+  const [testingFeed, setTestingFeed] = useState(false);
+  const [savingFeed, setSavingFeed] = useState(false);
+  const [feedError, setFeedError] = useState<string | null>(null);
+  const [feedPreview, setFeedPreview] = useState<CarrozExternalFeedTestResponse | null>(null);
 
   const filtered = sources.filter((src) => {
     if (statusFilter !== "all" && src.sync_status !== statusFilter) return false;
@@ -289,6 +301,71 @@ export const ExternalSourcesPanel: React.FC<ExternalSourcesPanelProps> = ({
     }
   };
 
+  const openFeedModal = (src: CarrozExternalSource) => {
+    setFeedTarget(src);
+    setFeedUrlInput(src.feed_url || "");
+    setFeedAutoSync(Boolean(src.auto_sync_daily));
+    setFeedError(null);
+    setFeedPreview(null);
+  };
+
+  const handleTestFeed = async () => {
+    if (!feedTarget) return;
+    const trimmed = feedUrlInput.trim();
+    if (!trimmed) {
+      setFeedError("Informe a URL pública do feed XML ou JSON antes de testar.");
+      return;
+    }
+    setFeedError(null);
+    setFeedPreview(null);
+    setTestingFeed(true);
+    try {
+      const res = await carrozApi.testExternalSourceFeed(workspaceId, feedTarget.id, {
+        feed_url: trimmed,
+      });
+      setFeedPreview(res);
+    } catch (err: any) {
+      setFeedError(
+        err?.response?.data?.detail ||
+          err?.response?.data?.message ||
+          "Falha ao ler ou interpretar o feed informado."
+      );
+    } finally {
+      setTestingFeed(false);
+    }
+  };
+
+  const handleSaveFeed = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!feedTarget) return;
+    const trimmed = feedUrlInput.trim();
+    setFeedError(null);
+    setSavingFeed(true);
+    try {
+      await carrozApi.updateExternalSource(workspaceId, feedTarget.id, {
+        feed_url: trimmed || null,
+        auto_sync_daily: feedAutoSync,
+      });
+      const targetName = feedTarget.name || feedTarget.source_url;
+      setFeedTarget(null);
+      setFeedPreview(null);
+      onNotice?.(
+        trimmed
+          ? `Feed oficial salvo para "${targetName}".`
+          : `Feed oficial removido de "${targetName}".`
+      );
+      onRefresh();
+    } catch (err: any) {
+      setFeedError(
+        err?.response?.data?.detail ||
+          err?.response?.data?.message ||
+          "Erro ao salvar configuração de feed."
+      );
+    } finally {
+      setSavingFeed(false);
+    }
+  };
+
   const handleConfirmDelete = async () => {
     if (!deleteTarget) return;
     setDeleting(true);
@@ -378,6 +455,7 @@ export const ExternalSourcesPanel: React.FC<ExternalSourcesPanelProps> = ({
                       <div className="flex flex-wrap items-center gap-1.5 font-medium text-foreground">
                         <span>{src.name || "Aguardando captação"}</span>
                         {src.is_own_stock && <StatusBadge variant="info">Estoque Próprio</StatusBadge>}
+                        {src.feed_url && <StatusBadge variant="success">Feed Oficial</StatusBadge>}
                       </div>
                       <div className="flex items-center gap-2 text-[11px] text-muted-foreground mt-0.5">
                         <a
@@ -493,6 +571,12 @@ export const ExternalSourcesPanel: React.FC<ExternalSourcesPanelProps> = ({
                           {backfillingId === src.id
                             ? "Reimportando fotos..."
                             : "Reimportar fotos faltantes"}
+                        </ActionMenuItem>
+                        <ActionMenuItem
+                          icon={<IconRss size={14} />}
+                          onClick={() => openFeedModal(src)}
+                        >
+                          Configurar Feed (XML/JSON)
                         </ActionMenuItem>
                         <ActionMenuItem
                           icon={<IconClipboardText size={14} />}
@@ -675,6 +759,141 @@ export const ExternalSourcesPanel: React.FC<ExternalSourcesPanelProps> = ({
               onChange={(val) => setAssistedAgent(val as CarrozExternalAgentProfile)}
             />
           </div>
+        </form>
+      </Modal>
+
+      {/* Modal Configurar / Testar Feed Oficial */}
+      <Modal
+        open={Boolean(feedTarget)}
+        onClose={() => {
+          setFeedTarget(null);
+          setFeedPreview(null);
+        }}
+        size="lg"
+        icon={<IconRss size={18} />}
+        title="Configurar Feed Oficial (XML / JSON)"
+        subtitle={
+          feedTarget
+            ? `Quando preenchido, a sincronização de ${feedTarget.name || feedTarget.source_url} lê o feed diretamente (ideal para sites com WAF).`
+            : undefined
+        }
+        footer={
+          <div className="flex justify-end gap-2 w-full">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setFeedTarget(null);
+                setFeedPreview(null);
+              }}
+            >
+              Cancelar
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={testingFeed || savingFeed}
+              onClick={() => void handleTestFeed()}
+            >
+              {testingFeed ? "Testando..." : "Testar Feed"}
+            </Button>
+            <Button
+              type="submit"
+              form="carroz-feed-config-form"
+              size="sm"
+              disabled={savingFeed || testingFeed}
+            >
+              {savingFeed ? "Salvando..." : "Salvar"}
+            </Button>
+          </div>
+        }
+      >
+        <form id="carroz-feed-config-form" onSubmit={handleSaveFeed} className="space-y-4">
+          {feedError && (
+            <div className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+              {feedError}
+            </div>
+          )}
+
+          <div>
+            <label htmlFor="carroz-feed-url-input" className="block text-xs font-medium mb-1">
+              URL do Feed Oficial (XML ou JSON)
+            </label>
+            <input
+              id="carroz-feed-url-input"
+              type="url"
+              value={feedUrlInput}
+              onChange={(e) => {
+                setFeedUrlInput(e.target.value);
+                setFeedPreview(null);
+              }}
+              placeholder="https://integracao.exemplo.com.br/estoque.xml"
+              className="w-full rounded-md border border-input bg-background px-3 py-2 text-xs font-mono"
+            />
+            <p className="text-[11px] text-muted-foreground mt-1">
+              Compatível com feeds XML/JSON automotivos padrão (Carro57/Múltipla, Webmotors, iCarros, OLX e Meta). Deixe vazio e salve para remover o feed.
+            </p>
+          </div>
+
+          <div className="flex items-center justify-between rounded-md border border-border px-3 py-2">
+            <div>
+              <p className="text-xs font-medium">Ativar sincronização diária automática</p>
+              <p className="text-[11px] text-muted-foreground">
+                Atualiza o estoque automaticamente uma vez por dia pelo Worker HTTP.
+              </p>
+            </div>
+            <Switch
+              checked={feedAutoSync}
+              aria-label="Ativar sincronização diária automática do feed"
+              onCheckedChange={setFeedAutoSync}
+            />
+          </div>
+
+          {feedPreview && (
+            <div className="rounded-md border border-border bg-muted/30 p-3 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs font-semibold text-foreground">
+                  Prévia lida com sucesso ({feedPreview.detected_format === "json_feed" ? "JSON" : "XML"})
+                </p>
+                <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono tabular-nums">
+                  <StatusBadge variant="success">
+                    {feedPreview.vehicles_found} veículo(s)
+                  </StatusBadge>
+                  <StatusBadge variant="info">
+                    {feedPreview.vehicles_with_photos} com foto · {feedPreview.total_photos} foto(s)
+                  </StatusBadge>
+                </div>
+              </div>
+
+              {feedPreview.warning && (
+                <p className="text-[11px] text-amber-600">{feedPreview.warning}</p>
+              )}
+
+              {feedPreview.sample.length > 0 && (
+                <div className="divide-y divide-border/60 rounded border border-border/60 bg-background">
+                  {feedPreview.sample.map((item) => (
+                    <div
+                      key={item.external_id}
+                      className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 text-[11px]"
+                    >
+                      <span className="font-medium text-foreground">
+                        {item.brand} {item.model}
+                        {item.version ? ` ${item.version}` : ""}
+                        {item.model_year ? ` (${item.model_year})` : ""}
+                      </span>
+                      <span className="font-mono tabular-nums text-muted-foreground">
+                        #{item.external_id} ·{" "}
+                        {item.asking_price_cents > 0 ? formatCurrencyBRL(item.asking_price_cents) : "Sob consulta"} ·{" "}
+                        {item.photos_count} foto(s)
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
         </form>
       </Modal>
 
