@@ -86,6 +86,7 @@ export const DESIGN_MD_RAW = `# SoftForge — Design System & UI/UX Specificatio
   2. Zebra Striping suave automático (\`.sf-canonical-table\`) e destaque em **cor suave** (\`tr[data-row-active="true"]\`) aplicado automaticamente em toda a linha quando o menu Kebab da linha está aberto.
   3. Rodapé de paginação posicionado **do lado de fora** da moldura da tabela.
   4. Seleção de colunas visíveis e reordenação de sequência via \`<ColumnSelector />\` na extremidade direita da barra de filtros, persistida automaticamente no banco de dados por usuário (\`users.table_columns_config\`).
+  5. Ordenação automática de colunas de data (\`▲\`/\`▼\` via \`IconCaretUpFilled\`/\`IconCaretDownFilled\`, \`aria-sort\`, ciclo efêmero \`Padrão → Decrescente → Crescente → Padrão\`), com overrides (\`data-col-type="date"\`, \`data-sortable\`, \`data-sort-value\`), datas vazias sempre no final, data principal em células compostas e modo controlado \`sort\`/\`onSortChange\` para grids paginadas.
 
 ---
 

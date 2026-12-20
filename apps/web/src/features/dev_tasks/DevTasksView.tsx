@@ -26,7 +26,12 @@ import { useIsMobile } from "@/core/mobile/useIsMobile";
 import { useRouter } from "@/core/router";
 import { ActionMenu, ActionMenuItem, ActionMenuSeparator } from "@/components/ui/action-menu";
 import { Button } from "@/components/ui/button";
-import { DataTableCard, EmptyState } from "@/components/ui/data-table-card";
+import {
+  DataTableCard,
+  EmptyState,
+  type DataTableSortState,
+  parseDateSortTimestamp,
+} from "@/components/ui/data-table-card";
 import { MarkdownRenderer } from "@/components/ui/markdown-renderer";
 import { Modal } from "@/components/ui/modal";
 import { ListingFilters, ListingHeader } from "@/components/ui/page-header";
@@ -389,6 +394,7 @@ export const DevTasksView: React.FC = () => {
   const [periodFilter, setPeriodFilter] = useState<string>("all");
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [page, setPage] = useState<number>(1);
+  const [dateSort, setDateSort] = useState<DataTableSortState | null>(null);
   const pageSize = 15;
 
   useEffect(() => {
@@ -809,10 +815,23 @@ export const DevTasksView: React.FC = () => {
     ];
   }, [periodAndAttributeFilteredTasks]);
 
+  const sortedFilteredTasks = useMemo(() => {
+    if (!dateSort) return filteredTasks;
+    const factor = dateSort.direction === "asc" ? 1 : -1;
+    return [...filteredTasks].sort((a, b) => {
+      const tsA = a.created_at ? parseDateSortTimestamp(a.created_at) : null;
+      const tsB = b.created_at ? parseDateSortTimestamp(b.created_at) : null;
+      if (tsA === null && tsB === null) return 0;
+      if (tsA === null) return 1;
+      if (tsB === null) return -1;
+      return (tsA - tsB) * factor;
+    });
+  }, [filteredTasks, dateSort]);
+
   const paginatedTasks = useMemo(() => {
     const start = (page - 1) * pageSize;
-    return filteredTasks.slice(start, start + pageSize);
-  }, [filteredTasks, page, pageSize]);
+    return sortedFilteredTasks.slice(start, start + pageSize);
+  }, [sortedFilteredTasks, page, pageSize]);
 
   const draftCount = useMemo(
     () => tasks.filter((t) => normalizeStatusKey(t.status) === "draft").length,
@@ -1795,6 +1814,11 @@ export const DevTasksView: React.FC = () => {
       ) : (
         <DataTableCard
         tableKey={DEV_TASKS_TABLE_KEY}
+        sort={dateSort}
+        onSortChange={(next) => {
+          setDateSort(next);
+          setPage(1);
+        }}
         pagination={{
           page,
           pageSize,
