@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import {
   IconBan,
+  IconBrandWhatsapp,
   IconCar,
   IconCash,
   IconCheck,
@@ -23,7 +24,9 @@ import {
   formatKm,
   formatVehicleTitle,
   formatVehicleUpper,
+  formatWhatsappHref,
   getCarrozStorefrontUrl,
+  isOlxOrigin,
   type CarrozAdminStoreRow,
   type CarrozExternalSource,
   type CarrozLead,
@@ -400,12 +403,29 @@ export const CarrozView: React.FC<CarrozViewProps> = ({
                       <td className="py-2 px-3 font-medium">
                         <div className="uppercase">{formatVehicleTitle(veh)}</div>
                         {veh.external_source_id && (
-                          <div className="flex items-center gap-1.5 text-[11px] font-normal text-muted-foreground mt-0.5">
+                          <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-normal text-muted-foreground mt-0.5">
                             <span>
                               {isVehicleOwnStock(veh)
                                 ? `Estoque Próprio · Sincronizado (${veh.external_source_summary?.name || "Vitrine Própria"})`
-                                : `Origem: ${veh.external_source_summary?.name || "Vitrine Externa"}`}
+                                : isOlxOrigin(
+                                      veh.external_url,
+                                      veh.external_source_summary,
+                                      veh.external_seller_type
+                                    )
+                                  ? `OLX · Particular${veh.external_seller_name ? ` · ${veh.external_seller_name}` : ""}${veh.external_location ? ` · ${veh.external_location}` : ""}`
+                                  : `Origem: ${veh.external_source_summary?.name || "Vitrine Externa"}`}
                             </span>
+                            {formatWhatsappHref(veh.external_seller_contact) && (
+                              <a
+                                href={formatWhatsappHref(veh.external_seller_contact) || "#"}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 text-emerald-700 hover:underline font-medium"
+                              >
+                                <IconBrandWhatsapp size={11} />
+                                <span>{veh.external_seller_contact}</span>
+                              </a>
+                            )}
                             {veh.external_url && (
                               <a
                                 href={veh.external_url}
@@ -413,7 +433,15 @@ export const CarrozView: React.FC<CarrozViewProps> = ({
                                 rel="noopener noreferrer"
                                 className="inline-flex items-center gap-0.5 text-primary hover:underline"
                               >
-                                <span>Anúncio original</span>
+                                <span>
+                                  {isOlxOrigin(
+                                    veh.external_url,
+                                    veh.external_source_summary,
+                                    veh.external_seller_type
+                                  )
+                                    ? "Abrir na OLX"
+                                    : "Ver anúncio"}
+                                </span>
                                 <IconExternalLink size={11} />
                               </a>
                             )}

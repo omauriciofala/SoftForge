@@ -519,6 +519,7 @@ class CarrozVehicleResponse(BaseModel):
     external_id: str | None = None
     external_url: str | None = None
     external_seller_name: str | None = None
+    external_seller_contact: str | None = None
     external_seller_type: str | None = None
     external_location: str | None = None
     last_seen_at: datetime | None = None
@@ -576,6 +577,10 @@ class CarrozLeadResponse(BaseModel):
     vehicle_id: uuid.UUID | None = None
     vehicle_label: str | None = None
     vehicle_external_url: str | None = None
+    vehicle_external_seller_name: str | None = None
+    vehicle_external_seller_contact: str | None = None
+    vehicle_external_seller_type: str | None = None
+    vehicle_external_location: str | None = None
     external_source_summary: CarrozExternalSourceSummary | None = None
     pessoa_id: uuid.UUID | None = None
     name: str
@@ -622,6 +627,10 @@ class CarrozProposalResponse(BaseModel):
     vehicle_id: uuid.UUID
     vehicle_label: str | None = None
     vehicle_external_url: str | None = None
+    vehicle_external_seller_name: str | None = None
+    vehicle_external_seller_contact: str | None = None
+    vehicle_external_seller_type: str | None = None
+    vehicle_external_location: str | None = None
     external_source_summary: CarrozExternalSourceSummary | None = None
     lead_id: uuid.UUID | None = None
     lead_name: str | None = None

@@ -19,6 +19,8 @@ import {
   carrozApi,
   formatCurrencyBRL,
   formatVehicleUpper,
+  formatWhatsappHref,
+  isOlxOrigin,
   type CarrozLead,
   type CarrozLeadStage,
   type CarrozProposal,
@@ -162,56 +164,59 @@ export const CarrozLeadsPanel: React.FC<LeadsPanelProps> = ({
                     <div className="uppercase">
                       {lead.vehicle_label ? formatVehicleUpper(lead.vehicle_label) : "-"}
                     </div>
-                    {lead.external_source_summary && !lead.external_source_summary.is_own_stock && (
-                      <div className="mt-1 rounded border border-border bg-muted/30 px-2 py-1 text-[11px]">
-                        <div className="font-medium text-foreground">
-                          Garagem de Origem: {lead.external_source_summary.name || "Parceira"}
+                    {((lead.external_source_summary && !lead.external_source_summary.is_own_stock) ||
+                      Boolean(lead.vehicle_external_url) ||
+                      Boolean(lead.vehicle_external_seller_contact)) && (() => {
+                      const isOlx = isOlxOrigin(
+                        lead.vehicle_external_url,
+                        lead.external_source_summary,
+                        lead.vehicle_external_seller_type
+                      );
+                      const rawContact = isOlx
+                        ? lead.vehicle_external_seller_contact
+                        : lead.external_source_summary?.whatsapp ||
+                          lead.external_source_summary?.phone;
+                      const waHref = formatWhatsappHref(rawContact);
+                      const locText = isOlx
+                        ? lead.vehicle_external_location
+                        : [lead.external_source_summary?.city, lead.external_source_summary?.state]
+                            .filter(Boolean)
+                            .join(" - ");
+                      return (
+                        <div className="mt-1 rounded border border-border bg-muted/30 px-2 py-1 text-[11px]">
+                          <div className="font-medium text-foreground">
+                            {isOlx
+                              ? `OLX · Particular${lead.vehicle_external_seller_name ? ` — ${lead.vehicle_external_seller_name}` : ""}`
+                              : `Garagem de Origem: ${lead.external_source_summary?.name || "Parceira"}`}
+                          </div>
+                          <div className="flex flex-wrap items-center gap-2 text-muted-foreground mt-0.5">
+                            {waHref && rawContact && (
+                              <a
+                                href={waHref}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 text-emerald-700 hover:underline font-medium"
+                              >
+                                <IconBrandWhatsapp size={12} />
+                                <span>{rawContact}</span>
+                              </a>
+                            )}
+                            {locText && <span>{locText}</span>}
+                            {lead.vehicle_external_url && (
+                              <a
+                                href={lead.vehicle_external_url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-0.5 text-primary hover:underline font-medium"
+                              >
+                                <span>{isOlx ? "Abrir na OLX" : "Ver anúncio"}</span>
+                                <IconExternalLink size={11} />
+                              </a>
+                            )}
+                          </div>
                         </div>
-                        <div className="flex flex-wrap items-center gap-2 text-muted-foreground mt-0.5">
-                          {(lead.external_source_summary.whatsapp ||
-                            lead.external_source_summary.phone) && (
-                            <a
-                              href={`https://wa.me/${(
-                                lead.external_source_summary.whatsapp ||
-                                lead.external_source_summary.phone ||
-                                ""
-                              ).replace(/\D/g, "")}`}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="inline-flex items-center gap-1 text-emerald-700 hover:underline font-medium"
-                            >
-                              <IconBrandWhatsapp size={12} />
-                              <span>
-                                {lead.external_source_summary.whatsapp ||
-                                  lead.external_source_summary.phone}
-                              </span>
-                            </a>
-                          )}
-                          {(lead.external_source_summary.city ||
-                            lead.external_source_summary.state) && (
-                            <span>
-                              {[
-                                lead.external_source_summary.city,
-                                lead.external_source_summary.state,
-                              ]
-                                .filter(Boolean)
-                                .join(" - ")}
-                            </span>
-                          )}
-                          {lead.vehicle_external_url && (
-                            <a
-                              href={lead.vehicle_external_url}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="inline-flex items-center gap-0.5 text-primary hover:underline"
-                            >
-                              <span>Original</span>
-                              <IconExternalLink size={11} />
-                            </a>
-                          )}
-                        </div>
-                      </div>
-                    )}
+                      );
+                    })()}
                   </td>
                   <td className="py-2 px-3 capitalize">{lead.source}</td>
                   <td className="py-2 px-3">
@@ -429,32 +434,55 @@ export const CarrozProposalsPanel: React.FC<ProposalsPanelProps> = ({
                     <div className="uppercase">
                       {pr.vehicle_label ? formatVehicleUpper(pr.vehicle_label) : "-"}
                     </div>
-                    {pr.external_source_summary && !pr.external_source_summary.is_own_stock && (
-                      <div className="mt-1 rounded border border-border bg-muted/30 px-2 py-1 text-[11px] font-normal">
-                        <span className="font-medium text-foreground">
-                          Garagem de Origem: {pr.external_source_summary.name || "Parceira"}
-                        </span>
-                        {(pr.external_source_summary.whatsapp ||
-                          pr.external_source_summary.phone) && (
-                          <a
-                            href={`https://wa.me/${(
-                              pr.external_source_summary.whatsapp ||
-                              pr.external_source_summary.phone ||
-                              ""
-                            ).replace(/\D/g, "")}`}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="ml-2 inline-flex items-center gap-1 text-emerald-700 hover:underline font-medium"
-                          >
-                            <IconBrandWhatsapp size={12} />
-                            <span>
-                              {pr.external_source_summary.whatsapp ||
-                                pr.external_source_summary.phone}
-                            </span>
-                          </a>
-                        )}
-                      </div>
-                    )}
+                    {((pr.external_source_summary && !pr.external_source_summary.is_own_stock) ||
+                      Boolean(pr.vehicle_external_url) ||
+                      Boolean(pr.vehicle_external_seller_contact)) && (() => {
+                      const isOlx = isOlxOrigin(
+                        pr.vehicle_external_url,
+                        pr.external_source_summary,
+                        pr.vehicle_external_seller_type
+                      );
+                      const rawContact = isOlx
+                        ? pr.vehicle_external_seller_contact
+                        : pr.external_source_summary?.whatsapp ||
+                          pr.external_source_summary?.phone;
+                      const waHref = formatWhatsappHref(rawContact);
+                      const locText = isOlx ? pr.vehicle_external_location : null;
+                      return (
+                        <div className="mt-1 rounded border border-border bg-muted/30 px-2 py-1 text-[11px] font-normal">
+                          <span className="font-medium text-foreground">
+                            {isOlx
+                              ? `OLX · Particular${pr.vehicle_external_seller_name ? ` — ${pr.vehicle_external_seller_name}` : ""}`
+                              : `Garagem de Origem: ${pr.external_source_summary?.name || "Parceira"}`}
+                          </span>
+                          <div className="flex flex-wrap items-center gap-2 text-muted-foreground mt-0.5">
+                            {waHref && rawContact && (
+                              <a
+                                href={waHref}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 text-emerald-700 hover:underline font-medium"
+                              >
+                                <IconBrandWhatsapp size={12} />
+                                <span>{rawContact}</span>
+                              </a>
+                            )}
+                            {locText && <span>{locText}</span>}
+                            {pr.vehicle_external_url && (
+                              <a
+                                href={pr.vehicle_external_url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-0.5 text-primary hover:underline font-medium"
+                              >
+                                <span>{isOlx ? "Abrir na OLX" : "Ver anúncio"}</span>
+                                <IconExternalLink size={11} />
+                              </a>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })()}
                   </td>
                   <td className="py-2 px-3">{pr.lead_name || "-"}</td>
                   <td className="py-2 px-3 text-right font-semibold tabular-nums">

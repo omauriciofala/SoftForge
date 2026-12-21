@@ -210,6 +210,7 @@ export interface CarrozVehicle {
   external_id?: string | null;
   external_url?: string | null;
   external_seller_name?: string | null;
+  external_seller_contact?: string | null;
   external_seller_type?: string | null;
   external_location?: string | null;
   last_seen_at?: string | null;
@@ -238,6 +239,10 @@ export interface CarrozLead {
   vehicle_id?: string | null;
   vehicle_label?: string | null;
   vehicle_external_url?: string | null;
+  vehicle_external_seller_name?: string | null;
+  vehicle_external_seller_contact?: string | null;
+  vehicle_external_seller_type?: string | null;
+  vehicle_external_location?: string | null;
   external_source_summary?: CarrozExternalSourceSummary | null;
   pessoa_id?: string | null;
   name: string;
@@ -257,6 +262,10 @@ export interface CarrozProposal {
   vehicle_id: string;
   vehicle_label?: string | null;
   vehicle_external_url?: string | null;
+  vehicle_external_seller_name?: string | null;
+  vehicle_external_seller_contact?: string | null;
+  vehicle_external_seller_type?: string | null;
+  vehicle_external_location?: string | null;
   external_source_summary?: CarrozExternalSourceSummary | null;
   lead_id?: string | null;
   lead_name?: string | null;
@@ -841,6 +850,30 @@ export const carrozApi = {
     return res.data?.persons || [];
   },
 };
+
+export function formatWhatsappHref(raw?: string | null): string | null {
+  const digits = (raw || "").replace(/\D/g, "");
+  if (!digits) return null;
+  const normalized =
+    digits.length === 10 || digits.length === 11 ? `55${digits}` : digits;
+  return `https://wa.me/${normalized}`;
+}
+
+export function isOlxOrigin(
+  externalUrl?: string | null,
+  externalSourceSummary?: { platform_hint?: string | null; source_url?: string | null } | null,
+  sellerType?: string | null
+): boolean {
+  const hint = (externalSourceSummary?.platform_hint || "").toLowerCase();
+  const srcUrl = (externalSourceSummary?.source_url || "").toLowerCase();
+  const extUrl = (externalUrl || "").toLowerCase();
+  return (
+    hint === "olx" ||
+    srcUrl.includes("olx.com.br") ||
+    extUrl.includes("olx.com.br") ||
+    Boolean(sellerType)
+  );
+}
 
 export function formatVehicleUpper(value?: string | null): string {
   return (value || "").toLocaleUpperCase("pt-BR");
