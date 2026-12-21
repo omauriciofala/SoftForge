@@ -68,6 +68,7 @@ build_rsync_exclude_args() {
   IFS=',' read -ra _items <<< "${csv}"
   for item in "${_items[@]}"; do
     [[ -z "${item}" ]] && continue
+    [[ "${item}" == ".git/" ]] && item=".git"
     _out_ref+=("--exclude=${item}")
   done
 }
@@ -378,12 +379,12 @@ echo " Domínio Core : ${DOMAIN} (${DEV_DIR} -> ${PROD_DIR})"
 [[ "$ALLOW_DATA_RECREATE" -eq 1 ]] && echo " Manutenção   : --allow-data-recreate ATIVA (backup + recriação de dados)"
 echo "=================================================================="
 
-if [[ ! -d "${DEV_DIR}/.git" ]]; then
+if [[ ! -e "${DEV_DIR}/.git" ]]; then
   echo "[ERRO] Repositório Dev não encontrado em ${DEV_DIR}" >&2
   exit 1
 fi
 
-if [[ ! -d "${PROD_DIR}/.git" ]]; then
+if [[ ! -e "${PROD_DIR}/.git" ]]; then
   echo "[ERRO] Repositório Produção não encontrado em ${PROD_DIR}" >&2
   exit 1
 fi
@@ -396,7 +397,7 @@ compute_target_version() {
 }
 
 SF_RSYNC_EXCLUDES=(
-  "--exclude=.git/"
+  "--exclude=.git"
   "--exclude=.env*"
   "--exclude=*.bak*"
   "--exclude=AGENTS.md"
@@ -444,11 +445,11 @@ declare -a SAT_PROMO_LINES=()
 
 while IFS=$'\t' read -r sat_slug sat_domain sat_dev sat_prod sat_verify sat_health sat_obs sat_prefix sat_diff_excl sat_rsync_excl; do
   [[ -z "${sat_domain}" ]] && continue
-  if [[ ! -d "${sat_dev}/.git" ]]; then
+  if [[ ! -e "${sat_dev}/.git" ]]; then
     echo "[ERRO] Repositório Dev do satélite ${sat_domain} não encontrado em ${sat_dev}" >&2
     exit 1
   fi
-  if [[ ! -d "${sat_prod}/.git" ]]; then
+  if [[ ! -e "${sat_prod}/.git" ]]; then
     echo "[ERRO] Repositório Produção do satélite ${sat_domain} não encontrado em ${sat_prod}" >&2
     exit 1
   fi
