@@ -184,7 +184,10 @@ async def financas_list_entries_endpoint(
         WorkspaceMember,
         Depends(require_workspace_role(WorkspaceRole.VIEWER)),
     ],
-    entry_type: str = Query(default="payable"),
+    entry_type: str = Query(
+        default="payable",
+        description="Filtro de tipo: payable | receivable | all | transfers | recurring",
+    ),
     period: str | None = Query(default=None),
     date_from: str | None = Query(default=None),
     date_to: str | None = Query(default=None),

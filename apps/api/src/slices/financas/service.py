@@ -2009,6 +2009,36 @@ async def _build_entry_rows(
 
     entry_ids = [e.id for e in entries]
     allocations_by_entry = await _load_allocations_by_entry(db, entry_ids, cat_map, cc_map)
+
+    # Mapa batched de contrapartes de transferências (evita N+1)
+    transfer_groups = sorted(
+        {
+            e.recurrence_group_id
+            for e in entries
+            if e.entry_type in ("transfer_out", "transfer_in") and e.recurrence_group_id
+        }
+    )
+    transfer_counterparts: dict[tuple[str, str], tuple[uuid.UUID | None, str | None]] = {}
+    if transfer_groups:
+        siblings = list(
+            (
+                await db.scalars(
+                    select(FinancasEntry).where(
+                        FinancasEntry.recurrence_group_id.in_(transfer_groups),
+                        FinancasEntry.entry_type.in_(("transfer_out", "transfer_in")),
+                    )
+                )
+            ).all()
+        )
+        for sib in siblings:
+            if not sib.recurrence_group_id:
+                continue
+            sib_acc = acc_map.get(sib.account_id) if sib.account_id else None
+            transfer_counterparts[(sib.recurrence_group_id, sib.entry_type)] = (
+                sib.account_id,
+                sib_acc["name"] if sib_acc else None,
+            )
+
     settlements_by_entry: dict[uuid.UUID, list[dict[str, Any]]] = {}
     if entry_ids:
         s_rows = list(
@@ -2050,6 +2080,13 @@ async def _build_entry_rows(
         pm_info = pm_map.get(e.payment_method_id) if e.payment_method_id else None
         is_overdue = e.status in ("pending", "partial") and e.due_date < today_iso
         is_due_today = e.status in ("pending", "partial") and e.due_date == today_iso
+        cp_acc_id: uuid.UUID | None = None
+        cp_acc_name: str | None = None
+        if e.entry_type in ("transfer_out", "transfer_in") and e.recurrence_group_id:
+            opp = "transfer_in" if e.entry_type == "transfer_out" else "transfer_out"
+            cp_acc_id, cp_acc_name = transfer_counterparts.get(
+                (e.recurrence_group_id, opp), (None, None)
+            )
 
         rows.append(
             {
@@ -2070,6 +2107,8 @@ async def _build_entry_rows(
                 "account_id": str(e.account_id) if e.account_id else None,
                 "account_name": acc_info["name"] if acc_info else None,
                 "account_color": acc_info["color"] if acc_info else "#06064D",
+                "counterpart_account_id": str(cp_acc_id) if cp_acc_id else None,
+                "counterpart_account_name": cp_acc_name,
                 "payment_method_id": str(e.payment_method_id) if e.payment_method_id else None,
                 "payment_method_name": pm_info["name"] if pm_info else None,
                 "competence_date": e.competence_date,
@@ -2324,13 +2363,38 @@ async def list_entries(
     await ensure_financas_defaults(db, workspace_id)
     resolved_period, date_from, date_to = _resolve_period_bounds(period, date_from, date_to)
     today_iso = date.today().isoformat()
+    et = (entry_type or "payable").strip().lower()
 
     stmt = select(FinancasEntry).where(
         FinancasEntry.workspace_id == workspace_id,
-        FinancasEntry.entry_type == entry_type,
         FinancasEntry.due_date >= date_from,
         FinancasEntry.due_date <= date_to,
     )
+    if et == "all":
+        if account_id:
+            stmt = stmt.where(
+                FinancasEntry.entry_type.in_(
+                    ("payable", "receivable", "transfer_out", "transfer_in")
+                )
+            )
+        else:
+            stmt = stmt.where(
+                FinancasEntry.entry_type.in_(("payable", "receivable", "transfer_out"))
+            )
+    elif et == "transfers":
+        if account_id:
+            stmt = stmt.where(
+                FinancasEntry.entry_type.in_(("transfer_out", "transfer_in"))
+            )
+        else:
+            stmt = stmt.where(FinancasEntry.entry_type == "transfer_out")
+    elif et == "recurring":
+        stmt = stmt.where(
+            FinancasEntry.entry_type.in_(("payable", "receivable")),
+            FinancasEntry.recurrence_type.in_(("recurring", "installment")),
+        )
+    else:
+        stmt = stmt.where(FinancasEntry.entry_type == et)
     if account_id:
         stmt = stmt.where(FinancasEntry.account_id == account_id)
     if category_id:
@@ -2414,6 +2478,7 @@ async def list_entries(
             "cancelled_count": len(cancelled_entries),
         },
         filters={
+            "entry_type": et,
             "period": resolved_period,
             "date_from": date_from,
             "date_to": date_to,
