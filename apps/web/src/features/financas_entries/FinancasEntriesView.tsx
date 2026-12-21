@@ -167,13 +167,23 @@ export const FinancasEntriesView: React.FC = () => {
   const { activeWorkspace } = useWorkspaces();
   const workspaceId = activeWorkspace?.id || "";
 
+  const initialUrlParams = useMemo(
+    () =>
+      typeof window !== "undefined"
+        ? new URLSearchParams(window.location.search)
+        : new URLSearchParams(),
+    []
+  );
+
   const [activeTab, setActiveTab] = useState<EntryTab>("all");
-  const [period, setPeriod] = useState<string>(() => new Date().toISOString().slice(0, 7));
+  const [period, setPeriod] = useState<string>(
+    () => initialUrlParams.get("period") || new Date().toISOString().slice(0, 7)
+  );
   const [statusTab, setStatusTab] = useState<string>("all");
   const [accountId, setAccountId] = useState<string>("");
   const [categoryId, setCategoryId] = useState<string>("");
   const [costCenterId, setCostCenterId] = useState<string>("");
-  const [partyId, setPartyId] = useState<string>("");
+  const [partyId, setPartyId] = useState<string>(() => initialUrlParams.get("party_id") || "");
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [showAdvancedFilters, setShowAdvancedFilters] = useState(false);
   const [detailed, setDetailed] = useState(false);
