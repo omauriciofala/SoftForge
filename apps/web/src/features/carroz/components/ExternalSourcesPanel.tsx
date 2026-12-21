@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import {
   IconBrandWhatsapp,
   IconClipboardText,
@@ -12,6 +12,7 @@ import {
   IconRobot,
   IconRss,
   IconTrash,
+  IconUpload,
   IconWorldDownload,
   IconX,
 } from "@tabler/icons-react";
@@ -146,6 +147,9 @@ export const ExternalSourcesPanel: React.FC<ExternalSourcesPanelProps> = ({
   const [assistedTarget, setAssistedTarget] = useState<CarrozExternalSource | null>(null);
   const [assistedContent, setAssistedContent] = useState("");
   const [assistedPages, setAssistedPages] = useState<string[]>([]);
+  const [assistedHtmlNotice, setAssistedHtmlNotice] = useState<string | null>(null);
+  const [assistedDiagnostic, setAssistedDiagnostic] = useState<string | null>(null);
+  const assistedFileInputRef = useRef<HTMLInputElement | null>(null);
   const [snippetCopied, setSnippetCopied] = useState(false);
   const [assistedAgent, setAssistedAgent] = useState<CarrozExternalAgentProfile>("agy");
   const [submittingAssisted, setSubmittingAssisted] = useState(false);
@@ -301,6 +305,7 @@ export const ExternalSourcesPanel: React.FC<ExternalSourcesPanelProps> = ({
       return;
     }
     setAssistedError(null);
+    setAssistedDiagnostic(null);
     setSubmittingAssisted(true);
     try {
       const isOlx = assistedTarget.platform_hint === "olx";
@@ -319,9 +324,21 @@ export const ExternalSourcesPanel: React.FC<ExternalSourcesPanelProps> = ({
         onRefresh();
         return;
       }
+      if (
+        res.dispatch_status === "completed_empty" ||
+        (isOlx && res.dispatch_status === "completed_deterministic" && (res.vehicles_processed ?? 0) === 0)
+      ) {
+        setAssistedDiagnostic(
+          res.message || "Nenhum veículo novo mantido após os filtros da OLX."
+        );
+        onRefresh();
+        return;
+      }
       setAssistedTarget(null);
       setAssistedContent("");
       setAssistedPages([]);
+      setAssistedHtmlNotice(null);
+      setAssistedDiagnostic(null);
       if (res.dispatch_status === "completed_deterministic") {
         onNotice?.(
           res.message ||
@@ -402,6 +419,8 @@ export const ExternalSourcesPanel: React.FC<ExternalSourcesPanelProps> = ({
       setAssistedTarget(created);
       setAssistedContent("");
       setAssistedPages([]);
+      setAssistedHtmlNotice(null);
+      setAssistedDiagnostic(null);
       setSnippetCopied(false);
       setAssistedAgent(created.agent_profile || "agy");
       setAssistedError(null);
@@ -423,8 +442,55 @@ export const ExternalSourcesPanel: React.FC<ExternalSourcesPanelProps> = ({
       return;
     }
     setAssistedError(null);
+    setAssistedDiagnostic(null);
     setAssistedPages((prev) => [...prev, trimmed]);
     setAssistedContent("");
+    setAssistedHtmlNotice(null);
+  };
+
+  const handleAssistedPaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    if (assistedTarget?.platform_hint !== "olx") return;
+    const pastedHtml = e.clipboardData?.getData("text/html") || "";
+    if (
+      pastedHtml.length > 300 &&
+      (pastedHtml.includes("olx.com.br") ||
+        pastedHtml.includes("autos-e-pecas") ||
+        pastedHtml.includes("R$"))
+    ) {
+      e.preventDefault();
+      setAssistedContent(pastedHtml);
+      setAssistedError(null);
+      setAssistedDiagnostic(null);
+      setAssistedHtmlNotice(
+        `HTML rico capturado no Ctrl+V (${Math.max(1, Math.round(pastedHtml.length / 1024))} KB)`
+      );
+    } else {
+      setAssistedHtmlNotice(null);
+    }
+  };
+
+  const handleAssistedFilesChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const fileList = e.target.files ? Array.from(e.target.files) : [];
+    e.target.value = "";
+    if (fileList.length === 0) return;
+    const loaded: string[] = [];
+    for (const file of fileList) {
+      try {
+        const txt = (await file.text()).trim();
+        if (txt.length >= 20) {
+          loaded.push(txt);
+        }
+      } catch {
+        // ignora leitura falhada de arquivo pontual
+      }
+    }
+    if (loaded.length === 0) {
+      setAssistedError("Nenhum arquivo válido (.html ou .json) foi lido.");
+      return;
+    }
+    setAssistedError(null);
+    setAssistedDiagnostic(null);
+    setAssistedPages((prev) => [...prev, ...loaded]);
   };
 
   const handleCopyOlxSnippet = async () => {
@@ -706,6 +772,8 @@ export const ExternalSourcesPanel: React.FC<ExternalSourcesPanelProps> = ({
                               setAssistedTarget(src);
                               setAssistedContent("");
                               setAssistedPages([]);
+                              setAssistedHtmlNotice(null);
+                              setAssistedDiagnostic(null);
                               setSnippetCopied(false);
                               setAssistedAgent(src.agent_profile || "agy");
                               setAssistedError(null);
@@ -754,6 +822,8 @@ export const ExternalSourcesPanel: React.FC<ExternalSourcesPanelProps> = ({
                                 setAssistedTarget(src);
                                 setAssistedContent("");
                                 setAssistedPages([]);
+                                setAssistedHtmlNotice(null);
+                                setAssistedDiagnostic(null);
                                 setSnippetCopied(false);
                                 setAssistedAgent(src.agent_profile || "agy");
                                 setAssistedError(null);
@@ -984,6 +1054,8 @@ export const ExternalSourcesPanel: React.FC<ExternalSourcesPanelProps> = ({
         onClose={() => {
           setAssistedTarget(null);
           setAssistedPages([]);
+          setAssistedHtmlNotice(null);
+          setAssistedDiagnostic(null);
         }}
         size="lg"
         icon={<IconClipboardText size={18} />}
@@ -1006,6 +1078,8 @@ export const ExternalSourcesPanel: React.FC<ExternalSourcesPanelProps> = ({
               onClick={() => {
                 setAssistedTarget(null);
                 setAssistedPages([]);
+                setAssistedHtmlNotice(null);
+                setAssistedDiagnostic(null);
               }}
             >
               Cancelar
@@ -1028,23 +1102,19 @@ export const ExternalSourcesPanel: React.FC<ExternalSourcesPanelProps> = ({
             </div>
           )}
 
+          {assistedDiagnostic && (
+            <div className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300">
+              {assistedDiagnostic}
+            </div>
+          )}
+
           {assistedTarget?.platform_hint === "olx" ? (
             <div className="rounded-md border border-border bg-muted/30 p-3 space-y-2 text-xs text-muted-foreground">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="font-medium text-foreground">
-                  Captação rápida na OLX (Snippet 1-clique ou F12 outerHTML):
+                  Captação sem F12 (Ctrl+A / Ctrl+C / Ctrl+V ou arquivos .html):
                 </p>
                 <div className="flex items-center gap-2">
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    className="h-7 gap-1 text-[11px]"
-                    onClick={() => void handleCopyOlxSnippet()}
-                  >
-                    <IconCopy size={12} />
-                    <span>{snippetCopied ? "Copiado!" : "Copiar Snippet"}</span>
-                  </Button>
                   {assistedTarget.source_url && (
                     <a
                       href={assistedTarget.source_url}
@@ -1059,18 +1129,39 @@ export const ExternalSourcesPanel: React.FC<ExternalSourcesPanelProps> = ({
                 </div>
               </div>
               <ol className="list-decimal list-inside space-y-0.5 text-[11px]">
-                <li>Abra a URL da OLX no navegador e filtre por cidade se desejar.</li>
                 <li>
-                  Pressione <kbd className="rounded border px-1 py-0.5 font-mono text-[10px]">F12</kbd> →
-                  aba <strong>Console</strong> → cole o Snippet copiado e aperte Enter (ou use{" "}
-                  <strong>Elements → Copy outerHTML</strong>).
+                  Clique em <strong>Abrir OLX</strong> e confira os anúncios da cidade no navegador.
                 </li>
                 <li>
-                  Para importar várias páginas seguidas, cole a página 1, clique em{" "}
-                  <strong>+ Página</strong>, avance para a página 2 na OLX, cole novamente e depois clique em{" "}
-                  <strong>Importar</strong> (reconciliação imediata).
+                  Na página da OLX, aperte{" "}
+                  <kbd className="rounded border px-1 py-0.5 font-mono text-[10px]">Ctrl + A</kbd>{" "}
+                  e{" "}
+                  <kbd className="rounded border px-1 py-0.5 font-mono text-[10px]">Ctrl + C</kbd>,
+                  volte aqui e aperte{" "}
+                  <kbd className="rounded border px-1 py-0.5 font-mono text-[10px]">Ctrl + V</kbd>{" "}
+                  (ou salve com <kbd className="rounded border px-1 py-0.5 font-mono text-[10px]">Ctrl + S</kbd>{" "}
+                  e envie em <strong>Arquivos</strong>).
+                </li>
+                <li>
+                  Para várias páginas seguidas, clique em <strong>+ Página</strong> entre cada página
+                  e depois em <strong>Importar</strong> (reconciliação imediata).
                 </li>
               </ol>
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-2">
+                <span className="text-[11px]">
+                  Opção avançada (Console F12 para capturar `__NEXT_DATA__` completo):
+                </span>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="h-7 gap-1 text-[11px]"
+                  onClick={() => void handleCopyOlxSnippet()}
+                >
+                  <IconCopy size={12} />
+                  <span>{snippetCopied ? "Copiado!" : "Copiar Snippet"}</span>
+                </Button>
+              </div>
             </div>
           ) : (
             <div className="rounded-md border border-border bg-muted/30 p-3 space-y-1.5 text-xs text-muted-foreground">
@@ -1135,22 +1226,48 @@ export const ExternalSourcesPanel: React.FC<ExternalSourcesPanelProps> = ({
                   : "Conteúdo HTML (F12) / JSON / XML"}
               </label>
               <div className="flex items-center gap-2">
+                {assistedHtmlNotice && (
+                  <span className="text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
+                    {assistedHtmlNotice}
+                  </span>
+                )}
                 {assistedContent.trim().length > 0 && (
                   <span className="text-[11px] font-mono tabular-nums text-muted-foreground">
                     {Math.max(1, Math.round(assistedContent.length / 1024))} KB colado(s)
                   </span>
                 )}
                 {assistedTarget?.platform_hint === "olx" && (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    className="h-7 gap-1 text-[11px]"
-                    onClick={handleAddAssistedPage}
-                  >
-                    <IconPlus size={12} />
-                    <span>+ Página</span>
-                  </Button>
+                  <>
+                    <input
+                      ref={assistedFileInputRef}
+                      type="file"
+                      accept=".html,.htm,.json,.txt"
+                      multiple
+                      aria-label="Selecionar arquivos HTML ou JSON da OLX"
+                      className="hidden"
+                      onChange={(e) => void handleAssistedFilesChange(e)}
+                    />
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="h-7 gap-1 text-[11px]"
+                      onClick={() => assistedFileInputRef.current?.click()}
+                    >
+                      <IconUpload size={12} />
+                      <span>Arquivos</span>
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="h-7 gap-1 text-[11px]"
+                      onClick={handleAddAssistedPage}
+                    >
+                      <IconPlus size={12} />
+                      <span>+ Página</span>
+                    </Button>
+                  </>
                 )}
               </div>
             </div>
@@ -1159,10 +1276,14 @@ export const ExternalSourcesPanel: React.FC<ExternalSourcesPanelProps> = ({
               required={assistedPages.length === 0}
               rows={8}
               value={assistedContent}
-              onChange={(e) => setAssistedContent(e.target.value)}
+              onPaste={handleAssistedPaste}
+              onChange={(e) => {
+                setAssistedContent(e.target.value);
+                setAssistedHtmlNotice(null);
+              }}
               placeholder={
                 assistedTarget?.platform_hint === "olx"
-                  ? "Cole aqui o JSON copiado pelo Snippet da OLX ou o outerHTML completo no F12..."
+                  ? "Aperte Ctrl+V aqui (após Ctrl+A e Ctrl+C na OLX) ou cole o JSON do Snippet..."
                   : "Cole aqui o outerHTML completo copiado no F12 (ou JSON/XML)..."
               }
               className="w-full rounded-md border border-input bg-background px-3 py-2 text-xs font-mono"

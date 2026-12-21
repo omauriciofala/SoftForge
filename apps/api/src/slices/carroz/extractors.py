@@ -8,6 +8,7 @@ Respeita estritamente proteções WAF/CAPTCHA (nunca tenta burlar/contornar).
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import ipaddress
 import json
 import re
@@ -178,6 +179,7 @@ class OlxExtractionStats:
     filtered_professional: int = 0
     filtered_out_of_region: int = 0
     pages_parsed: int = 0
+    sample_locations: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -2042,12 +2044,34 @@ def _extract_olx_next_data_from_html(html: str) -> dict[str, Any] | None:
 def _looks_like_olx_ad_dict(item: Any) -> bool:
     if not isinstance(item, Mapping):
         return False
-    has_id = bool(item.get("listId") or item.get("adId") or item.get("id"))
-    has_title = bool(item.get("subject") or item.get("title") or item.get("name"))
-    has_signal = any(
-        k in item for k in ("price", "priceValue", "properties", "location", "url", "images")
+    raw_url = str(item.get("url") or item.get("permalink") or "").strip().lower()
+    has_list_id = bool(item.get("listId") or item.get("adId"))
+    has_olx_url = bool(
+        raw_url and ("/autos-e-pecas/" in raw_url or _OLX_AD_ID_RE.search(raw_url))
     )
-    return bool(has_title and (has_id or has_signal))
+    has_title = bool(item.get("subject") or item.get("title"))
+    if not has_title and item.get("name") and has_list_id:
+        has_title = True
+    if not has_title or not (has_list_id or has_olx_url):
+        return False
+    has_ad_signal = any(
+        item.get(k) is not None
+        for k in ("price", "priceValue", "properties", "images", "thumbnail", "locationDetails", "professionalAd")
+    )
+    return has_ad_signal
+
+
+def _score_olx_ad_list(matched: list[dict[str, Any]]) -> int:
+    sample = matched[:10]
+    score = len(matched) * 10
+    for ad in sample:
+        if ad.get("listId") or ad.get("adId"):
+            score += 20
+        if ad.get("price") or ad.get("priceValue"):
+            score += 10
+        if ad.get("properties") or ad.get("images") or ad.get("locationDetails"):
+            score += 10
+    return score
 
 
 def _find_olx_ads_in_payload(payload: Any) -> list[dict[str, Any]]:
@@ -2069,6 +2093,9 @@ def _find_olx_ads_in_payload(payload: Any) -> list[dict[str, Any]]:
                 (page_props.get("listing") or {}).get("ads")
                 if isinstance(page_props.get("listing"), Mapping)
                 else None,
+                (page_props.get("initialData") or {}).get("ads")
+                if isinstance(page_props.get("initialData"), Mapping)
+                else None,
             )
             for candidate in direct_paths:
                 if isinstance(candidate, list):
@@ -2076,31 +2103,278 @@ def _find_olx_ads_in_payload(payload: Any) -> list[dict[str, Any]]:
                     if matched:
                         return matched
 
+    best_score = -1
+    best_ads: list[dict[str, Any]] = []
     queue: list[Any] = [payload]
     visited = 0
-    while queue and visited < 250:
+    while queue and visited < 350:
         cur = queue.pop(0)
         visited += 1
         if isinstance(cur, list):
             matched = [dict(x) for x in cur if _looks_like_olx_ad_dict(x)]
             if matched:
-                return matched
+                sc = _score_olx_ad_list(matched)
+                if sc > best_score:
+                    best_score = sc
+                    best_ads = matched
             for elem in cur[:20]:
                 if isinstance(elem, (dict, list)):
                     queue.append(elem)
         elif isinstance(cur, Mapping):
-            for key in ("ads", "adList", "listing", "items", "results", "data"):
+            for key in ("ads", "adList", "listing", "initialData", "items", "results", "data"):
                 val = cur.get(key)
                 if isinstance(val, list):
                     matched = [dict(x) for x in val if _looks_like_olx_ad_dict(x)]
                     if matched:
-                        return matched
+                        sc = _score_olx_ad_list(matched)
+                        if sc > best_score:
+                            best_score = sc
+                            best_ads = matched
                 if isinstance(val, (dict, list)):
                     queue.append(val)
             for val in cur.values():
                 if isinstance(val, (dict, list)):
                     queue.append(val)
-    return []
+    return best_ads
+
+
+_NEXT_F_PUSH_RE = re.compile(
+    r'self\.__next_f\.push\(\[\s*\d+\s*,\s*("(?:[^"\\]|\\.)*")\s*\]\)',
+    re.DOTALL,
+)
+_OLX_TIMESTAMP_RE = re.compile(
+    r"^(?:hoje|ontem|\d{1,2}\s+de\s+[a-zç]{3,10})(?:[,\s]+\d{2}:\d{2})?$",
+    re.IGNORECASE,
+)
+
+
+def _extract_olx_next_f_ads(html: str) -> list[dict[str, Any]]:
+    """Extrai anúncios OLX de payloads Next.js App Router (`self.__next_f.push`)."""
+    chunks: list[str] = []
+    for match in _NEXT_F_PUSH_RE.finditer(html or ""):
+        try:
+            decoded = json.loads(match.group(1))
+            if isinstance(decoded, str) and ("listId" in decoded or "autos-e-pecas" in decoded):
+                chunks.append(decoded)
+        except Exception:
+            continue
+    if not chunks:
+        return []
+
+    decoder = json.JSONDecoder()
+    found_ads: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
+    for chunk in chunks:
+        for key_pattern in ('"ads":', '"adList":', '{"listId"'):
+            start = 0
+            while True:
+                idx = chunk.find(key_pattern, start)
+                if idx < 0:
+                    break
+                obj_idx = idx + len(key_pattern) if key_pattern.endswith(":") else idx
+                while obj_idx < len(chunk) and chunk[obj_idx] in " \t\r\n":
+                    obj_idx += 1
+                try:
+                    parsed, end_idx = decoder.raw_decode(chunk, obj_idx)
+                except json.JSONDecodeError:
+                    start = idx + len(key_pattern)
+                    continue
+                for candidate in _find_olx_ads_in_payload(
+                    [parsed] if key_pattern == '{"listId"' else parsed
+                ):
+                    ad_id = str(
+                        candidate.get("listId")
+                        or candidate.get("adId")
+                        or _extract_olx_ad_id_from_url(str(candidate.get("url") or ""))
+                        or ""
+                    )
+                    if ad_id and ad_id not in seen_ids:
+                        seen_ids.add(ad_id)
+                        found_ads.append(candidate)
+                start = max(idx + 1, end_idx)
+    return found_ads
+
+
+def _extract_olx_location_from_lines(lines: list[str]) -> str:
+    """Identifica a linha de cidade/bairro dentro de um card OLX ignorando preço, km e hora."""
+    cleaned = [re.sub(r"\s+", " ", ln or "").strip() for ln in lines if ln and ln.strip()]
+    candidates: list[str] = []
+    for ln in reversed(cleaned):
+        low = ln.lower()
+        if len(ln) < 3 or len(ln) > 90:
+            continue
+        if "r$" in low or _KM_RE.search(ln) or _OLX_TIMESTAMP_RE.match(ln):
+            continue
+        if re.fullmatch(r"[\d\s.,/|-]+", ln):
+            continue
+        if low in ("profissional", "destaque", "turbo", "super oferta", "patrocinado", "flex", "manual", "automático", "automatico"):
+            continue
+        if " - " in ln or "," in ln or any(uf in ln.upper().split() for uf in _OLX_UF_LIST):
+            return ln
+        if not any(b in ln.upper() for b in _SORTED_BRANDS):
+            candidates.append(ln)
+    return candidates[0] if candidates else ""
+
+
+class _OlxCardBlockParser(HTMLParser):
+    """Captura containers HTML reais de cards OLX (`<section>`, `<article>`, `<li>`, `<div>`)."""
+
+    _CONTAINER_TAGS = frozenset({"section", "article", "li", "div"})
+
+    def __init__(self, page_url: str) -> None:
+        super().__init__()
+        self.page_url = page_url
+        self.candidates_by_id: dict[str, dict[str, Any]] = {}
+        self._stack: list[dict[str, Any]] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        attr_map = {k.lower(): (v or "").strip() for k, v in attrs if k}
+        if tag in self._CONTAINER_TAGS:
+            self._stack.append(
+                {
+                    "tag": tag,
+                    "ad_ids": set(),
+                    "primary_href": "",
+                    "primary_title": "",
+                    "headings": [],
+                    "lines": [],
+                    "images": [],
+                    "cur_text": [],
+                }
+            )
+        if not self._stack:
+            return
+        if tag == "a":
+            href = attr_map.get("href", "")
+            if href and not href.startswith(("#", "javascript:", "mailto:", "tel:")):
+                resolved = urljoin(self.page_url, href)
+                lower_href = resolved.lower()
+                if "olx.com.br/" in lower_href or "/autos-e-pecas/" in lower_href:
+                    ad_id = _extract_olx_ad_id_from_url(resolved)
+                    if ad_id:
+                        link_title = attr_map.get("title", "")
+                        for frame in self._stack:
+                            frame["ad_ids"].add(ad_id)
+                            if not frame["primary_href"]:
+                                frame["primary_href"] = resolved
+                            if link_title and not frame["primary_title"]:
+                                frame["primary_title"] = link_title
+        elif tag == "img":
+            raw_srcset = attr_map.get("srcset", "")
+            first_srcset = raw_srcset.split(",")[0].strip().split(" ")[0] if raw_srcset else ""
+            for cand in (
+                attr_map.get("data-src", ""),
+                attr_map.get("data-lazy-src", ""),
+                attr_map.get("data-original", ""),
+                attr_map.get("src", ""),
+                first_srcset,
+            ):
+                if cand:
+                    resolved = urljoin(self.page_url, cand)
+                    if _is_valid_photo_url(resolved):
+                        for frame in self._stack:
+                            if resolved not in frame["images"]:
+                                frame["images"].append(resolved)
+            alt = attr_map.get("alt", "")
+            if alt:
+                self._stack[-1]["headings"].append(alt)
+        elif tag in ("p", "span", "div", "li", "h1", "h2", "h3", "h4", "strong"):
+            self._flush_text_to_stack()
+
+    def _flush_text_to_stack(self) -> None:
+        if not self._stack:
+            return
+        buf = self._stack[-1]["cur_text"]
+        if not buf:
+            return
+        line = re.sub(r"\s+", " ", unescape("".join(buf))).strip()
+        buf.clear()
+        if line:
+            for frame in self._stack:
+                frame["lines"].append(line)
+
+    def handle_endtag(self, tag: str) -> None:
+        if not self._stack:
+            return
+        if tag in ("p", "span", "div", "li", "h1", "h2", "h3", "h4", "strong", "a"):
+            self._flush_text_to_stack()
+        if tag in self._CONTAINER_TAGS and self._stack[-1]["tag"] == tag:
+            frame = self._stack.pop()
+            if len(frame["ad_ids"]) == 1 and frame["primary_href"]:
+                ad_id = next(iter(frame["ad_ids"]))
+                score = len(frame["lines"]) + len(frame["images"]) * 2 + (
+                    5 if any("R$" in ln for ln in frame["lines"]) else 0
+                )
+                prev = self.candidates_by_id.get(ad_id)
+                if prev is None or score > prev["score"]:
+                    frame["score"] = score
+                    frame["ad_id"] = ad_id
+                    self.candidates_by_id[ad_id] = frame
+
+    def handle_data(self, data: str) -> None:
+        if self._stack and data:
+            self._stack[-1]["cur_text"].append(data)
+
+
+def _extract_olx_ads_from_plain_text(text: str, base_url: str) -> list[dict[str, Any]]:
+    """Fallback para texto puro colado via Ctrl+A -> Ctrl+C sem HTML."""
+    lines = [re.sub(r"\s+", " ", ln).strip() for ln in (text or "").splitlines() if ln and ln.strip()]
+    if not lines:
+        return []
+
+    price_indices = [idx for idx, ln in enumerate(lines) if _PRICE_RE.search(ln)]
+    if not price_indices:
+        return []
+
+    ads: list[dict[str, Any]] = []
+    seen_keys: set[str] = set()
+    for pos, p_idx in enumerate(price_indices):
+        prev_p = price_indices[pos - 1] if pos > 0 else -1
+        next_p = price_indices[pos + 1] if pos + 1 < len(price_indices) else len(lines)
+        start = max(prev_p + 1, p_idx - 3)
+        end = min(next_p, p_idx + 6)
+        block_lines = lines[start:end]
+        joined = " · ".join(block_lines)
+
+        has_vehicle_signal = bool(
+            _YEAR_SINGLE_RE.search(joined)
+            or _KM_RE.search(joined)
+            or any(b in joined.upper() for b in _SORTED_BRANDS)
+        )
+        if not has_vehicle_signal:
+            continue
+
+        title = ""
+        for cand in block_lines[: max(1, p_idx - start + 1)]:
+            if _PRICE_RE.search(cand) or _OLX_TIMESTAMP_RE.match(cand) or _KM_RE.search(cand):
+                continue
+            if any(b in cand.upper() for b in _SORTED_BRANDS) or len(cand) >= 8:
+                title = cand
+                break
+        if not title:
+            continue
+
+        price_cents = _parse_price_cents(lines[p_idx])
+        loc_line = _extract_olx_location_from_lines(block_lines)
+        stable_key = hashlib.sha1(f"{title}|{price_cents}|{loc_line}".encode()).hexdigest()[:12]
+        if stable_key in seen_keys:
+            continue
+        seen_keys.add(stable_key)
+        is_prof = any(
+            tok in joined.lower() for tok in ("profissional", "concessionária", "concessionaria", "loja oficial")
+        )
+        ads.append(
+            {
+                "listId": f"txt-{stable_key}",
+                "subject": title,
+                "price": price_cents / 100 if price_cents > 0 else 0,
+                "url": base_url,
+                "location": loc_line,
+                "professionalAd": is_prof,
+                "rawText": joined,
+            }
+        )
+    return ads
 
 
 def _extract_olx_ad_id_from_url(url: str | None) -> str | None:
@@ -2170,44 +2444,43 @@ def _collect_olx_raw_ads_from_block(
         if next_ads:
             return next_ads, base_url
 
-    # Fallback para cards HTML da OLX quando __NEXT_DATA__ não estiver presente
-    parser = _AnchorCardParser(base_url)
+    next_f_ads = _extract_olx_next_f_ads(text)
+    if next_f_ads:
+        return next_f_ads, base_url
+
+    # Fallback para containers HTML reais da OLX (section/article/li/div)
+    block_parser = _OlxCardBlockParser(base_url)
     try:
-        parser.feed(text)
-        parser.close()
+        block_parser.feed(text)
+        block_parser.close()
     except Exception:
         pass
 
     fallback_ads: list[dict[str, Any]] = []
-    seen_urls: set[str] = set()
-    for card in parser.cards:
-        href = str(card.get("href") or "").strip()
-        if not href or href in seen_urls:
-            continue
-        lower_href = href.lower()
-        if "olx.com.br/" not in lower_href or "/autos-e-pecas/" not in lower_href:
-            continue
-        ad_id = _extract_olx_ad_id_from_url(href)
-        if not ad_id:
-            continue
-        texts = [t for t in (card.get("texts") or []) if t]
-        combined = " · ".join(texts)
+    for ad_id, card in block_parser.candidates_by_id.items():
+        href = str(card.get("primary_href") or "").strip()
+        lines = [ln for ln in (card.get("lines") or []) if ln]
+        combined = " · ".join(lines)
         price_cents = _parse_price_cents(combined)
         if price_cents <= 0 and not _YEAR_SINGLE_RE.search(combined):
             continue
-        seen_urls.add(href)
-        title = str(card.get("title") or "").strip()
+
+        title = str(card.get("primary_title") or "").strip()
         if not title:
-            for t in texts:
-                if not _PRICE_RE.search(t) and len(t) >= 5:
-                    title = t
+            for ln in lines:
+                if (
+                    not _PRICE_RE.search(ln)
+                    and not _KM_RE.search(ln)
+                    and not _OLX_TIMESTAMP_RE.match(ln)
+                    and len(ln) >= 5
+                ):
+                    title = ln
                     break
-        loc_text = ""
-        for t in reversed(texts):
-            if " - " in t or "," in t or any(uf in t.upper().split() for uf in _OLX_UF_LIST):
-                loc_text = t
-                break
-        is_prof = any(tok in combined.lower() for tok in ("profissional", "concessionária", "concessionaria"))
+        loc_text = _extract_olx_location_from_lines(lines)
+        is_prof = any(
+            tok in combined.lower()
+            for tok in ("profissional", "concessionária", "concessionaria", "loja oficial")
+        )
         fallback_ads.append(
             {
                 "listId": ad_id,
@@ -2220,7 +2493,15 @@ def _collect_olx_raw_ads_from_block(
                 "rawText": combined,
             }
         )
-    return fallback_ads, base_url
+    if fallback_ads:
+        return fallback_ads, base_url
+
+    if "<html" not in text[:512].lower() and "<div" not in text[:512].lower() and "<section" not in text[:512].lower():
+        plain_ads = _extract_olx_ads_from_plain_text(text, base_url)
+        if plain_ads:
+            return plain_ads, base_url
+
+    return [], base_url
 
 
 def _is_olx_professional_ad(ad: Mapping[str, Any]) -> bool:
@@ -2277,9 +2558,14 @@ def _extract_olx_location(ad: Mapping[str, Any]) -> tuple[str | None, str | None
         if city or state_uf:
             return city, neighborhood, state_uf
 
-    raw_str = str(loc if isinstance(loc, str) else ad.get("locationText") or "").strip()
+    raw_str = str(
+        loc if isinstance(loc, str) else ad.get("locationText") or ad.get("municipality") or ""
+    ).strip()
     if not raw_str:
-        return None, None, None
+        top_city = str(ad.get("city") or ad.get("municipality") or "").strip() or None
+        top_neigh = str(ad.get("neighbourhood") or ad.get("neighborhood") or "").strip() or None
+        top_uf = str(ad.get("uf") or ad.get("state") or "").strip().upper()[:2] or None
+        return top_city, top_neigh, top_uf
 
     state_uf = None
     uf_match = re.search(r"(?:^|[,\-\s/])([A-Z]{2})\s*$", raw_str.upper())
@@ -2287,7 +2573,7 @@ def _extract_olx_location(ad: Mapping[str, Any]) -> tuple[str | None, str | None
         state_uf = uf_match.group(1)
         raw_str = raw_str[: uf_match.start()].strip(" ,-/")
 
-    parts = [p.strip() for p in re.split(r"[,·]+", raw_str) if p.strip()]
+    parts = [p.strip() for p in re.split(r"[,·|\-]+", raw_str) if p.strip()]
     city = parts[0] if parts else None
     neighborhood = parts[1] if len(parts) > 1 else None
     return city, neighborhood, state_uf
@@ -2295,6 +2581,7 @@ def _extract_olx_location(ad: Mapping[str, Any]) -> tuple[str | None, str | None
 
 def _matches_olx_region(
     city: str | None,
+    neighborhood: str | None,
     state_uf: str | None,
     target_state: str | None,
     target_cities: list[str],
@@ -2305,10 +2592,21 @@ def _matches_olx_region(
         return False
     if not target_cities:
         return True
-    if not city:
+    geo_candidates = [
+        _norm_geo_text(val) for val in (city, neighborhood) if val and _norm_geo_text(val)
+    ]
+    if not geo_candidates:
         return False
-    norm_ad_city = _norm_geo_text(city)
-    return any(norm_ad_city == tc or norm_ad_city.startswith(f"{tc} ") for tc in target_cities)
+    for norm_val in geo_candidates:
+        if any(norm_val == tc or norm_val.startswith(f"{tc} ") for tc in target_cities):
+            return True
+    return False
+
+
+_OLX_THUMB_UPGRADE_RE = re.compile(
+    r"^(https?://img\.olx\.com\.br)/thumbs\d*x\d*/(.+)$",
+    re.IGNORECASE,
+)
 
 
 def _extract_olx_properties_map(raw_props: Any) -> dict[str, str]:
@@ -2419,6 +2717,14 @@ def _normalize_olx_ad_to_item(
                 cand = str(img_entry or "").strip()
             if cand:
                 resolved = urljoin(base_url, cand)
+                up_match = _OLX_THUMB_UPGRADE_RE.match(resolved)
+                if up_match:
+                    upgraded = f"{up_match.group(1)}/images/{up_match.group(2)}"
+                    if _is_valid_photo_url(upgraded) and upgraded not in seen_photos:
+                        seen_photos.add(upgraded)
+                        photos.append(upgraded)
+                        if len(photos) >= 12:
+                            break
                 if _is_valid_photo_url(resolved) and resolved not in seen_photos:
                     seen_photos.add(resolved)
                     photos.append(resolved)
@@ -2510,7 +2816,11 @@ def extract_olx_catalog_from_contents(
                 continue
 
             city, neighborhood, state_uf = _extract_olx_location(ad)
-            if not _matches_olx_region(city, state_uf, target_state, target_cities):
+            if len(stats.sample_locations) < 5:
+                loc_sample = " / ".join(p for p in (city, neighborhood, state_uf) if p) or "(vazio)"
+                if loc_sample not in stats.sample_locations:
+                    stats.sample_locations.append(loc_sample)
+            if not _matches_olx_region(city, neighborhood, state_uf, target_state, target_cities):
                 stats.filtered_out_of_region += 1
                 continue
 
