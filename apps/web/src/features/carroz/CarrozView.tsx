@@ -485,7 +485,7 @@ export const CarrozView: React.FC<CarrozViewProps> = ({
                           >
                             Custos
                           </ActionMenuItem>
-                          {veh.status !== "sold" && (
+                          {isVehicleOwnStock(veh) && veh.status !== "sold" && (
                             <ActionMenuItem
                               icon={<IconCash size={14} />}
                               onClick={() => {
