@@ -13,6 +13,8 @@ import {
   IconMapPin,
   IconPaperclip,
   IconPhone,
+  IconQrcode,
+  IconReceipt,
   IconSearch,
   IconShieldCheck,
   IconSparkles,
@@ -23,6 +25,7 @@ import {
   IconX,
 } from "@tabler/icons-react";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
+import { useRouter } from "@/core/router";
 import { Button } from "@/components/ui/button";
 import { ClearableInput } from "@/components/ui/clearable-input";
 import { MaskedInput } from "@/components/ui/masked-input";
@@ -58,6 +61,7 @@ import {
   type PersonUserAccessFeedback,
 } from "./PersonUserAccessModal";
 import { PersonFinancialAccountsSection } from "./PersonFinancialAccountsSection";
+import { PersonFinancialStatementSection } from "./PersonFinancialStatementSection";
 
 export type PersonModalTab = "main" | "documents" | "contact" | "address" | "financial";
 
@@ -271,7 +275,10 @@ export const PersonFormModal: React.FC<PersonFormModalProps> = ({
   onUserAccessChanged,
   onFeedback,
 }) => {
+  const { navigate } = useRouter();
   const [activeTab, setActiveTab] = useState<PersonModalTab>(initialTab);
+  const [financialSubTab, setFinancialSubTab] = useState<"statement" | "accounts">("statement");
+  const [financialSubModalOpen, setFinancialSubModalOpen] = useState(false);
   const [form, setForm] = useState<PersonFormState>(() =>
     person ? personToForm(person) : makeEmptyPersonForm(presetRole)
   );
@@ -377,6 +384,8 @@ export const PersonFormModal: React.FC<PersonFormModalProps> = ({
 
     const seq = ++loadSeqRef.current;
     setActiveTab(initialTab);
+    setFinancialSubTab("statement");
+    setFinancialSubModalOpen(false);
     setLocalFeedback(null);
     setLinkExistingOpen(false);
 
@@ -764,7 +773,12 @@ export const PersonFormModal: React.FC<PersonFormModalProps> = ({
         onClose={onClose}
         size="full"
         allowFullscreenToggle={false}
-        closeOnEsc={!userAccessPerson && !personAttachmentModalOpen && !inviteModalOpen}
+        closeOnEsc={
+          !userAccessPerson &&
+          !personAttachmentModalOpen &&
+          !inviteModalOpen &&
+          !financialSubModalOpen
+        }
         icon={<IconUser size={18} />}
         title={modalTitle}
         subtitle="Cadastro Único Mestre sincronizado automaticamente com Finanças e Conversa."
@@ -1926,23 +1940,86 @@ export const PersonFormModal: React.FC<PersonFormModalProps> = ({
               )}
 
               {activeTab === "financial" && (
-                <div className="rounded-xl border border-border bg-card p-4 space-y-4">
-                  <div className="flex items-center gap-2 text-xs font-bold text-foreground border-b border-border pb-2">
-                    <IconCurrencyDollar size={16} className="text-primary" />
-                    <span>Chaves PIX & Contas Bancárias (1:N)</span>
-                  </div>
-                  {workspaceId && (form.id || personId) ? (
-                    <PersonFinancialAccountsSection
-                      workspaceId={workspaceId}
-                      personId={(form.id || personId) as string}
-                      canEdit={currentUserRole !== "viewer"}
-                    />
-                  ) : (
-                    <div className="rounded-lg border border-border bg-muted/20 p-4 text-xs text-muted-foreground">
-                      Salve o cadastro principal da Pessoa primeiro para gerenciar Chaves PIX e Contas Bancárias.
+                workspaceId && (form.id || personId) ? (
+                  <div
+                    className="grid grid-cols-1 md:grid-cols-[210px_minmax(0,1fr)] gap-4 items-start"
+                    data-testid="person-financial-layout"
+                  >
+                    <aside
+                      aria-label="Menu Financeiro"
+                      className="rounded-xl border border-border bg-card p-2.5 space-y-1 md:sticky md:top-0"
+                    >
+                      <div className="px-2.5 pt-1 pb-1.5 text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+                        Financeiro
+                      </div>
+                      <button
+                        type="button"
+                        data-testid="person-financial-nav-statement"
+                        onClick={() => setFinancialSubTab("statement")}
+                        className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] transition-colors ${
+                          financialSubTab === "statement"
+                            ? "bg-primary/10 text-primary font-semibold"
+                            : "text-muted-foreground hover:bg-muted/60 hover:text-foreground"
+                        }`}
+                      >
+                        <IconReceipt size={15} className="shrink-0" />
+                        <span>Extrato</span>
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="person-financial-nav-accounts"
+                        onClick={() => setFinancialSubTab("accounts")}
+                        className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] transition-colors ${
+                          financialSubTab === "accounts"
+                            ? "bg-primary/10 text-primary font-semibold"
+                            : "text-muted-foreground hover:bg-muted/60 hover:text-foreground"
+                        }`}
+                      >
+                        <IconQrcode size={15} className="shrink-0" />
+                        <span>Contas &amp; PIX</span>
+                      </button>
+                    </aside>
+
+                    <div className="min-w-0">
+                      {financialSubTab === "statement" ? (
+                        <PersonFinancialStatementSection
+                          workspaceId={workspaceId}
+                          personId={(form.id || personId) as string}
+                          personName={form.name || loadedPerson?.name || undefined}
+                          canEdit={currentUserRole !== "viewer"}
+                          onNavigateToFinancas={(path) => {
+                            onClose();
+                            navigate(path);
+                          }}
+                          onSubModalOpenChange={setFinancialSubModalOpen}
+                          onChanged={() => void onUserAccessChanged?.()}
+                        />
+                      ) : (
+                        <div className="rounded-xl border border-border bg-card p-4 space-y-4">
+                          <div className="flex items-center gap-2 text-xs font-bold text-foreground border-b border-border pb-2">
+                            <IconCurrencyDollar size={16} className="text-primary" />
+                            <span>Chaves PIX &amp; Contas Bancárias (1:N)</span>
+                          </div>
+                          <PersonFinancialAccountsSection
+                            workspaceId={workspaceId}
+                            personId={(form.id || personId) as string}
+                            canEdit={currentUserRole !== "viewer"}
+                          />
+                        </div>
+                      )}
                     </div>
-                  )}
-                </div>
+                  </div>
+                ) : (
+                  <div className="rounded-xl border border-border bg-card p-4 space-y-4">
+                    <div className="flex items-center gap-2 text-xs font-bold text-foreground border-b border-border pb-2">
+                      <IconCurrencyDollar size={16} className="text-primary" />
+                      <span>Financeiro</span>
+                    </div>
+                    <div className="rounded-lg border border-border bg-muted/20 p-4 text-xs text-muted-foreground">
+                      Salve o cadastro principal da Pessoa primeiro para consultar o Extrato financeiro e gerenciar Chaves PIX e Contas Bancárias.
+                    </div>
+                  </div>
+                )
               )}
             </>
           )}
