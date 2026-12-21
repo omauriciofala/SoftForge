@@ -428,7 +428,24 @@ export const CarrozProposalsPanel: React.FC<ProposalsPanelProps> = ({
               </tr>
             </thead>
             <tbody>
-              {filtered.map((pr) => (
+              {filtered.map((pr) => {
+                const matchedVeh = vehicles.find((v) => v.id === pr.vehicle_id);
+                const ownStock = matchedVeh
+                  ? typeof matchedVeh.is_own_stock === "boolean"
+                    ? matchedVeh.is_own_stock
+                    : !matchedVeh.external_source_id ||
+                      Boolean(matchedVeh.external_source_summary?.is_own_stock)
+                  : pr.external_source_summary
+                    ? Boolean(pr.external_source_summary.is_own_stock)
+                    : !isOlxOrigin(
+                        pr.vehicle_external_url,
+                        pr.external_source_summary,
+                        pr.vehicle_external_seller_type
+                      ) &&
+                      !pr.vehicle_external_url &&
+                      !pr.vehicle_external_seller_contact;
+                const canSell = ownStock && matchedVeh?.status !== "sold";
+                return (
                 <tr key={pr.id} className="border-b border-border/60 last:border-0">
                   <td className="py-2 px-3 font-medium">
                     <div className="uppercase">
@@ -496,12 +513,14 @@ export const CarrozProposalsPanel: React.FC<ProposalsPanelProps> = ({
                   </td>
                   <td className="py-2 px-3 text-right">
                     <ActionMenu>
-                      <ActionMenuItem
-                        icon={<IconCash size={14} />}
-                        onClick={() => onSellFromProposal(pr)}
-                      >
-                        Vender
-                      </ActionMenuItem>
+                      {canSell && (
+                        <ActionMenuItem
+                          icon={<IconCash size={14} />}
+                          onClick={() => onSellFromProposal(pr)}
+                        >
+                          Vender
+                        </ActionMenuItem>
+                      )}
                       <ActionMenuItem
                         icon={<IconCheck size={14} />}
                         onClick={() => void handleStatusChange(pr.id, "accepted")}
@@ -518,7 +537,8 @@ export const CarrozProposalsPanel: React.FC<ProposalsPanelProps> = ({
                     </ActionMenu>
                   </td>
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
           </table>
         )}

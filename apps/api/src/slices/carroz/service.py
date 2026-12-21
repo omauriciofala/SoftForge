@@ -1259,6 +1259,15 @@ async def close_vehicle_sale(
     req: CarrozSaleCreate,
 ) -> CarrozSaleResponse:
     vehicle = await _load_vehicle_or_404(session, workspace_id, vehicle_id)
+    is_own_stock = vehicle.external_source_id is None or bool(
+        vehicle.external_source and vehicle.external_source.is_own_stock
+    )
+    if not is_own_stock:
+        raise AppException(
+            message="Só é possível fechar venda de veículos do estoque próprio.",
+            status_code=422,
+            code="EXTERNAL_VEHICLE_SALE_NOT_ALLOWED",
+        )
     if vehicle.status == "sold":
         raise AppException(
             message="Este veículo já foi vendido.",

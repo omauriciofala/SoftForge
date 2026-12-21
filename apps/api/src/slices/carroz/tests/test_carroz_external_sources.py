@@ -300,7 +300,7 @@ async def test_carroz_external_sources_batch_mcp_photos_reconcile_and_privacy(
     assert lead_row["external_source_summary"]["whatsapp"] == "5599911112222"
     assert lead_row["vehicle_external_url"] == "https://pcarveiculos.com.br/Veiculos/toyota-hilux-9001"
 
-    # 7. Fechamento de venda de intermediação com comissão fixa e custo 0
+    # 7. Veículos de vitrine externa parceira (is_own_stock=False) NÃO podem fechar venda
     sell_resp = await client.post(
         f"/api/v1/workspaces/{ws_id_str}/carroz/vehicles/{veh1_id}/sell",
         json={
@@ -313,10 +313,8 @@ async def test_carroz_external_sources_batch_mcp_photos_reconcile_and_privacy(
         },
         headers=headers,
     )
-    assert sell_resp.status_code == 201
-    sell_data = sell_resp.json()
-    assert sell_data["total_cost_cents"] == 0
-    assert sell_data["commission_cents"] == 450000
+    assert sell_resp.status_code == 422
+    assert sell_resp.json()["error"] == "EXTERNAL_VEHICLE_SALE_NOT_ALLOWED"
 
 
 @pytest.mark.asyncio
@@ -3189,6 +3187,20 @@ async def test_carroz_olx_extracts_seller_contact_exposes_in_leads_proposals_and
     assert prop_data["vehicle_external_seller_contact"] == "(99) 98123-4567"
     assert prop_data["vehicle_external_seller_type"] == "private"
     assert "Imperatriz" in (prop_data["vehicle_external_location"] or "")
+
+    # Veículo importado da OLX NÃO pode fechar venda no sistema
+    olx_sell_res = await client.post(
+        f"/api/v1/workspaces/{ws_id_str}/carroz/vehicles/{corolla_id}/sell",
+        json={
+            "buyer_name": "Comprador Teste",
+            "buyer_phone": "99988887777",
+            "sale_price_cents": 11500000,
+            "payment_method": "pix",
+        },
+        headers=headers,
+    )
+    assert olx_sell_res.status_code == 422
+    assert olx_sell_res.json()["error"] == "EXTERNAL_VEHICLE_SALE_NOT_ALLOWED"
 
     # Privacidade na vitrine pública: nunca expõe external_url ou contato do anunciante
     pub_detail = await carroz_service.get_public_store_detail(db_session, store_slug)
