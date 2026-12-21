@@ -257,6 +257,55 @@ describe("Carroz — App Interno SoftForge (sf-design) e Moderação Global SaaS
     expect(versionInput.value).toBe("1.3 FLEX");
   });
 
+  it("VehicleFormDrawer realiza fluxo FIPE em 4 passos (Marca -> Modelo -> Ano -> Detalhes)", async () => {
+    vi.spyOn(carrozApi, "getFipeBrands").mockResolvedValue([{ nome: "Fiat", valor: "21" }]);
+    const modelsSpy = vi
+      .spyOn(carrozApi, "getFipeModels")
+      .mockResolvedValue([{ modelo: "Palio 1.0 Economy Fire Flex", valor: "4828" }]);
+    const yearsSpy = vi
+      .spyOn(carrozApi, "getFipeYears")
+      .mockResolvedValue([{ nome: "2009 Flex", valor: "2009-5" }]);
+    const detailsSpy = vi.spyOn(carrozApi, "getFipeDetails").mockResolvedValue({
+      valor: "R$ 23.697,00",
+      marca: "Fiat",
+      modelo: "Palio 1.0 Economy Fire Flex",
+      ano_modelo: 2009,
+      combustivel: "Flex",
+      codigo_fipe: "001267-0",
+      mes_referencia: "dezembro de 2026",
+      price_cents: 2369700,
+      source: "parallelum",
+    });
+
+    renderWithProviders(
+      <VehicleFormDrawer
+        open={true}
+        workspaceId="ws-carroz-1"
+        vehicle={null}
+        onClose={vi.fn()}
+        onSaved={vi.fn()}
+      />
+    );
+
+    const brandTrigger = await screen.findByText("Marca FIPE...");
+    fireEvent.click(brandTrigger);
+    fireEvent.click(await screen.findByText("FIAT"));
+    await waitFor(() => expect(modelsSpy).toHaveBeenCalledWith("carros", "21"));
+
+    fireEvent.click(await screen.findByText("Modelo FIPE..."));
+    fireEvent.click(await screen.findByText("PALIO 1.0 ECONOMY FIRE FLEX"));
+    await waitFor(() => expect(yearsSpy).toHaveBeenCalledWith("carros", "21", "4828"));
+
+    fireEvent.click(await screen.findByText("Ano FIPE..."));
+    fireEvent.click(await screen.findByText("2009 Flex"));
+    await waitFor(() => expect(detailsSpy).toHaveBeenCalledWith("carros", "21", "4828", "2009-5"));
+
+    await waitFor(() => {
+      expect(screen.getByDisplayValue("001267-0")).toBeInTheDocument();
+      expect(screen.getByText(/23\.697,00/)).toBeInTheDocument();
+    });
+  });
+
   it("renderiza aba Vitrines Externas, cadastro em lote, Importação Assistida WAF e Garagem de Origem nos leads", async () => {
     vi.spyOn(carrozApi, "getStore").mockResolvedValue({
       id: "st-1",
