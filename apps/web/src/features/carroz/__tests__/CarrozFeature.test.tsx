@@ -1081,4 +1081,126 @@ describe("Carroz — App Interno SoftForge (sf-design) e Moderação Global SaaS
       expect(screen.getByText(/Importação OLX concluída \(2 página\(s\)\)/i)).toBeInTheDocument();
     });
   });
+
+  it("captura text/html automaticamente no Ctrl+V, aceita upload de arquivo e exibe diagnóstico completed_empty na modal OLX", async () => {
+    vi.spyOn(carrozApi, "getStore").mockResolvedValue({
+      id: "st-1",
+      workspace_id: "ws-carroz-1",
+      name: "Prime Motors",
+      slug: "prime-motors",
+      status: "active",
+      is_marketplace_visible: true,
+      created_at: "2026-12-14T10:00:00Z",
+      updated_at: "2026-12-14T10:00:00Z",
+    });
+    vi.spyOn(carrozApi, "listVehicles").mockResolvedValue([]);
+    vi.spyOn(carrozApi, "listLeads").mockResolvedValue([]);
+    vi.spyOn(carrozApi, "listProposals").mockResolvedValue([]);
+    vi.spyOn(carrozApi, "listSales").mockResolvedValue([]);
+    vi.spyOn(carrozApi, "listExternalSources").mockResolvedValue([
+      {
+        id: "src-olx-itz",
+        workspace_id: "ws-carroz-1",
+        store_id: "st-1",
+        source_url:
+          "https://www.olx.com.br/autos-e-pecas/carros-vans-e-utilitarios/estado-ma/regiao-de-imperatriz/imperatriz?f=p",
+        platform_hint: "olx",
+        name: "OLX — Imperatriz (MA)",
+        city: "Imperatriz",
+        state: "MA",
+        olx_seller_filter: "private",
+        sync_status: "pending" as const,
+        vehicles_count: 0,
+        is_own_stock: false,
+        auto_sync_daily: false,
+        agent_profile: "agy" as const,
+        created_at: "2026-12-21T08:00:00Z",
+        updated_at: "2026-12-21T08:00:00Z",
+      },
+    ]);
+
+    const assistedSpy = vi
+      .spyOn(carrozApi, "assistedImportExternalSource")
+      .mockResolvedValue({
+        dispatch_status: "completed_empty",
+        sync_engine: "assisted",
+        vehicles_processed: 0,
+        marked_sold: 0,
+        photos_added: 0,
+        filtered_professional: 4,
+        filtered_out_of_region: 2,
+        filtered_duplicates: 0,
+        message:
+          "Nenhum veículo importado (Lidos: 6 · Profissionais: 4 · Fora da região: 2 · Duplicados de garagens: 0).",
+        source: {
+          id: "src-olx-itz",
+          workspace_id: "ws-carroz-1",
+          store_id: "st-1",
+          source_url:
+            "https://www.olx.com.br/autos-e-pecas/carros-vans-e-utilitarios/estado-ma/regiao-de-imperatriz/imperatriz?f=p",
+          platform_hint: "olx",
+          name: "OLX — Imperatriz (MA)",
+          sync_status: "synced",
+          vehicles_count: 0,
+          auto_sync_daily: false,
+          agent_profile: "agy",
+          created_at: "2026-12-21T08:00:00Z",
+          updated_at: "2026-12-21T08:30:00Z",
+        },
+      });
+
+    renderWithProviders(<CarrozView />, "/carroz/painel");
+    const extTabs = await screen.findAllByRole("button", { name: "Vitrines Externas" });
+    fireEvent.click(extTabs[0]);
+
+    const row = (await screen.findByText("OLX — Imperatriz (MA)")).closest("tr");
+    expect(row).not.toBeNull();
+    const rowButtons = row!.querySelectorAll("button");
+    fireEvent.click(rowButtons[rowButtons.length - 1]);
+
+    fireEvent.click(await screen.findByRole("button", { name: /Importar OLX \(Assistida\)/i }));
+
+    const textInput = (await screen.findByLabelText(/Conteúdo Snippet/i)) as HTMLTextAreaElement;
+    const richHtml = `<section class="olx-adcard"><a href="https://ma.olx.com.br/autos-e-pecas/onix-12345678">${"x".repeat(
+      260
+    )}</a><span>R$ 65.000</span><span>Imperatriz, Centro</span></section>`;
+
+    fireEvent.paste(textInput, {
+      clipboardData: {
+        getData: (fmt: string) => (fmt === "text/html" ? richHtml : "Onix R$ 65.000"),
+      },
+    });
+
+    await waitFor(() => {
+      expect(textInput.value).toBe(richHtml);
+      expect(screen.getByText(/HTML rico capturado no Ctrl\+V/i)).toBeInTheDocument();
+    });
+
+    // Upload de arquivo .html adiciona na fila de páginas
+    const fileInput = screen.getByLabelText(
+      /Selecionar arquivos HTML ou JSON da OLX/i
+    ) as HTMLInputElement;
+    const htmlFileContent =
+      '<html><body><a href="https://ma.olx.com.br/autos-e-pecas/hb20-87654321">HB20</a> R$ 58.000 Imperatriz</body></html>';
+    const htmlFile = new File([htmlFileContent], "olx-p2.html", { type: "text/html" });
+    Object.defineProperty(htmlFile, "text", {
+      value: vi.fn().mockResolvedValue(htmlFileContent),
+    });
+    fireEvent.change(fileInput, { target: { files: [htmlFile] } });
+
+    await waitFor(() => {
+      expect(screen.getByText(/Pág\. 1/i)).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /^Importar$/i }));
+
+    await waitFor(() => {
+      expect(assistedSpy).toHaveBeenCalledWith("ws-carroz-1", "src-olx-itz", {
+        raw_contents: [htmlFileContent, richHtml],
+        agent_profile: "agy",
+      });
+      // Modal permanece aberto exibindo o diagnóstico quando 0 veículos foram mantidos
+      expect(screen.getByText(/Nenhum veículo importado \(Lidos: 6/i)).toBeInTheDocument();
+    });
+  });
 });

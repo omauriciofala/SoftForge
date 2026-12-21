@@ -2862,6 +2862,198 @@ async def test_carroz_olx_source_dedup_3_layers_reconcile_and_continuous_prevale
     assert olx_nivus["external_location"] == "Imperatriz · Centro"
 
 
+def test_carroz_olx_extractor_avoids_metadata_false_positives_and_parses_html_sections_and_plaintext() -> None:
+    """XTR-B35: Evita falsos positivos em __NEXT_DATA__, lê __next_f, cards <section> HTML e texto puro."""
+    # 1. __NEXT_DATA__ com lista de categorias/regiões ANTES dos anúncios reais
+    noisy_next_data = {
+        "props": {
+            "pageProps": {
+                "categories": [
+                    {"id": 1020, "name": "Carros, vans e utilitários", "url": "/autos-e-pecas/carros-vans-e-utilitarios"},
+                    {"id": 2020, "name": "Motos", "url": "/autos-e-pecas/motos"},
+                ],
+                "nestedResults": {
+                    "items": [
+                        {
+                            "listId": 8801001,
+                            "subject": "Fiat Strada Freedom 1.3 2023",
+                            "price": "R$ 94.500",
+                            "url": "https://ma.olx.com.br/regiao-de-imperatriz/autos-e-pecas/strada-8801001",
+                            "professionalAd": False,
+                            "locationDetails": {
+                                "municipality": "Imperatriz",
+                                "neighbourhood": "Centro",
+                                "uf": "MA",
+                            },
+                            "properties": [
+                                {"name": "regdate", "value": "2023"},
+                                {"name": "mileage", "value": "18000"},
+                            ],
+                            "images": [{"original": "https://img.olx.com.br/thumbs256x256/88/8801001.jpg"}],
+                        }
+                    ]
+                },
+            }
+        }
+    }
+    html_noisy = f"<html><body><script id='__NEXT_DATA__' type='application/json'>{json.dumps(noisy_next_data)}</script></body></html>"
+    res_noisy, stats_noisy = carroz_extractors.extract_olx_catalog_from_contents(
+        [html_noisy],
+        "https://www.olx.com.br/autos-e-pecas/carros-vans-e-utilitarios/estado-ma/regiao-de-imperatriz/imperatriz?f=p",
+        target_state="MA",
+        target_city_spec="Imperatriz",
+        seller_filter="private",
+    )
+    assert stats_noisy.raw_ads_found == 1
+    assert len(res_noisy.vehicles) == 1
+    assert res_noisy.vehicles[0].external_id == "olx-8801001"
+    assert res_noisy.vehicles[0].photo_urls[0] == "https://img.olx.com.br/images/88/8801001.jpg"
+
+    # 2. Next.js App Router (self.__next_f.push) sem __NEXT_DATA__
+    next_f_payload = json.dumps(
+        {
+            "ads": [
+                {
+                    "listId": 8802002,
+                    "subject": "Toyota Corolla XEi 2.0 2021",
+                    "price": "R$ 114.900",
+                    "url": "https://ma.olx.com.br/regiao-de-imperatriz/autos-e-pecas/corolla-8802002",
+                    "professionalAd": False,
+                    "location": {"municipality": "Imperatriz", "neighbourhood": "Bacuri", "uf": "MA"},
+                    "properties": [{"name": "regdate", "value": "2021"}, {"name": "mileage", "value": "41000"}],
+                }
+            ]
+        }
+    )
+    html_next_f = f"<script>self.__next_f.push([1, {json.dumps(next_f_payload)}])</script>"
+    res_nf, stats_nf = carroz_extractors.extract_olx_catalog_from_contents(
+        [html_next_f],
+        "https://www.olx.com.br/autos-e-pecas/carros-vans-e-utilitarios/estado-ma/regiao-de-imperatriz/imperatriz?f=p",
+        target_state="MA",
+        target_city_spec="Imperatriz",
+    )
+    assert stats_nf.raw_ads_found == 1
+    assert res_nf.vehicles[0].external_id == "olx-8802002"
+    assert res_nf.vehicles[0].brand == "TOYOTA"
+
+    # 3. HTML real copiado via Ctrl+A/C/V (cards <section> onde <a> envolve só título/foto e preço/local estão fora do <a>)
+    html_cards = """
+    <html><body>
+      <main>
+        <section class="olx-adcard">
+          <a href="https://ma.olx.com.br/regiao-de-imperatriz/autos-e-pecas/honda-civic-lx-2020-8803003">
+            <img src="https://img.olx.com.br/thumbs256x256/30/8803003.jpg" />
+            <h2>Honda Civic LX 2.0 2020</h2>
+          </a>
+          <div><span>45.000 km</span><span>Automático</span></div>
+          <div><span>R$ 99.900</span></div>
+          <div><span>Centro, Imperatriz - MA</span><span>Hoje, 08:15</span></div>
+        </section>
+        <section class="olx-adcard">
+          <a href="https://ma.olx.com.br/regiao-de-imperatriz/autos-e-pecas/jeep-compass-8803004">
+            <h2>Jeep Compass Longitude 2022</h2>
+          </a>
+          <div><span>R$ 132.000</span><span>Profissional</span></div>
+          <div><span>Imperatriz, Centro</span><span>Hoje, 08:00</span></div>
+        </section>
+      </main>
+    </body></html>
+    """
+    res_cards, stats_cards = carroz_extractors.extract_olx_catalog_from_contents(
+        [html_cards],
+        "https://www.olx.com.br/autos-e-pecas/carros-vans-e-utilitarios/estado-ma/regiao-de-imperatriz/imperatriz?f=p",
+        target_state="MA",
+        target_city_spec="Imperatriz",
+        seller_filter="private",
+    )
+    assert stats_cards.raw_ads_found == 2
+    assert stats_cards.filtered_professional == 1
+    assert len(res_cards.vehicles) == 1
+    assert res_cards.vehicles[0].external_id == "olx-8803003"
+    assert res_cards.vehicles[0].asking_price_cents == 9990000
+    assert res_cards.vehicles[0].mileage_km == 45000
+    assert res_cards.vehicles[0].photo_urls[0] == "https://img.olx.com.br/images/30/8803003.jpg"
+
+    # 4. Fallback texto puro colado via Ctrl+A -> Ctrl+C sem HTML
+    plain_text = """
+    Volkswagen Gol 1.0 MPI 2021
+    32.000 km
+    R$ 54.000
+    Imperatriz, Nova Imperatriz
+    Hoje, 09:10
+    """
+    res_txt, stats_txt = carroz_extractors.extract_olx_catalog_from_contents(
+        [plain_text],
+        "https://www.olx.com.br/autos-e-pecas/carros-vans-e-utilitarios/estado-ma/regiao-de-imperatriz/imperatriz?f=p",
+        target_state="MA",
+        target_city_spec="Imperatriz",
+        seller_filter="private",
+    )
+    assert stats_txt.raw_ads_found == 1
+    assert len(res_txt.vehicles) == 1
+    assert res_txt.vehicles[0].asking_price_cents == 5400000
+    assert "Imperatriz" in (res_txt.vehicles[0].external_location or "")
+
+
+@pytest.mark.asyncio
+async def test_carroz_olx_completed_empty_returns_transparent_counts(
+    client: AsyncClient,
+) -> None:
+    """XTR-B35: Quando todos anúncios OLX são filtrados, retorna completed_empty com contagens reais."""
+    ws_id_str, headers = await _setup_workspace(client, "olxempty")
+    olx_resp = await client.post(
+        f"/api/v1/workspaces/{ws_id_str}/carroz/external-sources",
+        json={
+            "source_url": "https://www.olx.com.br/autos-e-pecas/carros-vans-e-utilitarios/estado-ma/regiao-de-imperatriz/imperatriz?f=p",
+            "platform_hint": "olx",
+            "name": "OLX — Imperatriz (MA)",
+            "city": "Imperatriz",
+            "state": "MA",
+            "olx_seller_filter": "private",
+            "dispatch_now": False,
+        },
+        headers=headers,
+    )
+    assert olx_resp.status_code == 201
+    olx_id = olx_resp.json()["id"]
+
+    payload = json.dumps(
+        {
+            "ads": [
+                {
+                    "listId": 991,
+                    "subject": "Chevrolet Tracker 2023",
+                    "price": "R$ 115.000",
+                    "professionalAd": True,
+                    "location": {"municipality": "Imperatriz", "uf": "MA"},
+                    "properties": [{"name": "regdate", "value": "2023"}],
+                },
+                {
+                    "listId": 992,
+                    "subject": "Fiat Mobi Like 2022",
+                    "price": "R$ 48.000",
+                    "professionalAd": False,
+                    "location": {"municipality": "São Luís", "uf": "MA"},
+                    "properties": [{"name": "regdate", "value": "2022"}],
+                },
+            ]
+        }
+    )
+    imp = await client.post(
+        f"/api/v1/workspaces/{ws_id_str}/carroz/external-sources/{olx_id}/assisted-import",
+        json={"raw_contents": [payload]},
+        headers=headers,
+    )
+    assert imp.status_code == 200
+    body = imp.json()
+    assert body["dispatch_status"] == "completed_empty"
+    assert body["vehicles_processed"] == 0
+    assert body["filtered_professional"] == 1
+    assert body["filtered_out_of_region"] == 1
+    assert "Lidos: 2" in (body["message"] or "")
+
+
+
 
 
 

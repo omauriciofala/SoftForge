@@ -3679,6 +3679,17 @@ async def run_assisted_external_source_import(
             f"{olx_stats.filtered_out_of_region} fora da região/cidade, "
             f"{filtered_duplicates} duplicado(s) de garagens"
         )
+        logger.info(
+            "OLX assisted import source=%s pages=%d raw=%d prof=%d out_region=%d dups=%d kept=%d locs=%s",
+            source.id,
+            olx_stats.pages_parsed,
+            olx_stats.raw_ads_found,
+            olx_stats.filtered_professional,
+            olx_stats.filtered_out_of_region,
+            filtered_duplicates,
+            len(catalog.vehicles),
+            olx_stats.sample_locations,
+        )
 
         if not catalog.vehicles:
             now = datetime.now(UTC)
@@ -3697,7 +3708,7 @@ async def run_assisted_external_source_import(
                 source=await _build_external_source_response(session, source),
                 dev_task_id=source.last_dev_task_id,
                 dev_task_code=None,
-                dispatch_status="completed_deterministic",
+                dispatch_status="completed_empty",
                 sync_engine="assisted",
                 already_active=False,
                 vehicles_processed=0,
@@ -3707,8 +3718,10 @@ async def run_assisted_external_source_import(
                 filtered_out_of_region=olx_stats.filtered_out_of_region,
                 filtered_duplicates=filtered_duplicates,
                 message=(
-                    f"Nenhum anúncio novo mantido ({olx_stats.raw_ads_found} lido(s); "
-                    f"filtrados: {filter_summary})."
+                    f"Nenhum veículo importado (Lidos: {olx_stats.raw_ads_found} · "
+                    f"Profissionais: {olx_stats.filtered_professional} · "
+                    f"Fora da região: {olx_stats.filtered_out_of_region} · "
+                    f"Duplicados de garagens: {filtered_duplicates})."
                 ),
             )
 
