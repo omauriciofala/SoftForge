@@ -46,6 +46,7 @@ const ENTITY_NAMES: Record<string, string> = {
   cost_center: "Centros de Custo",
   payable: "Contas a Pagar",
   receivable: "Contas a Receber",
+  transfer: "Transferências entre Contas",
   balance_reconciliation: "Conciliação de Saldos",
   seed_cleanup: "Limpeza de Cadastros Seed",
   attachment: "Anexos",

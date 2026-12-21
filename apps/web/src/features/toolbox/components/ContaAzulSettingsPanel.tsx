@@ -54,6 +54,7 @@ const MODULE_ITEMS: Array<{
     | "import_cost_centers"
     | "import_payables"
     | "import_receivables"
+    | "import_transfers"
   >;
   label: string;
   description: string;
@@ -87,6 +88,11 @@ const MODULE_ITEMS: Array<{
     key: "import_receivables",
     label: "Contas a Receber",
     description: "Parcelas, rateios e baixas de receitas.",
+  },
+  {
+    key: "import_transfers",
+    label: "Transferências entre Contas",
+    description: "Movimentações internas efetivadas entre contas bancárias e caixas.",
   },
 ];
 
