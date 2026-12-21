@@ -407,6 +407,32 @@ class ContaAzulClient:
         items, _ = _extract_paginated(data)
         return items
 
+    async def list_transferencias(
+        self,
+        *,
+        date_from: str,
+        date_to: str,
+        page: int = 1,
+        page_size: int = 100,
+    ) -> tuple[list[dict[str, Any]], int]:
+        """Lista transferências efetivadas entre contas financeiras na API v2 do Conta Azul."""
+        try:
+            data = await self._request(
+                "GET",
+                "/v1/financeiro/transferencias",
+                params={
+                    "pagina": page,
+                    "tamanho_pagina": normalize_conta_azul_page_size(page_size),
+                    "data_inicio": date_from,
+                    "data_fim": date_to,
+                },
+            )
+        except AppException as exc:
+            if exc.status_code == 404:
+                return [], 0
+            raise
+        return _extract_paginated(data)
+
     async def test_connection(self) -> dict[str, Any]:
         accounts, total = await self.list_contas_financeiras(page=1, page_size=10)
         company_name = None
@@ -445,6 +471,31 @@ class ContaAzulClient:
             if len(collected) < limit and items:
                 needed = limit - len(collected)
                 collected.extend(_sanitize_parcela_sample(it) for it in items[:needed])
+        return total_sum, collected
+
+    async def _preview_transferencias_across_windows(
+        self,
+        *,
+        date_from: str,
+        date_to: str,
+        limit: int,
+    ) -> tuple[int, list[dict[str, Any]]]:
+        """Soma totais e coleta amostras de transferências respeitando janelas de até 365 dias."""
+        windows = split_conta_azul_date_windows(date_from, date_to)
+        fetch_size = normalize_conta_azul_page_size(limit)
+        total_sum = 0
+        collected: list[dict[str, Any]] = []
+        for w_from, w_to in windows:
+            items, w_total = await self.list_transferencias(
+                date_from=w_from,
+                date_to=w_to,
+                page=1,
+                page_size=fetch_size,
+            )
+            total_sum += int(w_total or 0)
+            if len(collected) < limit and items:
+                needed = limit - len(collected)
+                collected.extend(_sanitize_transfer_sample(it) for it in items[:needed])
         return total_sum, collected
 
     async def preview_summary(
@@ -527,6 +578,14 @@ class ContaAzulClient:
             )
             counts["receivables"] = total_rec
             samples["receivables"] = rec_samples
+        if options.get("import_transfers", True):
+            total_trf, trf_samples = await self._preview_transferencias_across_windows(
+                date_from=date_from,
+                date_to=date_to,
+                limit=limit,
+            )
+            counts["transfers"] = total_trf
+            samples["transfers"] = trf_samples
         return counts, samples
 
     async def preview_counts(self, options: dict[str, Any]) -> dict[str, int]:
@@ -553,6 +612,28 @@ def _sanitize_parcela_sample(item: dict[str, Any]) -> dict[str, Any]:
         "amount": round(float(raw_val or 0.0), 2),
         "status": str(item.get("status") or "").strip() or None,
         "category_name": str(first_cat).strip() if first_cat else None,
+    }
+
+
+def _sanitize_transfer_sample(item: dict[str, Any]) -> dict[str, Any]:
+    raw_origem = item.get("origem")
+    origem: dict[str, Any] = raw_origem if isinstance(raw_origem, dict) else {}
+    raw_destino = item.get("destino")
+    destino: dict[str, Any] = raw_destino if isinstance(raw_destino, dict) else {}
+    raw_orig_acc = origem.get("conta_financeira")
+    orig_acc: dict[str, Any] = raw_orig_acc if isinstance(raw_orig_acc, dict) else {}
+    raw_dest_acc = destino.get("conta_financeira")
+    dest_acc: dict[str, Any] = raw_dest_acc if isinstance(raw_dest_acc, dict) else {}
+    raw_orig_comp = origem.get("composicao_valor")
+    orig_comp: dict[str, Any] = raw_orig_comp if isinstance(raw_orig_comp, dict) else {}
+    raw_val = item.get("valor") or orig_comp.get("valor_liquido") or orig_comp.get("valor_bruto") or 0.0
+    return {
+        "id": str(item.get("id") or ""),
+        "description": str(item.get("descricao") or "Transferência entre contas").strip(),
+        "from_account": str(orig_acc.get("nome") or "").strip() or None,
+        "to_account": str(dest_acc.get("nome") or "").strip() or None,
+        "date": normalize_conta_azul_date(item.get("data") or origem.get("data")) or "",
+        "amount": round(float(raw_val or 0.0), 2),
     }
 
 

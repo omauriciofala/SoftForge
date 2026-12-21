@@ -159,6 +159,7 @@ class ToolboxContaAzulCapabilities(BaseModel):
     import_cost_centers: bool = True
     import_payables: bool = True
     import_receivables: bool = True
+    import_transfers: bool = True
     allow_import: bool = True
     allow_delta_sync: bool = True
     allow_reconcile_balances: bool = True
@@ -237,6 +238,7 @@ class ToolboxContaAzulImportOptions(BaseModel):
     import_cost_centers: bool = True
     import_payables: bool = True
     import_receivables: bool = True
+    import_transfers: bool = True
     period_mode: Literal["last_year", "all", "custom"] = "all"
     date_from: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
     date_to: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")

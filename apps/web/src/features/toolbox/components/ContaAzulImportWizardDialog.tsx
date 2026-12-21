@@ -37,6 +37,7 @@ const DEFAULT_OPTIONS: ToolboxContaAzulImportOptions = {
   import_cost_centers: true,
   import_payables: true,
   import_receivables: true,
+  import_transfers: true,
   period_mode: "all",
   date_from: null,
   date_to: null,
@@ -71,6 +72,7 @@ const ENTITY_LABELS: Record<string, string> = {
   cost_centers: "Centros de Custo",
   payables: "Contas a Pagar (Parcelas, Rateios e Baixas)",
   receivables: "Contas a Receber (Parcelas, Rateios e Baixas)",
+  transfers: "Transferências entre Contas",
 };
 
 function brToIsoDate(br: string): string | null {
@@ -174,6 +176,7 @@ export const ContaAzulImportWizardDialog: React.FC<ContaAzulImportWizardDialogPr
       import_cost_centers: caps.import_cost_centers ? prev.import_cost_centers : false,
       import_payables: caps.import_payables ? prev.import_payables : false,
       import_receivables: caps.import_receivables ? prev.import_receivables : false,
+      import_transfers: caps.import_transfers ? prev.import_transfers : false,
       reconcile_balances: caps.allow_reconcile_balances ? prev.reconcile_balances : false,
     }));
   }, [open, caps]);
@@ -250,7 +253,8 @@ export const ContaAzulImportWizardDialog: React.FC<ContaAzulImportWizardDialogPr
     options.import_categories ||
     options.import_cost_centers ||
     options.import_payables ||
-    options.import_receivables;
+    options.import_receivables ||
+    Boolean(options.import_transfers);
 
   const stepLabels = [
     { num: 1, title: "Escopo & Regras" },
@@ -401,6 +405,7 @@ export const ContaAzulImportWizardDialog: React.FC<ContaAzulImportWizardDialogPr
                     ["import_cost_centers", "Centros de Custo"],
                     ["import_payables", "Contas a Pagar + Rateios + Baixas"],
                     ["import_receivables", "Contas a Receber + Rateios + Baixas"],
+                    ["import_transfers", "Transferências entre Contas"],
                   ] as const
                 ).map(([key, label]) => {
                   const moduleAllowed = caps[key];
@@ -603,13 +608,25 @@ export const ContaAzulImportWizardDialog: React.FC<ContaAzulImportWizardDialogPr
                                         ]
                                           .filter(Boolean)
                                           .join(" · ")
-                                      : [
-                                          item.account_type || item.type || item.document || null,
-                                          item.email || null,
-                                        ]
-                                          .filter(Boolean)
-                                          .map(String)
-                                          .join(" · ");
+                                      : key === "transfers"
+                                        ? [
+                                            item.from_account && item.to_account
+                                              ? `${String(item.from_account)} → ${String(item.to_account)}`
+                                              : null,
+                                            item.date ? String(item.date) : null,
+                                            typeof item.amount === "number"
+                                              ? `R$ ${item.amount.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}`
+                                              : null,
+                                          ]
+                                            .filter(Boolean)
+                                            .join(" · ")
+                                        : [
+                                            item.account_type || item.type || item.document || null,
+                                            item.email || null,
+                                          ]
+                                            .filter(Boolean)
+                                            .map(String)
+                                            .join(" · ");
                                   return (
                                     <li
                                       key={String(item.id || i)}
