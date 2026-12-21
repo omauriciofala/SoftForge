@@ -1839,6 +1839,7 @@ async def test_conta_azul_dedup_same_page_savepoint_isolation_rollback_and_keepa
         import_cost_centers=False,
         import_payables=False,
         import_receivables=False,
+        import_transfers=False,
         reconcile_balances=False,
     )
     job_dedup = await conta_azul_service.create_conta_azul_job(
@@ -2370,3 +2371,464 @@ async def test_conta_azul_attachments_catalog_sync_zip_matching_and_single_uploa
     assert list_resp.status_code == 200
     assert list_resp.json()["total"] == 1
     assert list_resp.json()["items"][0]["filename"] == "Nota Fiscal 02.pdf"
+
+
+@pytest.mark.asyncio
+async def test_conta_azul_transfers_import_idempotent_reconcile_and_revert(
+    client: AsyncClient,
+    db_session: AsyncSession,
+) -> None:
+    """Importa transferências efetivadas (/v1/financeiro/transferencias), reconcilia saldos, garante idempotência e reverte o par."""
+    from src.slices.financas.models import FinancasAccount
+    from src.slices.toolbox.models import ToolboxErpExternalLink
+    from src.slices.toolbox.schemas import (
+        ToolboxContaAzulImportOptions,
+        ToolboxContaAzulOAuthConfigUpsert,
+        ToolboxErpImportJobCreate,
+    )
+
+    ws_id, _owner_headers, user_id = await _register_and_create_ws(client, "transfers")
+    ws_uuid = uuid.UUID(ws_id)
+    user_uuid = uuid.UUID(user_id)
+
+    await conta_azul_service.upsert_conta_azul_oauth_config(
+        db_session,
+        ws_uuid,
+        user_uuid,
+        ToolboxContaAzulOAuthConfigUpsert(
+            client_id="ca-client-trf",
+            client_secret="ca-secret-trf",
+            is_enabled=True,
+        ),
+    )
+
+    conn = ToolboxErpConnection(
+        workspace_id=ws_uuid,
+        created_by_id=user_uuid,
+        provider="conta_azul",
+        name="CA Transfers Test",
+        status="connected",
+        credentials_encrypted=encrypt_json(
+            {
+                "access_token": "tok-trf",
+                "refresh_token": "ref-trf",
+                "expires_at": int(time.time()) + 3600,
+            }
+        ),
+    )
+    db_session.add(conn)
+    await db_session.commit()
+    await db_session.refresh(conn)
+
+    accounts_payload = [
+        {"id": "ca-acc-orig", "nome": "CONTA ORIGEM", "tipo": "CONTA_CORRENTE", "ativo": True},
+        {"id": "ca-acc-dest", "nome": "CONTA DESTINO", "tipo": "CONTA_CORRENTE", "ativo": True},
+    ]
+    balances = {"ca-acc-orig": 350.0, "ca-acc-dest": 1650.0}
+    transfers_payload = [
+        {
+            "id": "trf-ext-001",
+            "descricao": "Transf Pix interna",
+            "valor": 500.0,
+            "data": "2026-10-10",
+            "origem": {
+                "data": "2026-10-10",
+                "composicao_valor": {"valor_bruto": 500.0, "valor_liquido": 500.0},
+                "conta_financeira": {"id": "ca-acc-orig", "nome": "CONTA ORIGEM"},
+            },
+            "destino": {
+                "data": "2026-10-10",
+                "composicao_valor": {"valor_bruto": 500.0, "valor_liquido": 500.0},
+                "conta_financeira": {"id": "ca-acc-dest", "nome": "CONTA DESTINO"},
+            },
+        }
+    ]
+    transfer_calls: list[dict[str, str]] = []
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if path == "/v1/conta-financeira":
+            return httpx.Response(
+                200, json={"itens": accounts_payload, "itens_totais": len(accounts_payload)}
+            )
+        if path.startswith("/v1/conta-financeira/") and path.endswith("/saldo-atual"):
+            acc_id = path.split("/")[3]
+            return httpx.Response(200, json={"saldo_atual": balances.get(acc_id, 0.0)})
+        if path == "/v1/financeiro/transferencias":
+            transfer_calls.append(dict(request.url.params))
+            d_from = request.url.params.get("data_inicio", "")
+            d_to = request.url.params.get("data_fim", "")
+            matched = [t for t in transfers_payload if d_from <= t["data"] <= d_to]
+            return httpx.Response(200, json={"itens": matched, "itens_totais": len(matched)})
+        return httpx.Response(200, json={"itens": [], "itens_totais": 0})
+
+    transport = httpx.MockTransport(_handler)
+
+    opts = ToolboxContaAzulImportOptions(
+        import_pessoas=False,
+        import_accounts=True,
+        import_categories=False,
+        import_cost_centers=False,
+        import_payables=False,
+        import_receivables=False,
+        import_transfers=True,
+        period_mode="custom",
+        date_from="2026-10-01",
+        date_to="2026-10-31",
+        conflict_mode="create_only",
+        reconcile_balances=True,
+    )
+    preview = await conta_azul_service.preview_conta_azul_import(
+        db_session, ws_uuid, conn.id, opts, transport=transport
+    )
+    assert preview.counts["transfers"] == 1
+    assert preview.samples["transfers"][0]["from_account"] == "CONTA ORIGEM"
+    assert preview.samples["transfers"][0]["to_account"] == "CONTA DESTINO"
+    assert preview.effective_reconcile_balances is True
+
+    job = await conta_azul_service.create_conta_azul_job(
+        db_session,
+        ws_uuid,
+        user_uuid,
+        ToolboxErpImportJobCreate(connection_id=conn.id, options=opts),
+        enqueue=False,
+    )
+    for _ in range(10):
+        res = await conta_azul_service.process_conta_azul_import_batch(
+            db_session, job_id=uuid.UUID(str(job.id)), transport=transport
+        )
+        if not res["continue"]:
+            break
+
+    done_job = await conta_azul_service.get_conta_azul_job(db_session, ws_uuid, uuid.UUID(str(job.id)))
+    assert done_job.status == "completed"
+    assert done_job.failed_count == 0
+    assert done_job.stats_by_entity["transfer"]["created"] == 1
+
+    entries = list(
+        (
+            await db_session.scalars(
+                select(FinancasEntry).where(
+                    FinancasEntry.workspace_id == ws_uuid,
+                    FinancasEntry.external_source == "conta_azul",
+                )
+            )
+        ).all()
+    )
+    assert len(entries) == 2
+    by_type = {e.entry_type: e for e in entries}
+    assert set(by_type.keys()) == {"transfer_out", "transfer_in"}
+    assert by_type["transfer_out"].recurrence_group_id == by_type["transfer_in"].recurrence_group_id
+    assert by_type["transfer_out"].status == "paid"
+    assert by_type["transfer_in"].status == "paid"
+    assert by_type["transfer_out"].original_amount == 500.0
+    assert by_type["transfer_in"].original_amount == 500.0
+
+    # Saldo inicial conciliado: ORIGEM = 350 - (-500) = 850 | DESTINO = 1650 - 500 = 1150
+    acc_orig = await db_session.scalar(
+        select(FinancasAccount).where(
+            FinancasAccount.workspace_id == ws_uuid,
+            FinancasAccount.name == "CONTA ORIGEM",
+        )
+    )
+    acc_dest = await db_session.scalar(
+        select(FinancasAccount).where(
+            FinancasAccount.workspace_id == ws_uuid,
+            FinancasAccount.name == "CONTA DESTINO",
+        )
+    )
+    assert acc_orig is not None and round(acc_orig.initial_balance, 2) == 850.0
+    assert acc_dest is not None and round(acc_dest.initial_balance, 2) == 1150.0
+
+    # Idempotência em re-execução create_only
+    opts_re = opts.model_copy(update={"import_accounts": False})
+    job2 = await conta_azul_service.create_conta_azul_job(
+        db_session,
+        ws_uuid,
+        user_uuid,
+        ToolboxErpImportJobCreate(connection_id=conn.id, options=opts_re),
+        enqueue=False,
+    )
+    for _ in range(10):
+        res = await conta_azul_service.process_conta_azul_import_batch(
+            db_session, job_id=uuid.UUID(str(job2.id)), transport=transport
+        )
+        if not res["continue"]:
+            break
+    done_job2 = await conta_azul_service.get_conta_azul_job(db_session, ws_uuid, uuid.UUID(str(job2.id)))
+    assert done_job2.stats_by_entity["transfer"]["skipped"] == 1
+    assert done_job2.stats_by_entity["transfer"]["created"] == 0
+
+    all_entries = list(
+        (
+            await db_session.scalars(
+                select(FinancasEntry).where(FinancasEntry.workspace_id == ws_uuid)
+            )
+        ).all()
+    )
+    assert len(all_entries) == 2
+
+    # Revert remove o par e seus links
+    rev = await conta_azul_service.revert_conta_azul_job(db_session, ws_uuid, uuid.UUID(str(job.id)))
+    assert rev.status == "reverted"
+    assert rev.reverted_counts.get("transfer") == 1
+    assert rev.reverted_counts.get("transfer_in") == 1
+
+    remaining_entries = list(
+        (
+            await db_session.scalars(
+                select(FinancasEntry).where(FinancasEntry.workspace_id == ws_uuid)
+            )
+        ).all()
+    )
+    assert remaining_entries == []
+    remaining_trf_links = list(
+        (
+            await db_session.scalars(
+                select(ToolboxErpExternalLink).where(
+                    ToolboxErpExternalLink.workspace_id == ws_uuid,
+                    ToolboxErpExternalLink.entity_type.in_(("transfer", "transfer_in")),
+                )
+            )
+        ).all()
+    )
+    assert remaining_trf_links == []
+
+
+@pytest.mark.asyncio
+async def test_conta_azul_delta_sync_create_only_skips_detail(
+    client: AsyncClient,
+    db_session: AsyncSession,
+) -> None:
+    """Delta Sync em create_only não chama get_parcela_detail para parcelas já vinculadas."""
+    from src.slices.toolbox.schemas import (
+        ToolboxContaAzulImportOptions,
+        ToolboxContaAzulOAuthConfigUpsert,
+        ToolboxErpImportJobCreate,
+    )
+
+    ws_id, _owner_headers, user_id = await _register_and_create_ws(client, "delta_skip")
+    ws_uuid = uuid.UUID(ws_id)
+    user_uuid = uuid.UUID(user_id)
+
+    await conta_azul_service.upsert_conta_azul_oauth_config(
+        db_session,
+        ws_uuid,
+        user_uuid,
+        ToolboxContaAzulOAuthConfigUpsert(
+            client_id="ca-client-ds",
+            client_secret="ca-secret-ds",
+            is_enabled=True,
+        ),
+    )
+
+    conn = ToolboxErpConnection(
+        workspace_id=ws_uuid,
+        created_by_id=user_uuid,
+        provider="conta_azul",
+        name="CA Delta Skip",
+        status="connected",
+        credentials_encrypted=encrypt_json(
+            {
+                "access_token": "tok-ds",
+                "refresh_token": "ref-ds",
+                "expires_at": int(time.time()) + 3600,
+            }
+        ),
+    )
+    db_session.add(conn)
+    await db_session.commit()
+    await db_session.refresh(conn)
+
+    detail_calls: list[str] = []
+    payables_list: list[dict[str, Any]] = [
+        {"id": "par-old-1", "descricao": "Parcela antiga", "data_vencimento": "2026-10-10", "total": 100.0, "status": "EM_ABERTO"}
+    ]
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if path == "/v1/financeiro/eventos-financeiros/contas-a-pagar/buscar":
+            return httpx.Response(200, json={"itens": payables_list, "itens_totais": len(payables_list)})
+        if path.startswith("/v1/financeiro/eventos-financeiros/parcelas/"):
+            pid = path.split("/")[-1]
+            detail_calls.append(pid)
+            return httpx.Response(
+                200,
+                json={
+                    "id": pid,
+                    "descricao": f"Detalhe {pid}",
+                    "data_vencimento": "2026-10-10",
+                    "valor_composicao": {"valor_bruto": 100.0, "valor_liquido": 100.0},
+                    "status": "EM_ABERTO",
+                    "baixas": [],
+                },
+            )
+        return httpx.Response(200, json={"itens": [], "itens_totais": 0})
+
+    transport = httpx.MockTransport(_handler)
+    opts = ToolboxContaAzulImportOptions(
+        import_pessoas=False,
+        import_accounts=False,
+        import_categories=False,
+        import_cost_centers=False,
+        import_payables=True,
+        import_receivables=False,
+        import_transfers=False,
+        period_mode="custom",
+        date_from="2026-10-01",
+        date_to="2026-10-31",
+        conflict_mode="create_only",
+        reconcile_balances=False,
+    )
+
+    # Rodada 1: importa par-old-1
+    job1 = await conta_azul_service.create_conta_azul_job(
+        db_session,
+        ws_uuid,
+        user_uuid,
+        ToolboxErpImportJobCreate(connection_id=conn.id, options=opts),
+        enqueue=False,
+    )
+    for _ in range(5):
+        res = await conta_azul_service.process_conta_azul_import_batch(
+            db_session, job_id=uuid.UUID(str(job1.id)), transport=transport
+        )
+        if not res["continue"]:
+            break
+    assert detail_calls == ["par-old-1"]
+
+    # Rodada 2: par-old-1 + par-new-2 -> detalhe deve ser consultado SOMENTE para par-new-2
+    detail_calls.clear()
+    payables_list.append(
+        {"id": "par-new-2", "descricao": "Parcela nova", "data_vencimento": "2026-10-12", "total": 25.0, "status": "EM_ABERTO"}
+    )
+    job2 = await conta_azul_service.create_conta_azul_job(
+        db_session,
+        ws_uuid,
+        user_uuid,
+        ToolboxErpImportJobCreate(connection_id=conn.id, options=opts),
+        enqueue=False,
+    )
+    for _ in range(5):
+        res = await conta_azul_service.process_conta_azul_import_batch(
+            db_session, job_id=uuid.UUID(str(job2.id)), transport=transport
+        )
+        if not res["continue"]:
+            break
+
+    done2 = await conta_azul_service.get_conta_azul_job(db_session, ws_uuid, uuid.UUID(str(job2.id)))
+    assert detail_calls == ["par-new-2"]
+    assert done2.stats_by_entity["payable"]["skipped"] == 1
+    assert done2.stats_by_entity["payable"]["created"] == 1
+
+
+@pytest.mark.asyncio
+async def test_conta_azul_reconcile_dedupes_duplicate_accounts(
+    client: AsyncClient,
+    db_session: AsyncSession,
+) -> None:
+    """Conciliação prioriza conta externa ativa quando dois external_id apontam para o mesmo FinancasAccount."""
+    from src.slices.financas.models import FinancasAccount
+    from src.slices.toolbox.models import ToolboxErpExternalLink, ToolboxErpImportJob
+
+    ws_id, _owner_headers, user_id = await _register_and_create_ws(client, "reconcile_dup")
+    ws_uuid = uuid.UUID(ws_id)
+    user_uuid = uuid.UUID(user_id)
+
+    conn = ToolboxErpConnection(
+        workspace_id=ws_uuid,
+        created_by_id=user_uuid,
+        provider="conta_azul",
+        name="CA Reconcile Dup",
+        status="connected",
+        credentials_encrypted=encrypt_json(
+            {
+                "access_token": "tok-rec",
+                "refresh_token": "ref-rec",
+                "expires_at": int(time.time()) + 3600,
+            }
+        ),
+    )
+    db_session.add(conn)
+    local_acc = FinancasAccount(
+        workspace_id=ws_uuid,
+        name="ISAC_CAIXA",
+        account_type="checking",
+        initial_balance=0.0,
+        status=True,
+    )
+    db_session.add(local_acc)
+    await db_session.flush()
+
+    db_session.add_all(
+        [
+            ToolboxErpExternalLink(
+                workspace_id=ws_uuid,
+                connection_id=conn.id,
+                provider="conta_azul",
+                entity_type="account",
+                external_id="isac-active-ext",
+                local_id=local_acc.id,
+            ),
+            ToolboxErpExternalLink(
+                workspace_id=ws_uuid,
+                connection_id=conn.id,
+                provider="conta_azul",
+                entity_type="account",
+                external_id="isac-inactive-ext",
+                local_id=local_acc.id,
+            ),
+        ]
+    )
+    job = ToolboxErpImportJob(
+        workspace_id=ws_uuid,
+        connection_id=conn.id,
+        created_by_id=user_uuid,
+        provider="conta_azul",
+        status="running",
+        options_json={},
+        cursor_json={},
+        stats_by_entity_json={},
+    )
+    db_session.add(job)
+    await db_session.commit()
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if path == "/v1/conta-financeira":
+            return httpx.Response(
+                200,
+                json={
+                    "itens": [
+                        {"id": "isac-active-ext", "nome": "ISAC_CAIXA", "ativo": True},
+                        {"id": "isac-inactive-ext", "nome": "ISAC_CAIXA", "ativo": False},
+                    ],
+                    "itens_totais": 2,
+                },
+            )
+        if path == "/v1/conta-financeira/isac-active-ext/saldo-atual":
+            return httpx.Response(200, json={"saldo_atual": -35981.50})
+        if path == "/v1/conta-financeira/isac-inactive-ext/saldo-atual":
+            return httpx.Response(200, json={"saldo_atual": 0.0})
+        return httpx.Response(200, json={"itens": [], "itens_totais": 0})
+
+    from src.slices.financas import models as fin_models
+
+    ca_client = ContaAzulClient(
+        access_token="tok-rec",
+        refresh_token="ref-rec",
+        expires_at=int(time.time()) + 3600,
+        client_id="cid",
+        client_secret="csec",
+        transport=httpx.MockTransport(_handler),
+    )
+    async with ca_client:
+        await conta_azul_service._reconcile_account_balances(
+            db_session, job=job, client=ca_client, fin_models=fin_models
+        )
+    await db_session.commit()
+    await db_session.refresh(local_acc)
+    assert round(local_acc.initial_balance, 2) == -35981.50
+    stats = job.stats_by_entity_json["balance_reconciliation"]
+    assert stats["updated"] == 1
+    assert stats["skipped"] == 1

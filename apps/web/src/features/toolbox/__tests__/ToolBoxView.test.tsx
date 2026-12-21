@@ -629,6 +629,7 @@ describe("ToolBox — Rotas /api/v1, Resiliência e Telas", () => {
               import_cost_centers: true,
               import_payables: true,
               import_receivables: true,
+              import_transfers: true,
               allow_import: true,
               allow_delta_sync: true,
               allow_reconcile_balances: true,
@@ -669,6 +670,7 @@ describe("ToolBox — Rotas /api/v1, Resiliência e Telas", () => {
     expect(screen.queryByPlaceholderText("Buscar empresa Conta Azul...")).toBeNull();
     expect(screen.getByText("Permissões da Integração Conta Azul")).toBeTruthy();
     expect(screen.getByText("Módulos permitidos")).toBeTruthy();
+    expect(screen.getByText("Transferências entre Contas")).toBeTruthy();
     expect(screen.getByText("Operações permitidas")).toBeTruthy();
     expect(screen.getByRole("button", { name: /Testar API/i })).toBeTruthy();
 
@@ -764,6 +766,7 @@ describe("ToolBox — Rotas /api/v1, Resiliência e Telas", () => {
               import_cost_centers: true,
               import_payables: true,
               import_receivables: true,
+              import_transfers: true,
               allow_import: true,
               allow_delta_sync: true,
               allow_reconcile_balances: true,
@@ -1108,6 +1111,7 @@ describe("ToolBox — Rotas /api/v1, Resiliência e Telas", () => {
               import_cost_centers: true,
               import_payables: true,
               import_receivables: true,
+              import_transfers: true,
               allow_import: true,
               allow_delta_sync: true,
               allow_reconcile_balances: true,
@@ -1289,6 +1293,7 @@ describe("ToolBox — Rotas /api/v1, Resiliência e Telas", () => {
         import_cost_centers: true,
         import_payables: true,
         import_receivables: true,
+        import_transfers: true,
         period_mode: "all",
         status_filter: "all",
         conflict_mode: "create_only",

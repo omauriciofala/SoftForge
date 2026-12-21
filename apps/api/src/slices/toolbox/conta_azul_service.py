@@ -210,7 +210,7 @@ def _serialize_erp_job(
     current_window_index = max(0, int(cursor.get("window_index") or 0))
     total_windows = 0
     current_window_label: str | None = None
-    if job.current_stage in ("payables", "receivables"):
+    if job.current_stage in ("payables", "receivables", "transfers"):
         date_from, date_to = resolve_conta_azul_date_bounds(opts_dict)
         windows = split_conta_azul_date_windows(date_from, date_to)
         total_windows = len(windows)
@@ -276,6 +276,7 @@ _CONTA_AZUL_MODULE_LABELS: dict[str, str] = {
     "import_cost_centers": "Centros de Custo",
     "import_payables": "Contas a Pagar",
     "import_receivables": "Contas a Receber",
+    "import_transfers": "Transferências entre Contas",
 }
 
 
@@ -1089,6 +1090,8 @@ def _build_stage_list(options: dict[str, Any]) -> list[str]:
         stages.append("payables")
     if options.get("import_receivables", True):
         stages.append("receivables")
+    if options.get("import_transfers", True):
+        stages.append("transfers")
     if (
         options.get("reconcile_balances", True)
         and not _is_unilateral_financial_scope(options)
@@ -1096,6 +1099,7 @@ def _build_stage_list(options: dict[str, Any]) -> list[str]:
             options.get("import_accounts", True)
             or options.get("import_payables", True)
             or options.get("import_receivables", True)
+            or options.get("import_transfers", True)
         )
     ):
         stages.append("reconcile_balances")
@@ -3149,6 +3153,459 @@ async def _import_financial_parcela(
     )
 
 
+async def _resolve_account_for_transfer(
+    session: AsyncSession,
+    *,
+    workspace_id: uuid.UUID,
+    connection_id: uuid.UUID,
+    ext_id: str,
+    name: str,
+    fin_models: Any,
+) -> Any | None:
+    FinancasAccount = fin_models.FinancasAccount
+    if ext_id:
+        lk = await _find_external_link(session, workspace_id, connection_id, "account", ext_id)
+        if lk is not None:
+            acc = await session.scalar(
+                select(FinancasAccount).where(
+                    FinancasAccount.id == lk.local_id,
+                    FinancasAccount.workspace_id == workspace_id,
+                )
+            )
+            if acc is not None:
+                return acc
+    norm_name = _normalize_name(name)
+    if not norm_name:
+        return None
+    candidates = (
+        await session.scalars(
+            select(FinancasAccount).where(FinancasAccount.workspace_id == workspace_id)
+        )
+    ).all()
+    for acc in candidates:
+        if _normalize_name(acc.name) == norm_name:
+            return acc
+    return None
+
+
+async def _import_financial_transfer(
+    session: AsyncSession,
+    *,
+    job: ToolboxErpImportJob,
+    item: dict[str, Any],
+    conflict_mode: str,
+    fin_models: Any,
+) -> None:
+    FinancasEntry = fin_models.FinancasEntry
+    FinancasSettlement = fin_models.FinancasSettlement
+
+    ext_id = str(item.get("id") or "").strip()
+    if not ext_id:
+        raise ValueError("Transferência sem ID externo.")
+
+    ws_id = job.workspace_id
+    conn_id = job.connection_id
+    assert conn_id is not None
+    ext_hash = _payload_hash(item)
+
+    raw_origem = item.get("origem")
+    origem: dict[str, Any] = raw_origem if isinstance(raw_origem, dict) else {}
+    raw_destino = item.get("destino")
+    destino: dict[str, Any] = raw_destino if isinstance(raw_destino, dict) else {}
+    raw_orig_acc = origem.get("conta_financeira")
+    orig_acc_raw: dict[str, Any] = raw_orig_acc if isinstance(raw_orig_acc, dict) else {}
+    raw_dest_acc = destino.get("conta_financeira")
+    dest_acc_raw: dict[str, Any] = raw_dest_acc if isinstance(raw_dest_acc, dict) else {}
+    orig_acc_ext = str(orig_acc_raw.get("id") or "").strip()
+    orig_acc_name = str(orig_acc_raw.get("nome") or "").strip()
+    dest_acc_ext = str(dest_acc_raw.get("id") or "").strip()
+    dest_acc_name = str(dest_acc_raw.get("nome") or "").strip()
+
+    raw_orig_comp = origem.get("composicao_valor")
+    orig_comp: dict[str, Any] = raw_orig_comp if isinstance(raw_orig_comp, dict) else {}
+    raw_dest_comp = destino.get("composicao_valor")
+    dest_comp: dict[str, Any] = raw_dest_comp if isinstance(raw_dest_comp, dict) else {}
+    out_amt = round(
+        float(
+            orig_comp.get("valor_liquido")
+            or orig_comp.get("valor_bruto")
+            or item.get("valor")
+            or 0.0
+        ),
+        2,
+    )
+    in_amt = round(
+        float(
+            dest_comp.get("valor_liquido")
+            or dest_comp.get("valor_bruto")
+            or item.get("valor")
+            or out_amt
+        ),
+        2,
+    )
+    base_desc = str(item.get("descricao") or "Transferência entre contas").strip()
+    out_date = (
+        normalize_conta_azul_date(origem.get("data") or item.get("data"))
+        or datetime.now(UTC).date().isoformat()
+    )
+    in_date = normalize_conta_azul_date(destino.get("data") or item.get("data")) or out_date
+
+    if out_amt <= 0 or in_amt <= 0:
+        _record_item(
+            session,
+            job=job,
+            entity_type="transfer",
+            external_id=ext_id,
+            display_label=base_desc[:255],
+            local_id=None,
+            status="skipped",
+            error_message="Transferência com valor zerado ignorada.",
+        )
+        return
+
+    from_acc = await _resolve_account_for_transfer(
+        session,
+        workspace_id=ws_id,
+        connection_id=conn_id,
+        ext_id=orig_acc_ext,
+        name=orig_acc_name,
+        fin_models=fin_models,
+    )
+    to_acc = await _resolve_account_for_transfer(
+        session,
+        workspace_id=ws_id,
+        connection_id=conn_id,
+        ext_id=dest_acc_ext,
+        name=dest_acc_name,
+        fin_models=fin_models,
+    )
+    if from_acc is None or to_acc is None:
+        _record_item(
+            session,
+            job=job,
+            entity_type="transfer",
+            external_id=ext_id,
+            display_label=base_desc[:255],
+            local_id=None,
+            status="skipped",
+            error_message="Conta de origem ou destino não encontrada no Finanças.",
+        )
+        return
+    if from_acc.id == to_acc.id:
+        _record_item(
+            session,
+            job=job,
+            entity_type="transfer",
+            external_id=ext_id,
+            display_label=base_desc[:255],
+            local_id=None,
+            status="skipped",
+            error_message="Conta de origem e destino idênticas após mapeamento.",
+        )
+        return
+
+    existing_link = await _find_external_link(session, ws_id, conn_id, "transfer", ext_id)
+    if existing_link is not None:
+        if conflict_mode == "create_only" or existing_link.external_hash == ext_hash:
+            _record_item(
+                session,
+                job=job,
+                entity_type="transfer",
+                external_id=ext_id,
+                display_label=base_desc[:255],
+                local_id=existing_link.local_id,
+                status="skipped",
+            )
+            return
+
+        out_entry = await session.scalar(
+            select(FinancasEntry).where(
+                FinancasEntry.id == existing_link.local_id,
+                FinancasEntry.workspace_id == ws_id,
+            )
+        )
+        in_link = await _find_external_link(session, ws_id, conn_id, "transfer_in", ext_id)
+        in_entry = (
+            await session.scalar(
+                select(FinancasEntry).where(
+                    FinancasEntry.id == in_link.local_id,
+                    FinancasEntry.workspace_id == ws_id,
+                )
+            )
+            if in_link is not None
+            else None
+        )
+        if out_entry is not None and in_entry is not None:
+            desc_out = f"{base_desc} (Para: {to_acc.name})"[:220]
+            desc_in = f"{base_desc} (De: {from_acc.name})"[:220]
+            out_entry.description = desc_out
+            out_entry.party_name = f"Para: {to_acc.name}"[:160]
+            out_entry.account_id = from_acc.id
+            out_entry.competence_date = out_date
+            out_entry.due_date = out_date
+            out_entry.original_amount = out_amt
+            out_entry.paid_amount = out_amt
+            out_entry.balance_amount = 0.0
+            out_entry.status = "paid"
+            out_entry.last_settlement_date = out_date
+            out_entry.external_metadata_json = {
+                "conta_azul_transfer_id": ext_id,
+                "direction": "out",
+                "origem_account_ext_id": orig_acc_ext,
+                "destino_account_ext_id": dest_acc_ext,
+            }
+            in_entry.description = desc_in
+            in_entry.party_name = f"De: {from_acc.name}"[:160]
+            in_entry.account_id = to_acc.id
+            in_entry.competence_date = in_date
+            in_entry.due_date = in_date
+            in_entry.original_amount = in_amt
+            in_entry.paid_amount = in_amt
+            in_entry.balance_amount = 0.0
+            in_entry.status = "paid"
+            in_entry.last_settlement_date = in_date
+            in_entry.external_metadata_json = {
+                "conta_azul_transfer_id": ext_id,
+                "direction": "in",
+                "origem_account_ext_id": orig_acc_ext,
+                "destino_account_ext_id": dest_acc_ext,
+            }
+
+            out_s_link = await _find_external_link(session, ws_id, conn_id, "settlement", f"{ext_id}:out")
+            in_s_link = await _find_external_link(session, ws_id, conn_id, "settlement", f"{ext_id}:in")
+            if out_s_link is not None:
+                out_s = await session.scalar(
+                    select(FinancasSettlement).where(
+                        FinancasSettlement.id == out_s_link.local_id,
+                        FinancasSettlement.workspace_id == ws_id,
+                    )
+                )
+                if out_s is not None:
+                    out_s.account_id = from_acc.id
+                    out_s.settlement_date = out_date
+                    out_s.principal_amount = out_amt
+                    out_s.net_amount = out_amt
+                    await _upsert_external_link(
+                        session,
+                        workspace_id=ws_id,
+                        connection_id=conn_id,
+                        entity_type="settlement",
+                        external_id=f"{ext_id}:out",
+                        local_id=out_s.id,
+                        ext_hash=ext_hash,
+                    )
+            if in_s_link is not None:
+                in_s = await session.scalar(
+                    select(FinancasSettlement).where(
+                        FinancasSettlement.id == in_s_link.local_id,
+                        FinancasSettlement.workspace_id == ws_id,
+                    )
+                )
+                if in_s is not None:
+                    in_s.account_id = to_acc.id
+                    in_s.settlement_date = in_date
+                    in_s.principal_amount = in_amt
+                    in_s.net_amount = in_amt
+                    await _upsert_external_link(
+                        session,
+                        workspace_id=ws_id,
+                        connection_id=conn_id,
+                        entity_type="settlement",
+                        external_id=f"{ext_id}:in",
+                        local_id=in_s.id,
+                        ext_hash=ext_hash,
+                    )
+
+            await session.flush()
+            await _upsert_external_link(
+                session,
+                workspace_id=ws_id,
+                connection_id=conn_id,
+                entity_type="transfer",
+                external_id=ext_id,
+                local_id=out_entry.id,
+                ext_hash=ext_hash,
+            )
+            await _upsert_external_link(
+                session,
+                workspace_id=ws_id,
+                connection_id=conn_id,
+                entity_type="transfer_in",
+                external_id=ext_id,
+                local_id=in_entry.id,
+                ext_hash=ext_hash,
+            )
+            _record_item(
+                session,
+                job=job,
+                entity_type="transfer",
+                external_id=ext_id,
+                display_label=base_desc[:255],
+                local_id=out_entry.id,
+                status="updated",
+            )
+            return
+
+    group_code = f"CA-TRF-{ext_id.replace('-', '')[:10].upper()}"
+    desc_out = f"{base_desc} (Para: {to_acc.name})"[:220]
+    desc_in = f"{base_desc} (De: {from_acc.name})"[:220]
+    obs_text = f"Transferência importada do Conta Azul (ID {ext_id})."
+
+    out_entry = FinancasEntry(
+        workspace_id=ws_id,
+        code=f"{group_code}-S",
+        entry_type="transfer_out",
+        description=desc_out,
+        document_number=group_code,
+        party_name=f"Para: {to_acc.name}"[:160],
+        account_id=from_acc.id,
+        competence_date=out_date,
+        due_date=out_date,
+        original_amount=out_amt,
+        paid_amount=out_amt,
+        balance_amount=0.0,
+        status="paid",
+        last_settlement_date=out_date,
+        recurrence_type="single",
+        recurrence_group_id=group_code,
+        external_source="conta_azul",
+        external_metadata_json={
+            "conta_azul_transfer_id": ext_id,
+            "direction": "out",
+            "origem_account_ext_id": orig_acc_ext,
+            "destino_account_ext_id": dest_acc_ext,
+        },
+    )
+    in_entry = FinancasEntry(
+        workspace_id=ws_id,
+        code=f"{group_code}-E",
+        entry_type="transfer_in",
+        description=desc_in,
+        document_number=group_code,
+        party_name=f"De: {from_acc.name}"[:160],
+        account_id=to_acc.id,
+        competence_date=in_date,
+        due_date=in_date,
+        original_amount=in_amt,
+        paid_amount=in_amt,
+        balance_amount=0.0,
+        status="paid",
+        last_settlement_date=in_date,
+        recurrence_type="single",
+        recurrence_group_id=group_code,
+        external_source="conta_azul",
+        external_metadata_json={
+            "conta_azul_transfer_id": ext_id,
+            "direction": "in",
+            "origem_account_ext_id": orig_acc_ext,
+            "destino_account_ext_id": dest_acc_ext,
+        },
+    )
+    session.add_all([out_entry, in_entry])
+    await session.flush()
+
+    out_settlement = FinancasSettlement(
+        workspace_id=ws_id,
+        entry_id=out_entry.id,
+        account_id=from_acc.id,
+        settlement_date=out_date,
+        principal_amount=out_amt,
+        net_amount=out_amt,
+        document_ref=group_code,
+        observations=obs_text,
+    )
+    in_settlement = FinancasSettlement(
+        workspace_id=ws_id,
+        entry_id=in_entry.id,
+        account_id=to_acc.id,
+        settlement_date=in_date,
+        principal_amount=in_amt,
+        net_amount=in_amt,
+        document_ref=group_code,
+        observations=obs_text,
+    )
+    session.add_all([out_settlement, in_settlement])
+    await session.flush()
+
+    await _upsert_external_link(
+        session,
+        workspace_id=ws_id,
+        connection_id=conn_id,
+        entity_type="transfer",
+        external_id=ext_id,
+        local_id=out_entry.id,
+        ext_hash=ext_hash,
+    )
+    await _upsert_external_link(
+        session,
+        workspace_id=ws_id,
+        connection_id=conn_id,
+        entity_type="transfer_in",
+        external_id=ext_id,
+        local_id=in_entry.id,
+        ext_hash=ext_hash,
+    )
+    await _upsert_external_link(
+        session,
+        workspace_id=ws_id,
+        connection_id=conn_id,
+        entity_type="settlement",
+        external_id=f"{ext_id}:out",
+        local_id=out_settlement.id,
+        ext_hash=ext_hash,
+    )
+    await _upsert_external_link(
+        session,
+        workspace_id=ws_id,
+        connection_id=conn_id,
+        entity_type="settlement",
+        external_id=f"{ext_id}:in",
+        local_id=in_settlement.id,
+        ext_hash=ext_hash,
+    )
+
+    _record_item(
+        session,
+        job=job,
+        entity_type="transfer",
+        external_id=ext_id,
+        display_label=base_desc[:255],
+        local_id=out_entry.id,
+        status="created",
+    )
+    session.add_all(
+        [
+            ToolboxErpImportItem(
+                workspace_id=ws_id,
+                job_id=job.id,
+                entity_type="transfer_in",
+                external_id=ext_id[:160],
+                display_label=desc_in[:255],
+                local_id=in_entry.id,
+                status="created",
+            ),
+            ToolboxErpImportItem(
+                workspace_id=ws_id,
+                job_id=job.id,
+                entity_type="settlement",
+                external_id=f"{ext_id}:out"[:160],
+                display_label=f"Saída {base_desc}"[:255],
+                local_id=out_settlement.id,
+                status="created",
+            ),
+            ToolboxErpImportItem(
+                workspace_id=ws_id,
+                job_id=job.id,
+                entity_type="settlement",
+                external_id=f"{ext_id}:in"[:160],
+                display_label=f"Entrada {base_desc}"[:255],
+                local_id=in_settlement.id,
+                status="created",
+            ),
+        ]
+    )
+
+
 async def _cleanup_unused_seed_catalogs(
     session: AsyncSession,
     *,
@@ -3381,9 +3838,10 @@ async def revert_conta_azul_job(
             )
         )
 
-    # 1. Títulos (payable / receivable) — checando edições/baixas manuais antes de deletar
+    # 1. Títulos (payable / receivable / pares transfer_in + transfer) — checando edições/baixas manuais antes de deletar
     reverted_entry_ids: set[uuid.UUID] = set()
-    for e_type in ("receivable", "payable"):
+    protected_transfer_groups: set[str] = set()
+    for e_type in ("receivable", "payable", "transfer_in", "transfer"):
         cnt = 0
         for it in by_type.get(e_type, []):
             assert it.local_id is not None
@@ -3397,6 +3855,38 @@ async def revert_conta_azul_job(
             if entry is None:
                 await _delete_ext_link(e_type, eid)
                 continue
+
+            if e_type in ("transfer", "transfer_in") and entry.recurrence_group_id:
+                if entry.recurrence_group_id in protected_transfer_groups:
+                    skipped_modified += 1
+                    continue
+                peer = await session.scalar(
+                    select(FinancasEntry).where(
+                        FinancasEntry.workspace_id == workspace_id,
+                        FinancasEntry.recurrence_group_id == entry.recurrence_group_id,
+                        FinancasEntry.id != entry.id,
+                    )
+                )
+                if peer is not None:
+                    peer_settlements = list(
+                        (
+                            await session.scalars(
+                                select(FinancasSettlement).where(
+                                    FinancasSettlement.workspace_id == workspace_id,
+                                    FinancasSettlement.entry_id == peer.id,
+                                )
+                            )
+                        ).all()
+                    )
+                    peer_modified = any(
+                        s.id not in created_settlement_ids for s in peer_settlements
+                    ) or bool(
+                        edit_cutoff and peer.updated_at and peer.updated_at > edit_cutoff
+                    )
+                    if peer_modified:
+                        protected_transfer_groups.add(entry.recurrence_group_id)
+                        skipped_modified += 1
+                        continue
 
             entry_settlements = list(
                 (
@@ -3415,6 +3905,8 @@ async def revert_conta_azul_job(
                 edit_cutoff and entry.updated_at and entry.updated_at > edit_cutoff
             )
             if has_manual_settlement or was_edited_after:
+                if e_type in ("transfer", "transfer_in") and entry.recurrence_group_id:
+                    protected_transfer_groups.add(entry.recurrence_group_id)
                 skipped_modified += 1
                 continue
 
@@ -3669,18 +4161,73 @@ async def _reconcile_account_balances(
             )
         ).all()
     )
+    active_by_ext_id: dict[str, bool] = {}
+    try:
+        pg = 1
+        while True:
+            ca_items, ca_total = await client.list_contas_financeiras(page=pg, page_size=100)
+            for ca_it in ca_items:
+                ca_ext = str(ca_it.get("id") or "").strip()
+                if ca_ext and "ativo" in ca_it:
+                    active_by_ext_id[ca_ext] = bool(ca_it.get("ativo"))
+            if not ca_items or pg * 100 >= ca_total or len(ca_items) < 100:
+                break
+            pg += 1
+    except Exception:
+        active_by_ext_id = {}
+
+    links_by_local: dict[uuid.UUID, list[ToolboxErpExternalLink]] = {}
     for lk in links:
+        links_by_local.setdefault(lk.local_id, []).append(lk)
+
+    for local_id, group_links in links_by_local.items():
         acc = await session.scalar(
             select(FinancasAccount).where(
-                FinancasAccount.id == lk.local_id,
+                FinancasAccount.id == local_id,
                 FinancasAccount.workspace_id == ws_id,
             )
         )
         if acc is None:
             continue
+
+        candidates: list[tuple[ToolboxErpExternalLink, float]] = []
+        failed_links: list[tuple[ToolboxErpExternalLink, str]] = []
+        for lk in group_links:
+            try:
+                ca_balance = await client.get_conta_saldo_atual(lk.external_id)
+                candidates.append((lk, ca_balance))
+            except Exception as exc:
+                failed_links.append((lk, str(exc)[:500]))
+
+        if not candidates:
+            for lk, err_msg in failed_links:
+                _record_item(
+                    session,
+                    job=job,
+                    entity_type="balance_reconciliation",
+                    external_id=lk.external_id,
+                    display_label=acc.name,
+                    local_id=acc.id,
+                    status="failed",
+                    error_message=err_msg,
+                )
+            continue
+
+        if len(candidates) == 1:
+            winner_lk, winner_balance = candidates[0]
+            skipped_links: list[ToolboxErpExternalLink] = []
+        else:
+            def _candidate_rank(pair: tuple[ToolboxErpExternalLink, float]) -> tuple[int, float]:
+                cand_lk, cand_bal = pair
+                is_active = 1 if active_by_ext_id.get(cand_lk.external_id) is True else 0
+                return (is_active, abs(float(cand_bal or 0.0)))
+
+            ranked = sorted(candidates, key=_candidate_rank, reverse=True)
+            winner_lk, winner_balance = ranked[0]
+            skipped_links = [pair[0] for pair in ranked[1:]]
+
         snap = _snapshot_job_counters(job)
         try:
-            ca_balance = await client.get_conta_saldo_atual(lk.external_id)
             async with session.begin_nested():
                 mov_rows = (
                     await session.execute(
@@ -3703,12 +4250,12 @@ async def _reconcile_account_balances(
                 outflows = sum(
                     float(amt or 0.0) for etype, amt in mov_rows if etype in ("payable", "transfer_out")
                 )
-                acc.initial_balance = round(ca_balance - (inflows - outflows), 2)
+                acc.initial_balance = round(winner_balance - (inflows - outflows), 2)
                 _record_item(
                     session,
                     job=job,
                     entity_type="balance_reconciliation",
-                    external_id=lk.external_id,
+                    external_id=winner_lk.external_id,
                     display_label=acc.name,
                     local_id=acc.id,
                     status="updated",
@@ -3720,11 +4267,34 @@ async def _reconcile_account_balances(
                 session,
                 job=job,
                 entity_type="balance_reconciliation",
-                external_id=lk.external_id,
+                external_id=winner_lk.external_id,
                 display_label=acc.name,
                 local_id=acc.id,
                 status="failed",
                 error_message=str(exc)[:500],
+            )
+
+        for dup_lk in skipped_links:
+            _record_item(
+                session,
+                job=job,
+                entity_type="balance_reconciliation",
+                external_id=dup_lk.external_id,
+                display_label=acc.name,
+                local_id=acc.id,
+                status="skipped",
+                error_message="Conta externa duplicada/inativa ignorada na conciliação.",
+            )
+        for fail_lk, err_msg in failed_links:
+            _record_item(
+                session,
+                job=job,
+                entity_type="balance_reconciliation",
+                external_id=fail_lk.external_id,
+                display_label=acc.name,
+                local_id=acc.id,
+                status="skipped" if candidates else "failed",
+                error_message=err_msg,
             )
 
 
@@ -3984,7 +4554,45 @@ async def process_conta_azul_import_batch(
                     raw_count = len(items)
                     deduped_items = _dedupe_items_by_external_id(items, keys=("id", "id_parcela"))
                     entity_type = "payable" if is_pay else "receivable"
+                    existing_links_map: dict[str, uuid.UUID] = {}
+                    if conflict_mode == "create_only":
+                        page_ext_ids = [
+                            str(it.get("id") or it.get("id_parcela") or "").strip()
+                            for it in deduped_items
+                        ]
+                        page_ext_ids = [pid for pid in page_ext_ids if pid]
+                        if page_ext_ids:
+                            existing_rows = (
+                                await session.execute(
+                                    select(
+                                        ToolboxErpExternalLink.external_id,
+                                        ToolboxErpExternalLink.local_id,
+                                    ).where(
+                                        ToolboxErpExternalLink.workspace_id == job.workspace_id,
+                                        ToolboxErpExternalLink.connection_id == conn.id,
+                                        ToolboxErpExternalLink.entity_type == entity_type,
+                                        ToolboxErpExternalLink.external_id.in_(page_ext_ids),
+                                    )
+                                )
+                            ).all()
+                            existing_links_map = {str(r[0]): r[1] for r in existing_rows}
+
                     for idx, item in enumerate(deduped_items, start=1):
+                        ext_id = str(item.get("id") or item.get("id_parcela") or "").strip()
+                        if conflict_mode == "create_only" and ext_id and ext_id in existing_links_map:
+                            _record_item(
+                                session,
+                                job=job,
+                                entity_type=entity_type,
+                                external_id=ext_id,
+                                display_label=str(item.get("descricao") or ""),
+                                local_id=existing_links_map[ext_id],
+                                status="skipped",
+                            )
+                            if idx % 5 == 0:
+                                job.heartbeat_at = datetime.now(UTC)
+                            continue
+
                         prefetched: dict[str, Any] | None = None
                         try:
                             prefetched = await _fetch_parcela_detail_for_item(client, item)
@@ -3993,7 +4601,7 @@ async def process_conta_azul_import_batch(
                                 session,
                                 job=job,
                                 entity_type=entity_type,
-                                external_id=str(item.get("id") or item.get("id_parcela") or "unknown"),
+                                external_id=ext_id or "unknown",
                                 display_label=str(item.get("descricao") or ""),
                                 local_id=None,
                                 status="failed",
@@ -4007,7 +4615,7 @@ async def process_conta_azul_import_batch(
                             session,
                             job=job,
                             entity_type=entity_type,
-                            external_id=str(item.get("id") or item.get("id_parcela") or "unknown"),
+                            external_id=ext_id or "unknown",
                             display_label=str(item.get("descricao") or ""),
                             fn=lambda it=item, pf=prefetched: _import_financial_parcela(
                                 session,
@@ -4025,6 +4633,92 @@ async def process_conta_azul_import_batch(
                         if idx % 5 == 0:
                             job.heartbeat_at = datetime.now(UTC)
                     if not items or page * parcelas_page_size >= total or raw_count < parcelas_page_size:
+                        if window_idx + 1 < len(windows):
+                            window_idx += 1
+                            page = 1
+                        else:
+                            advance_stage = True
+                    else:
+                        page += 1
+
+            elif stage == "transfers":
+                transfers_page_size = 100
+                windows = split_conta_azul_date_windows(date_from, date_to)
+                items = []
+                total = 0
+                while window_idx < len(windows):
+                    w_from, w_to = windows[window_idx]
+                    items, total = await client.list_transferencias(
+                        date_from=w_from,
+                        date_to=w_to,
+                        page=page,
+                        page_size=transfers_page_size,
+                    )
+                    if page == 1 and total > 0:
+                        job.total_discovered = int(job.total_discovered or 0) + total
+                    if items:
+                        break
+                    window_idx += 1
+                    page = 1
+
+                if window_idx >= len(windows):
+                    advance_stage = True
+                else:
+                    raw_count = len(items)
+                    deduped_items = _dedupe_items_by_external_id(items, keys=("id",))
+                    existing_transfer_links_map: dict[str, uuid.UUID] = {}
+                    if conflict_mode == "create_only":
+                        page_ext_ids = [str(it.get("id") or "").strip() for it in deduped_items]
+                        page_ext_ids = [tid for tid in page_ext_ids if tid]
+                        if page_ext_ids:
+                            existing_rows = (
+                                await session.execute(
+                                    select(
+                                        ToolboxErpExternalLink.external_id,
+                                        ToolboxErpExternalLink.local_id,
+                                    ).where(
+                                        ToolboxErpExternalLink.workspace_id == job.workspace_id,
+                                        ToolboxErpExternalLink.connection_id == conn.id,
+                                        ToolboxErpExternalLink.entity_type == "transfer",
+                                        ToolboxErpExternalLink.external_id.in_(page_ext_ids),
+                                    )
+                                )
+                            ).all()
+                            existing_transfer_links_map = {str(r[0]): r[1] for r in existing_rows}
+
+                    for idx, item in enumerate(deduped_items, start=1):
+                        ext_id = str(item.get("id") or "").strip()
+                        if conflict_mode == "create_only" and ext_id and ext_id in existing_transfer_links_map:
+                            _record_item(
+                                session,
+                                job=job,
+                                entity_type="transfer",
+                                external_id=ext_id,
+                                display_label=str(item.get("descricao") or "Transferência entre contas")[:255],
+                                local_id=existing_transfer_links_map[ext_id],
+                                status="skipped",
+                            )
+                            if idx % 10 == 0:
+                                job.heartbeat_at = datetime.now(UTC)
+                            continue
+
+                        await _execute_isolated_item(
+                            session,
+                            job=job,
+                            entity_type="transfer",
+                            external_id=ext_id or "unknown",
+                            display_label=str(item.get("descricao") or "Transferência entre contas")[:255],
+                            fn=lambda it=item: _import_financial_transfer(
+                                session,
+                                job=job,
+                                item=it,
+                                conflict_mode=conflict_mode,
+                                fin_models=fin_models,
+                            ),
+                        )
+                        if idx % 10 == 0:
+                            job.heartbeat_at = datetime.now(UTC)
+                    if not items or page * transfers_page_size >= total or raw_count < transfers_page_size:
                         if window_idx + 1 < len(windows):
                             window_idx += 1
                             page = 1
@@ -4270,6 +4964,7 @@ async def create_conta_azul_attachments_sync_job(
         "import_cost_centers": False,
         "import_payables": False,
         "import_receivables": False,
+        "import_transfers": False,
         "reconcile_balances": False,
         "period_mode": "custom" if (payload.date_from or payload.date_to) else "all",
         "date_from": payload.date_from,

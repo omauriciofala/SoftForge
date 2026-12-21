@@ -224,6 +224,7 @@ class CarrozVehicle(Base):
     external_id: Mapped[str | None] = mapped_column(String(160), index=True, nullable=True)
     external_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
     external_seller_name: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    external_seller_contact: Mapped[str | None] = mapped_column(String(80), nullable=True)
     external_seller_type: Mapped[str | None] = mapped_column(String(20), nullable=True)
     external_location: Mapped[str | None] = mapped_column(String(160), nullable=True)
     last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

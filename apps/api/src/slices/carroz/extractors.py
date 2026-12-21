@@ -167,6 +167,7 @@ class ExtractedVehicleItem:
     photo_urls: list[str] = field(default_factory=list)
     plate: str | None = None
     external_seller_name: str | None = None
+    external_seller_contact: str | None = None
     external_seller_type: str | None = None
     external_location: str | None = None
 
@@ -2627,6 +2628,100 @@ def _extract_olx_properties_map(raw_props: Any) -> dict[str, str]:
     return result
 
 
+def _normalize_brazilian_phone_digits(raw: str | None, *, require_valid_ddd: bool = True) -> str | None:
+    """Normaliza dígitos de telefone/WhatsApp brasileiro (10 ou 11 dígitos) para exibição."""
+    digits = re.sub(r"\D", "", str(raw or ""))
+    if digits.startswith("00"):
+        digits = digits[2:]
+    if len(digits) in (12, 13) and digits.startswith("55"):
+        digits = digits[2:]
+    if len(digits) not in (10, 11):
+        return None
+    ddd = digits[:2]
+    local = digits[2:]
+    if require_valid_ddd and (ddd[0] == "0" or ddd[1] == "0"):
+        return None
+    if len(set(local)) <= 2:
+        return None
+    if len(digits) == 11 and local[0] != "9":
+        return None
+    if len(digits) == 10 and local[0] not in "23456789":
+        return None
+    if len(digits) == 11:
+        return f"({digits[:2]}) {digits[2:7]}-{digits[7:]}"
+    return f"({digits[:2]}) {digits[2:6]}-{digits[6:]}"
+
+
+_OLX_TEXT_FORMATTED_PHONE_RE = re.compile(
+    r"(?<!\d)(?:\+?55[\s.-]?)?"
+    r"(?:\(\d{2}\)\s*(?:9[\s.-]?)?\d{4}|\d{2}[\s.-]+(?:9[\s.-]?)?\d{4})"
+    r"[\s.-]*\d{4}(?!\d)"
+)
+_OLX_TEXT_CONTEXT_PHONE_RE = re.compile(
+    r"(?:whats(?:app)?|zap|wpp|fone|telefone|celular|cel|tel|contato|falar|chamar|ligar|tratar)"
+    r"[^\d\n]{0,20}((?:\+?55[\s.-]?)?[1-9]{2}9\d{8})(?!\d)",
+    re.IGNORECASE,
+)
+
+
+def _extract_brazilian_phone_contact(text: str | None) -> str | None:
+    """Extrai telefone/WhatsApp brasileiro de texto livre evitando falsos positivos numéricos."""
+    raw = str(text or "").strip()
+    if not raw:
+        return None
+    cleaned = re.sub(r"https?://\S+", " ", raw)
+    for match in _OLX_TEXT_FORMATTED_PHONE_RE.finditer(cleaned):
+        formatted = _normalize_brazilian_phone_digits(match.group(0))
+        if formatted:
+            return formatted[:80]
+    for match in _OLX_TEXT_CONTEXT_PHONE_RE.finditer(cleaned):
+        formatted = _normalize_brazilian_phone_digits(match.group(1))
+        if formatted:
+            return formatted[:80]
+    return None
+
+
+def _extract_olx_seller_contact(
+    ad: Mapping[str, Any],
+    *,
+    text_sources: Iterable[str],
+) -> str | None:
+    """Captura contato do anunciante a partir do payload estruturado ou texto do anúncio OLX."""
+    candidates: list[Any] = [
+        ad.get("phone"),
+        ad.get("phoneNumber"),
+        ad.get("whatsapp"),
+        ad.get("sellerPhone"),
+        ad.get("contactPhone"),
+        ad.get("contact"),
+    ]
+    user_obj = ad.get("user") or ad.get("seller")
+    if isinstance(user_obj, Mapping):
+        candidates.extend(
+            [
+                user_obj.get("phone"),
+                user_obj.get("phoneNumber"),
+                user_obj.get("whatsapp"),
+                user_obj.get("contact"),
+            ]
+        )
+    for cand in candidates:
+        if isinstance(cand, Mapping):
+            cand = cand.get("number") or cand.get("phone") or cand.get("whatsapp")
+        if cand:
+            normalized = _normalize_brazilian_phone_digits(str(cand))
+            if normalized:
+                return normalized[:80]
+            via_text = _extract_brazilian_phone_contact(str(cand))
+            if via_text:
+                return via_text[:80]
+    for chunk in text_sources:
+        via_text = _extract_brazilian_phone_contact(chunk)
+        if via_text:
+            return via_text[:80]
+    return None
+
+
 def _normalize_olx_ad_to_item(
     ad: Mapping[str, Any],
     base_url: str,
@@ -2745,6 +2840,16 @@ def _normalize_olx_ad_to_item(
             ad.get("sellerName") or ad.get("accountName") or ad.get("advertiserName") or ""
         ).strip()[:160] or None
 
+    seller_contact = _extract_olx_seller_contact(
+        ad,
+        text_sources=[
+            str(ad.get("description") or ""),
+            str(ad.get("body") or ""),
+            title,
+            str(ad.get("rawText") or ""),
+        ],
+    )
+
     loc_parts: list[str] = []
     if city:
         loc_parts.append(city)
@@ -2776,6 +2881,7 @@ def _normalize_olx_ad_to_item(
         photo_urls=photos,
         plate=plate,
         external_seller_name=seller_name,
+        external_seller_contact=seller_contact,
         external_seller_type="professional" if is_professional else "private",
         external_location=ext_location[:160] if ext_location else None,
     )

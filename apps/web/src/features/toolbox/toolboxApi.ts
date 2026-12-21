@@ -141,6 +141,7 @@ export interface ToolboxContaAzulCapabilities {
   import_cost_centers: boolean;
   import_payables: boolean;
   import_receivables: boolean;
+  import_transfers: boolean;
   allow_import: boolean;
   allow_delta_sync: boolean;
   allow_reconcile_balances: boolean;
@@ -154,6 +155,7 @@ export const DEFAULT_CONTA_AZUL_CAPABILITIES: ToolboxContaAzulCapabilities = {
   import_cost_centers: true,
   import_payables: true,
   import_receivables: true,
+  import_transfers: true,
   allow_import: true,
   allow_delta_sync: true,
   allow_reconcile_balances: true,
@@ -231,6 +233,7 @@ export interface ToolboxContaAzulImportOptions {
   import_cost_centers: boolean;
   import_payables: boolean;
   import_receivables: boolean;
+  import_transfers?: boolean;
   period_mode: "last_year" | "all" | "custom";
   date_from?: string | null;
   date_to?: string | null;
@@ -399,6 +402,7 @@ export const CONTA_AZUL_STAGE_LABEL: Record<string, string> = {
   cleanup_seed_catalogs: "Limpeza de Cadastros Padrão",
   payables: "Contas a Pagar & Rateios",
   receivables: "Contas a Receber & Baixas",
+  transfers: "Transferências entre Contas",
   reconcile_balances: "Conciliação de Saldos",
   sync_attachments: "Anexos & Comprovantes",
 };
@@ -409,6 +413,7 @@ const PAGINATED_CONTA_AZUL_STAGES = new Set([
   "cost_centers",
   "payables",
   "receivables",
+  "transfers",
   "sync_attachments",
 ]);
 
