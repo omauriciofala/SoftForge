@@ -9,31 +9,39 @@ from src.slices.auth.dependencies import get_current_user
 from src.slices.auth.models import User
 from src.slices.brasilapi.schemas import (
     BrasilApiBankItem,
+    BrasilApiBusinessDaysResponse,
     BrasilApiCepResponse,
     BrasilApiCnpjResponse,
     BrasilApiContactEnrichRequest,
     BrasilApiDddResponse,
     BrasilApiFeriadoItem,
     BrasilApiFipeBrandItem,
+    BrasilApiFipeDetailResponse,
     BrasilApiFipeModelItem,
     BrasilApiFipePriceItem,
+    BrasilApiFipeYearItem,
     BrasilApiIbgeMunicipioItem,
     BrasilApiIbgeUfItem,
+    BrasilApiPixParticipantItem,
     BrasilApiStatusResponse,
 )
 from src.slices.brasilapi.service import (
     enrich_conversa_contact_via_brasilapi,
     get_brasilapi_status,
     lookup_banks,
+    lookup_business_days,
     lookup_cep,
     lookup_cnpj,
     lookup_ddd,
     lookup_feriados,
     lookup_fipe_brands,
+    lookup_fipe_details,
     lookup_fipe_models,
     lookup_fipe_price,
+    lookup_fipe_years,
     lookup_ibge_municipios,
     lookup_ibge_ufs,
+    lookup_pix_participants,
 )
 from src.slices.workspaces.dependencies import require_workspace_role
 from src.slices.workspaces.models import WorkspaceMember, WorkspaceRole
@@ -119,6 +127,33 @@ async def brasilapi_banks_endpoint(
 
 
 @router.get(
+    "/brasilapi/pix/participantes",
+    response_model=list[BrasilApiPixParticipantItem],
+    summary="Listar participantes do PIX cadastrados no Banco Central",
+)
+async def brasilapi_pix_participantes_endpoint(
+    current_user: Annotated[User, Depends(get_current_user)],
+    q: str | None = Query(default=None),
+) -> list[BrasilApiPixParticipantItem]:
+    _ = current_user
+    return await lookup_pix_participants(q)
+
+
+@router.get(
+    "/brasilapi/dias-uteis",
+    response_model=BrasilApiBusinessDaysResponse,
+    summary="Calcular dias úteis entre duas datas (considerando feriados nacionais)",
+)
+async def brasilapi_dias_uteis_endpoint(
+    current_user: Annotated[User, Depends(get_current_user)],
+    data_inicial: str = Query(..., description="Data inicial no formato AAAA-MM-DD"),
+    data_final: str = Query(..., description="Data final no formato AAAA-MM-DD"),
+) -> BrasilApiBusinessDaysResponse:
+    _ = current_user
+    return await lookup_business_days(data_inicial, data_final)
+
+
+@router.get(
     "/brasilapi/ibge/uf",
     response_model=list[BrasilApiIbgeUfItem],
     summary="Listar as 27 Unidades Federativas do Brasil (IBGE)",
@@ -151,9 +186,10 @@ async def brasilapi_ibge_municipios_endpoint(
 async def brasilapi_fipe_marcas_endpoint(
     tipo: str,
     current_user: Annotated[User, Depends(get_current_user)],
+    tabela_referencia: int | None = Query(default=None, ge=1),
 ) -> list[BrasilApiFipeBrandItem]:
     _ = current_user
-    return await lookup_fipe_brands(tipo)
+    return await lookup_fipe_brands(tipo, tabela_referencia=tabela_referencia)
 
 
 @router.get(
@@ -165,9 +201,54 @@ async def brasilapi_fipe_veiculos_endpoint(
     tipo: str,
     marca_codigo: str,
     current_user: Annotated[User, Depends(get_current_user)],
+    tabela_referencia: int | None = Query(default=None, ge=1),
 ) -> list[BrasilApiFipeModelItem]:
     _ = current_user
-    return await lookup_fipe_models(tipo, marca_codigo)
+    return await lookup_fipe_models(tipo, marca_codigo, tabela_referencia=tabela_referencia)
+
+
+@router.get(
+    "/brasilapi/fipe/anos/{tipo}/{marca_codigo}/{modelo_codigo}",
+    response_model=list[BrasilApiFipeYearItem],
+    summary="Listar anos disponíveis de um modelo na Tabela FIPE",
+)
+async def brasilapi_fipe_anos_endpoint(
+    tipo: str,
+    marca_codigo: str,
+    modelo_codigo: str,
+    current_user: Annotated[User, Depends(get_current_user)],
+    tabela_referencia: int | None = Query(default=None, ge=1),
+) -> list[BrasilApiFipeYearItem]:
+    _ = current_user
+    return await lookup_fipe_years(
+        tipo,
+        marca_codigo,
+        modelo_codigo,
+        tabela_referencia=tabela_referencia,
+    )
+
+
+@router.get(
+    "/brasilapi/fipe/detalhes/{tipo}/{marca_codigo}/{modelo_codigo}/{ano_codigo}",
+    response_model=BrasilApiFipeDetailResponse,
+    summary="Consultar detalhes, código FIPE e valor de referência por marca, modelo e ano",
+)
+async def brasilapi_fipe_detalhes_endpoint(
+    tipo: str,
+    marca_codigo: str,
+    modelo_codigo: str,
+    ano_codigo: str,
+    current_user: Annotated[User, Depends(get_current_user)],
+    tabela_referencia: int | None = Query(default=None, ge=1),
+) -> BrasilApiFipeDetailResponse:
+    _ = current_user
+    return await lookup_fipe_details(
+        tipo,
+        marca_codigo,
+        modelo_codigo,
+        ano_codigo,
+        tabela_referencia=tabela_referencia,
+    )
 
 
 @router.get(
@@ -178,9 +259,10 @@ async def brasilapi_fipe_veiculos_endpoint(
 async def brasilapi_fipe_preco_endpoint(
     codigo_fipe: str,
     current_user: Annotated[User, Depends(get_current_user)],
+    tabela_referencia: int | None = Query(default=None, ge=1),
 ) -> list[BrasilApiFipePriceItem]:
     _ = current_user
-    return await lookup_fipe_price(codigo_fipe)
+    return await lookup_fipe_price(codigo_fipe, tabela_referencia=tabela_referencia)
 
 
 @router.post(

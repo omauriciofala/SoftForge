@@ -22,6 +22,7 @@ import {
   type FipeBrandItem,
   type FipeModelItem,
   type FipePriceItem,
+  type FipeYearItem,
 } from "../carrozApi";
 
 export interface VehicleFormDrawerProps {
@@ -78,6 +79,9 @@ export const VehicleFormDrawer: React.FC<VehicleFormDrawerProps> = ({
   const [fipeBrands, setFipeBrands] = useState<FipeBrandItem[]>([]);
   const [selectedBrandCode, setSelectedBrandCode] = useState("");
   const [fipeModels, setFipeModels] = useState<FipeModelItem[]>([]);
+  const [selectedModelCode, setSelectedModelCode] = useState("");
+  const [fipeYears, setFipeYears] = useState<FipeYearItem[]>([]);
+  const [selectedYearCode, setSelectedYearCode] = useState("");
   const [fipePrices, setFipePrices] = useState<FipePriceItem[]>([]);
   const [fipeLoading, setFipeLoading] = useState(false);
 
@@ -147,6 +151,9 @@ export const VehicleFormDrawer: React.FC<VehicleFormDrawerProps> = ({
     let active = true;
     setSelectedBrandCode("");
     setFipeModels([]);
+    setSelectedModelCode("");
+    setFipeYears([]);
+    setSelectedYearCode("");
     carrozApi
       .getFipeBrands(vehicleType)
       .then((data) => {
@@ -163,10 +170,16 @@ export const VehicleFormDrawer: React.FC<VehicleFormDrawerProps> = ({
   useEffect(() => {
     if (!selectedBrandCode) {
       setFipeModels([]);
+      setSelectedModelCode("");
+      setFipeYears([]);
+      setSelectedYearCode("");
       return;
     }
     let active = true;
     setFipeLoading(true);
+    setSelectedModelCode("");
+    setFipeYears([]);
+    setSelectedYearCode("");
     carrozApi
       .getFipeModels(vehicleType, selectedBrandCode)
       .then((data) => {
@@ -182,6 +195,64 @@ export const VehicleFormDrawer: React.FC<VehicleFormDrawerProps> = ({
       active = false;
     };
   }, [vehicleType, selectedBrandCode]);
+
+  useEffect(() => {
+    if (!selectedBrandCode || !selectedModelCode) {
+      setFipeYears([]);
+      setSelectedYearCode("");
+      return;
+    }
+    let active = true;
+    setFipeLoading(true);
+    setSelectedYearCode("");
+    carrozApi
+      .getFipeYears(vehicleType, selectedBrandCode, selectedModelCode)
+      .then((data) => {
+        if (active) setFipeYears(data);
+      })
+      .catch(() => {
+        if (active) setFipeYears([]);
+      })
+      .finally(() => {
+        if (active) setFipeLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [vehicleType, selectedBrandCode, selectedModelCode]);
+
+  const handleSelectFipeYear = async (yearCode: string) => {
+    setSelectedYearCode(yearCode);
+    if (!selectedBrandCode || !selectedModelCode || !yearCode) return;
+    setFipeLoading(true);
+    setErrorMsg(null);
+    try {
+      const detail = await carrozApi.getFipeDetails(
+        vehicleType,
+        selectedBrandCode,
+        selectedModelCode,
+        yearCode
+      );
+      setBrand(formatVehicleUpper(detail.marca));
+      setModel(formatVehicleUpper(detail.modelo));
+      if (detail.ano_modelo) {
+        setModelYear(String(detail.ano_modelo));
+        setManufactureYear((prev) =>
+          !prev || prev === String(new Date().getFullYear()) ? String(detail.ano_modelo) : prev
+        );
+      }
+      if (detail.combustivel) setFuel(detail.combustivel);
+      if (detail.codigo_fipe) setFipeCode(detail.codigo_fipe);
+      if (detail.price_cents) setFipePriceCents(detail.price_cents);
+      if (detail.mes_referencia) setFipeRefMonth(detail.mes_referencia);
+    } catch (err: any) {
+      setErrorMsg(
+        err?.response?.data?.message || "Não foi possível consultar os detalhes FIPE do ano selecionado."
+      );
+    } finally {
+      setFipeLoading(false);
+    }
+  };
 
   const handleLookupFipeCode = async () => {
     const code = fipeCode.trim();
@@ -345,7 +416,7 @@ export const VehicleFormDrawer: React.FC<VehicleFormDrawerProps> = ({
               </span>
             )}
           </div>
-          <div className="grid grid-cols-1 md:grid-cols-4 gap-2.5">
+          <div className="grid grid-cols-1 md:grid-cols-5 gap-2.5">
             <select
               value={vehicleType}
               onChange={(e) => setVehicleType(e.target.value as CarrozVehicleType)}
@@ -367,14 +438,24 @@ export const VehicleFormDrawer: React.FC<VehicleFormDrawerProps> = ({
             />
             <SearchableSelect
               options={fipeModels.map((m) => ({
-                value: formatVehicleUpper(m.modelo),
+                value: m.valor || m.modelo,
                 label: formatVehicleUpper(m.modelo),
               }))}
-              value={model}
+              value={selectedModelCode}
               onChange={(val) => {
-                if (val) setModel(formatVehicleUpper(val));
+                const found = fipeModels.find((m) => (m.valor || m.modelo) === val);
+                if (found) setModel(formatVehicleUpper(found.modelo));
+                setSelectedModelCode(found?.valor ? found.valor : "");
               }}
               placeholder={fipeLoading ? "Carregando..." : "Modelo FIPE..."}
+            />
+            <SearchableSelect
+              options={fipeYears.map((y) => ({ value: y.valor, label: y.nome }))}
+              value={selectedYearCode}
+              onChange={(val) => {
+                void handleSelectFipeYear(val);
+              }}
+              placeholder={selectedModelCode ? "Ano FIPE..." : "Selecione modelo..."}
             />
             <div className="flex gap-1.5">
               <Input

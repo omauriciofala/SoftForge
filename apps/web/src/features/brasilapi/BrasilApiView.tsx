@@ -3,6 +3,7 @@ import {
   IconBuildingBank,
   IconBuildingSkyscraper,
   IconCalendarEvent,
+  IconCar,
   IconMapPin,
   IconPhone,
   IconSearch,
@@ -14,6 +15,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { ClearableInput } from "@/components/ui/clearable-input";
 import { ColumnSelector } from "@/components/ui/column-selector";
 import { DataTableCard, EmptyState } from "@/components/ui/data-table-card";
+import { MaskedInput } from "@/components/ui/masked-input";
 import { PageHeader } from "@/components/ui/page-header";
 import { SearchableSelect, type SearchableOption } from "@/components/ui/searchable-select";
 import { useRouter } from "@/core/router";
@@ -21,7 +23,7 @@ import { parseAppRouteSegments } from "@/features/registry";
 
 export { FEATURE_META } from "./meta";
 
-type BrasilApiSubTab = "cnpj" | "cep-ddd" | "feriados" | "bancos-ibge";
+type BrasilApiSubTab = "cnpj" | "cep-ddd" | "feriados" | "bancos-ibge" | "fipe";
 
 interface CnpjData {
   cnpj: string;
@@ -84,6 +86,55 @@ interface BankItem {
   name: string;
   code?: number | null;
   fullName?: string | null;
+  logo_url?: string | null;
+  localizacao_sede?: string | null;
+}
+
+interface PixParticipantItem {
+  ispb: string;
+  nome: string;
+  nome_reduzido?: string | null;
+  modalidade_participacao?: string | null;
+  tipo_participacao?: string | null;
+  inicio_operacao?: string | null;
+}
+
+interface BusinessDaysData {
+  data_inicial: string;
+  data_final: string;
+  total_dias_uteis: number;
+  dias_uteis: string[];
+  cached: boolean;
+}
+
+interface FipeBrandItem {
+  nome: string;
+  valor: string;
+}
+
+interface FipeModelItem {
+  modelo: string;
+  valor?: string | null;
+}
+
+interface FipeYearItem {
+  nome: string;
+  valor: string;
+}
+
+interface FipeDetailItem {
+  valor: string;
+  marca: string;
+  modelo: string;
+  ano_modelo: number;
+  combustivel: string;
+  codigo_fipe: string;
+  mes_referencia: string;
+  tipo_veiculo?: number | null;
+  sigla_combustivel?: string | null;
+  price_cents?: number | null;
+  source?: string | null;
+  cached?: boolean;
 }
 
 interface IbgeMunicipioItem {
@@ -125,7 +176,10 @@ export const BrasilApiView: React.FC = () => {
   const { segments } = useRouter();
   const rawSub = parseAppRouteSegments(segments).subSegment?.toLowerCase();
   const resolvedSub: BrasilApiSubTab =
-    rawSub === "cep-ddd" || rawSub === "feriados" || rawSub === "bancos-ibge"
+    rawSub === "cep-ddd" ||
+    rawSub === "feriados" ||
+    rawSub === "bancos-ibge" ||
+    rawSub === "fipe"
       ? rawSub
       : "cnpj";
 
@@ -159,6 +213,31 @@ export const BrasilApiView: React.FC = () => {
   const [selectedUf, setSelectedUf] = useState("");
   const [municipios, setMunicipios] = useState<IbgeMunicipioItem[]>([]);
   const [loadingMunicipios, setLoadingMunicipios] = useState(false);
+  const [failedBankLogos, setFailedBankLogos] = useState<Record<string, boolean>>({});
+
+  // PIX Participantes state
+  const [pixQuery, setPixQuery] = useState("");
+  const [pixParticipants, setPixParticipants] = useState<PixParticipantItem[]>([]);
+  const [loadingPix, setLoadingPix] = useState(false);
+
+  // Calculadora de Dias Úteis state
+  const [bdStart, setBdStart] = useState("");
+  const [bdEnd, setBdEnd] = useState("");
+  const [bdResult, setBdResult] = useState<BusinessDaysData | null>(null);
+  const [loadingBd, setLoadingBd] = useState(false);
+
+  // Tabela FIPE (4 passos + código direto) state
+  const [fipeType, setFipeType] = useState<"carros" | "motos" | "caminhoes">("carros");
+  const [fipeBrands, setFipeBrands] = useState<FipeBrandItem[]>([]);
+  const [fipeBrandCode, setFipeBrandCode] = useState("");
+  const [fipeModels, setFipeModels] = useState<FipeModelItem[]>([]);
+  const [fipeModelCode, setFipeModelCode] = useState("");
+  const [fipeYears, setFipeYears] = useState<FipeYearItem[]>([]);
+  const [fipeYearCode, setFipeYearCode] = useState("");
+  const [fipeDetail, setFipeDetail] = useState<FipeDetailItem | null>(null);
+  const [fipeCodeQuery, setFipeCodeQuery] = useState("");
+  const [fipeCodeResults, setFipeCodeResults] = useState<FipeDetailItem[]>([]);
+  const [loadingFipe, setLoadingFipe] = useState(false);
 
   useEffect(() => {
     setActiveSubTab(resolvedSub);
@@ -292,11 +371,175 @@ export const BrasilApiView: React.FC = () => {
     [selectedUf]
   );
 
+  const handleSearchPix = useCallback(
+    async (e?: React.FormEvent) => {
+      if (e) e.preventDefault();
+      setLoadingPix(true);
+      setErrorBanner(null);
+      try {
+        const qs = pixQuery.trim() ? `?q=${encodeURIComponent(pixQuery.trim())}` : "";
+        const res = await AXIOS_INSTANCE.get<PixParticipantItem[]>(
+          `/api/v1/brasilapi/pix/participantes${qs}`
+        );
+        setPixParticipants(res.data);
+      } catch (err: any) {
+        setErrorBanner(
+          err?.response?.data?.message || "Não foi possível consultar participantes PIX."
+        );
+      } finally {
+        setLoadingPix(false);
+      }
+    },
+    [pixQuery]
+  );
+
+  const parseBrDateToIso = (val: string): string | null => {
+    const match = val.trim().match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+    if (!match) return null;
+    const [, dd, mm, yyyy] = match;
+    return `${yyyy}-${mm}-${dd}`;
+  };
+
+  const handleCalcBusinessDays = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const startIso = parseBrDateToIso(bdStart);
+    const endIso = parseBrDateToIso(bdEnd);
+    if (!startIso || !endIso) {
+      setErrorBanner("Informe as datas inicial e final no formato DD/MM/AAAA.");
+      return;
+    }
+    setLoadingBd(true);
+    setErrorBanner(null);
+    try {
+      const res = await AXIOS_INSTANCE.get<BusinessDaysData>(
+        `/api/v1/brasilapi/dias-uteis?data_inicial=${encodeURIComponent(startIso)}&data_final=${encodeURIComponent(endIso)}`
+      );
+      setBdResult(res.data);
+    } catch (err: any) {
+      setErrorBanner(err?.response?.data?.message || "Erro ao calcular dias úteis.");
+    } finally {
+      setLoadingBd(false);
+    }
+  };
+
+  useEffect(() => {
+    if (activeSubTab !== "fipe") return;
+    let active = true;
+    setFipeBrandCode("");
+    setFipeModels([]);
+    setFipeModelCode("");
+    setFipeYears([]);
+    setFipeYearCode("");
+    setFipeDetail(null);
+    setLoadingFipe(true);
+    AXIOS_INSTANCE.get<FipeBrandItem[]>(`/api/v1/brasilapi/fipe/marcas/${fipeType}`)
+      .then((res) => {
+        if (active) setFipeBrands(res.data);
+      })
+      .catch((err: any) => {
+        if (active) {
+          setFipeBrands([]);
+          setErrorBanner(err?.response?.data?.message || "Erro ao carregar marcas FIPE.");
+        }
+      })
+      .finally(() => {
+        if (active) setLoadingFipe(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [activeSubTab, fipeType]);
+
+  const handleSelectFipeBrand = async (brandCode: string) => {
+    setFipeBrandCode(brandCode);
+    setFipeModels([]);
+    setFipeModelCode("");
+    setFipeYears([]);
+    setFipeYearCode("");
+    setFipeDetail(null);
+    if (!brandCode) return;
+    setLoadingFipe(true);
+    setErrorBanner(null);
+    try {
+      const res = await AXIOS_INSTANCE.get<FipeModelItem[]>(
+        `/api/v1/brasilapi/fipe/veiculos/${fipeType}/${encodeURIComponent(brandCode)}`
+      );
+      setFipeModels(res.data);
+    } catch (err: any) {
+      setErrorBanner(err?.response?.data?.message || "Erro ao carregar modelos FIPE.");
+    } finally {
+      setLoadingFipe(false);
+    }
+  };
+
+  const handleSelectFipeModel = async (modelCode: string) => {
+    setFipeModelCode(modelCode);
+    setFipeYears([]);
+    setFipeYearCode("");
+    setFipeDetail(null);
+    if (!fipeBrandCode || !modelCode) return;
+    setLoadingFipe(true);
+    setErrorBanner(null);
+    try {
+      const res = await AXIOS_INSTANCE.get<FipeYearItem[]>(
+        `/api/v1/brasilapi/fipe/anos/${fipeType}/${encodeURIComponent(fipeBrandCode)}/${encodeURIComponent(modelCode)}`
+      );
+      setFipeYears(res.data);
+    } catch (err: any) {
+      setErrorBanner(err?.response?.data?.message || "Erro ao carregar anos FIPE.");
+    } finally {
+      setLoadingFipe(false);
+    }
+  };
+
+  const handleSelectFipeYear = async (yearCode: string) => {
+    setFipeYearCode(yearCode);
+    setFipeDetail(null);
+    if (!fipeBrandCode || !fipeModelCode || !yearCode) return;
+    setLoadingFipe(true);
+    setErrorBanner(null);
+    try {
+      const res = await AXIOS_INSTANCE.get<FipeDetailItem>(
+        `/api/v1/brasilapi/fipe/detalhes/${fipeType}/${encodeURIComponent(fipeBrandCode)}/${encodeURIComponent(fipeModelCode)}/${encodeURIComponent(yearCode)}`
+      );
+      setFipeDetail(res.data);
+    } catch (err: any) {
+      setErrorBanner(err?.response?.data?.message || "Erro ao consultar detalhes FIPE.");
+    } finally {
+      setLoadingFipe(false);
+    }
+  };
+
+  const handleLookupFipeByCode = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const code = fipeCodeQuery.trim();
+    if (!code) {
+      setErrorBanner("Informe o código FIPE (ex.: 001267-0).");
+      return;
+    }
+    setLoadingFipe(true);
+    setErrorBanner(null);
+    try {
+      const res = await AXIOS_INSTANCE.get<FipeDetailItem[]>(
+        `/api/v1/brasilapi/fipe/preco/${encodeURIComponent(code)}`
+      );
+      setFipeCodeResults(res.data);
+    } catch (err: any) {
+      setFipeCodeResults([]);
+      setErrorBanner(
+        err?.response?.data?.message ||
+          "Consulta direta por código FIPE indisponível. Use a busca guiada acima."
+      );
+    } finally {
+      setLoadingFipe(false);
+    }
+  };
+
   return (
     <div className="space-y-6">
       <PageHeader
         title="BrasilAPI"
-        subtitle="Consultas de CNPJ, CEP v2, DDD, Feriados, Bancos e IBGE."
+        subtitle="CNPJ, CEP v2, DDD, Feriados, Bancos, PIX e Tabela FIPE."
       />
 
       {errorBanner && (
@@ -662,6 +905,67 @@ export const BrasilApiView: React.FC = () => {
               </div>
             )}
           </DataTableCard>
+
+          <Card>
+            <CardHeader className="pb-3">
+              <CardTitle className="text-sm">Calculadora de Dias Úteis</CardTitle>
+              <CardDescription className="text-xs">
+                Calcula os dias úteis entre duas datas considerando feriados nacionais oficiais (máximo 366 dias).
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <form
+                onSubmit={handleCalcBusinessDays}
+                className="flex flex-col sm:flex-row sm:items-end gap-3 max-w-2xl"
+              >
+                <div className="flex-1">
+                  <label className="block text-[11px] font-medium text-muted-foreground mb-1">
+                    Data inicial
+                  </label>
+                  <MaskedInput
+                    mask="date"
+                    value={bdStart}
+                    onValueChange={(masked) => setBdStart(masked)}
+                  />
+                </div>
+                <div className="flex-1">
+                  <label className="block text-[11px] font-medium text-muted-foreground mb-1">
+                    Data final
+                  </label>
+                  <MaskedInput
+                    mask="date"
+                    value={bdEnd}
+                    onValueChange={(masked) => setBdEnd(masked)}
+                  />
+                </div>
+                <Button type="submit" size="sm" disabled={loadingBd}>
+                  <IconCalendarEvent className="mr-1.5 h-4 w-4" />
+                  {loadingBd ? "Calculando..." : "Calcular Dias Úteis"}
+                </Button>
+              </form>
+
+              {bdResult && (
+                <div className="rounded-lg border border-border/60 bg-muted/40 p-3.5 space-y-2 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-foreground">
+                      {bdResult.total_dias_uteis} dia(s) útil(eis)
+                    </span>
+                    <span className="font-mono text-[11px] text-muted-foreground">
+                      {bdResult.data_inicial.split("-").reverse().join("/")} até{" "}
+                      {bdResult.data_final.split("-").reverse().join("/")}
+                    </span>
+                  </div>
+                  {bdResult.dias_uteis.length > 0 && (
+                    <p className="text-[11px] font-mono text-muted-foreground leading-relaxed pt-2 border-t border-border/50">
+                      {bdResult.dias_uteis
+                        .map((d) => d.split("-").reverse().join("/"))
+                        .join(" • ")}
+                    </p>
+                  )}
+                </div>
+              )}
+            </CardContent>
+          </Card>
         </div>
       )}
 
@@ -669,6 +973,7 @@ export const BrasilApiView: React.FC = () => {
           4. BANCOS & IBGE
          =================================================================== */}
       {activeSubTab === "bancos-ibge" && (
+        <div className="space-y-5">
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
           <Card>
             <CardHeader className="pb-3">
@@ -676,7 +981,7 @@ export const BrasilApiView: React.FC = () => {
                 Catálogo de Bancos Brasileiros (COMPE & ISPB)
               </CardTitle>
               <CardDescription className="text-xs">
-                Consulte instituições financeiras compensadas e participantes do PIX no Banco Central.
+                Consulte instituições financeiras compensadas no Banco Central com logo e sede.
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-3">
@@ -712,24 +1017,44 @@ export const BrasilApiView: React.FC = () => {
                 </DataTableCard>
               ) : (
                 <div className="divide-y divide-border/60 rounded-lg border border-border/60">
-                  {banks.slice(0, 40).map((b, idx) => (
-                    <div
-                      key={`${b.ispb}-${idx}`}
-                      className="flex items-center justify-between px-3 py-2 text-xs"
-                    >
-                      <div className="min-w-0">
-                        <p className="font-medium text-foreground truncate">
-                          {b.fullName || b.name}
-                        </p>
-                        <p className="text-[11px] font-mono text-muted-foreground">
-                          ISPB: {b.ispb || "—"}
-                        </p>
+                  {banks.slice(0, 40).map((b, idx) => {
+                    const showLogo = Boolean(b.logo_url) && !failedBankLogos[b.ispb];
+                    return (
+                      <div
+                        key={`${b.ispb}-${idx}`}
+                        className="flex items-center justify-between gap-3 px-3 py-2 text-xs"
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded border border-border/60 bg-background">
+                            {showLogo ? (
+                              <img
+                                src={b.logo_url || ""}
+                                alt={b.name}
+                                className="h-5 w-5 object-contain"
+                                onError={() =>
+                                  setFailedBankLogos((prev) => ({ ...prev, [b.ispb]: true }))
+                                }
+                              />
+                            ) : (
+                              <IconBuildingBank size={14} className="text-muted-foreground" />
+                            )}
+                          </div>
+                          <div className="min-w-0">
+                            <p className="font-medium text-foreground truncate">
+                              {b.fullName || b.name}
+                            </p>
+                            <p className="text-[11px] font-mono text-muted-foreground truncate">
+                              ISPB: {b.ispb || "—"}
+                              {b.localizacao_sede ? ` • ${b.localizacao_sede}` : ""}
+                            </p>
+                          </div>
+                        </div>
+                        <span className="font-mono font-semibold text-foreground shrink-0 ml-2">
+                          {b.code != null ? `Cód. ${String(b.code).padStart(3, "0")}` : "PIX"}
+                        </span>
                       </div>
-                      <span className="font-mono font-semibold text-foreground shrink-0 ml-2">
-                        {b.code != null ? `Cód. ${String(b.code).padStart(3, "0")}` : "PIX"}
-                      </span>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </CardContent>
@@ -788,6 +1113,203 @@ export const BrasilApiView: React.FC = () => {
                       <span className="font-medium text-foreground">{m.nome}</span>
                       <span className="font-mono text-[11px] text-muted-foreground">
                         IBGE: {m.codigo_ibge}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </CardContent>
+          </Card>
+        </div>
+
+        <Card>
+          <CardHeader className="pb-3">
+            <CardTitle className="text-sm">Participantes PIX (BACEN)</CardTitle>
+            <CardDescription className="text-xs">
+              Consulte instituições participantes do arranjo PIX por nome, ISPB ou modalidade.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            <form onSubmit={handleSearchPix} className="flex items-center gap-2 max-w-xl">
+              <div className="flex-1">
+                <ClearableInput
+                  placeholder="Filtrar por nome, ISPB ou modalidade (vazio lista os primeiros 100)"
+                  value={pixQuery}
+                  onChange={(e) => setPixQuery(e.target.value)}
+                  onClear={() => {
+                    setPixQuery("");
+                    setPixParticipants([]);
+                  }}
+                />
+              </div>
+              <Button type="submit" size="sm" disabled={loadingPix}>
+                <IconSearch className="mr-1.5 h-4 w-4" />
+                {loadingPix ? "Buscando..." : "Consultar PIX"}
+              </Button>
+            </form>
+
+            {pixParticipants.length === 0 ? (
+              <DataTableCard>
+                <EmptyState
+                  icon={<IconBuildingBank className="h-5 w-5" />}
+                  title="Nenhum participante listado"
+                  description="Clique em Consultar PIX para pesquisar na lista oficial de participantes do Banco Central."
+                />
+              </DataTableCard>
+            ) : (
+              <div className="divide-y divide-border/60 rounded-lg border border-border/60">
+                {pixParticipants.slice(0, 40).map((p, idx) => (
+                  <div
+                    key={`${p.ispb}-${idx}`}
+                    className="flex items-center justify-between gap-3 px-3 py-2 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <p className="font-medium text-foreground truncate">{p.nome}</p>
+                      <p className="text-[11px] font-mono text-muted-foreground truncate">
+                        ISPB: {p.ispb}
+                        {p.modalidade_participacao ? ` • ${p.modalidade_participacao}` : ""}
+                      </p>
+                    </div>
+                    <span className="text-[11px] font-medium text-muted-foreground shrink-0">
+                      {p.tipo_participacao || "—"}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </CardContent>
+        </Card>
+        </div>
+      )}
+
+      {/* ===================================================================
+          5. TABELA FIPE (FLUXO 4 PASSOS + CÓDIGO DIRETO)
+         =================================================================== */}
+      {activeSubTab === "fipe" && (
+        <div className="space-y-5">
+          <Card>
+            <CardHeader className="pb-3">
+              <CardTitle className="text-sm">
+                Consulta Guiada Tabela FIPE (Tipo → Marca → Modelo → Ano)
+              </CardTitle>
+              <CardDescription className="text-xs">
+                Descubra automaticamente o código FIPE e o valor atualizado com fallback automático para Parallelum.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
+                <select
+                  value={fipeType}
+                  onChange={(e) =>
+                    setFipeType(e.target.value as "carros" | "motos" | "caminhoes")
+                  }
+                  className="h-9 rounded-md border border-input bg-background px-2.5 text-xs"
+                >
+                  <option value="carros">Carros</option>
+                  <option value="motos">Motos</option>
+                  <option value="caminhoes">Caminhões</option>
+                </select>
+                <SearchableSelect
+                  options={fipeBrands.map((b) => ({ value: b.valor, label: b.nome }))}
+                  value={fipeBrandCode}
+                  onChange={(val) => void handleSelectFipeBrand(val)}
+                  placeholder="Selecione a marca..."
+                />
+                <SearchableSelect
+                  options={fipeModels.map((m) => ({
+                    value: m.valor || m.modelo,
+                    label: m.modelo,
+                  }))}
+                  value={fipeModelCode}
+                  onChange={(val) => void handleSelectFipeModel(val)}
+                  placeholder={fipeBrandCode ? "Selecione o modelo..." : "Escolha a marca primeiro"}
+                />
+                <SearchableSelect
+                  options={fipeYears.map((y) => ({ value: y.valor, label: y.nome }))}
+                  value={fipeYearCode}
+                  onChange={(val) => void handleSelectFipeYear(val)}
+                  placeholder={fipeModelCode ? "Selecione o ano..." : "Escolha o modelo primeiro"}
+                />
+              </div>
+
+              {loadingFipe && (
+                <p className="text-xs text-muted-foreground">Consultando Tabela FIPE...</p>
+              )}
+
+              {fipeDetail && (
+                <div className="rounded-lg border border-border/60 bg-muted/40 p-4 space-y-2 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <p className="text-sm font-semibold text-foreground">
+                        {fipeDetail.marca} {fipeDetail.modelo}
+                      </p>
+                      <p className="text-[11px] font-mono text-muted-foreground">
+                        Código FIPE: {fipeDetail.codigo_fipe} • Referência:{" "}
+                        {fipeDetail.mes_referencia}
+                      </p>
+                    </div>
+                    <div className="text-right">
+                      <p className="text-base font-bold text-foreground font-mono">
+                        {fipeDetail.valor}
+                      </p>
+                      <p className="text-[11px] text-muted-foreground">
+                        Fonte: {fipeDetail.source === "parallelum" ? "Parallelum" : "BrasilAPI"}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap gap-4 pt-2 border-t border-border/50 text-[11px] text-muted-foreground">
+                    <span>Ano Modelo: {fipeDetail.ano_modelo}</span>
+                    <span>Combustível: {fipeDetail.combustivel}</span>
+                  </div>
+                </div>
+              )}
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader className="pb-3">
+              <CardTitle className="text-sm">Consulta Direta por Código FIPE (Secundária)</CardTitle>
+              <CardDescription className="text-xs">
+                Quando a fonte oficial direta estiver indisponível, o cache local de consultas guiadas anteriores é reutilizado automaticamente.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              <form onSubmit={handleLookupFipeByCode} className="flex items-center gap-2 max-w-md">
+                <div className="flex-1">
+                  <ClearableInput
+                    placeholder="Ex.: 001267-0"
+                    value={fipeCodeQuery}
+                    onChange={(e) => setFipeCodeQuery(e.target.value)}
+                    onClear={() => {
+                      setFipeCodeQuery("");
+                      setFipeCodeResults([]);
+                    }}
+                  />
+                </div>
+                <Button type="submit" size="sm" disabled={loadingFipe}>
+                  <IconCar className="mr-1.5 h-4 w-4" />
+                  Consultar Código
+                </Button>
+              </form>
+
+              {fipeCodeResults.length > 0 && (
+                <div className="divide-y divide-border/60 rounded-lg border border-border/60">
+                  {fipeCodeResults.map((item, idx) => (
+                    <div
+                      key={`${item.codigo_fipe}-${item.ano_modelo}-${idx}`}
+                      className="flex items-center justify-between gap-3 px-3 py-2.5 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <p className="font-medium text-foreground truncate">
+                          {item.marca} {item.modelo}
+                        </p>
+                        <p className="text-[11px] font-mono text-muted-foreground">
+                          {item.codigo_fipe} • {item.ano_modelo} • {item.combustivel} •{" "}
+                          {item.mes_referencia}
+                        </p>
+                      </div>
+                      <span className="font-mono font-semibold text-foreground shrink-0">
+                        {item.valor}
                       </span>
                     </div>
                   ))}

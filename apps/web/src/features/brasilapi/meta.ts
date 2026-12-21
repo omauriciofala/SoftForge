@@ -2,6 +2,7 @@ import {
   IconBuildingBank,
   IconBuildingSkyscraper,
   IconCalendarEvent,
+  IconCar,
   IconMapPin,
 } from "@tabler/icons-react";
 import type { FeatureMetadata } from "@/features/registry";
@@ -44,8 +45,14 @@ export const FEATURE_META: Partial<FeatureMetadata> = {
         {
           id: "bancos-ibge",
           title: "Bancos & IBGE",
-          summary: "Instituições COMPE/ISPB e municípios do IBGE por UF",
+          summary: "Instituições COMPE/ISPB, PIX e municípios por UF",
           icon: IconBuildingBank,
+        },
+        {
+          id: "fipe",
+          title: "Tabela FIPE",
+          summary: "Marcas, modelos, anos e preços de referência",
+          icon: IconCar,
         },
       ],
     },
