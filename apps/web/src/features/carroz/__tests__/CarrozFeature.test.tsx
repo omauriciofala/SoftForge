@@ -1252,4 +1252,131 @@ describe("Carroz — App Interno SoftForge (sf-design) e Moderação Global SaaS
       expect(screen.getByText(/Nenhum veículo importado \(Lidos: 6/i)).toBeInTheDocument();
     });
   });
+
+  it("exibe link Abrir na OLX e contato WhatsApp capturado no Estoque, Leads e Propostas", async () => {
+    vi.spyOn(carrozApi, "getStore").mockResolvedValue({
+      id: "st-1",
+      workspace_id: "ws-carroz-1",
+      name: "Prime Motors",
+      slug: "prime-motors",
+      status: "active",
+      is_marketplace_visible: true,
+      created_at: "2026-12-14T10:00:00Z",
+      updated_at: "2026-12-14T10:00:00Z",
+    });
+    vi.spyOn(carrozApi, "listVehicles").mockResolvedValue([
+      {
+        id: "veh-olx-99",
+        workspace_id: "ws-carroz-1",
+        store_id: "st-1",
+        slug: "toyota-corolla-xei-2021",
+        status: "available",
+        vehicle_type: "carros",
+        brand: "TOYOTA",
+        model: "COROLLA",
+        version: "XEi 2.0",
+        manufacture_year: 2021,
+        model_year: 2021,
+        mileage_km: 45000,
+        asking_price_cents: 11800000,
+        acquisition_cost_cents: 0,
+        preparation_costs_cents: 0,
+        total_cost_cents: 0,
+        estimated_net_margin_cents: 11800000,
+        is_own_stock: false,
+        external_source_id: "src-olx-itz",
+        external_url: "https://ma.olx.com.br/regiao-de-imperatriz/corolla-1560999001",
+        external_seller_name: "Carlos Silva",
+        external_seller_contact: "(99) 98123-4567",
+        external_seller_type: "private",
+        external_location: "Imperatriz · Centro",
+        external_source_summary: {
+          id: "src-olx-itz",
+          name: "OLX — Imperatriz (MA)",
+          source_url:
+            "https://www.olx.com.br/autos-e-pecas/carros-vans-e-utilitarios/estado-ma/regiao-de-imperatriz/imperatriz?f=p",
+          platform_hint: "olx",
+          is_own_stock: false,
+        },
+        photos: [],
+        created_at: "2026-12-21T10:00:00Z",
+        updated_at: "2026-12-21T10:00:00Z",
+      },
+    ]);
+    vi.spyOn(carrozApi, "listLeads").mockResolvedValue([
+      {
+        id: "lead-olx-1",
+        workspace_id: "ws-carroz-1",
+        store_id: "st-1",
+        vehicle_id: "veh-olx-99",
+        vehicle_label: "TOYOTA COROLLA XEI 2021",
+        vehicle_external_url:
+          "https://ma.olx.com.br/regiao-de-imperatriz/corolla-1560999001",
+        vehicle_external_seller_name: "Carlos Silva",
+        vehicle_external_seller_contact: "(99) 98123-4567",
+        vehicle_external_seller_type: "private",
+        vehicle_external_location: "Imperatriz · Centro",
+        name: "Comprador Interessado",
+        phone: "99988887777",
+        source: "marketplace",
+        stage: "new",
+        created_at: "2026-12-21T11:00:00Z",
+        updated_at: "2026-12-21T11:00:00Z",
+      },
+    ]);
+    vi.spyOn(carrozApi, "listProposals").mockResolvedValue([
+      {
+        id: "prop-olx-1",
+        workspace_id: "ws-carroz-1",
+        store_id: "st-1",
+        vehicle_id: "veh-olx-99",
+        vehicle_label: "TOYOTA COROLLA XEI 2021",
+        vehicle_external_url:
+          "https://ma.olx.com.br/regiao-de-imperatriz/corolla-1560999001",
+        vehicle_external_seller_name: "Carlos Silva",
+        vehicle_external_seller_contact: "(99) 98123-4567",
+        vehicle_external_seller_type: "private",
+        vehicle_external_location: "Imperatriz · Centro",
+        lead_name: "Comprador Interessado",
+        offered_price_cents: 11400000,
+        financing_requested: false,
+        has_trade_in: false,
+        status: "pending",
+        created_at: "2026-12-21T11:10:00Z",
+        updated_at: "2026-12-21T11:10:00Z",
+      },
+    ]);
+    vi.spyOn(carrozApi, "listSales").mockResolvedValue([]);
+    vi.spyOn(carrozApi, "listExternalSources").mockResolvedValue([]);
+
+    renderWithProviders(<CarrozView />, "/carroz/painel");
+
+    const olxLinkStock = await screen.findByRole("link", { name: /Abrir na OLX/i });
+    expect(olxLinkStock).toHaveAttribute(
+      "href",
+      "https://ma.olx.com.br/regiao-de-imperatriz/corolla-1560999001"
+    );
+    const waLinkStock = screen.getByRole("link", { name: /\(99\) 98123-4567/i });
+    expect(waLinkStock).toHaveAttribute("href", "https://wa.me/5599981234567");
+
+    // Leads
+    fireEvent.click(screen.getAllByRole("button", { name: "Leads" })[0]);
+    expect(await screen.findByText(/OLX · Particular — Carlos Silva/i)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /Abrir na OLX/i })).toHaveAttribute(
+      "href",
+      "https://ma.olx.com.br/regiao-de-imperatriz/corolla-1560999001"
+    );
+    expect(screen.getByRole("link", { name: /\(99\) 98123-4567/i })).toHaveAttribute(
+      "href",
+      "https://wa.me/5599981234567"
+    );
+
+    // Propostas
+    fireEvent.click(screen.getAllByRole("button", { name: "Propostas" })[0]);
+    expect(await screen.findByText(/OLX · Particular — Carlos Silva/i)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /Abrir na OLX/i })).toHaveAttribute(
+      "href",
+      "https://ma.olx.com.br/regiao-de-imperatriz/corolla-1560999001"
+    );
+  });
 });

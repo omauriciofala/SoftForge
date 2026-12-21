@@ -232,6 +232,7 @@ def map_vehicle_to_response(
         external_id=vehicle.external_id,
         external_url=vehicle.external_url,
         external_seller_name=vehicle.external_seller_name,
+        external_seller_contact=vehicle.external_seller_contact,
         external_seller_type=vehicle.external_seller_type,
         external_location=vehicle.external_location,
         last_seen_at=vehicle.last_seen_at,
@@ -819,6 +820,18 @@ async def list_leads(
             vehicle_external_url=vehicles_map[ld.vehicle_id].external_url
             if ld.vehicle_id and ld.vehicle_id in vehicles_map
             else None,
+            vehicle_external_seller_name=vehicles_map[ld.vehicle_id].external_seller_name
+            if ld.vehicle_id and ld.vehicle_id in vehicles_map
+            else None,
+            vehicle_external_seller_contact=vehicles_map[ld.vehicle_id].external_seller_contact
+            if ld.vehicle_id and ld.vehicle_id in vehicles_map
+            else None,
+            vehicle_external_seller_type=vehicles_map[ld.vehicle_id].external_seller_type
+            if ld.vehicle_id and ld.vehicle_id in vehicles_map
+            else None,
+            vehicle_external_location=vehicles_map[ld.vehicle_id].external_location
+            if ld.vehicle_id and ld.vehicle_id in vehicles_map
+            else None,
             external_source_summary=_format_external_source_summary(
                 vehicles_map[ld.vehicle_id].external_source
             )
@@ -885,6 +898,10 @@ async def create_lead(
         vehicle_id=lead.vehicle_id,
         vehicle_label=_format_vehicle_label(vehicle),
         vehicle_external_url=vehicle.external_url if vehicle else None,
+        vehicle_external_seller_name=vehicle.external_seller_name if vehicle else None,
+        vehicle_external_seller_contact=vehicle.external_seller_contact if vehicle else None,
+        vehicle_external_seller_type=vehicle.external_seller_type if vehicle else None,
+        vehicle_external_location=vehicle.external_location if vehicle else None,
         external_source_summary=_format_external_source_summary(vehicle.external_source)
         if vehicle
         else None,
@@ -942,6 +959,10 @@ async def update_lead(
         vehicle_id=lead.vehicle_id,
         vehicle_label=_format_vehicle_label(vehicle),
         vehicle_external_url=vehicle.external_url if vehicle else None,
+        vehicle_external_seller_name=vehicle.external_seller_name if vehicle else None,
+        vehicle_external_seller_contact=vehicle.external_seller_contact if vehicle else None,
+        vehicle_external_seller_type=vehicle.external_seller_type if vehicle else None,
+        vehicle_external_location=vehicle.external_location if vehicle else None,
         external_source_summary=_format_external_source_summary(vehicle.external_source)
         if vehicle
         else None,
@@ -1017,6 +1038,18 @@ async def list_proposals(
             vehicle_external_url=vehicles_map[pr.vehicle_id].external_url
             if pr.vehicle_id in vehicles_map
             else None,
+            vehicle_external_seller_name=vehicles_map[pr.vehicle_id].external_seller_name
+            if pr.vehicle_id in vehicles_map
+            else None,
+            vehicle_external_seller_contact=vehicles_map[pr.vehicle_id].external_seller_contact
+            if pr.vehicle_id in vehicles_map
+            else None,
+            vehicle_external_seller_type=vehicles_map[pr.vehicle_id].external_seller_type
+            if pr.vehicle_id in vehicles_map
+            else None,
+            vehicle_external_location=vehicles_map[pr.vehicle_id].external_location
+            if pr.vehicle_id in vehicles_map
+            else None,
             external_source_summary=_format_external_source_summary(
                 vehicles_map[pr.vehicle_id].external_source
             )
@@ -1084,6 +1117,10 @@ async def create_proposal(
         vehicle_id=proposal.vehicle_id,
         vehicle_label=_format_vehicle_label(vehicle),
         vehicle_external_url=vehicle.external_url,
+        vehicle_external_seller_name=vehicle.external_seller_name,
+        vehicle_external_seller_contact=vehicle.external_seller_contact,
+        vehicle_external_seller_type=vehicle.external_seller_type,
+        vehicle_external_location=vehicle.external_location,
         external_source_summary=_format_external_source_summary(vehicle.external_source),
         lead_id=proposal.lead_id,
         lead_name=lead.name if lead else None,
@@ -1132,6 +1169,10 @@ async def update_proposal(
         vehicle_id=proposal.vehicle_id,
         vehicle_label=_format_vehicle_label(vehicle),
         vehicle_external_url=vehicle.external_url,
+        vehicle_external_seller_name=vehicle.external_seller_name,
+        vehicle_external_seller_contact=vehicle.external_seller_contact,
+        vehicle_external_seller_type=vehicle.external_seller_type,
+        vehicle_external_location=vehicle.external_location,
         external_source_summary=_format_external_source_summary(vehicle.external_source),
         lead_id=proposal.lead_id,
         lead_name=lead.name if lead else None,
@@ -3570,6 +3611,7 @@ async def _apply_extracted_catalog_to_source(
                     "vehicle_type": item.vehicle_type,
                     "external_url": item.external_url,
                     "external_seller_name": item.external_seller_name,
+                    "external_seller_contact": item.external_seller_contact,
                     "external_seller_type": item.external_seller_type,
                     "external_location": item.external_location,
                     "plate": item.plate,
@@ -4329,6 +4371,9 @@ async def upsert_external_vehicle(
     external_seller_name = (
         str(payload.get("external_seller_name") or "").strip()[:160] or None
     )
+    external_seller_contact = (
+        str(payload.get("external_seller_contact") or "").strip()[:80] or None
+    )
     external_seller_type = (
         str(payload.get("external_seller_type") or "").strip()[:20] or None
     )
@@ -4413,6 +4458,7 @@ async def upsert_external_vehicle(
             external_id=ext_id,
             external_url=external_url,
             external_seller_name=external_seller_name,
+            external_seller_contact=external_seller_contact,
             external_seller_type=external_seller_type,
             external_location=external_location,
             last_seen_at=now,
@@ -4457,6 +4503,8 @@ async def upsert_external_vehicle(
             vehicle.external_url = external_url
         if external_seller_name is not None:
             vehicle.external_seller_name = external_seller_name
+        if external_seller_contact is not None:
+            vehicle.external_seller_contact = external_seller_contact
         if external_seller_type is not None:
             vehicle.external_seller_type = external_seller_type
         if external_location is not None:

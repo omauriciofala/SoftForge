@@ -3053,6 +3053,153 @@ async def test_carroz_olx_completed_empty_returns_transparent_counts(
     assert "Lidos: 2" in (body["message"] or "")
 
 
+@pytest.mark.asyncio
+async def test_carroz_olx_extracts_seller_contact_exposes_in_leads_proposals_and_hides_public(
+    client: AsyncClient,
+    db_session: AsyncSession,
+) -> None:
+    """5YR-GGZ: Captura telefone/WhatsApp do anúncio OLX sem falsos positivos e expõe apenas no painel autenticado."""
+    ws_id_str, headers = await _setup_workspace(client, "olxcontact")
+    store_slug = (
+        await client.get(f"/api/v1/workspaces/{ws_id_str}/carroz/store", headers=headers)
+    ).json()["slug"]
+    olx_resp = await client.post(
+        f"/api/v1/workspaces/{ws_id_str}/carroz/external-sources",
+        json={
+            "source_url": "https://www.olx.com.br/autos-e-pecas/carros-vans-e-utilitarios/estado-ma/regiao-de-imperatriz/imperatriz?f=p",
+            "platform_hint": "olx",
+            "name": "OLX — Imperatriz (MA)",
+            "city": "Imperatriz",
+            "state": "MA",
+            "olx_seller_filter": "private",
+            "dispatch_now": False,
+        },
+        headers=headers,
+    )
+    assert olx_resp.status_code == 201
+    olx_id = olx_resp.json()["id"]
+
+    # Anúncio 1: telefone no objeto user; Anúncio 2: telefone na descrição com falso positivo de preço/km/ID;
+    # Anúncio 3: sem telefone (apenas números de ano/km/ID que NÃO devem virar contato)
+    payload = json.dumps(
+        {
+            "ads": [
+                {
+                    "listId": 1560999001,
+                    "subject": "Toyota Corolla XEi 2.0 Flex Aut 2021",
+                    "url": "https://ma.olx.com.br/regiao-de-imperatriz/corolla-1560999001",
+                    "price": "R$ 118.000",
+                    "professionalAd": False,
+                    "user": {"name": "Carlos Silva", "phone": "5599981234567"},
+                    "location": {"municipality": "Imperatriz", "neighbourhood": "Centro", "uf": "MA"},
+                    "properties": [
+                        {"name": "regdate", "value": "2021"},
+                        {"name": "mileage", "value": "45000"},
+                    ],
+                },
+                {
+                    "listId": 1560999002,
+                    "subject": "Honda Civic EXL 2.0 2020",
+                    "url": "https://ma.olx.com.br/regiao-de-imperatriz/civic-1560999002",
+                    "price": "R$ 112.000",
+                    "professionalAd": False,
+                    "user": {"name": "Mariana Costa"},
+                    "description": "Unica dona 52.000 km ref 1560999002 tratar zap (99) 99144-2233 Imperatriz",
+                    "location": {"municipality": "Imperatriz", "neighbourhood": "Nova Imperatriz", "uf": "MA"},
+                    "properties": [
+                        {"name": "regdate", "value": "2020"},
+                        {"name": "mileage", "value": "52000"},
+                    ],
+                },
+                {
+                    "listId": 1560999003,
+                    "subject": "Hyundai HB20 Sense 1.0 2022",
+                    "url": "https://ma.olx.com.br/regiao-de-imperatriz/hb20-1560999003",
+                    "price": "R$ 64.900",
+                    "professionalAd": False,
+                    "user": {"name": "Pedro Alves"},
+                    "description": "Carro impecavel 31.000 km ano 2022/2022 ID 1560999003",
+                    "location": {"municipality": "Imperatriz", "neighbourhood": "Centro", "uf": "MA"},
+                    "properties": [
+                        {"name": "regdate", "value": "2022"},
+                        {"name": "mileage", "value": "31000"},
+                    ],
+                },
+            ]
+        }
+    )
+    imp = await client.post(
+        f"/api/v1/workspaces/{ws_id_str}/carroz/external-sources/{olx_id}/assisted-import",
+        json={"raw_contents": [payload]},
+        headers=headers,
+    )
+    assert imp.status_code == 200
+    assert imp.json()["vehicles_processed"] == 3
+
+    vehs = (
+        await client.get(f"/api/v1/workspaces/{ws_id_str}/carroz/vehicles", headers=headers)
+    ).json()
+    by_ext = {v["external_id"]: v for v in vehs}
+    assert by_ext["olx-1560999001"]["external_seller_contact"] == "(99) 98123-4567"
+    assert by_ext["olx-1560999001"]["external_url"].endswith("1560999001")
+    assert by_ext["olx-1560999002"]["external_seller_contact"] == "(99) 99144-2233"
+    assert by_ext["olx-1560999003"]["external_seller_contact"] is None
+
+    # Novos Carros (/catalog/sync-diff) também inclui contato e link
+    diff_res = await client.get(
+        f"/api/v1/workspaces/{ws_id_str}/carroz/catalog/sync-diff?window=last_sync",
+        headers=headers,
+    )
+    assert diff_res.status_code == 200
+    diff_by_ext = {it["vehicle"]["external_id"]: it["vehicle"] for it in diff_res.json()["items"]}
+    assert diff_by_ext["olx-1560999002"]["external_seller_contact"] == "(99) 99144-2233"
+
+    # Lead e Proposta associados ao Corolla OLX devem retornar dados do anunciante e link
+    corolla_id = by_ext["olx-1560999001"]["id"]
+    lead_res = await client.post(
+        f"/api/v1/workspaces/{ws_id_str}/carroz/leads",
+        json={
+            "vehicle_id": corolla_id,
+            "name": "Comprador Teste",
+            "phone": "99988887777",
+        },
+        headers=headers,
+    )
+    assert lead_res.status_code == 201
+    lead_data = lead_res.json()
+    assert lead_data["vehicle_external_url"].endswith("1560999001")
+    assert lead_data["vehicle_external_seller_name"] == "Carlos Silva"
+    assert lead_data["vehicle_external_seller_contact"] == "(99) 98123-4567"
+    assert lead_data["vehicle_external_seller_type"] == "private"
+    assert "Imperatriz" in (lead_data["vehicle_external_location"] or "")
+
+    prop_res = await client.post(
+        f"/api/v1/workspaces/{ws_id_str}/carroz/proposals",
+        json={
+            "vehicle_id": corolla_id,
+            "lead_id": lead_data["id"],
+            "offered_price_cents": 11500000,
+        },
+        headers=headers,
+    )
+    assert prop_res.status_code == 201
+    prop_data = prop_res.json()
+    assert prop_data["vehicle_external_url"].endswith("1560999001")
+    assert prop_data["vehicle_external_seller_name"] == "Carlos Silva"
+    assert prop_data["vehicle_external_seller_contact"] == "(99) 98123-4567"
+    assert prop_data["vehicle_external_seller_type"] == "private"
+    assert "Imperatriz" in (prop_data["vehicle_external_location"] or "")
+
+    # Privacidade na vitrine pública: nunca expõe external_url ou contato do anunciante
+    pub_detail = await carroz_service.get_public_store_detail(db_session, store_slug)
+    for pub_veh in pub_detail.vehicles:
+        dumped = pub_veh.model_dump()
+        assert "external_url" not in dumped
+        assert "external_seller_contact" not in dumped
+        assert "external_seller_name" not in dumped
+
+
+
 
 
 
