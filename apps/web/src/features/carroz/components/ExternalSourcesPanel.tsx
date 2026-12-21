@@ -2,7 +2,9 @@ import React, { useState } from "react";
 import {
   IconBrandWhatsapp,
   IconClipboardText,
+  IconCopy,
   IconExternalLink,
+  IconMapPin,
   IconPhoto,
   IconPlayerStop,
   IconPlus,
@@ -11,6 +13,7 @@ import {
   IconRss,
   IconTrash,
   IconWorldDownload,
+  IconX,
 } from "@tabler/icons-react";
 import { ActionMenu, ActionMenuItem } from "@/components/ui/action-menu";
 import { Button } from "@/components/ui/button";
@@ -21,6 +24,8 @@ import { SearchableSelect } from "@/components/ui/searchable-select";
 import { StatusBadge, type StatusBadgeVariant } from "@/components/ui/status-badge";
 import { Switch } from "@/components/ui/switch";
 import {
+  OLX_CONSOLE_SNIPPET,
+  buildOlxRegionalUrl,
   carrozApi,
   formatCurrencyBRL,
   type CarrozExternalAgentProfile,
@@ -126,9 +131,22 @@ export const ExternalSourcesPanel: React.FC<ExternalSourcesPanelProps> = ({
   const [submittingBatch, setSubmittingBatch] = useState(false);
   const [batchError, setBatchError] = useState<string | null>(null);
 
-  // Modal de Importação Assistida (HTML/JSON)
+  // Modal de cadastro Vitrine OLX Regional
+  const [olxModalOpen, setOlxModalOpen] = useState(false);
+  const [olxState, setOlxState] = useState("MA");
+  const [olxCity, setOlxCity] = useState("Imperatriz");
+  const [olxName, setOlxName] = useState("OLX — Imperatriz (MA)");
+  const [olxNameTouched, setOlxNameTouched] = useState(false);
+  const [olxUrl, setOlxUrl] = useState(() => buildOlxRegionalUrl("MA", "Imperatriz", "private"));
+  const [olxUrlTouched, setOlxUrlTouched] = useState(false);
+  const [submittingOlx, setSubmittingOlx] = useState(false);
+  const [olxError, setOlxError] = useState<string | null>(null);
+
+  // Modal de Importação Assistida (HTML/JSON/OLX Multi-página)
   const [assistedTarget, setAssistedTarget] = useState<CarrozExternalSource | null>(null);
   const [assistedContent, setAssistedContent] = useState("");
+  const [assistedPages, setAssistedPages] = useState<string[]>([]);
+  const [snippetCopied, setSnippetCopied] = useState(false);
   const [assistedAgent, setAssistedAgent] = useState<CarrozExternalAgentProfile>("agy");
   const [submittingAssisted, setSubmittingAssisted] = useState(false);
   const [assistedError, setAssistedError] = useState<string | null>(null);
@@ -271,27 +289,39 @@ export const ExternalSourcesPanel: React.FC<ExternalSourcesPanelProps> = ({
   const handleAssistedSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!assistedTarget) return;
-    if (assistedContent.trim().length < 20) {
-      setAssistedError("Cole o conteúdo HTML, texto ou JSON completo da página (mínimo 20 caracteres).");
+    const queuedBlocks = [...assistedPages];
+    if (assistedContent.trim().length > 0) {
+      queuedBlocks.push(assistedContent.trim());
+    }
+    const validBlocks = queuedBlocks.filter((b) => b.trim().length >= 20);
+    if (validBlocks.length === 0) {
+      setAssistedError(
+        "Cole o conteúdo HTML, JSON ou Snippet OLX completo da página (mínimo 20 caracteres)."
+      );
       return;
     }
     setAssistedError(null);
     setSubmittingAssisted(true);
     try {
-      const res = await carrozApi.assistedImportExternalSource(workspaceId, assistedTarget.id, {
-        raw_content: assistedContent,
-        agent_profile: assistedAgent,
-      });
+      const isOlx = assistedTarget.platform_hint === "olx";
+      const res = await carrozApi.assistedImportExternalSource(
+        workspaceId,
+        assistedTarget.id,
+        validBlocks.length > 1 || isOlx
+          ? { raw_contents: validBlocks, agent_profile: assistedAgent }
+          : { raw_content: validBlocks[0], agent_profile: assistedAgent }
+      );
       if (res.dispatch_status === "mass_drop_blocked") {
         setAssistedError(
           res.message ||
-            "Baixa em massa bloqueada por segurança. Cole o <html> completo do estoque no F12 e tente novamente."
+            "Baixa em massa bloqueada por segurança. Cole todas as páginas ou o <html> completo e tente novamente."
         );
         onRefresh();
         return;
       }
       setAssistedTarget(null);
       setAssistedContent("");
+      setAssistedPages([]);
       if (res.dispatch_status === "completed_deterministic") {
         onNotice?.(
           res.message ||
@@ -313,6 +343,97 @@ export const ExternalSourcesPanel: React.FC<ExternalSourcesPanelProps> = ({
       );
     } finally {
       setSubmittingAssisted(false);
+    }
+  };
+
+  const suggestOlxName = (ufVal: string, cityVal: string) => {
+    const cleanUf = (ufVal || "MA").trim().toUpperCase() || "MA";
+    const cleanCity = cityVal.trim();
+    return cleanCity ? `OLX — ${cleanCity} (${cleanUf})` : `OLX — ${cleanUf} (Todo Estado)`;
+  };
+
+  const handleOpenOlxModal = () => {
+    setOlxError(null);
+    setOlxState("MA");
+    setOlxCity("Imperatriz");
+    setOlxName("OLX — Imperatriz (MA)");
+    setOlxNameTouched(false);
+    setOlxUrl(buildOlxRegionalUrl("MA", "Imperatriz", "private"));
+    setOlxUrlTouched(false);
+    setOlxModalOpen(true);
+  };
+
+  const handleOlxGeoChange = (nextState: string, nextCity: string) => {
+    const cleanUf = nextState.toUpperCase().slice(0, 2);
+    setOlxState(cleanUf);
+    setOlxCity(nextCity);
+    if (!olxNameTouched) {
+      setOlxName(suggestOlxName(cleanUf, nextCity));
+    }
+    if (!olxUrlTouched) {
+      setOlxUrl(buildOlxRegionalUrl(cleanUf, nextCity, "private"));
+    }
+  };
+
+  const handleOlxSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setOlxError(null);
+    const cleanUrl = olxUrl.trim();
+    if (!cleanUrl) {
+      setOlxError("Informe a URL filtrada da OLX.");
+      return;
+    }
+    setSubmittingOlx(true);
+    try {
+      const created = await carrozApi.createExternalSource(workspaceId, {
+        source_url: cleanUrl,
+        platform_hint: "olx",
+        name: olxName.trim() || suggestOlxName(olxState, olxCity),
+        city: olxCity.trim() || null,
+        state: olxState.trim().toUpperCase() || "MA",
+        olx_seller_filter: "private",
+        is_own_stock: false,
+        auto_sync_daily: false,
+        dispatch_now: false,
+      });
+      setOlxModalOpen(false);
+      onNotice?.(`Vitrine OLX "${created.name || created.source_url}" cadastrada (Somente Particulares).`);
+      onRefresh();
+      setAssistedTarget(created);
+      setAssistedContent("");
+      setAssistedPages([]);
+      setSnippetCopied(false);
+      setAssistedAgent(created.agent_profile || "agy");
+      setAssistedError(null);
+    } catch (err: any) {
+      setOlxError(
+        err?.response?.data?.detail ||
+          err?.response?.data?.message ||
+          "Erro ao cadastrar vitrine OLX."
+      );
+    } finally {
+      setSubmittingOlx(false);
+    }
+  };
+
+  const handleAddAssistedPage = () => {
+    const trimmed = assistedContent.trim();
+    if (trimmed.length < 20) {
+      setAssistedError("Cole uma página válida (mínimo 20 caracteres) antes de adicionar.");
+      return;
+    }
+    setAssistedError(null);
+    setAssistedPages((prev) => [...prev, trimmed]);
+    setAssistedContent("");
+  };
+
+  const handleCopyOlxSnippet = async () => {
+    try {
+      await navigator.clipboard.writeText(OLX_CONSOLE_SNIPPET);
+      setSnippetCopied(true);
+      window.setTimeout(() => setSnippetCopied(false), 2500);
+    } catch {
+      setAssistedError("Não foi possível copiar o snippet automaticamente.");
     }
   };
 
@@ -422,17 +543,28 @@ export const ExternalSourcesPanel: React.FC<ExternalSourcesPanelProps> = ({
         searchPlaceholder="Buscar garagem, URL ou cidade..."
         tableKey="carroz-external-sources"
         rightSlot={
-          <Button
-            size="sm"
-            className="h-8 gap-1.5 text-xs"
-            onClick={() => {
-              setBatchError(null);
-              setBatchModalOpen(true);
-            }}
-          >
-            <IconPlus size={14} />
-            <span>Adicionar URLs</span>
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-8 gap-1.5 text-xs"
+              onClick={handleOpenOlxModal}
+            >
+              <IconMapPin size={14} />
+              <span>Vitrine OLX</span>
+            </Button>
+            <Button
+              size="sm"
+              className="h-8 gap-1.5 text-xs"
+              onClick={() => {
+                setBatchError(null);
+                setBatchModalOpen(true);
+              }}
+            >
+              <IconPlus size={14} />
+              <span>Adicionar URLs</span>
+            </Button>
+          </div>
         }
       />
 
@@ -469,6 +601,9 @@ export const ExternalSourcesPanel: React.FC<ExternalSourcesPanelProps> = ({
                     <td className="py-2.5 px-3">
                       <div className="flex flex-wrap items-center gap-1.5 font-medium text-foreground">
                         <span>{src.name || "Aguardando captação"}</span>
+                        {src.platform_hint === "olx" && (
+                          <StatusBadge variant="info">OLX · Particulares</StatusBadge>
+                        )}
                         {src.is_own_stock && <StatusBadge variant="info">Estoque Próprio</StatusBadge>}
                         {src.feed_url && <StatusBadge variant="success">Feed Oficial</StatusBadge>}
                       </div>
@@ -530,6 +665,7 @@ export const ExternalSourcesPanel: React.FC<ExternalSourcesPanelProps> = ({
                     <td className="py-2.5 px-3">
                       <Switch
                         checked={Boolean(src.is_own_stock)}
+                        disabled={src.platform_hint === "olx"}
                         aria-label={`Estoque Próprio ${src.name || src.source_url}`}
                         onCheckedChange={(checked) => void handleToggleOwnStock(src, checked)}
                       />
@@ -537,15 +673,18 @@ export const ExternalSourcesPanel: React.FC<ExternalSourcesPanelProps> = ({
                     <td className="py-2.5 px-3">
                       <Switch
                         checked={src.auto_sync_daily}
+                        disabled={src.platform_hint === "olx"}
                         onCheckedChange={(checked) => void handleToggleDaily(src, checked)}
                       />
                     </td>
                     <td className="py-2.5 px-3">
                       <div className="flex flex-col gap-0.5">
                         <span className="text-[11px] text-muted-foreground">
-                          {src.sync_engine === "worker_http"
-                            ? "Motor: Worker HTTP"
-                            : `Agente: ${src.agent_profile}`}
+                          {src.platform_hint === "olx"
+                            ? "Motor: OLX Assistida"
+                            : src.sync_engine === "worker_http"
+                              ? "Motor: Worker HTTP"
+                              : `Agente: ${src.agent_profile}`}
                         </span>
                         {src.last_dev_task_code && (
                           <a
@@ -560,50 +699,70 @@ export const ExternalSourcesPanel: React.FC<ExternalSourcesPanelProps> = ({
                     </td>
                     <td className="py-2.5 px-3 text-right">
                       <ActionMenu>
-                        <ActionMenuItem
-                          icon={<IconRefresh size={14} />}
-                          disabled={src.sync_status === "queued" || src.sync_status === "running"}
-                          onClick={() => void handleSyncNow(src)}
-                        >
-                          {src.sync_status === "queued" || src.sync_status === "running"
-                            ? "Sincronização em curso..."
-                            : "Sincronizar agora"}
-                        </ActionMenuItem>
-                        {(src.sync_status === "queued" || src.sync_status === "running") && (
+                        {src.platform_hint === "olx" ? (
                           <ActionMenuItem
-                            icon={<IconPlayerStop size={14} />}
-                            variant="danger"
-                            onClick={() => void handleCancelSync(src)}
+                            icon={<IconClipboardText size={14} />}
+                            onClick={() => {
+                              setAssistedTarget(src);
+                              setAssistedContent("");
+                              setAssistedPages([]);
+                              setSnippetCopied(false);
+                              setAssistedAgent(src.agent_profile || "agy");
+                              setAssistedError(null);
+                            }}
                           >
-                            Cancelar / Destravar
+                            Importar OLX (Assistida)
                           </ActionMenuItem>
+                        ) : (
+                          <>
+                            <ActionMenuItem
+                              icon={<IconRefresh size={14} />}
+                              disabled={src.sync_status === "queued" || src.sync_status === "running"}
+                              onClick={() => void handleSyncNow(src)}
+                            >
+                              {src.sync_status === "queued" || src.sync_status === "running"
+                                ? "Sincronização em curso..."
+                                : "Sincronizar agora"}
+                            </ActionMenuItem>
+                            {(src.sync_status === "queued" || src.sync_status === "running") && (
+                              <ActionMenuItem
+                                icon={<IconPlayerStop size={14} />}
+                                variant="danger"
+                                onClick={() => void handleCancelSync(src)}
+                              >
+                                Cancelar / Destravar
+                              </ActionMenuItem>
+                            )}
+                            <ActionMenuItem
+                              icon={<IconPhoto size={14} />}
+                              disabled={backfillingId === src.id}
+                              onClick={() => void handleBackfillPhotos(src)}
+                            >
+                              {backfillingId === src.id
+                                ? "Reimportando fotos..."
+                                : "Reimportar fotos faltantes"}
+                            </ActionMenuItem>
+                            <ActionMenuItem
+                              icon={<IconRss size={14} />}
+                              onClick={() => openFeedModal(src)}
+                            >
+                              Configurar Feed (XML/JSON)
+                            </ActionMenuItem>
+                            <ActionMenuItem
+                              icon={<IconClipboardText size={14} />}
+                              onClick={() => {
+                                setAssistedTarget(src);
+                                setAssistedContent("");
+                                setAssistedPages([]);
+                                setSnippetCopied(false);
+                                setAssistedAgent(src.agent_profile || "agy");
+                                setAssistedError(null);
+                              }}
+                            >
+                              Importação Assistida (HTML/JSON)
+                            </ActionMenuItem>
+                          </>
                         )}
-                        <ActionMenuItem
-                          icon={<IconPhoto size={14} />}
-                          disabled={backfillingId === src.id}
-                          onClick={() => void handleBackfillPhotos(src)}
-                        >
-                          {backfillingId === src.id
-                            ? "Reimportando fotos..."
-                            : "Reimportar fotos faltantes"}
-                        </ActionMenuItem>
-                        <ActionMenuItem
-                          icon={<IconRss size={14} />}
-                          onClick={() => openFeedModal(src)}
-                        >
-                          Configurar Feed (XML/JSON)
-                        </ActionMenuItem>
-                        <ActionMenuItem
-                          icon={<IconClipboardText size={14} />}
-                          onClick={() => {
-                            setAssistedTarget(src);
-                            setAssistedContent("");
-                            setAssistedAgent(src.agent_profile || "agy");
-                            setAssistedError(null);
-                          }}
-                        >
-                          Importação Assistida (HTML/JSON)
-                        </ActionMenuItem>
                         <ActionMenuItem
                           icon={<IconTrash size={14} />}
                           variant="danger"
@@ -708,16 +867,134 @@ export const ExternalSourcesPanel: React.FC<ExternalSourcesPanelProps> = ({
         </form>
       </Modal>
 
+      {/* Modal Cadastro Vitrine OLX Regional */}
+      <Modal
+        open={olxModalOpen}
+        onClose={() => setOlxModalOpen(false)}
+        size="lg"
+        icon={<IconMapPin size={18} />}
+        title="Nova Vitrine OLX (Regional)"
+        subtitle="Capta anúncios de particulares por UF e Cidade(s) com deduplicação automática contra garagens já promovidas."
+        footer={
+          <div className="flex justify-end gap-2 w-full">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setOlxModalOpen(false)}
+            >
+              Cancelar
+            </Button>
+            <Button
+              type="submit"
+              form="carroz-olx-source-form"
+              size="sm"
+              disabled={submittingOlx}
+            >
+              {submittingOlx ? "Salvando..." : "Salvar"}
+            </Button>
+          </div>
+        }
+      >
+        <form id="carroz-olx-source-form" onSubmit={handleOlxSubmit} className="space-y-4">
+          {olxError && (
+            <div className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+              {olxError}
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div>
+              <label htmlFor="carroz-olx-state-input" className="block text-xs font-medium mb-1">
+                UF
+              </label>
+              <input
+                id="carroz-olx-state-input"
+                type="text"
+                maxLength={2}
+                required
+                value={olxState}
+                onChange={(e) => handleOlxGeoChange(e.target.value, olxCity)}
+                className="w-full rounded-md border border-input bg-background px-3 py-2 text-xs font-mono uppercase"
+              />
+            </div>
+
+            <div className="sm:col-span-2">
+              <label htmlFor="carroz-olx-city-input" className="block text-xs font-medium mb-1">
+                Cidade(s) alvo
+              </label>
+              <input
+                id="carroz-olx-city-input"
+                type="text"
+                value={olxCity}
+                onChange={(e) => handleOlxGeoChange(olxState, e.target.value)}
+                placeholder="Imperatriz (ou vazio para o estado todo)"
+                className="w-full rounded-md border border-input bg-background px-3 py-2 text-xs"
+              />
+              <p className="text-[11px] text-muted-foreground mt-1">
+                Deixe vazio para captar o estado inteiro ou separe várias cidades por vírgula.
+              </p>
+            </div>
+          </div>
+
+          <div>
+            <label htmlFor="carroz-olx-name-input" className="block text-xs font-medium mb-1">
+              Nome da vitrine
+            </label>
+            <input
+              id="carroz-olx-name-input"
+              type="text"
+              required
+              value={olxName}
+              onChange={(e) => {
+                setOlxName(e.target.value);
+                setOlxNameTouched(true);
+              }}
+              className="w-full rounded-md border border-input bg-background px-3 py-2 text-xs"
+            />
+          </div>
+
+          <div>
+            <label htmlFor="carroz-olx-url-input" className="block text-xs font-medium mb-1">
+              URL OLX filtrada
+            </label>
+            <input
+              id="carroz-olx-url-input"
+              type="url"
+              required
+              value={olxUrl}
+              onChange={(e) => {
+                setOlxUrl(e.target.value);
+                setOlxUrlTouched(true);
+              }}
+              className="w-full rounded-md border border-input bg-background px-3 py-2 text-xs font-mono"
+            />
+          </div>
+
+          <div className="rounded-md border border-border bg-muted/30 px-3 py-2 text-[11px] text-muted-foreground">
+            Filtro ativo: <strong>Somente Particulares</strong> + filtro geográfico estrito +
+            deduplicação em 3 camadas contra o estoque das garagens cadastradas (100% privado no painel).
+          </div>
+        </form>
+      </Modal>
+
       {/* Modal Importação Assistida */}
       <Modal
         open={Boolean(assistedTarget)}
-        onClose={() => setAssistedTarget(null)}
+        onClose={() => {
+          setAssistedTarget(null);
+          setAssistedPages([]);
+        }}
         size="lg"
         icon={<IconClipboardText size={18} />}
-        title="Importação Assistida (HTML do F12 / JSON / XML)"
+        title={
+          assistedTarget?.platform_hint === "olx"
+            ? "Importação OLX (Multi-Página)"
+            : "Importação Assistida (HTML do F12 / JSON / XML)"
+        }
         subtitle={
           assistedTarget
-            ? `Cole o HTML completo copiado do navegador para ${assistedTarget.name || assistedTarget.source_url}`
+            ? `Cole as páginas copiadas do navegador para ${assistedTarget.name || assistedTarget.source_url}`
             : undefined
         }
         footer={
@@ -726,7 +1003,10 @@ export const ExternalSourcesPanel: React.FC<ExternalSourcesPanelProps> = ({
               type="button"
               variant="outline"
               size="sm"
-              onClick={() => setAssistedTarget(null)}
+              onClick={() => {
+                setAssistedTarget(null);
+                setAssistedPages([]);
+              }}
             >
               Cancelar
             </Button>
@@ -748,66 +1028,159 @@ export const ExternalSourcesPanel: React.FC<ExternalSourcesPanelProps> = ({
             </div>
           )}
 
-          <div className="rounded-md border border-border bg-muted/30 p-3 space-y-1.5 text-xs text-muted-foreground">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <p className="font-medium text-foreground">Como copiar o HTML completo pelo F12:</p>
-              {assistedTarget?.source_url && (
-                <a
-                  href={assistedTarget.source_url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 text-primary hover:underline font-medium"
-                >
-                  <span>Abrir vitrine</span>
-                  <IconExternalLink size={12} />
-                </a>
-              )}
+          {assistedTarget?.platform_hint === "olx" ? (
+            <div className="rounded-md border border-border bg-muted/30 p-3 space-y-2 text-xs text-muted-foreground">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="font-medium text-foreground">
+                  Captação rápida na OLX (Snippet 1-clique ou F12 outerHTML):
+                </p>
+                <div className="flex items-center gap-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="h-7 gap-1 text-[11px]"
+                    onClick={() => void handleCopyOlxSnippet()}
+                  >
+                    <IconCopy size={12} />
+                    <span>{snippetCopied ? "Copiado!" : "Copiar Snippet"}</span>
+                  </Button>
+                  {assistedTarget.source_url && (
+                    <a
+                      href={assistedTarget.source_url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 text-primary hover:underline font-medium text-[11px]"
+                    >
+                      <span>Abrir OLX</span>
+                      <IconExternalLink size={12} />
+                    </a>
+                  )}
+                </div>
+              </div>
+              <ol className="list-decimal list-inside space-y-0.5 text-[11px]">
+                <li>Abra a URL da OLX no navegador e filtre por cidade se desejar.</li>
+                <li>
+                  Pressione <kbd className="rounded border px-1 py-0.5 font-mono text-[10px]">F12</kbd> →
+                  aba <strong>Console</strong> → cole o Snippet copiado e aperte Enter (ou use{" "}
+                  <strong>Elements → Copy outerHTML</strong>).
+                </li>
+                <li>
+                  Para importar várias páginas seguidas, cole a página 1, clique em{" "}
+                  <strong>+ Página</strong>, avance para a página 2 na OLX, cole novamente e depois clique em{" "}
+                  <strong>Importar</strong> (reconciliação imediata).
+                </li>
+              </ol>
             </div>
-            <ol className="list-decimal list-inside space-y-0.5 text-[11px]">
-              <li>Abra o site da vitrine no navegador normalmente.</li>
-              <li>
-                Pressione <kbd className="rounded border px-1 py-0.5 font-mono text-[10px]">F12</kbd> →
-                aba <strong>Elements</strong> → clique direito em{" "}
-                <code className="font-mono">&lt;html&gt;</code> →{" "}
-                <strong>Copy → Copy outerHTML</strong> (ou use <code className="font-mono">Ctrl + U</code> e{" "}
-                <code className="font-mono">Ctrl + A</code>).
-              </li>
-              <li>Cole tudo abaixo e clique em <strong>Importar</strong> (sem limite de 120 KB).</li>
-            </ol>
-          </div>
+          ) : (
+            <div className="rounded-md border border-border bg-muted/30 p-3 space-y-1.5 text-xs text-muted-foreground">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="font-medium text-foreground">Como copiar o HTML completo pelo F12:</p>
+                {assistedTarget?.source_url && (
+                  <a
+                    href={assistedTarget.source_url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 text-primary hover:underline font-medium"
+                  >
+                    <span>Abrir vitrine</span>
+                    <IconExternalLink size={12} />
+                  </a>
+                )}
+              </div>
+              <ol className="list-decimal list-inside space-y-0.5 text-[11px]">
+                <li>Abra o site da vitrine no navegador normalmente.</li>
+                <li>
+                  Pressione <kbd className="rounded border px-1 py-0.5 font-mono text-[10px]">F12</kbd> →
+                  aba <strong>Elements</strong> → clique direito em{" "}
+                  <code className="font-mono">&lt;html&gt;</code> →{" "}
+                  <strong>Copy → Copy outerHTML</strong> (ou use <code className="font-mono">Ctrl + U</code> e{" "}
+                  <code className="font-mono">Ctrl + A</code>).
+                </li>
+                <li>Cole tudo abaixo e clique em <strong>Importar</strong> (sem limite de 120 KB).</li>
+              </ol>
+            </div>
+          )}
+
+          {assistedPages.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5 rounded-md border border-border bg-muted/20 p-2">
+              {assistedPages.map((pg, idx) => (
+                <span
+                  key={`${idx}-${pg.length}`}
+                  className="inline-flex items-center gap-1 rounded border border-border bg-background px-2 py-0.5 text-[11px] font-mono tabular-nums"
+                >
+                  <span>
+                    Pág. {idx + 1} ({Math.max(1, Math.round(pg.length / 1024))} KB)
+                  </span>
+                  <button
+                    type="button"
+                    aria-label={`Remover página ${idx + 1}`}
+                    onClick={() =>
+                      setAssistedPages((prev) => prev.filter((_, pIdx) => pIdx !== idx))
+                    }
+                    className="text-muted-foreground hover:text-destructive"
+                  >
+                    <IconX size={12} />
+                  </button>
+                </span>
+              ))}
+            </div>
+          )}
 
           <div>
             <div className="flex items-center justify-between mb-1">
               <label htmlFor="carroz-assisted-content-input" className="block text-xs font-medium">
-                Conteúdo HTML (F12) / JSON / XML
+                {assistedTarget?.platform_hint === "olx"
+                  ? "Conteúdo Snippet (JSON) ou HTML (F12) da OLX"
+                  : "Conteúdo HTML (F12) / JSON / XML"}
               </label>
-              {assistedContent.trim().length > 0 && (
-                <span className="text-[11px] font-mono tabular-nums text-muted-foreground">
-                  {Math.max(1, Math.round(assistedContent.length / 1024))} KB colado(s)
-                </span>
-              )}
+              <div className="flex items-center gap-2">
+                {assistedContent.trim().length > 0 && (
+                  <span className="text-[11px] font-mono tabular-nums text-muted-foreground">
+                    {Math.max(1, Math.round(assistedContent.length / 1024))} KB colado(s)
+                  </span>
+                )}
+                {assistedTarget?.platform_hint === "olx" && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="h-7 gap-1 text-[11px]"
+                    onClick={handleAddAssistedPage}
+                  >
+                    <IconPlus size={12} />
+                    <span>+ Página</span>
+                  </Button>
+                )}
+              </div>
             </div>
             <textarea
               id="carroz-assisted-content-input"
-              required
+              required={assistedPages.length === 0}
               rows={8}
               value={assistedContent}
               onChange={(e) => setAssistedContent(e.target.value)}
-              placeholder="Cole aqui o outerHTML completo copiado no F12 (ou JSON/XML)..."
+              placeholder={
+                assistedTarget?.platform_hint === "olx"
+                  ? "Cole aqui o JSON copiado pelo Snippet da OLX ou o outerHTML completo no F12..."
+                  : "Cole aqui o outerHTML completo copiado no F12 (ou JSON/XML)..."
+              }
               className="w-full rounded-md border border-input bg-background px-3 py-2 text-xs font-mono"
             />
           </div>
 
-          <div>
-            <label className="block text-xs font-medium mb-1">
-              Agente de fallback (usado apenas se o HTML/JSON não for reconhecido)
-            </label>
-            <SearchableSelect
-              options={AGENT_OPTIONS}
-              value={assistedAgent}
-              onChange={(val) => setAssistedAgent(val as CarrozExternalAgentProfile)}
-            />
-          </div>
+          {assistedTarget?.platform_hint !== "olx" && (
+            <div>
+              <label className="block text-xs font-medium mb-1">
+                Agente de fallback (usado apenas se o HTML/JSON não for reconhecido)
+              </label>
+              <SearchableSelect
+                options={AGENT_OPTIONS}
+                value={assistedAgent}
+                onChange={(val) => setAssistedAgent(val as CarrozExternalAgentProfile)}
+              />
+            </div>
+          )}
         </form>
       </Modal>
 

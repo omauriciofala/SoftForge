@@ -756,6 +756,7 @@ async def assisted_import_carroz_external_source_endpoint(
         workspace_id,
         source_id,
         raw_content=req.raw_content,
+        raw_contents=req.raw_contents,
         agent_profile=req.agent_profile,
         actor_user_id=current_user.id,
         prefer_agent=req.prefer_agent,

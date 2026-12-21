@@ -2454,5 +2454,414 @@ async def test_carroz_catalog_sync_diff_events_windows_origin_and_day1_fallback(
     assert diff_price_only["items"][0]["event_type"] == "price_changed"
 
 
+def test_carroz_olx_extractor_regions_sellers_and_multipage_spa() -> None:
+    """XXA-X2R: Extrator OLX filtra profissionais, respeita UF/Cidade(s) e trata paginação SPA."""
+    assert (
+        carroz_extractors.build_olx_regional_url("MA", ["Imperatriz"], seller_filter="private")
+        == "https://www.olx.com.br/autos-e-pecas/carros-vans-e-utilitarios/estado-ma/regiao-de-imperatriz/imperatriz?f=p"
+    )
+    assert (
+        carroz_extractors.build_olx_regional_url("MA", [], seller_filter="private")
+        == "https://www.olx.com.br/autos-e-pecas/carros-vans-e-utilitarios/estado-ma?f=p"
+    )
+
+    page1_next_data = {
+        "query": {"o": "1"},
+        "props": {
+            "pageProps": {
+                "initialState": {
+                    "adList": {
+                        "ads": [
+                            {
+                                "listId": 9001001,
+                                "subject": "Chevrolet Onix LTZ 1.0 Turbo",
+                                "price": "R$ 74.900",
+                                "url": "https://ma.olx.com.br/regiao-de-imperatriz/autos-e-pecas/carros-vans-e-utilitarios/chevrolet-onix-ltz-9001001",
+                                "professionalAd": False,
+                                "location": {
+                                    "municipality": "Imperatriz",
+                                    "neighbourhood": "Centro",
+                                    "uf": "MA",
+                                },
+                                "user": {"name": "Carlos Particular"},
+                                "properties": [
+                                    {"name": "regdate", "value": "2023"},
+                                    {"name": "mileage", "value": "22000"},
+                                    {"name": "carcolor", "value": "Prata"},
+                                    {"name": "fuel", "value": "Flex"},
+                                    {"name": "gearbox", "value": "Automático"},
+                                ],
+                                "images": [
+                                    {"original": "https://img.olx.com.br/images/90/9001001-a.jpg"}
+                                ],
+                            },
+                            {
+                                "listId": 9001002,
+                                "subject": "Honda HR-V EXL 2022",
+                                "price": "R$ 119.000",
+                                "url": "https://ma.olx.com.br/regiao-de-imperatriz/autos-e-pecas/carros-vans-e-utilitarios/hrv-9001002",
+                                "professionalAd": True,
+                                "location": {"municipality": "Imperatriz", "uf": "MA"},
+                                "properties": [{"name": "regdate", "value": "2022"}],
+                            },
+                            {
+                                "listId": 9001003,
+                                "subject": "Fiat Argo Drive 1.0",
+                                "price": "R$ 58.000",
+                                "url": "https://ma.olx.com.br/regiao-de-sao-luis/autos-e-pecas/carros-vans-e-utilitarios/argo-9001003",
+                                "professionalAd": False,
+                                "location": {"municipality": "São Luís", "uf": "MA"},
+                                "properties": [{"name": "regdate", "value": "2021"}],
+                            },
+                            {
+                                "listId": 9001004,
+                                "subject": "Jeep Compass Longitude",
+                                "price": "R$ 129.000",
+                                "url": "https://sp.olx.com.br/sao-paulo/autos-e-pecas/carros-vans-e-utilitarios/compass-9001004",
+                                "professionalAd": False,
+                                "location": {"municipality": "São Paulo", "uf": "SP"},
+                                "properties": [{"name": "regdate", "value": "2022"}],
+                            },
+                        ]
+                    }
+                }
+            }
+        },
+    }
+    page1_html = f"<html><body><script id='__NEXT_DATA__' type='application/json'>{json.dumps(page1_next_data)}</script></body></html>"
+
+    # Página 2 via Snippet simulando __NEXT_DATA__ obsoleto de página 1 e domCards atualizado da página 2
+    page2_snippet = json.dumps(
+        {
+            "source": "olx_next_data",
+            "url": "https://www.olx.com.br/autos-e-pecas/carros-vans-e-utilitarios/estado-ma/regiao-de-imperatriz/imperatriz?f=p&o=2",
+            "nextData": page1_next_data,
+            "domCards": [
+                {
+                    "listId": "9002001",
+                    "url": "https://ma.olx.com.br/regiao-de-imperatriz/autos-e-pecas/carros-vans-e-utilitarios/hyundai-hb20-2022-9002001",
+                    "subject": "Hyundai HB20 Vision 1.0 2022",
+                    "price": "R$ 64.500",
+                    "location": "Imperatriz, Nova Imperatriz - MA",
+                    "professionalAd": False,
+                    "images": [{"original": "https://img.olx.com.br/images/90/9002001-a.jpg"}],
+                }
+            ],
+        }
+    )
+
+    catalog_itz, stats_itz = carroz_extractors.extract_olx_catalog_from_contents(
+        [page1_html, page2_snippet],
+        "https://www.olx.com.br/autos-e-pecas/carros-vans-e-utilitarios/estado-ma/regiao-de-imperatriz/imperatriz?f=p",
+        target_state="MA",
+        target_city_spec="Imperatriz",
+        seller_filter="private",
+    )
+    assert stats_itz.pages_parsed == 2
+    assert stats_itz.filtered_professional == 1
+    assert stats_itz.filtered_out_of_region == 2  # São Luís + São Paulo
+    assert [v.external_id for v in catalog_itz.vehicles] == ["olx-9001001", "olx-9002001"]
+    assert catalog_itz.vehicles[0].external_seller_name == "Carlos Particular"
+    assert catalog_itz.vehicles[0].external_location == "Imperatriz · Centro"
+    assert catalog_itz.vehicles[1].external_location == "Imperatriz · Nova Imperatriz"
+
+    # Expansão para todo o estado do MA (city vazio): mantém São Luís e rejeita apenas SP
+    catalog_ma, stats_ma = carroz_extractors.extract_olx_catalog_from_contents(
+        [page1_html],
+        "https://www.olx.com.br/autos-e-pecas/carros-vans-e-utilitarios/estado-ma?f=p",
+        target_state="MA",
+        target_city_spec=None,
+        seller_filter="private",
+    )
+    assert stats_ma.filtered_out_of_region == 1
+    assert {v.external_id for v in catalog_ma.vehicles} == {"olx-9001001", "olx-9001003"}
+
+
+@pytest.mark.asyncio
+async def test_carroz_olx_source_dedup_3_layers_reconcile_and_continuous_prevalence(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """XXA-X2R: Dedup em 3 camadas, reconciliação multi-página, privacidade e prevalência contínua da garagem."""
+    ws_id_str, headers = await _setup_workspace(client, "olx3cam")
+    ws_id = uuid.UUID(ws_id_str)
+
+    async def fake_download_photo(url: str) -> tuple[bytes, str, str] | None:
+        _ = url
+        return (b"\x89PNG\r\n\x1a\nfake-olx-bytes", "foto.png", "image/png")
+
+    monkeypatch.setattr(carroz_service, "_download_external_photo_bytes", fake_download_photo)
+
+    # Loja base + garagem parceira + estoque próprio manual
+    store_upd = await client.put(
+        f"/api/v1/workspaces/{ws_id_str}/carroz/store",
+        json={
+            "name": "Garagem Zucatelli",
+            "slug": f"olx-store-{uuid.uuid4().hex[:6]}",
+            "city": "Imperatriz",
+            "state": "MA",
+        },
+        headers=headers,
+    )
+    assert store_upd.status_code == 200
+    store_slug = store_upd.json()["slug"]
+
+    dealer_resp = await client.post(
+        f"/api/v1/workspaces/{ws_id_str}/carroz/external-sources",
+        json={
+            "source_url": "https://pcarveiculos.com.br/Veiculos",
+            "name": "P-Car Veículos",
+            "city": "Imperatriz",
+            "state": "MA",
+            "dispatch_now": False,
+        },
+        headers=headers,
+    )
+    assert dealer_resp.status_code == 201
+    dealer_id = uuid.UUID(dealer_resp.json()["id"])
+
+    await carroz_service.upsert_external_vehicle(
+        db_session,
+        ws_id,
+        dealer_id,
+        {
+            "external_id": "pcar-hilux-1",
+            "brand": "Toyota",
+            "model": "Hilux",
+            "version": "SRX 2.8 Diesel",
+            "manufacture_year": 2023,
+            "model_year": 2024,
+            "asking_price_cents": 26500000,
+            "mileage_km": 28000,
+            "color": "Branco",
+            "photo_urls": ["https://cdn.example.com/hilux.jpg"],
+        },
+    )
+    await db_session.commit()
+
+    # Cria Vitrine OLX Regional (Imperatriz / MA) — não dispara Worker nem Agêntico
+    olx_resp = await client.post(
+        f"/api/v1/workspaces/{ws_id_str}/carroz/external-sources",
+        json={
+            "source_url": "https://www.olx.com.br/autos-e-pecas/carros-vans-e-utilitarios/estado-ma/regiao-de-imperatriz/imperatriz?f=p",
+            "platform_hint": "olx",
+            "name": "OLX — Imperatriz (MA)",
+            "city": "Imperatriz",
+            "state": "MA",
+            "olx_seller_filter": "private",
+            "dispatch_now": True,
+        },
+        headers=headers,
+    )
+    assert olx_resp.status_code == 201
+    olx_data = olx_resp.json()
+    olx_id = olx_data["id"]
+    assert olx_data["platform_hint"] == "olx"
+    assert olx_data["sync_status"] == "pending"
+    assert olx_data["is_own_stock"] is False
+    assert olx_data["olx_seller_filter"] == "private"
+
+    # Vitrines OLX não podem virar Estoque Próprio
+    bad_patch = await client.patch(
+        f"/api/v1/workspaces/{ws_id_str}/carroz/external-sources/{olx_id}",
+        json={"is_own_stock": True},
+        headers=headers,
+    )
+    assert bad_patch.status_code == 422
+
+    # Lote multi-página com:
+    # - 1 profissional (Camada 1 -> bloqueado)
+    # - 1 fora de Imperatriz (Região -> bloqueado)
+    # - 1 citando P-Car Veiculos (Camada 2 -> bloqueado)
+    # - 1 Hilux SRX 2024 Branca 27500km R$262k igual à da garagem (Camada 3 -> bloqueado)
+    # - 1 Hilux Azul 75000km R$210k distinta -> mantido!
+    # - 1 VW Nivus Highline 2023 R$118k -> mantido!
+    olx_p1 = json.dumps(
+        {
+            "source": "olx_next_data",
+            "url": olx_data["source_url"],
+            "nextData": {
+                "props": {
+                    "pageProps": {
+                        "ads": [
+                            {
+                                "listId": 701,
+                                "subject": "Fiat Toro Ranch 2023",
+                                "price": "R$ 155.000",
+                                "professionalAd": True,
+                                "location": {"municipality": "Imperatriz", "uf": "MA"},
+                                "properties": [{"name": "regdate", "value": "2023"}],
+                            },
+                            {
+                                "listId": 702,
+                                "subject": "Renault Kwid Zen 2022",
+                                "price": "R$ 49.000",
+                                "professionalAd": False,
+                                "location": {"municipality": "São Luís", "uf": "MA"},
+                                "properties": [{"name": "regdate", "value": "2022"}],
+                            },
+                            {
+                                "listId": 703,
+                                "subject": "Jeep Renegade Longitude 2022",
+                                "price": "R$ 102.000",
+                                "professionalAd": False,
+                                "location": {"municipality": "Imperatriz", "uf": "MA"},
+                                "user": {"name": "Consultor P-Car Veiculos"},
+                                "properties": [{"name": "regdate", "value": "2022"}],
+                            },
+                            {
+                                "listId": 704,
+                                "subject": "Toyota Hilux SRX 2.8 Diesel",
+                                "price": "R$ 262.000",
+                                "professionalAd": False,
+                                "location": {"municipality": "Imperatriz", "neighbourhood": "Bacuri", "uf": "MA"},
+                                "user": {"name": "Marcos Particular"},
+                                "properties": [
+                                    {"name": "regdate", "value": "2024"},
+                                    {"name": "mileage", "value": "27500"},
+                                    {"name": "carcolor", "value": "Branco"},
+                                ],
+                            },
+                        ]
+                    }
+                }
+            },
+        }
+    )
+    olx_p2 = json.dumps(
+        {
+            "source": "olx_next_data",
+            "url": f"{olx_data['source_url']}&o=2",
+            "nextData": {
+                "props": {
+                    "pageProps": {
+                        "ads": [
+                            {
+                                "listId": 705,
+                                "subject": "Toyota Hilux SRV 2024",
+                                "price": "R$ 210.000",
+                                "url": "https://ma.olx.com.br/regiao-de-imperatriz/autos-e-pecas/hilux-azul-705",
+                                "professionalAd": False,
+                                "location": {"municipality": "Imperatriz", "neighbourhood": "Vila Lobão", "uf": "MA"},
+                                "user": {"name": "Ana Particular"},
+                                "properties": [
+                                    {"name": "regdate", "value": "2024"},
+                                    {"name": "mileage", "value": "75000"},
+                                    {"name": "carcolor", "value": "Azul"},
+                                ],
+                                "images": [{"original": "https://img.olx.com.br/images/70/705.jpg"}],
+                            },
+                            {
+                                "listId": 706,
+                                "subject": "Volkswagen Nivus Highline 1.0 Turbo",
+                                "price": "R$ 118.000",
+                                "url": "https://ma.olx.com.br/regiao-de-imperatriz/autos-e-pecas/nivus-706",
+                                "professionalAd": False,
+                                "location": {"municipality": "Imperatriz", "neighbourhood": "Centro", "uf": "MA"},
+                                "user": {"name": "João Silva"},
+                                "properties": [
+                                    {"name": "regdate", "value": "2023"},
+                                    {"name": "mileage", "value": "19000"},
+                                    {"name": "carcolor", "value": "Cinza"},
+                                ],
+                                "images": [{"original": "https://img.olx.com.br/images/70/706.jpg"}],
+                            },
+                        ]
+                    }
+                }
+            },
+        }
+    )
+
+    imp_resp = await client.post(
+        f"/api/v1/workspaces/{ws_id_str}/carroz/external-sources/{olx_id}/assisted-import",
+        json={"raw_contents": [olx_p1, olx_p2]},
+        headers=headers,
+    )
+    assert imp_resp.status_code == 200
+    imp_data = imp_resp.json()
+    assert imp_data["dispatch_status"] == "completed_deterministic"
+    assert imp_data["vehicles_processed"] == 2
+    assert imp_data["filtered_professional"] == 1
+    assert imp_data["filtered_out_of_region"] == 1
+    assert imp_data["filtered_duplicates"] == 2
+    assert imp_data["source"]["vehicles_count"] == 2
+
+    # Vitrine pública da loja NÃO pode expor veículos OLX (tanto rota 403 quanto service layer)
+    pub_store_http = await client.get(f"/api/v1/public/carroz/stores/{store_slug}")
+    assert pub_store_http.status_code == 403
+    pub_detail = await carroz_service.get_public_store_detail(db_session, store_slug)
+    pub_slugs = {v.slug for v in pub_detail.vehicles}
+    vehs_curr = (
+        await client.get(f"/api/v1/workspaces/{ws_id_str}/carroz/vehicles", headers=headers)
+    ).json()
+    for v in vehs_curr:
+        if v.get("external_id") in ("olx-705", "olx-706"):
+            assert v["is_own_stock"] is False
+            assert v["slug"] not in pub_slugs
+
+    # Reconciliação imediata: reimportando só o Nivus (706), a Hilux azul (705) é marcada como vendida
+    imp2 = await client.post(
+        f"/api/v1/workspaces/{ws_id_str}/carroz/external-sources/{olx_id}/assisted-import",
+        json={
+            "raw_contents": [
+                json.dumps(
+                    {
+                        "source": "olx_next_data",
+                        "url": olx_data["source_url"],
+                        "nextData": {
+                            "props": {
+                                "pageProps": {
+                                    "ads": [json.loads(olx_p2)["nextData"]["props"]["pageProps"]["ads"][1]]
+                                }
+                            }
+                        },
+                    }
+                )
+            ]
+        },
+        headers=headers,
+    )
+    assert imp2.status_code == 200
+    assert imp2.json()["marked_sold"] == 1
+    assert imp2.json()["source"]["vehicles_count"] == 1
+
+    # Prevalência contínua da garagem: P-Car cadastra o mesmo VW Nivus Highline 2023 Cinza
+    await carroz_service.upsert_external_vehicle(
+        db_session,
+        ws_id,
+        dealer_id,
+        {
+            "external_id": "pcar-nivus-99",
+            "brand": "Volkswagen",
+            "model": "Nivus",
+            "version": "Highline 1.0 Turbo",
+            "manufacture_year": 2023,
+            "model_year": 2023,
+            "asking_price_cents": 11950000,
+            "mileage_km": 19500,
+            "color": "Cinza",
+            "photo_urls": ["https://cdn.example.com/nivus.jpg"],
+        },
+    )
+    await db_session.commit()
+
+    olx_after = (
+        await client.get(f"/api/v1/workspaces/{ws_id_str}/carroz/external-sources", headers=headers)
+    ).json()
+    olx_row = next(r for r in olx_after if r["id"] == olx_id)
+    assert olx_row["vehicles_count"] == 0
+
+    vehs_all = (
+        await client.get(f"/api/v1/workspaces/{ws_id_str}/carroz/vehicles", headers=headers)
+    ).json()
+    olx_nivus = next(v for v in vehs_all if v.get("external_id") == "olx-706")
+    assert olx_nivus["status"] == "sold"
+    assert olx_nivus["external_seller_name"] == "João Silva"
+    assert olx_nivus["external_location"] == "Imperatriz · Centro"
+
+
+
 
 
