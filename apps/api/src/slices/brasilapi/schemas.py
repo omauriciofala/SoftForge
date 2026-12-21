@@ -66,6 +66,25 @@ class BrasilApiBankItem(BaseModel):
     name: str
     code: int | None = None
     fullName: str | None = None
+    logo_url: str | None = None
+    localizacao_sede: str | None = None
+
+
+class BrasilApiPixParticipantItem(BaseModel):
+    ispb: str
+    nome: str
+    nome_reduzido: str | None = None
+    modalidade_participacao: str | None = None
+    tipo_participacao: str | None = None
+    inicio_operacao: str | None = None
+
+
+class BrasilApiBusinessDaysResponse(BaseModel):
+    data_inicial: str
+    data_final: str
+    total_dias_uteis: int
+    dias_uteis: list[str] = Field(default_factory=list)
+    cached: bool = False
 
 
 class BrasilApiIbgeUfItem(BaseModel):
@@ -87,6 +106,12 @@ class BrasilApiFipeBrandItem(BaseModel):
 
 class BrasilApiFipeModelItem(BaseModel):
     modelo: str
+    valor: str | None = None
+
+
+class BrasilApiFipeYearItem(BaseModel):
+    nome: str
+    valor: str
 
 
 class BrasilApiFipePriceItem(BaseModel):
@@ -100,6 +125,11 @@ class BrasilApiFipePriceItem(BaseModel):
     tipo_veiculo: int | None = None
     sigla_combustivel: str | None = None
     price_cents: int | None = None
+
+
+class BrasilApiFipeDetailResponse(BrasilApiFipePriceItem):
+    source: str = "brasilapi"
+    cached: bool = False
 
 
 class BrasilApiContactEnrichRequest(BaseModel):

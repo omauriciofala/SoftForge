@@ -1,33 +1,47 @@
+import datetime
+import json
+import os
 import time
 import uuid
 from typing import Any
 
 import httpx
+from redis.asyncio import Redis
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.config import settings
 from src.core.errors import AppException, NotFoundException
 from src.slices.brasilapi.schemas import (
     BrasilApiBankItem,
+    BrasilApiBusinessDaysResponse,
     BrasilApiCepResponse,
     BrasilApiCnpjResponse,
     BrasilApiContactEnrichRequest,
     BrasilApiDddResponse,
     BrasilApiFeriadoItem,
     BrasilApiFipeBrandItem,
+    BrasilApiFipeDetailResponse,
     BrasilApiFipeModelItem,
     BrasilApiFipePriceItem,
+    BrasilApiFipeYearItem,
     BrasilApiIbgeMunicipioItem,
     BrasilApiIbgeUfItem,
+    BrasilApiPixParticipantItem,
     BrasilApiSocioItem,
     BrasilApiStatusResponse,
 )
 
 BRASILAPI_BASE_URL = "https://brasilapi.com.br/api"
+PARALLELUM_FIPE_BASE_URL = "https://parallelum.com.br/fipe/api/v1"
+_REDIS_CACHE_PREFIX = "brasilapi:v1:"
+_FIPE_CODE_INDEX_TTL_SECONDS = 30 * 86400
 
-# Cache em memória com TTL (key -> (expires_at, payload))
+# Cache L1 em memória com TTL (key -> (expires_at, payload)) + Redis L2 opcional
 _CACHE: dict[str, tuple[float, Any]] = {}
 _CACHE_HITS = 0
+_REDIS_CLIENT: Redis | None = None
+_REDIS_INIT_FAILED = False
 
 # Mapa oficial dos 67 DDDs brasileiros (Anatel) -> (UF, Nome do Estado)
 DDD_TO_STATE: dict[str, tuple[str, str]] = {
@@ -148,6 +162,91 @@ def _cache_set(key: str, val: Any, ttl_seconds: int = 86400) -> None:
     _CACHE[key] = (time.time() + ttl_seconds, val)
 
 
+def _get_redis_client() -> Redis | None:
+    global _REDIS_CLIENT, _REDIS_INIT_FAILED
+    if os.getenv("TESTING") == "1" or _REDIS_INIT_FAILED:
+        return None
+    if _REDIS_CLIENT is not None:
+        return _REDIS_CLIENT
+    redis_url = (getattr(settings, "REDIS_URL", "") or "").strip()
+    if not redis_url:
+        return None
+    try:
+        _REDIS_CLIENT = Redis.from_url(
+            redis_url,
+            decode_responses=True,
+            socket_connect_timeout=1.0,
+            socket_timeout=1.5,
+        )
+        return _REDIS_CLIENT
+    except Exception:
+        _REDIS_INIT_FAILED = True
+        return None
+
+
+async def _cache_get_async(key: str) -> Any | None:
+    global _CACHE_HITS
+    local = _cache_get(key)
+    if local is not None:
+        return local
+    redis_client = _get_redis_client()
+    if redis_client is None:
+        return None
+    try:
+        raw = await redis_client.get(f"{_REDIS_CACHE_PREFIX}{key}")
+        if raw is None:
+            return None
+        val = json.loads(raw)
+        ttl = await redis_client.ttl(f"{_REDIS_CACHE_PREFIX}{key}")
+        l1_ttl = max(60, min(int(ttl), 3600)) if isinstance(ttl, int) and ttl > 0 else 300
+        _cache_set(key, val, ttl_seconds=l1_ttl)
+        _CACHE_HITS += 1
+        return val
+    except Exception:
+        return None
+
+
+async def _cache_set_async(key: str, val: Any, ttl_seconds: int = 86400) -> None:
+    _cache_set(key, val, ttl_seconds=ttl_seconds)
+    redis_client = _get_redis_client()
+    if redis_client is None:
+        return
+    try:
+        payload = json.dumps(val, ensure_ascii=False)
+        await redis_client.setex(f"{_REDIS_CACHE_PREFIX}{key}", ttl_seconds, payload)
+    except Exception:
+        return
+
+
+def _raise_upstream_error(
+    resp: httpx.Response,
+    *,
+    service_label: str,
+    not_found_msg: str,
+    bad_request_code: str,
+    bad_request_msg: str,
+) -> None:
+    if resp.status_code == 404:
+        raise NotFoundException(message=not_found_msg)
+    if resp.status_code == 429:
+        raise AppException(
+            message=f"Limite de consultas excedido na BrasilAPI ({service_label}). Tente novamente em instantes.",
+            status_code=429,
+            code="BRASILAPI_RATE_LIMITED",
+        )
+    if resp.status_code >= 500:
+        raise AppException(
+            message=f"Fonte de dados temporariamente indisponível ({service_label}).",
+            status_code=503,
+            code="BRASILAPI_UNAVAILABLE",
+        )
+    raise AppException(
+        message=bad_request_msg,
+        status_code=400,
+        code=bad_request_code,
+    )
+
+
 def resolve_brazil_ddd_from_phone(phone: str | None) -> tuple[str, str, str] | None:
     """
     Extrai o DDD de um telefone brasileiro (+55DD... ou DD9...) e retorna (ddd, uf, nome_estado).
@@ -204,10 +303,24 @@ def get_brasilapi_status() -> BrasilApiStatusResponse:
             },
             {
                 "id": "banks",
-                "name": "Bancos & Participantes PIX (BACEN)",
+                "name": "Bancos (BACEN)",
                 "endpoint": "/api/v1/brasilapi/banks",
                 "ttl": "7d",
-                "description": "Catálogo de instituições bancárias brasileiras por código COMPE e ISPB.",
+                "description": "Catálogo de instituições bancárias brasileiras por código COMPE, ISPB, sede e logo_url.",
+            },
+            {
+                "id": "pix",
+                "name": "Participantes PIX (BACEN)",
+                "endpoint": "/api/v1/brasilapi/pix/participantes",
+                "ttl": "7d",
+                "description": "Lista oficial de participantes do PIX por ISPB, modalidade e tipo de participação.",
+            },
+            {
+                "id": "dias_uteis",
+                "name": "Dias Úteis",
+                "endpoint": "/api/v1/brasilapi/dias-uteis",
+                "ttl": "24h",
+                "description": "Cálculo de dias úteis entre duas datas considerando feriados nacionais.",
             },
             {
                 "id": "ibge",
@@ -219,9 +332,9 @@ def get_brasilapi_status() -> BrasilApiStatusResponse:
             {
                 "id": "fipe",
                 "name": "Tabela FIPE (Veículos)",
-                "endpoint": "/api/v1/brasilapi/fipe/preco/{codigo_fipe}",
+                "endpoint": "/api/v1/brasilapi/fipe/marcas/{tipo}",
                 "ttl": "6h",
-                "description": "Marcas, modelos e valores de referência da Tabela FIPE para carros, motos e caminhões.",
+                "description": "Fluxo completo em 4 passos (marcas, modelos, anos e detalhes) com fallback Parallelum, cache Redis e consulta por código FIPE.",
             },
         ],
     )
@@ -237,7 +350,7 @@ async def lookup_cnpj(raw_cnpj: str) -> BrasilApiCnpjResponse:
         )
 
     cache_key = f"cnpj:{digits}"
-    cached = _cache_get(cache_key)
+    cached = await _cache_get_async(cache_key)
     if cached:
         return BrasilApiCnpjResponse(**{**cached, "cached": True})
 
@@ -251,13 +364,13 @@ async def lookup_cnpj(raw_cnpj: str) -> BrasilApiCnpjResponse:
             code="BRASILAPI_UNAVAILABLE",
         ) from exc
 
-    if resp.status_code == 404:
-        raise NotFoundException(message=f"CNPJ {digits} não encontrado na base da Receita Federal.")
     if resp.status_code >= 400:
-        raise AppException(
-            message="Não foi possível consultar este CNPJ na BrasilAPI.",
-            status_code=400,
-            code="CNPJ_LOOKUP_FAILED",
+        _raise_upstream_error(
+            resp,
+            service_label="CNPJ",
+            not_found_msg=f"CNPJ {digits} não encontrado na base da Receita Federal.",
+            bad_request_code="CNPJ_LOOKUP_FAILED",
+            bad_request_msg="Não foi possível consultar este CNPJ na BrasilAPI.",
         )
 
     data = resp.json()
@@ -302,7 +415,7 @@ async def lookup_cnpj(raw_cnpj: str) -> BrasilApiCnpjResponse:
         "qsa": [s.model_dump() for s in socios],
         "cached": False,
     }
-    _cache_set(cache_key, normalized, ttl_seconds=86400)
+    await _cache_set_async(cache_key, normalized, ttl_seconds=86400)
     return BrasilApiCnpjResponse(**normalized)
 
 
@@ -316,17 +429,22 @@ async def lookup_cep(raw_cep: str) -> BrasilApiCepResponse:
         )
 
     cache_key = f"cep:{digits}"
-    cached = _cache_get(cache_key)
+    cached = await _cache_get_async(cache_key)
     if cached:
         return BrasilApiCepResponse(**{**cached, "cached": True})
 
     data: dict[str, Any] | None = None
+    last_resp: httpx.Response | None = None
     try:
         async with httpx.AsyncClient(timeout=8.0) as client:
             resp = await client.get(f"{BRASILAPI_BASE_URL}/cep/v2/{digits}")
-            if resp.status_code >= 400:
-                resp = await client.get(f"{BRASILAPI_BASE_URL}/cep/v1/{digits}")
-            if resp.status_code == 200:
+            last_resp = resp
+            if resp.status_code == 404 or resp.status_code >= 500:
+                resp_v1 = await client.get(f"{BRASILAPI_BASE_URL}/cep/v1/{digits}")
+                last_resp = resp_v1
+                if resp_v1.status_code == 200:
+                    data = resp_v1.json()
+            elif resp.status_code == 200:
                 data = resp.json()
     except Exception as exc:
         raise AppException(
@@ -334,6 +452,17 @@ async def lookup_cep(raw_cep: str) -> BrasilApiCepResponse:
             status_code=502,
             code="BRASILAPI_UNAVAILABLE",
         ) from exc
+
+    if data is None and last_resp is not None and last_resp.status_code in (429,) or (
+        data is None and last_resp is not None and last_resp.status_code >= 500
+    ):
+        _raise_upstream_error(
+            last_resp,
+            service_label="CEP",
+            not_found_msg=f"CEP {digits} não encontrado.",
+            bad_request_code="CEP_LOOKUP_FAILED",
+            bad_request_msg="Não foi possível consultar este CEP na BrasilAPI.",
+        )
 
     if not data or not data.get("state"):
         raise NotFoundException(message=f"CEP {digits} não encontrado.")
@@ -350,7 +479,7 @@ async def lookup_cep(raw_cep: str) -> BrasilApiCepResponse:
         "longitude": str(coords.get("longitude")) if coords.get("longitude") else None,
         "cached": False,
     }
-    _cache_set(cache_key, normalized, ttl_seconds=86400 * 30)
+    await _cache_set_async(cache_key, normalized, ttl_seconds=86400 * 30)
     return BrasilApiCepResponse(**normalized)
 
 
@@ -364,7 +493,7 @@ async def lookup_ddd(raw_ddd: str) -> BrasilApiDddResponse:
         )
 
     cache_key = f"ddd:{digits}"
-    cached = _cache_get(cache_key)
+    cached = await _cache_get_async(cache_key)
     if cached:
         return BrasilApiDddResponse(**{**cached, "cached": True})
 
@@ -386,7 +515,7 @@ async def lookup_ddd(raw_ddd: str) -> BrasilApiDddResponse:
         "cities": sorted(cities),
         "cached": False,
     }
-    _cache_set(cache_key, normalized, ttl_seconds=86400 * 30)
+    await _cache_set_async(cache_key, normalized, ttl_seconds=86400 * 30)
     return BrasilApiDddResponse(**normalized)
 
 
@@ -399,7 +528,7 @@ async def lookup_feriados(ano: int) -> list[BrasilApiFeriadoItem]:
         )
 
     cache_key = f"feriados:{ano}"
-    cached = _cache_get(cache_key)
+    cached = await _cache_get_async(cache_key)
     if cached:
         return [BrasilApiFeriadoItem(**f) for f in cached]
 
@@ -436,13 +565,13 @@ async def lookup_feriados(ano: int) -> list[BrasilApiFeriadoItem]:
             {"date": f"{ano}-12-25", "name": "Natal", "type": "national"},
         ]
 
-    _cache_set(cache_key, items, ttl_seconds=86400 * 7)
+    await _cache_set_async(cache_key, items, ttl_seconds=86400 * 7)
     return [BrasilApiFeriadoItem(**f) for f in items]
 
 
 async def lookup_banks(search_q: str | None = None) -> list[BrasilApiBankItem]:
     cache_key = "banks:all"
-    banks = _cache_get(cache_key)
+    banks = await _cache_get_async(cache_key)
     if not banks:
         try:
             async with httpx.AsyncClient(timeout=8.0) as client:
@@ -455,6 +584,12 @@ async def lookup_banks(search_q: str | None = None) -> list[BrasilApiBankItem]:
                             "name": str(b.get("name") or b.get("fullName") or ""),
                             "code": b.get("code"),
                             "fullName": b.get("fullName"),
+                            "logo_url": (str(b.get("logo_url")).strip() or None)
+                            if b.get("logo_url")
+                            else None,
+                            "localizacao_sede": (str(b.get("localizacao_sede")).strip() or None)
+                            if b.get("localizacao_sede")
+                            else None,
                         }
                         for b in raw
                         if isinstance(b, dict) and (b.get("name") or b.get("fullName"))
@@ -463,15 +598,15 @@ async def lookup_banks(search_q: str | None = None) -> list[BrasilApiBankItem]:
             banks = []
         if not banks:
             banks = [
-                {"ispb": "00000000", "name": "BCO DO BRASIL S.A.", "code": 1, "fullName": "Banco do Brasil S.A."},
-                {"ispb": "60701190", "name": "ITAÚ UNIBANCO S.A.", "code": 341, "fullName": "Itaú Unibanco S.A."},
-                {"ispb": "60746948", "name": "BCO BRADESCO S.A.", "code": 237, "fullName": "Banco Bradesco S.A."},
-                {"ispb": "00360305", "name": "CAIXA ECONOMICA FEDERAL", "code": 104, "fullName": "Caixa Econômica Federal"},
-                {"ispb": "90400888", "name": "BCO SANTANDER (BRASIL) S.A.", "code": 33, "fullName": "Banco Santander (Brasil) S.A."},
-                {"ispb": "18236120", "name": "NU PAGAMENTOS S.A.", "code": 260, "fullName": "Nu Pagamentos S.A."},
-                {"ispb": "00416968", "name": "BANCO INTER", "code": 77, "fullName": "Banco Inter S.A."},
+                {"ispb": "00000000", "name": "BCO DO BRASIL S.A.", "code": 1, "fullName": "Banco do Brasil S.A.", "logo_url": None, "localizacao_sede": None},
+                {"ispb": "60701190", "name": "ITAÚ UNIBANCO S.A.", "code": 341, "fullName": "Itaú Unibanco S.A.", "logo_url": None, "localizacao_sede": None},
+                {"ispb": "60746948", "name": "BCO BRADESCO S.A.", "code": 237, "fullName": "Banco Bradesco S.A.", "logo_url": None, "localizacao_sede": None},
+                {"ispb": "00360305", "name": "CAIXA ECONOMICA FEDERAL", "code": 104, "fullName": "Caixa Econômica Federal", "logo_url": None, "localizacao_sede": None},
+                {"ispb": "90400888", "name": "BCO SANTANDER (BRASIL) S.A.", "code": 33, "fullName": "Banco Santander (Brasil) S.A.", "logo_url": None, "localizacao_sede": None},
+                {"ispb": "18236120", "name": "NU PAGAMENTOS S.A.", "code": 260, "fullName": "Nu Pagamentos S.A.", "logo_url": None, "localizacao_sede": None},
+                {"ispb": "00416968", "name": "BANCO INTER", "code": 77, "fullName": "Banco Inter S.A.", "logo_url": None, "localizacao_sede": None},
             ]
-        _cache_set(cache_key, banks, ttl_seconds=86400 * 7)
+        await _cache_set_async(cache_key, banks, ttl_seconds=86400 * 7)
 
     results = [BrasilApiBankItem(**b) for b in banks]
     if search_q and search_q.strip():
@@ -485,6 +620,135 @@ async def lookup_banks(search_q: str | None = None) -> list[BrasilApiBankItem]:
             or (b.code is not None and q == str(b.code))
         ]
     return results[:100]
+
+
+async def lookup_pix_participants(search_q: str | None = None) -> list[BrasilApiPixParticipantItem]:
+    cache_key = "pix:participants:all"
+    participants = await _cache_get_async(cache_key)
+    if participants is None:
+        try:
+            async with httpx.AsyncClient(timeout=10.0) as client:
+                resp = await client.get(f"{BRASILAPI_BASE_URL}/pix/v1/participants")
+        except Exception as exc:
+            raise AppException(
+                message=f"Falha ao conectar na BrasilAPI (PIX): {exc}",
+                status_code=502,
+                code="BRASILAPI_UNAVAILABLE",
+            ) from exc
+
+        if resp.status_code >= 400:
+            _raise_upstream_error(
+                resp,
+                service_label="PIX",
+                not_found_msg="Lista de participantes PIX não encontrada.",
+                bad_request_code="PIX_LOOKUP_FAILED",
+                bad_request_msg="Não foi possível consultar participantes PIX na BrasilAPI.",
+            )
+
+        raw = resp.json()
+        participants = [
+            {
+                "ispb": str(p.get("ispb") or "").strip(),
+                "nome": str(p.get("nome") or p.get("nome_reduzido") or "").strip(),
+                "nome_reduzido": (str(p.get("nome_reduzido")).strip() or None)
+                if p.get("nome_reduzido")
+                else None,
+                "modalidade_participacao": (str(p.get("modalidade_participacao")).strip() or None)
+                if p.get("modalidade_participacao")
+                else None,
+                "tipo_participacao": (str(p.get("tipo_participacao")).strip() or None)
+                if p.get("tipo_participacao")
+                else None,
+                "inicio_operacao": (str(p.get("inicio_operacao")).strip() or None)
+                if p.get("inicio_operacao")
+                else None,
+            }
+            for p in (raw if isinstance(raw, list) else [])
+            if isinstance(p, dict) and (p.get("nome") or p.get("nome_reduzido"))
+        ]
+        await _cache_set_async(cache_key, participants, ttl_seconds=86400 * 7)
+
+    results = [BrasilApiPixParticipantItem(**p) for p in participants]
+    if search_q and search_q.strip():
+        q = search_q.strip().lower()
+        results = [
+            p
+            for p in results
+            if q in p.nome.lower()
+            or q in (p.nome_reduzido or "").lower()
+            or q in p.ispb.lower()
+            or q in (p.modalidade_participacao or "").lower()
+        ]
+    return results[:100]
+
+
+async def lookup_business_days(
+    data_inicial: str,
+    data_final: str,
+) -> BrasilApiBusinessDaysResponse:
+    try:
+        start_dt = datetime.date.fromisoformat((data_inicial or "").strip())
+        end_dt = datetime.date.fromisoformat((data_final or "").strip())
+    except ValueError as exc:
+        raise AppException(
+            message="Datas inválidas. Use o formato AAAA-MM-DD.",
+            status_code=400,
+            code="INVALID_DATE_RANGE",
+        ) from exc
+
+    if start_dt > end_dt:
+        raise AppException(
+            message="A data inicial deve ser menor ou igual à data final.",
+            status_code=400,
+            code="INVALID_DATE_RANGE",
+        )
+    if (end_dt - start_dt).days > 366:
+        raise AppException(
+            message="O intervalo máximo permitido para dias úteis é de 366 dias.",
+            status_code=400,
+            code="INVALID_DATE_RANGE",
+        )
+
+    start_iso = start_dt.isoformat()
+    end_iso = end_dt.isoformat()
+    cache_key = f"diasuteis:{start_iso}:{end_iso}"
+    cached = await _cache_get_async(cache_key)
+    if cached:
+        return BrasilApiBusinessDaysResponse(**{**cached, "cached": True})
+
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            resp = await client.get(
+                f"{BRASILAPI_BASE_URL}/diasuteis/v1?dataInicial={start_iso}&dataFinal={end_iso}"
+            )
+    except Exception as exc:
+        raise AppException(
+            message=f"Falha ao conectar na BrasilAPI (Dias Úteis): {exc}",
+            status_code=502,
+            code="BRASILAPI_UNAVAILABLE",
+        ) from exc
+
+    if resp.status_code >= 400:
+        _raise_upstream_error(
+            resp,
+            service_label="Dias Úteis",
+            not_found_msg="Período de dias úteis não encontrado.",
+            bad_request_code="BUSINESS_DAYS_FAILED",
+            bad_request_msg="Não foi possível calcular os dias úteis na BrasilAPI.",
+        )
+
+    payload = resp.json()
+    raw_days = payload.get("diasUteis") or payload.get("dias_uteis") or []
+    dias_uteis = [str(d).strip() for d in raw_days if str(d).strip()]
+    normalized: dict[str, Any] = {
+        "data_inicial": start_iso,
+        "data_final": end_iso,
+        "total_dias_uteis": len(dias_uteis),
+        "dias_uteis": dias_uteis,
+        "cached": False,
+    }
+    await _cache_set_async(cache_key, normalized, ttl_seconds=86400)
+    return BrasilApiBusinessDaysResponse(**normalized)
 
 
 async def lookup_ibge_ufs() -> list[BrasilApiIbgeUfItem]:
@@ -504,7 +768,7 @@ async def lookup_ibge_municipios(uf: str) -> list[BrasilApiIbgeMunicipioItem]:
         raise AppException(message="UF inválida.", status_code=400, code="INVALID_UF")
 
     cache_key = f"ibge:mun:{clean_uf}"
-    cached = _cache_get(cache_key)
+    cached = await _cache_get_async(cache_key)
     if cached:
         return [BrasilApiIbgeMunicipioItem(**m) for m in cached]
 
@@ -529,7 +793,7 @@ async def lookup_ibge_municipios(uf: str) -> list[BrasilApiIbgeMunicipioItem]:
         items = []
 
     if items:
-        _cache_set(cache_key, items, ttl_seconds=86400 * 30)
+        await _cache_set_async(cache_key, items, ttl_seconds=86400 * 30)
     return [BrasilApiIbgeMunicipioItem(**m) for m in items]
 
 
@@ -548,6 +812,29 @@ def _validate_fipe_vehicle_type(vehicle_type: str) -> str:
     return clean
 
 
+def _validate_fipe_ref_table(tabela_referencia: int | None) -> int | None:
+    if tabela_referencia is None:
+        return None
+    if tabela_referencia <= 0:
+        raise AppException(
+            message="Código da tabela de referência FIPE inválido.",
+            status_code=400,
+            code="INVALID_FIPE_REFERENCE",
+        )
+    return tabela_referencia
+
+
+def _append_ref_table(url: str, tabela_referencia: int | None) -> str:
+    if tabela_referencia is None:
+        return url
+    sep = "&" if "?" in url else "?"
+    return f"{url}{sep}tabela_referencia={tabela_referencia}"
+
+
+def _should_try_parallelum(tabela_referencia: int | None) -> bool:
+    return tabela_referencia is None
+
+
 def _parse_brl_price_to_cents(raw_value: str | None) -> int | None:
     if not raw_value:
         return None
@@ -560,45 +847,127 @@ def _parse_brl_price_to_cents(raw_value: str | None) -> int | None:
         return None
 
 
-async def lookup_fipe_brands(vehicle_type: str) -> list[BrasilApiFipeBrandItem]:
+def _normalize_fipe_price_row(row: dict[str, Any], fallback_code: str = "") -> dict[str, Any]:
+    valor_str = str(row.get("valor") or row.get("Valor") or "").strip()
+    codigo_fipe = str(
+        row.get("codigoFipe") or row.get("codigo_fipe") or row.get("CodigoFipe") or fallback_code
+    ).strip()
+    tipo_raw = row.get("tipoVeiculo")
+    if tipo_raw is None:
+        tipo_raw = row.get("tipo_veiculo")
+    if tipo_raw is None:
+        tipo_raw = row.get("TipoVeiculo")
+    return {
+        "valor": valor_str,
+        "marca": str(row.get("marca") or row.get("Marca") or "").strip(),
+        "modelo": str(row.get("modelo") or row.get("Modelo") or "").strip(),
+        "ano_modelo": int(row.get("anoModelo") or row.get("ano_modelo") or row.get("AnoModelo") or 0),
+        "combustivel": str(row.get("combustivel") or row.get("Combustivel") or "").strip(),
+        "codigo_fipe": codigo_fipe,
+        "mes_referencia": str(
+            row.get("mesReferencia") or row.get("mes_referencia") or row.get("MesReferencia") or ""
+        ).strip(),
+        "tipo_veiculo": tipo_raw,
+        "sigla_combustivel": row.get("siglaCombustivel")
+        or row.get("sigla_combustivel")
+        or row.get("SiglaCombustivel"),
+        "price_cents": _parse_brl_price_to_cents(valor_str),
+    }
+
+
+async def _index_fipe_code_items(fipe_code: str, new_items: list[dict[str, Any]]) -> None:
+    clean_code = (fipe_code or "").strip()
+    if not clean_code or not new_items:
+        return
+    idx_key = f"fipe:code_index:{clean_code}"
+    existing = await _cache_get_async(idx_key)
+    by_variant: dict[tuple[int, str], dict[str, Any]] = {}
+    for row in existing if isinstance(existing, list) else []:
+        if isinstance(row, dict):
+            key = (int(row.get("ano_modelo") or 0), str(row.get("combustivel") or "").lower())
+            by_variant[key] = row
+    for row in new_items:
+        if isinstance(row, dict):
+            key = (int(row.get("ano_modelo") or 0), str(row.get("combustivel") or "").lower())
+            by_variant[key] = {k: v for k, v in row.items() if k not in ("source", "cached")}
+    await _cache_set_async(idx_key, list(by_variant.values()), ttl_seconds=_FIPE_CODE_INDEX_TTL_SECONDS)
+
+
+async def lookup_fipe_brands(
+    vehicle_type: str,
+    tabela_referencia: int | None = None,
+) -> list[BrasilApiFipeBrandItem]:
     clean_type = _validate_fipe_vehicle_type(vehicle_type)
-    cache_key = f"fipe:brands:{clean_type}"
-    cached = _cache_get(cache_key)
+    ref_table = _validate_fipe_ref_table(tabela_referencia)
+    cache_key = f"fipe:brands:{clean_type}:{ref_table or 'latest'}"
+    cached = await _cache_get_async(cache_key)
     if cached is not None:
         return [BrasilApiFipeBrandItem(**item) for item in cached]
 
+    items: list[dict[str, str]] = []
+    primary_resp: httpx.Response | None = None
+    primary_exc: Exception | None = None
     try:
         async with httpx.AsyncClient(timeout=12.0) as client:
-            resp = await client.get(f"{BRASILAPI_BASE_URL}/fipe/marcas/v1/{clean_type}")
+            primary_resp = await client.get(
+                _append_ref_table(f"{BRASILAPI_BASE_URL}/fipe/marcas/v1/{clean_type}", ref_table)
+            )
+            if primary_resp.status_code == 200:
+                raw = primary_resp.json()
+                items = [
+                    {"nome": str(row.get("nome") or "").strip(), "valor": str(row.get("valor") or "").strip()}
+                    for row in (raw if isinstance(raw, list) else [])
+                    if isinstance(row, dict) and row.get("nome") and row.get("valor") is not None
+                ]
     except Exception as exc:
-        raise AppException(
-            message=f"Falha ao conectar na BrasilAPI (FIPE Marcas): {exc}",
-            status_code=502,
-            code="BRASILAPI_UNAVAILABLE",
-        ) from exc
+        primary_exc = exc
 
-    if resp.status_code == 404:
-        raise NotFoundException(message=f"Marcas FIPE não encontradas para '{clean_type}'.")
-    if resp.status_code >= 400:
-        raise AppException(
-            message="Não foi possível consultar marcas FIPE na BrasilAPI.",
-            status_code=502,
-            code="FIPE_LOOKUP_FAILED",
-        )
+    can_fallback = _should_try_parallelum(ref_table) and (
+        primary_exc is not None
+        or (primary_resp is not None and (primary_resp.status_code == 429 or primary_resp.status_code >= 500))
+    )
+    if not items and can_fallback:
+        try:
+            async with httpx.AsyncClient(timeout=12.0) as client:
+                fb_resp = await client.get(f"{PARALLELUM_FIPE_BASE_URL}/{clean_type}/marcas")
+                if fb_resp.status_code == 200:
+                    raw_fb = fb_resp.json()
+                    items = [
+                        {"nome": str(row.get("nome") or "").strip(), "valor": str(row.get("codigo") or "").strip()}
+                        for row in (raw_fb if isinstance(raw_fb, list) else [])
+                        if isinstance(row, dict) and row.get("nome") and row.get("codigo") is not None
+                    ]
+        except Exception:
+            pass
 
-    raw = resp.json()
-    items = [
-        {"nome": str(row.get("nome") or "").strip(), "valor": str(row.get("valor") or "").strip()}
-        for row in (raw if isinstance(raw, list) else [])
-        if isinstance(row, dict) and row.get("nome") and row.get("valor")
-    ]
-    _cache_set(cache_key, items, ttl_seconds=_FIPE_CACHE_TTL_SECONDS)
+    if not items:
+        if primary_resp is not None and primary_resp.status_code >= 400:
+            _raise_upstream_error(
+                primary_resp,
+                service_label="FIPE Marcas",
+                not_found_msg=f"Marcas FIPE não encontradas para '{clean_type}'.",
+                bad_request_code="FIPE_LOOKUP_FAILED",
+                bad_request_msg="Não foi possível consultar marcas FIPE na BrasilAPI.",
+            )
+        if primary_exc is not None:
+            raise AppException(
+                message=f"Falha ao conectar na BrasilAPI (FIPE Marcas): {primary_exc}",
+                status_code=503,
+                code="BRASILAPI_UNAVAILABLE",
+            ) from primary_exc
+
+    await _cache_set_async(cache_key, items, ttl_seconds=_FIPE_CACHE_TTL_SECONDS)
     return [BrasilApiFipeBrandItem(**item) for item in items]
 
 
-async def lookup_fipe_models(vehicle_type: str, brand_code: str) -> list[BrasilApiFipeModelItem]:
+async def lookup_fipe_models(
+    vehicle_type: str,
+    brand_code: str,
+    tabela_referencia: int | None = None,
+) -> list[BrasilApiFipeModelItem]:
     clean_type = _validate_fipe_vehicle_type(vehicle_type)
     clean_brand = (brand_code or "").strip()
+    ref_table = _validate_fipe_ref_table(tabela_referencia)
     if not clean_brand:
         raise AppException(
             message="Código da marca FIPE é obrigatório.",
@@ -606,46 +975,254 @@ async def lookup_fipe_models(vehicle_type: str, brand_code: str) -> list[BrasilA
             code="INVALID_FIPE_BRAND",
         )
 
-    cache_key = f"fipe:models:{clean_type}:{clean_brand}"
-    cached = _cache_get(cache_key)
+    cache_key = f"fipe:models:{clean_type}:{clean_brand}:{ref_table or 'latest'}"
+    cached = await _cache_get_async(cache_key)
     if cached is not None:
         return [BrasilApiFipeModelItem(**item) for item in cached]
 
+    items: list[dict[str, Any]] = []
+    primary_resp: httpx.Response | None = None
+    primary_exc: Exception | None = None
     try:
         async with httpx.AsyncClient(timeout=12.0) as client:
-            resp = await client.get(
-                f"{BRASILAPI_BASE_URL}/fipe/veiculos/v1/{clean_type}/{clean_brand}"
+            primary_resp = await client.get(
+                _append_ref_table(
+                    f"{BRASILAPI_BASE_URL}/fipe/veiculos/v1/{clean_type}/{clean_brand}",
+                    ref_table,
+                )
             )
+            if primary_resp.status_code == 200:
+                raw = primary_resp.json()
+                items = [
+                    {
+                        "modelo": str(row.get("modelo") or "").strip(),
+                        "valor": str(row.get("valor")).strip() if row.get("valor") is not None else None,
+                    }
+                    for row in (raw if isinstance(raw, list) else [])
+                    if isinstance(row, dict) and row.get("modelo")
+                ]
     except Exception as exc:
-        raise AppException(
-            message=f"Falha ao conectar na BrasilAPI (FIPE Veículos): {exc}",
-            status_code=502,
-            code="BRASILAPI_UNAVAILABLE",
-        ) from exc
+        primary_exc = exc
 
-    if resp.status_code == 404:
-        raise NotFoundException(
-            message=f"Modelos FIPE não encontrados para marca '{clean_brand}'."
-        )
-    if resp.status_code >= 400:
-        raise AppException(
-            message="Não foi possível consultar modelos FIPE na BrasilAPI.",
-            status_code=502,
-            code="FIPE_LOOKUP_FAILED",
-        )
+    can_fallback = _should_try_parallelum(ref_table) and (
+        primary_exc is not None
+        or (primary_resp is not None and (primary_resp.status_code == 429 or primary_resp.status_code >= 500))
+    )
+    if not items and can_fallback:
+        try:
+            async with httpx.AsyncClient(timeout=12.0) as client:
+                fb_resp = await client.get(
+                    f"{PARALLELUM_FIPE_BASE_URL}/{clean_type}/marcas/{clean_brand}/modelos"
+                )
+                if fb_resp.status_code == 200:
+                    raw_fb = fb_resp.json()
+                    modelos_fb = raw_fb.get("modelos") if isinstance(raw_fb, dict) else []
+                    items = [
+                        {
+                            "modelo": str(row.get("nome") or "").strip(),
+                            "valor": str(row.get("codigo")).strip() if row.get("codigo") is not None else None,
+                        }
+                        for row in (modelos_fb if isinstance(modelos_fb, list) else [])
+                        if isinstance(row, dict) and row.get("nome")
+                    ]
+        except Exception:
+            pass
 
-    raw = resp.json()
-    items = [
-        {"modelo": str(row.get("modelo") or "").strip()}
-        for row in (raw if isinstance(raw, list) else [])
-        if isinstance(row, dict) and row.get("modelo")
-    ]
-    _cache_set(cache_key, items, ttl_seconds=_FIPE_CACHE_TTL_SECONDS)
+    if not items:
+        if primary_resp is not None and primary_resp.status_code >= 400:
+            _raise_upstream_error(
+                primary_resp,
+                service_label="FIPE Veículos",
+                not_found_msg=f"Modelos FIPE não encontrados para marca '{clean_brand}'.",
+                bad_request_code="FIPE_LOOKUP_FAILED",
+                bad_request_msg="Não foi possível consultar modelos FIPE na BrasilAPI.",
+            )
+        if primary_exc is not None:
+            raise AppException(
+                message=f"Falha ao conectar na BrasilAPI (FIPE Veículos): {primary_exc}",
+                status_code=503,
+                code="BRASILAPI_UNAVAILABLE",
+            ) from primary_exc
+
+    await _cache_set_async(cache_key, items, ttl_seconds=_FIPE_CACHE_TTL_SECONDS)
     return [BrasilApiFipeModelItem(**item) for item in items]
 
 
-async def lookup_fipe_price(fipe_code: str) -> list[BrasilApiFipePriceItem]:
+async def lookup_fipe_years(
+    vehicle_type: str,
+    brand_code: str,
+    model_code: str,
+    tabela_referencia: int | None = None,
+) -> list[BrasilApiFipeYearItem]:
+    clean_type = _validate_fipe_vehicle_type(vehicle_type)
+    clean_brand = (brand_code or "").strip()
+    clean_model = (model_code or "").strip()
+    ref_table = _validate_fipe_ref_table(tabela_referencia)
+    if not clean_brand or not clean_model:
+        raise AppException(
+            message="Códigos de marca e modelo FIPE são obrigatórios.",
+            status_code=400,
+            code="INVALID_FIPE_PARAMS",
+        )
+
+    cache_key = f"fipe:years:{clean_type}:{clean_brand}:{clean_model}:{ref_table or 'latest'}"
+    cached = await _cache_get_async(cache_key)
+    if cached is not None:
+        return [BrasilApiFipeYearItem(**item) for item in cached]
+
+    items: list[dict[str, str]] = []
+    primary_resp: httpx.Response | None = None
+    primary_exc: Exception | None = None
+    try:
+        async with httpx.AsyncClient(timeout=12.0) as client:
+            primary_resp = await client.get(
+                _append_ref_table(
+                    f"{BRASILAPI_BASE_URL}/fipe/anos/v1/{clean_type}/{clean_brand}/{clean_model}",
+                    ref_table,
+                )
+            )
+            if primary_resp.status_code == 200:
+                raw = primary_resp.json()
+                items = [
+                    {"nome": str(row.get("nome") or "").strip(), "valor": str(row.get("valor") or "").strip()}
+                    for row in (raw if isinstance(raw, list) else [])
+                    if isinstance(row, dict) and row.get("nome") and row.get("valor") is not None
+                ]
+    except Exception as exc:
+        primary_exc = exc
+
+    can_fallback = _should_try_parallelum(ref_table) and (
+        primary_exc is not None
+        or (primary_resp is not None and (primary_resp.status_code == 429 or primary_resp.status_code >= 500))
+    )
+    if not items and can_fallback:
+        try:
+            async with httpx.AsyncClient(timeout=12.0) as client:
+                fb_resp = await client.get(
+                    f"{PARALLELUM_FIPE_BASE_URL}/{clean_type}/marcas/{clean_brand}/modelos/{clean_model}/anos"
+                )
+                if fb_resp.status_code == 200:
+                    raw_fb = fb_resp.json()
+                    items = [
+                        {"nome": str(row.get("nome") or "").strip(), "valor": str(row.get("codigo") or "").strip()}
+                        for row in (raw_fb if isinstance(raw_fb, list) else [])
+                        if isinstance(row, dict) and row.get("nome") and row.get("codigo") is not None
+                    ]
+        except Exception:
+            pass
+
+    if not items:
+        if primary_resp is not None and primary_resp.status_code >= 400:
+            _raise_upstream_error(
+                primary_resp,
+                service_label="FIPE Anos",
+                not_found_msg=f"Anos FIPE não encontrados para o modelo '{clean_model}'.",
+                bad_request_code="FIPE_LOOKUP_FAILED",
+                bad_request_msg="Não foi possível consultar anos FIPE na BrasilAPI.",
+            )
+        if primary_exc is not None:
+            raise AppException(
+                message=f"Falha ao conectar na BrasilAPI (FIPE Anos): {primary_exc}",
+                status_code=503,
+                code="BRASILAPI_UNAVAILABLE",
+            ) from primary_exc
+
+    await _cache_set_async(cache_key, items, ttl_seconds=_FIPE_CACHE_TTL_SECONDS)
+    return [BrasilApiFipeYearItem(**item) for item in items]
+
+
+async def lookup_fipe_details(
+    vehicle_type: str,
+    brand_code: str,
+    model_code: str,
+    year_code: str,
+    tabela_referencia: int | None = None,
+) -> BrasilApiFipeDetailResponse:
+    clean_type = _validate_fipe_vehicle_type(vehicle_type)
+    clean_brand = (brand_code or "").strip()
+    clean_model = (model_code or "").strip()
+    clean_year = (year_code or "").strip()
+    ref_table = _validate_fipe_ref_table(tabela_referencia)
+    if not clean_brand or not clean_model or not clean_year:
+        raise AppException(
+            message="Códigos de marca, modelo e ano FIPE são obrigatórios.",
+            status_code=400,
+            code="INVALID_FIPE_PARAMS",
+        )
+
+    cache_key = f"fipe:details:{clean_type}:{clean_brand}:{clean_model}:{clean_year}:{ref_table or 'latest'}"
+    cached = await _cache_get_async(cache_key)
+    if cached is not None:
+        return BrasilApiFipeDetailResponse(**{**cached, "cached": True})
+
+    detail: dict[str, Any] | None = None
+    source = "brasilapi"
+    primary_resp: httpx.Response | None = None
+    primary_exc: Exception | None = None
+    try:
+        async with httpx.AsyncClient(timeout=12.0) as client:
+            primary_resp = await client.get(
+                _append_ref_table(
+                    f"{BRASILAPI_BASE_URL}/fipe/detalhes/v1/{clean_type}/{clean_brand}/{clean_model}/{clean_year}",
+                    ref_table,
+                )
+            )
+            if primary_resp.status_code == 200:
+                raw = primary_resp.json()
+                if isinstance(raw, dict) and (raw.get("valor") or raw.get("Valor")):
+                    detail = _normalize_fipe_price_row(raw)
+                    source = "brasilapi"
+    except Exception as exc:
+        primary_exc = exc
+
+    can_fallback = _should_try_parallelum(ref_table) and (
+        primary_exc is not None
+        or (primary_resp is not None and (primary_resp.status_code == 429 or primary_resp.status_code >= 500))
+    )
+    if detail is None and can_fallback:
+        try:
+            async with httpx.AsyncClient(timeout=12.0) as client:
+                fb_resp = await client.get(
+                    f"{PARALLELUM_FIPE_BASE_URL}/{clean_type}/marcas/{clean_brand}/modelos/{clean_model}/anos/{clean_year}"
+                )
+                if fb_resp.status_code == 200:
+                    raw_fb = fb_resp.json()
+                    if isinstance(raw_fb, dict) and (raw_fb.get("Valor") or raw_fb.get("valor")):
+                        detail = _normalize_fipe_price_row(raw_fb)
+                        source = "parallelum"
+        except Exception:
+            pass
+
+    if detail is None:
+        if primary_resp is not None and primary_resp.status_code >= 400:
+            _raise_upstream_error(
+                primary_resp,
+                service_label="FIPE Detalhes",
+                not_found_msg="Detalhes FIPE não encontrados para os parâmetros informados.",
+                bad_request_code="FIPE_LOOKUP_FAILED",
+                bad_request_msg="Não foi possível consultar detalhes FIPE na BrasilAPI.",
+            )
+        if primary_exc is not None:
+            raise AppException(
+                message=f"Falha ao conectar na BrasilAPI (FIPE Detalhes): {primary_exc}",
+                status_code=503,
+                code="BRASILAPI_UNAVAILABLE",
+            ) from primary_exc
+        raise NotFoundException(message="Detalhes FIPE não encontrados para os parâmetros informados.")
+
+    payload = {**detail, "source": source, "cached": False}
+    await _cache_set_async(cache_key, payload, ttl_seconds=_FIPE_CACHE_TTL_SECONDS)
+    if ref_table is None and detail.get("codigo_fipe"):
+        await _index_fipe_code_items(detail["codigo_fipe"], [detail])
+    return BrasilApiFipeDetailResponse(**payload)
+
+
+async def lookup_fipe_price(
+    fipe_code: str,
+    tabela_referencia: int | None = None,
+) -> list[BrasilApiFipePriceItem]:
     clean_code = (fipe_code or "").strip()
+    ref_table = _validate_fipe_ref_table(tabela_referencia)
     if not clean_code:
         raise AppException(
             message="Código FIPE é obrigatório.",
@@ -653,55 +1230,62 @@ async def lookup_fipe_price(fipe_code: str) -> list[BrasilApiFipePriceItem]:
             code="INVALID_FIPE_CODE",
         )
 
-    cache_key = f"fipe:price:{clean_code}"
-    cached = _cache_get(cache_key)
+    cache_key = f"fipe:price:{clean_code}:{ref_table or 'latest'}"
+    cached = await _cache_get_async(cache_key)
     if cached is not None:
         return [BrasilApiFipePriceItem(**item) for item in cached]
 
+    primary_resp: httpx.Response | None = None
+    primary_exc: Exception | None = None
     try:
         async with httpx.AsyncClient(timeout=12.0) as client:
-            resp = await client.get(f"{BRASILAPI_BASE_URL}/fipe/preco/v1/{clean_code}")
+            primary_resp = await client.get(
+                _append_ref_table(f"{BRASILAPI_BASE_URL}/fipe/preco/v1/{clean_code}", ref_table)
+            )
     except Exception as exc:
-        raise AppException(
-            message=f"Falha ao conectar na BrasilAPI (FIPE Preço): {exc}",
-            status_code=502,
-            code="BRASILAPI_UNAVAILABLE",
-        ) from exc
+        primary_exc = exc
 
-    if resp.status_code == 404:
+    if primary_resp is not None and primary_resp.status_code == 200:
+        raw = primary_resp.json()
+        items = [
+            _normalize_fipe_price_row(row, fallback_code=clean_code)
+            for row in (raw if isinstance(raw, list) else [])
+            if isinstance(row, dict)
+        ]
+        if not items:
+            raise NotFoundException(message=f"Nenhum preço encontrado para o código FIPE '{clean_code}'.")
+        await _cache_set_async(cache_key, items, ttl_seconds=_FIPE_CACHE_TTL_SECONDS)
+        if ref_table is None:
+            await _index_fipe_code_items(clean_code, items)
+        return [BrasilApiFipePriceItem(**item) for item in items]
+
+    if primary_resp is not None and primary_resp.status_code == 404:
         raise NotFoundException(message=f"Código FIPE '{clean_code}' não encontrado.")
-    if resp.status_code >= 400:
+
+    if ref_table is None:
+        indexed = await _cache_get_async(f"fipe:code_index:{clean_code}")
+        if isinstance(indexed, list) and indexed:
+            return [BrasilApiFipePriceItem(**item) for item in indexed]
+
+    if primary_resp is not None and primary_resp.status_code == 429:
         raise AppException(
-            message="Não foi possível consultar o preço FIPE na BrasilAPI.",
-            status_code=502,
-            code="FIPE_LOOKUP_FAILED",
+            message="Limite de consultas excedido na BrasilAPI (FIPE Preço). Tente novamente em instantes.",
+            status_code=429,
+            code="BRASILAPI_RATE_LIMITED",
         )
 
-    raw = resp.json()
-    items: list[dict[str, Any]] = []
-    for row in raw if isinstance(raw, list) else []:
-        if not isinstance(row, dict):
-            continue
-        valor_str = str(row.get("valor") or "").strip()
-        items.append(
-            {
-                "valor": valor_str,
-                "marca": str(row.get("marca") or "").strip(),
-                "modelo": str(row.get("modelo") or "").strip(),
-                "ano_modelo": int(row.get("anoModelo") or row.get("ano_modelo") or 0),
-                "combustivel": str(row.get("combustivel") or "").strip(),
-                "codigo_fipe": str(row.get("codigoFipe") or row.get("codigo_fipe") or clean_code).strip(),
-                "mes_referencia": str(row.get("mesReferencia") or row.get("mes_referencia") or "").strip(),
-                "tipo_veiculo": row.get("tipoVeiculo") if row.get("tipoVeiculo") is not None else row.get("tipo_veiculo"),
-                "sigla_combustivel": row.get("siglaCombustivel") or row.get("sigla_combustivel"),
-                "price_cents": _parse_brl_price_to_cents(valor_str),
-            }
+    if primary_exc is not None or (primary_resp is not None and primary_resp.status_code >= 500):
+        raise AppException(
+            message="Consulta direta por código FIPE temporariamente indisponível na fonte oficial. Utilize a busca guiada Marca → Modelo → Ano.",
+            status_code=503,
+            code="FIPE_UPSTREAM_UNAVAILABLE",
         )
-    if not items:
-        raise NotFoundException(message=f"Nenhum preço encontrado para o código FIPE '{clean_code}'.")
 
-    _cache_set(cache_key, items, ttl_seconds=_FIPE_CACHE_TTL_SECONDS)
-    return [BrasilApiFipePriceItem(**item) for item in items]
+    raise AppException(
+        message="Não foi possível consultar o preço FIPE na BrasilAPI.",
+        status_code=400,
+        code="FIPE_LOOKUP_FAILED",
+    )
 
 
 async def enrich_conversa_contact_via_brasilapi(

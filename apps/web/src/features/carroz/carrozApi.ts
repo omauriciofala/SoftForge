@@ -305,6 +305,12 @@ export interface FipeBrandItem {
 
 export interface FipeModelItem {
   modelo: string;
+  valor?: string | null;
+}
+
+export interface FipeYearItem {
+  nome: string;
+  valor: string;
 }
 
 export interface FipePriceItem {
@@ -316,6 +322,11 @@ export interface FipePriceItem {
   codigo_fipe: string;
   mes_referencia: string;
   price_cents?: number | null;
+}
+
+export interface FipeDetailItem extends FipePriceItem {
+  source?: string | null;
+  cached?: boolean;
 }
 
 export interface CarrozPublicStoreCard {
@@ -736,6 +747,27 @@ export const carrozApi = {
   getFipeModels: async (tipo: CarrozVehicleType, brandCode: string): Promise<FipeModelItem[]> => {
     const res = await AXIOS_INSTANCE.get<FipeModelItem[]>(
       `/api/v1/brasilapi/fipe/veiculos/${tipo}/${brandCode}`
+    );
+    return res.data;
+  },
+  getFipeYears: async (
+    tipo: CarrozVehicleType,
+    brandCode: string,
+    modelCode: string
+  ): Promise<FipeYearItem[]> => {
+    const res = await AXIOS_INSTANCE.get<FipeYearItem[]>(
+      `/api/v1/brasilapi/fipe/anos/${tipo}/${brandCode}/${encodeURIComponent(modelCode)}`
+    );
+    return res.data;
+  },
+  getFipeDetails: async (
+    tipo: CarrozVehicleType,
+    brandCode: string,
+    modelCode: string,
+    yearCode: string
+  ): Promise<FipeDetailItem> => {
+    const res = await AXIOS_INSTANCE.get<FipeDetailItem>(
+      `/api/v1/brasilapi/fipe/detalhes/${tipo}/${brandCode}/${encodeURIComponent(modelCode)}/${encodeURIComponent(yearCode)}`
     );
     return res.data;
   },
