@@ -1359,6 +1359,13 @@ describe("Carroz — App Interno SoftForge (sf-design) e Moderação Global SaaS
     const waLinkStock = screen.getByRole("link", { name: /\(99\) 98123-4567/i });
     expect(waLinkStock).toHaveAttribute("href", "https://wa.me/5599981234567");
 
+    // No Estoque, veículo OLX NÃO exibe ação "Vender"
+    const stockRow = screen.getByText(/TOYOTA COROLLA XEI 2\.0/i).closest("tr");
+    expect(stockRow).not.toBeNull();
+    const stockRowBtns = stockRow!.querySelectorAll("button");
+    fireEvent.click(stockRowBtns[stockRowBtns.length - 1]);
+    expect(screen.queryByText(/^Vender$/)).not.toBeInTheDocument();
+
     // Leads
     fireEvent.click(screen.getAllByRole("button", { name: "Leads" })[0]);
     expect(await screen.findByText(/OLX · Particular — Carlos Silva/i)).toBeInTheDocument();
@@ -1378,5 +1385,11 @@ describe("Carroz — App Interno SoftForge (sf-design) e Moderação Global SaaS
       "href",
       "https://ma.olx.com.br/regiao-de-imperatriz/corolla-1560999001"
     );
+    // Em Propostas, veículo OLX também NÃO exibe ação "Vender"
+    const propRow = screen.getByText(/OLX · Particular — Carlos Silva/i).closest("tr");
+    expect(propRow).not.toBeNull();
+    const propRowBtns = propRow!.querySelectorAll("button");
+    fireEvent.click(propRowBtns[propRowBtns.length - 1]);
+    expect(screen.queryByText(/^Vender$/)).not.toBeInTheDocument();
   });
 });
