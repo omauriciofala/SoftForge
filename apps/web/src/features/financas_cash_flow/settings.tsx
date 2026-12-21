@@ -41,6 +41,41 @@ export const SLICE_SETTINGS: SliceSettingsContribution[] = [
     sliceIds: ["financas_overview"],
     relatedLinks: [
       {
+        title: "Lançamentos",
+        description: "Visão operacional unificada de receitas, despesas, transferências e recorrências.",
+        href: "/fin/lancamentos",
+      },
+      {
+        title: "Fluxo de Caixa",
+        description: "Projeção consolidada, realizada e prevista.",
+        href: "/fin/fluxo",
+      },
+      {
+        title: "Extrato",
+        description: "Razão linha a linha e transferências entre contas.",
+        href: "/fin/extrato",
+      },
+      {
+        title: "Contas a Pagar",
+        description: "Despesas, fornecedores e baixas parciais/totais.",
+        href: "/fin/pagar",
+      },
+      {
+        title: "Contas a Receber",
+        description: "Receitas, clientes e liquidações.",
+        href: "/fin/receber",
+      },
+    ],
+  },
+  {
+    sliceIds: ["financas_entries"],
+    relatedLinks: [
+      {
+        title: "Visão Geral",
+        description: "Resumo de contas a receber, a pagar, saldos e gráficos.",
+        href: "/fin/inicio",
+      },
+      {
         title: "Fluxo de Caixa",
         description: "Projeção consolidada, realizada e prevista.",
         href: "/fin/fluxo",

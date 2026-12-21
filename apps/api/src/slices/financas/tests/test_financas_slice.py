@@ -476,3 +476,121 @@ async def test_financas_overview_endpoint(
     assert forbidden.status_code in (403, 404)
 
 
+@pytest.mark.asyncio
+async def test_financas_entries_unified_tabs(client: AsyncClient) -> None:
+    workspace_id, headers = await _setup_workspace(client)
+    today_iso = date.today().isoformat()
+    period_str = today_iso[:7]
+
+    acc1 = (
+        await client.post(
+            f"/api/v1/workspaces/{workspace_id}/financas/accounts",
+            json={"name": "Conta Origem", "account_type": "checking", "initial_balance": 1000.0},
+            headers=headers,
+        )
+    ).json()["id"]
+    acc2 = (
+        await client.post(
+            f"/api/v1/workspaces/{workspace_id}/financas/accounts",
+            json={"name": "Conta Destino", "account_type": "checking", "initial_balance": 200.0},
+            headers=headers,
+        )
+    ).json()["id"]
+
+    # 1 despesa única + 1 receita recorrente + 1 despesa parcelada + 1 transferência
+    for payload in [
+        {
+            "entry_type": "payable",
+            "description": "Despesa Única",
+            "due_date": today_iso,
+            "original_amount": 100.0,
+            "account_id": acc1,
+            "recurrence_type": "single",
+        },
+        {
+            "entry_type": "receivable",
+            "description": "Mensalidade Fixa",
+            "due_date": today_iso,
+            "original_amount": 500.0,
+            "account_id": acc1,
+            "recurrence_type": "recurring",
+            "recurrence_frequency": "monthly",
+            "installment_total": 2,
+        },
+        {
+            "entry_type": "payable",
+            "description": "Equipamento Parcelado",
+            "due_date": today_iso,
+            "original_amount": 300.0,
+            "account_id": acc1,
+            "recurrence_type": "installment",
+            "recurrence_frequency": "monthly",
+            "installment_total": 2,
+        },
+    ]:
+        r = await client.post(
+            f"/api/v1/workspaces/{workspace_id}/financas/entries",
+            json=payload,
+            headers=headers,
+        )
+        assert r.status_code == 200
+
+    trf = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/financas/accounts/transfer",
+        json={
+            "from_account_id": acc1,
+            "to_account_id": acc2,
+            "amount": 250.0,
+            "transfer_date": today_iso,
+            "description": "Aporte interno",
+        },
+        headers=headers,
+    )
+    assert trf.status_code == 200
+
+    # all: 1 despesa única + 1 receita recorrente (mês atual) + 1 despesa parcelada (mês atual) + 1 transferência consolidada
+    all_resp = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/financas/entries?entry_type=all&period={period_str}",
+        headers=headers,
+    )
+    assert all_resp.status_code == 200
+    all_rows = all_resp.json()["rows"]
+    transfer_rows_in_all = [r for r in all_rows if r["entry_type"].startswith("transfer_")]
+    assert len(transfer_rows_in_all) == 1
+    assert transfer_rows_in_all[0]["entry_type"] == "transfer_out"
+    assert transfer_rows_in_all[0]["counterpart_account_name"] == "Conta Destino"
+    assert any(r["description"] == "Despesa Única" for r in all_rows)
+    assert any("Mensalidade Fixa" in r["description"] for r in all_rows)
+
+    # transfers sem filtro de conta -> 1 linha consolidada
+    trf_resp = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/financas/entries?entry_type=transfers&period={period_str}",
+        headers=headers,
+    )
+    assert trf_resp.status_code == 200
+    assert len(trf_resp.json()["rows"]) == 1
+    assert trf_resp.json()["rows"][0]["counterpart_account_name"] == "Conta Destino"
+
+    # transfers com filtro da conta destino -> exibe perna transfer_in com contraparte = origem
+    trf_dest = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/financas/entries?entry_type=transfers&period={period_str}&account_id={acc2}",
+        headers=headers,
+    )
+    assert trf_dest.status_code == 200
+    assert len(trf_dest.json()["rows"]) == 1
+    assert trf_dest.json()["rows"][0]["entry_type"] == "transfer_in"
+    assert trf_dest.json()["rows"][0]["counterpart_account_name"] == "Conta Origem"
+
+    # recurring -> lista fixos + parcelados, exclui único e transferências
+    rec_resp = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/financas/entries?entry_type=recurring&period={period_str}",
+        headers=headers,
+    )
+    assert rec_resp.status_code == 200
+    rec_rows = rec_resp.json()["rows"]
+    assert all(r["recurrence_type"] in ("recurring", "installment") for r in rec_rows)
+    assert not any(r["description"] == "Despesa Única" for r in rec_rows)
+    assert not any(r["entry_type"].startswith("transfer_") for r in rec_rows)
+    assert len(rec_rows) == 2
+
+
