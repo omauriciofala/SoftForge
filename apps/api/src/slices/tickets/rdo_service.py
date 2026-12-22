@@ -8,9 +8,14 @@ from fastapi import HTTPException, status
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.slices.pessoas.models import PessoasPerson, PessoasWorker
+from src.slices.pessoas.models import PessoasPerson
 from src.slices.storage.models import StorageFileModuleLink, StorageShareLink, StoredFile
-from src.slices.suprimentos.models import SuprimentosDepot, SuprimentosServiceItem
+from src.slices.suprimentos.models import (
+    SuprimentosDepot,
+    SuprimentosMaterial,
+    SuprimentosRfoCheck,
+    SuprimentosServiceItem,
+)
 from src.slices.tickets.models import (
     TicketsAppliedService,
     TicketsBackofficeTask,
@@ -148,24 +153,28 @@ async def _require_lpu_service(
     return svc
 
 
-async def _require_worker(
-    db: AsyncSession, workspace_id: uuid.UUID, worker_id: uuid.UUID | None
-) -> PessoasWorker | None:
-    if worker_id is None:
+def _person_display_name(person: PessoasPerson) -> str:
+    return (person.profile_name or "").strip() or person.name
+
+
+async def _require_technician_person(
+    db: AsyncSession, workspace_id: uuid.UUID, person_id: uuid.UUID | None
+) -> PessoasPerson | None:
+    if person_id is None:
         return None
-    worker = await db.get(PessoasWorker, worker_id)
-    if not worker or worker.workspace_id != workspace_id:
+    person = await db.get(PessoasPerson, person_id)
+    if not person or person.workspace_id != workspace_id:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Técnico / colaborador não encontrado neste workspace.",
         )
-    return worker
+    return person
 
 
 def _serialize_applied_service(
     row: TicketsAppliedService,
     service_name: str | None = None,
-    worker_name: str | None = None,
+    technician_name: str | None = None,
 ) -> TicketsAppliedServiceRead:
     total_company = round(float(row.quantity) * float(row.company_price), 2)
     total_worker = round(float(row.quantity) * float(row.worker_price), 2) if row.add_worker else 0.0
@@ -175,8 +184,8 @@ def _serialize_applied_service(
         ticket_id=row.ticket_id,
         service_id=row.service_id,
         service_name=service_name,
-        worker_id=row.worker_id,
-        worker_name=worker_name,
+        technician_person_id=row.technician_person_id,
+        technician_name=technician_name,
         service_code=row.service_code,
         service_description=row.service_description,
         quantity=float(row.quantity),
@@ -301,7 +310,9 @@ async def list_applied_services(
     ).scalars().all()
 
     service_ids = {r.service_id for r in rows if r.service_id is not None}
-    worker_ids = {r.worker_id for r in rows if r.worker_id is not None}
+    technician_person_ids = {
+        r.technician_person_id for r in rows if r.technician_person_id is not None
+    }
 
     service_map: dict[uuid.UUID, str] = {}
     if service_ids:
@@ -315,23 +326,25 @@ async def list_applied_services(
         ).scalars().all()
         service_map = {s.id: s.name for s in svcs}
 
-    worker_map: dict[uuid.UUID, str] = {}
-    if worker_ids:
-        workers = (
+    technician_map: dict[uuid.UUID, str] = {}
+    if technician_person_ids:
+        persons = (
             await db.execute(
-                select(PessoasWorker).where(
-                    PessoasWorker.workspace_id == workspace_id,
-                    PessoasWorker.id.in_(worker_ids),
+                select(PessoasPerson).where(
+                    PessoasPerson.workspace_id == workspace_id,
+                    PessoasPerson.id.in_(technician_person_ids),
                 )
             )
         ).scalars().all()
-        worker_map = {w.id: w.name for w in workers}
+        technician_map = {p.id: _person_display_name(p) for p in persons}
 
     return [
         _serialize_applied_service(
             r,
             service_name=service_map.get(r.service_id) if r.service_id else None,
-            worker_name=worker_map.get(r.worker_id) if r.worker_id else None,
+            technician_name=(
+                technician_map.get(r.technician_person_id) if r.technician_person_id else None
+            ),
         )
         for r in rows
     ]
@@ -345,7 +358,9 @@ async def create_applied_service(
 ) -> TicketsAppliedServiceRead:
     await _require_ticket_in_workspace(db, workspace_id, ticket_id)
     lpu = await _require_lpu_service(db, workspace_id, payload.service_id)
-    worker = await _require_worker(db, workspace_id, payload.worker_id)
+    technician = await _require_technician_person(
+        db, workspace_id, payload.technician_person_id
+    )
 
     service_code = payload.service_code.strip() if payload.service_code else None
     service_description = payload.service_description.strip() if payload.service_description else None
@@ -378,7 +393,7 @@ async def create_applied_service(
         workspace_id=workspace_id,
         ticket_id=ticket_id,
         service_id=lpu.id if lpu else None,
-        worker_id=worker.id if worker else None,
+        technician_person_id=technician.id if technician else None,
         service_code=service_code,
         service_description=service_description,
         quantity=float(payload.quantity),
@@ -394,7 +409,7 @@ async def create_applied_service(
     return _serialize_applied_service(
         row,
         service_name=lpu.name if lpu else None,
-        worker_name=worker.name if worker else None,
+        technician_name=_person_display_name(technician) if technician else None,
     )
 
 
@@ -420,11 +435,13 @@ async def update_applied_service(
     elif row.service_id is not None:
         lpu = await db.get(SuprimentosServiceItem, row.service_id)
 
-    worker: PessoasWorker | None = None
-    if "worker_id" in data:
-        worker = await _require_worker(db, workspace_id, data["worker_id"])
-    elif row.worker_id is not None:
-        worker = await db.get(PessoasWorker, row.worker_id)
+    technician: PessoasPerson | None = None
+    if "technician_person_id" in data:
+        technician = await _require_technician_person(
+            db, workspace_id, data["technician_person_id"]
+        )
+    elif row.technician_person_id is not None:
+        technician = await db.get(PessoasPerson, row.technician_person_id)
 
     if lpu is not None and "service_id" in data and data["service_id"] is not None:
         if "service_code" not in data or data["service_code"] is None:
@@ -457,7 +474,11 @@ async def update_applied_service(
     return _serialize_applied_service(
         row,
         service_name=lpu.name if lpu and lpu.workspace_id == workspace_id else None,
-        worker_name=worker.name if worker and worker.workspace_id == workspace_id else None,
+        technician_name=(
+            _person_display_name(technician)
+            if technician and technician.workspace_id == workspace_id
+            else None
+        ),
     )
 
 
@@ -627,11 +648,7 @@ async def _build_rdo_report_for_ticket(
         ).scalars().all()
         person_map = {p.id: ((p.profile_name or "").strip() or p.name) for p in persons}
 
-    depot_ids = {
-        did
-        for did in [ticket.pop_a_depot_id, ticket.pop_b_depot_id, *(oc.depot_id for oc in occurs)]
-        if did is not None
-    }
+    depot_ids = {oc.depot_id for oc in occurs if oc.depot_id is not None}
     depot_map: dict[uuid.UUID, str] = {}
     if depot_ids:
         depots = (
@@ -825,7 +842,48 @@ async def _build_rdo_report_for_ticket(
                 )
             )
 
+    # Materiais aplicados: integra fonte oficial Suprimentos (suprimentos_rfo_checks / RAM)
+    # e complementa com registros inline de acionamentos (applied_materials)
     materials_out: list[TicketsRdoMaterialItem] = []
+    rfo_conds = [SuprimentosRfoCheck.work_order_ref == ticket.protocol]
+    if ticket.legacy_id is not None:
+        rfo_conds.append(SuprimentosRfoCheck.legacy_ticket_id == ticket.legacy_id)
+    rfo_checks = (
+        await db.execute(
+            select(SuprimentosRfoCheck)
+            .where(
+                SuprimentosRfoCheck.workspace_id == workspace_id,
+                or_(*rfo_conds),
+            )
+            .order_by(SuprimentosRfoCheck.check_date.asc(), SuprimentosRfoCheck.created_at.asc())
+        )
+    ).scalars().all()
+    if rfo_checks:
+        rfo_mat_ids = {chk.material_id for chk in rfo_checks}
+        rfo_mats = (
+            await db.execute(
+                select(SuprimentosMaterial).where(
+                    SuprimentosMaterial.workspace_id == workspace_id,
+                    SuprimentosMaterial.id.in_(rfo_mat_ids),
+                )
+            )
+        ).scalars().all()
+        rfo_mat_map = {m.id: m for m in rfo_mats}
+        for chk in rfo_checks:
+            mat_obj = rfo_mat_map.get(chk.material_id)
+            materials_out.append(
+                TicketsRdoMaterialItem(
+                    material_id=str(chk.material_id),
+                    code=mat_obj.code if mat_obj else None,
+                    name=mat_obj.name if mat_obj else "Material",
+                    quantity=float(chk.quantity_applied or 0.0),
+                    serial_number=chk.serial_number,
+                    notes=chk.notes,
+                    occur_protocol=chk.protocol,
+                    applied_at=chk.check_date.isoformat() if chk.check_date else None,
+                )
+            )
+
     for oc in occurs:
         for mat in oc.applied_materials or []:
             if not isinstance(mat, dict):
@@ -931,10 +989,6 @@ async def _build_rdo_report_for_ticket(
         requester_name=person_map.get(ticket.requester_person_id) if ticket.requester_person_id else None,
         assigned_person_id=ticket.assigned_person_id,
         assigned_name=person_map.get(ticket.assigned_person_id) if ticket.assigned_person_id else None,
-        pop_a_depot_id=ticket.pop_a_depot_id,
-        pop_a_name=depot_map.get(ticket.pop_a_depot_id) if ticket.pop_a_depot_id else None,
-        pop_b_depot_id=ticket.pop_b_depot_id,
-        pop_b_name=depot_map.get(ticket.pop_b_depot_id) if ticket.pop_b_depot_id else None,
         pop_a_point_id=ticket.pop_a_point_id,
         pop_a_point_name=point_map.get(ticket.pop_a_point_id) if ticket.pop_a_point_id else None,
         pop_b_point_id=ticket.pop_b_point_id,

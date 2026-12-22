@@ -533,6 +533,7 @@ def extract_wave3_from_mysql(env_path: Path, provider_id: int) -> dict[str, list
             )
             FROM attachments
             WHERE provider_id = {pid}
+              AND from_name IN ('tickets', 'ticket-message')
             ORDER BY id ASC
         """,
     }
@@ -541,6 +542,67 @@ def extract_wave3_from_mysql(env_path: Path, provider_id: int) -> dict[str, list
     for key, sql in queries.items():
         extracted[key] = mysql_query_json_rows(cfg, sql)
     return extracted
+
+
+def filter_ticket_linked_attachments(extracted: dict[str, list[dict[str, Any]]]) -> list[dict[str, Any]]:
+    """Mantém apenas anexos vinculados a Chamados reais (tickets / ticket-message), excluindo órfãos e whatsapp."""
+    ticket_ids = {int(t["id"]) for t in extracted.get("tickets", []) if t.get("id") is not None}
+    ticket_protos = {
+        str(t["protocol"]).strip().upper()
+        for t in extracted.get("tickets", [])
+        if t.get("protocol")
+    }
+    tt_ticket_ids = {
+        int(tt["id"])
+        for tt in extracted.get("ticket_timeline", [])
+        if tt.get("id") is not None
+        and tt.get("occur_id") is not None
+        and int(tt["occur_id"]) in ticket_ids
+    }
+    fs_ticket_map = {
+        int(fs["id"]): int(fs["ticket_id"])
+        for fs in extracted.get("field_services", [])
+        if fs.get("id") is not None
+        and fs.get("ticket_id") is not None
+        and int(fs["ticket_id"]) in ticket_ids
+    }
+    fs_protos = {
+        str(fs["protocol"]).strip().upper()
+        for fs in extracted.get("field_services", [])
+        if fs.get("protocol")
+        and fs.get("ticket_id") is not None
+        and int(fs["ticket_id"]) in ticket_ids
+    }
+    fst_ticket_ids = {
+        int(fst["id"])
+        for fst in extracted.get("field_service_timeline", [])
+        if fst.get("id") is not None
+        and fst.get("field_service_id") is not None
+        and int(fst["field_service_id"]) in fs_ticket_map
+    }
+    proto_re = re.compile(r"/((?:CH|AC)\d{10,14})/", re.IGNORECASE)
+    valid_protos = ticket_protos | fs_protos
+
+    filtered: list[dict[str, Any]] = []
+    for att in extracted.get("attachments", []):
+        fn = str(att.get("from_name") or "").strip()
+        if fn not in ("tickets", "ticket-message"):
+            continue
+        fid = int(att["from_id"]) if att.get("from_id") is not None else -1
+        ctx_raw = str(att.get("context_id") or "").strip().upper()
+        matched = False
+        if fn == "tickets":
+            matched = (bool(ctx_raw) and ctx_raw in ticket_protos) or (fid in ticket_ids)
+        elif fn == "ticket-message":
+            if fid in tt_ticket_ids or fid in fst_ticket_ids:
+                matched = True
+            else:
+                m = proto_re.search(str(att.get("file_url") or ""))
+                if m and m.group(1).upper() in valid_protos:
+                    matched = True
+        if matched:
+            filtered.append(att)
+    return filtered
 
 
 # =============================================================================
@@ -852,7 +914,6 @@ async def verify_schema(conn, env_name):
         "workspace_members",
         "users",
         "pessoas_persons",
-        "pessoas_workers",
         "suprimentos_depots",
         "suprimentos_services",
         "tickets_segments",
@@ -874,7 +935,7 @@ async def verify_schema(conn, env_name):
     missing_tables = sorted(required_tables - existing_tables)
     if missing_tables:
         raise RuntimeError(
-            f"Migration 0115_add_wave3_tickets_rdo_services_and_legacy não aplicada no ambiente '{env_name}'. "
+            f"Migration 0116_consolidate_wave1_wave3_remove_redundancies não aplicada no ambiente '{env_name}'. "
             f"Tabelas ausentes: {', '.join(missing_tables)}"
         )
 
@@ -925,7 +986,7 @@ async def verify_schema(conn, env_name):
             "legacy_id",
             "ticket_id",
             "service_id",
-            "worker_id",
+            "technician_person_id",
             "service_code",
             "service_description",
             "quantity",
@@ -1046,27 +1107,12 @@ async def run_load():
                     return person_by_legacy_id[req_int]
                 return None
 
-            worker_rows = [
-                dict(r)
-                for r in await conn.fetch(
-                    "SELECT id, legacy_id, person_id, name FROM pessoas_workers WHERE workspace_id = $1",
-                    ws_id,
-                )
-            ]
-            worker_by_legacy_id = {
-                int(r["legacy_id"]): r
-                for r in worker_rows
-                if r.get("legacy_id") is not None
-            }
             src_worker_by_id = {int(w["id"]): w for w in PAYLOAD["workers"]}
 
             def resolve_worker_person_id(legacy_worker_id):
                 if legacy_worker_id is None:
                     return None
                 wid = int(legacy_worker_id)
-                w_pg = worker_by_legacy_id.get(wid)
-                if w_pg and w_pg.get("person_id"):
-                    return w_pg["person_id"]
                 src_w = src_worker_by_id.get(wid)
                 if src_w and src_w.get("person_id") is not None:
                     p_pg = person_by_legacy_id.get(int(src_w["person_id"]))
@@ -1603,8 +1649,6 @@ async def run_load():
                         "customer_person_id": customer_person_id,
                         "requester_person_id": requester_person_id,
                         "assigned_person_id": assigned_person_id,
-                        "pop_a_depot_id": None,
-                        "pop_b_depot_id": None,
                         "pop_a_point_id": pop_a_point_id,
                         "pop_b_point_id": pop_b_point_id,
                         "city": city,
@@ -1711,20 +1755,19 @@ async def run_load():
                 tech_person_id = None
                 for ow in raw_ows:
                     wid = int(ow["worker_id"])
-                    w_pg = worker_by_legacy_id.get(wid)
                     src_w = src_worker_by_id.get(wid)
                     p_uuid = resolve_worker_person_id(wid)
                     if tech_person_id is None and p_uuid is not None:
                         tech_person_id = p_uuid
+                    p_pg = person_by_id.get(p_uuid) if p_uuid else None
                     w_name = (
-                        norm_str(w_pg.get("name"))
-                        if w_pg
+                        person_display_name(p_pg)
+                        if p_pg
                         else (norm_str(src_w.get("name")) if src_w else None)
                     )
                     allocations.append(
                         {
                             "legacy_id": int(ow["id"]),
-                            "worker_id": str(w_pg["id"]) if w_pg else None,
                             "person_id": str(p_uuid) if p_uuid else None,
                             "worker_name": w_name,
                             "is_main": bool(ow.get("worker_main")),
@@ -1885,147 +1928,148 @@ async def run_load():
             stats.append(st_occurs.as_dict())
 
             # -----------------------------------------------------------------
-            # 4. tasks -> tickets_backoffice_tasks
+            # 4. tasks -> tickets_backoffice_tasks (opcional; padrão: ignorar tarefas dev/teste do legado)
             # -----------------------------------------------------------------
-            st_tasks = StatCounter("tickets_backoffice_tasks", len(PAYLOAD["tasks"]))
-            existing_tasks = [
-                dict(r)
-                for r in await conn.fetch(
-                    "SELECT * FROM tickets_backoffice_tasks WHERE workspace_id = $1",
-                    ws_id,
-                )
-            ]
-            tsk_by_legacy_id = {
-                int(r["legacy_id"]): r
-                for r in existing_tasks
-                if r.get("legacy_id") is not None
-            }
-            tsk_by_protocol = {
-                norm_upper(r["protocol"]): r
-                for r in existing_tasks
-                if norm_upper(r.get("protocol"))
-            }
-
             task_map = {}  # legacy task id -> pg uuid
-
-            for src in PAYLOAD["tasks"]:
-                src_id = int(src["id"])
-                src_uuid = norm_str(src.get("uuid"), 36)
-                protocol = norm_str(src.get("protocol"), 40) or f"TK-LEG-{src_id}"
-                title = norm_str(src.get("title"), 220) or f"Tarefa {protocol}"
-                description = norm_str(src.get("description"))
-
-                ticket_uuid = None
-                if src.get("from_id") is not None and (norm_upper(src.get("from_type")) in (None, "TICKET", "TICKETS", "OCCUR")):
-                    ticket_uuid = ticket_map.get(int(src["from_id"]))
-
-                tsk_main = int(src["main_status"]) if src.get("main_status") is not None else 1
-                stage_u = norm_upper(src.get("stage_key"), 32)
-                completed_dt = parse_dt(src.get("closing_date"))
-                if completed_dt is not None or stage_u == "COMPLETED" or tsk_main in (4, 5, 7):
-                    tsk_status = "COMPLETED"
-                elif stage_u == "CANCELLED" or tsk_main in (3, 8):
-                    tsk_status = "CANCELLED"
-                elif stage_u == "IN_PROGRESS" or tsk_main == 2:
-                    tsk_status = "IN_PROGRESS"
-                else:
-                    tsk_status = "OPEN"
-
-                prio_raw = norm_upper(src.get("priority_key"), 20)
-                priority = (
-                    prio_raw
-                    if prio_raw in ("LOW", "NORMAL", "HIGH", "CRITICAL")
-                    else PRIORITY_ID_MAP.get(int(src.get("priority_id") or 2), "NORMAL")
-                )
-
-                assigned_person_id = None
-                for fld in ("responsible_id", "owner_id"):
-                    if src.get(fld) is not None and int(src[fld]) in person_by_legacy_id:
-                        assigned_person_id = person_by_legacy_id[int(src[fld])]["id"]
-                        break
-
-                requester_person_id = None
-                for fld in ("requester_id", "owner_id"):
-                    if src.get(fld) is not None and int(src[fld]) in person_by_legacy_id:
-                        requester_person_id = person_by_legacy_id[int(src[fld])]["id"]
-                        break
-
-                due_date = parse_date(src.get("sla") or src.get("agenda_date"))
-                notes = norm_str(src.get("note"))
-                created_dt = parse_dt(src.get("created_at")) or now_utc
-                updated_dt = parse_dt(src.get("updated_at")) or created_dt
-
-                match = tsk_by_legacy_id.get(src_id)
-                if match is None:
-                    cand = tsk_by_protocol.get(norm_upper(protocol))
-                    if cand is not None and (cand.get("legacy_id") is None or int(cand["legacy_id"]) == src_id):
-                        match = cand
-
-                if match is not None:
-                    updates = {}
-                    if match.get("legacy_id") is None:
-                        updates["legacy_id"] = src_id
-                    if is_empty_val(match.get("legacy_uuid")) and src_uuid:
-                        updates["legacy_uuid"] = src_uuid
-                    for col, val in (
-                        ("ticket_id", ticket_uuid),
-                        ("description", description),
-                        ("assigned_person_id", assigned_person_id),
-                        ("requester_person_id", requester_person_id),
-                        ("due_date", due_date),
-                        ("completed_at", completed_dt),
-                        ("notes", notes),
-                    ):
-                        if is_empty_val(match.get(col)) and not is_empty_val(val):
-                            updates[col] = val
-
-                    if updates:
-                        updates["updated_at"] = now_utc
-                        set_clauses = [f"{k} = ${i}" for i, k in enumerate(updates.keys(), 1)]
-                        params = list(updates.values()) + [match["id"]]
-                        await conn.execute(
-                            f"UPDATE tickets_backoffice_tasks SET {', '.join(set_clauses)} WHERE id = ${len(params)}",
-                            *params,
-                        )
-                        match.update(updates)
-                        st_tasks.updated += 1
-                    else:
-                        st_tasks.preserved += 1
-
-                    task_map[src_id] = match["id"]
-                else:
-                    new_id = uuid.uuid4()
-                    new_row = {
-                        "id": new_id,
-                        "workspace_id": ws_id,
-                        "protocol": protocol,
-                        "ticket_id": ticket_uuid,
-                        "template_id": None,
-                        "title": title,
-                        "description": description,
-                        "prompt_text": None,
-                        "status": tsk_status,
-                        "priority": priority,
-                        "assigned_person_id": assigned_person_id,
-                        "requester_person_id": requester_person_id,
-                        "due_date": due_date,
-                        "completed_at": completed_dt,
-                        "notes": notes,
-                        "legacy_id": src_id,
-                        "legacy_uuid": src_uuid,
-                        "created_at": created_dt,
-                        "updated_at": updated_dt,
-                    }
-                    cols = list(new_row.keys())
-                    placeholders = [f"${i}" for i in range(1, len(cols) + 1)]
-                    await conn.execute(
-                        f"INSERT INTO tickets_backoffice_tasks ({', '.join(cols)}) VALUES ({', '.join(placeholders)})",
-                        *[new_row[c] for c in cols],
+            tasks_to_import = PAYLOAD["tasks"] if ARGS.get("include_legacy_tasks") else []
+            st_tasks = StatCounter("tickets_backoffice_tasks", len(tasks_to_import))
+            if tasks_to_import:
+                existing_tasks = [
+                    dict(r)
+                    for r in await conn.fetch(
+                        "SELECT * FROM tickets_backoffice_tasks WHERE workspace_id = $1",
+                        ws_id,
                     )
-                    tsk_by_legacy_id[src_id] = new_row
-                    tsk_by_protocol[norm_upper(protocol)] = new_row
-                    task_map[src_id] = new_id
-                    st_tasks.inserted += 1
+                ]
+                tsk_by_legacy_id = {
+                    int(r["legacy_id"]): r
+                    for r in existing_tasks
+                    if r.get("legacy_id") is not None
+                }
+                tsk_by_protocol = {
+                    norm_upper(r["protocol"]): r
+                    for r in existing_tasks
+                    if norm_upper(r.get("protocol"))
+                }
+
+                for src in tasks_to_import:
+                    src_id = int(src["id"])
+                    src_uuid = norm_str(src.get("uuid"), 36)
+                    protocol = norm_str(src.get("protocol"), 40) or f"TK-LEG-{src_id}"
+                    title = norm_str(src.get("title"), 220) or f"Tarefa {protocol}"
+                    description = norm_str(src.get("description"))
+
+                    ticket_uuid = None
+                    if src.get("from_id") is not None and (norm_upper(src.get("from_type")) in (None, "TICKET", "TICKETS", "OCCUR")):
+                        ticket_uuid = ticket_map.get(int(src["from_id"]))
+
+                    tsk_main = int(src["main_status"]) if src.get("main_status") is not None else 1
+                    stage_u = norm_upper(src.get("stage_key"), 32)
+                    completed_dt = parse_dt(src.get("closing_date"))
+                    if completed_dt is not None or stage_u == "COMPLETED" or tsk_main in (4, 5, 7):
+                        tsk_status = "COMPLETED"
+                    elif stage_u == "CANCELLED" or tsk_main in (3, 8):
+                        tsk_status = "CANCELLED"
+                    elif stage_u == "IN_PROGRESS" or tsk_main == 2:
+                        tsk_status = "IN_PROGRESS"
+                    else:
+                        tsk_status = "OPEN"
+
+                    prio_raw = norm_upper(src.get("priority_key"), 20)
+                    priority = (
+                        prio_raw
+                        if prio_raw in ("LOW", "NORMAL", "HIGH", "CRITICAL")
+                        else PRIORITY_ID_MAP.get(int(src.get("priority_id") or 2), "NORMAL")
+                    )
+
+                    assigned_person_id = None
+                    for fld in ("responsible_id", "owner_id"):
+                        if src.get(fld) is not None and int(src[fld]) in person_by_legacy_id:
+                            assigned_person_id = person_by_legacy_id[int(src[fld])]["id"]
+                            break
+
+                    requester_person_id = None
+                    for fld in ("requester_id", "owner_id"):
+                        if src.get(fld) is not None and int(src[fld]) in person_by_legacy_id:
+                            requester_person_id = person_by_legacy_id[int(src[fld])]["id"]
+                            break
+
+                    due_date = parse_date(src.get("sla") or src.get("agenda_date"))
+                    notes = norm_str(src.get("note"))
+                    created_dt = parse_dt(src.get("created_at")) or now_utc
+                    updated_dt = parse_dt(src.get("updated_at")) or created_dt
+
+                    match = tsk_by_legacy_id.get(src_id)
+                    if match is None:
+                        cand = tsk_by_protocol.get(norm_upper(protocol))
+                        if cand is not None and (cand.get("legacy_id") is None or int(cand["legacy_id"]) == src_id):
+                            match = cand
+
+                    if match is not None:
+                        updates = {}
+                        if match.get("legacy_id") is None:
+                            updates["legacy_id"] = src_id
+                        if is_empty_val(match.get("legacy_uuid")) and src_uuid:
+                            updates["legacy_uuid"] = src_uuid
+                        for col, val in (
+                            ("ticket_id", ticket_uuid),
+                            ("description", description),
+                            ("assigned_person_id", assigned_person_id),
+                            ("requester_person_id", requester_person_id),
+                            ("due_date", due_date),
+                            ("completed_at", completed_dt),
+                            ("notes", notes),
+                        ):
+                            if is_empty_val(match.get(col)) and not is_empty_val(val):
+                                updates[col] = val
+
+                        if updates:
+                            updates["updated_at"] = now_utc
+                            set_clauses = [f"{k} = ${i}" for i, k in enumerate(updates.keys(), 1)]
+                            params = list(updates.values()) + [match["id"]]
+                            await conn.execute(
+                                f"UPDATE tickets_backoffice_tasks SET {', '.join(set_clauses)} WHERE id = ${len(params)}",
+                                *params,
+                            )
+                            match.update(updates)
+                            st_tasks.updated += 1
+                        else:
+                            st_tasks.preserved += 1
+
+                        task_map[src_id] = match["id"]
+                    else:
+                        new_id = uuid.uuid4()
+                        new_row = {
+                            "id": new_id,
+                            "workspace_id": ws_id,
+                            "protocol": protocol,
+                            "ticket_id": ticket_uuid,
+                            "template_id": None,
+                            "title": title,
+                            "description": description,
+                            "prompt_text": None,
+                            "status": tsk_status,
+                            "priority": priority,
+                            "assigned_person_id": assigned_person_id,
+                            "requester_person_id": requester_person_id,
+                            "due_date": due_date,
+                            "completed_at": completed_dt,
+                            "notes": notes,
+                            "legacy_id": src_id,
+                            "legacy_uuid": src_uuid,
+                            "created_at": created_dt,
+                            "updated_at": updated_dt,
+                        }
+                        cols = list(new_row.keys())
+                        placeholders = [f"${i}" for i in range(1, len(cols) + 1)]
+                        await conn.execute(
+                            f"INSERT INTO tickets_backoffice_tasks ({', '.join(cols)}) VALUES ({', '.join(placeholders)})",
+                            *[new_row[c] for c in cols],
+                        )
+                        tsk_by_legacy_id[src_id] = new_row
+                        tsk_by_protocol[norm_upper(protocol)] = new_row
+                        task_map[src_id] = new_id
+                        st_tasks.inserted += 1
 
             stats.append(st_tasks.as_dict())
 
@@ -2064,11 +2108,7 @@ async def run_load():
                     if src.get("service_id") is not None
                     else None
                 )
-                worker_uuid = (
-                    worker_by_legacy_id[int(src["worker_id"])]["id"]
-                    if src.get("worker_id") is not None and int(src["worker_id"]) in worker_by_legacy_id
-                    else None
-                )
+                technician_person_uuid = resolve_worker_person_id(src.get("worker_id"))
                 svc_code = norm_str(src.get("service_code"), 60)
                 svc_desc = norm_str(src.get("service_description"), 300) or "Serviço LPU"
                 qty = float(src.get("service_quantity") or 1.0)
@@ -2084,7 +2124,7 @@ async def run_load():
                     updates = {}
                     for col, val in (
                         ("service_id", service_uuid),
-                        ("worker_id", worker_uuid),
+                        ("technician_person_id", technician_person_uuid),
                         ("service_code", svc_code),
                     ):
                         if is_empty_val(match.get(col)) and not is_empty_val(val):
@@ -2105,7 +2145,7 @@ async def run_load():
                     await conn.execute(
                         """
                         INSERT INTO tickets_applied_services (
-                            id, workspace_id, ticket_id, service_id, worker_id,
+                            id, workspace_id, ticket_id, service_id, technician_person_id,
                             service_code, service_description, quantity,
                             company_price, worker_price, is_cable_launch, add_worker,
                             legacy_id, created_at, updated_at
@@ -2115,7 +2155,7 @@ async def run_load():
                         ws_id,
                         ticket_uuid,
                         service_uuid,
-                        worker_uuid,
+                        technician_person_uuid,
                         svc_code,
                         svc_desc,
                         qty,
@@ -2134,10 +2174,11 @@ async def run_load():
             # -----------------------------------------------------------------
             # 6. ticket_timeline + field_service_timeline + task_timeline -> tickets_timeline_events
             # -----------------------------------------------------------------
+            task_tl_rows = PAYLOAD["task_timeline"] if ARGS.get("include_legacy_tasks") else []
             total_tl_src = (
                 len(PAYLOAD["ticket_timeline"])
                 + len(PAYLOAD["field_service_timeline"])
-                + len(PAYLOAD["task_timeline"])
+                + len(task_tl_rows)
             )
             st_tl = StatCounter("tickets_timeline_events", total_tl_src)
             existing_tl = [
@@ -2300,7 +2341,7 @@ async def run_load():
                     updated_dt=u_dt,
                 )
 
-            for src in PAYLOAD["task_timeline"]:
+            for src in task_tl_rows:
                 src_id = int(src["id"])
                 tk_uuid = task_map.get(int(src["task_id"]))
                 if tk_uuid is None:
@@ -2470,15 +2511,12 @@ async def run_load():
                     updated_dt = parse_dt(att.get("updated_at")) or created_dt
 
                     ticket_hit = resolve_ticket_for_attachment(att)
-                    if from_name in ("tickets", "ticket-message") and ticket_hit is not None:
-                        ent_type = "ticket"
-                        ent_id = str(ticket_hit[0])
-                    elif from_name == "whatsapp_messages":
-                        ent_type = "whatsapp_message"
-                        ent_id = str(from_id)
-                    else:
-                        ent_type = norm_str(att.get("entity_type"), 100) or from_name
-                        ent_id = str(from_id)
+                    if from_name not in ("tickets", "ticket-message") or ticket_hit is None:
+                        st_sf.preserved += 1
+                        st_links.preserved += 1
+                        continue
+                    ent_type = "ticket"
+                    ent_id = str(ticket_hit[0])
 
                     sf_existing = sf_by_sha.get(sha256)
                     if sf_existing is not None:
@@ -2553,37 +2591,13 @@ async def run_load():
                         sf_by_sha[sha256] = sf_row
                         st_sf.inserted += 1
 
-                    # StorageFileModuleLink
+                    # StorageFileModuleLink (exclusivamente anexos reais vinculados a chamados)
                     ext_ref = f"legacy_att:{att_id}"
-                    if from_name in ("tickets", "ticket-message"):
-                        if ticket_hit is not None:
-                            module_key = "tickets"
-                            context_group = "ticket"
-                            context_id = str(ticket_hit[0])
-                            context_label = ticket_hit[1]
-                            target_route = "/tkt/chamados"
-                        else:
-                            module_key = "tickets"
-                            context_group = "legacy_attachment"
-                            context_id = str(from_id)
-                            context_label = norm_str(att.get("context_id"), 255)
-                            target_route = "/tkt/chamados"
-                            warnings.append(
-                                f"storage_file_module_links: attachment id={att_id} ({from_name}:{from_id}) "
-                                f"sem chamado correspondente; vinculado como context_group='legacy_attachment'."
-                            )
-                    elif from_name == "whatsapp_messages":
-                        module_key = "whatsapp"
-                        context_group = "legacy_whatsapp"
-                        context_id = str(from_id)
-                        context_label = norm_str(att.get("context_id"), 255)
-                        target_route = "/crm/inbox"
-                    else:
-                        module_key = norm_str(att.get("module_key"), 60) or "arquivos"
-                        context_group = "legacy"
-                        context_id = str(from_id)
-                        context_label = norm_str(att.get("context_id"), 255)
-                        target_route = "/arq/inicio"
+                    module_key = "tickets"
+                    context_group = "ticket"
+                    context_id = str(ticket_hit[0])
+                    context_label = ticket_hit[1]
+                    target_route = "/tkt/chamados"
 
                     tuple_key = (module_key, context_group, context_id, sf_id)
                     if tuple_key in link_by_tuple or ext_ref in link_by_ext_ref:
@@ -2727,6 +2741,7 @@ def run_postgres_loader(
     workspace_slug: str,
     apply: bool,
     skip_files: bool,
+    include_legacy_tasks: bool,
     extracted: dict[str, list[dict[str, Any]]],
     host_warnings: list[str],
 ) -> dict[str, Any]:
@@ -2740,6 +2755,7 @@ def run_postgres_loader(
             "workspace_slug": workspace_slug,
             "apply": bool(apply),
             "skip_files": bool(skip_files),
+            "include_legacy_tasks": bool(include_legacy_tasks),
             "host_warnings": host_warnings,
         },
     }
@@ -2872,6 +2888,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Pula resolução/cópia física de arquivos e carga em stored_files/storage_file_module_links.",
     )
     parser.add_argument(
+        "--include-legacy-tasks",
+        action="store_true",
+        help="Importa tarefas backoffice/dev do legado (desabilitado por padrão para evitar duplicar Agêntico/testes).",
+    )
+    parser.add_argument(
         "--env-file",
         default=DEFAULT_MYSQL_ENV,
         help=f"Caminho para o .env de leitura do MySQL (padrão: {DEFAULT_MYSQL_ENV}).",
@@ -2888,8 +2909,13 @@ def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     apply_mode = bool(args.apply)
     skip_files = bool(args.skip_files)
+    include_legacy_tasks = bool(args.include_legacy_tasks)
 
     extracted = extract_wave3_from_mysql(Path(args.env_file), args.provider_id)
+    extracted["attachments"] = filter_ticket_linked_attachments(extracted)
+    if not include_legacy_tasks:
+        extracted["tasks"] = []
+        extracted["task_timeline"] = []
 
     file_summary: dict[str, Any] | None = None
     host_warnings: list[str] = []
@@ -2935,6 +2961,7 @@ def main(argv: list[str] | None = None) -> int:
             workspace_slug=args.workspace_slug,
             apply=apply_mode,
             skip_files=skip_files,
+            include_legacy_tasks=include_legacy_tasks,
             extracted=extracted,
             host_warnings=host_warnings,
         )

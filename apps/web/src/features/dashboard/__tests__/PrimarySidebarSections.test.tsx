@@ -258,15 +258,6 @@ describe("PrimarySidebarSections — Seções semânticas por objetivos (ZONA 1.
         ],
       },
       { label: "Acesso", ids: ["members"] },
-      {
-        label: "Operação de Campo",
-        ids: [
-          "pessoas_equipes",
-          "pessoas_tecnicos",
-          "pessoas_ponto",
-          "pessoas_faturas",
-        ],
-      },
     ]);
 
     const toolbox = getSidebarSectionsForApp("toolbox");

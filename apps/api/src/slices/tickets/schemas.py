@@ -191,7 +191,7 @@ class TicketsEvidenceClassificationRead(TicketsEvidenceClassificationBase):
 
 class TicketsAppliedServiceCreate(BaseModel):
     service_id: uuid.UUID | None = None
-    worker_id: uuid.UUID | None = None
+    technician_person_id: uuid.UUID | None = None
     service_code: str | None = Field(default=None, max_length=60)
     service_description: str | None = Field(default=None, max_length=300)
     quantity: float = Field(default=1.0, gt=0)
@@ -204,7 +204,7 @@ class TicketsAppliedServiceCreate(BaseModel):
 
 class TicketsAppliedServiceUpdate(BaseModel):
     service_id: uuid.UUID | None = None
-    worker_id: uuid.UUID | None = None
+    technician_person_id: uuid.UUID | None = None
     service_code: str | None = Field(default=None, max_length=60)
     service_description: str | None = Field(default=None, max_length=300)
     quantity: float | None = Field(default=None, gt=0)
@@ -222,8 +222,8 @@ class TicketsAppliedServiceRead(BaseModel):
     ticket_id: uuid.UUID
     service_id: uuid.UUID | None = None
     service_name: str | None = None
-    worker_id: uuid.UUID | None = None
-    worker_name: str | None = None
+    technician_person_id: uuid.UUID | None = None
+    technician_name: str | None = None
     service_code: str | None = None
     service_description: str
     quantity: float = 1.0
@@ -279,8 +279,6 @@ class TicketsItemCreate(BaseModel):
     customer_person_id: uuid.UUID | None = None
     requester_person_id: uuid.UUID | None = None
     assigned_person_id: uuid.UUID | None = None
-    pop_a_depot_id: uuid.UUID | None = None
-    pop_b_depot_id: uuid.UUID | None = None
     pop_a_point_id: uuid.UUID | None = None
     pop_b_point_id: uuid.UUID | None = None
     city: str | None = None
@@ -317,8 +315,6 @@ class TicketsItemUpdate(BaseModel):
     customer_person_id: uuid.UUID | None = None
     requester_person_id: uuid.UUID | None = None
     assigned_person_id: uuid.UUID | None = None
-    pop_a_depot_id: uuid.UUID | None = None
-    pop_b_depot_id: uuid.UUID | None = None
     pop_a_point_id: uuid.UUID | None = None
     pop_b_point_id: uuid.UUID | None = None
     city: str | None = None
@@ -361,10 +357,6 @@ class TicketsItemRead(BaseModel):
     requester_name: str | None = None
     assigned_person_id: uuid.UUID | None = None
     assigned_name: str | None = None
-    pop_a_depot_id: uuid.UUID | None = None
-    pop_a_name: str | None = None
-    pop_b_depot_id: uuid.UUID | None = None
-    pop_b_name: str | None = None
     pop_a_point_id: uuid.UUID | None = None
     pop_a_point_name: str | None = None
     pop_b_point_id: uuid.UUID | None = None

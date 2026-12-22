@@ -185,12 +185,6 @@ class TicketsItem(Base):
     assigned_person_id: Mapped[uuid.UUID | None] = mapped_column(
         Uuid, ForeignKey("pessoas_persons.id", ondelete="SET NULL"), nullable=True
     )
-    pop_a_depot_id: Mapped[uuid.UUID | None] = mapped_column(
-        Uuid, ForeignKey("suprimentos_depots.id", ondelete="SET NULL"), nullable=True
-    )
-    pop_b_depot_id: Mapped[uuid.UUID | None] = mapped_column(
-        Uuid, ForeignKey("suprimentos_depots.id", ondelete="SET NULL"), nullable=True
-    )
     pop_a_point_id: Mapped[uuid.UUID | None] = mapped_column(
         Uuid, ForeignKey("tickets_pop_points.id", ondelete="SET NULL"), nullable=True
     )
@@ -426,6 +420,7 @@ class TicketsAppliedService(Base):
     __table_args__ = (
         Index("ix_tickets_applied_services_workspace_id", "workspace_id"),
         Index("ix_tickets_applied_services_ticket_id", "ticket_id"),
+        Index("ix_tickets_applied_services_technician_person_id", "technician_person_id"),
         Index("ix_tickets_applied_services_ws_legacy_id", "workspace_id", "legacy_id"),
     )
 
@@ -439,8 +434,8 @@ class TicketsAppliedService(Base):
     service_id: Mapped[uuid.UUID | None] = mapped_column(
         Uuid, ForeignKey("suprimentos_services.id", ondelete="SET NULL"), nullable=True
     )
-    worker_id: Mapped[uuid.UUID | None] = mapped_column(
-        Uuid, ForeignKey("pessoas_workers.id", ondelete="SET NULL"), nullable=True
+    technician_person_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid, ForeignKey("pessoas_persons.id", ondelete="SET NULL"), nullable=True
     )
     service_code: Mapped[str | None] = mapped_column(String(60), nullable=True)
     service_description: Mapped[str] = mapped_column(String(300), nullable=False)

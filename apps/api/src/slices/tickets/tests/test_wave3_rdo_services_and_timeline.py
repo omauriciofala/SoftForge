@@ -6,6 +6,7 @@ from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.slices.storage.models import StorageFileModuleLink, StorageShareLink, StoredFile
+from src.slices.suprimentos.models import SuprimentosMaterial, SuprimentosRfoCheck
 
 
 async def _setup_workspace(client: AsyncClient) -> tuple[str, str, dict[str, str]]:
@@ -90,7 +91,7 @@ async def test_wave3_evidence_classifications_and_applied_services_crud(
     )
     assert cross_ec_user.status_code == 403
 
-    # 2. Cria Serviço LPU no Suprimentos + Técnico (Worker) em Pessoas + Chamado
+    # 2. Cria Serviço LPU no Suprimentos + Técnico/Colaborador no Cadastro Único de Pessoas + Chamado
     lpu_resp = await client.post(
         f"/api/v1/workspaces/{workspace_id}/suprimentos/services",
         headers=headers,
@@ -104,13 +105,18 @@ async def test_wave3_evidence_classifications_and_applied_services_crud(
     assert lpu_resp.status_code in (200, 201)
     lpu_id = lpu_resp.json()["id"]
 
-    worker_resp = await client.post(
-        f"/api/v1/workspaces/{workspace_id}/pessoas/workers",
+    person_resp = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/pessoas/items",
         headers=headers,
-        json={"name": "Carlos Emenda", "city": "Belo Horizonte", "is_active": True},
+        json={
+            "name": "Carlos Emenda",
+            "profile_name": "Carlos Emenda",
+            "person_type": "PF",
+            "is_employee": True,
+        },
     )
-    assert worker_resp.status_code in (200, 201)
-    worker_id = worker_resp.json()["id"]
+    assert person_resp.status_code in (200, 201)
+    technician_person_id = person_resp.json()["id"]
 
     tck_resp = await client.post(
         f"/api/v1/workspaces/{workspace_id}/tickets/items",
@@ -135,7 +141,7 @@ async def test_wave3_evidence_classifications_and_applied_services_crud(
         headers=headers,
         json={
             "service_id": lpu_id,
-            "worker_id": worker_id,
+            "technician_person_id": technician_person_id,
             "quantity": 3.0,
             "is_cable_launch": False,
             "add_worker": True,
@@ -149,7 +155,7 @@ async def test_wave3_evidence_classifications_and_applied_services_crud(
     assert svc1["worker_price"] == 60.0
     assert svc1["total_company"] == 360.0
     assert svc1["total_worker"] == 180.0
-    assert svc1["worker_name"] == "Carlos Emenda"
+    assert svc1["technician_name"] == "CARLOS EMENDA"
 
     # 4. Adiciona segundo serviço com add_worker=False -> total_worker deve ser 0.0
     svc2_resp = await client.post(
@@ -403,6 +409,24 @@ async def test_wave3_timelines_rdo_authenticated_vs_public_isolation(
             ),
         ]
     )
+    mat_rfo = SuprimentosMaterial(
+        workspace_id=ws_uuid,
+        code="MAT-CEO-09",
+        name="Cabo Óptico AS80 12FO",
+    )
+    db_session.add(mat_rfo)
+    await db_session.flush()
+    db_session.add(
+        SuprimentosRfoCheck(
+            workspace_id=ws_uuid,
+            protocol="RAM-0001",
+            work_order_ref=tck["protocol"],
+            material_id=mat_rfo.id,
+            quantity_applied=120.0,
+            serial_number="SN-RFO-123",
+            notes="Baixa oficial de campo via Auditoria RAM",
+        )
+    )
     await db_session.commit()
 
     # Também cria ticket em outro tenant para garantir que RDO público não vaze outro tenant
@@ -423,6 +447,11 @@ async def test_wave3_timelines_rdo_authenticated_vs_public_isolation(
     assert auth_rdo["is_public_view"] is False
     assert auth_rdo["ticket"]["pop_a_point_name"] == "POP Pampulha Core"
     assert auth_rdo["ticket"]["attachments_count"] == 2
+    assert len(auth_rdo["materials"]) == 1
+    assert auth_rdo["materials"][0]["code"] == "MAT-CEO-09"
+    assert auth_rdo["materials"][0]["name"] == "Cabo Óptico AS80 12FO"
+    assert auth_rdo["materials"][0]["quantity"] == 120.0
+    assert auth_rdo["materials"][0]["serial_number"] == "SN-RFO-123"
     auth_messages = [m["message"] for m in auth_rdo["timeline"]]
     assert any("SEGREDO INTERNO:" in m for m in auth_messages)
     assert any("SEGREDO INTERNO OCCUR:" in m for m in auth_messages)
@@ -438,6 +467,8 @@ async def test_wave3_timelines_rdo_authenticated_vs_public_isolation(
     pub_rdo = pub_rdo_resp.json()
     assert pub_rdo["is_public_view"] is True
     assert pub_rdo["ticket"]["id"] == ticket_id
+    assert len(pub_rdo["materials"]) == 1
+    assert pub_rdo["materials"][0]["code"] == "MAT-CEO-09"
 
     pub_messages = [m["message"] for m in pub_rdo["timeline"]]
     assert "Evidência pública da caixa vedada" in pub_messages

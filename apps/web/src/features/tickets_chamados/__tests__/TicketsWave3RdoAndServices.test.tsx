@@ -152,10 +152,6 @@ function makeBootstrap(): TicketsBootstrapResponse {
         requester_name: "Algar Telecom",
         assigned_person_id: null,
         assigned_name: null,
-        pop_a_depot_id: null,
-        pop_a_name: null,
-        pop_b_depot_id: null,
-        pop_b_name: null,
         pop_a_point_id: "pt-a",
         pop_a_point_name: "POP Pampulha Core",
         pop_b_point_id: "pt-b",
@@ -340,8 +336,8 @@ function makeRdoReport(isPublic: boolean): TicketsRdoReportResponse {
         ticket_id: "tck-1",
         service_id: "lpu-1",
         service_name: "Fusão de Fibra Óptica",
-        worker_id: null,
-        worker_name: "João Emenda",
+        technician_person_id: "pes-tec-1",
+        technician_name: "João Emenda",
         service_code: "LPU-FUSAO",
         service_description: "Fusão de Fibra Óptica",
         quantity: 3,
@@ -430,8 +426,8 @@ describe("Tickets Onda 3 — Timeline, Serviços LPU, RDO, Acionamentos e Rota P
           ticket_id: "tck-1",
           service_id: payload.service_id ?? null,
           service_name: "Fusão de Fibra Óptica",
-          worker_id: null,
-          worker_name: null,
+          technician_person_id: payload.technician_person_id ?? null,
+          technician_name: payload.technician_person_id === "pes-tec-1" ? "João Emenda" : null,
           service_code: payload.service_code ?? null,
           service_description: payload.service_description || "Serviço LPU",
           quantity: payload.quantity,
@@ -488,10 +484,14 @@ describe("Tickets Onda 3 — Timeline, Serviços LPU, RDO, Acionamentos e Rota P
     const serviceDialog = dialogs[dialogs.length - 1];
 
     // Seleciona item LPU para auto-preencher
-    await user.click(within(serviceDialog).getByRole("combobox"));
+    await user.click(within(serviceDialog).getAllByRole("combobox")[0]);
     await user.click(await screen.findByText("LPU-FUSAO — Fusão de Fibra Óptica"));
     expect(within(serviceDialog).getByDisplayValue("LPU-FUSAO")).toBeInTheDocument();
     expect(within(serviceDialog).getByDisplayValue("120")).toBeInTheDocument();
+
+    // Seleciona Técnico/Colaborador do Cadastro Único de Pessoas
+    await user.click(within(serviceDialog).getAllByRole("combobox")[1]);
+    await user.click(await screen.findByText("João Emenda"));
 
     await user.click(within(serviceDialog).getByRole("button", { name: "Salvar" }));
 
@@ -501,6 +501,7 @@ describe("Tickets Onda 3 — Timeline, Serviços LPU, RDO, Acionamentos e Rota P
         "tck-1",
         expect.objectContaining({
           service_id: "lpu-1",
+          technician_person_id: "pes-tec-1",
           service_code: "LPU-FUSAO",
           company_price: 120,
           worker_price: 60,
