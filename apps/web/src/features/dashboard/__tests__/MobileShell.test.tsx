@@ -10,6 +10,10 @@ import {
 } from "@/features/registry";
 import { MobileHomeScreen } from "../MobileHomeScreen";
 import { MobileShell, useMobileViewport } from "../MobileShell";
+import {
+  ShellDrawerProvider,
+  useRegisterShellDrawer,
+} from "@/components/ui/shell-drawer-context";
 
 const mockWs = {
   id: "ws-mob-1",
@@ -219,5 +223,65 @@ describe("DP2-AST — Governança mobileReady, MobileHomeView e MobileShell", ()
     expect(screen.getByText("Disponível na versão Desktop")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Voltar para Início" }));
     expect(navigate).toHaveBeenCalledWith("/home");
+  });
+
+  it("exibe botão hambúrguer (mobile-drawer-trigger) no header quando há drawer disponível e oculta quando hideSliceSettings", async () => {
+    const user = userEvent.setup();
+    const onToggle = vi.fn();
+    const features = getRegisteredFeatures();
+    const apps = getRegisteredApps(features);
+    const conversaApp = apps.find((a) => a.id === "conversa")!;
+    const inboxFeat = features.find((f) => f.id === "conversa_inbox")!;
+
+    const DrawerRegistrar = ({ hidden }: { hidden?: boolean }) => {
+      useRegisterShellDrawer(
+        hidden
+          ? { hidden: true }
+          : {
+              allowAllRoles: true,
+              title: "Abrir Painel",
+              ariaLabel: "Abrir Painel",
+              onToggleCustomDrawer: onToggle,
+            }
+      );
+      return <div>Conteúdo</div>;
+    };
+
+    const { rerender } = render(
+      <ShellDrawerProvider workspaceRole="member" pathname="/crm/inbox">
+        <MobileShell
+          activeAppId="conversa"
+          activeAppMeta={conversaApp}
+          activeFeature={inboxFeat}
+          registeredApps={apps}
+          accessibleFeatures={features}
+          navigate={vi.fn()}
+        >
+          <DrawerRegistrar />
+        </MobileShell>
+      </ShellDrawerProvider>
+    );
+
+    const mobileBtn = screen.getByTestId("mobile-drawer-trigger");
+    expect(mobileBtn).toHaveAttribute("aria-label", "Abrir Painel");
+    await user.click(mobileBtn);
+    expect(onToggle).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <ShellDrawerProvider workspaceRole="member" pathname="/crm/inbox">
+        <MobileShell
+          activeAppId="conversa"
+          activeAppMeta={conversaApp}
+          activeFeature={inboxFeat}
+          registeredApps={apps}
+          accessibleFeatures={features}
+          navigate={vi.fn()}
+        >
+          <DrawerRegistrar hidden />
+        </MobileShell>
+      </ShellDrawerProvider>
+    );
+
+    expect(screen.queryByTestId("mobile-drawer-trigger")).toBeNull();
   });
 });

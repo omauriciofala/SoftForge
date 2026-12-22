@@ -16,7 +16,6 @@ import {
   IconPower,
   IconRobot,
   IconRotate2,
-  IconSettings,
   IconSourceCode,
   IconSparkles,
   IconTerminal2,
@@ -25,10 +24,8 @@ import {
 import { Button } from "@/components/ui/button";
 import { ClearableInput } from "@/components/ui/clearable-input";
 import { type FilterShortcutTab } from "@/components/ui/listing-filters";
-import {
-  SliceSettingsDrawer,
-  type WorkspaceSliceSettingsData,
-} from "@/components/ui/slice-settings-drawer";
+import { useRegisterShellDrawer } from "@/components/ui/shell-drawer-context";
+import { type WorkspaceSliceSettingsData } from "@/components/ui/slice-settings-drawer";
 import { useIsMobile } from "@/core/mobile/useIsMobile";
 import { useRouter } from "@/core/router";
 import { useMobileViewport } from "@/features/dashboard/MobileShell";
@@ -150,8 +147,58 @@ export const TerminalView: React.FC = () => {
   const [terminalFontSize, setTerminalFontSize] = useState<number>(() =>
     isMobile ? 12 : 13.5
   );
-  const [isSliceDrawerOpen, setIsSliceDrawerOpen] = useState<boolean>(false);
   const [isTaskPromptModalOpen, setIsTaskPromptModalOpen] = useState<boolean>(false);
+
+  const sliceHeaderLabel =
+    activeSlice === "hermes"
+      ? "Hermes"
+      : activeSlice === "agy"
+        ? "Gemini (Agy)"
+        : activeSlice === "claude"
+          ? "Claude"
+          : activeSlice === "codex"
+            ? "Codex"
+            : activeSlice === "opencode"
+              ? "OpenCode"
+              : "Console";
+
+  const activeEmulatorSliceId =
+    activeSlice === "hermes"
+      ? "terminal_hermes"
+      : activeSlice === "agy"
+        ? "terminal_agy"
+        : activeSlice === "claude"
+          ? "terminal_claude"
+          : activeSlice === "codex"
+            ? "terminal_codex"
+            : activeSlice === "opencode"
+              ? "terminal_opencode"
+              : "terminal";
+
+  const activeEmulatorSliceSlug =
+    activeSlice === "hermes"
+      ? "app/terminal/hermes"
+      : activeSlice === "agy"
+        ? "app/terminal/agy"
+        : activeSlice === "claude"
+          ? "app/terminal/claude"
+          : activeSlice === "codex"
+            ? "app/terminal/codex"
+            : activeSlice === "opencode"
+              ? "app/terminal/opencode"
+              : "app/terminal/console";
+
+  useRegisterShellDrawer(
+    isEmulatorSlice
+      ? {
+          sliceId: activeEmulatorSliceId,
+          sliceLabel: sliceHeaderLabel,
+          sliceSlug: activeEmulatorSliceSlug,
+          title: `Configurações do Slice: ${sliceHeaderLabel}`,
+          ariaLabel: `Configurações do Slice ${sliceHeaderLabel}`,
+        }
+      : null
+  );
   const createdTerminalSessionRef = useRef<{
     sessionId: string;
     agentProfile: InterviewTerminalAgentProfile;
@@ -1463,45 +1510,6 @@ export const TerminalView: React.FC = () => {
 
   // RENDERIZAÇÃO DAS FATIAS COM EMULADOR ATIVO (`console`, `hermes`, `agy`, `claude`, `codex`, `opencode`)
   // =========================================================================
-  const sliceHeaderLabel =
-    activeSlice === "hermes"
-      ? "Hermes"
-      : activeSlice === "agy"
-        ? "Gemini (Agy)"
-        : activeSlice === "claude"
-          ? "Claude"
-          : activeSlice === "codex"
-            ? "Codex"
-            : activeSlice === "opencode"
-              ? "OpenCode"
-              : "Console";
-
-  const activeEmulatorSliceId =
-    activeSlice === "hermes"
-      ? "terminal_hermes"
-      : activeSlice === "agy"
-        ? "terminal_agy"
-        : activeSlice === "claude"
-          ? "terminal_claude"
-          : activeSlice === "codex"
-            ? "terminal_codex"
-            : activeSlice === "opencode"
-              ? "terminal_opencode"
-              : "terminal";
-
-  const activeEmulatorSliceSlug =
-    activeSlice === "hermes"
-      ? "app/terminal/hermes"
-      : activeSlice === "agy"
-        ? "app/terminal/agy"
-        : activeSlice === "claude"
-          ? "app/terminal/claude"
-          : activeSlice === "codex"
-            ? "app/terminal/codex"
-            : activeSlice === "opencode"
-              ? "app/terminal/opencode"
-              : "app/terminal/console";
-
   const isAgentSwitcherSlice =
     activeSlice === "agy" ||
     activeSlice === "claude" ||
@@ -1838,27 +1846,8 @@ export const TerminalView: React.FC = () => {
               <IconPower className="h-4 w-4" />
             </Button>
           )}
-
-          <button
-            type="button"
-            onClick={() => setIsSliceDrawerOpen(true)}
-            title={`Configurações do Slice: ${sliceHeaderLabel}`}
-            aria-label={`Configurações do Slice ${sliceHeaderLabel}`}
-            className="ml-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-border bg-card text-muted-foreground transition-colors hover:border-primary/40 hover:text-primary shadow-2xs"
-          >
-            <IconSettings size={15} stroke={1.8} />
-          </button>
         </div>
       </div>
-
-      {/* Menu Drawer de Configurações da Fatia (Hermes, Agy ou Console) */}
-      <SliceSettingsDrawer
-        open={isSliceDrawerOpen}
-        onClose={() => setIsSliceDrawerOpen(false)}
-        sliceId={activeEmulatorSliceId}
-        sliceLabel={sliceHeaderLabel}
-        sliceSlug={activeEmulatorSliceSlug}
-      />
 
       {/* Mensagem de erro se houver */}
       {errorMessage && (

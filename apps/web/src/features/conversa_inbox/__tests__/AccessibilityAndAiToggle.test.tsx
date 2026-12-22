@@ -15,7 +15,37 @@ import {
 } from "@/features/conversa_inbox/chatAccessibility";
 import { SLICE_SETTINGS } from "@/features/conversa_inbox/settings";
 import type { SliceSettingsRenderContext } from "@/features/settings-registry";
+import {
+  ShellDrawerHost,
+  ShellDrawerProvider,
+  useOptionalShellDrawerTrigger,
+} from "@/components/ui/shell-drawer-context";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
+
+const TestShellDrawerTrigger = () => {
+  const drawer = useOptionalShellDrawerTrigger();
+  if (!drawer?.showDrawerButton) return null;
+  return (
+    <button
+      type="button"
+      data-testid="test-shell-drawer-trigger"
+      aria-label={drawer.ariaLabel}
+      onClick={drawer.onToggleDrawer}
+    >
+      Menu
+    </button>
+  );
+};
+
+function renderWithShell(ui: React.ReactElement, pathname: string) {
+  return render(
+    <ShellDrawerProvider workspaceRole={mockRole} pathname={pathname}>
+      <TestShellDrawerTrigger />
+      <div data-testid="conversa-page-body">{ui}</div>
+      <ShellDrawerHost />
+    </ShellDrawerProvider>
+  );
+}
 
 vi.mock("@/features/auth/AuthContext", async (importOriginal) => {
   const mod = (await importOriginal()) as Record<string, unknown>;
@@ -280,7 +310,7 @@ describe("Conversa Inbox & Grupos — Acessibilidade (Fonte) no Drawer, Interrup
     const { getSpy } = setupMockEndpoints();
     const user = userEvent.setup();
 
-    const { unmount } = render(<ConversaInboxView />);
+    const { unmount } = renderWithShell(<ConversaInboxView />, "/crm/inbox");
 
     await screen.findByText("Olá, gostaria de ajustar o tamanho da leitura.");
 
@@ -288,6 +318,11 @@ describe("Conversa Inbox & Grupos — Acessibilidade (Fonte) no Drawer, Interrup
     expect(timelineContainer).toHaveAttribute("data-chat-font-size", String(DEFAULT_CHAT_FONT_SIZE));
     expect(timelineContainer.style.getPropertyValue("--sf-chat-font-size")).toBe("13px");
 
+    expect(
+      within(screen.getByTestId("conversa-page-body")).queryByRole("button", {
+        name: "Acessibilidade e Configurações da Caixa de Entrada",
+      })
+    ).toBeNull();
     const gearBtn = screen.getByRole("button", {
       name: "Acessibilidade e Configurações da Caixa de Entrada",
     });
@@ -345,7 +380,7 @@ describe("Conversa Inbox & Grupos — Acessibilidade (Fonte) no Drawer, Interrup
     mockRouterState.pathname = "/crm/grupos";
     mockRouterState.segments = ["crm", "grupos"];
 
-    render(<ConversaGroupsView />);
+    renderWithShell(<ConversaGroupsView />, "/crm/grupos");
     await screen.findByText("Mensagem no grupo com fonte ajustável.");
 
     const groupTimeline = document.querySelector("[data-chat-font-size]") as HTMLElement;
@@ -366,7 +401,7 @@ describe("Conversa Inbox & Grupos — Acessibilidade (Fonte) no Drawer, Interrup
     const { patchSpy, putSpy } = setupMockEndpoints({ aiPaused: false, globalAiEnabled: true });
     const user = userEvent.setup();
 
-    render(<ConversaInboxView />);
+    renderWithShell(<ConversaInboxView />, "/crm/inbox");
 
     await screen.findByText("Olá, gostaria de ajustar o tamanho da leitura.");
 
@@ -526,7 +561,7 @@ describe("Conversa Inbox & Grupos — Acessibilidade (Fonte) no Drawer, Interrup
     const { patchSpy, putSpy } = setupMockEndpoints({ aiPaused: false, globalAiEnabled: true });
     const user = userEvent.setup();
 
-    render(<ConversaInboxView />);
+    renderWithShell(<ConversaInboxView />, "/crm/inbox");
     await screen.findByText("Olá, gostaria de ajustar o tamanho da leitura.");
 
     const viewerToggle = screen.getByTestId("inbox-thread-ai-toggle");
@@ -540,7 +575,7 @@ describe("Conversa Inbox & Grupos — Acessibilidade (Fonte) no Drawer, Interrup
     patchSpy.mockRejectedValueOnce(new Error("500 patch fail"));
     putSpy.mockRejectedValueOnce(new Error("500 put fail"));
 
-    render(<ConversaInboxView />);
+    renderWithShell(<ConversaInboxView />, "/crm/inbox");
     await screen.findByText("Olá, gostaria de ajustar o tamanho da leitura.");
     const ownerSwitch = within(screen.getByTestId("inbox-thread-ai-toggle")).getByRole("switch");
     expect(ownerSwitch).toHaveAttribute("aria-checked", "true");

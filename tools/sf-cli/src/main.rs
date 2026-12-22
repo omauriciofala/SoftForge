@@ -634,6 +634,14 @@ fn cmd_audit_design(repo_root: &Path) -> i32 {
                     .to_string(),
             );
         }
+        if header_content.contains("IconSettings")
+            || header_content.contains("<SliceSettingsDrawer")
+        {
+            violations.push(
+                "apps/web/src/components/ui/page-header.tsx: Proibido renderizar botão de engrenagem (IconSettings) ou <SliceSettingsDrawer /> no PageHeader. Use o botão hambúrguer canônico da Barra de Abas (ZONA 2.2) via ShellDrawerProvider."
+                    .to_string(),
+            );
+        }
     }
 
     // 1.5 Regra Pétrea DESIGN.md Seção 3: Componente canônico <MarkdownRenderer /> obrigatório
@@ -735,6 +743,13 @@ fn cmd_audit_design(repo_root: &Path) -> i32 {
                                 rel,
                                 line_idx + 1,
                                 trimmed
+                            ));
+                        }
+                        if trimmed.contains("<SliceSettingsDrawer") {
+                            violations.push(format!(
+                                "{}:{}: Uso proibido de <SliceSettingsDrawer /> diretamente em apps/web/src/features/. Registre via useRegisterShellDrawer() para abrir pelo botão hambúrguer canônico da Barra de Abas (ZONA 2.2).",
+                                rel,
+                                line_idx + 1
                             ));
                         }
                     }

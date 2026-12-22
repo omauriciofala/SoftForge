@@ -2,7 +2,27 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { AiChatView } from "@/features/ai_chat/AiChatView";
+import {
+  ShellDrawerHost,
+  ShellDrawerProvider,
+  useOptionalShellDrawerTrigger,
+} from "@/components/ui/shell-drawer-context";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
+
+const TestShellDrawerTrigger = () => {
+  const drawer = useOptionalShellDrawerTrigger();
+  if (!drawer?.showDrawerButton) return null;
+  return (
+    <button
+      type="button"
+      data-testid="test-shell-drawer-trigger"
+      aria-label={drawer.ariaLabel}
+      onClick={drawer.onToggleDrawer}
+    >
+      Menu
+    </button>
+  );
+};
 
 let mockRole: "owner" | "admin" | "member" | "viewer" = "owner";
 
@@ -190,8 +210,21 @@ describe("AiChatView (/home/chat) — Integração com Catálogo, Agêntico e SS
     mockBackendEndpoints({ configured: true });
     const user = userEvent.setup();
 
-    const { unmount } = render(<AiChatView />);
+    const { unmount } = render(
+      <ShellDrawerProvider workspaceRole={mockRole} pathname="/home/chat">
+        <TestShellDrawerTrigger />
+        <div data-testid="aichat-page-body">
+          <AiChatView />
+        </div>
+        <ShellDrawerHost />
+      </ShellDrawerProvider>
+    );
 
+    expect(
+      within(screen.getByTestId("aichat-page-body")).queryByRole("button", {
+        name: "Configurações do Slice Assistente IA",
+      })
+    ).toBeNull();
     const gearBtn = await screen.findByRole("button", {
       name: "Configurações do Slice Assistente IA",
     });
@@ -214,7 +247,13 @@ describe("AiChatView (/home/chat) — Integração com Catálogo, Agêntico e SS
 
     mockRole = "member";
     mockBackendEndpoints({ configured: false });
-    render(<AiChatView />);
+    render(
+      <ShellDrawerProvider workspaceRole={mockRole} pathname="/home/chat">
+        <TestShellDrawerTrigger />
+        <AiChatView />
+        <ShellDrawerHost />
+      </ShellDrawerProvider>
+    );
 
     const memberGearBtn = await screen.findByRole("button", {
       name: "Configurações do Slice Assistente IA",

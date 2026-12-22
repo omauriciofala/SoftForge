@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from "react";
-import { IconHome, IconX } from "@tabler/icons-react";
+import { IconHome, IconMenu2, IconX } from "@tabler/icons-react";
+import { useOptionalShellDrawerTrigger } from "@/components/ui/shell-drawer-context";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
 import type { SessionAppTab } from "@/core/router";
 import { getAppMetadata } from "@/features/registry";
@@ -341,6 +342,11 @@ export interface SessionAppTabBarProps {
   devTasksCounts?: DevTasksStageCounts;
   onNavigate: (path: string) => void;
   onCloseTab: (appId: string, e?: React.MouseEvent) => void;
+  showDrawerButton?: boolean;
+  isDrawerOpen?: boolean;
+  drawerTitle?: string;
+  drawerAriaLabel?: string;
+  onToggleDrawer?: () => void;
 }
 
 /**
@@ -365,7 +371,19 @@ export const SessionAppTabBar: React.FC<SessionAppTabBarProps> = ({
   devTasksCounts,
   onNavigate,
   onCloseTab,
+  showDrawerButton,
+  isDrawerOpen,
+  drawerTitle,
+  drawerAriaLabel,
+  onToggleDrawer,
 }) => {
+  const shellDrawer = useOptionalShellDrawerTrigger();
+  const resolvedShowDrawer = showDrawerButton ?? shellDrawer?.showDrawerButton ?? false;
+  const resolvedIsDrawerOpen = isDrawerOpen ?? shellDrawer?.isDrawerOpen ?? false;
+  const resolvedDrawerTitle = drawerTitle ?? shellDrawer?.title ?? "Abrir painel de configurações";
+  const resolvedDrawerAriaLabel =
+    drawerAriaLabel ?? shellDrawer?.ariaLabel ?? "Abrir painel de configurações";
+  const resolvedOnToggleDrawer = onToggleDrawer ?? shellDrawer?.onToggleDrawer;
   const hasConversaTab = sessionTabs.some((t) => t.app_id === "conversa");
   const conversaUnreadCount = useConversaUnreadTabCount({
     workspaceId,
@@ -395,16 +413,16 @@ export const SessionAppTabBar: React.FC<SessionAppTabBarProps> = ({
   });
   const webmailUnreadTooltip = formatWebmailUnreadTooltip(webmailUnreadCounts);
 
-  if (sessionTabs.length === 0) {
-    return null;
-  }
-
   return (
     <div
-      role="tablist"
-      aria-label="Aplicativos abertos na sessão"
-      className="h-[38px] sticky top-12 z-20 border-b border-border bg-background px-2 flex items-stretch overflow-x-auto [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden shrink-0"
+      data-testid="session-app-tab-bar"
+      className="h-[38px] sticky top-12 z-20 border-b border-border bg-background flex items-stretch shrink-0"
     >
+      <div
+        role="tablist"
+        aria-label="Aplicativos abertos na sessão"
+        className="h-[38px] flex-1 min-w-0 px-2 flex items-stretch overflow-x-auto [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden"
+      >
       <div
         role="tab"
         aria-selected={activeAppId === "home"}
@@ -524,6 +542,25 @@ export const SessionAppTabBar: React.FC<SessionAppTabBarProps> = ({
           </div>
         );
       })}
+      </div>
+
+      {resolvedShowDrawer && resolvedOnToggleDrawer && (
+        <button
+          type="button"
+          data-testid="tabbar-drawer-trigger"
+          onClick={resolvedOnToggleDrawer}
+          aria-expanded={resolvedIsDrawerOpen}
+          aria-label={resolvedDrawerAriaLabel}
+          title={resolvedDrawerTitle}
+          className={`inline-flex h-full w-10 shrink-0 items-center justify-center border-l border-border/50 transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring ${
+            resolvedIsDrawerOpen
+              ? "bg-card text-primary"
+              : "bg-transparent text-muted-foreground hover:bg-muted/40 hover:text-foreground"
+          }`}
+        >
+          <IconMenu2 size={16} stroke={1.8} />
+        </button>
+      )}
     </div>
   );
 };
