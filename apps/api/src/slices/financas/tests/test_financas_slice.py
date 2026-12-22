@@ -957,5 +957,132 @@ async def test_financas_entries_filter_and_create_with_pessoas_person(
     assert rows[0]["party_name"].upper() == "SABINO TRANSPORTES"
 
 
+@pytest.mark.asyncio
+async def test_settlements_report_pdf_endpoint_and_rbac(
+    client: AsyncClient,
+) -> None:
+    workspace_id, headers = await _setup_workspace(client)
 
+    # PNG 1x1 transparente válido em data-URI para exercitar o fluxo de logo White-Label
+    tiny_png_data_uri = (
+        "data:image/png;base64,"
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+    )
+    profile_resp = await client.put(
+        f"/api/v1/workspaces/{workspace_id}/tenant-profile",
+        json={
+            "trade_name": "Acme & Filhos",
+            "legal_name": "Acme & Filhos Serviços Ltda",
+            "cnpj": "12.345.678/0001-90",
+            "logo_url": tiny_png_data_uri,
+        },
+        headers=headers,
+    )
+    assert profile_resp.status_code == 200
 
+    # Duas contas financeiras
+    acc1_resp = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/financas/accounts",
+        json={"name": "Conta Principal", "account_type": "checking", "initial_balance": 2000.0},
+        headers=headers,
+    )
+    assert acc1_resp.status_code == 200
+    acc1_id = acc1_resp.json()["id"]
+
+    acc2_resp = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/financas/accounts",
+        json={"name": "Reserva", "account_type": "savings", "initial_balance": 500.0},
+        headers=headers,
+    )
+    assert acc2_resp.status_code == 200
+    acc2_id = acc2_resp.json()["id"]
+
+    # Receita direta
+    in_resp = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/financas/statement/direct-movement",
+        json={
+            "direction": "in",
+            "account_id": acc1_id,
+            "amount": 1250.5,
+            "movement_date": "2026-12-10",
+            "description": "Recebimento P&D <Projeto Alpha>",
+        },
+        headers=headers,
+    )
+    assert in_resp.status_code == 200
+
+    # Despesa direta com caracteres especiais XML/HTML
+    out_resp = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/financas/statement/direct-movement",
+        json={
+            "direction": "out",
+            "account_id": acc1_id,
+            "amount": 320.75,
+            "movement_date": "2026-12-12",
+            "description": "Conta de Luz & Água <Matriz>",
+        },
+        headers=headers,
+    )
+    assert out_resp.status_code == 200
+
+    # Transferência entre contas
+    trf_resp = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/financas/accounts/transfer",
+        json={
+            "from_account_id": acc1_id,
+            "to_account_id": acc2_id,
+            "amount": 400.0,
+            "transfer_date": "2026-12-14",
+            "description": "Aporte reserva mensal",
+        },
+        headers=headers,
+    )
+    assert trf_resp.status_code == 200
+
+    # 1. Relatório completo do período
+    pdf_resp = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/financas/settlements/report.pdf?period=2026-12-01..2026-12-31",
+        headers=headers,
+    )
+    assert pdf_resp.status_code == 200
+    assert pdf_resp.headers["content-type"] == "application/pdf"
+    disp = pdf_resp.headers.get("content-disposition", "")
+    assert 'inline; filename="relatorio-lancamentos-' in disp
+    assert disp.endswith('.pdf"')
+    assert pdf_resp.content.startswith(b"%PDF-")
+    assert len(pdf_resp.content) > 1000
+
+    # 2. Filtros específicos (despesas com busca e transferências por conta)
+    pdf_payable = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/financas/settlements/report.pdf"
+        "?period=2026-12-01..2026-12-31&tab=payable&q=Luz",
+        headers=headers,
+    )
+    assert pdf_payable.status_code == 200
+    assert pdf_payable.content.startswith(b"%PDF-")
+
+    pdf_transfers = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/financas/settlements/report.pdf"
+        f"?period=2026-12-01..2026-12-31&tab=transfers&account_id={acc2_id}",
+        headers=headers,
+    )
+    assert pdf_transfers.status_code == 200
+    assert pdf_transfers.content.startswith(b"%PDF-")
+
+    # 3. Lista vazia defensiva na API
+    pdf_empty = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/financas/settlements/report.pdf"
+        "?period=2026-12-01..2026-12-31&q=NAO_EXISTE_XYZ_999",
+        headers=headers,
+    )
+    assert pdf_empty.status_code == 200
+    assert pdf_empty.content.startswith(b"%PDF-")
+
+    # 4. Isolamento multi-tenant / RBAC: usuário de outro workspace recebe 403
+    _, other_headers = await _setup_workspace(client)
+    forbidden_resp = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/financas/settlements/report.pdf"
+        "?period=2026-12-01..2026-12-31",
+        headers=other_headers,
+    )
+    assert forbidden_resp.status_code == 403

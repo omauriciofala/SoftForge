@@ -362,4 +362,162 @@ describe("FinancasEntriesView (/fin/lancamentos)", () => {
       );
     });
   });
+
+  it("desabilita o botão Imprimir quando não há lançamentos filtrados", async () => {
+    mockGet.mockResolvedValueOnce({
+      data: {
+        rows: [],
+        deps: MOCK_DEPS,
+        metrics: {},
+        filters: {},
+      },
+    });
+
+    render(<FinancasEntriesView />);
+
+    await waitFor(() => {
+      expect(screen.getByText("Nenhum lançamento encontrado")).toBeInTheDocument();
+    });
+
+    const printBtn = screen.getByRole("button", { name: "Imprimir" });
+    expect(printBtn).toBeDisabled();
+    expect(printBtn).toHaveAttribute("title", "Nenhum lançamento para imprimir");
+  });
+
+  it("gera relatório PDF com os filtros ativos e abre em nova aba sem chamar window.print()", async () => {
+    const printSpy = vi.spyOn(window, "print").mockImplementation(() => {});
+    const fakePopup = {
+      closed: false,
+      location: { href: "" },
+      close: vi.fn(),
+    } as unknown as Window;
+    const openSpy = vi.spyOn(window, "open").mockReturnValue(fakePopup);
+    const origCreateObjectURL = URL.createObjectURL;
+    const origRevokeObjectURL = URL.revokeObjectURL;
+    const createObjectUrlSpy = vi.fn(() => "blob:mock-pdf");
+    const revokeSpy = vi.fn();
+    URL.createObjectURL = createObjectUrlSpy;
+    URL.revokeObjectURL = revokeSpy;
+
+    try {
+      mockGet.mockImplementation((url: string, config?: any) => {
+        if (url === "/api/v1/workspaces/ws-1/financas/settlements/report.pdf") {
+          void config;
+          return Promise.resolve({
+            data: new Blob(["%PDF-1.4 mock"], { type: "application/pdf" }),
+          });
+        }
+        return Promise.resolve({
+          data: {
+            rows: MOCK_ROWS,
+            deps: MOCK_DEPS,
+            metrics: {},
+            filters: {},
+          },
+        });
+      });
+
+      render(<FinancasEntriesView />);
+
+      await waitFor(() => {
+        expect(screen.getByText("Conta de Luz")).toBeInTheDocument();
+      });
+
+      // Aplica filtros: aba Despesas + Conta Principal + busca "Luz"
+      const tablist = screen.getByRole("tablist", { name: "Tipos de lançamentos" });
+      fireEvent.click(within(tablist).getByRole("tab", { name: "Despesas" }));
+      fireEvent.change(screen.getByLabelText("Conta ou Cartão"), {
+        target: { value: "acc-1" },
+      });
+      const searchInput = screen.getByPlaceholderText(
+        "Descrição, código, documento ou favorecido"
+      );
+      fireEvent.change(searchInput, { target: { value: "Luz" } });
+      fireEvent.click(screen.getByRole("button", { name: "Pesquisar" }));
+
+      await waitFor(() => {
+        expect(mockGet).toHaveBeenCalledWith(
+          "/api/v1/workspaces/ws-1/financas/settlements",
+          expect.objectContaining({
+            params: expect.objectContaining({
+              tab: "payable",
+              account_id: "acc-1",
+              q: "Luz",
+            }),
+          })
+        );
+      });
+
+      const printBtn = screen.getByRole("button", { name: "Imprimir" });
+      expect(printBtn).not.toBeDisabled();
+      fireEvent.click(printBtn);
+
+      await waitFor(() => {
+        expect(mockGet).toHaveBeenCalledWith(
+          "/api/v1/workspaces/ws-1/financas/settlements/report.pdf",
+          expect.objectContaining({
+            responseType: "blob",
+            params: expect.objectContaining({
+              tab: "payable",
+              account_id: "acc-1",
+              q: "Luz",
+            }),
+          })
+        );
+      });
+
+      expect(printSpy).not.toHaveBeenCalled();
+      expect(openSpy).toHaveBeenCalledWith("", "_blank");
+      expect(createObjectUrlSpy).toHaveBeenCalledTimes(1);
+      expect(fakePopup.location.href).toBe("blob:mock-pdf");
+      expect(fakePopup.close).not.toHaveBeenCalled();
+    } finally {
+      URL.createObjectURL = origCreateObjectURL;
+      URL.revokeObjectURL = origRevokeObjectURL;
+      printSpy.mockRestore();
+      openSpy.mockRestore();
+    }
+  });
+
+  it("fecha a aba pré-aberta e exibe mensagem de erro se falhar ao gerar o PDF", async () => {
+    const fakePopup = {
+      closed: false,
+      location: { href: "" },
+      close: vi.fn(),
+    } as unknown as Window;
+    const openSpy = vi.spyOn(window, "open").mockReturnValue(fakePopup);
+
+    try {
+      mockGet.mockImplementation((url: string) => {
+        if (url === "/api/v1/workspaces/ws-1/financas/settlements/report.pdf") {
+          return Promise.reject({
+            response: { data: { detail: "Falha ao renderizar PDF" } },
+          });
+        }
+        return Promise.resolve({
+          data: {
+            rows: MOCK_ROWS,
+            deps: MOCK_DEPS,
+            metrics: {},
+            filters: {},
+          },
+        });
+      });
+
+      render(<FinancasEntriesView />);
+
+      await waitFor(() => {
+        expect(screen.getByText("Conta de Luz")).toBeInTheDocument();
+      });
+
+      fireEvent.click(screen.getByRole("button", { name: "Imprimir" }));
+
+      await waitFor(() => {
+        expect(screen.getByText("Falha ao renderizar PDF")).toBeInTheDocument();
+      });
+      expect(fakePopup.close).toHaveBeenCalledTimes(1);
+    } finally {
+      openSpy.mockRestore();
+    }
+  });
 });
