@@ -223,7 +223,7 @@ def _build_filter_summary(
     return " • ".join(parts)
 
 
-class _NumberedFooterCanvas(canvas.Canvas):
+class _NumberedFooterCanvas(canvas.Canvas):  # type: ignore[misc]
     """Canvas ReportLab com rodapé institucional e numeração 'Página X de Y'."""
 
     def __init__(
