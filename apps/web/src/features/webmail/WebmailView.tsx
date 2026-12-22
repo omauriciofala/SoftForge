@@ -6,13 +6,15 @@ import {
   IconMailPlus,
   IconPaperclip,
   IconRefresh,
-  IconSettings,
   IconStarFilled,
 } from "@tabler/icons-react";
 import { Button } from "@/components/ui/button";
 import { ClearableInput } from "@/components/ui/clearable-input";
 import { Modal } from "@/components/ui/modal";
-import { SliceSettingsDrawer } from "@/components/ui/slice-settings-drawer";
+import {
+  useOptionalShellDrawerTrigger,
+  useRegisterShellDrawer,
+} from "@/components/ui/shell-drawer-context";
 import { useIsMobile } from "@/core/mobile/useIsMobile";
 import { useRouter } from "@/core/router";
 import { useAuth } from "@/features/auth/AuthContext";
@@ -190,10 +192,23 @@ export const WebmailView: React.FC = () => {
     });
   }, []);
 
-  // Composer dock persistente & Settings Drawer
+  // Composer dock persistente
   const [composerOpen, setComposerOpen] = useState(false);
   const [composerDraft, setComposerDraft] = useState<ComposerDraftState | null>(null);
-  const [settingsDrawerOpen, setSettingsDrawerOpen] = useState(false);
+  const shellDrawer = useOptionalShellDrawerTrigger();
+
+  useRegisterShellDrawer(
+    isConfigRoute || isContactsRoute
+      ? null
+      : {
+          sliceId: "webmail",
+          sliceLabel: "E-mail Corporativo",
+          sliceSlug: "inbox",
+          allowedRoles: ["owner", "admin"],
+          title: "Configurações de E-mail",
+          ariaLabel: "Configurações de E-mail",
+        }
+  );
 
   // Modal Criar/Renomear Pasta
   const [folderModalOpen, setFolderModalOpen] = useState(false);
@@ -849,7 +864,7 @@ export const WebmailView: React.FC = () => {
   const selectedCount = Object.keys(checkedEmails).length;
   const hideListOnDesktop = isListCollapsed && Boolean(selectedThreadRef);
   const keyboardNavigationDisabled =
-    composerOpen || settingsDrawerOpen || folderModalOpen || personModalState.open;
+    composerOpen || Boolean(shellDrawer?.isDrawerOpen) || folderModalOpen || personModalState.open;
 
   useEffect(() => {
     const active = Boolean(isMobile && (selectedThreadRef || composerOpen || isConfigRoute));
@@ -1015,21 +1030,6 @@ export const WebmailView: React.FC = () => {
                       size={14}
                       className={threadsQuery.isFetching ? "animate-spin" : ""}
                     />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (isWorkspaceAdmin) {
-                        setSettingsDrawerOpen(true);
-                      } else {
-                        navigate("/mail/config/smtp");
-                      }
-                    }}
-                    title="Configurações de E-mail"
-                    aria-label="Configurações de E-mail"
-                    className="h-8 w-8 max-md:h-10 max-md:w-10 shrink-0 inline-flex items-center justify-center rounded-md border border-border hover:bg-muted text-muted-foreground hover:text-foreground"
-                  >
-                    <IconSettings size={14} />
                   </button>
                 </div>
               </div>
@@ -1418,15 +1418,6 @@ export const WebmailView: React.FC = () => {
         onSent={invalidateAllWebmail}
         onDraftSaved={invalidateAllWebmail}
         onNotify={notify}
-      />
-
-      {/* Drawer Oficial de Configurações da Fatia (para Owner/Admin) */}
-      <SliceSettingsDrawer
-        open={settingsDrawerOpen}
-        onClose={() => setSettingsDrawerOpen(false)}
-        sliceId="webmail"
-        sliceLabel="E-mail Corporativo"
-        sliceSlug="inbox"
       />
 
       {/* Modal Criar/Renomear Pasta Personalizada */}

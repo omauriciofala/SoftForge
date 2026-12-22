@@ -14,7 +14,6 @@ import {
   IconPlus,
   IconRefresh,
   IconSearch,
-  IconSettings,
   IconUsersGroup,
   IconX,
 } from "@tabler/icons-react";
@@ -24,7 +23,7 @@ import {
   type VerifiedGroupParticipant,
 } from "./components/GroupParticipantPicker";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
-import { ActionMenu, ActionMenuItem, ActionMenuSeparator } from "@/components/ui/action-menu";
+import { ActionMenu, ActionMenuItem } from "@/components/ui/action-menu";
 import { FichaAvatarHero } from "@/components/ui/avatar-lightbox-modal";
 import { Button } from "@/components/ui/button";
 import { ChatDocumentCard, isPdfDocument } from "@/components/ui/chat-document-card";
@@ -58,7 +57,7 @@ import {
 import { EmptyState } from "@/components/ui/data-table-card";
 import { Modal } from "@/components/ui/modal";
 import { SearchableSelect } from "@/components/ui/searchable-select";
-import { SliceSettingsDrawer } from "@/components/ui/slice-settings-drawer";
+import { useRegisterShellDrawer } from "@/components/ui/shell-drawer-context";
 import { Switch } from "@/components/ui/switch";
 import { useIsMobile } from "@/core/mobile/useIsMobile";
 import { useRouter } from "@/core/router";
@@ -1406,8 +1405,26 @@ export const ConversaGroupsView: React.FC<ConversaGroupsViewProps> = ({
       };
     }>
   >([]);
-  const [isSliceDrawerOpen, setIsSliceDrawerOpen] = useState(false);
   const chatFontSize = useChatFontSize();
+
+  useRegisterShellDrawer(
+    activeWorkspace
+      ? {
+          sliceId: "conversa_groups",
+          sliceLabel: "Grupos de WhatsApp",
+          sliceSlug: "crm/grupos",
+          allowAllRoles: true,
+          title:
+            activeWorkspace.role === "owner"
+              ? "Painel de Operações: Grupos (Exclusivo Owner)"
+              : "Acessibilidade e Configurações de Grupos",
+          ariaLabel:
+            activeWorkspace.role === "owner"
+              ? "Painel de Operações de Grupos"
+              : "Acessibilidade e Configurações de Grupos",
+        }
+      : null
+  );
 
   // Pastas de Favoritos + vínculo 1:N na Ficha + modal "+ Adicionar"
   const [favoriteGroupFolders, setFavoriteGroupFolders] = useState<ConversaFavoriteFolder[]>([]);
@@ -2905,25 +2922,6 @@ export const ConversaGroupsView: React.FC<ConversaGroupsViewProps> = ({
       >
         {!activeGroup ? (
           <div className="relative flex-1 flex flex-col items-center justify-center p-8 text-center">
-            <div className="absolute top-4 right-6 z-10 flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setIsSliceDrawerOpen(true)}
-                title={
-                  activeWorkspace.role === "owner"
-                    ? "Painel de Operações: Grupos (Exclusivo Owner)"
-                    : "Acessibilidade e Configurações de Grupos"
-                }
-                aria-label={
-                  activeWorkspace.role === "owner"
-                    ? "Painel de Operações de Grupos"
-                    : "Acessibilidade e Configurações de Grupos"
-                }
-                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-border bg-card text-muted-foreground hover:text-primary hover:border-primary/40 transition-colors shadow-2xs"
-              >
-                <IconSettings size={16} stroke={1.8} />
-              </button>
-            </div>
             <div className="h-12 w-12 rounded-2xl bg-primary/10 text-primary border border-primary/20 flex items-center justify-center mb-3">
               <IconUsersGroup className="h-6 w-6" />
             </div>
@@ -3027,24 +3025,6 @@ export const ConversaGroupsView: React.FC<ConversaGroupsViewProps> = ({
                   )}
                   <span className="hidden md:inline">Ficha</span>
                 </Button>
-
-                <button
-                  type="button"
-                  onClick={() => setIsSliceDrawerOpen(true)}
-                  title={
-                    activeWorkspace.role === "owner"
-                      ? "Painel de Operações: Grupos (Exclusivo Owner)"
-                      : "Acessibilidade e Configurações de Grupos"
-                  }
-                  aria-label={
-                    activeWorkspace.role === "owner"
-                      ? "Painel de Operações de Grupos"
-                      : "Acessibilidade e Configurações de Grupos"
-                  }
-                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-border bg-card text-muted-foreground hover:text-primary hover:border-primary/40 transition-colors shadow-2xs"
-                >
-                  <IconSettings size={16} stroke={1.8} />
-                </button>
               </div>
 
               {/* Menu Mobile Estilo WhatsApp: ações condensadas em [⋮] liberando largura para o nome do grupo */}
@@ -3077,13 +3057,6 @@ export const ConversaGroupsView: React.FC<ConversaGroupsViewProps> = ({
                       {activeGroup.is_monitored ? "Encerrar grupo" : "Reabrir grupo"}
                     </ActionMenuItem>
                   )}
-                  <ActionMenuSeparator />
-                  <ActionMenuItem
-                    icon={<IconSettings className="h-4 w-4" />}
-                    onClick={() => setIsSliceDrawerOpen(true)}
-                  >
-                    Configurações
-                  </ActionMenuItem>
                 </ActionMenu>
               </div>
               </div>
@@ -3918,14 +3891,6 @@ export const ConversaGroupsView: React.FC<ConversaGroupsViewProps> = ({
             (phoneDigits ? participantLookup.get(phoneDigits) : undefined);
           return matched?.display_name || entry.name || entry.phone || null;
         }}
-      />
-
-      <SliceSettingsDrawer
-        open={isSliceDrawerOpen}
-        onClose={() => setIsSliceDrawerOpen(false)}
-        sliceId="conversa_groups"
-        sliceLabel="Grupos de WhatsApp"
-        sliceSlug="crm/grupos"
       />
 
       {isFavoriteMode && (

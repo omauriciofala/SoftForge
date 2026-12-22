@@ -18,7 +18,27 @@ import {
 } from "@/features/skills/SkillsView";
 import { buildCatalogAgentSnippet } from "@/features/skills/components/CatalogPages";
 import { stripSkillFrontmatter } from "@/features/skills/components/SkillPostArticle";
+import {
+  ShellDrawerHost,
+  ShellDrawerProvider,
+  useOptionalShellDrawerTrigger,
+} from "@/components/ui/shell-drawer-context";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
+
+const TestShellDrawerTrigger = () => {
+  const drawer = useOptionalShellDrawerTrigger();
+  if (!drawer?.showDrawerButton) return null;
+  return (
+    <button
+      type="button"
+      data-testid="test-shell-drawer-trigger"
+      aria-label={drawer.ariaLabel}
+      onClick={drawer.onToggleDrawer}
+    >
+      Menu
+    </button>
+  );
+};
 
 const mockWs = {
   id: "ws-1",
@@ -811,12 +831,23 @@ describe("Hub de Skills, Meta, Vitrine Pública e Painel Admin Sem Modais", () =
 
     render(
       <RouterProvider>
-        <SkillsView />
+        <ShellDrawerProvider workspaceRole="owner" pathname="/ia/skills">
+          <TestShellDrawerTrigger />
+          <div data-testid="skills-page-body">
+            <SkillsView />
+          </div>
+          <ShellDrawerHost />
+        </ShellDrawerProvider>
       </RouterProvider>
     );
 
     await screen.findByText("Deploy Docker Swarm");
 
+    expect(
+      within(screen.getByTestId("skills-page-body")).queryByRole("button", {
+        name: /Configurações do Slice/i,
+      })
+    ).toBeNull();
     const skillsGear = screen.getByRole("button", { name: /Configurações do Slice Skills/i });
     await user.click(skillsGear);
 
@@ -870,12 +901,17 @@ describe("Hub de Skills, Meta, Vitrine Pública e Painel Admin Sem Modais", () =
       window.history.replaceState(null, "", entry.path);
       const { unmount } = render(
         <RouterProvider>
-          <SkillsView />
+          <ShellDrawerProvider workspaceRole="owner" pathname={entry.path}>
+            <TestShellDrawerTrigger />
+            <SkillsView />
+            <ShellDrawerHost />
+          </ShellDrawerProvider>
         </RouterProvider>
       );
 
       await screen.findByTestId(entry.readyTestId);
 
+      expect(screen.queryByTestId("test-shell-drawer-trigger")).toBeNull();
       expect(screen.queryByRole("button", { name: /Configurações do Slice/i })).toBeNull();
       unmount();
     }
@@ -954,12 +990,23 @@ describe("Hub de Skills, Meta, Vitrine Pública e Painel Admin Sem Modais", () =
 
     render(
       <RouterProvider>
-        <SkillsView />
+        <ShellDrawerProvider workspaceRole="owner" pathname="/ia/skills">
+          <TestShellDrawerTrigger />
+          <div data-testid="skills-page-body">
+            <SkillsView />
+          </div>
+          <ShellDrawerHost />
+        </ShellDrawerProvider>
       </RouterProvider>
     );
 
     await screen.findByText("Deploy Docker Swarm");
 
+    expect(
+      within(screen.getByTestId("skills-page-body")).queryByRole("button", {
+        name: /Configurações do Slice/i,
+      })
+    ).toBeNull();
     const skillsGear = screen.getByRole("button", { name: /Configurações do Slice Skills/i });
     await user.click(skillsGear);
 

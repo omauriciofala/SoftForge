@@ -26,14 +26,13 @@ import {
   IconRobot,
   IconSearch,
   IconSend,
-  IconSettings,
   IconTemplate,
   IconUser,
   IconUsers,
   IconX,
 } from "@tabler/icons-react";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
-import { ActionMenu, ActionMenuItem, ActionMenuSeparator } from "@/components/ui/action-menu";
+import { ActionMenu, ActionMenuItem } from "@/components/ui/action-menu";
 import { FichaAvatarHero } from "@/components/ui/avatar-lightbox-modal";
 import { Button } from "@/components/ui/button";
 import { ChatDocumentCard, isPdfDocument } from "@/components/ui/chat-document-card";
@@ -61,7 +60,7 @@ import { ContactAvatar } from "@/components/ui/contact-avatar";
 import { EmptyState } from "@/components/ui/data-table-card";
 import { Modal } from "@/components/ui/modal";
 import { SearchableSelect, type SearchableOption } from "@/components/ui/searchable-select";
-import { SliceSettingsDrawer } from "@/components/ui/slice-settings-drawer";
+import { useRegisterShellDrawer } from "@/components/ui/shell-drawer-context";
 import { Switch } from "@/components/ui/switch";
 import { useIsMobile } from "@/core/mobile/useIsMobile";
 import { useRouter } from "@/core/router";
@@ -1436,8 +1435,26 @@ export const ConversaInboxView: React.FC<ConversaInboxViewProps> = ({
   const [channelFilter, setChannelFilter] = useState("all");
   const [includeTests, setIncludeTests] = useState(false);
   const [showAdvancedFilters, setShowAdvancedFilters] = useState(false);
-  const [isSliceDrawerOpen, setIsSliceDrawerOpen] = useState(false);
   const chatFontSize = useChatFontSize();
+
+  useRegisterShellDrawer(
+    activeWorkspace
+      ? {
+          sliceId: "conversa_inbox",
+          sliceLabel: "Caixa de Entrada",
+          sliceSlug: "crm/inbox",
+          allowAllRoles: true,
+          title:
+            activeWorkspace.role === "owner"
+              ? "Painel de Operações: Caixa de Entrada (Exclusivo Owner)"
+              : "Acessibilidade e Configurações da Caixa de Entrada",
+          ariaLabel:
+            activeWorkspace.role === "owner"
+              ? "Painel de Operações da Caixa de Entrada"
+              : "Acessibilidade e Configurações da Caixa de Entrada",
+        }
+      : null
+  );
 
   // Pastas de Favoritos + vínculo 1:N na Ficha + modal "+ Adicionar"
   const [favoriteContactFolders, setFavoriteContactFolders] = useState<ConversaFavoriteFolder[]>([]);
@@ -3115,25 +3132,6 @@ export const ConversaInboxView: React.FC<ConversaInboxViewProps> = ({
       >
         {!activeThread ? (
           <div className="relative flex-1 flex flex-col items-center justify-center p-8 text-center">
-            <div className="absolute top-4 right-6 z-10 flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setIsSliceDrawerOpen(true)}
-                title={
-                  activeWorkspace.role === "owner"
-                    ? "Painel de Operações: Caixa de Entrada (Exclusivo Owner)"
-                    : "Acessibilidade e Configurações da Caixa de Entrada"
-                }
-                aria-label={
-                  activeWorkspace.role === "owner"
-                    ? "Painel de Operações da Caixa de Entrada"
-                    : "Acessibilidade e Configurações da Caixa de Entrada"
-                }
-                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-border bg-card text-muted-foreground hover:text-primary hover:border-primary/40 transition-colors shadow-2xs"
-              >
-                <IconSettings size={16} stroke={1.8} />
-              </button>
-            </div>
             <div className="h-12 w-12 rounded-2xl bg-primary/10 text-primary border border-primary/20 flex items-center justify-center mb-3">
               <IconInbox className="h-6 w-6" />
             </div>
@@ -3398,24 +3396,6 @@ export const ConversaInboxView: React.FC<ConversaInboxViewProps> = ({
                   )}
                   <span className="hidden lg:inline">Ficha</span>
                 </Button>
-
-                <button
-                  type="button"
-                  onClick={() => setIsSliceDrawerOpen(true)}
-                  title={
-                    activeWorkspace.role === "owner"
-                      ? "Painel de Operações: Caixa de Entrada (Exclusivo Owner)"
-                      : "Acessibilidade e Configurações da Caixa de Entrada"
-                  }
-                  aria-label={
-                    activeWorkspace.role === "owner"
-                      ? "Painel de Operações da Caixa de Entrada"
-                      : "Acessibilidade e Configurações da Caixa de Entrada"
-                  }
-                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-border bg-card text-muted-foreground hover:text-primary hover:border-primary/40 transition-colors shadow-2xs"
-                >
-                  <IconSettings size={16} stroke={1.8} />
-                </button>
               </div>
 
               {/* Menu Mobile Estilo WhatsApp: todas as ações em [⋮] liberando espaço para o nome */}
@@ -3455,13 +3435,6 @@ export const ConversaInboxView: React.FC<ConversaInboxViewProps> = ({
                       Encerrar conversa
                     </ActionMenuItem>
                   )}
-                  <ActionMenuSeparator />
-                  <ActionMenuItem
-                    icon={<IconSettings className="h-4 w-4" />}
-                    onClick={() => setIsSliceDrawerOpen(true)}
-                  >
-                    Configurações
-                  </ActionMenuItem>
                 </ActionMenu>
               </div>
               </div>
@@ -4336,14 +4309,6 @@ export const ConversaInboxView: React.FC<ConversaInboxViewProps> = ({
         readAt={messageInfoTarget?.read_at}
         playedAt={messageInfoTarget?.played_at}
         isAudio={messageInfoTarget?.message_type === "audio"}
-      />
-
-      <SliceSettingsDrawer
-        open={isSliceDrawerOpen}
-        onClose={() => setIsSliceDrawerOpen(false)}
-        sliceId="conversa_inbox"
-        sliceLabel="Caixa de Entrada"
-        sliceSlug="crm/inbox"
       />
 
       {isFavoriteMode && (

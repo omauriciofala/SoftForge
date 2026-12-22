@@ -1,8 +1,37 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { IconRobot, IconWallet } from "@tabler/icons-react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  ShellDrawerProvider,
+  useOptionalShellDrawerTrigger,
+} from "@/components/ui/shell-drawer-context";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
 import { StartpageView } from "../StartpageView";
+
+const ShellTriggerButton = () => {
+  const drawer = useOptionalShellDrawerTrigger();
+  if (!drawer?.showDrawerButton) return null;
+  return (
+    <button
+      type="button"
+      data-testid="test-shell-drawer-trigger"
+      aria-label={drawer.ariaLabel}
+      aria-expanded={drawer.isDrawerOpen}
+      onClick={drawer.onToggleDrawer}
+    >
+      Menu
+    </button>
+  );
+};
+
+function renderWithShell(ui: React.ReactElement) {
+  return render(
+    <ShellDrawerProvider workspaceRole="member" pathname="/home/inicio">
+      <ShellTriggerButton />
+      <div data-testid="page-body">{ui}</div>
+    </ShellDrawerProvider>
+  );
+}
 
 const STORAGE_KEY = "softforge_home_icon_size_ws-home-1_u-home-1";
 
@@ -120,9 +149,10 @@ describe("StartpageView (/home/inicio)", () => {
   });
 
   it("permite alternar para Médio e Grande no Drawer e persiste a escolha em localStorage", async () => {
-    render(<StartpageView />);
+    renderWithShell(<StartpageView />);
 
-    fireEvent.click(screen.getByRole("button", { name: "Configurar elementos da Home" }));
+    expect(screen.getByTestId("page-body").querySelector("button[aria-label='Configurar elementos da Home']")).toBeNull();
+    fireEvent.click(screen.getByTestId("test-shell-drawer-trigger"));
     expect(await screen.findByRole("dialog", { name: "Configurações da Home" })).toBeInTheDocument();
 
     const compactRadio = screen.getByRole("radio", { name: "Compacto" });
@@ -164,13 +194,13 @@ describe("StartpageView (/home/inicio)", () => {
   it("hidrata preferência do localStorage ao montar e restaura para Compacto em 'Restaurar Padrão'", async () => {
     window.localStorage.setItem(STORAGE_KEY, "large");
 
-    render(<StartpageView />);
+    renderWithShell(<StartpageView />);
 
     const grid = await screen.findByTestId("startpage-apps-grid");
     expect(grid).toHaveAttribute("data-icon-size", "large");
     expect(grid.className).toContain("md:grid-cols-4");
 
-    fireEvent.click(screen.getByRole("button", { name: "Configurar elementos da Home" }));
+    fireEvent.click(screen.getByTestId("test-shell-drawer-trigger"));
     fireEvent.click(await screen.findByRole("button", { name: /Restaurar Padrão/i }));
 
     await waitFor(() => {

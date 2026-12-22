@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useMemo, useState } from "react";
-import { IconApps, IconDeviceDesktop, IconMoon, IconSun } from "@tabler/icons-react";
+import { IconApps, IconDeviceDesktop, IconMenu2, IconMoon, IconSun } from "@tabler/icons-react";
+import { useOptionalShellDrawerTrigger } from "@/components/ui/shell-drawer-context";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { Button } from "@/components/ui/button";
 import { useTheme } from "@/core/theme";
@@ -55,6 +56,7 @@ export const MobileShell: React.FC<MobileShellProps> = ({
   children,
 }) => {
   const [isMobileFullscreen, setMobileFullscreen] = useState(false);
+  const shellDrawer = useOptionalShellDrawerTrigger();
   const { activeTheme } = useTheme();
   const { isDark, toggleLightDark } = useColorMode(activeTheme?.custom_primary_color);
 
@@ -147,16 +149,35 @@ export const MobileShell: React.FC<MobileShellProps> = ({
                 </span>
               </div>
 
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={toggleLightDark}
-                aria-label={isDark ? "Alternar para modo claro" : "Alternar para modo escuro"}
-                className="h-10 w-10 p-0 shrink-0"
-              >
-                {isDark ? <IconSun size={18} /> : <IconMoon size={18} />}
-              </Button>
+              <div className="flex items-center gap-1 shrink-0">
+                {shellDrawer?.showDrawerButton && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    data-testid="mobile-drawer-trigger"
+                    onClick={shellDrawer.onToggleDrawer}
+                    aria-expanded={shellDrawer.isDrawerOpen}
+                    aria-label={shellDrawer.ariaLabel || "Abrir painel de configurações"}
+                    title={shellDrawer.title || "Abrir painel de configurações"}
+                    className={`h-10 w-10 p-0 shrink-0 ${
+                      shellDrawer.isDrawerOpen ? "text-primary bg-primary/10" : ""
+                    }`}
+                  >
+                    <IconMenu2 size={18} stroke={1.8} />
+                  </Button>
+                )}
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={toggleLightDark}
+                  aria-label={isDark ? "Alternar para modo claro" : "Alternar para modo escuro"}
+                  className="h-10 w-10 p-0 shrink-0"
+                >
+                  {isDark ? <IconSun size={18} /> : <IconMoon size={18} />}
+                </Button>
+              </div>
             </div>
           </header>
         )}

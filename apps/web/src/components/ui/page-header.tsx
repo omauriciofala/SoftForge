@@ -1,23 +1,17 @@
 import * as React from "react";
-import { IconPlus, IconSearch, IconSettings } from "@tabler/icons-react";
+import { IconPlus, IconSearch } from "@tabler/icons-react";
 import { useRouter } from "@/core/router";
 import {
   getFeatureBasePath,
   parseAppRouteSegments,
   resolveFeatureBySlug,
 } from "@/features/registry";
-import { useOptionalWorkspaces } from "@/features/workspaces/WorkspaceContext";
 import { cn } from "@/lib/utils";
 import { Button } from "./button";
 import { ClearableInput } from "./clearable-input";
 import { ColumnSelector } from "./column-selector";
+import { useRegisterShellDrawer } from "./shell-drawer-context";
 import { ViewModeToggle, type ViewMode } from "./view-mode-toggle";
-
-const LazySliceSettingsDrawer = React.lazy(() =>
-  import("./slice-settings-drawer").then((m) => ({
-    default: m.SliceSettingsDrawer,
-  }))
-);
 
 export interface PageHeaderProps {
   /** Título principal da página em h1 (page-title) */
@@ -42,7 +36,7 @@ export interface PageHeaderProps {
 /**
  * Topo de Página Compacto no Padrão Tabler:
  * - O título e subtítulo permanecem apenas para leitores de tela (`sr-only`), pois o Breadcrumb na Topbar já identifica a tela.
- * - Exibe no canto superior direito apenas as ações da página (quando houver) e o botão de engrenagem (`h-8 w-8`) no mesmo estilo de `/app/home/inicio`.
+ * - Exibe no canto superior direito apenas as ações da página (quando houver). O gatilho do Drawer fica no botão hambúrguer canônico da Barra de Abas (ZONA 2.2).
  */
 export const PageHeader: React.FC<PageHeaderProps> = ({
   title,
@@ -55,11 +49,7 @@ export const PageHeader: React.FC<PageHeaderProps> = ({
   hideSliceSettings = false,
   className,
 }) => {
-  const wsCtx = useOptionalWorkspaces();
-  const activeWorkspace = wsCtx?.activeWorkspace ?? null;
   const { segments } = useRouter();
-  const [isSliceDrawerOpen, setIsSliceDrawerOpen] = React.useState(false);
-  const [hasOpenedSliceDrawer, setHasOpenedSliceDrawer] = React.useState(false);
 
   const parsedSegments = React.useMemo(
     () => parseAppRouteSegments(segments),
@@ -81,9 +71,20 @@ export const PageHeader: React.FC<PageHeaderProps> = ({
     (resolvedFeature
       ? getFeatureBasePath(resolvedFeature).replace(/^\//, "")
       : routeSliceSegment || "");
-  const isOwner = activeWorkspace?.role === "owner";
-  const showOwnerGear = isOwner && !hideSliceSettings && Boolean(effectiveSliceId);
   const hasActions = Boolean(actions);
+
+  useRegisterShellDrawer(
+    hideSliceSettings
+      ? { hidden: true }
+      : {
+          sliceId: effectiveSliceId,
+          sliceLabel: effectiveSliceLabel,
+          sliceSlug: effectiveSliceSlug,
+          customSlot: sliceSettingsSlot,
+          title: `Configurações do Slice: ${effectiveSliceLabel} (Exclusivo Owner)`,
+          ariaLabel: `Configurações do Slice ${effectiveSliceLabel}`,
+        }
+  );
 
   return (
     <>
@@ -96,7 +97,7 @@ export const PageHeader: React.FC<PageHeaderProps> = ({
         )}
       </div>
 
-      {(hasActions || showOwnerGear) && (
+      {hasActions && (
         <div
           className={cn(
             "!mt-0 flex flex-wrap items-center justify-end gap-2 -mb-2",
@@ -104,35 +105,8 @@ export const PageHeader: React.FC<PageHeaderProps> = ({
           )}
         >
           {actions}
-          {showOwnerGear ? (
-            <button
-              type="button"
-              onClick={() => {
-                setHasOpenedSliceDrawer(true);
-                setIsSliceDrawerOpen(true);
-              }}
-              title={`Configurações do Slice: ${effectiveSliceLabel} (Exclusivo Owner)`}
-              aria-label={`Configurações do Slice ${effectiveSliceLabel}`}
-              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-border bg-card text-muted-foreground hover:text-primary hover:border-primary/40 transition-colors shadow-2xs"
-            >
-              <IconSettings size={16} stroke={1.8} />
-            </button>
-          ) : null}
         </div>
       )}
-
-      {showOwnerGear && (hasOpenedSliceDrawer || isSliceDrawerOpen) ? (
-        <React.Suspense fallback={null}>
-          <LazySliceSettingsDrawer
-            open={isSliceDrawerOpen}
-            onClose={() => setIsSliceDrawerOpen(false)}
-            sliceId={effectiveSliceId}
-            sliceLabel={effectiveSliceLabel}
-            sliceSlug={effectiveSliceSlug}
-            customSlot={sliceSettingsSlot}
-          />
-        </React.Suspense>
-      ) : null}
     </>
   );
 };
