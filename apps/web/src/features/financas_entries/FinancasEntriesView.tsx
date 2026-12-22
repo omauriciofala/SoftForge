@@ -158,6 +158,7 @@ export const FinancasEntriesView: React.FC = () => {
   const [partyLabelCache, setPartyLabelCache] = useState<Record<string, string>>({});
   const partySearchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [loading, setLoading] = useState(false);
+  const [printingPdf, setPrintingPdf] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [feedbackMsg, setFeedbackMsg] = useState<string | null>(null);
 
@@ -651,6 +652,61 @@ export const FinancasEntriesView: React.FC = () => {
     }
   };
 
+  const handlePrintPdf = async () => {
+    if (!workspaceId || printingPdf || rows.length === 0) return;
+    const popup = window.open("", "_blank");
+    setPrintingPdf(true);
+    setErrorMsg(null);
+    try {
+      const res = await AXIOS_INSTANCE.get(
+        `/api/v1/workspaces/${workspaceId}/financas/settlements/report.pdf`,
+        {
+          params: {
+            tab: activeTab,
+            period,
+            settlement_kind: settlementKind,
+            account_id: accountId || undefined,
+            category_id: categoryId || undefined,
+            cost_center_id: costCenterId || undefined,
+            party_id: partyId || undefined,
+            payment_method_id: paymentMethodId || undefined,
+            q: appliedSearch.trim() || undefined,
+          },
+          responseType: "blob",
+        }
+      );
+      const blob =
+        res.data instanceof Blob
+          ? res.data
+          : new Blob([res.data], { type: "application/pdf" });
+      const blobUrl = URL.createObjectURL(blob);
+      if (popup && !popup.closed) {
+        popup.location.href = blobUrl;
+      } else {
+        const fallback = window.open(blobUrl, "_blank", "noopener,noreferrer");
+        if (!fallback) {
+          const link = document.createElement("a");
+          link.href = blobUrl;
+          link.target = "_blank";
+          link.rel = "noopener noreferrer";
+          link.click();
+        }
+      }
+      window.setTimeout(() => URL.revokeObjectURL(blobUrl), 60_000);
+    } catch (err: any) {
+      if (popup && !popup.closed) {
+        popup.close();
+      }
+      setErrorMsg(
+        err?.response?.data?.detail ||
+          err?.response?.data?.message ||
+          "Não foi possível gerar o relatório PDF dos lançamentos."
+      );
+    } finally {
+      setPrintingPdf(false);
+    }
+  };
+
   const handleExportCsv = () => {
     const headers = [
       "Data",
@@ -832,12 +888,23 @@ export const FinancasEntriesView: React.FC = () => {
             type="button"
             variant="outline"
             size="sm"
-            onClick={() => window.print()}
-            title="Imprimir"
+            disabled={loading || printingPdf || rows.length === 0}
+            onClick={() => void handlePrintPdf()}
+            title={
+              rows.length === 0
+                ? "Nenhum lançamento para imprimir"
+                : printingPdf
+                  ? "Gerando relatório PDF..."
+                  : "Imprimir relatório (PDF)"
+            }
             aria-label="Imprimir"
             className="h-8 w-8 p-0"
           >
-            <IconPrinter size={15} />
+            {printingPdf ? (
+              <IconRefresh size={15} className="animate-spin" />
+            ) : (
+              <IconPrinter size={15} />
+            )}
           </Button>
           <Button
             type="button"
