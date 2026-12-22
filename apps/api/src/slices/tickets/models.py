@@ -10,6 +10,7 @@ from sqlalchemy import (
     Boolean,
     Date,
     DateTime,
+    Float,
     ForeignKey,
     Index,
     Integer,
@@ -150,6 +151,8 @@ class TicketsItem(Base):
         Index("ix_tickets_items_workspace_id", "workspace_id"),
         Index("ix_tickets_items_ws_status", "workspace_id", "status"),
         Index("ix_tickets_items_ws_protocol", "workspace_id", "protocol"),
+        Index("ix_tickets_items_ws_access_code", "workspace_id", "access_code"),
+        Index("ix_tickets_items_ws_legacy_id", "workspace_id", "legacy_id"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
@@ -157,6 +160,7 @@ class TicketsItem(Base):
         Uuid, ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False
     )
     protocol: Mapped[str] = mapped_column(String(40), nullable=False)
+    access_code: Mapped[str | None] = mapped_column(String(32), nullable=True)
     title: Mapped[str] = mapped_column(String(220), nullable=False)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     status: Mapped[str] = mapped_column(
@@ -187,13 +191,31 @@ class TicketsItem(Base):
     pop_b_depot_id: Mapped[uuid.UUID | None] = mapped_column(
         Uuid, ForeignKey("suprimentos_depots.id", ondelete="SET NULL"), nullable=True
     )
+    pop_a_point_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid, ForeignKey("tickets_pop_points.id", ondelete="SET NULL"), nullable=True
+    )
+    pop_b_point_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid, ForeignKey("tickets_pop_points.id", ondelete="SET NULL"), nullable=True
+    )
 
     city: Mapped[str | None] = mapped_column(String(120), nullable=True)
     state: Mapped[str | None] = mapped_column(String(10), nullable=True)
     address: Mapped[str | None] = mapped_column(String(240), nullable=True)
+    gps_lat: Mapped[str | None] = mapped_column(String(35), nullable=True)
+    gps_lng: Mapped[str | None] = mapped_column(String(35), nullable=True)
     facility_type: Mapped[str | None] = mapped_column(String(40), nullable=True)
     equipment_label: Mapped[str | None] = mapped_column(String(120), nullable=True)
     interface_label: Mapped[str | None] = mapped_column(String(80), nullable=True)
+
+    rfo_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    rfo_cause: Mapped[str | None] = mapped_column(Text, nullable=True)
+    rfo_tasks: Mapped[str | None] = mapped_column(Text, nullable=True)
+    rfo_date_start: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    rfo_date_end: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    rfo_date_validated: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    closing_description: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     external_protocols: Mapped[dict[str, Any]] = mapped_column(
         JSON, nullable=False, default=dict
@@ -202,6 +224,33 @@ class TicketsItem(Base):
     closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_by_name: Mapped[str | None] = mapped_column(String(160), nullable=True)
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    legacy_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    legacy_uuid: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, onupdate=_utcnow
+    )
+
+
+class TicketsEvidenceClassification(Base):
+    """Classificação de Evidência / Foto / Evento de Timeline (RDO)."""
+
+    __tablename__ = "tickets_evidence_classifications"
+    __table_args__ = (
+        Index("ix_tickets_evidence_classifications_workspace_id", "workspace_id"),
+        Index("ix_tickets_evidence_classifications_ws_legacy_id", "workspace_id", "legacy_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False
+    )
+    name: Mapped[str] = mapped_column(String(100), nullable=False)
+    color: Mapped[str] = mapped_column(String(24), nullable=False, default="#06064D")
+    icon: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    sort_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    legacy_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=_utcnow, onupdate=_utcnow
@@ -209,27 +258,47 @@ class TicketsItem(Base):
 
 
 class TicketsTimelineEvent(Base):
-    """Evento da Linha do Tempo de um Chamado."""
+    """Evento da Linha do Tempo de um Chamado, Acionamento ou Tarefa."""
 
     __tablename__ = "tickets_timeline_events"
     __table_args__ = (
         Index("ix_tickets_timeline_events_workspace_id", "workspace_id"),
         Index("ix_tickets_timeline_events_ticket_id", "ticket_id"),
+        Index("ix_tickets_timeline_events_field_occur_id", "field_occur_id"),
+        Index("ix_tickets_timeline_events_task_id", "task_id"),
+        Index(
+            "ix_tickets_timeline_events_ws_legacy",
+            "workspace_id",
+            "legacy_source",
+            "legacy_id",
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
     workspace_id: Mapped[uuid.UUID] = mapped_column(
         Uuid, ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False
     )
-    ticket_id: Mapped[uuid.UUID] = mapped_column(
-        Uuid, ForeignKey("tickets_items.id", ondelete="CASCADE"), nullable=False
+    ticket_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid, ForeignKey("tickets_items.id", ondelete="CASCADE"), nullable=True
+    )
+    field_occur_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid, ForeignKey("tickets_field_occurs.id", ondelete="CASCADE"), nullable=True
+    )
+    task_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid, ForeignKey("tickets_backoffice_tasks.id", ondelete="CASCADE"), nullable=True
     )
     event_type: Mapped[str] = mapped_column(
         String(32), nullable=False, default="COMMENT"
     )  # CREATED | COMMENT | STATUS_CHANGE | DISPATCH_OCCUR | CREATE_TASK | MATERIAL_APPLIED
     author_name: Mapped[str | None] = mapped_column(String(160), nullable=True)
     message: Mapped[str] = mapped_column(Text, nullable=False)
+    is_internal: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    evidence_classification_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid, ForeignKey("tickets_evidence_classifications.id", ondelete="SET NULL"), nullable=True
+    )
     metadata_json: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    legacy_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    legacy_source: Mapped[str | None] = mapped_column(String(24), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=_utcnow, onupdate=_utcnow
@@ -243,6 +312,7 @@ class TicketsBackofficeTask(Base):
     __table_args__ = (
         Index("ix_tickets_backoffice_tasks_workspace_id", "workspace_id"),
         Index("ix_tickets_backoffice_tasks_ticket_id", "ticket_id"),
+        Index("ix_tickets_backoffice_tasks_ws_legacy_id", "workspace_id", "legacy_id"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
@@ -274,6 +344,8 @@ class TicketsBackofficeTask(Base):
     due_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    legacy_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    legacy_uuid: Mapped[str | None] = mapped_column(String(36), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=_utcnow, onupdate=_utcnow
@@ -288,6 +360,7 @@ class TicketsFieldOccur(Base):
         Index("ix_tickets_field_occurs_workspace_id", "workspace_id"),
         Index("ix_tickets_field_occurs_ticket_id", "ticket_id"),
         Index("ix_tickets_field_occurs_ws_stage", "workspace_id", "stage"),
+        Index("ix_tickets_field_occurs_ws_legacy_id", "workspace_id", "legacy_id"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
@@ -295,6 +368,7 @@ class TicketsFieldOccur(Base):
         Uuid, ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False
     )
     protocol: Mapped[str] = mapped_column(String(40), nullable=False)
+    access_code: Mapped[str | None] = mapped_column(String(32), nullable=True)
     ticket_id: Mapped[uuid.UUID | None] = mapped_column(
         Uuid, ForeignKey("tickets_items.id", ondelete="SET NULL"), nullable=True
     )
@@ -333,7 +407,49 @@ class TicketsFieldOccur(Base):
     applied_materials: Mapped[list[dict[str, Any]]] = mapped_column(
         JSON, nullable=False, default=list
     )
+    worker_allocations: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSON, nullable=False, default=list
+    )
     rfo_summary: Mapped[str | None] = mapped_column(Text, nullable=True)
+    legacy_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    legacy_uuid: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, onupdate=_utcnow
+    )
+
+
+class TicketsAppliedService(Base):
+    """Serviço LPU / Mão de Obra aplicado em um Chamado (faturamento empresa & técnico)."""
+
+    __tablename__ = "tickets_applied_services"
+    __table_args__ = (
+        Index("ix_tickets_applied_services_workspace_id", "workspace_id"),
+        Index("ix_tickets_applied_services_ticket_id", "ticket_id"),
+        Index("ix_tickets_applied_services_ws_legacy_id", "workspace_id", "legacy_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False
+    )
+    ticket_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("tickets_items.id", ondelete="CASCADE"), nullable=False
+    )
+    service_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid, ForeignKey("suprimentos_services.id", ondelete="SET NULL"), nullable=True
+    )
+    worker_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid, ForeignKey("pessoas_workers.id", ondelete="SET NULL"), nullable=True
+    )
+    service_code: Mapped[str | None] = mapped_column(String(60), nullable=True)
+    service_description: Mapped[str] = mapped_column(String(300), nullable=False)
+    quantity: Mapped[float] = mapped_column(Float, nullable=False, default=1.0)
+    company_price: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    worker_price: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    is_cable_launch: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    add_worker: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    legacy_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=_utcnow, onupdate=_utcnow

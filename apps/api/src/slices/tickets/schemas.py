@@ -159,10 +159,92 @@ class TicketsTaskTemplateRead(TicketsTaskTemplateBase):
     updated_at: datetime
 
 
+class TicketsEvidenceClassificationBase(BaseModel):
+    name: str = Field(..., min_length=1, max_length=100)
+    color: str = Field(default="#06064D", max_length=24)
+    icon: str | None = Field(default=None, max_length=50)
+    sort_order: int = 0
+    is_active: bool = True
+    legacy_id: int | None = None
+
+
+class TicketsEvidenceClassificationCreate(TicketsEvidenceClassificationBase):
+    pass
+
+
+class TicketsEvidenceClassificationUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=100)
+    color: str | None = Field(default=None, max_length=24)
+    icon: str | None = Field(default=None, max_length=50)
+    sort_order: int | None = None
+    is_active: bool | None = None
+    legacy_id: int | None = None
+
+
+class TicketsEvidenceClassificationRead(TicketsEvidenceClassificationBase):
+    model_config = ConfigDict(from_attributes=True)
+    id: uuid.UUID
+    workspace_id: uuid.UUID
+    created_at: datetime
+    updated_at: datetime
+
+
+class TicketsAppliedServiceCreate(BaseModel):
+    service_id: uuid.UUID | None = None
+    worker_id: uuid.UUID | None = None
+    service_code: str | None = Field(default=None, max_length=60)
+    service_description: str | None = Field(default=None, max_length=300)
+    quantity: float = Field(default=1.0, gt=0)
+    company_price: float | None = Field(default=None, ge=0)
+    worker_price: float | None = Field(default=None, ge=0)
+    is_cable_launch: bool = False
+    add_worker: bool = True
+    legacy_id: int | None = None
+
+
+class TicketsAppliedServiceUpdate(BaseModel):
+    service_id: uuid.UUID | None = None
+    worker_id: uuid.UUID | None = None
+    service_code: str | None = Field(default=None, max_length=60)
+    service_description: str | None = Field(default=None, max_length=300)
+    quantity: float | None = Field(default=None, gt=0)
+    company_price: float | None = Field(default=None, ge=0)
+    worker_price: float | None = Field(default=None, ge=0)
+    is_cable_launch: bool | None = None
+    add_worker: bool | None = None
+    legacy_id: int | None = None
+
+
+class TicketsAppliedServiceRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: uuid.UUID
+    workspace_id: uuid.UUID
+    ticket_id: uuid.UUID
+    service_id: uuid.UUID | None = None
+    service_name: str | None = None
+    worker_id: uuid.UUID | None = None
+    worker_name: str | None = None
+    service_code: str | None = None
+    service_description: str
+    quantity: float = 1.0
+    company_price: float = 0.0
+    worker_price: float = 0.0
+    total_company: float = 0.0
+    total_worker: float = 0.0
+    is_cable_launch: bool = False
+    add_worker: bool = True
+    legacy_id: int | None = None
+    created_at: datetime
+    updated_at: datetime
+
+
 class TicketsTimelineEventCreate(BaseModel):
     event_type: str = "COMMENT"
     author_name: str | None = None
     message: str
+    is_internal: bool = False
+    evidence_classification_id: uuid.UUID | None = None
+    attachments: list[dict[str, Any]] = Field(default_factory=list)
     metadata_json: dict[str, Any] = Field(default_factory=dict)
 
 
@@ -170,16 +252,24 @@ class TicketsTimelineEventRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: uuid.UUID
     workspace_id: uuid.UUID
-    ticket_id: uuid.UUID
+    ticket_id: uuid.UUID | None = None
+    field_occur_id: uuid.UUID | None = None
+    task_id: uuid.UUID | None = None
     event_type: str
     author_name: str | None = None
     message: str
+    is_internal: bool = False
+    evidence_classification_id: uuid.UUID | None = None
+    evidence_classification_name: str | None = None
+    evidence_classification_color: str | None = None
+    attachments: list[dict[str, Any]] = Field(default_factory=list)
     metadata_json: dict[str, Any] = Field(default_factory=dict)
     created_at: datetime
 
 
 class TicketsItemCreate(BaseModel):
     protocol: str | None = None
+    access_code: str | None = Field(default=None, max_length=32)
     title: str
     description: str | None = None
     status: str = "OPEN"
@@ -191,12 +281,23 @@ class TicketsItemCreate(BaseModel):
     assigned_person_id: uuid.UUID | None = None
     pop_a_depot_id: uuid.UUID | None = None
     pop_b_depot_id: uuid.UUID | None = None
+    pop_a_point_id: uuid.UUID | None = None
+    pop_b_point_id: uuid.UUID | None = None
     city: str | None = None
     state: str | None = None
     address: str | None = None
+    gps_lat: str | None = Field(default=None, max_length=35)
+    gps_lng: str | None = Field(default=None, max_length=35)
     facility_type: str | None = None
     equipment_label: str | None = None
     interface_label: str | None = None
+    rfo_reason: str | None = None
+    rfo_cause: str | None = None
+    rfo_tasks: str | None = None
+    rfo_date_start: datetime | None = None
+    rfo_date_end: datetime | None = None
+    rfo_date_validated: datetime | None = None
+    closing_description: str | None = None
     external_protocols: dict[str, Any] = Field(default_factory=dict)
     sla_due_at: datetime | None = None
     notes: str | None = None
@@ -206,6 +307,7 @@ class TicketsItemCreate(BaseModel):
 
 
 class TicketsItemUpdate(BaseModel):
+    access_code: str | None = Field(default=None, max_length=32)
     title: str | None = None
     description: str | None = None
     status: str | None = None
@@ -217,12 +319,23 @@ class TicketsItemUpdate(BaseModel):
     assigned_person_id: uuid.UUID | None = None
     pop_a_depot_id: uuid.UUID | None = None
     pop_b_depot_id: uuid.UUID | None = None
+    pop_a_point_id: uuid.UUID | None = None
+    pop_b_point_id: uuid.UUID | None = None
     city: str | None = None
     state: str | None = None
     address: str | None = None
+    gps_lat: str | None = Field(default=None, max_length=35)
+    gps_lng: str | None = Field(default=None, max_length=35)
     facility_type: str | None = None
     equipment_label: str | None = None
     interface_label: str | None = None
+    rfo_reason: str | None = None
+    rfo_cause: str | None = None
+    rfo_tasks: str | None = None
+    rfo_date_start: datetime | None = None
+    rfo_date_end: datetime | None = None
+    rfo_date_validated: datetime | None = None
+    closing_description: str | None = None
     external_protocols: dict[str, Any] | None = None
     sla_due_at: datetime | None = None
     notes: str | None = None
@@ -233,6 +346,7 @@ class TicketsItemRead(BaseModel):
     id: uuid.UUID
     workspace_id: uuid.UUID
     protocol: str
+    access_code: str | None = None
     title: str
     description: str | None = None
     status: str
@@ -251,19 +365,38 @@ class TicketsItemRead(BaseModel):
     pop_a_name: str | None = None
     pop_b_depot_id: uuid.UUID | None = None
     pop_b_name: str | None = None
+    pop_a_point_id: uuid.UUID | None = None
+    pop_a_point_name: str | None = None
+    pop_b_point_id: uuid.UUID | None = None
+    pop_b_point_name: str | None = None
     city: str | None = None
     state: str | None = None
     address: str | None = None
+    gps_lat: str | None = None
+    gps_lng: str | None = None
     facility_type: str | None = None
     equipment_label: str | None = None
     interface_label: str | None = None
+    rfo_reason: str | None = None
+    rfo_cause: str | None = None
+    rfo_tasks: str | None = None
+    rfo_date_start: datetime | None = None
+    rfo_date_end: datetime | None = None
+    rfo_date_validated: datetime | None = None
+    closing_description: str | None = None
     external_protocols: dict[str, Any] = Field(default_factory=dict)
     sla_due_at: datetime | None = None
     closed_at: datetime | None = None
     created_by_name: str | None = None
     notes: str | None = None
+    legacy_id: int | None = None
+    legacy_uuid: str | None = None
     occurs_count: int = 0
     tasks_count: int = 0
+    applied_services_count: int = 0
+    applied_services_total_company: float = 0.0
+    applied_services_total_worker: float = 0.0
+    attachments_count: int = 0
     timeline: list[TicketsTimelineEventRead] = Field(default_factory=list)
     created_at: datetime
     updated_at: datetime
@@ -319,12 +452,16 @@ class TicketsBackofficeTaskRead(BaseModel):
     due_date: date | None = None
     completed_at: datetime | None = None
     notes: str | None = None
+    legacy_id: int | None = None
+    legacy_uuid: str | None = None
+    timeline: list[TicketsTimelineEventRead] = Field(default_factory=list)
     created_at: datetime
     updated_at: datetime
 
 
 class TicketsFieldOccurCreate(BaseModel):
     protocol: str | None = None
+    access_code: str | None = Field(default=None, max_length=32)
     ticket_id: uuid.UUID | None = None
     title: str
     description: str | None = None
@@ -337,10 +474,12 @@ class TicketsFieldOccurCreate(BaseModel):
     state: str | None = None
     address: str | None = None
     is_fast_dispatch: bool = False
+    worker_allocations: list[dict[str, Any]] = Field(default_factory=list)
     rfo_summary: str | None = None
 
 
 class TicketsFieldOccurUpdate(BaseModel):
+    access_code: str | None = Field(default=None, max_length=32)
     ticket_id: uuid.UUID | None = None
     title: str | None = None
     description: str | None = None
@@ -354,6 +493,7 @@ class TicketsFieldOccurUpdate(BaseModel):
     address: str | None = None
     is_fast_dispatch: bool | None = None
     cancel_reason: str | None = None
+    worker_allocations: list[dict[str, Any]] | None = None
     rfo_summary: str | None = None
 
 
@@ -370,6 +510,7 @@ class TicketsFieldOccurRead(BaseModel):
     id: uuid.UUID
     workspace_id: uuid.UUID
     protocol: str
+    access_code: str | None = None
     ticket_id: uuid.UUID | None = None
     ticket_protocol: str | None = None
     title: str
@@ -392,7 +533,11 @@ class TicketsFieldOccurRead(BaseModel):
     closed_at: datetime | None = None
     cancel_reason: str | None = None
     applied_materials: list[dict[str, Any]] = Field(default_factory=list)
+    worker_allocations: list[dict[str, Any]] = Field(default_factory=list)
     rfo_summary: str | None = None
+    legacy_id: int | None = None
+    legacy_uuid: str | None = None
+    timeline: list[TicketsTimelineEventRead] = Field(default_factory=list)
     created_at: datetime
     updated_at: datetime
 
@@ -435,6 +580,7 @@ class TicketsRefOption(BaseModel):
     is_customer: bool = False
     is_requester: bool = False
     requester_person_id: uuid.UUID | None = None
+    extra: dict[str, Any] = Field(default_factory=dict)
 
 
 class TicketsBootstrapResponse(BaseModel):
@@ -444,12 +590,54 @@ class TicketsBootstrapResponse(BaseModel):
     channels: list[TicketsChannelRead]
     status_configs: list[TicketsStatusConfigRead]
     task_templates: list[TicketsTaskTemplateRead]
+    evidence_classifications: list[TicketsEvidenceClassificationRead] = Field(default_factory=list)
     tickets: list[TicketsItemRead]
     tasks: list[TicketsBackofficeTaskRead]
     field_occurs: list[TicketsFieldOccurRead]
     persons: list[TicketsRefOption]
     depots: list[TicketsRefOption]
     materials: list[TicketsRefOption]
+    pop_points: list[TicketsRefOption] = Field(default_factory=list)
+    lpu_services: list[TicketsRefOption] = Field(default_factory=list)
+
+
+class TicketsRdoAttachmentItem(BaseModel):
+    id: str
+    filename: str
+    content_type: str | None = None
+    file_size_bytes: int | None = None
+    url: str | None = None
+    source: str = "storage"
+    caption: str | None = None
+    sender_name: str | None = None
+    occurred_at: datetime | None = None
+    evidence_classification_name: str | None = None
+    evidence_classification_color: str | None = None
+
+
+class TicketsRdoMaterialItem(BaseModel):
+    material_id: str | None = None
+    code: str | None = None
+    name: str
+    quantity: float = 0.0
+    serial_number: str | None = None
+    notes: str | None = None
+    occur_protocol: str | None = None
+    applied_at: str | None = None
+
+
+class TicketsRdoReportResponse(BaseModel):
+    ticket: TicketsItemRead
+    occurs: list[TicketsFieldOccurRead] = Field(default_factory=list)
+    tasks: list[TicketsBackofficeTaskRead] = Field(default_factory=list)
+    timeline: list[TicketsTimelineEventRead] = Field(default_factory=list)
+    applied_services: list[TicketsAppliedServiceRead] = Field(default_factory=list)
+    materials: list[TicketsRdoMaterialItem] = Field(default_factory=list)
+    attachments: list[TicketsRdoAttachmentItem] = Field(default_factory=list)
+    total_company_services: float = 0.0
+    total_worker_services: float = 0.0
+    is_public_view: bool = False
+    generated_at: datetime
 
 
 # =============================================================================
