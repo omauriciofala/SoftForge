@@ -1,4 +1,5 @@
 import type React from "react";
+export { slugifyIdentifier } from "@/lib/utils";
 
 export interface AuxiliaryStringListDefinition {
   paramKey: string;
@@ -86,20 +87,16 @@ interface SettingsModuleExports {
   default?: SliceSettingsContribution | SliceSettingsContribution[];
 }
 
-export function slugifyIdentifier(raw: string): string {
-  return raw
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "_")
-    .replace(/^_+|_+$/g, "");
-}
-
 const settingsModules = import.meta.glob<SettingsModuleExports>("./*/settings.tsx", {
   eager: true,
 });
 
-const REGISTERED_CONTRIBUTIONS: SliceSettingsContribution[] = (() => {
+let cachedContributions: SliceSettingsContribution[] | null = null;
+
+function loadRegisteredContributions(): SliceSettingsContribution[] {
+  if (cachedContributions !== null) {
+    return cachedContributions;
+  }
   const list: SliceSettingsContribution[] = [];
   const sortedPaths = Object.keys(settingsModules).sort();
   for (const modPath of sortedPaths) {
@@ -112,11 +109,12 @@ const REGISTERED_CONTRIBUTIONS: SliceSettingsContribution[] = (() => {
       list.push(exported);
     }
   }
+  cachedContributions = list;
   return list;
-})();
+}
 
 export function getRegisteredSettingsContributions(): readonly SliceSettingsContribution[] {
-  return REGISTERED_CONTRIBUTIONS;
+  return loadRegisteredContributions();
 }
 
 function matchesContribution(
@@ -134,8 +132,9 @@ function matchesContribution(
 
 export function resolveSliceSettings(
   sliceId: string,
-  contributions: readonly SliceSettingsContribution[] = REGISTERED_CONTRIBUTIONS
+  contributions?: readonly SliceSettingsContribution[]
 ): ResolvedSliceSettings {
+  const activeContributions = contributions ?? getRegisteredSettingsContributions();
   const resolved: ResolvedSliceSettings = {
     auxiliaryRoutes: [],
     auxiliaryLists: [],
@@ -154,7 +153,7 @@ export function resolveSliceSettings(
   const seenPresets = new Set<string>();
   const seenLinks = new Set<string>();
 
-  for (const c of contributions) {
+  for (const c of activeContributions) {
     if (!matchesContribution(c, sliceId)) continue;
 
     if (c.auxiliaryRoutes) {
