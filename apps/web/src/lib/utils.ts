@@ -76,3 +76,12 @@ export function resolveDevelopmentEnvironmentUrl(
   const safeProtocol = rawProtocol === "http:" ? "http:" : "https:";
   return `${safeProtocol}//dev-${host}`;
 }
+
+export function slugifyIdentifier(raw: string): string {
+  return raw
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "");
+}

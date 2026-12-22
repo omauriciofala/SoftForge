@@ -14,12 +14,12 @@ import {
 } from "@tabler/icons-react";
 import { Button } from "@/components/ui/button";
 import { ClearableInput } from "@/components/ui/clearable-input";
-import {
-  slugifyIdentifier,
-  type AuxiliaryPageRouteLink,
-  type SliceSettingsContribution,
-  type SliceSettingsRenderContext,
+import type {
+  AuxiliaryPageRouteLink,
+  SliceSettingsContribution,
+  SliceSettingsRenderContext,
 } from "@/features/settings-registry";
+import { slugifyIdentifier } from "@/lib/utils";
 
 const CONVERSA_AUXILIARY_ROUTES: AuxiliaryPageRouteLink[] = [
   {
