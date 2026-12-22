@@ -505,3 +505,20 @@ async def update_workspace_base(
 
     await session.flush()
     return serialize_base(base)
+
+
+async def list_active_base_domains(session: AsyncSession) -> set[str]:
+    """Lista todos os hostnames configurados em bases Legendários ativas."""
+    rows = (
+        await session.execute(
+            select(LegendarioBase.domains).where(LegendarioBase.ativo.is_(True))
+        )
+    ).scalars().all()
+    domains: set[str] = set()
+    for raw_list in rows:
+        if isinstance(raw_list, list):
+            for item in raw_list:
+                cleaned = _clean_hostname(str(item))
+                if cleaned:
+                    domains.add(cleaned)
+    return domains

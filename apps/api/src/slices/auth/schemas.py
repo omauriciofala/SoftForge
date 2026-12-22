@@ -133,6 +133,12 @@ class OAuthAuthorizeResponse(BaseModel):
     provider: str = Field(..., description="Nome do provedor (google, github)")
 
 
+class OAuthExchangeRequest(BaseModel):
+    """Schema para troca de ticket OAuth one-time por tokens first-party."""
+
+    ticket: str = Field(..., min_length=16, max_length=256)
+
+
 class OAuthCallbackResponse(BaseModel):
     """Schema retornado após autenticação social bem-sucedida."""
 

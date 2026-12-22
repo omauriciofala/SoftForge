@@ -102,6 +102,7 @@ class Settings(BaseSettings):
     GOOGLE_CLIENT_SECRET: str = ""
     GITHUB_CLIENT_ID: str = ""
     GITHUB_CLIENT_SECRET: str = ""
+    OAUTH_ALLOWED_RETURN_HOSTS: str = ""
 
     # Conta Azul API v2 (ToolBox)
     CONTA_AZUL_CLIENT_ID: str = ""
