@@ -33,6 +33,22 @@ const RECURRENCE_TYPE_OPTIONS: SearchableOption[] = [
   { value: "recurring", label: "Recorrente Fixo" },
 ];
 
+function formatPartyOption(p: any): SearchableOption {
+  const label = String(p.display_name || p.trade_name || p.name || "").trim();
+  const roleParts: string[] = [];
+  if (p.is_customer) roleParts.push("Cliente");
+  if (p.is_supplier) roleParts.push("Fornecedor");
+  if (roleParts.length === 0 && p.source === "person") roleParts.push("Pessoa");
+  const subtitleParts: string[] = [];
+  if (p.document) subtitleParts.push(String(p.document));
+  if (roleParts.length > 0) subtitleParts.push(roleParts.join(" · "));
+  return {
+    value: String(p.id),
+    label,
+    subtitle: subtitleParts.length > 0 ? subtitleParts.join(" · ") : undefined,
+  };
+}
+
 const FREQUENCY_OPTIONS: SearchableOption[] = [
   { value: "monthly", label: "Mensal" },
   { value: "weekly", label: "Semanal" },
@@ -144,6 +160,10 @@ export const FinancasEntriesWorkspace: React.FC<FinancasEntriesWorkspaceProps> =
   );
   const [loading, setLoading] = useState(false);
   const [payload, setPayload] = useState<any | null>(null);
+  const [remoteParties, setRemoteParties] = useState<any[] | null>(null);
+  const [partySearchLoading, setPartySearchLoading] = useState(false);
+  const [partyLabelCache, setPartyLabelCache] = useState<Record<string, string>>({});
+  const partySearchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
 
   // Formulário de Título (Novo / Editar)
@@ -209,6 +229,17 @@ export const FinancasEntriesWorkspace: React.FC<FinancasEntriesWorkspaceProps> =
         `/api/v1/workspaces/${activeWorkspace.id}/financas/entries?${params.toString()}`
       );
       setPayload(res.data);
+      const initialParties = res.data?.deps?.parties || [];
+      if (initialParties.length > 0) {
+        setPartyLabelCache((prev) => {
+          const next = { ...prev };
+          for (const p of initialParties) {
+            const label = String(p.display_name || p.trade_name || p.name || "").trim();
+            if (label) next[String(p.id)] = label;
+          }
+          return next;
+        });
+      }
     } catch (err) {
       console.error("Erro ao carregar títulos:", err);
     } finally {
@@ -299,6 +330,12 @@ export const FinancasEntriesWorkspace: React.FC<FinancasEntriesWorkspaceProps> =
     setDescription(row.description || "");
     setDocumentNumber(row.document_number || "");
     setPartyId(row.party_id || "");
+    if (row.party_id && row.party_name) {
+      setPartyLabelCache((prev) => ({
+        ...prev,
+        [String(row.party_id)]: String(row.party_name),
+      }));
+    }
     setCategoryId(row.category_id || "");
     setCostCenterId(row.cost_center_id || "");
     setAccountId(row.account_id || "");
@@ -686,15 +723,58 @@ export const FinancasEntriesWorkspace: React.FC<FinancasEntriesWorkspaceProps> =
     open_count: 0,
   };
 
+  const handlePartySearchChange = useCallback(
+    (q: string) => {
+      if (partySearchTimerRef.current) {
+        clearTimeout(partySearchTimerRef.current);
+        partySearchTimerRef.current = null;
+      }
+      const trimmed = q.trim();
+      if (!trimmed || !activeWorkspace) {
+        setRemoteParties(null);
+        setPartySearchLoading(false);
+        return;
+      }
+      setPartySearchLoading(true);
+      partySearchTimerRef.current = setTimeout(async () => {
+        try {
+          const res = await AXIOS_INSTANCE.get(
+            `/api/v1/workspaces/${activeWorkspace.id}/financas/parties`,
+            { params: { q: trimmed } }
+          );
+          const list = Array.isArray(res.data) ? res.data : [];
+          setRemoteParties(list);
+          if (list.length > 0) {
+            setPartyLabelCache((prev) => {
+              const next = { ...prev };
+              for (const p of list) {
+                const label = String(p.display_name || p.trade_name || p.name || "").trim();
+                if (label) next[String(p.id)] = label;
+              }
+              return next;
+            });
+          }
+        } catch (err) {
+          console.error("Erro ao buscar pessoas:", err);
+        } finally {
+          setPartySearchLoading(false);
+        }
+      }, 250);
+    },
+    [activeWorkspace]
+  );
+
+  useEffect(() => {
+    return () => {
+      if (partySearchTimerRef.current) {
+        clearTimeout(partySearchTimerRef.current);
+      }
+    };
+  }, []);
+
   const partyOptions: SearchableOption[] = useMemo(
-    () => [
-      { value: "", label: isPayable ? "Selecionar Fornecedor..." : "Selecionar Cliente..." },
-      ...parties.map((p) => ({
-        value: String(p.id),
-        label: `${p.display_name}${p.document ? ` (${p.document})` : ""}`,
-      })),
-    ],
-    [parties, isPayable]
+    () => (remoteParties ?? parties).map(formatPartyOption),
+    [remoteParties, parties]
   );
 
   const accountOptions: SearchableOption[] = useMemo(
@@ -777,10 +857,13 @@ export const FinancasEntriesWorkspace: React.FC<FinancasEntriesWorkspaceProps> =
     }
 
     if (partyFilter !== "all") {
+      const opt = partyOptions.find((item) => item.value === String(partyFilter));
       const p = parties.find((item: any) => String(item.id) === String(partyFilter));
       chips.push({
         key: "party",
-        label: `${isPayable ? "Fornecedor" : "Cliente"}: ${p ? p.display_name : partyFilter}`,
+        label: `${isPayable ? "Fornecedor" : "Cliente"}: ${
+          opt?.label || p?.display_name || partyLabelCache[partyFilter] || partyFilter
+        }`,
         onClear: () => setPartyFilter("all"),
       });
     }
@@ -834,6 +917,8 @@ export const FinancasEntriesWorkspace: React.FC<FinancasEntriesWorkspaceProps> =
     statusTab,
     statusLabels,
     partyFilter,
+    partyOptions,
+    partyLabelCache,
     parties,
     isPayable,
     categoryFilter,
@@ -1073,7 +1158,11 @@ export const FinancasEntriesWorkspace: React.FC<FinancasEntriesWorkspaceProps> =
                     options={partyOptions}
                     value={partyId}
                     onChange={setPartyId}
-                    placeholder="Selecionar pessoa..."
+                    onSearchChange={handlePartySearchChange}
+                    loading={partySearchLoading}
+                    selectedLabel={partyId ? partyLabelCache[partyId] : undefined}
+                    placeholder={isPayable ? "Selecionar Fornecedor..." : "Selecionar Cliente..."}
+                    searchPlaceholder="Buscar em Pessoas (nome ou CPF/CNPJ)..."
                   />
                 </div>
 
@@ -1750,21 +1839,19 @@ export const FinancasEntriesWorkspace: React.FC<FinancasEntriesWorkspaceProps> =
               <label className="text-xs font-normal text-muted-foreground">
                 {isPayable ? "Fornecedor / Favorecido" : "Cliente / Pagador"}
               </label>
-              <select
-                value={partyFilter}
-                onChange={(e) => setPartyFilter(e.target.value)}
-                className="w-full h-8 px-2.5 text-xs font-medium rounded-lg border border-input bg-background text-foreground focus:outline-none focus:border-primary"
-              >
-                <option value="all">
-                  {isPayable ? "Todos os fornecedores" : "Todos os clientes"}
-                </option>
-                {parties.map((p: any) => (
-                  <option key={p.id} value={String(p.id)}>
-                    {p.display_name}
-                    {p.document ? ` (${p.document})` : ""}
-                  </option>
-                ))}
-              </select>
+              <SearchableSelect
+                options={partyOptions}
+                value={partyFilter === "all" ? "" : partyFilter}
+                onChange={(val) => setPartyFilter(val || "all")}
+                onSearchChange={handlePartySearchChange}
+                loading={partySearchLoading}
+                selectedLabel={
+                  partyFilter !== "all" ? partyLabelCache[partyFilter] : undefined
+                }
+                placeholder={isPayable ? "Todos os fornecedores" : "Todos os clientes"}
+                searchPlaceholder="Buscar em Pessoas (nome ou CPF/CNPJ)..."
+                triggerClassName="h-8 rounded-lg"
+              />
             </div>
 
             {/* Natureza Financeira (Categoria) */}

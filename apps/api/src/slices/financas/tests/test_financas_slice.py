@@ -897,5 +897,65 @@ async def test_financas_parties_searches_pessoas_and_provisions_on_settlement(
     assert after_rows[0]["party_name"].upper() == "MARIA SILVA CONSULTORIA"
 
 
+@pytest.mark.asyncio
+async def test_financas_entries_filter_and_create_with_pessoas_person(
+    client: AsyncClient,
+) -> None:
+    workspace_id, headers = await _setup_workspace(client)
+
+    person_resp = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/pessoas/items",
+        json={
+            "name": "Sabino Transportes",
+            "person_type": "PJ",
+            "doc_num": "33.291.380/0001-01",
+            "is_contact": True,
+        },
+        headers=headers,
+    )
+    assert person_resp.status_code == 200
+    person_id = person_resp.json()["id"]
+
+    # Filtrar antes de existir título/party retorna 200 com rows=[] (sem erro SQL)
+    empty_resp = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/financas/entries?entry_type=payable&party_id={person_id}&period=all",
+        headers=headers,
+    )
+    assert empty_resp.status_code == 200
+    assert empty_resp.json()["rows"] == []
+
+    acc_resp = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/financas/accounts",
+        json={"name": "Conta Principal", "account_type": "checking", "initial_balance": 1500.0},
+        headers=headers,
+    )
+    assert acc_resp.status_code == 200
+    acc_id = acc_resp.json()["id"]
+
+    create_resp = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/financas/entries",
+        json={
+            "entry_type": "payable",
+            "description": "Frete Belém",
+            "original_amount": 200.0,
+            "due_date": "2026-12-20",
+            "account_id": acc_id,
+            "party_id": person_id,
+        },
+        headers=headers,
+    )
+    assert create_resp.status_code == 200
+
+    after_resp = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/financas/entries?entry_type=payable&party_id={person_id}&period=all",
+        headers=headers,
+    )
+    assert after_resp.status_code == 200
+    rows = after_resp.json()["rows"]
+    assert len(rows) == 1
+    assert rows[0]["description"] == "Frete Belém"
+    assert rows[0]["party_name"].upper() == "SABINO TRANSPORTES"
+
+
 
 

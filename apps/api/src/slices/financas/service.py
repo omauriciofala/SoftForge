@@ -2533,7 +2533,7 @@ async def list_entries(
         if resolved_party:
             stmt = stmt.where(FinancasEntry.party_id == resolved_party.id)
         else:
-            stmt = stmt.where(FinancasSettlement.id.is_(None))
+            stmt = stmt.where(FinancasEntry.id.is_(None))
     if q and q.strip():
         like = f"%{q.strip()}%"
         stmt = stmt.where(
@@ -2645,16 +2645,19 @@ async def create_entry(
         await _assert_leaf_category(db, workspace_id, payload.category_id)
     entry_type = "receivable" if payload.entry_type == "receivable" else "payable"
 
+    resolved_party_id: uuid.UUID | None = None
     party_name = (payload.party_name or "").strip() or None
     party_document = (payload.party_document or "").strip() or None
     if payload.party_id:
-        party = await db.scalar(
-            select(FinancasParty).where(
-                FinancasParty.id == payload.party_id,
-                FinancasParty.workspace_id == workspace_id,
-            )
+        party = await _resolve_party_or_person(
+            db,
+            workspace_id,
+            payload.party_id,
+            provision_if_missing=True,
+            entry_type=entry_type,
         )
         if party:
+            resolved_party_id = party.id
             party_name = party.trade_name or party.name
             party_document = party.document
             if entry_type == "payable" and not party.is_supplier:
@@ -2717,7 +2720,7 @@ async def create_entry(
             entry_type=entry_type,
             description=item_desc,
             document_number=(payload.document_number or "").strip() or None,
-            party_id=payload.party_id,
+            party_id=resolved_party_id,
             party_name=party_name,
             party_document=party_document,
             category_id=entry_category_id,
@@ -3458,7 +3461,7 @@ async def list_settlements(
         if resolved_party:
             stmt = stmt.where(FinancasEntry.party_id == resolved_party.id)
         else:
-            stmt = stmt.where(FinancasSettlement.id.is_(None))
+            stmt = stmt.where(FinancasEntry.id.is_(None))
     if payment_method_id:
         stmt = stmt.where(FinancasSettlement.payment_method_id == payment_method_id)
     if q and q.strip():
