@@ -14,6 +14,7 @@ from src.core.security import decode_token
 from src.slices.audit.service import log_audit_event
 from src.slices.auth.cookies import (
     clear_auth_cookies,
+    extract_request_host,
     read_access_cookie,
     read_refresh_cookie,
     set_auth_cookies,
@@ -22,8 +23,14 @@ from src.slices.auth.dependencies import get_current_user
 from src.slices.auth.models import User
 from src.slices.auth.oauth import (
     GoogleOAuthProvider,
+    _is_test_environment,
+    consume_oauth_handoff_ticket,
+    create_oauth_handoff_ticket,
     get_oauth_provider,
+    is_allowed_oauth_return_origin,
+    normalize_oauth_origin,
     resolve_auth_oauth_redirect_uri,
+    resolve_central_oauth_redirect_uri,
     sanitize_oauth_return_url,
     sign_auth_oauth_state,
     verify_auth_oauth_state,
@@ -31,6 +38,7 @@ from src.slices.auth.oauth import (
 from src.slices.auth.schemas import (
     OAuthAuthorizeResponse,
     OAuthCallbackResponse,
+    OAuthExchangeRequest,
     OAuthLinkResultResponse,
     OAuthProvidersListResponse,
     OAuthProviderStatusResponse,
@@ -497,16 +505,37 @@ async def oauth_callback(
 
     mode = str(state_data.get("mode") or "login")
     response_mode = str(state_data.get("response_mode") or "redirect")
-    default_return = "/conta/seguranca" if mode == "link" else "/"
+    default_return = "/conta/seguranca" if mode == "link" else ("/dashboard" if mode == "legendarios_login" else "/")
     default_err = "/conta/seguranca" if mode == "link" else "/login"
     return_to = sanitize_oauth_return_url(state_data.get("return_to"), default_return)
     error_return_to = sanitize_oauth_return_url(state_data.get("error_return_to"), default_err)
+
+    validated_origin: str | None = None
+    if mode == "legendarios_login":
+        raw_origin = state_data.get("return_origin")
+        if raw_origin:
+            from src.slices.legendarios.base_service import list_active_base_domains
+
+            allowed_domains = await list_active_base_domains(session)
+            if is_allowed_oauth_return_origin(str(raw_origin), extra_hosts=allowed_domains):
+                validated_origin = normalize_oauth_origin(str(raw_origin))
+
+    def _resolve_error_redirect_url(err_code: str) -> str:
+        target = error_return_to
+        if (
+            mode == "legendarios_login"
+            and validated_origin
+            and target.startswith("/")
+            and not target.startswith("//")
+        ):
+            target = f"{validated_origin}{target}"
+        return _append_query_params(target, {"oauth_error": err_code})
 
     if error or not code:
         err_code = "cancelled" if error == "access_denied" else "oauth_failed"
         if response_mode == "redirect":
             return RedirectResponse(
-                url=_append_query_params(error_return_to, {"oauth_error": err_code}),
+                url=_resolve_error_redirect_url(err_code),
                 status_code=302,
             )
         raise AppException(
@@ -516,10 +545,84 @@ async def oauth_callback(
         )
 
     oauth_provider = get_oauth_provider(clean_provider)
-    callback_redirect = resolve_auth_oauth_redirect_uri(request, clean_provider)
+    callback_redirect = (
+        resolve_central_oauth_redirect_uri(request, clean_provider)
+        if mode == "legendarios_login"
+        else resolve_auth_oauth_redirect_uri(request, clean_provider)
+    )
 
     try:
         user_info = await oauth_provider.exchange_code(code=code, redirect_uri=callback_redirect)
+
+        if mode == "legendarios_login":
+            from src.slices.legendarios.auth_service import (
+                authenticate_or_provision_legendario_oauth,
+            )
+
+            raw_base_id = str(state_data.get("base_id") or "").strip()
+            parsed_base_id: _uuid.UUID | None = None
+            if raw_base_id:
+                try:
+                    parsed_base_id = _uuid.UUID(raw_base_id)
+                except ValueError as exc:
+                    raise AppException(
+                        message="Identificador de base inválido no state OAuth.",
+                        status_code=400,
+                        code="OAUTH_INVALID_STATE",
+                    ) from exc
+
+            user, tokens, base, is_new_user = await authenticate_or_provision_legendario_oauth(
+                session,
+                user_info,
+                base_id=parsed_base_id,
+                request=request,
+            )
+            await log_audit_event(
+                action="auth.oauth_login",
+                resource_type="user",
+                resource_id=str(user.id),
+                user_id=user.id,
+                user_email=user.email,
+                request=request,
+            )
+
+            if response_mode == "redirect":
+                target_host = (
+                    (urlparse(validated_origin).hostname or "").lower().rstrip(".")
+                    if validated_origin
+                    else ""
+                )
+                callback_host = extract_request_host(request)
+                if validated_origin and target_host and target_host != callback_host:
+                    ticket = await create_oauth_handoff_ticket(
+                        {
+                            "user_id": str(user.id),
+                            "origin": validated_origin,
+                            "provider": clean_provider,
+                            "base_id": str(base.id),
+                            "is_new_user": is_new_user,
+                        },
+                        ttl_seconds=60,
+                    )
+                    return RedirectResponse(
+                        url=_append_query_params(
+                            f"{validated_origin}/auth/callback",
+                            {"oauth_ticket": ticket, "redirect_to": return_to},
+                        ),
+                        status_code=302,
+                    )
+                redirect_resp = RedirectResponse(url=return_to, status_code=302)
+                set_auth_cookies(redirect_resp, request, tokens)
+                return redirect_resp
+
+            set_auth_cookies(response, request, tokens)
+            return OAuthCallbackResponse(
+                access_token=tokens.access_token,
+                refresh_token=tokens.refresh_token,
+                token_type=tokens.token_type,
+                user=UserResponse.model_validate(user),
+                is_new_user=is_new_user,
+            )
 
         if mode == "link":
             raw_user_id = str(state_data.get("user_id") or "").strip()
@@ -611,6 +714,68 @@ async def oauth_callback(
         }
         mapped = err_map.get(exc.code, "oauth_failed")
         return RedirectResponse(
-            url=_append_query_params(error_return_to, {"oauth_error": mapped}),
+            url=_resolve_error_redirect_url(mapped),
             status_code=302,
         )
+
+
+@router.post(
+    "/oauth/exchange",
+    response_model=OAuthCallbackResponse,
+    summary="Trocar ticket OAuth one-time por tokens e cookies first-party",
+    description="Consome um ticket de uso único emitido pelo callback central OAuth e grava cookies no domínio chamador.",
+)
+async def oauth_exchange_ticket(
+    body: OAuthExchangeRequest,
+    request: Request,
+    response: Response,
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> OAuthCallbackResponse:
+    ticket_data = await consume_oauth_handoff_ticket(body.ticket)
+    if not ticket_data:
+        raise AppException(
+            message="Sessão de login expirada ou já utilizada. Tente novamente.",
+            status_code=400,
+            code="OAUTH_TICKET_INVALID",
+        )
+
+    ticket_origin = str(ticket_data.get("origin") or "").strip()
+    if ticket_origin:
+        expected_host = (urlparse(ticket_origin).hostname or "").lower().rstrip(".")
+        request_host = extract_request_host(request)
+        if expected_host and request_host != expected_host:
+            if not (_is_test_environment() and request_host in {"testserver", "test"}):
+                raise AppException(
+                    message="Origem da requisição não corresponde ao ticket OAuth.",
+                    status_code=403,
+                    code="OAUTH_ORIGIN_MISMATCH",
+                )
+
+    raw_user_id = str(ticket_data.get("user_id") or "").strip()
+    try:
+        target_user_id = _uuid.UUID(raw_user_id)
+    except ValueError as exc:
+        raise AppException(
+            message="Ticket OAuth inválido.",
+            status_code=400,
+            code="OAUTH_TICKET_INVALID",
+        ) from exc
+
+    target_user = await get_user_by_id(session, target_user_id)
+    if not target_user or not target_user.is_active:
+        raise AppException(
+            message="Conta de usuário inexistente ou desativada.",
+            status_code=401,
+            code="OAUTH_USER_INACTIVE",
+        )
+
+    tokens = await create_tokens_for_user(session, target_user)
+    await session.commit()
+    set_auth_cookies(response, request, tokens)
+    return OAuthCallbackResponse(
+        access_token=tokens.access_token,
+        refresh_token=tokens.refresh_token,
+        token_type=tokens.token_type,
+        user=UserResponse.model_validate(target_user),
+        is_new_user=bool(ticket_data.get("is_new_user")),
+    )

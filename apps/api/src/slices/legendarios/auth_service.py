@@ -12,6 +12,7 @@ from src.core.errors import AppException, UnauthorizedException
 from src.core.phone_utils import digits_only, normalize_br_phone_canonical
 from src.core.security import get_password_hash
 from src.slices.auth.models import OAuthAccount, User
+from src.slices.auth.oauth import OAuthUserInfo
 from src.slices.auth.schemas import TokenResponse
 from src.slices.auth.service import create_tokens_for_user
 from src.slices.legendarios.auth_schemas import (
@@ -27,7 +28,7 @@ from src.slices.legendarios.base_service import (
     ensure_person_in_legendarios_group,
     resolve_legendario_base,
 )
-from src.slices.legendarios.models import LegendarioProfile
+from src.slices.legendarios.models import LegendarioBase, LegendarioProfile
 from src.slices.pessoas.models import PessoasPerson
 from src.slices.workspaces.models import WorkspaceMember, WorkspaceRole
 
@@ -632,6 +633,176 @@ async def link_or_login_google_by_cpf(
         user=summary,
         needs_birthdate_completion=needs_birth,
     )
+
+
+async def authenticate_or_provision_legendario_oauth(
+    session: AsyncSession,
+    oauth_info: OAuthUserInfo,
+    *,
+    base_id: uuid.UUID | None = None,
+    request: Request | None = None,
+) -> tuple[User, TokenResponse, LegendarioBase, bool]:
+    """Autentica, auto-vincula por e-mail verificado ou provisiona Legendário via OAuth."""
+    base, ws = await resolve_legendario_base(
+        session,
+        request=request,
+        base_id=base_id,
+    )
+    provider = oauth_info.provider.strip().lower()
+    email = oauth_info.email.strip().lower()
+    display_name = (oauth_info.full_name or "").strip() or email.split("@", 1)[0]
+
+    oauth_acc = (
+        await session.execute(
+            select(OAuthAccount).where(
+                OAuthAccount.provider == provider,
+                OAuthAccount.provider_user_id == oauth_info.provider_user_id,
+            )
+        )
+    ).scalar_one_or_none()
+
+    user: User | None = None
+    person: PessoasPerson | None = None
+    is_new_user = False
+
+    if oauth_acc is not None:
+        user = (
+            await session.execute(select(User).where(User.id == oauth_acc.user_id))
+        ).scalar_one_or_none()
+        if not user or not user.is_active:
+            raise UnauthorizedException(
+                message="Esta conta de usuário está desativada ou inexistente."
+            )
+        if email and oauth_acc.provider_email != email:
+            oauth_acc.provider_email = email
+        if oauth_info.avatar_url and not user.avatar_url:
+            user.avatar_url = oauth_info.avatar_url
+    else:
+        if email:
+            user = (
+                await session.execute(
+                    select(User).where(func.lower(User.email) == email).limit(1)
+                )
+            ).scalar_one_or_none()
+
+        if user is None and email:
+            person = (
+                await session.execute(
+                    select(PessoasPerson)
+                    .where(
+                        PessoasPerson.workspace_id == ws.id,
+                        PessoasPerson.is_trashed.is_(False),
+                        func.lower(PessoasPerson.ct_main_email) == email,
+                    )
+                    .limit(1)
+                )
+            ).scalar_one_or_none()
+            if person is not None:
+                user = await _provision_user_for_person(session, person)
+
+        if user is not None:
+            if not user.is_active:
+                raise UnauthorizedException(
+                    message="Esta conta de usuário está desativada ou inexistente."
+                )
+            existing_provider = (
+                await session.execute(
+                    select(OAuthAccount).where(
+                        OAuthAccount.user_id == user.id,
+                        OAuthAccount.provider == provider,
+                    )
+                )
+            ).scalar_one_or_none()
+            if (
+                existing_provider is not None
+                and existing_provider.provider_user_id != oauth_info.provider_user_id
+            ):
+                raise AppException(
+                    message="Esta conta já está vinculada a outra conta Google.",
+                    status_code=409,
+                    code="OAUTH_ALREADY_LINKED_OTHER_USER",
+                )
+            if oauth_info.avatar_url and not user.avatar_url:
+                user.avatar_url = oauth_info.avatar_url
+        else:
+            user = User(
+                id=uuid.uuid4(),
+                email=email,
+                full_name=display_name,
+                avatar_url=oauth_info.avatar_url,
+                is_active=True,
+                is_superuser=False,
+            )
+            session.add(user)
+            await session.flush()
+            is_new_user = True
+
+        session.add(
+            OAuthAccount(
+                user_id=user.id,
+                provider=provider,
+                provider_user_id=oauth_info.provider_user_id,
+                provider_email=email,
+            )
+        )
+        await session.flush()
+
+    if person is None:
+        person = (
+            await session.execute(
+                select(PessoasPerson)
+                .where(
+                    PessoasPerson.workspace_id == ws.id,
+                    PessoasPerson.user_id == user.id,
+                    PessoasPerson.is_trashed.is_(False),
+                )
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+
+    if person is None:
+        code = await _next_person_code(session, ws.id)
+        person = PessoasPerson(
+            id=uuid.uuid4(),
+            workspace_id=ws.id,
+            user_id=user.id,
+            code=code,
+            name=user.full_name or display_name,
+            slug=f"legendario-{uuid.uuid4().hex[:8]}",
+            doc_num=None,
+            person_type="PF",
+            status="active",
+            register_date=date.today(),
+            ct_main_email=email,
+            is_user=True,
+            is_contact=True,
+        )
+        session.add(person)
+        await session.flush()
+
+    if email and is_placeholder_email(user.email):
+        conflict_email = (
+            await session.execute(
+                select(User).where(func.lower(User.email) == email, User.id != user.id)
+            )
+        ).scalar_one_or_none()
+        if not conflict_email:
+            user.email = email
+            if not person.ct_main_email:
+                person.ct_main_email = email
+            await session.flush()
+
+    await _get_or_create_profile(
+        session,
+        ws.id,
+        person.id,
+        default_papel="senderista",
+        base_id=base.id,
+    )
+    await ensure_person_in_legendarios_group(session, ws.id, person.id)
+    tokens = await create_tokens_for_user(session, user)
+    await session.commit()
+    return user, tokens, base, is_new_user
 
 
 async def get_authenticated_legendario_me(

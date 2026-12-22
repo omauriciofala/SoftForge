@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import uuid
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, File, Form, Query, Request, Response, UploadFile, status
 from sqlalchemy import select
@@ -13,7 +13,15 @@ from src.core.phone_utils import digits_only
 from src.slices.auth.cookies import clear_auth_cookies, set_auth_cookies
 from src.slices.auth.dependencies import get_current_user
 from src.slices.auth.models import User
-from src.slices.auth.schemas import TokenResponse
+from src.slices.auth.oauth import (
+    extract_request_origin,
+    get_oauth_provider,
+    is_allowed_oauth_return_origin,
+    resolve_central_oauth_redirect_uri,
+    sanitize_relative_return_path,
+    sign_auth_oauth_state,
+)
+from src.slices.auth.schemas import OAuthAuthorizeResponse, TokenResponse
 from src.slices.legendarios.auth_schemas import (
     CpfCheckRequest,
     CpfCheckResponse,
@@ -32,6 +40,7 @@ from src.slices.legendarios.auth_service import (
 )
 from src.slices.legendarios.base_service import (
     create_workspace_base,
+    list_active_base_domains,
     list_workspace_bases,
     resolve_legendario_base,
     serialize_base,
@@ -366,6 +375,71 @@ async def auth_cpf_register(
         ),
     )
     return result
+
+
+@router.get(
+    "/auth/oauth/{provider}/authorize",
+    response_model=OAuthAuthorizeResponse,
+    summary="Gerar URL de autorização OAuth2 centralizada para Legendários",
+    description="Inicia login OAuth2 usando o broker central em FRONTEND_URL com retorno via ticket one-time.",
+)
+async def legendarios_oauth_authorize(
+    provider: str,
+    request: Request,
+    session: Annotated[AsyncSession, Depends(get_db)],
+    return_to: str | None = Query(default="/dashboard", description="Destino relativo após login"),
+    error_return_to: str | None = Query(
+        default="/login?error=google_failed",
+        description="Destino relativo em caso de erro",
+    ),
+    response_mode: Literal["redirect", "json"] = Query(default="redirect"),
+    base_id: uuid.UUID | None = Query(default=None),
+    base_slug: str | None = Query(default=None),
+    workspace_slug: str | None = Query(default=None),
+) -> OAuthAuthorizeResponse:
+    clean_provider = provider.strip().lower()
+    oauth_provider = get_oauth_provider(clean_provider)
+    base, _ws = await resolve_legendario_base(
+        session,
+        request=request,
+        base_id=base_id,
+        base_slug=base_slug,
+        workspace_slug=workspace_slug,
+    )
+
+    caller_origin = extract_request_origin(request)
+    if caller_origin is not None:
+        allowed_domains = await list_active_base_domains(session)
+        if not is_allowed_oauth_return_origin(caller_origin, extra_hosts=allowed_domains):
+            raise AppException(
+                message="Origem não autorizada para autenticação OAuth neste projeto.",
+                status_code=400,
+                code="OAUTH_ORIGIN_NOT_ALLOWED",
+            )
+
+    safe_return = sanitize_relative_return_path(return_to, "/dashboard")
+    safe_error_return = sanitize_relative_return_path(error_return_to, "/login?error=google_failed")
+    state = sign_auth_oauth_state(
+        {
+            "mode": "legendarios_login",
+            "provider": clean_provider,
+            "base_id": str(base.id),
+            "return_origin": caller_origin,
+            "return_to": safe_return,
+            "error_return_to": safe_error_return,
+            "response_mode": response_mode,
+        }
+    )
+    callback_redirect = resolve_central_oauth_redirect_uri(request, clean_provider)
+    auth_url = oauth_provider.get_authorization_url(
+        state=state,
+        redirect_uri=callback_redirect,
+    )
+    return OAuthAuthorizeResponse(
+        authorization_url=auth_url,
+        state=state,
+        provider=clean_provider,
+    )
 
 
 @router.post("/auth/google/link", response_model=LegendarioAuthResponse, summary="Login/vínculo Google por CPF")

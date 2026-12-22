@@ -2,18 +2,25 @@ import base64
 import hashlib
 import hmac
 import json
+import logging
 import os
 import secrets
 import time
+from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlencode, urlparse
 
 import httpx
 from fastapi import Request
+from redis.asyncio import Redis
 
 from src.config import settings
 from src.core.errors import AppException
+
+logger = logging.getLogger(__name__)
+_memory_oauth_tickets: dict[str, tuple[float, str]] = {}
+_OAUTH_TICKET_PREFIX = "sf:oauth:ticket:"
 
 _AUTH_STATE_PREFIX = "authoauth1."
 _INTERNAL_OAUTH_HOSTS = {
@@ -147,6 +154,198 @@ def _extract_public_host(raw_host: str | None) -> str:
     if not hostname or hostname in _INTERNAL_OAUTH_HOSTS:
         return ""
     return candidate
+
+
+def _clean_oauth_host(raw: str | None) -> str:
+    value = str(raw or "").strip().lower()
+    if not value:
+        return ""
+    if "," in value:
+        value = value.split(",", 1)[0].strip()
+    if "://" in value:
+        parsed = urlparse(value)
+        value = parsed.hostname or ""
+    elif "/" in value:
+        value = value.split("/", 1)[0].strip()
+    if value.startswith("["):
+        end_bracket = value.find("]")
+        if end_bracket != -1:
+            return value[1:end_bracket]
+    return value.split(":", 1)[0].strip(".")
+
+
+def sanitize_relative_return_path(raw_url: str | None, fallback: str = "/") -> str:
+    """Aceita apenas caminhos relativos internos iniciando com '/' (nunca '//')."""
+    if not raw_url:
+        return fallback
+    cleaned = raw_url.strip()
+    if cleaned.startswith("/") and not cleaned.startswith("//"):
+        return cleaned
+    return fallback
+
+
+def normalize_oauth_origin(raw: str | None) -> str | None:
+    """Normaliza uma origem URL para 'scheme://netloc' sem barra final."""
+    if not raw:
+        return None
+    cleaned = raw.strip()
+    if not cleaned:
+        return None
+    try:
+        parsed = urlparse(cleaned)
+    except Exception:
+        return None
+    scheme = (parsed.scheme or "").lower()
+    host = (parsed.hostname or "").lower().rstrip(".")
+    if scheme not in {"http", "https"} or not host:
+        return None
+    port = parsed.port
+    if port and not ((scheme == "https" and port == 443) or (scheme == "http" and port == 80)):
+        return f"{scheme}://{host}:{port}"
+    return f"{scheme}://{host}"
+
+
+def extract_request_origin(request: Request) -> str | None:
+    """Extrai origem pública 'proto://host' da requisição respeitando proxy reverso."""
+    forwarded_proto = (request.headers.get("x-forwarded-proto") or "").split(",")[0].strip().lower()
+    forwarded_host = (request.headers.get("x-forwarded-host") or "").split(",")[0].strip()
+    raw_host = forwarded_host or (request.headers.get("host") or "").strip() or (request.url.netloc or "")
+    host_only = _clean_oauth_host(raw_host)
+    if not host_only:
+        return None
+    if host_only in _INTERNAL_OAUTH_HOSTS:
+        if host_only in {"localhost", "127.0.0.1"} and not settings.is_production:
+            proto = forwarded_proto or request.url.scheme or "http"
+            return normalize_oauth_origin(f"{proto}://{raw_host}")
+        return None
+    proto = forwarded_proto or request.url.scheme or "https"
+    return normalize_oauth_origin(f"{proto}://{raw_host}")
+
+
+def is_allowed_oauth_return_origin(
+    origin: str | None,
+    extra_hosts: Iterable[str] = (),
+) -> bool:
+    """Valida se a origem de retorno pertence à allowlist dinâmica (anti open-redirect)."""
+    normalized = normalize_oauth_origin(origin)
+    if not normalized:
+        return False
+    parsed = urlparse(normalized)
+    scheme = (parsed.scheme or "").lower()
+    host = (parsed.hostname or "").lower().rstrip(".")
+    if not host:
+        return False
+
+    if not settings.is_production and scheme in {"http", "https"} and host in {"localhost", "127.0.0.1"}:
+        return True
+
+    if scheme != "https":
+        return False
+
+    if host == "redepronta.com" or host.endswith(".redepronta.com"):
+        return True
+
+    allowed_exact: set[str] = set()
+    for item in (settings.OAUTH_ALLOWED_RETURN_HOSTS or "").split(","):
+        cleaned = _clean_oauth_host(item)
+        if cleaned:
+            allowed_exact.add(cleaned)
+    for item in extra_hosts:
+        cleaned = _clean_oauth_host(item)
+        if cleaned:
+            allowed_exact.add(cleaned)
+
+    return host in allowed_exact
+
+
+def resolve_central_oauth_redirect_uri(request: Request, provider: str) -> str:
+    """Resolve a URI central de callback baseada em FRONTEND_URL (broker OAuth único)."""
+    callback_path = f"{settings.API_V1_STR}/auth/oauth/{provider.lower()}/callback"
+    frontend = (settings.FRONTEND_URL or "").strip().rstrip("/")
+    if frontend:
+        frontend_host = _clean_oauth_host(frontend)
+        if frontend_host and frontend_host not in _INTERNAL_OAUTH_HOSTS:
+            return f"{frontend}{callback_path}"
+    return resolve_auth_oauth_redirect_uri(request, provider)
+
+
+def _prune_memory_oauth_tickets(now: float) -> None:
+    expired = [k for k, (exp, _) in _memory_oauth_tickets.items() if exp <= now]
+    for k in expired:
+        _memory_oauth_tickets.pop(k, None)
+
+
+async def create_oauth_handoff_ticket(
+    payload: dict[str, Any],
+    ttl_seconds: int = 60,
+) -> str:
+    """Armazena um ticket aleatório de uso único (TTL curto) no Redis (ou memória em testes)."""
+    token = secrets.token_urlsafe(32)
+    ttl = max(15, int(ttl_seconds))
+    raw = json.dumps(payload, separators=(",", ":"))
+    if _is_test_environment():
+        now = time.time()
+        _prune_memory_oauth_tickets(now)
+        _memory_oauth_tickets[token] = (now + ttl, raw)
+        return token
+
+    key = f"{_OAUTH_TICKET_PREFIX}{token}"
+    client = Redis.from_url(settings.REDIS_URL, decode_responses=True)
+    try:
+        await client.setex(key, ttl, raw)
+        return token
+    except Exception as exc:
+        logger.warning("Redis indisponível ao gravar ticket OAuth; usando fallback em memória: %s", exc)
+        now = time.time()
+        _prune_memory_oauth_tickets(now)
+        _memory_oauth_tickets[token] = (now + ttl, raw)
+        return token
+    finally:
+        await client.aclose()
+
+
+async def consume_oauth_handoff_ticket(ticket: str | None) -> dict[str, Any] | None:
+    """Consome atomicamente um ticket OAuth de uso único; retorna None se inválido/expirado."""
+    cleaned = (ticket or "").strip()
+    if len(cleaned) < 16:
+        return None
+
+    raw: str | None = None
+    if _is_test_environment():
+        now = time.time()
+        _prune_memory_oauth_tickets(now)
+        entry = _memory_oauth_tickets.pop(cleaned, None)
+        if entry and entry[0] > now:
+            raw = entry[1]
+    else:
+        key = f"{_OAUTH_TICKET_PREFIX}{cleaned}"
+        client = Redis.from_url(settings.REDIS_URL, decode_responses=True)
+        try:
+            raw = await client.getdel(key)
+        except Exception as exc:
+            logger.warning("Redis indisponível ao consumir ticket OAuth; tentando fallback em memória: %s", exc)
+            now = time.time()
+            _prune_memory_oauth_tickets(now)
+            entry = _memory_oauth_tickets.pop(cleaned, None)
+            if entry and entry[0] > now:
+                raw = entry[1]
+        finally:
+            await client.aclose()
+        if raw is None:
+            # Fallback caso tenha sido gravado em memória por falha transitória anterior
+            now = time.time()
+            _prune_memory_oauth_tickets(now)
+            entry = _memory_oauth_tickets.pop(cleaned, None)
+            if entry and entry[0] > now:
+                raw = entry[1]
+
+    if not raw:
+        return None
+    try:
+        parsed = json.loads(raw)
+        return parsed if isinstance(parsed, dict) else None
+    except Exception:
+        return None
 
 
 def resolve_auth_oauth_redirect_uri(request: Request, provider: str) -> str:
