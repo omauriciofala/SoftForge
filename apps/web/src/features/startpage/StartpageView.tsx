@@ -306,6 +306,14 @@ export const StartpageView: React.FC = () => {
     fetchSliceConfigs();
   }, [fetchSliceConfigs]);
 
+  useEffect(() => {
+    const handler = () => {
+      fetchSliceConfigs();
+    };
+    window.addEventListener("softforge:slice-settings-updated", handler);
+    return () => window.removeEventListener("softforge:slice-settings-updated", handler);
+  }, [fetchSliceConfigs]);
+
   const accessibleFeatures = useMemo(
     () =>
       registeredFeatures.filter((f) => {
@@ -316,7 +324,7 @@ export const StartpageView: React.FC = () => {
         ) {
           return false;
         }
-        if (activeWorkspace?.role !== "owner" && disabledSlices.has(f.id)) {
+        if (disabledSlices.has(f.id)) {
           return false;
         }
         return true;

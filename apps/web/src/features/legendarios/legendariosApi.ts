@@ -61,37 +61,74 @@ export function getLegendariosPortalUrl(): string {
   return `${protocol}//valedasmesas.com/dashboard`;
 }
 
+export interface LegendariosSliceSettingsResponse {
+  is_enabled: boolean;
+}
+
 export const legendariosApi = {
-  async getDashboard(): Promise<{ dashboardModules: Record<string, boolean> }> {
-    const res = await AXIOS_INSTANCE.get("/api/v1/legendarios/dashboard");
+  async getSliceSettings(workspaceId: string): Promise<LegendariosSliceSettingsResponse> {
+    const res = await AXIOS_INSTANCE.get<LegendariosSliceSettingsResponse>(
+      `/api/v1/workspaces/${workspaceId}/slices/legendarios/settings`
+    );
     return res.data;
   },
 
-  async getReportsSummary(): Promise<LegendariosReportsSummary> {
-    const res = await AXIOS_INSTANCE.get("/api/v1/legendarios/dashboard/relatorios");
+  async enableSlice(workspaceId: string): Promise<LegendariosSliceSettingsResponse> {
+    const res = await AXIOS_INSTANCE.put<LegendariosSliceSettingsResponse>(
+      `/api/v1/workspaces/${workspaceId}/slices/legendarios/settings`,
+      { is_enabled: true }
+    );
     return res.data;
   },
 
-  async getPatchesPayload(): Promise<LegendariosPatchesSummaryPayload> {
-    const res = await AXIOS_INSTANCE.get("/api/v1/legendarios/dashboard/patches");
+  async getDashboard(
+    workspaceSlug?: string
+  ): Promise<{ dashboardModules: Record<string, boolean> }> {
+    const res = await AXIOS_INSTANCE.get("/api/v1/legendarios/dashboard", {
+      params: workspaceSlug ? { workspace_slug: workspaceSlug } : undefined,
+    });
     return res.data;
   },
 
-  async searchLegendarios(q: string): Promise<{ results: LegendarioSearchResult[] }> {
+  async getReportsSummary(workspaceSlug?: string): Promise<LegendariosReportsSummary> {
+    const res = await AXIOS_INSTANCE.get("/api/v1/legendarios/dashboard/relatorios", {
+      params: workspaceSlug ? { workspace_slug: workspaceSlug } : undefined,
+    });
+    return res.data;
+  },
+
+  async getPatchesPayload(workspaceSlug?: string): Promise<LegendariosPatchesSummaryPayload> {
+    const res = await AXIOS_INSTANCE.get("/api/v1/legendarios/dashboard/patches", {
+      params: workspaceSlug ? { workspace_slug: workspaceSlug } : undefined,
+    });
+    return res.data;
+  },
+
+  async searchLegendarios(
+    q: string,
+    workspaceSlug?: string
+  ): Promise<{ results: LegendarioSearchResult[] }> {
     const res = await AXIOS_INSTANCE.get("/api/v1/legendarios/dashboard/legendarios/buscar", {
-      params: { q },
+      params: workspaceSlug ? { q, workspace_slug: workspaceSlug } : { q },
     });
     return res.data;
   },
 
   async validatePatch(
     tipo: PendingPatchValidation["tipo"],
-    targetId: string
+    targetId: string,
+    workspaceSlug?: string
   ): Promise<LegendariosPatchesSummaryPayload & { message?: string }> {
-    const res = await AXIOS_INSTANCE.post("/api/v1/legendarios/dashboard/patches/validar", {
-      tipo,
-      target_id: targetId,
-    });
+    const res = await AXIOS_INSTANCE.post(
+      "/api/v1/legendarios/dashboard/patches/validar",
+      {
+        tipo,
+        target_id: targetId,
+      },
+      {
+        params: workspaceSlug ? { workspace_slug: workspaceSlug } : undefined,
+      }
+    );
     return res.data;
   },
 };
