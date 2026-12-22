@@ -1,14 +1,22 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   IconAlertTriangle,
   IconCheck,
   IconClock,
+  IconCopy,
+  IconDownload,
   IconEdit,
+  IconExternalLink,
+  IconFileCheck,
+  IconFileText,
   IconHistory,
   IconListCheck,
+  IconLoader2,
   IconPlus,
+  IconPrinter,
   IconRefresh,
   IconTicket,
+  IconTool,
   IconTrash,
   IconTruckDelivery,
   IconX,
@@ -21,15 +29,25 @@ import { ClearableInput } from "@/components/ui/clearable-input";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { ActionMenu, ActionMenuDivider, ActionMenuItem } from "@/components/ui/action-menu";
 import { Button } from "@/components/ui/button";
+import { Modal } from "@/components/ui/modal";
+import { StatusBadge } from "@/components/ui/status-badge";
 import { Switch } from "@/components/ui/switch";
 import { EntityAttachments } from "@/features/storage/EntityAttachments";
 import {
+  isImageAttachment,
+  RdoReportDocument,
+  resolveAttachmentDownloadUrl,
+} from "./RdoReportDocument";
+import {
+  formatCurrencyBrl,
   formatDateTimeBr,
   TICKETS_PRIORITY_LABELS,
   TICKETS_STATUS_LABELS,
+  TicketsAppliedService,
   ticketsApi,
   TicketsBootstrapResponse,
   TicketsItem,
+  TicketsRdoReportResponse,
 } from "./ticketsApi";
 
 export function TicketsChamadosView() {
@@ -65,6 +83,8 @@ export function TicketsChamadosView() {
   const [assignedPersonId, setAssignedPersonId] = useState("");
   const [popADepotId, setPopADepotId] = useState("");
   const [popBDepotId, setPopBDepotId] = useState("");
+  const [popAPointId, setPopAPointId] = useState("");
+  const [popBPointId, setPopBPointId] = useState("");
   const [city, setCity] = useState("");
   const [stateUf, setStateUf] = useState("MG");
   const [address, setAddress] = useState("");
@@ -73,14 +93,45 @@ export function TicketsChamadosView() {
   const [interfaceLabel, setInterfaceLabel] = useState("");
   const [ofsProtocol, setOfsProtocol] = useState("");
   const [clientProtocol, setClientProtocol] = useState("");
+  const [rfoReason, setRfoReason] = useState("");
+  const [rfoCause, setRfoCause] = useState("");
+  const [rfoTasks, setRfoTasks] = useState("");
+  const [closingDescription, setClosingDescription] = useState("");
   const [notes, setNotes] = useState("");
   const [dispatchFieldOccur, setDispatchFieldOccur] = useState(false);
   const [createBackofficeTask, setCreateBackofficeTask] = useState(false);
 
-  // Modal de Linha do Tempo (Timeline)
+  // Modal de Detalhes do Chamado (Abas: TIMELINE | SERVICOS | RDO)
   const [timelineTicket, setTimelineTicket] = useState<TicketsItem | null>(null);
+  const [detailTab, setDetailTab] = useState<"TIMELINE" | "SERVICOS" | "RDO">("TIMELINE");
   const [newTimelineComment, setNewTimelineComment] = useState("");
+  const [timelineIsInternal, setTimelineIsInternal] = useState(false);
+  const [timelineClassificationId, setTimelineClassificationId] = useState("");
   const [postingComment, setPostingComment] = useState(false);
+
+  // Serviços Aplicados (LPU)
+  const [appliedServices, setAppliedServices] = useState<TicketsAppliedService[]>([]);
+  const [loadingServices, setLoadingServices] = useState(false);
+  const [serviceModalOpen, setServiceModalOpen] = useState(false);
+  const [editingService, setEditingService] = useState<TicketsAppliedService | null>(null);
+  const [svcLpuId, setSvcLpuId] = useState("");
+  const [svcCode, setSvcCode] = useState("");
+  const [svcDescription, setSvcDescription] = useState("");
+  const [svcQuantity, setSvcQuantity] = useState("1");
+  const [svcCompanyPrice, setSvcCompanyPrice] = useState("0");
+  const [svcWorkerPrice, setSvcWorkerPrice] = useState("0");
+  const [svcIsCableLaunch, setSvcIsCableLaunch] = useState(false);
+  const [svcAddWorker, setSvcAddWorker] = useState(true);
+  const [savingService, setSavingService] = useState(false);
+  const [serviceFormError, setServiceFormError] = useState<string | null>(null);
+
+  // Relatório RDO
+  const [rdoReport, setRdoReport] = useState<TicketsRdoReportResponse | null>(null);
+  const [loadingRdo, setLoadingRdo] = useState(false);
+  const [copiedRdoLink, setCopiedRdoLink] = useState(false);
+
+  const timelineTicketIdRef = useRef<string | null>(null);
+  timelineTicketIdRef.current = timelineTicket?.id ?? null;
 
   const loadData = useCallback(async () => {
     if (!workspaceId) return;
@@ -88,14 +139,14 @@ export function TicketsChamadosView() {
     try {
       const res = await ticketsApi.getBootstrap(workspaceId);
       setData(res);
-      if (timelineTicket) {
-        const updated = res.tickets.find((t) => t.id === timelineTicket.id);
+      if (timelineTicketIdRef.current) {
+        const updated = res.tickets.find((t) => t.id === timelineTicketIdRef.current);
         if (updated) setTimelineTicket(updated);
       }
     } finally {
       setLoading(false);
     }
-  }, [workspaceId, timelineTicket?.id]);
+  }, [workspaceId]);
 
   useEffect(() => {
     void loadData();
@@ -160,6 +211,20 @@ export function TicketsChamadosView() {
     return { availableDepots: allowed, isDepotsFilteredByRequester: true };
   }, [data?.depots, requesterPersonId]);
 
+  const availablePopPoints = useMemo(() => {
+    const allPoints = data?.pop_points || [];
+    if (!requesterPersonId) {
+      return allPoints;
+    }
+    return allPoints.filter(
+      (p) =>
+        p.requester_person_id === requesterPersonId ||
+        !p.requester_person_id ||
+        p.id === popAPointId ||
+        p.id === popBPointId
+    );
+  }, [data?.pop_points, requesterPersonId, popAPointId, popBPointId]);
+
   const handleRequesterChange = (nextRequesterId: string) => {
     setRequesterPersonId(nextRequesterId);
     setFormError(null);
@@ -193,6 +258,8 @@ export function TicketsChamadosView() {
     setAssignedPersonId("");
     setPopADepotId("");
     setPopBDepotId("");
+    setPopAPointId("");
+    setPopBPointId("");
     setCity("Belo Horizonte");
     setStateUf("MG");
     setAddress("");
@@ -201,6 +268,10 @@ export function TicketsChamadosView() {
     setInterfaceLabel("");
     setOfsProtocol("");
     setClientProtocol("");
+    setRfoReason("");
+    setRfoCause("");
+    setRfoTasks("");
+    setClosingDescription("");
     setNotes("");
     setDispatchFieldOccur(false);
     setCreateBackofficeTask(false);
@@ -222,6 +293,8 @@ export function TicketsChamadosView() {
     setAssignedPersonId(item.assigned_person_id || "");
     setPopADepotId(item.pop_a_depot_id || "");
     setPopBDepotId(item.pop_b_depot_id || "");
+    setPopAPointId(item.pop_a_point_id || "");
+    setPopBPointId(item.pop_b_point_id || "");
     setCity(item.city || "");
     setStateUf(item.state || "MG");
     setAddress(item.address || "");
@@ -230,6 +303,10 @@ export function TicketsChamadosView() {
     setInterfaceLabel(item.interface_label || "");
     setOfsProtocol(item.external_protocols?.ofs_id || item.external_protocols?.algar_id || "");
     setClientProtocol(item.external_protocols?.client_ref || "");
+    setRfoReason(item.rfo_reason || "");
+    setRfoCause(item.rfo_cause || "");
+    setRfoTasks(item.rfo_tasks || "");
+    setClosingDescription(item.closing_description || "");
     setNotes(item.notes || "");
     setDispatchFieldOccur(false);
     setCreateBackofficeTask(false);
@@ -264,12 +341,18 @@ export function TicketsChamadosView() {
         assigned_person_id: assignedPersonId || null,
         pop_a_depot_id: popADepotId || null,
         pop_b_depot_id: popBDepotId || null,
+        pop_a_point_id: popAPointId || null,
+        pop_b_point_id: popBPointId || null,
         city: city.trim() || null,
         state: stateUf.trim() || null,
         address: address.trim() || null,
         facility_type: facilityType.trim() || null,
         equipment_label: equipmentLabel.trim() || null,
         interface_label: interfaceLabel.trim() || null,
+        rfo_reason: rfoReason.trim() || null,
+        rfo_cause: rfoCause.trim() || null,
+        rfo_tasks: rfoTasks.trim() || null,
+        closing_description: closingDescription.trim() || null,
         external_protocols: {
           ...(ofsProtocol.trim() ? { ofs_id: ofsProtocol.trim() } : {}),
           ...(clientProtocol.trim() ? { client_ref: clientProtocol.trim() } : {}),
@@ -333,6 +416,60 @@ export function TicketsChamadosView() {
     await loadData();
   };
 
+  const fetchTicketServices = useCallback(
+    async (ticketId: string) => {
+      if (!workspaceId) return;
+      setLoadingServices(true);
+      try {
+        const list = await ticketsApi.listAppliedServices(workspaceId, ticketId);
+        setAppliedServices(list);
+      } finally {
+        setLoadingServices(false);
+      }
+    },
+    [workspaceId]
+  );
+
+  const fetchTicketRdo = useCallback(
+    async (ticketId: string) => {
+      if (!workspaceId) return;
+      setLoadingRdo(true);
+      try {
+        const res = await ticketsApi.getTicketRdo(workspaceId, ticketId);
+        setRdoReport(res);
+      } finally {
+        setLoadingRdo(false);
+      }
+    },
+    [workspaceId]
+  );
+
+  const openDetailModal = (item: TicketsItem, initialTab: "TIMELINE" | "SERVICOS" | "RDO" = "TIMELINE") => {
+    setTimelineTicket(item);
+    setDetailTab(initialTab);
+    setNewTimelineComment("");
+    setTimelineIsInternal(false);
+    setTimelineClassificationId("");
+    setAppliedServices([]);
+    setRdoReport(null);
+    setCopiedRdoLink(false);
+    if (initialTab === "SERVICOS") {
+      void fetchTicketServices(item.id);
+    } else if (initialTab === "RDO") {
+      void fetchTicketRdo(item.id);
+    }
+  };
+
+  const handleDetailTabChange = (nextTab: "TIMELINE" | "SERVICOS" | "RDO") => {
+    setDetailTab(nextTab);
+    if (!timelineTicket) return;
+    if (nextTab === "SERVICOS") {
+      void fetchTicketServices(timelineTicket.id);
+    } else if (nextTab === "RDO") {
+      void fetchTicketRdo(timelineTicket.id);
+    }
+  };
+
   const handleAddTimelineComment = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!workspaceId || !timelineTicket || !newTimelineComment.trim()) return;
@@ -341,13 +478,139 @@ export function TicketsChamadosView() {
       await ticketsApi.addTimelineEvent(workspaceId, timelineTicket.id, {
         event_type: "COMMENT",
         message: newTimelineComment.trim(),
+        is_internal: timelineIsInternal,
+        evidence_classification_id: timelineClassificationId || null,
       });
       setNewTimelineComment("");
+      setTimelineIsInternal(false);
+      setTimelineClassificationId("");
       await loadData();
+      if (rdoReport?.ticket.id === timelineTicket.id) {
+        void fetchTicketRdo(timelineTicket.id);
+      }
     } finally {
       setPostingComment(false);
     }
   };
+
+  const openAddServiceModal = () => {
+    setEditingService(null);
+    setSvcLpuId("");
+    setSvcCode("");
+    setSvcDescription("");
+    setSvcQuantity("1");
+    setSvcCompanyPrice("0");
+    setSvcWorkerPrice("0");
+    setSvcIsCableLaunch(false);
+    setSvcAddWorker(true);
+    setServiceFormError(null);
+    setServiceModalOpen(true);
+  };
+
+  const openEditServiceModal = (srv: TicketsAppliedService) => {
+    setEditingService(srv);
+    setSvcLpuId(srv.service_id || "");
+    setSvcCode(srv.service_code || "");
+    setSvcDescription(srv.service_description);
+    setSvcQuantity(String(srv.quantity));
+    setSvcCompanyPrice(String(srv.company_price));
+    setSvcWorkerPrice(String(srv.worker_price));
+    setSvcIsCableLaunch(srv.is_cable_launch);
+    setSvcAddWorker(srv.add_worker);
+    setServiceFormError(null);
+    setServiceModalOpen(true);
+  };
+
+  const handleLpuServiceSelect = (nextLpuId: string) => {
+    setSvcLpuId(nextLpuId);
+    if (!nextLpuId) return;
+    const found = (data?.lpu_services || []).find((s) => s.id === nextLpuId);
+    if (!found) return;
+    const extra = found.extra || {};
+    const code = typeof extra.code === "string" ? extra.code : "";
+    const unitPrice = typeof extra.unit_price === "number" ? extra.unit_price : 0;
+    const workerPrice = typeof extra.worker_price === "number" ? extra.worker_price : 0;
+    const cleanDesc =
+      code && found.name.startsWith(`${code} — `)
+        ? found.name.slice(`${code} — `.length)
+        : found.name;
+    setSvcCode(code);
+    setSvcDescription(cleanDesc);
+    setSvcCompanyPrice(String(unitPrice));
+    setSvcWorkerPrice(String(workerPrice));
+    setServiceFormError(null);
+  };
+
+  const handleSaveAppliedService = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!workspaceId || !timelineTicket) return;
+    const qty = Number(svcQuantity);
+    if (!Number.isFinite(qty) || qty <= 0) {
+      setServiceFormError("Informe uma quantidade maior que zero.");
+      return;
+    }
+    if (!svcLpuId && !svcDescription.trim()) {
+      setServiceFormError("Selecione um serviço LPU ou informe a descrição.");
+      return;
+    }
+    setServiceFormError(null);
+    setSavingService(true);
+    try {
+      const payload = {
+        service_id: svcLpuId || null,
+        service_code: svcCode.trim() || null,
+        service_description: svcDescription.trim() || null,
+        quantity: qty,
+        company_price: Number(svcCompanyPrice) || 0,
+        worker_price: Number(svcWorkerPrice) || 0,
+        is_cable_launch: svcIsCableLaunch,
+        add_worker: svcAddWorker,
+      };
+      if (editingService) {
+        await ticketsApi.updateAppliedService(
+          workspaceId,
+          timelineTicket.id,
+          editingService.id,
+          payload
+        );
+      } else {
+        await ticketsApi.createAppliedService(workspaceId, timelineTicket.id, payload);
+      }
+      setServiceModalOpen(false);
+      await fetchTicketServices(timelineTicket.id);
+      await loadData();
+    } finally {
+      setSavingService(false);
+    }
+  };
+
+  const handleDeleteAppliedService = async (srv: TicketsAppliedService) => {
+    if (!workspaceId || !timelineTicket) return;
+    await ticketsApi.deleteAppliedService(workspaceId, timelineTicket.id, srv.id);
+    await fetchTicketServices(timelineTicket.id);
+    await loadData();
+  };
+
+  const handleCopyPublicRdoLink = async (accessCode: string | null | undefined) => {
+    if (!accessCode || typeof window === "undefined") return;
+    const url = `${window.location.origin}/rdo/${encodeURIComponent(accessCode)}`;
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopiedRdoLink(true);
+      window.setTimeout(() => setCopiedRdoLink(false), 2000);
+    } catch {
+      // ignore clipboard errors
+    }
+  };
+
+  const serviceTotals = useMemo(() => {
+    const totalCompany = appliedServices.reduce((acc, s) => acc + (s.total_company || 0), 0);
+    const totalWorker = appliedServices.reduce((acc, s) => acc + (s.total_worker || 0), 0);
+    return {
+      totalCompany: Math.round(totalCompany * 100) / 100,
+      totalWorker: Math.round(totalWorker * 100) / 100,
+    };
+  }, [appliedServices]);
 
   const kpis = data?.kpis;
 
@@ -485,7 +748,7 @@ export function TicketsChamadosView() {
       </ListingFilters>
 
       {/* Tabela Principal (Table-only view conforme especificação) */}
-      <DataTableCard>
+      <DataTableCard tableKey="tickets_chamados_list">
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse text-xs">
             <thead>
@@ -515,9 +778,21 @@ export function TicketsChamadosView() {
                       <ActionMenu align="left">
                         <ActionMenuItem
                           icon={<IconHistory size={14} />}
-                          onClick={() => setTimelineTicket(item)}
+                          onClick={() => openDetailModal(item, "TIMELINE")}
                         >
                           Linha do Tempo & Eventos
+                        </ActionMenuItem>
+                        <ActionMenuItem
+                          icon={<IconTool size={14} />}
+                          onClick={() => openDetailModal(item, "SERVICOS")}
+                        >
+                          Serviços LPU
+                        </ActionMenuItem>
+                        <ActionMenuItem
+                          icon={<IconFileCheck size={14} />}
+                          onClick={() => openDetailModal(item, "RDO")}
+                        >
+                          RDO / RFO & Anexos
                         </ActionMenuItem>
                         <ActionMenuItem
                           icon={<IconEdit size={14} />}
@@ -556,7 +831,7 @@ export function TicketsChamadosView() {
                     <td className="px-3 py-2.5 font-mono font-semibold text-foreground whitespace-nowrap">
                       <button
                         type="button"
-                        onClick={() => setTimelineTicket(item)}
+                        onClick={() => openDetailModal(item, "TIMELINE")}
                         className="hover:text-primary underline-offset-2 hover:underline text-left"
                       >
                         {item.protocol}
@@ -632,6 +907,9 @@ export function TicketsChamadosView() {
                     <td className="px-3 py-2.5 whitespace-nowrap text-[11px] text-muted-foreground">
                       <div>{item.occurs_count} acionamento(s)</div>
                       <div>{item.tasks_count} tarefa(s)</div>
+                      {item.applied_services_count > 0 && (
+                        <div>{item.applied_services_count} serviço(s) LPU</div>
+                      )}
                     </td>
                     <td className="px-3 py-2.5 whitespace-nowrap text-[11px] font-mono text-muted-foreground">
                       {formatDateTimeBr(item.sla_due_at)}
@@ -987,6 +1265,45 @@ export function TicketsChamadosView() {
                       </div>
                     </div>
 
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="text-xs font-normal text-muted-foreground block mb-1">
+                          POP Point Ponta A
+                        </label>
+                        <SearchableSelect
+                          value={popAPointId}
+                          onChange={(v) => setPopAPointId(v)}
+                          options={[
+                            { value: "", label: "Nenhum ponto selecionado" },
+                            ...availablePopPoints.map((pt) => ({
+                              value: pt.id,
+                              label: pt.name,
+                              subtitle: pt.subtitle || undefined,
+                            })),
+                          ]}
+                          placeholder="Selecione o POP Point A..."
+                        />
+                      </div>
+                      <div>
+                        <label className="text-xs font-normal text-muted-foreground block mb-1">
+                          POP Point Ponta B
+                        </label>
+                        <SearchableSelect
+                          value={popBPointId}
+                          onChange={(v) => setPopBPointId(v)}
+                          options={[
+                            { value: "", label: "Nenhum ponto selecionado" },
+                            ...availablePopPoints.map((pt) => ({
+                              value: pt.id,
+                              label: pt.name,
+                              subtitle: pt.subtitle || undefined,
+                            })),
+                          ]}
+                          placeholder="Selecione o POP Point B..."
+                        />
+                      </div>
+                    </div>
+
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                       <div>
                         <label className="text-xs font-normal text-muted-foreground block mb-1">
@@ -1061,16 +1378,67 @@ export function TicketsChamadosView() {
                       </div>
                     </div>
 
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="text-xs font-normal text-muted-foreground block mb-1">
+                          Motivo RFO
+                        </label>
+                        <ClearableInput
+                          value={rfoReason}
+                          onChange={(e) => setRfoReason(e.target.value)}
+                          onClear={() => setRfoReason("")}
+                          placeholder="Ex: Atenuação elevada / Rompimento"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-xs font-normal text-muted-foreground block mb-1">
+                          Causa Raiz RFO
+                        </label>
+                        <ClearableInput
+                          value={rfoCause}
+                          onChange={(e) => setRfoCause(e.target.value)}
+                          onClear={() => setRfoCause("")}
+                          placeholder="Ex: Descarga atmosférica / Terceiros"
+                        />
+                      </div>
+                    </div>
+
                     <div>
                       <label className="text-xs font-normal text-muted-foreground block mb-1">
-                        Observações & Parecer de Fechamento
+                        Atividades Executadas (RFO)
                       </label>
                       <textarea
-                        rows={3}
+                        rows={2}
+                        value={rfoTasks}
+                        onChange={(e) => setRfoTasks(e.target.value)}
+                        className="w-full rounded-md border border-input bg-background px-3 py-2 text-xs"
+                        placeholder="Descreva lançamentos, fusões e testes realizados..."
+                      />
+                    </div>
+
+                    <div>
+                      <label className="text-xs font-normal text-muted-foreground block mb-1">
+                        Parecer de Fechamento (RDO)
+                      </label>
+                      <textarea
+                        rows={2}
+                        value={closingDescription}
+                        onChange={(e) => setClosingDescription(e.target.value)}
+                        className="w-full rounded-md border border-input bg-background px-3 py-2 text-xs"
+                        placeholder="Conclusão técnica exibida no RDO..."
+                      />
+                    </div>
+
+                    <div>
+                      <label className="text-xs font-normal text-muted-foreground block mb-1">
+                        Observações Internas
+                      </label>
+                      <textarea
+                        rows={2}
                         value={notes}
                         onChange={(e) => setNotes(e.target.value)}
                         className="w-full rounded-md border border-input bg-background px-3 py-2 text-xs"
-                        placeholder="Anotações complementares de SLA ou causa raiz (RFO)..."
+                        placeholder="Anotações complementares de SLA ou observações..."
                       />
                     </div>
 
@@ -1107,39 +1475,64 @@ export function TicketsChamadosView() {
         </div>
       )}
 
-      {/* MODAL 2: LINHA DO TEMPO (TIMELINE) DO CHAMADO */}
-      {timelineTicket && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          className="fixed inset-0 m-0 z-50 flex items-center justify-center p-4"
-        >
-          <div
-            className="fixed inset-0 m-0 bg-black/60 backdrop-blur-xs"
-            onClick={() => setTimelineTicket(null)}
-          />
-          <div className="relative z-10 w-full max-w-2xl rounded-xl border border-border bg-card text-card-foreground shadow-2xl overflow-hidden flex flex-col max-h-[88vh]">
-            <div className="p-4 border-b border-border bg-muted/20 flex items-center justify-between">
-              <div>
-                <div className="text-[11px] font-mono font-bold text-primary uppercase">
-                  Linha do Tempo · {timelineTicket.protocol}
-                </div>
-                <h3 className="text-sm font-bold text-foreground mt-0.5">
-                  {timelineTicket.title}
-                </h3>
-              </div>
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={() => setTimelineTicket(null)}
-                className="h-8 w-8 p-0"
-              >
-                <IconX size={16} />
-              </Button>
+      {/* MODAL 2: DETALHES DO CHAMADO (TIMELINE, SERVIÇOS LPU, RDO / RFO) */}
+      <Modal
+        open={Boolean(timelineTicket)}
+        onClose={() => setTimelineTicket(null)}
+        size="xl"
+        icon={<IconTicket size={18} />}
+        title={timelineTicket ? `${timelineTicket.protocol} — ${timelineTicket.title}` : ""}
+        subtitle={
+          timelineTicket
+            ? [
+                timelineTicket.requester_name || timelineTicket.customer_name || "Rede Interna",
+                TICKETS_STATUS_LABELS[timelineTicket.status] || timelineTicket.status,
+                timelineTicket.access_code ? `Cód. RDO: ${timelineTicket.access_code}` : null,
+              ]
+                .filter(Boolean)
+                .join(" · ")
+            : undefined
+        }
+        subHeader={
+          timelineTicket ? (
+            <div className="flex items-center gap-2 overflow-x-auto print:hidden">
+              {(
+                [
+                  {
+                    id: "TIMELINE",
+                    label: `Chat / Timeline & Evidências (${timelineTicket.timeline?.length || 0})`,
+                  },
+                  {
+                    id: "SERVICOS",
+                    label: `Serviços LPU (${
+                      detailTab === "SERVICOS"
+                        ? appliedServices.length
+                        : timelineTicket.applied_services_count || 0
+                    })`,
+                  },
+                  { id: "RDO", label: "RDO / RFO & Anexos" },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => handleDetailTabChange(tab.id)}
+                  className={`py-1.5 px-3 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap ${
+                    detailTab === tab.id
+                      ? "border-primary text-primary"
+                      : "border-transparent text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
             </div>
-
-            <div className="p-4 space-y-3 overflow-y-auto flex-1 text-xs">
+          ) : undefined
+        }
+      >
+        {timelineTicket && detailTab === "TIMELINE" && (
+          <div className="space-y-4">
+            <div className="space-y-3">
               {(timelineTicket.timeline || []).length === 0 ? (
                 <p className="text-muted-foreground text-center py-6">
                   Nenhum evento registrado na linha do tempo deste chamado.
@@ -1148,51 +1541,476 @@ export function TicketsChamadosView() {
                 timelineTicket.timeline.map((ev) => (
                   <div
                     key={ev.id}
-                    className="rounded-lg border border-border bg-muted/15 p-3 space-y-1"
+                    className="rounded-lg border border-border bg-muted/15 p-3 space-y-2"
                   >
-                    <div className="flex items-center justify-between text-[11px] text-muted-foreground">
-                      <span className="font-semibold text-foreground">
-                        {ev.author_name || "Sistema"} · {ev.event_type}
-                      </span>
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="font-semibold text-foreground">
+                          {ev.author_name || "Sistema"} · {ev.event_type}
+                        </span>
+                        {ev.is_internal && (
+                          <StatusBadge variant="warning" dot>
+                            Interno
+                          </StatusBadge>
+                        )}
+                        {ev.evidence_classification_name && (
+                          <StatusBadge variant="neutral">
+                            {ev.evidence_classification_color && (
+                              <span
+                                className="h-2 w-2 rounded-full inline-block"
+                                style={{ backgroundColor: ev.evidence_classification_color }}
+                              />
+                            )}
+                            {ev.evidence_classification_name}
+                          </StatusBadge>
+                        )}
+                      </div>
                       <span className="font-mono">{formatDateTimeBr(ev.created_at)}</span>
                     </div>
-                    <p className="text-foreground leading-relaxed">{ev.message}</p>
+
+                    <p className="text-foreground whitespace-pre-wrap break-words leading-relaxed">
+                      {ev.message}
+                    </p>
+
+                    {Array.isArray(ev.attachments) && ev.attachments.length > 0 && (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2 pt-1">
+                        {ev.attachments.map((att, idx) => {
+                          const attName = att.filename || att.name || `anexo-${idx + 1}`;
+                          const attUrl = resolveAttachmentDownloadUrl(att, false);
+                          const isImg = isImageAttachment(attName, att.content_type);
+                          return (
+                            <div
+                              key={att.id || att.stored_file_id || att.file_id || `${ev.id}-${idx}`}
+                              className="rounded-md border border-border bg-background p-2 flex items-center gap-2.5"
+                            >
+                              {isImg && attUrl ? (
+                                <a
+                                  href={attUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="h-10 w-10 rounded overflow-hidden border border-border shrink-0 bg-muted"
+                                >
+                                  <img
+                                    src={attUrl}
+                                    alt={attName}
+                                    className="h-full w-full object-cover"
+                                  />
+                                </a>
+                              ) : (
+                                <div className="h-10 w-10 rounded border border-border shrink-0 bg-muted/40 flex items-center justify-center">
+                                  <IconFileText size={16} className="text-muted-foreground" />
+                                </div>
+                              )}
+                              <div className="min-w-0 flex-1">
+                                <div className="font-medium text-foreground truncate" title={attName}>
+                                  {attName}
+                                </div>
+                                {attUrl && (
+                                  <a
+                                    href={attUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    download={attName}
+                                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-primary hover:underline"
+                                  >
+                                    <IconDownload size={12} />
+                                    <span>Baixar</span>
+                                  </a>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
                   </div>
                 ))
               )}
-
-              <div className="pt-2">
-                <EntityAttachments
-                  entityType="tickets"
-                  entityId={timelineTicket.id}
-                  entityLabel={`${timelineTicket.protocol} — ${timelineTicket.title}`}
-                  contextGroup="chamados"
-                  targetRoute="/tkt/chamados"
-                  title="Fotos & Documentos do Chamado"
-                  compact={true}
-                />
-              </div>
             </div>
+
+            <EntityAttachments
+              entityType="tickets"
+              entityId={timelineTicket.id}
+              entityLabel={`${timelineTicket.protocol} — ${timelineTicket.title}`}
+              contextGroup="chamados"
+              targetRoute="/tkt/chamados"
+              title="Fotos & Documentos do Chamado"
+              compact={true}
+            />
 
             <form
               onSubmit={handleAddTimelineComment}
-              className="p-4 border-t border-border bg-muted/10 flex items-center gap-2"
+              className="rounded-lg border border-border bg-muted/15 p-3.5 space-y-3"
             >
-              <div className="flex-1">
-                <ClearableInput
-                  value={newTimelineComment}
-                  onChange={(e) => setNewTimelineComment(e.target.value)}
-                  onClear={() => setNewTimelineComment("")}
-                  placeholder="Adicionar apontamento técnico na linha do tempo..."
-                />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center">
+                <div>
+                  <label className="text-xs font-normal text-muted-foreground block mb-1">
+                    Classificação de Evidência (Opcional)
+                  </label>
+                  <SearchableSelect
+                    value={timelineClassificationId}
+                    onChange={(v) => setTimelineClassificationId(v)}
+                    options={[
+                      { value: "", label: "Sem classificação" },
+                      ...(data?.evidence_classifications || [])
+                        .filter((ec) => ec.is_active)
+                        .map((ec) => ({
+                          value: ec.id,
+                          label: ec.name,
+                        })),
+                    ]}
+                    placeholder="Selecione a classificação..."
+                  />
+                </div>
+
+                <div className="flex items-center justify-between gap-3 rounded-md border border-border bg-background px-3 py-2 sm:mt-5">
+                  <span className="text-xs font-normal text-muted-foreground">
+                    Nota Interna (não aparece no RDO público)
+                  </span>
+                  <Switch
+                    aria-label="Nota Interna (não aparece no RDO público)"
+                    checked={timelineIsInternal}
+                    onCheckedChange={setTimelineIsInternal}
+                  />
+                </div>
               </div>
-              <Button type="submit" size="sm" disabled={postingComment}>
-                {postingComment ? "Registrando..." : "Registrar"}
-              </Button>
+
+              <div className="flex items-center gap-2">
+                <div className="flex-1">
+                  <ClearableInput
+                    value={newTimelineComment}
+                    onChange={(e) => setNewTimelineComment(e.target.value)}
+                    onClear={() => setNewTimelineComment("")}
+                    placeholder="Adicionar apontamento técnico na linha do tempo..."
+                  />
+                </div>
+                <Button type="submit" size="sm" disabled={postingComment || !newTimelineComment.trim()}>
+                  {postingComment ? "Registrando..." : "Registrar"}
+                </Button>
+              </div>
             </form>
           </div>
-        </div>
-      )}
+        )}
+
+        {timelineTicket && detailTab === "SERVICOS" && (
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-3">
+                <div className="rounded-lg border border-border bg-muted/20 px-3.5 py-2">
+                  <div className="text-[11px] text-muted-foreground">Total Empresa</div>
+                  <div className="font-mono text-sm font-bold text-foreground">
+                    {formatCurrencyBrl(serviceTotals.totalCompany)}
+                  </div>
+                </div>
+                <div className="rounded-lg border border-border bg-muted/20 px-3.5 py-2">
+                  <div className="text-[11px] text-muted-foreground">Total Técnico</div>
+                  <div className="font-mono text-sm font-bold text-primary">
+                    {formatCurrencyBrl(serviceTotals.totalWorker)}
+                  </div>
+                </div>
+              </div>
+
+              <Button type="button" size="sm" onClick={openAddServiceModal} className="gap-1.5">
+                <IconPlus size={15} />
+                <span>Adicionar Serviço</span>
+              </Button>
+            </div>
+
+            {loadingServices ? (
+              <div className="py-8 flex items-center justify-center gap-2 text-muted-foreground">
+                <IconLoader2 size={18} className="animate-spin text-primary" />
+                <span>Carregando serviços LPU...</span>
+              </div>
+            ) : (
+              <DataTableCard tableKey="tickets_chamados_applied_services">
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse text-xs">
+                    <thead>
+                      <tr className="border-b border-border bg-muted/30 text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+                        <th className="w-12 px-3 py-2 text-center">Ações</th>
+                        <th className="px-3 py-2">Código</th>
+                        <th className="px-3 py-2">Descrição do Serviço</th>
+                        <th className="px-3 py-2 text-right">Qtd</th>
+                        <th className="px-3 py-2 text-right">Empresa</th>
+                        <th className="px-3 py-2 text-right">Total Empresa</th>
+                        <th className="px-3 py-2 text-right">Técnico</th>
+                        <th className="px-3 py-2 text-right">Total Técnico</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-border/60">
+                      {appliedServices.length === 0 ? (
+                        <tr>
+                          <td colSpan={8} className="px-4 py-6 text-center text-muted-foreground">
+                            Nenhum serviço LPU aplicado neste chamado.
+                          </td>
+                        </tr>
+                      ) : (
+                        appliedServices.map((srv) => (
+                          <tr key={srv.id} className="hover:bg-muted/20">
+                            <td className="w-12 px-3 py-2 text-center">
+                              <ActionMenu align="left">
+                                <ActionMenuItem
+                                  icon={<IconEdit size={14} />}
+                                  onClick={() => openEditServiceModal(srv)}
+                                >
+                                  Editar
+                                </ActionMenuItem>
+                                <ActionMenuDivider />
+                                <ActionMenuItem
+                                  icon={<IconTrash size={14} />}
+                                  variant="danger"
+                                  onClick={() => void handleDeleteAppliedService(srv)}
+                                >
+                                  Excluir
+                                </ActionMenuItem>
+                              </ActionMenu>
+                            </td>
+                            <td className="px-3 py-2 font-mono text-muted-foreground whitespace-nowrap">
+                              {srv.service_code || "—"}
+                            </td>
+                            <td className="px-3 py-2">
+                              <div className="font-medium text-foreground">
+                                {srv.service_description}
+                              </div>
+                              <div className="flex flex-wrap gap-1.5 mt-0.5">
+                                {srv.is_cable_launch && (
+                                  <StatusBadge variant="info">Lançamento de Cabo</StatusBadge>
+                                )}
+                                {!srv.add_worker && (
+                                  <StatusBadge variant="neutral">Sem repasse</StatusBadge>
+                                )}
+                              </div>
+                            </td>
+                            <td className="px-3 py-2 text-right font-mono">{srv.quantity}</td>
+                            <td className="px-3 py-2 text-right font-mono">
+                              {formatCurrencyBrl(srv.company_price)}
+                            </td>
+                            <td className="px-3 py-2 text-right font-mono font-semibold">
+                              {formatCurrencyBrl(srv.total_company)}
+                            </td>
+                            <td className="px-3 py-2 text-right font-mono">
+                              {formatCurrencyBrl(srv.worker_price)}
+                            </td>
+                            <td className="px-3 py-2 text-right font-mono font-semibold">
+                              {srv.add_worker ? formatCurrencyBrl(srv.total_worker) : "—"}
+                            </td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </DataTableCard>
+            )}
+          </div>
+        )}
+
+        {timelineTicket && detailTab === "RDO" && (
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-muted/20 p-3 print:hidden">
+              <div className="text-xs text-muted-foreground">
+                Código Público:{" "}
+                <span className="font-mono font-bold text-foreground">
+                  {rdoReport?.ticket.access_code || timelineTicket.access_code || "—"}
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() =>
+                    void handleCopyPublicRdoLink(
+                      rdoReport?.ticket.access_code || timelineTicket.access_code
+                    )
+                  }
+                  disabled={!(rdoReport?.ticket.access_code || timelineTicket.access_code)}
+                  className="gap-1.5"
+                >
+                  {copiedRdoLink ? <IconCheck size={15} /> : <IconCopy size={15} />}
+                  <span>{copiedRdoLink ? "Copiado" : "Copiar Link Público RDO"}</span>
+                </Button>
+                {(rdoReport?.ticket.access_code || timelineTicket.access_code) && (
+                  <a
+                    href={`/rdo/${encodeURIComponent(
+                      rdoReport?.ticket.access_code || timelineTicket.access_code || ""
+                    )}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 rounded-md border border-input bg-background px-3 h-8 text-xs font-medium hover:bg-accent"
+                  >
+                    <IconExternalLink size={14} />
+                    <span>Abrir</span>
+                  </a>
+                )}
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => window.print()}
+                  className="gap-1.5"
+                >
+                  <IconPrinter size={15} />
+                  <span>Imprimir / Salvar PDF</span>
+                </Button>
+              </div>
+            </div>
+
+            {loadingRdo ? (
+              <div className="py-10 flex items-center justify-center gap-2 text-muted-foreground">
+                <IconLoader2 size={20} className="animate-spin text-primary" />
+                <span>Gerando relatório RDO / RFO...</span>
+              </div>
+            ) : rdoReport ? (
+              <RdoReportDocument rdo={rdoReport} />
+            ) : (
+              <div className="py-6 text-center text-muted-foreground">
+                Não foi possível carregar o RDO deste chamado.
+              </div>
+            )}
+          </div>
+        )}
+      </Modal>
+
+      {/* MODAL 3: ADICIONAR / EDITAR SERVIÇO LPU */}
+      <Modal
+        open={serviceModalOpen}
+        onClose={() => setServiceModalOpen(false)}
+        size="md"
+        icon={<IconTool size={18} />}
+        title={editingService ? "Editar Serviço Aplicado" : "Adicionar Serviço LPU"}
+        subtitle="Selecione um item LPU ou preencha os valores manualmente."
+      >
+        <form onSubmit={handleSaveAppliedService} noValidate className="space-y-4">
+          {serviceFormError && (
+            <div
+              role="alert"
+              className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+            >
+              {serviceFormError}
+            </div>
+          )}
+
+          <div>
+            <label className="text-xs font-normal text-muted-foreground block mb-1">
+              Serviço LPU (Catálogo)
+            </label>
+            <SearchableSelect
+              value={svcLpuId}
+              onChange={handleLpuServiceSelect}
+              options={[
+                { value: "", label: "Digitação livre (sem vínculo LPU)" },
+                ...(data?.lpu_services || []).map((s) => ({
+                  value: s.id,
+                  label: s.name,
+                  subtitle: s.subtitle || undefined,
+                })),
+              ]}
+              placeholder="Selecione um serviço LPU..."
+            />
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div>
+              <label className="text-xs font-normal text-muted-foreground block mb-1">
+                Código
+              </label>
+              <ClearableInput
+                value={svcCode}
+                onChange={(e) => setSvcCode(e.target.value)}
+                onClear={() => setSvcCode("")}
+                placeholder="Ex: LPU-01"
+              />
+            </div>
+            <div className="sm:col-span-2">
+              <label className="text-xs font-normal text-muted-foreground block mb-1">
+                Descrição do Serviço *
+              </label>
+              <ClearableInput
+                value={svcDescription}
+                onChange={(e) => setSvcDescription(e.target.value)}
+                onClear={() => setSvcDescription("")}
+                placeholder="Ex: Fusão de Fibra Óptica"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div>
+              <label className="text-xs font-normal text-muted-foreground block mb-1">
+                Quantidade *
+              </label>
+              <ClearableInput
+                type="number"
+                min={0}
+                value={svcQuantity}
+                onChange={(e) => setSvcQuantity(e.target.value)}
+                onClear={() => setSvcQuantity("1")}
+              />
+            </div>
+            <div>
+              <label className="text-xs font-normal text-muted-foreground block mb-1">
+                Preço Empresa (R$)
+              </label>
+              <ClearableInput
+                type="number"
+                min={0}
+                value={svcCompanyPrice}
+                onChange={(e) => setSvcCompanyPrice(e.target.value)}
+                onClear={() => setSvcCompanyPrice("0")}
+              />
+            </div>
+            <div>
+              <label className="text-xs font-normal text-muted-foreground block mb-1">
+                Preço Técnico (R$)
+              </label>
+              <ClearableInput
+                type="number"
+                min={0}
+                value={svcWorkerPrice}
+                onChange={(e) => setSvcWorkerPrice(e.target.value)}
+                onClear={() => setSvcWorkerPrice("0")}
+              />
+            </div>
+          </div>
+
+          <div className="space-y-2.5 rounded-lg border border-border bg-muted/20 p-3">
+            <div className="flex items-center justify-between gap-3">
+              <span className="text-xs font-normal text-muted-foreground">
+                Lançamento de Cabo
+              </span>
+              <Switch
+                aria-label="Lançamento de Cabo"
+                checked={svcIsCableLaunch}
+                onCheckedChange={setSvcIsCableLaunch}
+              />
+            </div>
+            <div className="flex items-center justify-between gap-3 pt-2 border-t border-border/60">
+              <span className="text-xs font-normal text-muted-foreground">
+                Repassar ao Técnico
+              </span>
+              <Switch
+                aria-label="Repassar ao Técnico"
+                checked={svcAddWorker}
+                onCheckedChange={setSvcAddWorker}
+              />
+            </div>
+          </div>
+
+          <div className="flex items-center justify-end gap-2 pt-3 border-t border-border">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setServiceModalOpen(false)}
+            >
+              Cancelar
+            </Button>
+            <Button type="submit" size="sm" disabled={savingService}>
+              {savingService ? "Salvando..." : "Salvar"}
+            </Button>
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 }

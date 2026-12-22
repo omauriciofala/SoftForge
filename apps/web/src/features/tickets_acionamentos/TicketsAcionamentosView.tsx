@@ -1,15 +1,19 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   IconArrowRight,
   IconBoxMultiple,
   IconCheck,
   IconClock,
+  IconDownload,
   IconEdit,
+  IconFileText,
+  IconHistory,
   IconPlus,
   IconRefresh,
   IconTools,
   IconTrash,
   IconTruckDelivery,
+  IconUsers,
   IconX,
 } from "@tabler/icons-react";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
@@ -20,15 +24,23 @@ import { ClearableInput } from "@/components/ui/clearable-input";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { ActionMenu, ActionMenuDivider, ActionMenuItem } from "@/components/ui/action-menu";
 import { Button } from "@/components/ui/button";
+import { Modal } from "@/components/ui/modal";
+import { StatusBadge } from "@/components/ui/status-badge";
 import { Switch } from "@/components/ui/switch";
 import { EntityAttachments } from "@/features/storage/EntityAttachments";
 import {
+  isImageAttachment,
+  resolveAttachmentDownloadUrl,
+} from "../tickets_chamados/RdoReportDocument";
+import {
+  formatCurrencyBrl,
   formatDateTimeBr,
   OCCUR_STAGE_LABELS,
   TICKETS_PRIORITY_LABELS,
   ticketsApi,
   TicketsBootstrapResponse,
   TicketsFieldOccur,
+  TicketsWorkerAllocation,
 } from "../tickets_chamados/ticketsApi";
 
 const STAGE_NEXT_MAP: Record<string, string> = {
@@ -75,12 +87,34 @@ export function TicketsAcionamentosView() {
   const [materialNotes, setMaterialNotes] = useState("");
   const [applyingMaterial, setApplyingMaterial] = useState(false);
 
+  // Modal de Detalhes do Acionamento (Equipe / Alocações + Timeline)
+  const [detailOccur, setDetailOccur] = useState<TicketsFieldOccur | null>(null);
+  const [detailTab, setDetailTab] = useState<"TIMELINE" | "EQUIPE">("TIMELINE");
+  const [newOccurComment, setNewOccurComment] = useState("");
+  const [occurCommentInternal, setOccurCommentInternal] = useState(false);
+  const [occurClassificationId, setOccurClassificationId] = useState("");
+  const [postingOccurComment, setPostingOccurComment] = useState(false);
+
+  // Formulário rápido de alocação de técnico / KM
+  const [allocPersonId, setAllocPersonId] = useState("");
+  const [allocKmStart, setAllocKmStart] = useState("");
+  const [allocKmEnd, setAllocKmEnd] = useState("");
+  const [allocValue, setAllocValue] = useState("");
+  const [savingAlloc, setSavingAlloc] = useState(false);
+
+  const detailOccurIdRef = useRef<string | null>(null);
+  detailOccurIdRef.current = detailOccur?.id ?? null;
+
   const loadData = useCallback(async () => {
     if (!workspaceId) return;
     setLoading(true);
     try {
       const res = await ticketsApi.getBootstrap(workspaceId);
       setData(res);
+      if (detailOccurIdRef.current) {
+        const updated = res.field_occurs.find((o) => o.id === detailOccurIdRef.current);
+        if (updated) setDetailOccur(updated);
+      }
     } finally {
       setLoading(false);
     }
@@ -215,6 +249,84 @@ export function TicketsAcionamentosView() {
     await loadData();
   };
 
+  const openDetailModal = (item: TicketsFieldOccur, initialTab: "TIMELINE" | "EQUIPE" = "TIMELINE") => {
+    setDetailOccur(item);
+    setDetailTab(initialTab);
+    setNewOccurComment("");
+    setOccurCommentInternal(false);
+    setOccurClassificationId("");
+    setAllocPersonId("");
+    setAllocKmStart("");
+    setAllocKmEnd("");
+    setAllocValue("");
+  };
+
+  const handleAddOccurTimelineComment = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!workspaceId || !detailOccur || !newOccurComment.trim()) return;
+    setPostingOccurComment(true);
+    try {
+      await ticketsApi.addOccurTimelineEvent(workspaceId, detailOccur.id, {
+        event_type: "COMMENT",
+        message: newOccurComment.trim(),
+        is_internal: occurCommentInternal,
+        evidence_classification_id: occurClassificationId || null,
+      });
+      setNewOccurComment("");
+      setOccurCommentInternal(false);
+      setOccurClassificationId("");
+      await loadData();
+    } finally {
+      setPostingOccurComment(false);
+    }
+  };
+
+  const handleAddWorkerAllocation = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!workspaceId || !detailOccur || !allocPersonId) return;
+    const person = (data?.persons || []).find((p) => p.id === allocPersonId);
+    const kmStartNum = allocKmStart.trim() !== "" ? Number(allocKmStart) : null;
+    const kmEndNum = allocKmEnd.trim() !== "" ? Number(allocKmEnd) : null;
+    const kmTotalNum =
+      kmStartNum !== null && kmEndNum !== null && !Number.isNaN(kmStartNum) && !Number.isNaN(kmEndNum)
+        ? Math.max(0, Math.round((kmEndNum - kmStartNum) * 100) / 100)
+        : null;
+    const valueNum = allocValue.trim() !== "" ? Number(allocValue) : 0;
+
+    const newEntry: TicketsWorkerAllocation = {
+      person_id: allocPersonId,
+      worker_name: person?.name || "Técnico",
+      km_start: kmStartNum,
+      km_end: kmEndNum,
+      km_total: kmTotalNum,
+      value: Number.isFinite(valueNum) ? valueNum : 0,
+    };
+
+    setSavingAlloc(true);
+    try {
+      const nextAllocations = [...(detailOccur.worker_allocations || []), newEntry];
+      await ticketsApi.updateOccur(workspaceId, detailOccur.id, {
+        worker_allocations: nextAllocations,
+      });
+      setAllocPersonId("");
+      setAllocKmStart("");
+      setAllocKmEnd("");
+      setAllocValue("");
+      await loadData();
+    } finally {
+      setSavingAlloc(false);
+    }
+  };
+
+  const handleRemoveWorkerAllocation = async (index: number) => {
+    if (!workspaceId || !detailOccur) return;
+    const nextAllocations = (detailOccur.worker_allocations || []).filter((_, i) => i !== index);
+    await ticketsApi.updateOccur(workspaceId, detailOccur.id, {
+      worker_allocations: nextAllocations,
+    });
+    await loadData();
+  };
+
   const kpis = data?.kpis;
 
   return (
@@ -328,7 +440,7 @@ export function TicketsAcionamentosView() {
       </ListingFilters>
 
       {/* Tabela */}
-      <DataTableCard>
+      <DataTableCard tableKey="tickets_acionamentos_list">
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse text-xs">
             <thead>
@@ -357,6 +469,18 @@ export function TicketsAcionamentosView() {
                     <tr key={item.id} className="hover:bg-muted/20 transition-colors">
                       <td className="w-12 px-3 py-2.5 text-center">
                         <ActionMenu align="left">
+                          <ActionMenuItem
+                            icon={<IconHistory size={14} />}
+                            onClick={() => openDetailModal(item, "TIMELINE")}
+                          >
+                            Detalhes, Equipe & Timeline
+                          </ActionMenuItem>
+                          <ActionMenuItem
+                            icon={<IconUsers size={14} />}
+                            onClick={() => openDetailModal(item, "EQUIPE")}
+                          >
+                            Equipe / Alocações
+                          </ActionMenuItem>
                           {nextStage && (
                             <ActionMenuItem
                               icon={<IconArrowRight size={14} />}
@@ -388,7 +512,13 @@ export function TicketsAcionamentosView() {
                         </ActionMenu>
                       </td>
                       <td className="px-3 py-2.5 font-mono font-semibold text-foreground whitespace-nowrap">
-                        <div>{item.protocol}</div>
+                        <button
+                          type="button"
+                          onClick={() => openDetailModal(item, "TIMELINE")}
+                          className="hover:text-primary underline-offset-2 hover:underline text-left"
+                        >
+                          {item.protocol}
+                        </button>
                         {item.is_fast_dispatch && (
                           <div className="text-[10px] font-bold text-rose-600 dark:text-rose-400">
                             VIA RÁPIDA
@@ -768,6 +898,361 @@ export function TicketsAcionamentosView() {
           </div>
         </div>
       )}
+
+      {/* MODAL 3: DETALHES DO ACIONAMENTO (TIMELINE + EQUIPE / ALOCAÇÕES) */}
+      <Modal
+        open={Boolean(detailOccur)}
+        onClose={() => setDetailOccur(null)}
+        size="xl"
+        icon={<IconTruckDelivery size={18} />}
+        title={detailOccur ? `${detailOccur.protocol} — ${detailOccur.title}` : ""}
+        subtitle={
+          detailOccur
+            ? [
+                OCCUR_STAGE_LABELS[detailOccur.stage] || detailOccur.stage,
+                detailOccur.technician_name || "Equipe de Plantão",
+                detailOccur.ticket_protocol ? `Chamado: ${detailOccur.ticket_protocol}` : null,
+              ]
+                .filter(Boolean)
+                .join(" · ")
+            : undefined
+        }
+        subHeader={
+          detailOccur ? (
+            <div className="flex items-center gap-2 overflow-x-auto">
+              {(
+                [
+                  {
+                    id: "TIMELINE",
+                    label: `Timeline do Acionamento (${detailOccur.timeline?.length || 0})`,
+                  },
+                  {
+                    id: "EQUIPE",
+                    label: `Equipe / Alocações (${detailOccur.worker_allocations?.length || 0})`,
+                  },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setDetailTab(tab.id)}
+                  className={`py-1.5 px-3 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap ${
+                    detailTab === tab.id
+                      ? "border-primary text-primary"
+                      : "border-transparent text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+          ) : undefined
+        }
+      >
+        {detailOccur && detailTab === "TIMELINE" && (
+          <div className="space-y-4">
+            <div className="space-y-3">
+              {(detailOccur.timeline || []).length === 0 ? (
+                <p className="text-muted-foreground text-center py-6">
+                  Nenhum evento registrado na timeline deste acionamento.
+                </p>
+              ) : (
+                detailOccur.timeline.map((ev) => (
+                  <div
+                    key={ev.id}
+                    className="rounded-lg border border-border bg-muted/15 p-3 space-y-2"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="font-semibold text-foreground">
+                          {ev.author_name || "Sistema"} · {ev.event_type}
+                        </span>
+                        {ev.is_internal && (
+                          <StatusBadge variant="warning" dot>
+                            Interno
+                          </StatusBadge>
+                        )}
+                        {ev.evidence_classification_name && (
+                          <StatusBadge variant="neutral">
+                            {ev.evidence_classification_color && (
+                              <span
+                                className="h-2 w-2 rounded-full inline-block"
+                                style={{ backgroundColor: ev.evidence_classification_color }}
+                              />
+                            )}
+                            {ev.evidence_classification_name}
+                          </StatusBadge>
+                        )}
+                      </div>
+                      <span className="font-mono">{formatDateTimeBr(ev.created_at)}</span>
+                    </div>
+
+                    <p className="text-foreground whitespace-pre-wrap break-words leading-relaxed">
+                      {ev.message}
+                    </p>
+
+                    {Array.isArray(ev.attachments) && ev.attachments.length > 0 && (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2 pt-1">
+                        {ev.attachments.map((att, idx) => {
+                          const attName = att.filename || att.name || `anexo-${idx + 1}`;
+                          const attUrl = resolveAttachmentDownloadUrl(att, false);
+                          const isImg = isImageAttachment(attName, att.content_type);
+                          return (
+                            <div
+                              key={att.id || att.stored_file_id || att.file_id || `${ev.id}-${idx}`}
+                              className="rounded-md border border-border bg-background p-2 flex items-center gap-2.5"
+                            >
+                              {isImg && attUrl ? (
+                                <a
+                                  href={attUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="h-10 w-10 rounded overflow-hidden border border-border shrink-0 bg-muted"
+                                >
+                                  <img
+                                    src={attUrl}
+                                    alt={attName}
+                                    className="h-full w-full object-cover"
+                                  />
+                                </a>
+                              ) : (
+                                <div className="h-10 w-10 rounded border border-border shrink-0 bg-muted/40 flex items-center justify-center">
+                                  <IconFileText size={16} className="text-muted-foreground" />
+                                </div>
+                              )}
+                              <div className="min-w-0 flex-1">
+                                <div className="font-medium text-foreground truncate" title={attName}>
+                                  {attName}
+                                </div>
+                                {attUrl && (
+                                  <a
+                                    href={attUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    download={attName}
+                                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-primary hover:underline"
+                                  >
+                                    <IconDownload size={12} />
+                                    <span>Baixar</span>
+                                  </a>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                ))
+              )}
+            </div>
+
+            <form
+              onSubmit={handleAddOccurTimelineComment}
+              className="rounded-lg border border-border bg-muted/15 p-3.5 space-y-3"
+            >
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center">
+                <div>
+                  <label className="text-xs font-normal text-muted-foreground block mb-1">
+                    Classificação de Evidência (Opcional)
+                  </label>
+                  <SearchableSelect
+                    value={occurClassificationId}
+                    onChange={(v) => setOccurClassificationId(v)}
+                    options={[
+                      { value: "", label: "Sem classificação" },
+                      ...(data?.evidence_classifications || [])
+                        .filter((ec) => ec.is_active)
+                        .map((ec) => ({
+                          value: ec.id,
+                          label: ec.name,
+                        })),
+                    ]}
+                    placeholder="Selecione a classificação..."
+                  />
+                </div>
+
+                <div className="flex items-center justify-between gap-3 rounded-md border border-border bg-background px-3 py-2 sm:mt-5">
+                  <span className="text-xs font-normal text-muted-foreground">
+                    Nota Interna (não aparece no RDO público)
+                  </span>
+                  <Switch
+                    aria-label="Nota Interna (não aparece no RDO público)"
+                    checked={occurCommentInternal}
+                    onCheckedChange={setOccurCommentInternal}
+                  />
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <div className="flex-1">
+                  <ClearableInput
+                    value={newOccurComment}
+                    onChange={(e) => setNewOccurComment(e.target.value)}
+                    onClear={() => setNewOccurComment("")}
+                    placeholder="Registrar apontamento de campo na timeline do acionamento..."
+                  />
+                </div>
+                <Button
+                  type="submit"
+                  size="sm"
+                  disabled={postingOccurComment || !newOccurComment.trim()}
+                >
+                  {postingOccurComment ? "Registrando..." : "Registrar"}
+                </Button>
+              </div>
+            </form>
+          </div>
+        )}
+
+        {detailOccur && detailTab === "EQUIPE" && (
+          <div className="space-y-4">
+            <DataTableCard tableKey="tickets_acionamentos_allocations">
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="border-b border-border bg-muted/30 text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+                      <th className="w-12 px-3 py-2 text-center">Ações</th>
+                      <th className="px-3 py-2">Técnico / Equipe</th>
+                      <th className="px-3 py-2 text-right">KM Inicial</th>
+                      <th className="px-3 py-2 text-right">KM Final</th>
+                      <th className="px-3 py-2 text-right">KM Total</th>
+                      <th className="px-3 py-2 text-right">Valor</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-border/60">
+                    {(detailOccur.worker_allocations || []).length === 0 ? (
+                      <tr>
+                        <td colSpan={6} className="px-4 py-6 text-center text-muted-foreground">
+                          Nenhum técnico alocado neste acionamento.
+                        </td>
+                      </tr>
+                    ) : (
+                      detailOccur.worker_allocations.map((alloc, idx) => {
+                        const techName =
+                          alloc.worker_name ||
+                          alloc.technician_name ||
+                          alloc.name ||
+                          "Técnico";
+                        const kmStart = alloc.km_start ?? alloc.start_km ?? alloc.initial_km;
+                        const kmEnd = alloc.km_end ?? alloc.end_km ?? alloc.final_km;
+                        const kmTotal =
+                          alloc.km_total ??
+                          alloc.total_km ??
+                          (kmStart != null && kmEnd != null
+                            ? Math.max(0, Number(kmEnd) - Number(kmStart))
+                            : null);
+                        const val = alloc.value ?? alloc.total_value ?? alloc.amount ?? alloc.cost;
+                        return (
+                          <tr key={`${alloc.worker_id || alloc.person_id || techName}-${idx}`}>
+                            <td className="w-12 px-3 py-2 text-center">
+                              <ActionMenu align="left">
+                                <ActionMenuItem
+                                  icon={<IconTrash size={14} />}
+                                  variant="danger"
+                                  onClick={() => void handleRemoveWorkerAllocation(idx)}
+                                >
+                                  Remover
+                                </ActionMenuItem>
+                              </ActionMenu>
+                            </td>
+                            <td className="px-3 py-2">
+                              <div className="font-medium text-foreground">{techName}</div>
+                              {alloc.role && (
+                                <div className="text-[11px] text-muted-foreground">{alloc.role}</div>
+                              )}
+                            </td>
+                            <td className="px-3 py-2 text-right font-mono">
+                              {kmStart != null ? kmStart : "—"}
+                            </td>
+                            <td className="px-3 py-2 text-right font-mono">
+                              {kmEnd != null ? kmEnd : "—"}
+                            </td>
+                            <td className="px-3 py-2 text-right font-mono font-semibold">
+                              {kmTotal != null ? `${kmTotal} km` : "—"}
+                            </td>
+                            <td className="px-3 py-2 text-right font-mono font-semibold">
+                              {val != null ? formatCurrencyBrl(Number(val)) : "—"}
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </DataTableCard>
+
+            <form
+              onSubmit={handleAddWorkerAllocation}
+              className="rounded-lg border border-border bg-muted/15 p-3.5 space-y-3"
+            >
+              <div className="text-xs font-bold text-foreground">Adicionar Técnico / KM</div>
+              <div className="grid grid-cols-1 sm:grid-cols-5 gap-3 items-end">
+                <div className="sm:col-span-2">
+                  <label className="text-xs font-normal text-muted-foreground block mb-1">
+                    Técnico *
+                  </label>
+                  <SearchableSelect
+                    value={allocPersonId}
+                    onChange={(v) => setAllocPersonId(v)}
+                    options={(data?.persons || []).map((p) => ({
+                      value: p.id,
+                      label: p.name,
+                      subtitle: p.subtitle || undefined,
+                    }))}
+                    placeholder="Selecione o técnico..."
+                  />
+                </div>
+                <div>
+                  <label className="text-xs font-normal text-muted-foreground block mb-1">
+                    KM Inicial
+                  </label>
+                  <ClearableInput
+                    type="number"
+                    min={0}
+                    value={allocKmStart}
+                    onChange={(e) => setAllocKmStart(e.target.value)}
+                    onClear={() => setAllocKmStart("")}
+                    placeholder="0"
+                  />
+                </div>
+                <div>
+                  <label className="text-xs font-normal text-muted-foreground block mb-1">
+                    KM Final
+                  </label>
+                  <ClearableInput
+                    type="number"
+                    min={0}
+                    value={allocKmEnd}
+                    onChange={(e) => setAllocKmEnd(e.target.value)}
+                    onClear={() => setAllocKmEnd("")}
+                    placeholder="0"
+                  />
+                </div>
+                <div>
+                  <label className="text-xs font-normal text-muted-foreground block mb-1">
+                    Valor (R$)
+                  </label>
+                  <ClearableInput
+                    type="number"
+                    min={0}
+                    value={allocValue}
+                    onChange={(e) => setAllocValue(e.target.value)}
+                    onClear={() => setAllocValue("")}
+                    placeholder="0.00"
+                  />
+                </div>
+              </div>
+              <div className="flex justify-end">
+                <Button type="submit" size="sm" disabled={savingAlloc || !allocPersonId}>
+                  {savingAlloc ? "Salvando..." : "Salvar"}
+                </Button>
+              </div>
+            </form>
+          </div>
+        )}
+      </Modal>
     </div>
   );
 }

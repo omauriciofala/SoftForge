@@ -27,6 +27,11 @@ const LazyPessoasPublicAutoCadastroPage = React.lazy(() =>
     default: m.PessoasPublicAutoCadastroPage,
   }))
 );
+const LazyPublicRdoPage = React.lazy(() =>
+  import("./features/tickets_chamados/PublicRdoPage").then((m) => ({
+    default: m.PublicRdoPage,
+  }))
+);
 const LazyPublicSkillsHubPage = React.lazy(() =>
   import("./features/skills/PublicSkillsHubPage").then((m) => ({
     default: m.PublicSkillsHubPage,
@@ -52,6 +57,7 @@ const LazyPublicDocsPortalPage = React.lazy(async (): Promise<{ default: React.C
 const AUTH_SLUGS = new Set(["login", "entrar", "registro", "register", "criar-conta", "cadastro"]);
 const DOCS_SLUGS = new Set(["docs", "manual"]);
 const PUBLIC_AUTO_CADASTRO_SLUGS = new Set(["c", "auto-cadastro", "cadastro-pessoa"]);
+const PUBLIC_RDO_SLUGS = new Set(["rdo"]);
 const PUBLIC_SKILLS_SLUGS = new Set(["catalogo-skills"]);
 const PUBLIC_DOCS_PREVIEW_SLUGS = new Set(["portal-docs"]);
 
@@ -140,6 +146,14 @@ function extractAutoCadastroToken(pathname: string, search: string): string | nu
     rawParts.length >= 2 &&
     PUBLIC_AUTO_CADASTRO_SLUGS.has(rawParts[0].toLowerCase())
   ) {
+    return decodeURIComponent(rawParts[1].trim());
+  }
+  return null;
+}
+
+function extractRdoAccessCode(pathname: string): string | null {
+  const rawParts = (pathname || "").split("/").filter(Boolean);
+  if (rawParts.length >= 2 && PUBLIC_RDO_SLUGS.has(rawParts[0].toLowerCase())) {
     return decodeURIComponent(rawParts[1].trim());
   }
   return null;
@@ -314,6 +328,8 @@ const AppContent: React.FC = () => {
   const isAuthRoute = AUTH_SLUGS.has(firstSegment);
   const autoCadastroToken = extractAutoCadastroToken(pathname, search);
   const isPublicAutoCadastro = Boolean(autoCadastroToken);
+  const rdoAccessCode = extractRdoAccessCode(pathname);
+  const isPublicRdo = Boolean(rdoAccessCode);
   const isPublicSkills = isSkillsHostname() || PUBLIC_SKILLS_SLUGS.has(firstSegment);
   const isPublicDocs = isDocsHostname() || PUBLIC_DOCS_PREVIEW_SLUGS.has(firstSegment);
   const previousAppPathRef = useRef<string>("/");
@@ -333,7 +349,7 @@ const AppContent: React.FC = () => {
   }, [docsRedirectTarget]);
 
   useEffect(() => {
-    if (isPublicAutoCadastro || isPublicSkills) return;
+    if (isPublicAutoCadastro || isPublicRdo || isPublicSkills) return;
     if (!isDocsRoute && !isPublicDocs && !isAuthRoute && pathname !== "/") {
       previousAppPathRef.current = pathname;
     }
@@ -343,15 +359,15 @@ const AppContent: React.FC = () => {
     } else if (isAuthRoute || !user) {
       updateDocumentFavicon(IconBolt, cachedColor);
     }
-  }, [pathname, isDocsRoute, isPublicDocs, isAuthRoute, isPublicAutoCadastro, isPublicSkills, user]);
+  }, [pathname, isDocsRoute, isPublicDocs, isAuthRoute, isPublicAutoCadastro, isPublicRdo, isPublicSkills, user]);
 
-  // Garante que rotas públicas (/docs, docs.redepronta.com, /auto-cadastro, /login) também apliquem a cor primária do tenant
+  // Garante que rotas públicas (/docs, docs.redepronta.com, /auto-cadastro, /rdo, /login) também apliquem a cor primária do tenant
   useEffect(() => {
     const cached = readCachedPublicBranding();
     if (cached?.primary_color) {
       applyPrimaryColorToDom(cached.primary_color, cached.border_radius, cached.font_scale);
     }
-    if ((!user || isDocsRoute || isPublicDocs || isPublicAutoCadastro) && typeof window !== "undefined" && typeof window.fetch === "function") {
+    if ((!user || isDocsRoute || isPublicDocs || isPublicAutoCadastro || isPublicRdo) && typeof window !== "undefined" && typeof window.fetch === "function") {
       let active = true;
       Promise.resolve(
         window.fetch("/api/v1/system/public-branding", {
@@ -364,7 +380,7 @@ const AppContent: React.FC = () => {
           writeCachedPublicBranding(data);
           if (isDocsRoute || isPublicDocs) {
             updateDocumentFavicon(IconBook, data.primary_color);
-          } else if (isAuthRoute || isPublicAutoCadastro || !user) {
+          } else if (isAuthRoute || isPublicAutoCadastro || isPublicRdo || !user) {
             updateDocumentFavicon(IconBolt, data.primary_color);
           }
         })
@@ -375,10 +391,10 @@ const AppContent: React.FC = () => {
         active = false;
       };
     }
-  }, [user, isDocsRoute, isPublicDocs, isAuthRoute, isPublicAutoCadastro]);
+  }, [user, isDocsRoute, isPublicDocs, isAuthRoute, isPublicAutoCadastro, isPublicRdo]);
 
   useEffect(() => {
-    if (isLoading || isDocsRoute || isPublicDocs || isPublicAutoCadastro || isPublicSkills) return;
+    if (isLoading || isDocsRoute || isPublicDocs || isPublicAutoCadastro || isPublicRdo || isPublicSkills) return;
 
     if (!user) {
       if (!isAuthRoute) {
@@ -417,6 +433,14 @@ const AppContent: React.FC = () => {
     return (
       <React.Suspense fallback={<LoadingScreen />}>
         <LazyPessoasPublicAutoCadastroPage token={autoCadastroToken} />
+      </React.Suspense>
+    );
+  }
+
+  if (rdoAccessCode) {
+    return (
+      <React.Suspense fallback={<LoadingScreen />}>
+        <LazyPublicRdoPage accessCode={rdoAccessCode} />
       </React.Suspense>
     );
   }
