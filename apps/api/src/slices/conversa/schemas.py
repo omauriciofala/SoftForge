@@ -1348,4 +1348,28 @@ class ConversaCallReconcileResponse(BaseModel):
     reconciled_ids: list[uuid.UUID] = Field(default_factory=list)
 
 
+class ConversaCallInstanceDiagnostic(BaseModel):
+    instance_id: uuid.UUID
+    name: str
+    phone_number: str | None = None
+    status: str
+    enable_voice_calls: bool
+    reject_calls: bool
+    gateway_connected: bool = False
+    gateway_voice_enabled: bool = False
+    ready: bool = False
+
+
+class ConversaCallDiagnosticsResponse(BaseModel):
+    gateway_reachable: bool
+    webrtc_udp_port: int = 0
+    webrtc_public_ips: list[str] = Field(default_factory=list)
+    stun_urls: list[str] = Field(default_factory=list)
+    udp_configured: bool = False
+    public_ip_configured: bool = False
+    voice_ready: bool = False
+    instances: list[ConversaCallInstanceDiagnostic] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
+
+
 

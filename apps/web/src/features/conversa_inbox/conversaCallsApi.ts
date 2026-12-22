@@ -151,6 +151,39 @@ interface WhatsAppInstanceLite {
   };
 }
 
+export interface ConversaCallInstanceDiagnostic {
+  instance_id: string;
+  name: string;
+  phone_number?: string | null;
+  status: string;
+  enable_voice_calls: boolean;
+  reject_calls: boolean;
+  gateway_connected: boolean;
+  gateway_voice_enabled: boolean;
+  ready: boolean;
+}
+
+export interface ConversaCallDiagnosticsResponse {
+  gateway_reachable: boolean;
+  webrtc_udp_port: number;
+  webrtc_public_ips: string[];
+  stun_urls: string[];
+  udp_configured: boolean;
+  public_ip_configured: boolean;
+  voice_ready: boolean;
+  instances: ConversaCallInstanceDiagnostic[];
+  warnings: string[];
+}
+
+export async function getVoiceCallsDiagnostics(
+  workspaceId: string
+): Promise<ConversaCallDiagnosticsResponse> {
+  const { data } = await AXIOS_INSTANCE.get<ConversaCallDiagnosticsResponse>(
+    `/api/v1/workspaces/${workspaceId}/conversa/calls/diagnostics`
+  );
+  return data;
+}
+
 export async function checkWorkspaceVoiceCallsEnabled(
   workspaceId: string
 ): Promise<boolean> {

@@ -596,12 +596,14 @@ PY
     fi
     PROD_AGY_COMPOSE="${PROD_DIR}/docker-compose.agy1.yml"
     if [[ -f "${PROD_AGY_COMPOSE}" ]]; then
-      python3 - "${PROD_AGY_COMPOSE}" << 'PY'
+      DETECTED_PUBLIC_IPV4="$(curl -4 -s --max-time 3 https://ifconfig.me 2>/dev/null | tr -cd '0-9.' || true)"
+      python3 - "${PROD_AGY_COMPOSE}" "${DETECTED_PUBLIC_IPV4}" << 'PY'
 import re
 import sys
 from pathlib import Path
 
 p = Path(sys.argv[1])
+detected_ip = (sys.argv[2] if len(sys.argv) > 2 else "").strip() or "203.0.113.10"
 s = p.read_text(encoding="utf-8")
 s = s.replace("volumes: !reset", "volumes: !override")
 if "/var/repo:/var/repo" not in s:
@@ -609,6 +611,45 @@ if "/var/repo:/var/repo" not in s:
         "      - /var/repo/sf.redepronta.com/uploads:/app/uploads\n",
         "      - /var/repo/sf.redepronta.com/uploads:/app/uploads\n      - /var/repo:/var/repo\n",
     )
+
+if "  whatsapp-gateway:\n" in s:
+    marker_gw = "  whatsapp-gateway:\n"
+    pos_gw = s.find(marker_gw)
+    m_next_gw = re.search(
+        r"\n(?:  [A-Za-z0-9_-]+:|[A-Za-z0-9_-]+:)\n",
+        s[pos_gw + len(marker_gw):],
+    )
+    end_gw = pos_gw + len(marker_gw) + m_next_gw.start() if m_next_gw else len(s)
+    blk_gw = s[pos_gw:end_gw]
+    if "WEBRTC_UDP_PORT:" not in blk_gw:
+        webrtc_env = (
+            "    environment:\n"
+            "      WEBRTC_UDP_PORT: ${WEBRTC_UDP_PORT:-34791}\n"
+            f"      WEBRTC_PUBLIC_IP: ${{WEBRTC_PUBLIC_IP:-{detected_ip}}}\n"
+            "      WEBRTC_STUN_URLS: ${WEBRTC_STUN_URLS:-stun:stun.l.google.com:19302}\n"
+        )
+        if "\n    environment:\n" in blk_gw:
+            blk_gw = blk_gw.replace(
+                "\n    environment:\n",
+                "\n    environment:\n"
+                "      WEBRTC_UDP_PORT: ${WEBRTC_UDP_PORT:-34791}\n"
+                f"      WEBRTC_PUBLIC_IP: ${{WEBRTC_PUBLIC_IP:-{detected_ip}}}\n"
+                "      WEBRTC_STUN_URLS: ${WEBRTC_STUN_URLS:-stun:stun.l.google.com:19302}\n",
+                1,
+            )
+        elif "\n    ports:" in blk_gw:
+            blk_gw = blk_gw.replace("\n    ports:", "\n" + webrtc_env + "    ports:", 1)
+        else:
+            blk_gw = blk_gw.rstrip("\n") + "\n" + webrtc_env
+    udp_ports_block = (
+        "    ports: !override\n"
+        '      - "${WEBRTC_UDP_PORT:-34791}:${WEBRTC_UDP_PORT:-34791}/udp"\n'
+    )
+    if "    ports: !reset []\n" in blk_gw:
+        blk_gw = blk_gw.replace("    ports: !reset []\n", udp_ports_block, 1)
+    elif "WEBRTC_UDP_PORT" not in blk_gw or "/udp" not in blk_gw:
+        blk_gw = blk_gw.rstrip("\n") + "\n" + udp_ports_block
+    s = s[:pos_gw] + blk_gw + s[end_gw:]
 
 if "  api:\n" in s and "  worker:\n" in s:
     before_api, rest_api = s.split("  api:\n", 1)
@@ -702,7 +743,7 @@ PY
     fi
     docker network inspect softforge-data >/dev/null 2>&1 || docker network create --driver bridge --internal softforge-data >/dev/null
     (cd "${PROD_DIR}" && docker compose -p softforge-prod --env-file .env.prod -f docker-compose.yml -f docker-compose.agy1.yml config -q)
-    (cd "${PROD_DIR}" && docker compose -p softforge-prod --env-file .env.prod -f docker-compose.yml -f docker-compose.agy1.yml build api worker)
+    (cd "${PROD_DIR}" && docker compose -p softforge-prod --env-file .env.prod -f docker-compose.yml -f docker-compose.agy1.yml build api worker whatsapp-gateway)
     softforge_deploy_stack "${PROD_DIR}" "${ALLOW_DATA_RECREATE}"
     if ! docker inspect softforge-prod-api --format '{{json .Mounts}}' | grep -q '"/app/uploads"'; then
       echo "[ERRO] Mount persistente /app/uploads ausente em softforge-prod-api após deploy!" >&2

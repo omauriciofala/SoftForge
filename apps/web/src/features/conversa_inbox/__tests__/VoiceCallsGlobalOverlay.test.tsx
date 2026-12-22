@@ -1,10 +1,12 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ConversaCallItem } from "../conversaCallsApi";
+import { PreCallPopover } from "../components/PreCallPopover";
 import { VoiceCallsGlobalOverlay } from "../components/VoiceCallsGlobalOverlay";
 import {
   dispatchVoiceCallSseEventForTest,
   resetVoiceCallsStore,
+  setVoiceWebRtcStateForTest,
 } from "../voice/voiceCallsStore";
 import { WhatsAppInstanceSettingsModal } from "@/features/whatsapp/components/WhatsAppInstanceSettingsModal";
 
@@ -62,7 +64,7 @@ function makeCall(overrides: Partial<ConversaCallItem> = {}): ConversaCallItem {
   };
 }
 
-describe("VoiceCallsGlobalOverlay & WhatsAppInstanceSettingsModal", () => {
+describe("VoiceCallsGlobalOverlay, PreCallPopover & WhatsAppInstanceSettingsModal", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     resetVoiceCallsStore();
@@ -73,7 +75,7 @@ describe("VoiceCallsGlobalOverlay & WhatsAppInstanceSettingsModal", () => {
     );
   });
 
-  it("exibe pop-up de chamada entrante e fecha instantaneamente quando outro operador atende", async () => {
+  it("exibe pop-up de chamada entrante, navega para /crm/inbox?thread=id e fecha quando outro operador atende", async () => {
     render(<VoiceCallsGlobalOverlay />);
 
     act(() => {
@@ -83,6 +85,9 @@ describe("VoiceCallsGlobalOverlay & WhatsAppInstanceSettingsModal", () => {
     expect(screen.getByTestId("incoming-voice-call-popup")).toBeInTheDocument();
     expect(screen.getByText("Maria Cliente")).toBeInTheDocument();
     expect(screen.getByText("Chamada de voz recebida")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Abrir conversa" }));
+    expect(mockNavigate).toHaveBeenCalledWith("/crm/inbox?thread=thread-1");
 
     act(() => {
       dispatchVoiceCallSseEventForTest(
@@ -94,7 +99,7 @@ describe("VoiceCallsGlobalOverlay & WhatsAppInstanceSettingsModal", () => {
     expect(screen.queryByTestId("incoming-voice-call-popup")).not.toBeInTheDocument();
   });
 
-  it("exibe motivo da IA em handoff assistido e bloqueia Atender quando já está em chamada", async () => {
+  it("exibe motivo da IA em handoff assistido, controles do Dock, rota /crm/inbox?thread=id e botão Reconectar áudio", async () => {
     mockAxiosPost.mockResolvedValueOnce({
       data: makeCall({ id: "call-active", status: "active", operator_user_id: "user-op-1", muted: true }),
     });
@@ -119,6 +124,17 @@ describe("VoiceCallsGlobalOverlay & WhatsAppInstanceSettingsModal", () => {
 
     expect(screen.getByTestId("active-voice-call-dock")).toBeInTheDocument();
     expect(screen.getByText("João Ativo")).toBeInTheDocument();
+    expect(screen.getByLabelText("Níveis de áudio")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Conversa" }));
+    expect(mockNavigate).toHaveBeenCalledWith("/crm/inbox?thread=thread-1");
+
+    // Quando WebRTC degrada, exibe botão manual Reconectar áudio
+    act(() => {
+      setVoiceWebRtcStateForTest("disconnected");
+    });
+    expect(screen.getByTestId("dock-reconnect-audio-button")).toBeInTheDocument();
+    expect(screen.getByText("Áudio desconectado")).toBeInTheDocument();
 
     // Chega handoff da IA enquanto operador já está ocupado
     act(() => {
@@ -156,6 +172,112 @@ describe("VoiceCallsGlobalOverlay & WhatsAppInstanceSettingsModal", () => {
       );
     });
     expect(screen.queryByTestId("active-voice-call-dock")).not.toBeInTheDocument();
+  });
+
+  it("PreCallPopover exibe diagnóstico saudável, instância pronta e alerta com atalho quando voz está desativada", async () => {
+    const onOpenChange = vi.fn();
+    const onNavigateToWhatsAppSettings = vi.fn();
+
+    mockAxiosGet.mockResolvedValueOnce({
+      data: {
+        gateway_reachable: true,
+        webrtc_udp_port: 34790,
+        webrtc_public_ips: ["203.0.113.10"],
+        stun_urls: ["stun:stun.l.google.com:19302"],
+        udp_configured: true,
+        public_ip_configured: true,
+        voice_ready: true,
+        instances: [
+          {
+            instance_id: "inst-ready",
+            name: "Comercial Principal",
+            phone_number: "5511999990001",
+            status: "connected",
+            enable_voice_calls: true,
+            reject_calls: false,
+            gateway_connected: true,
+            gateway_voice_enabled: true,
+            ready: true,
+          },
+        ],
+        warnings: [],
+      },
+    });
+
+    const { rerender } = render(
+      <PreCallPopover
+        open={true}
+        onOpenChange={onOpenChange}
+        workspaceId="ws-1"
+        threadId="thread-1"
+        contactName="Cliente Teste"
+        contactPhone="5511999991234"
+        onNavigateToWhatsAppSettings={onNavigateToWhatsAppSettings}
+      />
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText(/Pronto para ligar · UDP 34790/)).toBeInTheDocument();
+    });
+    expect(screen.getByTestId("pre-call-start-button")).toBeEnabled();
+    expect(screen.getByLabelText("Instância WhatsApp")).toHaveValue("inst-ready");
+
+    // Reabre simulando voz desabilitada: exibe alerta + atalho Configurar WhatsApp
+    mockAxiosGet.mockResolvedValueOnce({
+      data: {
+        gateway_reachable: true,
+        webrtc_udp_port: 34790,
+        webrtc_public_ips: ["203.0.113.10"],
+        stun_urls: [],
+        udp_configured: true,
+        public_ip_configured: true,
+        voice_ready: false,
+        instances: [
+          {
+            instance_id: "inst-off",
+            name: "Suporte",
+            phone_number: "5511999990002",
+            status: "connected",
+            enable_voice_calls: false,
+            reject_calls: false,
+            gateway_connected: true,
+            gateway_voice_enabled: false,
+            ready: false,
+          },
+        ],
+        warnings: ["Nenhuma instância conectada está com 'Chamadas de voz 1:1' habilitado."],
+      },
+    });
+
+    rerender(
+      <PreCallPopover
+        open={false}
+        onOpenChange={onOpenChange}
+        workspaceId="ws-1"
+        threadId="thread-1"
+        contactName="Cliente Teste"
+        contactPhone="5511999991234"
+        onNavigateToWhatsAppSettings={onNavigateToWhatsAppSettings}
+      />
+    );
+    rerender(
+      <PreCallPopover
+        open={true}
+        onOpenChange={onOpenChange}
+        workspaceId="ws-1"
+        threadId="thread-1"
+        contactName="Cliente Teste"
+        contactPhone="5511999991234"
+        onNavigateToWhatsAppSettings={onNavigateToWhatsAppSettings}
+      />
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("pre-call-start-button")).toBeDisabled();
+    });
+    const shortcutBtn = screen.getByRole("button", { name: /Configurar WhatsApp/i });
+    fireEvent.click(shortcutBtn);
+    expect(onNavigateToWhatsAppSettings).toHaveBeenCalledTimes(1);
   });
 
   it("aplica exclusividade mútua entre enable_voice_calls e reject_calls com aviso operacional", () => {
