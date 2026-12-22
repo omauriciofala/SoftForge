@@ -23,6 +23,7 @@ from src.slices.conversa.calls_service import (
     create_call_offer,
     end_call,
     exchange_call_sdp,
+    get_voice_calls_diagnostics,
     list_calls,
     mute_call,
     reconcile_orphaned_calls,
@@ -39,6 +40,7 @@ from src.slices.conversa.schemas import (
     ConversaBookingUpdate,
     ConversaCallAcceptRequest,
     ConversaCallActionResponse,
+    ConversaCallDiagnosticsResponse,
     ConversaCallEndRequest,
     ConversaCallMuteRequest,
     ConversaCallOfferConfirmRequest,
@@ -2027,6 +2029,21 @@ async def list_voice_calls_endpoint(
         thread_id=thread_id,
         limit=limit,
     )
+
+
+@router.get(
+    "/workspaces/{workspace_id}/conversa/calls/diagnostics",
+    response_model=ConversaCallDiagnosticsResponse,
+    summary="Diagnóstico de infraestrutura WebRTC e prontidão das instâncias WhatsApp para chamadas de voz",
+    dependencies=[Depends(check_rate_limit(requests=60, window_seconds=60, by="auto", action="conversa_calls_diagnostics"))],
+)
+async def voice_calls_diagnostics_endpoint(
+    workspace_id: uuid.UUID,
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> ConversaCallDiagnosticsResponse:
+    _ = membership
+    return await get_voice_calls_diagnostics(session, workspace_id)
 
 
 @router.post(

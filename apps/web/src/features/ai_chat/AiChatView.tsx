@@ -9,7 +9,6 @@ import {
   IconMessagePlus,
   IconRefresh,
   IconSearch,
-  IconSettings,
   IconSparkles,
   IconTemplate,
   IconTrash,
@@ -30,7 +29,7 @@ import { ClearableInput } from "@/components/ui/clearable-input";
 import { MarkdownRenderer } from "@/components/ui/markdown-renderer";
 import { Modal } from "@/components/ui/modal";
 import { SearchableSelect, type SearchableOption } from "@/components/ui/searchable-select";
-import { SliceSettingsDrawer } from "@/components/ui/slice-settings-drawer";
+import { useRegisterShellDrawer } from "@/components/ui/shell-drawer-context";
 import { Switch } from "@/components/ui/switch";
 import { useRouter } from "@/core/router";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
@@ -130,12 +129,21 @@ export const AiChatView: React.FC = () => {
   const [selectedPrompt, setSelectedPrompt] = useState<AiPromptTemplateOption | null>(null);
   const [promptVarValues, setPromptVarValues] = useState<Record<string, string>>({});
 
-  // Drawer de Slice Settings (Owner)
-  const [isSliceDrawerOpen, setIsSliceDrawerOpen] = useState(false);
-
   // Edição inline de título de conversa
   const [renamingConvId, setRenamingConvId] = useState<string | null>(null);
   const [renamingTitle, setRenamingTitle] = useState("");
+
+  useRegisterShellDrawer({
+    sliceId: "ai_chat",
+    sliceLabel: "Assistente IA",
+    sliceSlug: "home/chat",
+    allowAllRoles: true,
+    title:
+      activeWorkspace?.role === "owner"
+        ? "Configurações do Slice: Assistente IA (Exclusivo Owner)"
+        : "Acessibilidade do Chat",
+    ariaLabel: "Configurações do Slice Assistente IA",
+  });
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -880,20 +888,6 @@ export const AiChatView: React.FC = () => {
               />
             </div>
           </div>
-
-          <button
-            type="button"
-            onClick={() => setIsSliceDrawerOpen(true)}
-            title={
-              activeWorkspace?.role === "owner"
-                ? "Configurações do Slice: Assistente IA (Exclusivo Owner)"
-                : "Acessibilidade do Chat"
-            }
-            aria-label="Configurações do Slice Assistente IA"
-            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-border bg-card text-muted-foreground hover:text-primary hover:border-primary/40 transition-colors shadow-2xs"
-          >
-            <IconSettings size={16} stroke={1.8} />
-          </button>
         </header>
 
         {(hasInitAlert || hasUnconfiguredCta) && (
@@ -1314,14 +1308,6 @@ export const AiChatView: React.FC = () => {
           </div>
         )}
       </Modal>
-
-      <SliceSettingsDrawer
-        open={isSliceDrawerOpen}
-        onClose={() => setIsSliceDrawerOpen(false)}
-        sliceId="ai_chat"
-        sliceLabel="Assistente IA"
-        sliceSlug="home/chat"
-      />
     </div>
   );
 };

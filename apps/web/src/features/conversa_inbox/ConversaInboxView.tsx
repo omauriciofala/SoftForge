@@ -26,14 +26,13 @@ import {
   IconRobot,
   IconSearch,
   IconSend,
-  IconSettings,
   IconTemplate,
   IconUser,
   IconUsers,
   IconX,
 } from "@tabler/icons-react";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
-import { ActionMenu, ActionMenuItem, ActionMenuSeparator } from "@/components/ui/action-menu";
+import { ActionMenu, ActionMenuItem } from "@/components/ui/action-menu";
 import { FichaAvatarHero } from "@/components/ui/avatar-lightbox-modal";
 import { Button } from "@/components/ui/button";
 import { ChatDocumentCard, isPdfDocument } from "@/components/ui/chat-document-card";
@@ -61,7 +60,7 @@ import { ContactAvatar } from "@/components/ui/contact-avatar";
 import { EmptyState } from "@/components/ui/data-table-card";
 import { Modal } from "@/components/ui/modal";
 import { SearchableSelect, type SearchableOption } from "@/components/ui/searchable-select";
-import { SliceSettingsDrawer } from "@/components/ui/slice-settings-drawer";
+import { useRegisterShellDrawer } from "@/components/ui/shell-drawer-context";
 import { Switch } from "@/components/ui/switch";
 import { useIsMobile } from "@/core/mobile/useIsMobile";
 import { useRouter } from "@/core/router";
@@ -163,7 +162,8 @@ import {
 } from "@/features/conversa_favorites/conversaFavoritesApi";
 import { useSafeCurrentAgentName } from "@/features/conversa_inbox/conversaMessageTemplatesApi";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
-import { startOutboundCall, useVoiceCallsState } from "./voice/voiceCallsStore";
+import { useVoiceCallsState } from "./voice/voiceCallsStore";
+import { PreCallPopover } from "./components/PreCallPopover";
 import { cn } from "@/lib/utils";
 
 // customShellLayout: true (definido em ./meta.ts)
@@ -659,6 +659,7 @@ interface InboxMessageTimelineProps {
   onOpenReactionPicker: (msg: ConversaThreadMessageItem) => void;
   onToggleStickerFavorite: (storedFileId: string, nextFavorite: boolean) => void;
   onSaveStickerToPack: (msg: ConversaThreadMessageItem) => void;
+  onCallAgain?: () => void;
 }
 
 const InboxMessageTimeline: React.FC<InboxMessageTimelineProps> = React.memo(
@@ -690,6 +691,7 @@ const InboxMessageTimeline: React.FC<InboxMessageTimelineProps> = React.memo(
     onOpenReactionPicker,
     onToggleStickerFavorite,
     onSaveStickerToPack,
+    onCallAgain,
   }) => {
     const audioHandlesRef = useRef<Map<string, ChatAudioPlaybackHandle>>(new Map());
     const { copyMessageText, copyMessageId, getFeedbackLabel } = useChatBubbleCopyFeedback();
@@ -1260,6 +1262,27 @@ const InboxMessageTimeline: React.FC<InboxMessageTimelineProps> = React.memo(
                     contactCards={contactCards}
                   />
                 )}
+                {onCallAgain &&
+                ((typeof m.external_id === "string" &&
+                  m.external_id.startsWith("voice_call:")) ||
+                  m.sender_name === "Sistema de Voz" ||
+                  (m.sender_type === "system" &&
+                    typeof m.body === "string" &&
+                    m.body.startsWith("📞 Chamada de voz"))) ? (
+                  <div className="pt-0.5">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      data-testid="timeline-call-again-button"
+                      onClick={onCallAgain}
+                      className="h-6 gap-1 px-2 text-[11px]"
+                    >
+                      <IconPhoneCall className="h-3 w-3" stroke={1.75} />
+                      Ligar novamente
+                    </Button>
+                  </div>
+                ) : null}
                 <ChatBubbleTimestamp
                   isoDate={m.created_at}
                   firstDayMessageId={firstMsgIdByDay.get(getMessageLocalDayKey(m.created_at))}
@@ -1328,6 +1351,7 @@ export const ConversaInboxView: React.FC<ConversaInboxViewProps> = ({
   );
   useExclusiveMediaPlayback();
   const voiceState = useVoiceCallsState();
+  const [preCallOpen, setPreCallOpen] = useState(false);
 
   const [threads, setThreads] = useState<ConversaThreadItem[]>([]);
   const [activeContact, setActiveContact] = useState<ConversaContactItem | null>(null);
@@ -1411,8 +1435,26 @@ export const ConversaInboxView: React.FC<ConversaInboxViewProps> = ({
   const [channelFilter, setChannelFilter] = useState("all");
   const [includeTests, setIncludeTests] = useState(false);
   const [showAdvancedFilters, setShowAdvancedFilters] = useState(false);
-  const [isSliceDrawerOpen, setIsSliceDrawerOpen] = useState(false);
   const chatFontSize = useChatFontSize();
+
+  useRegisterShellDrawer(
+    activeWorkspace
+      ? {
+          sliceId: "conversa_inbox",
+          sliceLabel: "Caixa de Entrada",
+          sliceSlug: "crm/inbox",
+          allowAllRoles: true,
+          title:
+            activeWorkspace.role === "owner"
+              ? "Painel de Operações: Caixa de Entrada (Exclusivo Owner)"
+              : "Acessibilidade e Configurações da Caixa de Entrada",
+          ariaLabel:
+            activeWorkspace.role === "owner"
+              ? "Painel de Operações da Caixa de Entrada"
+              : "Acessibilidade e Configurações da Caixa de Entrada",
+        }
+      : null
+  );
 
   // Pastas de Favoritos + vínculo 1:N na Ficha + modal "+ Adicionar"
   const [favoriteContactFolders, setFavoriteContactFolders] = useState<ConversaFavoriteFolder[]>([]);
@@ -3090,25 +3132,6 @@ export const ConversaInboxView: React.FC<ConversaInboxViewProps> = ({
       >
         {!activeThread ? (
           <div className="relative flex-1 flex flex-col items-center justify-center p-8 text-center">
-            <div className="absolute top-4 right-6 z-10 flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setIsSliceDrawerOpen(true)}
-                title={
-                  activeWorkspace.role === "owner"
-                    ? "Painel de Operações: Caixa de Entrada (Exclusivo Owner)"
-                    : "Acessibilidade e Configurações da Caixa de Entrada"
-                }
-                aria-label={
-                  activeWorkspace.role === "owner"
-                    ? "Painel de Operações da Caixa de Entrada"
-                    : "Acessibilidade e Configurações da Caixa de Entrada"
-                }
-                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-border bg-card text-muted-foreground hover:text-primary hover:border-primary/40 transition-colors shadow-2xs"
-              >
-                <IconSettings size={16} stroke={1.8} />
-              </button>
-            </div>
             <div className="h-12 w-12 rounded-2xl bg-primary/10 text-primary border border-primary/20 flex items-center justify-center mb-3">
               <IconInbox className="h-6 w-6" />
             </div>
@@ -3303,30 +3326,41 @@ export const ConversaInboxView: React.FC<ConversaInboxViewProps> = ({
                 {isOpenRealThread &&
                 (activeThread.channel === "whatsapp" ||
                   activeThread.channel === "whatsapp_cloud") &&
-                activeWorkspace?.role !== "viewer" ? (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    data-testid="inbox-thread-call-button"
-                    disabled={
-                      !voiceState.voiceEnabled ||
-                      Boolean(voiceState.activeCall) ||
-                      voiceState.busyAction === "outbound"
-                    }
-                    onClick={() => void startOutboundCall(activeThread.id)}
-                    title={
-                      voiceState.activeCall
-                        ? "Você já está em uma chamada ativa"
-                        : voiceState.voiceEnabled
-                          ? "Iniciar chamada de voz WhatsApp 1:1"
-                          : "Habilite Chamadas de Voz nas configurações da instância WhatsApp"
-                    }
-                    className="h-8 text-xs"
-                  >
-                    <IconPhoneCall className="mr-1 h-3.5 w-3.5" stroke={1.75} />
-                    Ligar
-                  </Button>
+                activeWorkspace?.role !== "viewer" &&
+                activeWorkspace?.id ? (
+                  <div className="relative">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      data-testid="inbox-thread-call-button"
+                      disabled={
+                        Boolean(voiceState.activeCall) ||
+                        voiceState.busyAction === "outbound"
+                      }
+                      onClick={() => setPreCallOpen((prev) => !prev)}
+                      title={
+                        voiceState.activeCall
+                          ? "Você já está em uma chamada ativa"
+                          : voiceState.voiceEnabled
+                            ? "Preparar chamada de voz WhatsApp 1:1"
+                            : "Abrir diagnóstico de chamadas de voz WhatsApp"
+                      }
+                      className="h-8 text-xs"
+                    >
+                      <IconPhoneCall className="mr-1 h-3.5 w-3.5" stroke={1.75} />
+                      Ligar
+                    </Button>
+                    <PreCallPopover
+                      open={preCallOpen}
+                      onOpenChange={setPreCallOpen}
+                      workspaceId={activeWorkspace.id}
+                      threadId={activeThread.id}
+                      contactName={activeContact?.name || activeThread.contact_name || "Contato"}
+                      contactPhone={activeContact?.phone || activeThread.contact_phone || null}
+                      onNavigateToWhatsAppSettings={() => navigate("/wpp")}
+                    />
+                  </div>
                 ) : null}
 
                 {!isFavoriteMode && (
@@ -3362,24 +3396,6 @@ export const ConversaInboxView: React.FC<ConversaInboxViewProps> = ({
                   )}
                   <span className="hidden lg:inline">Ficha</span>
                 </Button>
-
-                <button
-                  type="button"
-                  onClick={() => setIsSliceDrawerOpen(true)}
-                  title={
-                    activeWorkspace.role === "owner"
-                      ? "Painel de Operações: Caixa de Entrada (Exclusivo Owner)"
-                      : "Acessibilidade e Configurações da Caixa de Entrada"
-                  }
-                  aria-label={
-                    activeWorkspace.role === "owner"
-                      ? "Painel de Operações da Caixa de Entrada"
-                      : "Acessibilidade e Configurações da Caixa de Entrada"
-                  }
-                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-border bg-card text-muted-foreground hover:text-primary hover:border-primary/40 transition-colors shadow-2xs"
-                >
-                  <IconSettings size={16} stroke={1.8} />
-                </button>
               </div>
 
               {/* Menu Mobile Estilo WhatsApp: todas as ações em [⋮] liberando espaço para o nome */}
@@ -3419,13 +3435,6 @@ export const ConversaInboxView: React.FC<ConversaInboxViewProps> = ({
                       Encerrar conversa
                     </ActionMenuItem>
                   )}
-                  <ActionMenuSeparator />
-                  <ActionMenuItem
-                    icon={<IconSettings className="h-4 w-4" />}
-                    onClick={() => setIsSliceDrawerOpen(true)}
-                  >
-                    Configurações
-                  </ActionMenuItem>
                 </ActionMenu>
               </div>
               </div>
@@ -3488,6 +3497,15 @@ export const ConversaInboxView: React.FC<ConversaInboxViewProps> = ({
                       });
                     }
                   }}
+                  onCallAgain={
+                    isOpenRealThread &&
+                    (activeThread.channel === "whatsapp" ||
+                      activeThread.channel === "whatsapp_cloud") &&
+                    activeWorkspace?.role !== "viewer" &&
+                    !voiceState.activeCall
+                      ? () => setPreCallOpen(true)
+                      : undefined
+                  }
                 />
                 <div ref={messagesEndRef} />
               </div>
@@ -4291,14 +4309,6 @@ export const ConversaInboxView: React.FC<ConversaInboxViewProps> = ({
         readAt={messageInfoTarget?.read_at}
         playedAt={messageInfoTarget?.played_at}
         isAudio={messageInfoTarget?.message_type === "audio"}
-      />
-
-      <SliceSettingsDrawer
-        open={isSliceDrawerOpen}
-        onClose={() => setIsSliceDrawerOpen(false)}
-        sliceId="conversa_inbox"
-        sliceLabel="Caixa de Entrada"
-        sliceSlug="crm/inbox"
       />
 
       {isFavoriteMode && (

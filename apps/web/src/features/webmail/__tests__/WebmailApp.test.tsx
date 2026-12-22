@@ -6,7 +6,26 @@ import { getRegisteredApps, getRegisteredFeatures } from "@/features/registry";
 import { WebmailReadingPane } from "../components/WebmailReadingPane";
 import { useWebmailSidebarContribution } from "../sidebar";
 import { WebmailView } from "../WebmailView";
+import {
+  ShellDrawerProvider,
+  useOptionalShellDrawerTrigger,
+} from "@/components/ui/shell-drawer-context";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
+
+const TestShellDrawerTrigger = () => {
+  const drawer = useOptionalShellDrawerTrigger();
+  if (!drawer?.showDrawerButton) return null;
+  return (
+    <button
+      type="button"
+      data-testid="test-shell-drawer-trigger"
+      aria-label={drawer.ariaLabel}
+      onClick={drawer.onToggleDrawer}
+    >
+      Menu
+    </button>
+  );
+};
 
 const mockWs = {
   id: "ws-mail-1",
@@ -327,7 +346,12 @@ describe("App E-mail (`email` / `/mail/*`)", () => {
     const { container } = render(
       <QueryClientProvider client={qc}>
         <RouterProvider>
-          <WebmailView />
+          <ShellDrawerProvider workspaceRole="owner" pathname="/mail/inbox">
+            <TestShellDrawerTrigger />
+            <div data-testid="webmail-page-body">
+              <WebmailView />
+            </div>
+          </ShellDrawerProvider>
         </RouterProvider>
       </QueryClientProvider>
     );
@@ -338,6 +362,11 @@ describe("App E-mail (`email` / `/mail/*`)", () => {
 
     // Sub-sidebar redundante removida completamente do WebmailView
     expect(container.querySelector("aside")).toBeNull();
+    expect(
+      within(screen.getByTestId("webmail-page-body")).queryByRole("button", {
+        name: /Configurações de E-mail/i,
+      })
+    ).toBeNull();
     expect(screen.getByRole("button", { name: /^Escrever$/i })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Configurações de E-mail/i })).toBeInTheDocument();
 

@@ -6,6 +6,10 @@ import {
   SessionAppTabBar,
   WEBMAIL_UNREAD_CHANGED_EVENT,
 } from "@/features/dashboard/SessionAppTabBar";
+import {
+  ShellDrawerProvider,
+  useRegisterShellDrawer,
+} from "@/components/ui/shell-drawer-context";
 import { DEV_TASKS_CHANGED_EVENT } from "@/features/dashboard/agentWorkingTasks";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
 
@@ -366,5 +370,104 @@ describe("SessionAppTabBar (ZONA 2.2) — Menu dinâmico com X no hover e contad
       String(u).includes("/webmail/state")
     ).length;
     expect(callsAfterDisabled).toBe(callsBeforeDisabled);
+  });
+
+  it("sempre exibe a Barra de Abas mesmo apenas com Home aberta e renderiza botão hambúrguer fora do tablist com toggle e destaque ativo", () => {
+    const onToggleDrawer = vi.fn();
+
+    const { rerender } = render(
+      <SessionAppTabBar
+        sessionTabs={[]}
+        activeAppId="home"
+        onNavigate={vi.fn()}
+        onCloseTab={vi.fn()}
+        showDrawerButton
+        isDrawerOpen={false}
+        drawerTitle="Configurar elementos da Home"
+        drawerAriaLabel="Configurar elementos da Home"
+        onToggleDrawer={onToggleDrawer}
+      />
+    );
+
+    const bar = screen.getByTestId("session-app-tab-bar");
+    expect(bar).toBeInTheDocument();
+
+    const tablist = screen.getByRole("tablist");
+    const tabs = screen.getAllByRole("tab");
+    expect(tabs).toHaveLength(1);
+    expect(tabs[0]).toHaveTextContent("Home");
+
+    const trigger = screen.getByTestId("tabbar-drawer-trigger");
+    expect(trigger).toHaveAttribute("aria-label", "Configurar elementos da Home");
+    expect(trigger).toHaveAttribute("aria-expanded", "false");
+    expect(trigger.className).toContain("border-l");
+    expect(trigger.className).toContain("w-10");
+    // Fora do container de scroll horizontal das abas
+    expect(tablist.contains(trigger)).toBe(false);
+
+    fireEvent.click(trigger);
+    expect(onToggleDrawer).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <SessionAppTabBar
+        sessionTabs={[]}
+        activeAppId="home"
+        onNavigate={vi.fn()}
+        onCloseTab={vi.fn()}
+        showDrawerButton
+        isDrawerOpen
+        drawerTitle="Configurar elementos da Home"
+        drawerAriaLabel="Configurar elementos da Home"
+        onToggleDrawer={onToggleDrawer}
+      />
+    );
+
+    const openTrigger = screen.getByTestId("tabbar-drawer-trigger");
+    expect(openTrigger).toHaveAttribute("aria-expanded", "true");
+    expect(openTrigger.className).toContain("bg-card");
+    expect(openTrigger.className).toContain("text-primary");
+
+    rerender(
+      <SessionAppTabBar
+        sessionTabs={[]}
+        activeAppId="home"
+        onNavigate={vi.fn()}
+        onCloseTab={vi.fn()}
+        showDrawerButton={false}
+      />
+    );
+
+    expect(screen.queryByTestId("tabbar-drawer-trigger")).toBeNull();
+  });
+
+  it("lê estado contextual automaticamente do ShellDrawerProvider", () => {
+    const onToggleCustom = vi.fn();
+    const PageStub = () => {
+      useRegisterShellDrawer({
+        allowAllRoles: true,
+        title: "Configurações do Módulo Teste",
+        ariaLabel: "Configurações do Módulo Teste",
+        isCustomDrawerOpen: false,
+        onToggleCustomDrawer: onToggleCustom,
+      });
+      return null;
+    };
+
+    render(
+      <ShellDrawerProvider workspaceRole="member" pathname="/teste">
+        <SessionAppTabBar
+          sessionTabs={[]}
+          activeAppId="home"
+          onNavigate={vi.fn()}
+          onCloseTab={vi.fn()}
+        />
+        <PageStub />
+      </ShellDrawerProvider>
+    );
+
+    const trigger = screen.getByTestId("tabbar-drawer-trigger");
+    expect(trigger).toHaveAttribute("aria-label", "Configurações do Módulo Teste");
+    fireEvent.click(trigger);
+    expect(onToggleCustom).toHaveBeenCalledTimes(1);
   });
 });

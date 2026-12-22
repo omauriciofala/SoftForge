@@ -6,6 +6,7 @@ import {
   IconLayoutSidebarLeftCollapse,
   IconLayoutSidebarLeftExpand,
   IconLayoutSidebarRight,
+  IconMenu2,
 } from "@tabler/icons-react";
 import {
   Card,
@@ -279,13 +280,21 @@ export const WireframeBlueprintSection: React.FC = () => {
 
                   {/* ZONA 2.2 • BARRA DE ABAS */}
                   {showTabBar && (
-                    <div className="h-[38px] px-4 flex items-center justify-between gap-2 bg-muted/25">
+                    <div className="h-[38px] pl-4 flex items-center justify-between gap-2 bg-muted/25">
                       <span className="font-bold text-[11px] text-foreground">
                         ZONA 2.2 • Barra de Abas
                       </span>
-                      <span className="text-[10px] font-semibold text-muted-foreground">
-                        38px • opcional
-                      </span>
+                      <div className="flex h-full items-center gap-2">
+                        <span className="text-[10px] font-semibold text-muted-foreground">
+                          38px • fixa
+                        </span>
+                        <span
+                          aria-hidden="true"
+                          className="inline-flex h-full w-9 items-center justify-center border-l border-dashed border-foreground/60 text-foreground"
+                        >
+                          <IconMenu2 size={13} stroke={1.8} />
+                        </span>
+                      </div>
                     </div>
                   )}
                 </div>
@@ -504,9 +513,9 @@ export const WireframeBlueprintSection: React.FC = () => {
                 <tr className="hover:bg-muted/30">
                   <td className="py-2 px-3 font-mono font-bold text-primary">ZONA 2</td>
                   <td className="py-2 px-3 font-semibold">Barra Superior (Topbar Global + Barra de Abas)</td>
-                  <td className="py-2 px-3 font-mono">86px (com abas) / 48px (sem abas)</td>
+                  <td className="py-2 px-3 font-mono">86px (fixa: 48px + 38px)</td>
                   <td className="py-2 px-3 font-mono">calc(100vw - ZONA 1)</td>
-                  <td className="py-2 px-3 font-mono">Container superior fixo (--sf-shell-top-offset)</td>
+                  <td className="py-2 px-3 font-mono">Container superior fixo (--sf-shell-top-offset: 86px)</td>
                   <td className="py-2 px-3 font-mono text-[11px] text-muted-foreground">
                     sticky top-0 z-40 w-full
                   </td>
@@ -524,25 +533,25 @@ export const WireframeBlueprintSection: React.FC = () => {
                 <tr className="hover:bg-muted/30">
                   <td className="py-2 px-3 font-mono font-bold text-primary">ZONA 2.2</td>
                   <td className="py-2 px-3 font-semibold">
-                    Barra de Abas (1ª aba [🏠 Home] + Abas da Sessão no BD)
+                    Barra de Abas (1ª aba [🏠 Home] + Abas da Sessão + Menu Hambúrguer Canônico)
                   </td>
-                  <td className="py-2 px-3 font-mono">38px (h-[38px]) ou 0px</td>
+                  <td className="py-2 px-3 font-mono">38px (h-[38px]) fixa</td>
                   <td className="py-2 px-3 font-mono">calc(100vw - ZONA 1)</td>
                   <td className="py-2 px-3 font-mono">
-                    Padding H: 12px (px-3) • Itens h-full • × hover (opacity-0 group-hover:opacity-100)
+                    Abas flex-1 (px-2, h-full) • Menu hambúrguer fixo à direita (w-10 h-full border-l)
                   </td>
                   <td className="py-2 px-3 font-mono text-[11px] text-muted-foreground">
-                    h-[38px] sticky top-12 z-20 border-b bg-background px-3 flex items-stretch
+                    h-[38px] sticky top-12 z-20 border-b bg-background flex items-stretch
                   </td>
                 </tr>
                 <tr className="hover:bg-muted/30">
                   <td className="py-2 px-3 font-mono font-bold text-primary">ZONA 3</td>
                   <td className="py-2 px-3 font-semibold">Sub-Sidebar (&lt;SecondarySidebar /&gt;)</td>
-                  <td className="py-2 px-3 font-mono">calc(100vh - 48px)</td>
+                  <td className="py-2 px-3 font-mono">calc(100vh - 86px)</td>
                   <td className="py-2 px-3 font-mono">224px (w-56) ou 0px</td>
                   <td className="py-2 px-3 font-mono">Busca: p-2.5 (10px) • Nav: px-2 py-2.5 space-y-5 (pl-4)</td>
                   <td className="py-2 px-3 font-mono text-[11px] text-muted-foreground">
-                    w-56 sticky top-12 h-[calc(100vh-3rem)] border-r
+                    w-56 sticky top-[86px] h-[calc(100vh-86px)] border-r
                   </td>
                 </tr>
                 <tr className="hover:bg-muted/30">
@@ -560,11 +569,11 @@ export const WireframeBlueprintSection: React.FC = () => {
                     <tr className="hover:bg-muted/30">
                       <td className="py-2 px-3 font-mono font-bold text-primary">ZONA 4.1</td>
                       <td className="py-2 px-3 font-semibold">
-                        Topo (&lt;PageHeader /&gt; | &lt;ListingHeader /&gt;)
+                        Topo de Ações (&lt;PageHeader /&gt; | &lt;ListingHeader /&gt;)
                       </td>
-                      <td className="py-2 px-3 font-mono">32px (h-8) ou 0px</td>
+                      <td className="py-2 px-3 font-mono">32px (h-8) ou 0px (sem ações)</td>
                       <td className="py-2 px-3 font-mono">100% do container</td>
-                      <td className="py-2 px-3 font-mono">Canto superior direito (justify-end gap-2)</td>
+                      <td className="py-2 px-3 font-mono">Sem engrenagem • Apenas actions à direita (justify-end gap-2)</td>
                       <td className="py-2 px-3 font-mono text-[11px] text-muted-foreground">
                         !mt-0 flex flex-wrap items-center justify-end gap-2 -mb-2
                       </td>

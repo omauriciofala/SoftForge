@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -254,5 +255,87 @@ func TestCallHTTPEndpointsGuardsAndSnapshots(t *testing.T) {
 	mux.ServeHTTP(recHealth, httptest.NewRequest(http.MethodGet, "/health", nil))
 	if recHealth.Code != http.StatusOK || !strings.Contains(recHealth.Body.String(), "webrtc_udp_port") || !strings.Contains(recHealth.Body.String(), "active_calls") {
 		t.Fatalf("health inesperado: %d %s", recHealth.Code, recHealth.Body.String())
+	}
+}
+
+func TestSessionBehaviorPersistenceAcrossRestart(t *testing.T) {
+	cfgPath := filepath.Join(t.TempDir(), "behavior_configs.json")
+
+	srv1 := &GatewayServer{behaviorConfigPath: cfgPath}
+	mux1 := srv1.buildMux()
+
+	body := strings.NewReader(`{"always_online":true,"reject_calls":false,"reject_calls_message":"","enable_voice_calls":true,"auto_view_status":false,"ignore_groups":true}`)
+	req := httptest.NewRequest(http.MethodPost, "/api/sessions/inst-persist/config", body)
+	rec := httptest.NewRecorder()
+	mux1.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("esperado 200 ao salvar config persistida, obteve %d (%s)", rec.Code, rec.Body.String())
+	}
+
+	// Simula restart criando novo GatewayServer apontando para o mesmo JSON
+	srv2 := &GatewayServer{behaviorConfigPath: cfgPath}
+	srv2.loadBehaviorConfigs()
+	sess2 := srv2.getOrCreateSession("inst-persist")
+	beh2 := sess2.getBehavior()
+	if !beh2.EnableVoiceCalls || !beh2.AlwaysOnline || !beh2.IgnoreGroups || beh2.RejectCalls {
+		t.Fatalf("comportamento não foi restaurado após restart simulado: %+v", beh2)
+	}
+}
+
+func TestHandleCallsDiagnostics(t *testing.T) {
+	// 1) Sem UDP nem IP público
+	srvEmpty := &GatewayServer{}
+	muxEmpty := srvEmpty.buildMux()
+	recEmpty := httptest.NewRecorder()
+	muxEmpty.ServeHTTP(recEmpty, httptest.NewRequest(http.MethodGet, "/api/calls/diagnostics", nil))
+	if recEmpty.Code != http.StatusOK {
+		t.Fatalf("esperado 200 em diagnostics vazio, obteve %d", recEmpty.Code)
+	}
+	var diagEmpty struct {
+		WebRTCUDPPort      int                      `json:"webrtc_udp_port"`
+		UDPConfigured      bool                     `json:"udp_configured"`
+		PublicIPConfigured bool                     `json:"public_ip_configured"`
+		Sessions           []SessionVoiceDiagnostic `json:"sessions"`
+	}
+	if err := json.Unmarshal(recEmpty.Body.Bytes(), &diagEmpty); err != nil {
+		t.Fatalf("JSON inválido em diagnostics vazio: %v", err)
+	}
+	if diagEmpty.UDPConfigured || diagEmpty.PublicIPConfigured || diagEmpty.WebRTCUDPPort != 0 {
+		t.Fatalf("esperado flags false/0 sem env WebRTC, obteve %+v", diagEmpty)
+	}
+
+	// 2) Com UDP, IP público, STUN e sessão com enable_voice_calls=true
+	srv := &GatewayServer{
+		config: Config{
+			WebRTCUDPPort:   34790,
+			WebRTCPublicIPs: []string{"212.56.43.46"},
+			WebRTCSTUNURLs:  []string{"stun:stun.l.google.com:19302"},
+		},
+	}
+	sess := srv.getOrCreateSession("inst-diag")
+	sess.setBehavior(SessionBehaviorConfig{EnableVoiceCalls: true, RejectCalls: false})
+
+	mux := srv.buildMux()
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/calls/diagnostics", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("esperado 200 em diagnostics configurado, obteve %d", rec.Code)
+	}
+	var diag struct {
+		WebRTCUDPPort      int                      `json:"webrtc_udp_port"`
+		WebRTCPublicIPs    []string                 `json:"webrtc_public_ips"`
+		STUNURLs           []string                 `json:"stun_urls"`
+		UDPConfigured      bool                     `json:"udp_configured"`
+		PublicIPConfigured bool                     `json:"public_ip_configured"`
+		Sessions           []SessionVoiceDiagnostic `json:"sessions"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &diag); err != nil {
+		t.Fatalf("JSON inválido em diagnostics configurado: %v", err)
+	}
+	if !diag.UDPConfigured || !diag.PublicIPConfigured || diag.WebRTCUDPPort != 34790 {
+		t.Fatalf("esperado WebRTC configurado, obteve %+v", diag)
+	}
+	if len(diag.Sessions) != 1 || diag.Sessions[0].InstanceID != "inst-diag" || !diag.Sessions[0].EnableVoiceCalls {
+		t.Fatalf("sessão inesperada em diagnostics: %+v", diag.Sessions)
 	}
 }

@@ -11,6 +11,10 @@ import {
   usePageFullscreen,
 } from "@/components/ui/page-fullscreen-menu";
 import { SecondarySidebar } from "@/components/ui/secondary-sidebar";
+import {
+  ShellDrawerHost,
+  ShellDrawerProvider,
+} from "@/components/ui/shell-drawer-context";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { LanguageSwitcher } from "@/core/i18n";
 import {
@@ -195,7 +199,11 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
         ) {
           return false;
         }
-        if (activeWorkspace?.role !== "owner" && disabledSlices.has(f.id)) {
+        if (
+          activeWorkspace?.role !== "owner" &&
+          disabledSlices.has(f.id) &&
+          f.id !== "legendarios"
+        ) {
           return false;
         }
         return true;
@@ -206,6 +214,16 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
   const registeredApps = useMemo(
     () => getRegisteredApps(accessibleFeatures),
     [accessibleFeatures]
+  );
+
+  const launcherFeatures = useMemo(
+    () => accessibleFeatures.filter((f) => !disabledSlices.has(f.id)),
+    [accessibleFeatures, disabledSlices]
+  );
+
+  const launcherApps = useMemo(
+    () => getRegisteredApps(launcherFeatures),
+    [launcherFeatures]
   );
 
   // Resolução Multi-App a partir dos segmentos da URL:
@@ -768,22 +786,44 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
     preservedRestSegments,
   ]);
 
+  const defaultDrawerSlug = activeFeature
+    ? getFeatureBasePath(activeFeature).replace(/^\//, "")
+    : "";
+
   if (isMobile) {
     return (
-      <MobileShell
-        activeAppId={activeAppId}
-        activeAppMeta={activeAppMeta}
-        activeFeature={activeFeature}
-        registeredApps={registeredApps}
-        accessibleFeatures={accessibleFeatures}
-        navigate={navigate}
+      <ShellDrawerProvider
+        pathname={pathname}
+        hasWorkspace={Boolean(activeWorkspace)}
+        workspaceRole={activeWorkspace?.role}
+        defaultSliceId={activeFeature?.id}
+        defaultSliceLabel={activeFeature?.label}
+        defaultSliceSlug={defaultDrawerSlug}
       >
-        {renderActiveView()}
-      </MobileShell>
+        <MobileShell
+          activeAppId={activeAppId}
+          activeAppMeta={activeAppMeta}
+          activeFeature={activeFeature}
+          registeredApps={launcherApps}
+          accessibleFeatures={launcherFeatures}
+          navigate={navigate}
+        >
+          {renderActiveView()}
+        </MobileShell>
+        <ShellDrawerHost />
+      </ShellDrawerProvider>
     );
   }
 
   return (
+    <ShellDrawerProvider
+      pathname={pathname}
+      hasWorkspace={Boolean(activeWorkspace)}
+      workspaceRole={activeWorkspace?.role}
+      defaultSliceId={activeFeature?.id}
+      defaultSliceLabel={activeFeature?.label}
+      defaultSliceSlug={defaultDrawerSlug}
+    >
     <div
       className={`flex ${
         isFixedViewportApp ? "h-screen overflow-hidden" : "min-h-screen"
@@ -1438,7 +1478,7 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
           isFixedViewportApp ? "h-screen overflow-hidden" : ""
         }`}
         style={{
-          ["--sf-shell-top-offset" as string]: sessionTabs.length > 0 ? "86px" : "48px",
+          ["--sf-shell-top-offset" as string]: "86px",
         }}
       >
         {/* ZONA 2.1: Topbar - Estilo Tabler (h-12 / 48px alinhado com Brand Header, z-40 acima da Barra de Abas) */}
@@ -1595,8 +1635,8 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
             )}
 
             <AppLauncher
-              apps={registeredApps}
-              features={accessibleFeatures}
+              apps={launcherApps}
+              features={launcherFeatures}
               activeAppId={activeAppId}
               activeFeatureId={activeTab}
               onNavigate={(to) => navigate(to)}
@@ -1668,7 +1708,7 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
           </div>
         </header>
 
-        {/* ZONA 2.2: Barra de Abas Internas estilo menu dinâmico (38px / h-[38px], fixa abaixo da Topbar quando há outras abas abertas) */}
+        {/* ZONA 2.2: Barra de Abas Internas estilo menu dinâmico (38px / h-[38px], sempre fixa abaixo da Topbar com botão hambúrguer canônico à direita) */}
         <SessionAppTabBar
           sessionTabs={sessionTabs}
           activeAppId={activeAppId}
@@ -1711,11 +1751,7 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
                   itemCounters={
                     activeFeature.id === "dev_tasks" ? devTasksSubNavCounters : undefined
                   }
-                  className={
-                    sessionTabs.length > 0
-                      ? "top-[86px] h-[calc(100vh-86px)]"
-                      : undefined
-                  }
+                  className="top-[86px] h-[calc(100vh-86px)]"
                 />
               )}
 
@@ -1791,7 +1827,9 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
           <LazyVoiceCallsGlobalOverlay />
         </React.Suspense>
       ) : null}
+      <ShellDrawerHost />
     </div>
+    </ShellDrawerProvider>
   );
 };
 

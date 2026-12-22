@@ -610,6 +610,94 @@ func (s *GatewayServer) getSessionCallController(instanceID string) (*InstanceSe
 // Handlers HTTP de Chamadas
 // ---------------------------------
 
+type SessionVoiceDiagnostic struct {
+	InstanceID       string `json:"instance_id"`
+	Connected        bool   `json:"connected"`
+	LoggedIn         bool   `json:"logged_in"`
+	EnableVoiceCalls bool   `json:"enable_voice_calls"`
+	RejectCalls      bool   `json:"reject_calls"`
+	ActiveCalls      int    `json:"active_calls"`
+}
+
+func (s *GatewayServer) handleCallsDiagnostics(w http.ResponseWriter, r *http.Request) {
+	seen := make(map[string]struct{})
+	sessions := make([]SessionVoiceDiagnostic, 0)
+
+	s.sessions.Range(func(key, value any) bool {
+		instID, okKey := key.(string)
+		sess, okVal := value.(*InstanceSession)
+		if !okKey || !okVal || strings.TrimSpace(instID) == "" {
+			return true
+		}
+		seen[instID] = struct{}{}
+
+		sess.mu.RLock()
+		connected := false
+		loggedIn := false
+		if sess.Client != nil {
+			connected = sess.Client.IsConnected()
+			loggedIn = sess.Client.IsLoggedIn()
+		}
+		beh := sess.Behavior
+		ctrl := sess.calls
+		sess.mu.RUnlock()
+
+		activeCount := 0
+		if ctrl != nil {
+			activeCount = len(ctrl.Snapshot())
+		}
+		sessions = append(sessions, SessionVoiceDiagnostic{
+			InstanceID:       instID,
+			Connected:        connected,
+			LoggedIn:         loggedIn,
+			EnableVoiceCalls: beh.EnableVoiceCalls,
+			RejectCalls:      beh.RejectCalls,
+			ActiveCalls:      activeCount,
+		})
+		return true
+	})
+
+	for instID, beh := range s.listPersistedBehaviors() {
+		if _, ok := seen[instID]; ok || strings.TrimSpace(instID) == "" {
+			continue
+		}
+		sessions = append(sessions, SessionVoiceDiagnostic{
+			InstanceID:       instID,
+			Connected:        false,
+			LoggedIn:         false,
+			EnableVoiceCalls: beh.EnableVoiceCalls,
+			RejectCalls:      beh.RejectCalls,
+			ActiveCalls:      0,
+		})
+	}
+
+	sort.Slice(sessions, func(i, j int) bool {
+		return sessions[i].InstanceID < sessions[j].InstanceID
+	})
+
+	publicIPs := make([]string, 0, len(s.config.WebRTCPublicIPs))
+	for _, ip := range s.config.WebRTCPublicIPs {
+		if trimmed := strings.TrimSpace(ip); trimmed != "" {
+			publicIPs = append(publicIPs, trimmed)
+		}
+	}
+	stunURLs := make([]string, 0, len(s.config.WebRTCSTUNURLs))
+	for _, u := range s.config.WebRTCSTUNURLs {
+		if trimmed := strings.TrimSpace(u); trimmed != "" {
+			stunURLs = append(stunURLs, trimmed)
+		}
+	}
+
+	respondJSON(w, http.StatusOK, map[string]any{
+		"webrtc_udp_port":      s.config.WebRTCUDPPort,
+		"webrtc_public_ips":    publicIPs,
+		"stun_urls":            stunURLs,
+		"udp_configured":       s.config.WebRTCUDPPort > 0,
+		"public_ip_configured": len(publicIPs) > 0,
+		"sessions":             sessions,
+	})
+}
+
 func (s *GatewayServer) handleListAllCalls(w http.ResponseWriter, r *http.Request) {
 	respondJSON(w, http.StatusOK, map[string]any{
 		"calls": s.snapshotAllCalls(),

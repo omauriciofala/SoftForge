@@ -26,7 +26,9 @@ from src.slices.conversa.models import (
 from src.slices.conversa.schemas import (
     ConversaCallAcceptRequest,
     ConversaCallActionResponse,
+    ConversaCallDiagnosticsResponse,
     ConversaCallEndRequest,
+    ConversaCallInstanceDiagnostic,
     ConversaCallMuteRequest,
     ConversaCallOfferConfirmRequest,
     ConversaCallOfferCreateRequest,
@@ -476,6 +478,17 @@ async def _resolve_contact_and_thread_for_peer(
 # =========================================================================
 
 
+async def _sync_instance_voice_config_before_call(inst: Any) -> bool:
+    """Sincroniza preventivamente as flags de voz/chamada com o gateway Go antes de discar."""
+    try:
+        from src.slices.whatsapp.service import push_instance_config_to_gateway
+
+        return bool(await push_instance_config_to_gateway(inst))
+    except Exception as exc:
+        logger.debug(f"[ConversaCalls] Aviso ao sincronizar config preventiva da instância {inst.id}: {exc}")
+        return False
+
+
 async def start_outbound_call(
     session: AsyncSession,
     workspace_id: uuid.UUID,
@@ -499,6 +512,8 @@ async def start_outbound_call(
             status_code=400,
             code="INVALID_CALL_TARGET",
         )
+
+    await _sync_instance_voice_config_before_call(inst)
 
     gw_payload: dict[str, Any] = {"to": target}
     if req.sdp_offer:
@@ -585,6 +600,7 @@ async def accept_call(
                     status_code=400,
                     code="INVALID_CALL_TARGET",
                 )
+            await _sync_instance_voice_config_before_call(inst)
             gw_payload: dict[str, Any] = {"to": target}
             if req.sdp_offer:
                 gw_payload["sdp_offer"] = req.sdp_offer
@@ -1097,3 +1113,150 @@ async def reconcile_orphaned_calls(
             await publish_conversa_event(ws_id, "call.ended", data)
 
     return ConversaCallReconcileResponse(checked=len(db_calls), reconciled_ids=reconciled_ids)
+
+
+async def get_voice_calls_diagnostics(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+) -> ConversaCallDiagnosticsResponse:
+    """Diagnostica saúde WebRTC do gateway Go e prontidão das instâncias WhatsApp do workspace."""
+    try:
+        from src.slices.whatsapp.models import WhatsAppInstance
+        from src.slices.whatsapp.service import get_instance_settings, push_instance_config_to_gateway
+    except ImportError as exc:
+        raise AppException(
+            message="Fatia WhatsApp indisponível neste ambiente.",
+            status_code=503,
+            code="WHATSAPP_SLICE_UNAVAILABLE",
+        ) from exc
+
+    db_instances = list(
+        (
+            await session.execute(
+                select(WhatsAppInstance)
+                .where(
+                    WhatsAppInstance.workspace_id == workspace_id,
+                    WhatsAppInstance.is_active.is_(True),
+                )
+                .order_by(WhatsAppInstance.updated_at.desc())
+            )
+        )
+        .scalars()
+        .all()
+    )
+
+    gateway_reachable = False
+    webrtc_udp_port = 0
+    webrtc_public_ips: list[str] = []
+    stun_urls: list[str] = []
+    udp_configured = False
+    public_ip_configured = False
+    gw_sessions_map: dict[str, dict[str, Any]] = {}
+    warnings: list[str] = []
+
+    try:
+        async with httpx.AsyncClient(timeout=3.0) as client:
+            resp = await client.get(f"{settings.WHATSAPP_GATEWAY_URL}/api/calls/diagnostics")
+        if resp.status_code == 200:
+            payload = resp.json()
+            if isinstance(payload, dict):
+                gateway_reachable = True
+                webrtc_udp_port = int(payload.get("webrtc_udp_port") or 0)
+                raw_ips = payload.get("webrtc_public_ips")
+                if isinstance(raw_ips, list):
+                    webrtc_public_ips = [str(ip).strip() for ip in raw_ips if str(ip).strip()]
+                raw_stuns = payload.get("stun_urls")
+                if isinstance(raw_stuns, list):
+                    stun_urls = [str(u).strip() for u in raw_stuns if str(u).strip()]
+                udp_configured = bool(payload.get("udp_configured") or webrtc_udp_port > 0)
+                public_ip_configured = bool(
+                    payload.get("public_ip_configured") or len(webrtc_public_ips) > 0
+                )
+                raw_sessions = payload.get("sessions")
+                if isinstance(raw_sessions, list):
+                    for item in raw_sessions:
+                        if isinstance(item, dict) and item.get("instance_id"):
+                            gw_sessions_map[str(item["instance_id"])] = item
+        else:
+            warnings.append(
+                f"Gateway WhatsApp retornou HTTP {resp.status_code} ao consultar diagnóstico de voz."
+            )
+    except Exception as exc:
+        logger.debug(f"[ConversaCalls] Diagnóstico: gateway indisponível: {exc}")
+        warnings.append("Gateway WhatsApp inacessível no momento para chamadas de voz.")
+
+    if gateway_reachable and not udp_configured:
+        warnings.append(
+            "Porta UDP WebRTC (WEBRTC_UDP_PORT) não configurada no gateway — o áudio não conectará."
+        )
+    if gateway_reachable and not public_ip_configured:
+        warnings.append(
+            "IP público WebRTC (WEBRTC_PUBLIC_IP) não configurado no gateway — conexões ICE podem falhar atrás de NAT."
+        )
+
+    instances_out: list[ConversaCallInstanceDiagnostic] = []
+    any_connected = False
+    any_voice_enabled = False
+    any_rejected = False
+
+    for inst in db_instances:
+        cfg = get_instance_settings(inst)
+        gw_info = gw_sessions_map.get(str(inst.id), {})
+        gw_connected = bool(gw_info.get("connected"))
+        gw_voice_enabled = bool(gw_info.get("enable_voice_calls"))
+
+        if inst.status == "connected":
+            any_connected = True
+        if cfg.reject_calls:
+            any_rejected = True
+        if inst.status == "connected" and cfg.enable_voice_calls and not cfg.reject_calls:
+            any_voice_enabled = True
+            if gateway_reachable and not gw_voice_enabled:
+                if await push_instance_config_to_gateway(inst):
+                    gw_voice_enabled = True
+
+        ready = bool(
+            gateway_reachable
+            and udp_configured
+            and inst.status == "connected"
+            and cfg.enable_voice_calls
+            and not cfg.reject_calls
+        )
+        instances_out.append(
+            ConversaCallInstanceDiagnostic(
+                instance_id=inst.id,
+                name=inst.name,
+                phone_number=inst.phone_number,
+                status=inst.status,
+                enable_voice_calls=cfg.enable_voice_calls,
+                reject_calls=cfg.reject_calls,
+                gateway_connected=gw_connected,
+                gateway_voice_enabled=gw_voice_enabled,
+                ready=ready,
+            )
+        )
+
+    if not any_connected:
+        warnings.append("Nenhuma instância WhatsApp conectada neste workspace.")
+    elif not any_voice_enabled:
+        if any_rejected:
+            warnings.append(
+                "Chamadas bloqueadas por 'Recusar chamadas' em instância conectada. Desative para ligar."
+            )
+        else:
+            warnings.append(
+                "Nenhuma instância conectada está com 'Chamadas de voz 1:1' habilitado."
+            )
+
+    voice_ready = bool(gateway_reachable and udp_configured and any(i.ready for i in instances_out))
+    return ConversaCallDiagnosticsResponse(
+        gateway_reachable=gateway_reachable,
+        webrtc_udp_port=webrtc_udp_port,
+        webrtc_public_ips=webrtc_public_ips,
+        stun_urls=stun_urls,
+        udp_configured=udp_configured,
+        public_ip_configured=public_ip_configured,
+        voice_ready=voice_ready,
+        instances=instances_out,
+        warnings=warnings,
+    )

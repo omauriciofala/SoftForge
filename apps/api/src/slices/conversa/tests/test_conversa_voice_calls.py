@@ -604,3 +604,188 @@ async def test_agent_voice_call_policy_mcp_two_step_and_lab_simulation(
         "request_conversa_voice_call (handoff_pending)"
     )
 
+
+@pytest.mark.asyncio
+async def test_voice_calls_diagnostics_healthy_and_warnings(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    owner_h, _, _ = await _register_and_login(client, "diag_owner")
+    ws_id = await _create_workspace(client, owner_h, "WS Diag")
+    inst_id = await _setup_connected_voice_instance(
+        client, db_session, owner_h, ws_id, enable_voice_calls=True
+    )
+
+    state: dict[str, Any] = {
+        "mode": "healthy",
+        "config_pushed": False,
+    }
+
+    class FakeAsyncClient:
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            pass
+
+        async def __aenter__(self) -> FakeAsyncClient:
+            return self
+
+        async def __aexit__(self, *args: Any) -> None:
+            return None
+
+        async def get(self, url: str) -> httpx.Response:
+            assert url.endswith("/api/calls/diagnostics")
+            if state["mode"] == "offline":
+                raise httpx.ConnectError("offline")
+            if state["mode"] == "no_udp":
+                return httpx.Response(
+                    200,
+                    json={
+                        "webrtc_udp_port": 0,
+                        "webrtc_public_ips": [],
+                        "stun_urls": [],
+                        "udp_configured": False,
+                        "public_ip_configured": False,
+                        "sessions": [
+                            {
+                                "instance_id": inst_id,
+                                "connected": True,
+                                "logged_in": True,
+                                "enable_voice_calls": False,
+                                "reject_calls": False,
+                                "active_calls": 0,
+                            }
+                        ],
+                    },
+                )
+            return httpx.Response(
+                200,
+                json={
+                    "webrtc_udp_port": 34790,
+                    "webrtc_public_ips": ["212.56.43.46"],
+                    "stun_urls": ["stun:stun.l.google.com:19302"],
+                    "udp_configured": True,
+                    "public_ip_configured": True,
+                    "sessions": [
+                        {
+                            "instance_id": inst_id,
+                            "connected": True,
+                            "logged_in": True,
+                            "enable_voice_calls": False,
+                            "reject_calls": False,
+                            "active_calls": 0,
+                        }
+                    ],
+                },
+            )
+
+        async def post(self, url: str, json: Any = None) -> httpx.Response:
+            _ = json
+            if url.endswith(f"/api/sessions/{inst_id}/config"):
+                state["config_pushed"] = True
+                return httpx.Response(200, json={"ok": True})
+            return httpx.Response(404, json={"error": "not found"})
+
+    monkeypatch.setattr("src.slices.conversa.calls_service.httpx.AsyncClient", FakeAsyncClient)
+    monkeypatch.setattr("src.slices.whatsapp.service.httpx.AsyncClient", FakeAsyncClient)
+
+    # 1) Saudável (e auto-sincroniza config se gateway estava com enable_voice_calls=False)
+    res_ok = await client.get(
+        f"/api/v1/workspaces/{ws_id}/conversa/calls/diagnostics",
+        headers=owner_h,
+    )
+    assert res_ok.status_code == 200, res_ok.text
+    body = res_ok.json()
+    assert body["gateway_reachable"] is True
+    assert body["udp_configured"] is True
+    assert body["public_ip_configured"] is True
+    assert body["voice_ready"] is True
+    assert body["webrtc_udp_port"] == 34790
+    assert body["webrtc_public_ips"] == ["212.56.43.46"]
+    assert body["warnings"] == []
+    assert state["config_pushed"] is True
+    assert body["instances"][0]["gateway_voice_enabled"] is True
+    assert body["instances"][0]["ready"] is True
+
+    # 2) Sem UDP / IP público
+    state["mode"] = "no_udp"
+    res_no_udp = await client.get(
+        f"/api/v1/workspaces/{ws_id}/conversa/calls/diagnostics",
+        headers=owner_h,
+    )
+    assert res_no_udp.status_code == 200
+    body_no_udp = res_no_udp.json()
+    assert body_no_udp["voice_ready"] is False
+    assert body_no_udp["udp_configured"] is False
+    assert any("WEBRTC_UDP_PORT" in w for w in body_no_udp["warnings"])
+    assert any("WEBRTC_PUBLIC_IP" in w for w in body_no_udp["warnings"])
+
+    # 3) Gateway offline
+    state["mode"] = "offline"
+    res_off = await client.get(
+        f"/api/v1/workspaces/{ws_id}/conversa/calls/diagnostics",
+        headers=owner_h,
+    )
+    assert res_off.status_code == 200
+    body_off = res_off.json()
+    assert body_off["gateway_reachable"] is False
+    assert body_off["voice_ready"] is False
+    assert any("inacessível" in w for w in body_off["warnings"])
+
+
+@pytest.mark.asyncio
+async def test_outbound_call_pushes_config_before_dial(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    owner_h, _, _ = await _register_and_login(client, "sync_dial")
+    ws_id = await _create_workspace(client, owner_h, "WS Sync Dial")
+    inst_id = await _setup_connected_voice_instance(
+        client, db_session, owner_h, ws_id, enable_voice_calls=True
+    )
+    _, thread_id = await _create_contact_and_thread(
+        client, owner_h, ws_id, phone="5511988887777"
+    )
+
+    call_order: list[str] = []
+
+    class FakeAsyncClient:
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            pass
+
+        async def __aenter__(self) -> FakeAsyncClient:
+            return self
+
+        async def __aexit__(self, *args: Any) -> None:
+            return None
+
+        async def post(self, url: str, json: Any = None) -> httpx.Response:
+            _ = json
+            if url.endswith(f"/api/sessions/{inst_id}/config"):
+                call_order.append("config")
+                assert json["enable_voice_calls"] is True
+                return httpx.Response(200, json={"ok": True})
+            if url.endswith(f"/api/sessions/{inst_id}/calls/outbound"):
+                call_order.append("outbound")
+                return httpx.Response(
+                    200,
+                    json={
+                        "call_id": "WA-SYNC-1",
+                        "peer_jid": "5511988887777@s.whatsapp.net",
+                        "peer_phone": "5511988887777",
+                        "sdp_answer": "v=0\r\no=- 1 1 IN IP4 127.0.0.1\r\n",
+                    },
+                )
+            return httpx.Response(404, json={"error": "not found"})
+
+    monkeypatch.setattr("src.slices.conversa.calls_service.httpx.AsyncClient", FakeAsyncClient)
+    monkeypatch.setattr("src.slices.whatsapp.service.httpx.AsyncClient", FakeAsyncClient)
+
+    res = await client.post(
+        f"/api/v1/workspaces/{ws_id}/conversa/calls/outbound",
+        json={"thread_id": thread_id, "instance_id": inst_id, "sdp_offer": "v=0\r\ntest-offer\r\n"},
+        headers=owner_h,
+    )
+    assert res.status_code == 201, res.text
+    assert call_order == ["config", "outbound"]
+

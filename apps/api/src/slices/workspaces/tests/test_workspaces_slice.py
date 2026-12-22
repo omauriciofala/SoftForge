@@ -325,12 +325,41 @@ async def test_workspace_custom_roles_permissions_and_slice_settings_drawer(
     projects_cfg = next(s for s in slices_list if s["slice_id"] == "projects")
     whatsapp_cfg = next(s for s in slices_list if s["slice_id"] == "whatsapp")
     members_cfg = next(s for s in slices_list if s["slice_id"] == "members")
+    legendarios_cfg = next(s for s in slices_list if s["slice_id"] == "legendarios")
     assert projects_cfg["app_id"] == "agentico"
     assert projects_cfg["app_label"] == "Agêntico"
     assert whatsapp_cfg["app_id"] == "conversa"
     assert whatsapp_cfg["app_label"] == "Conversa"
     assert members_cfg["app_id"] == "pessoas"
     assert members_cfg["app_label"] == "Pessoas"
+    assert legendarios_cfg["app_id"] == "legendarios"
+    assert legendarios_cfg["app_label"] == "Legendários"
+    assert legendarios_cfg["is_enabled"] is False
+
+    legendarios_get_res = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/slices/legendarios/settings",
+        headers=owner_headers,
+    )
+    assert legendarios_get_res.status_code == 200
+    assert legendarios_get_res.json()["is_enabled"] is False
+
+    legendarios_enable_res = await client.put(
+        f"/api/v1/workspaces/{workspace_id}/slices/legendarios/settings",
+        json={"is_enabled": True},
+        headers=owner_headers,
+    )
+    assert legendarios_enable_res.status_code == 200
+    assert legendarios_enable_res.json()["is_enabled"] is True
+
+    slices_after_enable = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/slices",
+        headers=owner_headers,
+    )
+    assert slices_after_enable.status_code == 200
+    assert (
+        next(s for s in slices_after_enable.json() if s["slice_id"] == "legendarios")["is_enabled"]
+        is True
+    )
 
     slice_get_res = await client.get(
         f"/api/v1/workspaces/{workspace_id}/slices/projects/settings",

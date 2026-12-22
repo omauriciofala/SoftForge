@@ -358,6 +358,10 @@ def generate_migration_sql(
     vdm_users = data["users"]
     user_id_map, users_to_upsert = build_user_id_map(vdm_users, existing_pg_users)
     reconciled_only = {k: v for k, v in user_id_map.items() if k != v}
+    fallback_owner_uid = next(
+        (uid for _email, (uid, is_sup) in existing_pg_users.items() if is_sup),
+        DEFAULT_FALLBACK_OWNER_ID,
+    )
 
     lines: list[str] = ["BEGIN;"]
 
@@ -401,7 +405,7 @@ def generate_migration_sql(
     ws_id = str(ws_rows[0]["id"]) if ws_rows else "4072af53-1132-592f-9e05-ce92c2fd9758"
     ws_slug = str(ws_rows[0].get("slug") or "valedasmesas") if ws_rows else "valedasmesas"
     for row in ws_rows:
-        owner_uid = map_user_id(row.get("owner_id"), user_id_map) or DEFAULT_FALLBACK_OWNER_ID
+        owner_uid = map_user_id(row.get("owner_id"), user_id_map) or fallback_owner_uid
         lines.append(
             "INSERT INTO workspaces (id, name, slug, owner_id, created_at, updated_at) VALUES ("
             f"{sql_str(row['id'])}::uuid, {sql_str(row.get('name') or 'Vale das Mesas')}, "
@@ -443,6 +447,14 @@ def generate_migration_sql(
                 ") ON CONFLICT (workspace_id, user_id) DO UPDATE SET role = 'OWNER', allowed_modules = NULL;"
             )
 
+    # Habilita explicitamente a fatia opt-in legendarios no workspace migrado
+    lines.append(
+        "INSERT INTO workspace_slice_configs (id, workspace_id, slice_id, is_enabled, audit_mutations, "
+        "emit_webhooks, custom_params, created_at, updated_at) VALUES ("
+        f"gen_random_uuid(), {sql_str(ws_id)}::uuid, 'legendarios', TRUE, TRUE, TRUE, '{{}}'::json, NOW(), NOW()"
+        ") ON CONFLICT (workspace_id, slice_id) DO UPDATE SET is_enabled = TRUE, updated_at = NOW();"
+    )
+
     # 5. legendarios_cidades
     for row in data["cidades"]:
         ibge = row.get("codigo_ibge")
@@ -460,7 +472,7 @@ def generate_migration_sql(
         fid = str(row["id"])
         mapped_uid = map_user_id(row.get("uploaded_by_user_id"), user_id_map)
         if not mapped_uid:
-            mapped_uid = map_user_id(ws_rows[0].get("owner_id") if ws_rows else None, user_id_map) or DEFAULT_FALLBACK_OWNER_ID
+            mapped_uid = map_user_id(ws_rows[0].get("owner_id") if ws_rows else None, user_id_map) or fallback_owner_uid
         orig_path = str(row.get("storage_path") or "").lstrip("/")
         dest_rel = f"ws/{ws_slug}/legacy/{orig_path}"
         size_bytes, checksum = file_meta_map.get(fid, (int(row.get("file_size_bytes") or 0), row.get("checksum_sha256")))
@@ -810,12 +822,48 @@ def generate_migration_sql(
     return "\n".join(lines), reconciled_only
 
 
+def _fetch_mysql_schema(cfg: MysqlConfig) -> dict[str, set[str]]:
+    """Consulta tabelas e colunas disponíveis no schema MariaDB de origem."""
+    cmd = [
+        "mysql",
+        f"-h{cfg.host}",
+        f"-P{cfg.port}",
+        f"-u{cfg.username}",
+        f"-p{cfg.password}",
+        "--batch",
+        "--default-character-set=utf8mb4",
+        "-N",
+        cfg.database,
+        "-e",
+        (
+            "SELECT TABLE_NAME, COLUMN_NAME "
+            "FROM information_schema.COLUMNS "
+            "WHERE TABLE_SCHEMA = DATABASE() "
+            "ORDER BY TABLE_NAME, ORDINAL_POSITION;"
+        ),
+    ]
+    proc = subprocess.run(cmd, text=True, capture_output=True, check=False)
+    if proc.returncode != 0:
+        raise RuntimeError(f"Erro lendo information_schema.COLUMNS: {proc.stderr.strip()}")
+    schema: dict[str, set[str]] = {}
+    for line in proc.stdout.splitlines():
+        parts = line.split("\t")
+        if len(parts) == 2:
+            schema.setdefault(parts[0], set()).add(parts[1])
+    return schema
+
+
 def _fetch_mysql_table(
     cfg: MysqlConfig,
     table: str,
     columns: list[str],
+    schema: dict[str, set[str]] | None = None,
 ) -> list[dict[str, str | None]]:
-    col_expr = ", ".join(columns)
+    resolved_schema = _fetch_mysql_schema(cfg) if schema is None else schema
+    if table not in resolved_schema:
+        return []
+    available = resolved_schema[table]
+    col_expr = ", ".join(col if col in available else f"NULL AS {col}" for col in columns)
     cmd = [
         "mysql",
         f"-h{cfg.host}",
@@ -1001,9 +1049,10 @@ def run_etl(
         username=sf_vars.get("POSTGRES_USER", "softforge_dev"),
     )
 
+    mysql_schema = _fetch_mysql_schema(mysql_cfg)
     data: dict[str, list[dict[str, str | None]]] = {}
     for table, cols in SOURCE_TABLE_COLUMNS.items():
-        data[table] = _fetch_mysql_table(mysql_cfg, table, cols)
+        data[table] = _fetch_mysql_table(mysql_cfg, table, cols, schema=mysql_schema)
 
     ws_row = data["workspaces"][0] if data["workspaces"] else {}
     ws_id = str(ws_row.get("id") or "4072af53-1132-592f-9e05-ce92c2fd9758")

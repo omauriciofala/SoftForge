@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   IconArrowRight,
   IconBook,
+  IconMenu2,
   IconRefresh,
   IconSearch,
   IconSettings,
@@ -9,6 +10,7 @@ import {
   IconX,
 } from "@tabler/icons-react";
 import { Button } from "@/components/ui/button";
+import { useRegisterShellDrawer } from "@/components/ui/shell-drawer-context";
 import { Switch } from "@/components/ui/switch";
 import {
   openOrFocusAppTab,
@@ -306,6 +308,14 @@ export const StartpageView: React.FC = () => {
     fetchSliceConfigs();
   }, [fetchSliceConfigs]);
 
+  useEffect(() => {
+    const handler = () => {
+      fetchSliceConfigs();
+    };
+    window.addEventListener("softforge:slice-settings-updated", handler);
+    return () => window.removeEventListener("softforge:slice-settings-updated", handler);
+  }, [fetchSliceConfigs]);
+
   const accessibleFeatures = useMemo(
     () =>
       registeredFeatures.filter((f) => {
@@ -316,7 +326,7 @@ export const StartpageView: React.FC = () => {
         ) {
           return false;
         }
-        if (activeWorkspace?.role !== "owner" && disabledSlices.has(f.id)) {
+        if (disabledSlices.has(f.id)) {
           return false;
         }
         return true;
@@ -566,21 +576,20 @@ export const StartpageView: React.FC = () => {
   const hasAnyHeaderElement = showClock || showDate || showGreeting;
   const hasAnyVisibleElement = hasAnyHeaderElement || showSearchBar || showAppsGrid;
 
-  return (
-    <div className="relative flex-1 flex flex-col items-center justify-center min-h-[calc(100vh-var(--sf-shell-top-offset,48px))] px-6 py-12 bg-background overflow-y-auto">
-      {/* Botão de Engrenagem no canto superior direito para abrir o Menu Drawer da Home */}
-      <div className="absolute top-4 right-6 z-10 flex items-center gap-2">
-        <button
-          type="button"
-          onClick={() => setIsHomeDrawerOpen(true)}
-          title="Configurar elementos da Home"
-          aria-label="Configurar elementos da Home"
-          className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-border bg-card text-muted-foreground hover:text-primary hover:border-primary/40 transition-colors shadow-2xs"
-        >
-          <IconSettings size={16} stroke={1.8} />
-        </button>
-      </div>
+  const handleToggleHomeDrawer = useCallback(() => {
+    setIsHomeDrawerOpen((prev) => !prev);
+  }, []);
 
+  useRegisterShellDrawer({
+    allowAllRoles: true,
+    title: "Configurar elementos da Home",
+    ariaLabel: "Configurar elementos da Home",
+    isCustomDrawerOpen: isHomeDrawerOpen,
+    onToggleCustomDrawer: handleToggleHomeDrawer,
+  });
+
+  return (
+    <div className="relative flex-1 flex flex-col items-center justify-center min-h-[calc(100vh-var(--sf-shell-top-offset,86px))] px-6 py-12 bg-background overflow-y-auto">
       <div className="w-full max-w-4xl mx-auto flex flex-col items-center space-y-10">
         {/* Relógio, Data por Extenso e Saudação Curta */}
         {hasAnyHeaderElement && (
@@ -863,7 +872,7 @@ export const StartpageView: React.FC = () => {
               Todos os elementos da Home estão desativados
             </p>
             <p className="text-xs text-muted-foreground">
-              Use o botão de engrenagem no canto superior direito para reativar os elementos desejados.
+              Use o menu no canto superior direito da barra de abas para reativar os elementos desejados.
             </p>
             <Button
               type="button"
@@ -872,7 +881,7 @@ export const StartpageView: React.FC = () => {
               onClick={() => setIsHomeDrawerOpen(true)}
               className="h-8 text-xs gap-1.5"
             >
-              <IconSettings size={14} />
+              <IconMenu2 size={14} />
               <span>Configurar Home</span>
             </Button>
           </div>

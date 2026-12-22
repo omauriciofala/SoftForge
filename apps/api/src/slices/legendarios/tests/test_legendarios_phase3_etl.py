@@ -1,9 +1,12 @@
 from __future__ import annotations
 
 import hashlib
+import subprocess
 from pathlib import Path
 
 from src.slices.legendarios.etl_migrate import (
+    MysqlConfig,
+    _fetch_mysql_table,
     build_user_id_map,
     execute_media_copy,
     generate_migration_sql,
@@ -209,5 +212,43 @@ def test_transform_config_and_generate_idempotent_sql() -> None:
     assert "'MEMBER'" in sql
     assert "'OWNER'" in sql
     assert "ON CONFLICT (workspace_id, user_id) DO UPDATE" in sql
+    assert "INSERT INTO workspace_slice_configs" in sql
+    assert "'legendarios', TRUE" in sql
     assert "42" in sql
     assert "Lista Legada" in sql
+
+
+def test_fetch_mysql_table_schema_resilient(monkeypatch) -> None:
+    captured_cmds: list[list[str]] = []
+
+    def fake_run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        captured_cmds.append(cmd)
+        return subprocess.CompletedProcess(
+            args=cmd,
+            returncode=0,
+            stdout="ev-1\tTOP 1\t\\N\n",
+            stderr="",
+        )
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    cfg = MysqlConfig(
+        host="127.0.0.1",
+        port="3306",
+        database="vdm_pro_db",
+        username="u",
+        password="p",
+    )
+    schema = {"legendarios_eventos": {"id", "nome"}}
+
+    assert _fetch_mysql_table(cfg, "legendarios_patches", ["id", "nome"], schema=schema) == []
+    assert captured_cmds == []
+
+    rows = _fetch_mysql_table(
+        cfg,
+        "legendarios_eventos",
+        ["id", "nome", "patch_servico_imagem_id"],
+        schema=schema,
+    )
+    assert len(rows) == 1
+    assert rows[0] == {"id": "ev-1", "nome": "TOP 1", "patch_servico_imagem_id": None}
+    assert "SELECT id, nome, NULL AS patch_servico_imagem_id FROM legendarios_eventos;" in captured_cmds[0][-1]
