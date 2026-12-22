@@ -634,4 +634,61 @@ describe("FinancasEntriesWorkspace (Resumo de Lançamento e prefixo PG:)", () =>
 
     expect(screen.getByText("Fornecedor: Sabino Transportes")).toBeInTheDocument();
   });
+
+  it("compacta Vencimento e colunas curtas com w-px whitespace-nowrap mantendo Resumo de Lançamento e Fornecedor fluidas", async () => {
+    window.history.pushState({}, "", "/fin/pagar");
+
+    mockGet.mockResolvedValueOnce({
+      data: {
+        rows: [
+          {
+            id: "entry-w-1",
+            code: "CP-202612-000001",
+            description: "Link Dedicado Fibra",
+            due_date: "2026-12-10",
+            last_settlement_date: null,
+            party_name: "Operadora Telecom",
+            category_name: "Internet",
+            cost_center_name: "Matriz",
+            original_amount: 800,
+            paid_amount: 0,
+            balance_amount: 800,
+            fee_amount: 0,
+            status: "pending",
+            is_overdue: false,
+            allocations: [],
+          },
+        ],
+        metrics: { ...EMPTY_METRICS, total_count: 1, total_amount: 800 },
+        deps: EMPTY_DEPS,
+      },
+    });
+
+    render(<FinancasEntriesWorkspace entryType="payable" />);
+
+    await waitFor(() => {
+      expect(screen.getByText("Link Dedicado Fibra")).toBeInTheDocument();
+    });
+
+    const table = screen.getByRole("table");
+    const ths = within(table).getAllByRole("columnheader");
+    const tds = within(within(table).getAllByRole("row")[1]).getAllByRole("cell");
+    const labels = ths.map((th) => th.textContent?.trim() || "");
+
+    for (const label of ["Vencimento", "Valor Original", "Pago", "Saldo Aberto", "Situação", "Ações"]) {
+      const idx = labels.indexOf(label);
+      expect(idx, `coluna compacta ${label}`).toBeGreaterThanOrEqual(0);
+      expect(ths[idx].className).toContain("w-px");
+      expect(ths[idx].className).toContain("whitespace-nowrap");
+      expect(tds[idx].className).toContain("w-px");
+      expect(tds[idx].className).toContain("whitespace-nowrap");
+    }
+
+    for (const label of ["Resumo de Lançamento", "Fornecedor"]) {
+      const idx = labels.indexOf(label);
+      expect(idx, `coluna fluida ${label}`).toBeGreaterThanOrEqual(0);
+      expect(ths[idx].className).not.toContain("w-px");
+      expect(tds[idx].className).not.toContain("w-px");
+    }
+  });
 });

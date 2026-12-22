@@ -1102,34 +1102,40 @@ export const FinancasEntriesView: React.FC = () => {
             <table className="w-full text-left text-xs">
               <thead className="border-b border-border bg-muted/30 text-[11px] uppercase tracking-wider text-muted-foreground">
                 <tr>
-                  <th className="px-3 py-2.5 font-semibold whitespace-nowrap">Data</th>
-                  <th className="px-2 py-2.5 font-semibold whitespace-nowrap text-center">Tipo</th>
+                  <th className="px-3 py-2.5 font-semibold whitespace-nowrap w-px">Data</th>
+                  <th className="px-2 py-2.5 font-semibold whitespace-nowrap w-px text-center">
+                    Tipo
+                  </th>
                   <th className="px-3 py-2.5 font-semibold whitespace-nowrap">Descrição</th>
                   <th className="px-3 py-2.5 font-semibold whitespace-nowrap">
                     Cliente / Fornecedor
                   </th>
-                  <th className="px-3 py-2.5 font-semibold whitespace-nowrap">Conta</th>
-                  <th className="px-3 py-2.5 font-semibold whitespace-nowrap">Baixa</th>
+                  <th className="px-3 py-2.5 font-semibold whitespace-nowrap w-px">Conta</th>
+                  {detailed && (
+                    <th className="px-3 py-2.5 font-semibold whitespace-nowrap w-px">Baixa</th>
+                  )}
                   {detailed && (
                     <th className="px-3 py-2.5 font-semibold whitespace-nowrap">
                       Categoria / Centro de Custo
                     </th>
                   )}
                   {detailed && (
-                    <th className="px-3 py-2.5 font-semibold whitespace-nowrap">
+                    <th className="px-3 py-2.5 font-semibold whitespace-nowrap w-px">
                       Forma de Pagamento
                     </th>
                   )}
                   {detailed && (
-                    <th className="px-3 py-2.5 font-semibold whitespace-nowrap">
+                    <th className="px-3 py-2.5 font-semibold whitespace-nowrap w-px">
                       Título / Vencimento
                     </th>
                   )}
                   {detailed && (
                     <th className="px-3 py-2.5 font-semibold whitespace-nowrap">Observações</th>
                   )}
-                  <th className="px-3 py-2.5 font-semibold whitespace-nowrap text-right">Valor</th>
-                  <th className="px-3 py-2.5 font-semibold whitespace-nowrap text-right print:hidden">
+                  <th className="px-3 py-2.5 font-semibold whitespace-nowrap w-px text-right">
+                    Valor
+                  </th>
+                  <th className="px-3 py-2.5 font-semibold whitespace-nowrap w-px text-right print:hidden">
                     Ações
                   </th>
                 </tr>
@@ -1162,10 +1168,10 @@ export const FinancasEntriesView: React.FC = () => {
 
                   return (
                     <tr key={row.settlement_id} className="hover:bg-muted/30 transition-colors">
-                      <td className="px-3 py-2.5 font-mono whitespace-nowrap">
+                      <td className="px-3 py-2.5 font-mono whitespace-nowrap w-px">
                         {formatDateBr(row.movement_date)}
                       </td>
-                      <td className="px-2 py-2.5 text-center whitespace-nowrap">
+                      <td className="px-2 py-2.5 text-center whitespace-nowrap w-px">
                         {isTransfer ? (
                           <IconArrowsUpDown
                             size={14}
@@ -1211,21 +1217,23 @@ export const FinancasEntriesView: React.FC = () => {
                       >
                         {partyOrRoute}
                       </td>
-                      <td className="px-3 py-2.5 whitespace-nowrap text-muted-foreground">
+                      <td className="px-3 py-2.5 whitespace-nowrap w-px text-muted-foreground">
                         {row.account_name || "—"}
                       </td>
-                      <td
-                        className={`px-3 py-2.5 whitespace-nowrap ${settlementKindClass(
-                          row.settlement_kind
-                        )}`}
-                      >
-                        {row.settlement_kind_label || "—"}
-                        {row.settlement_sequence ? (
-                          <span className="ml-1 font-mono text-[11px] text-muted-foreground">
-                            ({row.settlement_sequence})
-                          </span>
-                        ) : null}
-                      </td>
+                      {detailed && (
+                        <td
+                          className={`px-3 py-2.5 whitespace-nowrap w-px ${settlementKindClass(
+                            row.settlement_kind
+                          )}`}
+                        >
+                          {row.settlement_kind_label || "—"}
+                          {row.settlement_sequence ? (
+                            <span className="ml-1 font-mono text-[11px] text-muted-foreground">
+                              ({row.settlement_sequence})
+                            </span>
+                          ) : null}
+                        </td>
+                      )}
                       {detailed && (
                         <td className="px-3 py-2.5 max-w-[240px] truncate text-muted-foreground">
                           {truncateSummaryText(
@@ -1241,12 +1249,12 @@ export const FinancasEntriesView: React.FC = () => {
                         </td>
                       )}
                       {detailed && (
-                        <td className="px-3 py-2.5 whitespace-nowrap text-muted-foreground">
+                        <td className="px-3 py-2.5 whitespace-nowrap w-px text-muted-foreground">
                           {row.payment_method_name || "—"}
                         </td>
                       )}
                       {detailed && (
-                        <td className="px-3 py-2.5 whitespace-nowrap text-muted-foreground">
+                        <td className="px-3 py-2.5 whitespace-nowrap w-px text-muted-foreground">
                           <div className="font-mono">{row.document_ref || row.code || "—"}</div>
                           {(row.settlement_kind === "full" ||
                             row.settlement_kind === "partial") && (
@@ -1270,7 +1278,7 @@ export const FinancasEntriesView: React.FC = () => {
                         </td>
                       )}
                       <td
-                        className={`px-3 py-2.5 font-mono font-semibold text-right whitespace-nowrap tabular-nums ${
+                        className={`px-3 py-2.5 font-mono font-semibold text-right whitespace-nowrap w-px tabular-nums ${
                           isTransfer
                             ? "text-foreground"
                             : isIn
@@ -1280,7 +1288,7 @@ export const FinancasEntriesView: React.FC = () => {
                       >
                         R$ {formatBrl(row.amount)}
                       </td>
-                      <td className="px-3 py-2.5 text-right whitespace-nowrap print:hidden">
+                      <td className="px-3 py-2.5 text-right whitespace-nowrap w-px print:hidden">
                         <ActionMenu>
                           {!isTransfer && (
                             <ActionMenuItem

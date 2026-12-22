@@ -1965,18 +1965,24 @@ export const FinancasEntriesWorkspace: React.FC<FinancasEntriesWorkspaceProps> =
             <table className="w-full text-left text-xs">
               <thead className="border-b border-border/60 bg-muted/30 text-[11px] uppercase tracking-wider text-muted-foreground">
                 <tr>
-                  <th className="px-4 py-3 font-semibold whitespace-nowrap">Vencimento</th>
+                  <th className="px-4 py-3 font-semibold whitespace-nowrap w-px">Vencimento</th>
                   <th className="px-4 py-3 font-semibold whitespace-nowrap">Resumo de Lançamento</th>
                   <th className="px-4 py-3 font-semibold whitespace-nowrap">
                     {isPayable ? "Fornecedor" : "Cliente"}
                   </th>
-                  <th className="px-4 py-3 text-right font-semibold whitespace-nowrap">Valor Original</th>
-                  <th className="px-4 py-3 text-right font-semibold whitespace-nowrap">
+                  <th className="px-4 py-3 text-right font-semibold whitespace-nowrap w-px">
+                    Valor Original
+                  </th>
+                  <th className="px-4 py-3 text-right font-semibold whitespace-nowrap w-px">
                     {isPayable ? "Pago" : "Recebido"}
                   </th>
-                  <th className="px-4 py-3 text-right font-semibold whitespace-nowrap">Saldo Aberto</th>
-                  <th className="px-4 py-3 font-semibold whitespace-nowrap">Situação</th>
-                  <th className="px-4 py-3 text-right font-semibold whitespace-nowrap">Ações</th>
+                  <th className="px-4 py-3 text-right font-semibold whitespace-nowrap w-px">
+                    Saldo Aberto
+                  </th>
+                  <th className="px-4 py-3 font-semibold whitespace-nowrap w-px">Situação</th>
+                  <th className="px-4 py-3 text-right font-semibold whitespace-nowrap w-px">
+                    Ações
+                  </th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border/60">
@@ -1995,7 +2001,7 @@ export const FinancasEntriesWorkspace: React.FC<FinancasEntriesWorkspaceProps> =
                   const hasMultipleAllocations = Array.isArray(r.allocations) && r.allocations.length > 1;
                   return (
                     <tr key={r.id} className="hover:bg-muted/30">
-                      <td className="px-4 py-3 font-mono whitespace-nowrap">
+                      <td className="px-4 py-3 font-mono whitespace-nowrap w-px">
                         <div className={isOverdue ? "font-bold text-rose-600" : "text-foreground"}>
                           {formatDateBr(r.due_date)}
                         </div>
@@ -2050,10 +2056,10 @@ export const FinancasEntriesWorkspace: React.FC<FinancasEntriesWorkspaceProps> =
                           </div>
                         )}
                       </td>
-                      <td className="px-4 py-3 text-right font-mono whitespace-nowrap tabular-nums">
+                      <td className="px-4 py-3 text-right font-mono whitespace-nowrap w-px tabular-nums">
                         R$ {formatBrl(r.original_amount)}
                       </td>
-                      <td className="px-4 py-3 text-right font-mono text-emerald-600 whitespace-nowrap tabular-nums">
+                      <td className="px-4 py-3 text-right font-mono text-emerald-600 whitespace-nowrap w-px tabular-nums">
                         <div>R$ {formatBrl(r.paid_amount)}</div>
                         {Number(r.fee_amount || 0) > 0 && (
                           <div className="text-[10px] text-muted-foreground whitespace-nowrap">
@@ -2062,7 +2068,7 @@ export const FinancasEntriesWorkspace: React.FC<FinancasEntriesWorkspaceProps> =
                         )}
                       </td>
                       <td
-                        className={`px-4 py-3 text-right font-mono font-bold whitespace-nowrap tabular-nums ${
+                        className={`px-4 py-3 text-right font-mono font-bold whitespace-nowrap w-px tabular-nums ${
                           r.balance_amount > 0
                             ? isOverdue
                               ? "text-rose-600"
@@ -2072,7 +2078,7 @@ export const FinancasEntriesWorkspace: React.FC<FinancasEntriesWorkspaceProps> =
                       >
                         R$ {formatBrl(r.balance_amount)}
                       </td>
-                      <td className="px-4 py-3 whitespace-nowrap">
+                      <td className="px-4 py-3 whitespace-nowrap w-px">
                         <span className="inline-flex items-center gap-1.5 font-medium">
                           <span
                             className={`h-2 w-2 rounded-full ${
@@ -2100,7 +2106,7 @@ export const FinancasEntriesWorkspace: React.FC<FinancasEntriesWorkspaceProps> =
                                   : "Em aberto"}
                         </span>
                       </td>
-                      <td className="px-4 py-3 text-right whitespace-nowrap">
+                      <td className="px-4 py-3 text-right whitespace-nowrap w-px">
                         <div className="inline-flex items-center justify-end gap-1">
                           {!isPaid && !isCancelled && (
                             <Button

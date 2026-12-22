@@ -536,7 +536,7 @@ export const FinancasCashFlowView: React.FC = () => {
               <table className="w-full text-left text-xs">
                 <thead className="border-b border-border/60 bg-muted/30 text-[11px] uppercase tracking-wider text-muted-foreground">
                   <tr>
-                    <th className="px-4 py-3 font-semibold whitespace-nowrap">Data</th>
+                    <th className="px-4 py-3 font-semibold whitespace-nowrap w-px">Data</th>
                     <th className="px-4 py-3 text-right font-semibold text-emerald-600 whitespace-nowrap">
                       Entradas do Dia (+)
                     </th>
@@ -554,7 +554,7 @@ export const FinancasCashFlowView: React.FC = () => {
                 <tbody className="divide-y divide-border/60">
                   {dailySummary.map((d) => (
                     <tr key={d.date} className="hover:bg-muted/30">
-                      <td className="px-4 py-3 font-mono font-medium text-foreground whitespace-nowrap tabular-nums">
+                      <td className="px-4 py-3 font-mono font-medium text-foreground whitespace-nowrap w-px tabular-nums">
                         {formatDateBrShort(d.date)}
                       </td>
                       <td className="px-4 py-3 text-right font-mono text-emerald-600 whitespace-nowrap tabular-nums">
@@ -597,14 +597,22 @@ export const FinancasCashFlowView: React.FC = () => {
               <table className="w-full text-left text-xs">
                 <thead className="border-b border-border/60 bg-muted/30 text-[11px] uppercase tracking-wider text-muted-foreground">
                   <tr>
-                    <th className="px-4 py-3 font-semibold whitespace-nowrap">Data</th>
-                    <th className="px-4 py-3 font-semibold whitespace-nowrap">Regime / Status</th>
+                    <th className="px-4 py-3 font-semibold whitespace-nowrap w-px">Data</th>
+                    <th className="px-4 py-3 font-semibold whitespace-nowrap w-px">
+                      Regime / Status
+                    </th>
                     <th className="px-4 py-3 font-semibold whitespace-nowrap">Descrição & Código</th>
                     <th className="px-4 py-3 font-semibold whitespace-nowrap">Favorecido / Cliente</th>
                     <th className="px-4 py-3 font-semibold whitespace-nowrap">Categoria & Centro de Custo</th>
-                    <th className="px-4 py-3 font-semibold whitespace-nowrap">Conta / Carteira</th>
-                    <th className="px-4 py-3 text-right font-semibold whitespace-nowrap">Valor (R$)</th>
-                    <th className="px-4 py-3 text-right font-semibold whitespace-nowrap">Saldo Acumulado</th>
+                    <th className="px-4 py-3 font-semibold whitespace-nowrap w-px">
+                      Conta / Carteira
+                    </th>
+                    <th className="px-4 py-3 text-right font-semibold whitespace-nowrap w-px">
+                      Valor (R$)
+                    </th>
+                    <th className="px-4 py-3 text-right font-semibold whitespace-nowrap w-px">
+                      Saldo Acumulado
+                    </th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border/60">
@@ -613,10 +621,10 @@ export const FinancasCashFlowView: React.FC = () => {
                     const isRealized = m.regime === "realized";
                     return (
                       <tr key={m.uid} className="hover:bg-muted/30 transition-colors">
-                        <td className="px-4 py-3 font-mono text-foreground whitespace-nowrap">
+                        <td className="px-4 py-3 font-mono text-foreground whitespace-nowrap w-px">
                           {formatDateBrShort(m.movement_date)}
                         </td>
-                        <td className="px-4 py-3 whitespace-nowrap">
+                        <td className="px-4 py-3 whitespace-nowrap w-px">
                           <span className="inline-flex items-center gap-1.5 font-medium">
                             {isRealized ? (
                               <IconCheck className="h-3.5 w-3.5 text-emerald-600" />
@@ -652,21 +660,21 @@ export const FinancasCashFlowView: React.FC = () => {
                             {m.cost_center_name}
                           </div>
                         </td>
-                        <td className="px-4 py-3 text-muted-foreground">
+                        <td className="px-4 py-3 text-muted-foreground whitespace-nowrap w-px">
                           <div>{m.account_name}</div>
                           <div className="text-[10px] opacity-75">
                             {m.payment_method_name}
                           </div>
                         </td>
                         <td
-                          className={`px-4 py-3 text-right font-mono font-semibold whitespace-nowrap tabular-nums ${
+                          className={`px-4 py-3 text-right font-mono font-semibold whitespace-nowrap w-px tabular-nums ${
                             isIn ? "text-emerald-600" : "text-rose-600"
                           }`}
                         >
                           {isIn ? "+" : "-"} R$ {formatBrl(m.amount)}
                         </td>
                         <td
-                          className={`px-4 py-3 text-right font-mono font-bold whitespace-nowrap tabular-nums ${
+                          className={`px-4 py-3 text-right font-mono font-bold whitespace-nowrap w-px tabular-nums ${
                             m.running_balance >= 0 ? "text-foreground" : "text-rose-600"
                           }`}
                         >
