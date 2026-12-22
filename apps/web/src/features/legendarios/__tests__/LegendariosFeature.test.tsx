@@ -2,8 +2,10 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { User } from "@/features/auth/AuthContext";
 import type { Workspace } from "@/features/workspaces/WorkspaceContext";
+import { AXIOS_INSTANCE } from "@/lib/api-client";
 
 const mockLogout = vi.fn().mockResolvedValue(undefined);
+const mockSetActiveWorkspace = vi.fn();
 const mockAuthState: { user: User | null } = { user: null };
 const mockWorkspaceState: {
   workspaces: Workspace[];
@@ -43,7 +45,7 @@ vi.mock("@/features/workspaces/WorkspaceContext", async () => {
       activeWorkspace: mockWorkspaceState.workspaces[0] ?? null,
       isLoading: mockWorkspaceState.isLoading,
       hasInitialized: mockWorkspaceState.hasInitialized,
-      setActiveWorkspace: vi.fn(),
+      setActiveWorkspace: mockSetActiveWorkspace,
       createWorkspace: vi.fn(),
       refreshWorkspaces: vi.fn(),
     }),
@@ -65,9 +67,42 @@ vi.mock("@/core/theme", async () => {
   };
 });
 
+vi.mock("@/core/router", async () => {
+  const actual = await vi.importActual<typeof import("@/core/router")>("@/core/router");
+  return {
+    ...actual,
+    useRouter: () => ({
+      pathname: "/home/inicio",
+      segments: ["home", "inicio"],
+      navigate: vi.fn(),
+    }),
+  };
+});
+
 import { AuthenticatedShell, resolveLegendariosOriginFromWindow } from "@/App";
+import { StartpageView } from "@/features/startpage/StartpageView";
 import { legendariosApi } from "../legendariosApi";
 import { LegendariosView } from "../LegendariosView";
+
+const WS_VALE: Workspace = {
+  id: "ws-vdm",
+  name: "Vale das Mesas",
+  slug: "valedasmesas",
+  owner_id: "owner-1",
+  role: "owner",
+  allowed_modules: null,
+  created_at: "2026-12-20T10:00:00Z",
+};
+
+const WS_RDP: Workspace = {
+  id: "ws-rdp",
+  name: "Rede Pronta",
+  slug: "rdp",
+  owner_id: "owner-1",
+  role: "owner",
+  allowed_modules: null,
+  created_at: "2026-12-20T10:00:00Z",
+};
 
 describe("Legendários — App Interno e Guarda de Acesso", () => {
   beforeEach(() => {
@@ -87,6 +122,7 @@ describe("Legendários — App Interno e Guarda de Acesso", () => {
 
   afterEach(() => {
     cleanup();
+    vi.restoreAllMocks();
   });
 
   it("bloqueia painel geral SoftForge para contas restritas ao módulo legendarios", () => {
@@ -139,9 +175,15 @@ describe("Legendários — App Interno e Guarda de Acesso", () => {
     }
   });
 
-  it("renderiza KPIs e consulta de base no LegendariosView", async () => {
-    vi.spyOn(legendariosApi, "getDashboard").mockResolvedValue({ dashboardModules: {} });
-    vi.spyOn(legendariosApi, "getReportsSummary").mockResolvedValue({
+  it("renderiza KPIs e envia workspace_slug do workspace ativo no LegendariosView", async () => {
+    mockWorkspaceState.workspaces = [WS_VALE];
+    const spyCfg = vi
+      .spyOn(legendariosApi, "getSliceSettings")
+      .mockResolvedValue({ is_enabled: true });
+    const spyDash = vi
+      .spyOn(legendariosApi, "getDashboard")
+      .mockResolvedValue({ dashboardModules: {} });
+    const spyRep = vi.spyOn(legendariosApi, "getReportsSummary").mockResolvedValue({
       totalEventos: 22,
       totalLegendarios: 1667,
       totalServos: 11,
@@ -149,7 +191,7 @@ describe("Legendários — App Interno e Guarda de Acesso", () => {
       totalComIgreja: 500,
       totalSemIgreja: 1167,
     });
-    vi.spyOn(legendariosApi, "getPatchesPayload").mockResolvedValue({
+    const spyPatches = vi.spyOn(legendariosApi, "getPatchesPayload").mockResolvedValue({
       meusPatches: { resumo: { total_patches: 0, total_servicos: 0, total_validados: 0 } },
       gerenciamento: { pendentesValidacao: [] },
     });
@@ -159,8 +201,93 @@ describe("Legendários — App Interno e Guarda de Acesso", () => {
     await waitFor(() => {
       expect(screen.getByText("1667")).toBeInTheDocument();
     });
+    expect(spyCfg).toHaveBeenCalledWith("ws-vdm");
+    expect(spyDash).toHaveBeenCalledWith("valedasmesas");
+    expect(spyRep).toHaveBeenCalledWith("valedasmesas");
+    expect(spyPatches).toHaveBeenCalledWith("valedasmesas");
     expect(screen.getByText("Legendários — Vale das Mesas")).toBeInTheDocument();
     expect(screen.getByText("22")).toBeInTheDocument();
     expect(screen.getByText("11")).toBeInTheDocument();
+  });
+
+  it("exibe estado amigável para owner quando desabilitado, permite ativar e trocar de workspace", async () => {
+    mockWorkspaceState.workspaces = [WS_RDP, WS_VALE];
+    const spyCfg = vi
+      .spyOn(legendariosApi, "getSliceSettings")
+      .mockResolvedValueOnce({ is_enabled: false })
+      .mockResolvedValueOnce({ is_enabled: true });
+    const spyEnable = vi
+      .spyOn(legendariosApi, "enableSlice")
+      .mockResolvedValue({ is_enabled: true });
+    const spyDash = vi
+      .spyOn(legendariosApi, "getDashboard")
+      .mockResolvedValue({ dashboardModules: {} });
+    vi.spyOn(legendariosApi, "getReportsSummary").mockResolvedValue({
+      totalEventos: 5,
+      totalLegendarios: 120,
+      totalServos: 3,
+      totalConfirmacoesGeral: 2,
+      totalComIgreja: 80,
+      totalSemIgreja: 40,
+    });
+    vi.spyOn(legendariosApi, "getPatchesPayload").mockResolvedValue({
+      meusPatches: { resumo: { total_patches: 0, total_servicos: 0, total_validados: 0 } },
+      gerenciamento: { pendentesValidacao: [] },
+    });
+
+    render(<LegendariosView hideSliceSettings />);
+
+    await waitFor(() => {
+      expect(
+        screen.getByText("Módulo Legendários desabilitado neste workspace")
+      ).toBeInTheDocument();
+    });
+    expect(spyDash).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: /Trocar para Vale das Mesas/i }));
+    expect(mockSetActiveWorkspace).toHaveBeenCalledWith(WS_VALE);
+
+    fireEvent.click(screen.getByRole("button", { name: /Ativar Legendários neste workspace/i }));
+    await waitFor(() => {
+      expect(spyEnable).toHaveBeenCalledWith("ws-rdp");
+      expect(spyCfg).toHaveBeenCalledTimes(2);
+      expect(spyDash).toHaveBeenCalledWith("rdp");
+    });
+  });
+
+  it("oculta botão de ativação para member quando módulo está desabilitado", async () => {
+    mockWorkspaceState.workspaces = [{ ...WS_RDP, role: "member" }, WS_VALE];
+    vi.spyOn(legendariosApi, "getSliceSettings").mockResolvedValue({ is_enabled: false });
+    const spyDash = vi.spyOn(legendariosApi, "getDashboard");
+
+    render(<LegendariosView hideSliceSettings />);
+
+    await waitFor(() => {
+      expect(
+        screen.getByText("Módulo Legendários desabilitado neste workspace")
+      ).toBeInTheDocument();
+    });
+    expect(spyDash).not.toHaveBeenCalled();
+    expect(
+      screen.queryByRole("button", { name: /Ativar Legendários neste workspace/i })
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Trocar para Vale das Mesas/i })).toBeInTheDocument();
+  });
+
+  it("oculta tile Legendários na Startpage quando is_enabled=false mesmo para owner", async () => {
+    mockWorkspaceState.workspaces = [WS_RDP];
+    vi.spyOn(AXIOS_INSTANCE, "get").mockImplementation(async (url: string) => {
+      if (url.includes("/slices")) {
+        return { data: [{ slice_id: "legendarios", is_enabled: false }] } as never;
+      }
+      return { data: [] } as never;
+    });
+
+    render(<StartpageView />);
+
+    await waitFor(() => {
+      expect(AXIOS_INSTANCE.get).toHaveBeenCalledWith("/api/v1/workspaces/ws-rdp/slices");
+    });
+    expect(screen.queryByText("Legendários")).not.toBeInTheDocument();
   });
 });

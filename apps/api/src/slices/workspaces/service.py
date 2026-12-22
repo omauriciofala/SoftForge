@@ -72,7 +72,10 @@ KNOWN_SLICES: list[str] = [
     "design_system",
     "profile",
     "carroz",
+    "legendarios",
 ]
+
+OPT_IN_SLICES: set[str] = {"legendarios"}
 
 APP_LABELS: dict[str, str] = {
     "home": "Home",
@@ -87,6 +90,7 @@ APP_LABELS: dict[str, str] = {
     "design": "Design",
     "agentico": "Agêntico",
     "carroz": "Carroz",
+    "legendarios": "Legendários",
 }
 
 SLICE_APP_MAP: dict[str, str] = {
@@ -107,6 +111,7 @@ SLICE_APP_MAP: dict[str, str] = {
     "mcp": "agentico",
     "terminal": "agentico",
     "carroz": "carroz",
+    "legendarios": "legendarios",
 }
 
 
@@ -1773,7 +1778,7 @@ async def list_workspace_slice_configs(
                     slice_id=s_id,
                     app_id=app_id,
                     app_label=app_label,
-                    is_enabled=True,
+                    is_enabled=s_id not in OPT_IN_SLICES,
                     audit_mutations=True,
                     emit_webhooks=True,
                     custom_params={},
@@ -1822,7 +1827,7 @@ async def get_workspace_slice_settings(
         slice_id=clean_slice,
         app_id=app_id,
         app_label=app_label,
-        is_enabled=cfg.is_enabled if cfg else True,
+        is_enabled=cfg.is_enabled if cfg else (clean_slice not in OPT_IN_SLICES),
         audit_mutations=cfg.audit_mutations if cfg else True,
         emit_webhooks=cfg.emit_webhooks if cfg else True,
         custom_params=dict(cfg.custom_params or {}) if cfg else {},
@@ -1850,7 +1855,11 @@ async def update_workspace_slice_settings(
         cfg = WorkspaceSliceConfig(
             workspace_id=workspace_id,
             slice_id=clean_slice,
-            is_enabled=req.is_enabled if req.is_enabled is not None else True,
+            is_enabled=(
+                req.is_enabled
+                if req.is_enabled is not None
+                else (clean_slice not in OPT_IN_SLICES)
+            ),
             audit_mutations=req.audit_mutations if req.audit_mutations is not None else True,
             emit_webhooks=req.emit_webhooks if req.emit_webhooks is not None else True,
             custom_params=req.custom_params if req.custom_params is not None else {},

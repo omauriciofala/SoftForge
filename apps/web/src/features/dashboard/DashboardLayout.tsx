@@ -195,7 +195,11 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
         ) {
           return false;
         }
-        if (activeWorkspace?.role !== "owner" && disabledSlices.has(f.id)) {
+        if (
+          activeWorkspace?.role !== "owner" &&
+          disabledSlices.has(f.id) &&
+          f.id !== "legendarios"
+        ) {
           return false;
         }
         return true;
@@ -206,6 +210,16 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
   const registeredApps = useMemo(
     () => getRegisteredApps(accessibleFeatures),
     [accessibleFeatures]
+  );
+
+  const launcherFeatures = useMemo(
+    () => accessibleFeatures.filter((f) => !disabledSlices.has(f.id)),
+    [accessibleFeatures, disabledSlices]
+  );
+
+  const launcherApps = useMemo(
+    () => getRegisteredApps(launcherFeatures),
+    [launcherFeatures]
   );
 
   // Resolução Multi-App a partir dos segmentos da URL:
@@ -774,8 +788,8 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
         activeAppId={activeAppId}
         activeAppMeta={activeAppMeta}
         activeFeature={activeFeature}
-        registeredApps={registeredApps}
-        accessibleFeatures={accessibleFeatures}
+        registeredApps={launcherApps}
+        accessibleFeatures={launcherFeatures}
         navigate={navigate}
       >
         {renderActiveView()}
@@ -1595,8 +1609,8 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
             )}
 
             <AppLauncher
-              apps={registeredApps}
-              features={accessibleFeatures}
+              apps={launcherApps}
+              features={launcherFeatures}
               activeAppId={activeAppId}
               activeFeatureId={activeTab}
               onNavigate={(to) => navigate(to)}
