@@ -1,16 +1,11 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   IconArrowDown,
   IconArrowUp,
   IconArrowsUpDown,
   IconCalendar,
-  IconCheck,
-  IconChevronLeft,
-  IconChevronRight,
-  IconClock,
   IconDownload,
   IconEdit,
-  IconFilter,
   IconPaperclip,
   IconPlus,
   IconPrinter,
@@ -19,12 +14,14 @@ import {
 } from "@tabler/icons-react";
 import { ActionMenu, ActionMenuItem, ActionMenuSeparator } from "@/components/ui/action-menu";
 import { Button } from "@/components/ui/button";
-import { ClearableInput } from "@/components/ui/clearable-input";
-import { ColumnSelector } from "@/components/ui/column-selector";
 import { DataTableCard, EmptyState } from "@/components/ui/data-table-card";
 import { MaskedInput } from "@/components/ui/masked-input";
 import { Modal } from "@/components/ui/modal";
 import { ListingHeader } from "@/components/ui/page-header";
+import {
+  PeriodListingFilters,
+  type PeriodFilterChip,
+} from "@/components/ui/period-listing-filters";
 import { SearchableSelect, type SearchableOption } from "@/components/ui/searchable-select";
 import { Switch } from "@/components/ui/switch";
 import { truncateSummaryText } from "@/features/financas_payables/FinancasEntriesShared";
@@ -34,52 +31,20 @@ import { AXIOS_INSTANCE } from "@/lib/api-client";
 
 export { FEATURE_META } from "./meta";
 
-type EntryTab = "all" | "receivable" | "payable" | "transfers" | "recurring";
+type MovementTab = "all" | "receivable" | "payable" | "transfers";
 
-const ENTRY_TABS: Array<{ id: EntryTab; label: string; icon: React.ElementType }> = [
+const MOVEMENT_TABS: Array<{ id: MovementTab; label: string; icon: React.ElementType }> = [
   { id: "all", label: "Todos", icon: IconCalendar },
   { id: "receivable", label: "Receitas", icon: IconArrowDown },
   { id: "payable", label: "Despesas", icon: IconArrowUp },
   { id: "transfers", label: "Transferências", icon: IconArrowsUpDown },
-  { id: "recurring", label: "Recorrentes", icon: IconClock },
 ];
 
-const STATUS_OPTIONS = [
-  { value: "all", label: "Todas situações" },
-  { value: "open", label: "Em aberto" },
-  { value: "overdue", label: "Vencidos" },
-  { value: "due_today", label: "Vencem hoje" },
-  { value: "partial", label: "Parciais" },
-  { value: "paid", label: "Quitados" },
-  { value: "cancelled", label: "Cancelados" },
-];
-
-const RECURRENCE_TYPE_OPTIONS: SearchableOption[] = [
-  { value: "single", label: "Único (À vista)" },
-  { value: "installment", label: "Parcelado (1/N..N/N)" },
-  { value: "recurring", label: "Recorrente Fixo" },
-];
-
-const FREQUENCY_OPTIONS: SearchableOption[] = [
-  { value: "monthly", label: "Mensal" },
-  { value: "weekly", label: "Semanal" },
-  { value: "biweekly", label: "Quinzenal" },
-  { value: "yearly", label: "Anual" },
-];
-
-const MONTH_NAMES = [
-  "Janeiro",
-  "Fevereiro",
-  "Março",
-  "Abril",
-  "Maio",
-  "Junho",
-  "Julho",
-  "Agosto",
-  "Setembro",
-  "Outubro",
-  "Novembro",
-  "Dezembro",
+const SETTLEMENT_KIND_OPTIONS = [
+  { value: "all", label: "Todos os tipos" },
+  { value: "full", label: "Baixa total" },
+  { value: "partial", label: "Baixa parcial" },
+  { value: "direct", label: "Avulso / Direto" },
 ];
 
 function formatBrl(val: number | undefined | null): string {
@@ -95,7 +60,11 @@ function formatDateBr(iso?: string | null): string {
 }
 
 function todayIso(): string {
-  return new Date().toISOString().slice(0, 10);
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, "0");
+  const d = String(now.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
 }
 
 function todayBr(): string {
@@ -111,7 +80,7 @@ function brToIso(br: string): string {
 }
 
 function parseBrlNumber(raw: string): number {
-  const clean = String(raw || "").trim();
+  const clean = String(raw || "").replace(/[^\d.,-]/g, "").trim();
   if (!clean) return 0;
   if (clean.includes(",")) {
     return parseFloat(clean.replace(/\./g, "").replace(",", ".")) || 0;
@@ -119,48 +88,32 @@ function parseBrlNumber(raw: string): number {
   return parseFloat(clean) || 0;
 }
 
-function formatPeriodLabel(period: string): string {
-  if (period === "all") return "Todo o período";
-  const match = period.match(/^(\d{4})-(\d{2})$/);
-  if (!match) return period;
-  const year = Number(match[1]);
-  const monthIdx = Number(match[2]) - 1;
-  return `${MONTH_NAMES[monthIdx] || match[2]} de ${year}`;
-}
-
-function shiftMonthPeriod(period: string, delta: number): string {
-  const base = period.match(/^(\d{4})-(\d{2})$/)
-    ? new Date(Number(period.slice(0, 4)), Number(period.slice(5, 7)) - 1, 1)
-    : new Date();
-  base.setDate(1);
-  base.setMonth(base.getMonth() + delta);
-  const yyyy = base.getFullYear();
-  const mm = String(base.getMonth() + 1).padStart(2, "0");
-  return `${yyyy}-${mm}`;
-}
-
-function statusLabel(row: any): { text: string; className: string } {
-  if (row.status === "cancelled") {
-    return { text: "Cancelado", className: "text-muted-foreground line-through" };
-  }
-  if (row.status === "paid") {
-    return { text: "Quitado", className: "text-emerald-600 dark:text-emerald-400" };
-  }
-  if (row.is_overdue) {
-    return { text: "Vencido", className: "text-rose-600 dark:text-rose-400 font-medium" };
-  }
-  if (row.is_due_today) {
-    return { text: "Vence hoje", className: "text-amber-600 dark:text-amber-400 font-medium" };
-  }
-  if (row.status === "partial") {
-    return { text: "Parcial", className: "text-sky-600 dark:text-sky-400" };
-  }
-  return { text: "Em aberto", className: "text-muted-foreground" };
-}
-
 function csvCell(val: unknown): string {
   const str = String(val ?? "").replace(/"/g, '""');
   return `"${str}"`;
+}
+
+function settlementKindClass(kind: string): string {
+  if (kind === "full") return "text-emerald-600 dark:text-emerald-400";
+  if (kind === "partial") return "text-sky-600 dark:text-sky-400 font-medium";
+  if (kind === "direct") return "text-foreground";
+  return "text-muted-foreground";
+}
+
+function formatPartyOption(p: any): SearchableOption {
+  const label = String(p.display_name || p.trade_name || p.name || "").trim();
+  const roleParts: string[] = [];
+  if (p.is_customer) roleParts.push("Cliente");
+  if (p.is_supplier) roleParts.push("Fornecedor");
+  if (roleParts.length === 0 && p.source === "person") roleParts.push("Pessoa");
+  const subtitleParts: string[] = [];
+  if (p.document) subtitleParts.push(String(p.document));
+  if (roleParts.length > 0) subtitleParts.push(roleParts.join(" · "));
+  return {
+    value: String(p.id),
+    label,
+    subtitle: subtitleParts.length > 0 ? subtitleParts.join(" · ") : undefined,
+  };
 }
 
 export const FinancasEntriesView: React.FC = () => {
@@ -175,17 +128,20 @@ export const FinancasEntriesView: React.FC = () => {
     []
   );
 
-  const [activeTab, setActiveTab] = useState<EntryTab>("all");
+  const [activeTab, setActiveTab] = useState<MovementTab>("all");
   const [period, setPeriod] = useState<string>(
     () => initialUrlParams.get("period") || new Date().toISOString().slice(0, 7)
   );
-  const [statusTab, setStatusTab] = useState<string>("all");
-  const [accountId, setAccountId] = useState<string>("");
+  const [settlementKind, setSettlementKind] = useState<string>("all");
+  const [accountId, setAccountId] = useState<string>(
+    () => initialUrlParams.get("account_id") || ""
+  );
   const [categoryId, setCategoryId] = useState<string>("");
   const [costCenterId, setCostCenterId] = useState<string>("");
   const [partyId, setPartyId] = useState<string>(() => initialUrlParams.get("party_id") || "");
-  const [searchQuery, setSearchQuery] = useState<string>("");
-  const [showAdvancedFilters, setShowAdvancedFilters] = useState(false);
+  const [paymentMethodId, setPaymentMethodId] = useState<string>("");
+  const [searchInput, setSearchInput] = useState<string>(() => initialUrlParams.get("q") || "");
+  const [appliedSearch, setAppliedSearch] = useState<string>(() => initialUrlParams.get("q") || "");
   const [detailed, setDetailed] = useState(false);
   const [addMenuOpen, setAddMenuOpen] = useState(false);
 
@@ -197,42 +153,45 @@ export const FinancasEntriesView: React.FC = () => {
     parties: [],
     payment_methods: [],
   });
+  const [remoteParties, setRemoteParties] = useState<any[] | null>(null);
+  const [partySearchLoading, setPartySearchLoading] = useState(false);
+  const [partyLabelCache, setPartyLabelCache] = useState<Record<string, string>>({});
+  const partySearchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [feedbackMsg, setFeedbackMsg] = useState<string | null>(null);
 
-  // Modal Adicionar / Editar Lançamento
-  const [entryModalOpen, setEntryModalOpen] = useState(false);
-  const [editingEntry, setEditingEntry] = useState<any | null>(null);
-  const [formType, setFormType] = useState<"payable" | "receivable">("payable");
-  const [formDesc, setFormDesc] = useState("");
-  const [formDoc, setFormDoc] = useState("");
-  const [formAmount, setFormAmount] = useState("");
-  const [formDueDate, setFormDueDate] = useState(todayBr());
-  const [formCompetenceDate, setFormCompetenceDate] = useState(todayBr());
-  const [formAccountId, setFormAccountId] = useState("");
-  const [formCategoryId, setFormCategoryId] = useState("");
-  const [formCostCenterId, setFormCostCenterId] = useState("");
-  const [formPartyId, setFormPartyId] = useState("");
-  const [formRecurrenceType, setFormRecurrenceType] = useState("single");
-  const [formRecurrenceFreq, setFormRecurrenceFreq] = useState("monthly");
-  const [formInstallmentTotal, setFormInstallmentTotal] = useState("2");
-  const [formObs, setFormObs] = useState("");
-  const [formSaving, setFormSaving] = useState(false);
-  const [formError, setFormError] = useState<string | null>(null);
+  // Modal Novo Lançamento Direto efetivado na conta (POST /statement/direct-movement)
+  const [directModalOpen, setDirectModalOpen] = useState(false);
+  const [directDirection, setDirectDirection] = useState<"out" | "in">("out");
+  const [directDesc, setDirectDesc] = useState("");
+  const [directDoc, setDirectDoc] = useState("");
+  const [directAmount, setDirectAmount] = useState("");
+  const [directDate, setDirectDate] = useState(todayBr());
+  const [directAccountId, setDirectAccountId] = useState("");
+  const [directPaymentMethodId, setDirectPaymentMethodId] = useState("");
+  const [directCategoryId, setDirectCategoryId] = useState("");
+  const [directCostCenterId, setDirectCostCenterId] = useState("");
+  const [directPartyId, setDirectPartyId] = useState("");
+  const [directObs, setDirectObs] = useState("");
+  const [directSaving, setDirectSaving] = useState(false);
+  const [directError, setDirectError] = useState<string | null>(null);
 
-  // Modal Baixa
-  const [settleEntry, setSettleEntry] = useState<any | null>(null);
-  const [settleDate, setSettleDate] = useState(todayBr());
-  const [settleAccountId, setSettleAccountId] = useState("");
-  const [settleAmount, setSettleAmount] = useState("");
-  const [settleInterest, setSettleInterest] = useState("");
-  const [settleDiscount, setSettleDiscount] = useState("");
-  const [settleFee, setSettleFee] = useState("");
-  const [settleObs, setSettleObs] = useState("");
-  const [settleSaving, setSettleSaving] = useState(false);
-  const [settleError, setSettleError] = useState<string | null>(null);
+  // Modal Ver / Editar Título de origem (PATCH /entries/{entry_id})
+  const [editingRow, setEditingRow] = useState<any | null>(null);
+  const [editDesc, setEditDesc] = useState("");
+  const [editDoc, setEditDoc] = useState("");
+  const [editAmount, setEditAmount] = useState("");
+  const [editDueDate, setEditDueDate] = useState(todayBr());
+  const [editCompetenceDate, setEditCompetenceDate] = useState(todayBr());
+  const [editCategoryId, setEditCategoryId] = useState("");
+  const [editCostCenterId, setEditCostCenterId] = useState("");
+  const [editPartyId, setEditPartyId] = useState("");
+  const [editObs, setEditObs] = useState("");
+  const [editSaving, setEditSaving] = useState(false);
+  const [editError, setEditError] = useState<string | null>(null);
 
-  // Modal Transferência
+  // Modal Nova Transferência (POST /accounts/transfer)
   const [transferModalOpen, setTransferModalOpen] = useState(false);
   const [trfFromId, setTrfFromId] = useState("");
   const [trfToId, setTrfToId] = useState("");
@@ -242,38 +201,50 @@ export const FinancasEntriesView: React.FC = () => {
   const [trfSaving, setTrfSaving] = useState(false);
   const [trfError, setTrfError] = useState<string | null>(null);
 
-  // Modal Anexos
-  const [attachmentsEntry, setAttachmentsEntry] = useState<any | null>(null);
+  // Modal Anexos (vinculado ao entry_id)
+  const [attachmentsRow, setAttachmentsRow] = useState<any | null>(null);
 
-  const loadEntries = useCallback(async () => {
+  const loadSettlements = useCallback(async () => {
     if (!workspaceId) return;
     setLoading(true);
     setErrorMsg(null);
     try {
       const res = await AXIOS_INSTANCE.get(
-        `/api/v1/workspaces/${workspaceId}/financas/entries`,
+        `/api/v1/workspaces/${workspaceId}/financas/settlements`,
         {
           params: {
-            entry_type: activeTab,
+            tab: activeTab,
             period,
-            status_tab: statusTab,
+            settlement_kind: settlementKind,
             account_id: accountId || undefined,
             category_id: categoryId || undefined,
             cost_center_id: costCenterId || undefined,
             party_id: partyId || undefined,
-            q: searchQuery.trim() || undefined,
+            payment_method_id: paymentMethodId || undefined,
+            q: appliedSearch.trim() || undefined,
           },
         }
       );
       setRows(res.data?.rows || []);
       if (res.data?.deps) {
         setDeps(res.data.deps);
+        const initialParties = res.data.deps.parties || [];
+        if (initialParties.length > 0) {
+          setPartyLabelCache((prev) => {
+            const next = { ...prev };
+            for (const p of initialParties) {
+              const label = String(p.display_name || p.trade_name || p.name || "").trim();
+              if (label) next[String(p.id)] = label;
+            }
+            return next;
+          });
+        }
       }
     } catch (err: any) {
       setErrorMsg(
         err?.response?.data?.detail ||
           err?.response?.data?.message ||
-          "Não foi possível carregar os lançamentos."
+          "Não foi possível carregar os lançamentos efetivados."
       );
     } finally {
       setLoading(false);
@@ -282,17 +253,18 @@ export const FinancasEntriesView: React.FC = () => {
     workspaceId,
     activeTab,
     period,
-    statusTab,
+    settlementKind,
     accountId,
     categoryId,
     costCenterId,
     partyId,
-    searchQuery,
+    paymentMethodId,
+    appliedSearch,
   ]);
 
   useEffect(() => {
-    void loadEntries();
-  }, [loadEntries]);
+    void loadSettlements();
+  }, [loadSettlements]);
 
   const accountOptions: SearchableOption[] = useMemo(
     () =>
@@ -323,177 +295,275 @@ export const FinancasEntriesView: React.FC = () => {
     [deps.cost_centers]
   );
 
-  const partyOptions: SearchableOption[] = useMemo(
-    () =>
-      (deps.parties || []).map((p: any) => ({
-        value: String(p.id),
-        label: p.trade_name || p.name,
-      })),
-    [deps.parties]
+  const handlePartySearchChange = useCallback(
+    (q: string) => {
+      if (partySearchTimerRef.current) {
+        clearTimeout(partySearchTimerRef.current);
+        partySearchTimerRef.current = null;
+      }
+      const trimmed = q.trim();
+      if (!trimmed || !workspaceId) {
+        setRemoteParties(null);
+        setPartySearchLoading(false);
+        return;
+      }
+      setPartySearchLoading(true);
+      partySearchTimerRef.current = setTimeout(async () => {
+        try {
+          const res = await AXIOS_INSTANCE.get(
+            `/api/v1/workspaces/${workspaceId}/financas/parties`,
+            { params: { q: trimmed } }
+          );
+          const list = Array.isArray(res.data) ? res.data : [];
+          setRemoteParties(list);
+          if (list.length > 0) {
+            setPartyLabelCache((prev) => {
+              const next = { ...prev };
+              for (const p of list) {
+                const label = String(p.display_name || p.trade_name || p.name || "").trim();
+                if (label) next[String(p.id)] = label;
+              }
+              return next;
+            });
+          }
+        } catch (err) {
+          console.error("Erro ao buscar pessoas:", err);
+        } finally {
+          setPartySearchLoading(false);
+        }
+      }, 250);
+    },
+    [workspaceId]
   );
 
-  const resetEntryForm = (nextType: "payable" | "receivable") => {
-    setEditingEntry(null);
-    setFormType(nextType);
-    setFormDesc("");
-    setFormDoc("");
-    setFormAmount("");
-    setFormDueDate(todayBr());
-    setFormCompetenceDate(todayBr());
-    setFormAccountId(deps.accounts?.[0]?.id ? String(deps.accounts[0].id) : "");
-    setFormCategoryId("");
-    setFormCostCenterId("");
-    setFormPartyId("");
-    setFormRecurrenceType("single");
-    setFormRecurrenceFreq("monthly");
-    setFormInstallmentTotal("2");
-    setFormObs("");
-    setFormError(null);
+  useEffect(() => {
+    return () => {
+      if (partySearchTimerRef.current) {
+        clearTimeout(partySearchTimerRef.current);
+      }
+    };
+  }, []);
+
+  const partyOptions: SearchableOption[] = useMemo(
+    () => (remoteParties ?? deps.parties ?? []).map(formatPartyOption),
+    [remoteParties, deps.parties]
+  );
+
+  const paymentMethodOptions: SearchableOption[] = useMemo(
+    () =>
+      (deps.payment_methods || []).map((pm: any) => ({
+        value: String(pm.id),
+        label: pm.name,
+      })),
+    [deps.payment_methods]
+  );
+
+  const hasMoreFiltersActive =
+    settlementKind !== "all" ||
+    Boolean(categoryId) ||
+    Boolean(costCenterId) ||
+    Boolean(partyId) ||
+    Boolean(paymentMethodId);
+
+  const handleClearAllFilters = () => {
+    setSettlementKind("all");
+    setCategoryId("");
+    setCostCenterId("");
+    setPartyId("");
+    setPaymentMethodId("");
   };
 
-  const openNewEntryModal = (nextType: "payable" | "receivable") => {
-    resetEntryForm(nextType);
-    setEntryModalOpen(true);
+  const activeFilterChips: PeriodFilterChip[] = useMemo(() => {
+    const chips: PeriodFilterChip[] = [];
+    if (settlementKind !== "all") {
+      const opt = SETTLEMENT_KIND_OPTIONS.find((o) => o.value === settlementKind);
+      chips.push({
+        key: "settlement_kind",
+        label: `Baixa: ${opt?.label || settlementKind}`,
+        onClear: () => setSettlementKind("all"),
+      });
+    }
+    if (categoryId) {
+      const opt = categoryOptions.find((o) => o.value === categoryId);
+      chips.push({
+        key: "category",
+        label: `Categoria: ${opt?.label || categoryId}`,
+        onClear: () => setCategoryId(""),
+      });
+    }
+    if (costCenterId) {
+      const opt = costCenterOptions.find((o) => o.value === costCenterId);
+      chips.push({
+        key: "cost_center",
+        label: `Centro de Custo: ${opt?.label || costCenterId}`,
+        onClear: () => setCostCenterId(""),
+      });
+    }
+    if (partyId) {
+      const opt = partyOptions.find((o) => o.value === partyId);
+      chips.push({
+        key: "party",
+        label: `Cliente/Fornecedor: ${opt?.label || partyLabelCache[partyId] || partyId}`,
+        onClear: () => setPartyId(""),
+      });
+    }
+    if (paymentMethodId) {
+      const opt = paymentMethodOptions.find((o) => o.value === paymentMethodId);
+      chips.push({
+        key: "payment_method",
+        label: `Forma: ${opt?.label || paymentMethodId}`,
+        onClear: () => setPaymentMethodId(""),
+      });
+    }
+    return chips;
+  }, [
+    settlementKind,
+    categoryId,
+    costCenterId,
+    partyId,
+    paymentMethodId,
+    categoryOptions,
+    costCenterOptions,
+    partyOptions,
+    paymentMethodOptions,
+    partyLabelCache,
+  ]);
+
+  const resetDirectForm = (direction: "out" | "in") => {
+    setDirectDirection(direction);
+    setDirectDesc("");
+    setDirectDoc("");
+    setDirectAmount("");
+    setDirectDate(todayBr());
+    setDirectAccountId(accountId || (deps.accounts?.[0]?.id ? String(deps.accounts[0].id) : ""));
+    setDirectPaymentMethodId("");
+    setDirectCategoryId("");
+    setDirectCostCenterId("");
+    setDirectPartyId("");
+    setDirectObs("");
+    setDirectError(null);
   };
 
-  const openEditEntryModal = (row: any) => {
-    if (row.entry_type === "transfer_out" || row.entry_type === "transfer_in") return;
-    setEditingEntry(row);
-    setFormType(row.entry_type === "receivable" ? "receivable" : "payable");
-    setFormDesc(row.description || "");
-    setFormDoc(row.document_number || "");
-    setFormAmount(formatBrl(row.original_amount));
-    setFormDueDate(formatDateBr(row.due_date));
-    setFormCompetenceDate(formatDateBr(row.competence_date || row.due_date));
-    setFormAccountId(row.account_id ? String(row.account_id) : "");
-    setFormCategoryId(row.category_id ? String(row.category_id) : "");
-    setFormCostCenterId(row.cost_center_id ? String(row.cost_center_id) : "");
-    setFormPartyId(row.party_id ? String(row.party_id) : "");
-    setFormRecurrenceType(row.recurrence_type || "single");
-    setFormRecurrenceFreq(row.recurrence_frequency || "monthly");
-    setFormInstallmentTotal(String(row.installment_total || 2));
-    setFormObs(row.observations || "");
-    setFormError(null);
-    setEntryModalOpen(true);
+  const openNewDirectModal = (direction: "out" | "in") => {
+    resetDirectForm(direction);
+    setDirectModalOpen(true);
   };
 
-  const handleSaveEntry = async (addAnother = false) => {
+  const handleSaveDirectMovement = async (addAnother = false) => {
     if (!workspaceId) return;
-    if (!formDesc.trim()) {
-      setFormError("Informe a descrição do lançamento.");
+    if (!directDesc.trim()) {
+      setDirectError("Informe a descrição do lançamento.");
       return;
     }
-    const amt = parseBrlNumber(formAmount);
+    if (!directAccountId) {
+      setDirectError("Selecione a conta financeira onde ocorreu a movimentação.");
+      return;
+    }
+    const amt = parseBrlNumber(directAmount);
     if (amt <= 0) {
-      setFormError("Informe um valor maior que zero.");
+      setDirectError("Informe um valor maior que zero.");
       return;
     }
-    setFormSaving(true);
-    setFormError(null);
+    setDirectSaving(true);
+    setDirectError(null);
+    setFeedbackMsg(null);
     try {
-      const payload: Record<string, any> = {
-        entry_type: formType,
-        description: formDesc.trim(),
-        document_number: formDoc.trim() || null,
-        original_amount: amt,
-        due_date: brToIso(formDueDate),
-        competence_date: brToIso(formCompetenceDate),
-        account_id: formAccountId || null,
-        category_id: formCategoryId || null,
-        cost_center_id: formCostCenterId || null,
-        party_id: formPartyId || null,
-        observations: formObs.trim() || null,
-      };
-
-      if (editingEntry) {
-        await AXIOS_INSTANCE.patch(
-          `/api/v1/workspaces/${workspaceId}/financas/entries/${editingEntry.id}`,
-          payload
-        );
-      } else {
-        payload.recurrence_type = formRecurrenceType;
-        if (formRecurrenceType !== "single") {
-          payload.recurrence_frequency = formRecurrenceFreq;
-          payload.installment_total = Math.max(2, Number(formInstallmentTotal) || 2);
-        }
-        await AXIOS_INSTANCE.post(
-          `/api/v1/workspaces/${workspaceId}/financas/entries`,
-          payload
-        );
-      }
-
-      await loadEntries();
-      if (addAnother && !editingEntry) {
-        resetEntryForm(formType);
-      } else {
-        setEntryModalOpen(false);
-      }
-    } catch (err: any) {
-      setFormError(
-        err?.response?.data?.detail ||
-          err?.response?.data?.message ||
-          "Erro ao salvar lançamento."
-      );
-    } finally {
-      setFormSaving(false);
-    }
-  };
-
-  const openSettleModal = (row: any) => {
-    setSettleEntry(row);
-    setSettleDate(todayBr());
-    setSettleAccountId(
-      row.account_id
-        ? String(row.account_id)
-        : deps.accounts?.[0]?.id
-          ? String(deps.accounts[0].id)
-          : ""
-    );
-    setSettleAmount(formatBrl(row.balance_amount ?? row.original_amount));
-    setSettleInterest("");
-    setSettleDiscount("");
-    setSettleFee("");
-    setSettleObs("");
-    setSettleError(null);
-  };
-
-  const handleSaveSettlement = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!workspaceId || !settleEntry) return;
-    const principal = parseBrlNumber(settleAmount);
-    if (!settleAccountId) {
-      setSettleError("Selecione a conta financeira.");
-      return;
-    }
-    if (principal <= 0) {
-      setSettleError("Informe um valor de baixa maior que zero.");
-      return;
-    }
-    setSettleSaving(true);
-    setSettleError(null);
-    try {
-      await AXIOS_INSTANCE.post(
-        `/api/v1/workspaces/${workspaceId}/financas/entries/${settleEntry.id}/settlements`,
+      const res = await AXIOS_INSTANCE.post(
+        `/api/v1/workspaces/${workspaceId}/financas/statement/direct-movement`,
         {
-          account_id: settleAccountId,
-          settlement_date: brToIso(settleDate),
-          principal_amount: principal,
-          interest_amount: parseBrlNumber(settleInterest),
-          discount_amount: parseBrlNumber(settleDiscount),
-          fee_amount: parseBrlNumber(settleFee),
-          observations: settleObs.trim() || null,
+          direction: directDirection,
+          account_id: directAccountId,
+          amount: amt,
+          movement_date: brToIso(directDate),
+          description: directDesc.trim(),
+          category_id: directCategoryId || null,
+          cost_center_id: directCostCenterId || null,
+          party_id: directPartyId || null,
+          payment_method_id: directPaymentMethodId || null,
+          document_number: directDoc.trim() || null,
+          observations: directObs.trim() || null,
         }
       );
-      setSettleEntry(null);
-      await loadEntries();
+      setFeedbackMsg(res.data?.message || "Lançamento registrado na conta com sucesso.");
+      await loadSettlements();
+      if (addAnother) {
+        resetDirectForm(directDirection);
+      } else {
+        setDirectModalOpen(false);
+      }
     } catch (err: any) {
-      setSettleError(
+      setDirectError(
         err?.response?.data?.detail ||
           err?.response?.data?.message ||
-          "Erro ao registrar baixa."
+          "Erro ao registrar lançamento na conta."
       );
     } finally {
-      setSettleSaving(false);
+      setDirectSaving(false);
+    }
+  };
+
+  const openEditTitleModal = (row: any) => {
+    if (row.entry_type === "transfer_out" || row.entry_type === "transfer_in") return;
+    setEditingRow(row);
+    setEditDesc(row.description || "");
+    setEditDoc(row.document_number || "");
+    setEditAmount(formatBrl(row.entry_original_amount ?? row.amount));
+    setEditDueDate(formatDateBr(row.due_date));
+    setEditCompetenceDate(formatDateBr(row.competence_date || row.movement_date));
+    setEditCategoryId(row.category_id ? String(row.category_id) : "");
+    setEditCostCenterId(row.cost_center_id ? String(row.cost_center_id) : "");
+    setEditPartyId(row.party_id ? String(row.party_id) : "");
+    if (row.party_id && row.party_name) {
+      setPartyLabelCache((prev) => ({
+        ...prev,
+        [String(row.party_id)]: String(row.party_name),
+      }));
+    }
+    setEditObs(row.entry_observations ?? row.observations ?? "");
+    setEditError(null);
+  };
+
+  const handleSaveTitleEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!workspaceId || !editingRow) return;
+    if (!editDesc.trim()) {
+      setEditError("Informe a descrição do título.");
+      return;
+    }
+    const amt = parseBrlNumber(editAmount);
+    if (amt <= 0) {
+      setEditError("Informe um valor maior que zero.");
+      return;
+    }
+    setEditSaving(true);
+    setEditError(null);
+    setFeedbackMsg(null);
+    try {
+      await AXIOS_INSTANCE.patch(
+        `/api/v1/workspaces/${workspaceId}/financas/entries/${editingRow.entry_id}`,
+        {
+          description: editDesc.trim(),
+          document_number: editDoc.trim() || null,
+          original_amount: amt,
+          due_date: brToIso(editDueDate),
+          competence_date: brToIso(editCompetenceDate),
+          category_id: editCategoryId || null,
+          cost_center_id: editCostCenterId || null,
+          party_id: editPartyId || null,
+          observations: editObs.trim() || null,
+        }
+      );
+      setEditingRow(null);
+      setFeedbackMsg("Título de origem atualizado com sucesso.");
+      await loadSettlements();
+    } catch (err: any) {
+      setEditError(
+        err?.response?.data?.detail ||
+          err?.response?.data?.message ||
+          "Erro ao atualizar o título de origem."
+      );
+    } finally {
+      setEditSaving(false);
     }
   };
 
@@ -527,8 +597,9 @@ export const FinancasEntriesView: React.FC = () => {
     }
     setTrfSaving(true);
     setTrfError(null);
+    setFeedbackMsg(null);
     try {
-      await AXIOS_INSTANCE.post(
+      const res = await AXIOS_INSTANCE.post(
         `/api/v1/workspaces/${workspaceId}/financas/accounts/transfer`,
         {
           from_account_id: trfFromId,
@@ -539,7 +610,8 @@ export const FinancasEntriesView: React.FC = () => {
         }
       );
       setTransferModalOpen(false);
-      await loadEntries();
+      setFeedbackMsg(res.data?.message || "Transferência registrada com sucesso.");
+      await loadSettlements();
     } catch (err: any) {
       setTrfError(
         err?.response?.data?.detail ||
@@ -551,37 +623,48 @@ export const FinancasEntriesView: React.FC = () => {
     }
   };
 
-  const handleDeleteEntry = async (row: any) => {
+  const handleReverseSettlement = async (row: any) => {
     if (!workspaceId) return;
-    if (!window.confirm(`Deseja excluir o lançamento "${row.description}"?`)) return;
+    const isTransfer =
+      row.entry_type === "transfer_out" || row.entry_type === "transfer_in";
+    const confirmText = isTransfer
+      ? `Deseja estornar a transferência "${row.description}" nas contas de origem e destino?`
+      : row.settlement_kind === "direct"
+        ? `Deseja estornar o lançamento avulso "${row.description}"?`
+        : `Deseja estornar esta baixa de "${row.description}"? O saldo do título será reaberto.`;
+    if (!window.confirm(confirmText)) return;
+
+    setFeedbackMsg(null);
+    setErrorMsg(null);
     try {
-      await AXIOS_INSTANCE.delete(
-        `/api/v1/workspaces/${workspaceId}/financas/entries/${row.id}`
+      const res = await AXIOS_INSTANCE.delete(
+        `/api/v1/workspaces/${workspaceId}/financas/settlements/${row.settlement_id}`
       );
-      await loadEntries();
+      setFeedbackMsg(res.data?.message || "Lançamento estornado com sucesso.");
+      await loadSettlements();
     } catch (err: any) {
       setErrorMsg(
         err?.response?.data?.detail ||
           err?.response?.data?.message ||
-          "Erro ao excluir lançamento."
+          "Erro ao estornar lançamento."
       );
     }
   };
 
   const handleExportCsv = () => {
     const headers = [
-      "Vencimento",
+      "Data",
       "Tipo",
+      "Baixa",
       "Descrição",
       "Cliente/Fornecedor",
       "Conta",
-      "Situação",
       "Valor",
       "Categoria",
       "Centro de Custo",
-      "Competência",
-      "Documento",
-      "Pagamento",
+      "Forma de Pagamento",
+      "Título/Documento",
+      "Vencimento Título",
       "Observações",
     ];
     const lines = [headers.map(csvCell).join(";")];
@@ -598,21 +681,26 @@ export const FinancasEntriesView: React.FC = () => {
           : row.entry_type === "transfer_in"
             ? `${row.counterpart_account_name || "Origem"} -> ${row.account_name || "Destino"}`
             : row.party_name || "";
+      const baixaLabel = row.settlement_sequence
+        ? `${row.settlement_kind_label} (${row.settlement_sequence})`
+        : row.settlement_kind_label || "";
       lines.push(
         [
-          formatDateBr(row.due_date),
+          formatDateBr(row.movement_date),
           tipoLabel,
+          baixaLabel,
           row.description,
           partyOrRoute,
           row.account_name || "",
-          statusLabel(row).text,
-          formatBrl(row.original_amount),
+          formatBrl(row.amount),
           row.category_name || "",
           row.cost_center_name || "",
-          formatDateBr(row.competence_date),
-          row.document_number || row.code || "",
-          row.last_settlement_date ? formatDateBr(row.last_settlement_date) : "",
-          row.observations || "",
+          row.payment_method_name || "",
+          row.document_ref || row.code || "",
+          row.settlement_kind === "full" || row.settlement_kind === "partial"
+            ? formatDateBr(row.due_date)
+            : "",
+          row.observations || row.entry_observations || "",
         ]
           .map(csvCell)
           .join(";")
@@ -629,9 +717,6 @@ export const FinancasEntriesView: React.FC = () => {
     URL.revokeObjectURL(url);
   };
 
-  const activeAdvancedCount =
-    (categoryId ? 1 : 0) + (costCenterId ? 1 : 0) + (partyId ? 1 : 0);
-
   if (!activeWorkspace) {
     return (
       <div className="p-8 text-center text-sm text-muted-foreground">
@@ -644,11 +729,11 @@ export const FinancasEntriesView: React.FC = () => {
     <div className="space-y-4">
       <ListingHeader
         title="Lançamentos"
-        subtitle="Receitas, despesas, transferências e recorrências."
+        subtitle="Baixas totais/parciais, avulsos e transferências nas contas."
         sliceId="financas_entries"
       />
 
-      {/* Barra Superior Operacional */}
+      {/* Barra Superior de Ações Operacionais */}
       <div className="flex flex-wrap items-center justify-between gap-3 print:hidden">
         <div className="flex flex-wrap items-center gap-2">
           <div className="relative">
@@ -665,31 +750,31 @@ export const FinancasEntriesView: React.FC = () => {
             {addMenuOpen && (
               <div
                 role="menu"
-                className="absolute left-0 top-full z-30 mt-1 w-48 rounded-md border border-border bg-card p-1 text-card-foreground shadow-lg"
+                className="absolute left-0 top-full z-30 mt-1 w-52 rounded-md border border-border bg-card p-1 text-card-foreground shadow-lg"
               >
                 <button
                   type="button"
                   role="menuitem"
                   onClick={() => {
                     setAddMenuOpen(false);
-                    openNewEntryModal("payable");
+                    openNewDirectModal("out");
                   }}
                   className="flex w-full items-center gap-2 rounded px-2.5 py-1.5 text-left text-xs font-medium text-foreground hover:bg-muted"
                 >
                   <IconArrowUp size={15} className="text-rose-600 dark:text-rose-400" />
-                  Nova Despesa
+                  Nova Despesa (na conta)
                 </button>
                 <button
                   type="button"
                   role="menuitem"
                   onClick={() => {
                     setAddMenuOpen(false);
-                    openNewEntryModal("receivable");
+                    openNewDirectModal("in");
                   }}
                   className="flex w-full items-center gap-2 rounded px-2.5 py-1.5 text-left text-xs font-medium text-foreground hover:bg-muted"
                 >
                   <IconArrowDown size={15} className="text-emerald-600 dark:text-emerald-400" />
-                  Nova Receita
+                  Nova Receita (na conta)
                 </button>
                 <div className="my-1 border-t border-border" />
                 <button
@@ -711,7 +796,7 @@ export const FinancasEntriesView: React.FC = () => {
           <div className="inline-flex items-center rounded-md border border-border bg-card overflow-hidden">
             <button
               type="button"
-              onClick={() => openNewEntryModal("payable")}
+              onClick={() => openNewDirectModal("out")}
               title="Nova Despesa"
               aria-label="Nova Despesa"
               className="flex h-8 w-8 items-center justify-center border-r border-border text-rose-600 hover:bg-muted dark:text-rose-400"
@@ -720,7 +805,7 @@ export const FinancasEntriesView: React.FC = () => {
             </button>
             <button
               type="button"
-              onClick={() => openNewEntryModal("receivable")}
+              onClick={() => openNewDirectModal("in")}
               title="Nova Receita"
               aria-label="Nova Receita"
               className="flex h-8 w-8 items-center justify-center text-sky-600 hover:bg-muted dark:text-sky-400"
@@ -765,66 +850,123 @@ export const FinancasEntriesView: React.FC = () => {
           >
             <IconDownload size={15} />
           </Button>
-          <div className="w-56">
-            <ClearableInput
-              placeholder="Pesquisar"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              onClear={() => setSearchQuery("")}
-            />
-          </div>
-          <Button
-            type="button"
-            variant={showAdvancedFilters || activeAdvancedCount > 0 ? "default" : "outline"}
-            size="sm"
-            onClick={() => setShowAdvancedFilters((prev) => !prev)}
-            aria-label="Filtros avançados"
-            title="Filtros avançados"
-            className="h-8 gap-1.5"
-          >
-            <IconFilter size={15} />
-            {activeAdvancedCount > 0 && (
-              <span className="text-[11px] font-mono">({activeAdvancedCount})</span>
-            )}
-          </Button>
-          <ColumnSelector />
         </div>
       </div>
 
-      {showAdvancedFilters && (
-        <div className="grid grid-cols-1 md:grid-cols-4 gap-3 rounded-lg border border-border bg-card p-3 print:hidden">
-          <SearchableSelect
-            options={categoryOptions}
-            value={categoryId}
-            onChange={setCategoryId}
-            placeholder="Todas as categorias"
-          />
-          <SearchableSelect
-            options={costCenterOptions}
-            value={costCenterId}
-            onChange={setCostCenterId}
-            placeholder="Todos centros de custo"
-          />
-          <SearchableSelect
-            options={partyOptions}
-            value={partyId}
-            onChange={setPartyId}
-            placeholder="Todos clientes/fornecedores"
-          />
-          <div className="flex items-center justify-end gap-2">
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => {
-                setCategoryId("");
-                setCostCenterId("");
-                setPartyId("");
-              }}
+      {/* Barra Canônica de Filtros por Data da Movimentação (<PeriodListingFilters /> sem barra de totais) */}
+      <PeriodListingFilters
+        period={period}
+        onPeriodChange={setPeriod}
+        periodLabel="Data da movimentação"
+        searchLabel="Pesquisar nos lançamentos"
+        searchValue={searchInput}
+        onSearchChange={setSearchInput}
+        onSearchSubmit={() => setAppliedSearch(searchInput)}
+        onSearchClear={() => {
+          setSearchInput("");
+          setAppliedSearch("");
+        }}
+        searchPlaceholder="Descrição, código, documento ou favorecido"
+        primaryFilterSlot={
+          <div className="flex flex-col gap-1 min-w-[200px]">
+            <label className="text-xs font-normal text-muted-foreground">
+              Conta ou Cartão
+            </label>
+            <select
+              aria-label="Conta ou Cartão"
+              value={accountId}
+              onChange={(e) => setAccountId(e.target.value)}
+              className="h-9 px-3 text-xs font-medium rounded-lg border border-input bg-background text-foreground focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary/30"
             >
-              Limpar filtros
-            </Button>
+              <option value="">Todas as contas</option>
+              {(deps.accounts || []).map((a: any) => (
+                <option key={a.id} value={String(a.id)}>
+                  {a.name}
+                </option>
+              ))}
+            </select>
           </div>
+        }
+        hasMoreFiltersActive={hasMoreFiltersActive}
+        onClearAllFilters={handleClearAllFilters}
+        chips={activeFilterChips}
+        totals={[]}
+        showColumnSelector={true}
+        tableKey="financas_entries"
+        moreFiltersContent={
+          <>
+            <div className="space-y-1">
+              <label className="text-xs font-normal text-muted-foreground">
+                Tipo de Baixa
+              </label>
+              <select
+                aria-label="Tipo de Baixa"
+                value={settlementKind}
+                onChange={(e) => setSettlementKind(e.target.value)}
+                className="w-full h-8 px-2.5 text-xs font-medium rounded-lg border border-input bg-background text-foreground focus:outline-none focus:border-primary"
+              >
+                {SETTLEMENT_KIND_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="space-y-1">
+              <label className="text-xs font-normal text-muted-foreground">
+                Categoria
+              </label>
+              <SearchableSelect
+                options={categoryOptions}
+                value={categoryId}
+                onChange={setCategoryId}
+                placeholder="Todas as categorias"
+              />
+            </div>
+            <div className="space-y-1">
+              <label className="text-xs font-normal text-muted-foreground">
+                Centro de Custo
+              </label>
+              <SearchableSelect
+                options={costCenterOptions}
+                value={costCenterId}
+                onChange={setCostCenterId}
+                placeholder="Todos centros de custo"
+              />
+            </div>
+            <div className="space-y-1">
+              <label className="text-xs font-normal text-muted-foreground">
+                Cliente / Fornecedor
+              </label>
+              <SearchableSelect
+                options={partyOptions}
+                value={partyId}
+                onChange={setPartyId}
+                onSearchChange={handlePartySearchChange}
+                loading={partySearchLoading}
+                selectedLabel={partyId ? partyLabelCache[partyId] : undefined}
+                placeholder="Todos clientes/fornecedores"
+                searchPlaceholder="Buscar em Pessoas (nome ou CPF/CNPJ)..."
+              />
+            </div>
+            <div className="space-y-1">
+              <label className="text-xs font-normal text-muted-foreground">
+                Forma de Pagamento
+              </label>
+              <SearchableSelect
+                options={paymentMethodOptions}
+                value={paymentMethodId}
+                onChange={setPaymentMethodId}
+                placeholder="Todas as formas"
+              />
+            </div>
+          </>
+        }
+      />
+
+      {feedbackMsg && (
+        <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-4 py-2.5 text-xs text-emerald-700 dark:text-emerald-300">
+          {feedbackMsg}
         </div>
       )}
 
@@ -834,71 +976,38 @@ export const FinancasEntriesView: React.FC = () => {
         </div>
       )}
 
-      {/* Card Unificado: Barra de Controle + 5 Abas + Tabela Compacta (sem barra de totais) */}
+      {/* Card Unificado: 4 Abas + Switch Detalhar + Tabela de Lançamentos Efetivados */}
       <DataTableCard>
-        {/* Linha 1: Conta ou Cartão, Situação, Seletor de Mês, Switch Detalhar */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-2.5 print:hidden">
-          <div className="flex flex-wrap items-center gap-2">
-            <select
-              aria-label="Conta ou Cartão"
-              value={accountId}
-              onChange={(e) => setAccountId(e.target.value)}
-              className="h-8 rounded-md border border-border bg-background px-2.5 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-ring"
-            >
-              <option value="">Conta ou Cartão</option>
-              {(deps.accounts || []).map((a: any) => (
-                <option key={a.id} value={String(a.id)}>
-                  {a.name}
-                </option>
-              ))}
-            </select>
-
-            <select
-              aria-label="Situação"
-              value={statusTab}
-              onChange={(e) => setStatusTab(e.target.value)}
-              className="h-8 rounded-md border border-border bg-background px-2.5 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-ring"
-            >
-              {STATUS_OPTIONS.map((opt) => (
-                <option key={opt.value} value={opt.value}>
-                  {opt.label}
-                </option>
-              ))}
-            </select>
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-3 print:hidden">
+          <div
+            role="tablist"
+            aria-label="Tipos de lançamentos"
+            className="flex items-stretch overflow-x-auto flex-1"
+          >
+            {MOVEMENT_TABS.map((tab) => {
+              const Icon = tab.icon;
+              const isActive = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  role="tab"
+                  type="button"
+                  aria-selected={isActive}
+                  onClick={() => setActiveTab(tab.id)}
+                  className={`flex min-w-[125px] items-center justify-center gap-2 border-b-2 px-4 py-2.5 text-xs transition-colors whitespace-nowrap ${
+                    isActive
+                      ? "border-primary text-primary font-semibold"
+                      : "border-transparent text-muted-foreground hover:bg-muted/40 hover:text-foreground"
+                  }`}
+                >
+                  <Icon size={15} />
+                  <span>{tab.label}</span>
+                </button>
+              );
+            })}
           </div>
 
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => setPeriod((p) => shiftMonthPeriod(p, -1))}
-              aria-label="Mês anterior"
-              className="flex h-7 w-7 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground"
-            >
-              <IconChevronLeft size={16} />
-            </button>
-            <button
-              type="button"
-              onClick={() =>
-                setPeriod((p) =>
-                  p === "all" ? new Date().toISOString().slice(0, 7) : "all"
-                )
-              }
-              title="Alternar entre mês selecionado e todo o período"
-              className="min-w-[140px] rounded px-2 py-1 text-center text-xs font-semibold text-primary hover:bg-muted"
-            >
-              {formatPeriodLabel(period)}
-            </button>
-            <button
-              type="button"
-              onClick={() => setPeriod((p) => shiftMonthPeriod(p, 1))}
-              aria-label="Próximo mês"
-              className="flex h-7 w-7 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground"
-            >
-              <IconChevronRight size={16} />
-            </button>
-          </div>
-
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 py-2 pl-2 shrink-0">
             <span className="text-xs font-medium text-muted-foreground select-none">
               Detalhar
             </span>
@@ -910,36 +1019,6 @@ export const FinancasEntriesView: React.FC = () => {
           </div>
         </div>
 
-        {/* Linha 2: 5 Abas */}
-        <div
-          role="tablist"
-          aria-label="Tipos de lançamentos"
-          className="flex items-stretch overflow-x-auto border-b border-border print:hidden"
-        >
-          {ENTRY_TABS.map((tab) => {
-            const Icon = tab.icon;
-            const isActive = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                role="tab"
-                type="button"
-                aria-selected={isActive}
-                onClick={() => setActiveTab(tab.id)}
-                className={`flex flex-1 min-w-[130px] items-center justify-center gap-2 border-b-2 px-3 py-2.5 text-xs transition-colors whitespace-nowrap ${
-                  isActive
-                    ? "border-primary text-primary font-semibold"
-                    : "border-transparent text-muted-foreground hover:bg-muted/40 hover:text-foreground"
-                }`}
-              >
-                <Icon size={15} />
-                <span>{tab.label}</span>
-              </button>
-            );
-          })}
-        </div>
-
-        {/* Tabela Operacional Compacta */}
         {loading ? (
           <div className="flex items-center justify-center gap-2 py-12 text-xs text-muted-foreground">
             <IconRefresh size={15} className="animate-spin" />
@@ -949,38 +1028,39 @@ export const FinancasEntriesView: React.FC = () => {
           <EmptyState
             icon={<IconCalendar className="h-5 w-5" />}
             title="Nenhum lançamento encontrado"
-            description="Ajuste o período, a aba ou os filtros acima, ou clique em + Adicionar para registrar um lançamento."
+            description="Títulos em aberto são gerenciados em Contas a Pagar e Contas a Receber. Ajuste o período ou clique em + Adicionar para registrar uma movimentação efetivada."
           />
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
               <thead className="border-b border-border bg-muted/30 text-[11px] uppercase tracking-wider text-muted-foreground">
                 <tr>
-                  <th className="px-3 py-2.5 font-semibold whitespace-nowrap">Vencimento</th>
+                  <th className="px-3 py-2.5 font-semibold whitespace-nowrap">Data</th>
                   <th className="px-2 py-2.5 font-semibold whitespace-nowrap text-center">Tipo</th>
                   <th className="px-3 py-2.5 font-semibold whitespace-nowrap">Descrição</th>
                   <th className="px-3 py-2.5 font-semibold whitespace-nowrap">
                     Cliente / Fornecedor
                   </th>
                   <th className="px-3 py-2.5 font-semibold whitespace-nowrap">Conta</th>
+                  <th className="px-3 py-2.5 font-semibold whitespace-nowrap">Baixa</th>
                   {detailed && (
                     <th className="px-3 py-2.5 font-semibold whitespace-nowrap">
                       Categoria / Centro de Custo
                     </th>
                   )}
                   {detailed && (
-                    <th className="px-3 py-2.5 font-semibold whitespace-nowrap">Competência</th>
+                    <th className="px-3 py-2.5 font-semibold whitespace-nowrap">
+                      Forma de Pagamento
+                    </th>
                   )}
                   {detailed && (
-                    <th className="px-3 py-2.5 font-semibold whitespace-nowrap">Documento</th>
-                  )}
-                  {detailed && (
-                    <th className="px-3 py-2.5 font-semibold whitespace-nowrap">Pagamento</th>
+                    <th className="px-3 py-2.5 font-semibold whitespace-nowrap">
+                      Título / Vencimento
+                    </th>
                   )}
                   {detailed && (
                     <th className="px-3 py-2.5 font-semibold whitespace-nowrap">Observações</th>
                   )}
-                  <th className="px-3 py-2.5 font-semibold whitespace-nowrap">Situação</th>
                   <th className="px-3 py-2.5 font-semibold whitespace-nowrap text-right">Valor</th>
                   <th className="px-3 py-2.5 font-semibold whitespace-nowrap text-right print:hidden">
                     Ações
@@ -991,29 +1071,32 @@ export const FinancasEntriesView: React.FC = () => {
                 {rows.map((row) => {
                   const isTransfer =
                     row.entry_type === "transfer_out" || row.entry_type === "transfer_in";
-                  const isReceivable = row.entry_type === "receivable";
-                  const st = statusLabel(row);
-                  const recurrenceHint =
-                    row.recurrence_type === "installment" && row.installment_total > 1
-                      ? ` ${row.installment_number}/${row.installment_total}`
-                      : row.recurrence_type === "recurring"
-                        ? " Recorrente"
-                        : "";
+                  const isIn = row.direction === "in" || row.entry_type === "receivable" || row.entry_type === "transfer_in";
                   const partyOrRoute =
                     row.entry_type === "transfer_out"
                       ? `${row.account_name || "Origem"} → ${row.counterpart_account_name || "Destino"}`
                       : row.entry_type === "transfer_in"
                         ? `${row.counterpart_account_name || "Origem"} → ${row.account_name || "Destino"}`
                         : row.party_name || "Não vinculado";
-
-                  const canSettle =
-                    !isTransfer &&
-                    (row.status === "pending" || row.status === "partial");
+                  const hasAdjustments =
+                    Number(row.interest_amount || 0) > 0 ||
+                    Number(row.discount_amount || 0) > 0 ||
+                    Number(row.fee_amount || 0) > 0;
+                  const adjustmentParts: string[] = [];
+                  if (Number(row.interest_amount || 0) > 0) {
+                    adjustmentParts.push(`+Juros R$ ${formatBrl(row.interest_amount)}`);
+                  }
+                  if (Number(row.discount_amount || 0) > 0) {
+                    adjustmentParts.push(`-Desc R$ ${formatBrl(row.discount_amount)}`);
+                  }
+                  if (Number(row.fee_amount || 0) > 0) {
+                    adjustmentParts.push(`Taxa R$ ${formatBrl(row.fee_amount)}`);
+                  }
 
                   return (
-                    <tr key={row.id} className="hover:bg-muted/30 transition-colors">
+                    <tr key={row.settlement_id} className="hover:bg-muted/30 transition-colors">
                       <td className="px-3 py-2.5 font-mono whitespace-nowrap">
-                        {formatDateBr(row.due_date)}
+                        {formatDateBr(row.movement_date)}
                       </td>
                       <td className="px-2 py-2.5 text-center whitespace-nowrap">
                         {isTransfer ? (
@@ -1022,7 +1105,7 @@ export const FinancasEntriesView: React.FC = () => {
                             className="inline text-muted-foreground"
                             aria-label="Transferência"
                           />
-                        ) : isReceivable ? (
+                        ) : isIn ? (
                           <IconArrowDown
                             size={14}
                             className="inline text-emerald-600 dark:text-emerald-400"
@@ -1047,16 +1130,11 @@ export const FinancasEntriesView: React.FC = () => {
                         ) : (
                           <button
                             type="button"
-                            onClick={() => openEditEntryModal(row)}
+                            onClick={() => openEditTitleModal(row)}
                             title={row.description}
                             className="text-left font-medium text-foreground hover:text-primary hover:underline truncate max-w-full block"
                           >
                             {truncateSummaryText(row.description)}
-                            {recurrenceHint && (
-                              <span className="ml-1 text-[11px] font-normal text-muted-foreground">
-                                ({recurrenceHint.trim()})
-                              </span>
-                            )}
                           </button>
                         )}
                       </td>
@@ -1068,6 +1146,18 @@ export const FinancasEntriesView: React.FC = () => {
                       </td>
                       <td className="px-3 py-2.5 whitespace-nowrap text-muted-foreground">
                         {row.account_name || "—"}
+                      </td>
+                      <td
+                        className={`px-3 py-2.5 whitespace-nowrap ${settlementKindClass(
+                          row.settlement_kind
+                        )}`}
+                      >
+                        {row.settlement_kind_label || "—"}
+                        {row.settlement_sequence ? (
+                          <span className="ml-1 font-mono text-[11px] text-muted-foreground">
+                            ({row.settlement_sequence})
+                          </span>
+                        ) : null}
                       </td>
                       {detailed && (
                         <td className="px-3 py-2.5 max-w-[240px] truncate text-muted-foreground">
@@ -1084,90 +1174,70 @@ export const FinancasEntriesView: React.FC = () => {
                         </td>
                       )}
                       {detailed && (
-                        <td className="px-3 py-2.5 font-mono whitespace-nowrap text-muted-foreground">
-                          {formatDateBr(row.competence_date)}
+                        <td className="px-3 py-2.5 whitespace-nowrap text-muted-foreground">
+                          {row.payment_method_name || "—"}
                         </td>
                       )}
                       {detailed && (
-                        <td className="px-3 py-2.5 font-mono whitespace-nowrap text-muted-foreground">
-                          {row.document_number || row.code || "—"}
-                        </td>
-                      )}
-                      {detailed && (
-                        <td className="px-3 py-2.5 font-mono whitespace-nowrap text-muted-foreground">
-                          {row.last_settlement_date
-                            ? `${formatDateBr(row.last_settlement_date)} · R$ ${formatBrl(row.paid_amount)}`
-                            : "—"}
+                        <td className="px-3 py-2.5 whitespace-nowrap text-muted-foreground">
+                          <div className="font-mono">{row.document_ref || row.code || "—"}</div>
+                          {(row.settlement_kind === "full" ||
+                            row.settlement_kind === "partial") && (
+                            <div className="text-[11px]">
+                              Venc. {formatDateBr(row.due_date)}
+                            </div>
+                          )}
+                          {hasAdjustments && (
+                            <div className="text-[11px] font-mono">
+                              {adjustmentParts.join(" · ")}
+                            </div>
+                          )}
                         </td>
                       )}
                       {detailed && (
                         <td
                           className="px-3 py-2.5 max-w-[220px] truncate text-muted-foreground"
-                          title={row.observations || ""}
+                          title={row.observations || row.entry_observations || ""}
                         >
-                          {row.observations || "—"}
+                          {row.observations || row.entry_observations || "—"}
                         </td>
                       )}
-                      <td className={`px-3 py-2.5 whitespace-nowrap ${st.className}`}>
-                        {st.text}
-                      </td>
                       <td
                         className={`px-3 py-2.5 font-mono font-semibold text-right whitespace-nowrap tabular-nums ${
                           isTransfer
                             ? "text-foreground"
-                            : isReceivable
+                            : isIn
                               ? "text-emerald-600 dark:text-emerald-400"
                               : "text-rose-600 dark:text-rose-400"
                         }`}
                       >
-                        R$ {formatBrl(row.original_amount)}
+                        R$ {formatBrl(row.amount)}
                       </td>
                       <td className="px-3 py-2.5 text-right whitespace-nowrap print:hidden">
-                        <div className="inline-flex items-center gap-1">
-                          {canSettle && (
-                            <button
-                              type="button"
-                              onClick={() => openSettleModal(row)}
-                              title="Registrar Baixa"
-                              aria-label={`Registrar baixa ${row.description}`}
-                              className="flex h-7 w-7 items-center justify-center rounded border border-border text-emerald-600 hover:bg-muted dark:text-emerald-400"
+                        <ActionMenu>
+                          {!isTransfer && (
+                            <ActionMenuItem
+                              icon={<IconEdit size={14} />}
+                              onClick={() => openEditTitleModal(row)}
                             >
-                              <IconCheck size={14} />
-                            </button>
+                              Ver / Editar Título
+                            </ActionMenuItem>
                           )}
-                          <ActionMenu>
-                            {!isTransfer && (
-                              <ActionMenuItem
-                                icon={<IconEdit size={14} />}
-                                onClick={() => openEditEntryModal(row)}
-                              >
-                                Editar
-                              </ActionMenuItem>
-                            )}
-                            {canSettle && (
-                              <ActionMenuItem
-                                icon={<IconCheck size={14} />}
-                                onClick={() => openSettleModal(row)}
-                              >
-                                Registrar Baixa
-                              </ActionMenuItem>
-                            )}
-                            <ActionMenuItem
-                              icon={<IconPaperclip size={14} />}
-                              onClick={() => setAttachmentsEntry(row)}
-                            >
-                              Anexos
-                            </ActionMenuItem>
-                            <ActionMenuSeparator />
-                            <ActionMenuItem
-                              icon={<IconTrash size={14} />}
-                              variant="danger"
-                              onClick={() => void handleDeleteEntry(row)}
-                            >
-                              Excluir
-                            </ActionMenuItem>
-                          </ActionMenu>
-                        </div>
+                          <ActionMenuItem
+                            icon={<IconPaperclip size={14} />}
+                            onClick={() => setAttachmentsRow(row)}
+                          >
+                            Anexos
+                          </ActionMenuItem>
+                          <ActionMenuSeparator />
+                          <ActionMenuItem
+                            icon={<IconTrash size={14} />}
+                            variant="danger"
+                            onClick={() => void handleReverseSettlement(row)}
+                          >
+                            {isTransfer ? "Estornar transferência" : "Estornar baixa"}
+                          </ActionMenuItem>
+                        </ActionMenu>
                       </td>
                     </tr>
                   );
@@ -1178,54 +1248,52 @@ export const FinancasEntriesView: React.FC = () => {
         )}
       </DataTableCard>
 
-      {/* Modal Novo / Editar Lançamento */}
+      {/* Modal Novo Lançamento Direto na Conta (já efetivado) */}
       <Modal
-        open={entryModalOpen}
-        onClose={() => setEntryModalOpen(false)}
+        open={directModalOpen}
+        onClose={() => setDirectModalOpen(false)}
         closeOnBackdrop={false}
         size="xl"
         title={
-          editingEntry
-            ? `Editar ${formType === "receivable" ? "Receita" : "Despesa"}`
-            : `Nova ${formType === "receivable" ? "Receita" : "Despesa"}`
+          directDirection === "in"
+            ? "Nova Receita (direta na conta)"
+            : "Nova Despesa (direta na conta)"
         }
-        subtitle="Preencha os dados financeiros do lançamento."
+        subtitle="Movimentação já efetivada diretamente na conta financeira."
         footer={
           <div className="flex items-center justify-end gap-2 w-full">
             <Button
               type="button"
               variant="outline"
               size="sm"
-              onClick={() => setEntryModalOpen(false)}
+              onClick={() => setDirectModalOpen(false)}
             >
               Cancelar
             </Button>
-            {!editingEntry && (
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={formSaving}
-                onClick={() => void handleSaveEntry(true)}
-              >
-                Salvar e adicionar outro
-              </Button>
-            )}
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={directSaving}
+              onClick={() => void handleSaveDirectMovement(true)}
+            >
+              Salvar e adicionar outro
+            </Button>
             <Button
               type="button"
               size="sm"
-              disabled={formSaving}
-              onClick={() => void handleSaveEntry(false)}
+              disabled={directSaving}
+              onClick={() => void handleSaveDirectMovement(false)}
             >
-              {formSaving ? "Salvando..." : "Salvar"}
+              {directSaving ? "Salvando..." : "Salvar"}
             </Button>
           </div>
         }
       >
         <div className="space-y-4">
-          {formError && (
+          {directError && (
             <div className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
-              {formError}
+              {directError}
             </div>
           )}
 
@@ -1234,9 +1302,9 @@ export const FinancasEntriesView: React.FC = () => {
               <label className="block text-xs font-medium mb-1">Descrição</label>
               <input
                 type="text"
-                value={formDesc}
-                onChange={(e) => setFormDesc(e.target.value)}
-                placeholder="Ex.: Aluguel da sede, Mensalidade cliente..."
+                value={directDesc}
+                onChange={(e) => setDirectDesc(e.target.value)}
+                placeholder="Ex.: Tarifa bancária, Recebimento avulso no caixa..."
                 className="h-9 w-full rounded-md border border-input bg-background px-3 text-xs"
               />
             </div>
@@ -1244,37 +1312,37 @@ export const FinancasEntriesView: React.FC = () => {
               <label className="block text-xs font-medium mb-1">Valor (R$)</label>
               <MaskedInput
                 mask="currency"
-                value={formAmount}
-                onValueChange={(masked) => setFormAmount(masked)}
+                value={directAmount}
+                onValueChange={(masked) => setDirectAmount(masked)}
               />
             </div>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
             <div>
-              <label className="block text-xs font-medium mb-1">Vencimento</label>
+              <label className="block text-xs font-medium mb-1">Data da movimentação</label>
               <MaskedInput
                 mask="date"
-                value={formDueDate}
-                onValueChange={(masked) => setFormDueDate(masked)}
+                value={directDate}
+                onValueChange={(masked) => setDirectDate(masked)}
               />
             </div>
             <div>
-              <label className="block text-xs font-medium mb-1">Data de Competência</label>
-              <MaskedInput
-                mask="date"
-                value={formCompetenceDate}
-                onValueChange={(masked) => setFormCompetenceDate(masked)}
+              <label className="block text-xs font-medium mb-1">Conta Financeira</label>
+              <SearchableSelect
+                options={accountOptions}
+                value={directAccountId}
+                onChange={setDirectAccountId}
+                placeholder="Selecione a conta..."
               />
             </div>
             <div>
-              <label className="block text-xs font-medium mb-1">Documento</label>
-              <input
-                type="text"
-                value={formDoc}
-                onChange={(e) => setFormDoc(e.target.value)}
-                placeholder="NF / Recibo"
-                className="h-9 w-full rounded-md border border-input bg-background px-3 text-xs"
+              <label className="block text-xs font-medium mb-1">Forma de Pagamento</label>
+              <SearchableSelect
+                options={paymentMethodOptions}
+                value={directPaymentMethodId}
+                onChange={setDirectPaymentMethodId}
+                placeholder="Selecione..."
               />
             </div>
           </div>
@@ -1282,22 +1350,27 @@ export const FinancasEntriesView: React.FC = () => {
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-medium mb-1">
-                {formType === "receivable" ? "Cliente" : "Fornecedor"}
+                {directDirection === "in" ? "Cliente" : "Fornecedor"}
               </label>
               <SearchableSelect
                 options={partyOptions}
-                value={formPartyId}
-                onChange={setFormPartyId}
+                value={directPartyId}
+                onChange={setDirectPartyId}
+                onSearchChange={handlePartySearchChange}
+                loading={partySearchLoading}
+                selectedLabel={directPartyId ? partyLabelCache[directPartyId] : undefined}
                 placeholder="Selecione..."
+                searchPlaceholder="Buscar em Pessoas (nome ou CPF/CNPJ)..."
               />
             </div>
             <div>
-              <label className="block text-xs font-medium mb-1">Conta Financeira</label>
-              <SearchableSelect
-                options={accountOptions}
-                value={formAccountId}
-                onChange={setFormAccountId}
-                placeholder="Selecione a conta..."
+              <label className="block text-xs font-medium mb-1">Documento</label>
+              <input
+                type="text"
+                value={directDoc}
+                onChange={(e) => setDirectDoc(e.target.value)}
+                placeholder="Comprovante / Recibo / NF"
+                className="h-9 w-full rounded-md border border-input bg-background px-3 text-xs"
               />
             </div>
           </div>
@@ -1307,8 +1380,8 @@ export const FinancasEntriesView: React.FC = () => {
               <label className="block text-xs font-medium mb-1">Categoria</label>
               <SearchableSelect
                 options={categoryOptions}
-                value={formCategoryId}
-                onChange={setFormCategoryId}
+                value={directCategoryId}
+                onChange={setDirectCategoryId}
                 placeholder="Selecione a categoria..."
               />
             </div>
@@ -1316,168 +1389,194 @@ export const FinancasEntriesView: React.FC = () => {
               <label className="block text-xs font-medium mb-1">Centro de Custo</label>
               <SearchableSelect
                 options={costCenterOptions}
-                value={formCostCenterId}
-                onChange={setFormCostCenterId}
+                value={directCostCenterId}
+                onChange={setDirectCostCenterId}
                 placeholder="Selecione o centro de custo..."
               />
             </div>
           </div>
 
-          {!editingEntry && (
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-              <div>
-                <label className="block text-xs font-medium mb-1">Recorrência</label>
-                <SearchableSelect
-                  options={RECURRENCE_TYPE_OPTIONS}
-                  value={formRecurrenceType}
-                  onChange={setFormRecurrenceType}
-                  placeholder="Único"
-                />
-              </div>
-              {formRecurrenceType !== "single" && (
-                <>
-                  <div>
-                    <label className="block text-xs font-medium mb-1">Frequência</label>
-                    <SearchableSelect
-                      options={FREQUENCY_OPTIONS}
-                      value={formRecurrenceFreq}
-                      onChange={setFormRecurrenceFreq}
-                      placeholder="Mensal"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium mb-1">
-                      Quantidade de Parcelas / Meses
-                    </label>
-                    <input
-                      type="number"
-                      min={2}
-                      max={60}
-                      value={formInstallmentTotal}
-                      onChange={(e) => setFormInstallmentTotal(e.target.value)}
-                      className="h-9 w-full rounded-md border border-input bg-background px-3 text-xs font-mono"
-                    />
-                  </div>
-                </>
-              )}
-            </div>
-          )}
-
           <div>
             <label className="block text-xs font-medium mb-1">Observações</label>
             <textarea
               rows={2}
-              value={formObs}
-              onChange={(e) => setFormObs(e.target.value)}
-              placeholder="Anotações internas..."
+              value={directObs}
+              onChange={(e) => setDirectObs(e.target.value)}
+              placeholder="Anotações internas sobre a movimentação..."
               className="w-full rounded-md border border-input bg-background px-3 py-2 text-xs"
             />
           </div>
         </div>
       </Modal>
 
-      {/* Modal Registrar Baixa */}
+      {/* Modal Ver / Editar Título de Origem */}
       <Modal
-        open={Boolean(settleEntry)}
-        onClose={() => setSettleEntry(null)}
+        open={Boolean(editingRow)}
+        onClose={() => setEditingRow(null)}
         closeOnBackdrop={false}
-        size="lg"
-        title="Registrar Baixa"
-        subtitle={settleEntry?.description || ""}
+        size="xl"
+        title="Ver / Editar Título de Origem"
+        subtitle={
+          editingRow
+            ? `Título ${editingRow.code || ""} vinculado à baixa em ${formatDateBr(
+                editingRow.movement_date
+              )}`
+            : ""
+        }
         footer={
           <div className="flex items-center justify-end gap-2 w-full">
             <Button
               type="button"
               variant="outline"
               size="sm"
-              onClick={() => setSettleEntry(null)}
+              onClick={() => setEditingRow(null)}
             >
               Cancelar
             </Button>
             <Button
               type="submit"
-              form="financas-entries-settle-form"
+              form="financas-entries-edit-title-form"
               size="sm"
-              disabled={settleSaving}
+              disabled={editSaving}
             >
-              {settleSaving ? "Registrando..." : "Confirmar Baixa"}
+              {editSaving ? "Salvando..." : "Salvar"}
             </Button>
           </div>
         }
       >
-        <form
-          id="financas-entries-settle-form"
-          onSubmit={handleSaveSettlement}
-          className="space-y-4"
-        >
-          {settleError && (
-            <div className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
-              {settleError}
+        {editingRow && (
+          <form
+            id="financas-entries-edit-title-form"
+            onSubmit={handleSaveTitleEdit}
+            className="space-y-4"
+          >
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-3 rounded-lg border border-border bg-muted/20 p-3 text-xs">
+              <div>
+                <div className="text-[11px] text-muted-foreground">Data da movimentação</div>
+                <div className="font-mono font-semibold text-foreground">
+                  {formatDateBr(editingRow.movement_date)}
+                </div>
+              </div>
+              <div>
+                <div className="text-[11px] text-muted-foreground">Conta</div>
+                <div className="font-medium text-foreground truncate">
+                  {editingRow.account_name || "—"}
+                </div>
+              </div>
+              <div>
+                <div className="text-[11px] text-muted-foreground">Valor movimentado</div>
+                <div className="font-mono font-semibold text-foreground">
+                  R$ {formatBrl(editingRow.amount)}
+                </div>
+              </div>
+              <div>
+                <div className="text-[11px] text-muted-foreground">Tipo de baixa</div>
+                <div className={`font-medium ${settlementKindClass(editingRow.settlement_kind)}`}>
+                  {editingRow.settlement_kind_label}
+                  {editingRow.settlement_sequence ? ` (${editingRow.settlement_sequence})` : ""}
+                </div>
+              </div>
             </div>
-          )}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+
+            {editError && (
+              <div className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+                {editError}
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              <div className="md:col-span-2">
+                <label className="block text-xs font-medium mb-1">Descrição</label>
+                <input
+                  type="text"
+                  value={editDesc}
+                  onChange={(e) => setEditDesc(e.target.value)}
+                  className="h-9 w-full rounded-md border border-input bg-background px-3 text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium mb-1">Valor do Título (R$)</label>
+                <MaskedInput
+                  mask="currency"
+                  value={editAmount}
+                  onValueChange={(masked) => setEditAmount(masked)}
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              <div>
+                <label className="block text-xs font-medium mb-1">Vencimento do Título</label>
+                <MaskedInput
+                  mask="date"
+                  value={editDueDate}
+                  onValueChange={(masked) => setEditDueDate(masked)}
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium mb-1">Data de Competência</label>
+                <MaskedInput
+                  mask="date"
+                  value={editCompetenceDate}
+                  onValueChange={(masked) => setEditCompetenceDate(masked)}
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium mb-1">Documento</label>
+                <input
+                  type="text"
+                  value={editDoc}
+                  onChange={(e) => setEditDoc(e.target.value)}
+                  className="h-9 w-full rounded-md border border-input bg-background px-3 text-xs"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              <div>
+                <label className="block text-xs font-medium mb-1">Cliente / Fornecedor</label>
+                <SearchableSelect
+                  options={partyOptions}
+                  value={editPartyId}
+                  onChange={setEditPartyId}
+                  onSearchChange={handlePartySearchChange}
+                  loading={partySearchLoading}
+                  selectedLabel={editPartyId ? partyLabelCache[editPartyId] : undefined}
+                  placeholder="Selecione..."
+                  searchPlaceholder="Buscar em Pessoas (nome ou CPF/CNPJ)..."
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium mb-1">Categoria</label>
+                <SearchableSelect
+                  options={categoryOptions}
+                  value={editCategoryId}
+                  onChange={setEditCategoryId}
+                  placeholder="Selecione a categoria..."
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium mb-1">Centro de Custo</label>
+                <SearchableSelect
+                  options={costCenterOptions}
+                  value={editCostCenterId}
+                  onChange={setEditCostCenterId}
+                  placeholder="Selecione o centro de custo..."
+                />
+              </div>
+            </div>
+
             <div>
-              <label className="block text-xs font-medium mb-1">Conta Financeira</label>
-              <SearchableSelect
-                options={accountOptions}
-                value={settleAccountId}
-                onChange={setSettleAccountId}
-                placeholder="Selecione a conta..."
+              <label className="block text-xs font-medium mb-1">Observações do Título</label>
+              <textarea
+                rows={2}
+                value={editObs}
+                onChange={(e) => setEditObs(e.target.value)}
+                className="w-full rounded-md border border-input bg-background px-3 py-2 text-xs"
               />
             </div>
-            <div>
-              <label className="block text-xs font-medium mb-1">Data da Baixa</label>
-              <MaskedInput
-                mask="date"
-                value={settleDate}
-                onValueChange={(masked) => setSettleDate(masked)}
-              />
-            </div>
-          </div>
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-            <div>
-              <label className="block text-xs font-medium mb-1">Valor Principal</label>
-              <MaskedInput
-                mask="currency"
-                value={settleAmount}
-                onValueChange={(masked) => setSettleAmount(masked)}
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-medium mb-1">Juros / Multa</label>
-              <MaskedInput
-                mask="currency"
-                value={settleInterest}
-                onValueChange={(masked) => setSettleInterest(masked)}
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-medium mb-1">Desconto</label>
-              <MaskedInput
-                mask="currency"
-                value={settleDiscount}
-                onValueChange={(masked) => setSettleDiscount(masked)}
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-medium mb-1">Taxa Bancária</label>
-              <MaskedInput
-                mask="currency"
-                value={settleFee}
-                onValueChange={(masked) => setSettleFee(masked)}
-              />
-            </div>
-          </div>
-          <div>
-            <label className="block text-xs font-medium mb-1">Observações</label>
-            <textarea
-              rows={2}
-              value={settleObs}
-              onChange={(e) => setSettleObs(e.target.value)}
-              className="w-full rounded-md border border-input bg-background px-3 py-2 text-xs"
-            />
-          </div>
-        </form>
+          </form>
+        )}
       </Modal>
 
       {/* Modal Nova Transferência */}
@@ -1572,16 +1671,16 @@ export const FinancasEntriesView: React.FC = () => {
 
       {/* Modal Anexos */}
       <Modal
-        open={Boolean(attachmentsEntry)}
-        onClose={() => setAttachmentsEntry(null)}
+        open={Boolean(attachmentsRow)}
+        onClose={() => setAttachmentsRow(null)}
         size="lg"
         title="Anexos do Lançamento"
-        subtitle={attachmentsEntry?.description || ""}
+        subtitle={attachmentsRow?.description || ""}
       >
-        {attachmentsEntry && (
+        {attachmentsRow && (
           <EntityAttachments
             entityType="financas_entry"
-            entityId={String(attachmentsEntry.id)}
+            entityId={String(attachmentsRow.entry_id)}
           />
         )}
       </Modal>

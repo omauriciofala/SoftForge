@@ -55,6 +55,7 @@ from src.slices.financas.schemas import (
     FinancasPersonKpis,
     FinancasPersonOverviewResponse,
     FinancasSettlementCreate,
+    FinancasSettlementsListResponse,
     FinancasStatementResponse,
     FinancasTagCreate,
     FinancasTagResponse,
@@ -1530,50 +1531,170 @@ async def delete_cost_center(
 # =============================================================================
 
 
+async def _resolve_party_or_person(
+    db: AsyncSession,
+    workspace_id: uuid.UUID,
+    party_or_person_id: uuid.UUID,
+    *,
+    provision_if_missing: bool = False,
+    entry_type: str = "payable",
+) -> FinancasParty | None:
+    party = await db.scalar(
+        select(FinancasParty).where(
+            FinancasParty.id == party_or_person_id,
+            FinancasParty.workspace_id == workspace_id,
+        )
+    )
+    if party:
+        return party
+    if PessoasPerson is None:
+        return None
+    person = await db.scalar(
+        select(PessoasPerson).where(
+            PessoasPerson.id == party_or_person_id,
+            PessoasPerson.workspace_id == workspace_id,
+        )
+    )
+    if not person:
+        return None
+    _, resolved_party = await _resolve_person_party(
+        db,
+        workspace_id,
+        person.id,
+        provision_if_missing=provision_if_missing,
+        entry_type=entry_type,
+    )
+    return resolved_party
+
+
 async def list_parties(
     db: AsyncSession,
     workspace_id: uuid.UUID,
     role: str | None = None,
     q: str | None = None,
 ) -> list[FinancasPartyResponse]:
-    stmt = select(FinancasParty).where(
-        FinancasParty.workspace_id == workspace_id,
-        FinancasParty.status.is_(True),
-    )
-    if role == "supplier":
-        stmt = stmt.where(FinancasParty.is_supplier.is_(True))
-    elif role == "customer":
-        stmt = stmt.where(FinancasParty.is_customer.is_(True))
-    if q and q.strip():
-        like = f"%{q.strip()}%"
-        stmt = stmt.where(
-            or_(
+    results: list[FinancasPartyResponse] = []
+    all_linked_party_ids: set[uuid.UUID] = set()
+    seen_docs: set[str] = set()
+
+    q_clean = (q or "").strip()
+    like = f"%{q_clean}%" if q_clean else None
+    digits = "".join(c for c in q_clean if c.isdigit())
+
+    if PessoasPerson is not None:
+        linked_rows = (
+            await db.scalars(
+                select(PessoasPerson.financas_party_id).where(
+                    PessoasPerson.workspace_id == workspace_id,
+                    PessoasPerson.financas_party_id.is_not(None),
+                )
+            )
+        ).all()
+        all_linked_party_ids = {pid for pid in linked_rows if pid is not None}
+
+        p_stmt = select(PessoasPerson).where(
+            PessoasPerson.workspace_id == workspace_id,
+            PessoasPerson.status == "active",
+            PessoasPerson.is_trashed.is_(False),
+        )
+        if role == "supplier":
+            p_stmt = p_stmt.where(PessoasPerson.is_supplier.is_(True))
+        elif role == "customer":
+            p_stmt = p_stmt.where(PessoasPerson.is_customer.is_(True))
+        if like:
+            conds = [
+                PessoasPerson.name.ilike(like),
+                PessoasPerson.profile_name.ilike(like),
+                PessoasPerson.doc_num.ilike(like),
+            ]
+            if digits:
+                conds.append(PessoasPerson.doc_num.ilike(f"%{digits}%"))
+            p_stmt = p_stmt.where(or_(*conds))
+        p_stmt = p_stmt.order_by(PessoasPerson.name.asc()).limit(50)
+        persons = list((await db.scalars(p_stmt)).all())
+        for person in persons:
+            norm_doc = "".join(c for c in (person.doc_num or "") if c.isdigit())
+            if norm_doc:
+                seen_docs.add(norm_doc)
+            resolved_id = person.financas_party_id or person.id
+            display_name = (person.profile_name or person.name or "").strip()
+            results.append(
+                FinancasPartyResponse(
+                    id=resolved_id,
+                    workspace_id=person.workspace_id,
+                    name=person.name,
+                    trade_name=person.profile_name,
+                    display_name=display_name,
+                    person_type="PJ" if person.person_type == "PJ" else "PF",
+                    document=person.doc_num,
+                    is_supplier=bool(person.is_supplier),
+                    is_customer=bool(person.is_customer),
+                    phone=person.ct_whatsapp_phone
+                    or person.ct_mobile_phone
+                    or person.ct_landline_phone,
+                    email=person.ct_main_email,
+                    city=person.addr_city,
+                    uf=person.addr_state,
+                    status=True,
+                    source="person",
+                    person_id=person.id,
+                    party_id=person.financas_party_id,
+                )
+            )
+
+    remaining = max(0, 50 - len(results))
+    if remaining > 0:
+        stmt = select(FinancasParty).where(
+            FinancasParty.workspace_id == workspace_id,
+            FinancasParty.status.is_(True),
+        )
+        if all_linked_party_ids:
+            stmt = stmt.where(FinancasParty.id.not_in(list(all_linked_party_ids)))
+        if role == "supplier":
+            stmt = stmt.where(FinancasParty.is_supplier.is_(True))
+        elif role == "customer":
+            stmt = stmt.where(FinancasParty.is_customer.is_(True))
+        if like:
+            conds = [
                 FinancasParty.name.ilike(like),
                 FinancasParty.trade_name.ilike(like),
                 FinancasParty.document.ilike(like),
+            ]
+            if digits:
+                conds.append(FinancasParty.document.ilike(f"%{digits}%"))
+            stmt = stmt.where(or_(*conds))
+        stmt = stmt.order_by(FinancasParty.name.asc()).limit(50)
+        parties = list((await db.scalars(stmt)).all())
+        for p in parties:
+            norm_doc = "".join(c for c in (p.document or "") if c.isdigit())
+            if norm_doc and norm_doc in seen_docs:
+                continue
+            results.append(
+                FinancasPartyResponse(
+                    id=p.id,
+                    workspace_id=p.workspace_id,
+                    name=p.name,
+                    trade_name=p.trade_name,
+                    display_name=p.trade_name or p.name,
+                    person_type=p.person_type,
+                    document=p.document,
+                    is_supplier=p.is_supplier,
+                    is_customer=p.is_customer,
+                    phone=p.phone,
+                    email=p.email,
+                    city=p.city,
+                    uf=p.uf,
+                    status=p.status,
+                    source="party",
+                    person_id=None,
+                    party_id=p.id,
+                )
             )
-        )
-    stmt = stmt.order_by(FinancasParty.name.asc()).limit(50)
-    rows = list((await db.scalars(stmt)).all())
-    return [
-        FinancasPartyResponse(
-            id=p.id,
-            workspace_id=p.workspace_id,
-            name=p.name,
-            trade_name=p.trade_name,
-            display_name=p.trade_name or p.name,
-            person_type=p.person_type,
-            document=p.document,
-            is_supplier=p.is_supplier,
-            is_customer=p.is_customer,
-            phone=p.phone,
-            email=p.email,
-            city=p.city,
-            uf=p.uf,
-            status=p.status,
-        )
-        for p in rows
-    ]
+            if len(results) >= 50:
+                break
+
+    results.sort(key=lambda item: (item.display_name or item.name).lower())
+    return results[:50]
 
 
 async def create_party(
@@ -2403,7 +2524,16 @@ async def list_entries(
     if cost_center_id:
         stmt = stmt.where(_cost_center_filter_clause(workspace_id, cost_center_id))
     if party_id:
-        stmt = stmt.where(FinancasEntry.party_id == party_id)
+        resolved_party = await _resolve_party_or_person(
+            db,
+            workspace_id,
+            party_id,
+            provision_if_missing=False,
+        )
+        if resolved_party:
+            stmt = stmt.where(FinancasEntry.party_id == resolved_party.id)
+        else:
+            stmt = stmt.where(FinancasSettlement.id.is_(None))
     if q and q.strip():
         like = f"%{q.strip()}%"
         stmt = stmt.where(
@@ -2710,13 +2840,16 @@ async def update_entry(
         entry.tags_json = [tag_lookup[tid] for tid in tag_ids if tid in tag_lookup]
 
     if "party_id" in data and data["party_id"]:
-        party = await db.scalar(
-            select(FinancasParty).where(
-                FinancasParty.id == data["party_id"],
-                FinancasParty.workspace_id == workspace_id,
-            )
+        requested_party_id = data.pop("party_id")
+        party = await _resolve_party_or_person(
+            db,
+            workspace_id,
+            requested_party_id,
+            provision_if_missing=True,
+            entry_type=entry.entry_type,
         )
         if party:
+            entry.party_id = party.id
             entry.party_name = party.trade_name or party.name
             entry.party_document = party.document
 
@@ -2943,9 +3076,59 @@ async def delete_settlement(
             FinancasEntry.workspace_id == workspace_id,
         )
     )
+
+    if (
+        entry
+        and entry.entry_type in ("transfer_out", "transfer_in")
+        and entry.recurrence_group_id
+    ):
+        pair_entries = list(
+            (
+                await db.scalars(
+                    select(FinancasEntry).where(
+                        FinancasEntry.workspace_id == workspace_id,
+                        FinancasEntry.recurrence_group_id == entry.recurrence_group_id,
+                        FinancasEntry.entry_type.in_(["transfer_out", "transfer_in"]),
+                    )
+                )
+            ).all()
+        )
+        pair_ids = [pe.id for pe in pair_entries] or [entry.id]
+        await db.execute(
+            delete(FinancasSettlement).where(
+                FinancasSettlement.workspace_id == workspace_id,
+                FinancasSettlement.entry_id.in_(pair_ids),
+            )
+        )
+        await db.execute(
+            delete(FinancasEntry).where(
+                FinancasEntry.workspace_id == workspace_id,
+                FinancasEntry.id.in_(pair_ids),
+            )
+        )
+        await db.commit()
+        return {
+            "status": "ok",
+            "message": "Transferência estornada com sucesso nas contas de origem e destino.",
+        }
+
     await db.delete(settlement)
     await db.flush()
     if entry:
+        if (entry.code or "").startswith("AV-"):
+            remaining = await db.scalar(
+                select(func.count(FinancasSettlement.id)).where(
+                    FinancasSettlement.workspace_id == workspace_id,
+                    FinancasSettlement.entry_id == entry.id,
+                )
+            )
+            if (remaining or 0) == 0:
+                await db.delete(entry)
+                await db.commit()
+                return {
+                    "status": "ok",
+                    "message": "Lançamento avulso estornado com sucesso.",
+                }
         await _recalculate_entry_totals(db, workspace_id, entry)
     await db.commit()
     return {
@@ -2982,16 +3165,19 @@ async def create_direct_movement(
     mov_date = (payload.movement_date or date.today().isoformat())[:10]
     amount = round(float(payload.amount), 2)
 
+    resolved_party_id: uuid.UUID | None = None
     party_name = "Lançamento Avulso de Caixa"
     party_doc = None
     if payload.party_id:
-        party = await db.scalar(
-            select(FinancasParty).where(
-                FinancasParty.id == payload.party_id,
-                FinancasParty.workspace_id == workspace_id,
-            )
+        party = await _resolve_party_or_person(
+            db,
+            workspace_id,
+            payload.party_id,
+            provision_if_missing=True,
+            entry_type=entry_type,
         )
         if party:
+            resolved_party_id = party.id
             party_name = party.trade_name or party.name
             party_doc = party.document
 
@@ -3002,7 +3188,7 @@ async def create_direct_movement(
         entry_type=entry_type,
         description=payload.description.strip(),
         document_number=(payload.document_number or "").strip() or code,
-        party_id=payload.party_id,
+        party_id=resolved_party_id,
         party_name=party_name,
         party_document=party_doc,
         category_id=payload.category_id,
@@ -3205,6 +3391,296 @@ async def get_statement(
             "direction": direction,
             "category_id": str(category_id) if category_id else None,
             "cost_center_id": str(cost_center_id) if cost_center_id else None,
+            "q": q or "",
+        },
+        deps=deps,
+    )
+
+
+async def list_settlements(
+    db: AsyncSession,
+    workspace_id: uuid.UUID,
+    tab: str = "all",
+    period: str | None = None,
+    date_from: str | None = None,
+    date_to: str | None = None,
+    settlement_kind: str = "all",
+    account_id: uuid.UUID | None = None,
+    category_id: uuid.UUID | None = None,
+    cost_center_id: uuid.UUID | None = None,
+    party_id: uuid.UUID | None = None,
+    payment_method_id: uuid.UUID | None = None,
+    q: str | None = None,
+) -> FinancasSettlementsListResponse:
+    """Lista Lançamentos efetivados nas Contas (baixas totais/parciais, avulsos e transferências)."""
+    await ensure_financas_defaults(db, workspace_id)
+    resolved_period, date_from, date_to = _resolve_period_bounds(period, date_from, date_to)
+    deps = await get_form_dependencies(db, workspace_id)
+
+    norm_tab = (tab or "all").strip().lower()
+    if norm_tab not in ("all", "receivable", "payable", "transfers"):
+        norm_tab = "all"
+    norm_kind = (settlement_kind or "all").strip().lower()
+    if norm_kind not in ("all", "full", "partial", "direct"):
+        norm_kind = "all"
+
+    stmt = (
+        select(FinancasSettlement, FinancasEntry)
+        .join(FinancasEntry, FinancasEntry.id == FinancasSettlement.entry_id)
+        .where(
+            FinancasSettlement.workspace_id == workspace_id,
+            FinancasSettlement.settlement_date >= date_from,
+            FinancasSettlement.settlement_date <= date_to,
+            FinancasEntry.status != "cancelled",
+        )
+    )
+    if norm_tab == "receivable":
+        stmt = stmt.where(FinancasEntry.entry_type == "receivable")
+    elif norm_tab == "payable":
+        stmt = stmt.where(FinancasEntry.entry_type == "payable")
+    elif norm_tab == "transfers":
+        stmt = stmt.where(FinancasEntry.entry_type.in_(["transfer_out", "transfer_in"]))
+
+    if account_id:
+        stmt = stmt.where(FinancasSettlement.account_id == account_id)
+    if category_id:
+        cat_ids = await _get_category_descendant_ids(db, workspace_id, category_id)
+        stmt = stmt.where(_category_filter_clause(workspace_id, cat_ids))
+    if cost_center_id:
+        stmt = stmt.where(_cost_center_filter_clause(workspace_id, cost_center_id))
+    if party_id:
+        resolved_party = await _resolve_party_or_person(
+            db,
+            workspace_id,
+            party_id,
+            provision_if_missing=False,
+        )
+        if resolved_party:
+            stmt = stmt.where(FinancasEntry.party_id == resolved_party.id)
+        else:
+            stmt = stmt.where(FinancasSettlement.id.is_(None))
+    if payment_method_id:
+        stmt = stmt.where(FinancasSettlement.payment_method_id == payment_method_id)
+    if q and q.strip():
+        like = f"%{q.strip()}%"
+        stmt = stmt.where(
+            or_(
+                FinancasEntry.description.ilike(like),
+                FinancasEntry.code.ilike(like),
+                FinancasEntry.party_name.ilike(like),
+                FinancasEntry.document_number.ilike(like),
+                FinancasSettlement.document_ref.ilike(like),
+                FinancasSettlement.observations.ilike(like),
+            )
+        )
+
+    stmt = stmt.order_by(
+        FinancasSettlement.settlement_date.desc(),
+        FinancasSettlement.created_at.desc(),
+    )
+    pairs = (await db.execute(stmt)).all()
+
+    cat_map = {uuid.UUID(c["id"]): c for c in deps["categories"]}
+    cc_map = {uuid.UUID(cc["id"]): cc for cc in deps["cost_centers"]}
+    acc_map = {uuid.UUID(a["id"]): a for a in deps["accounts"]}
+    pm_map = {uuid.UUID(pm["id"]): pm for pm in deps["payment_methods"]}
+
+    entry_ids = list({e.id for _, e in pairs})
+    settlement_order_by_entry: dict[uuid.UUID, list[uuid.UUID]] = {}
+    if entry_ids:
+        all_entry_settlements = (
+            await db.execute(
+                select(FinancasSettlement.id, FinancasSettlement.entry_id)
+                .where(
+                    FinancasSettlement.workspace_id == workspace_id,
+                    FinancasSettlement.entry_id.in_(entry_ids),
+                )
+                .order_by(
+                    FinancasSettlement.settlement_date.asc(),
+                    FinancasSettlement.created_at.asc(),
+                )
+            )
+        ).all()
+        for sid, eid in all_entry_settlements:
+            settlement_order_by_entry.setdefault(eid, []).append(sid)
+
+    allocations_by_entry = await _load_allocations_by_entry(db, entry_ids, cat_map, cc_map)
+
+    transfer_groups = {
+        e.recurrence_group_id
+        for _, e in pairs
+        if e.entry_type in ("transfer_out", "transfer_in") and e.recurrence_group_id
+    }
+    transfer_counterparts: dict[str, dict[str, uuid.UUID | None]] = {}
+    if transfer_groups:
+        trf_entries = (
+            await db.execute(
+                select(
+                    FinancasEntry.recurrence_group_id,
+                    FinancasEntry.entry_type,
+                    FinancasEntry.account_id,
+                ).where(
+                    FinancasEntry.workspace_id == workspace_id,
+                    FinancasEntry.recurrence_group_id.in_(list(transfer_groups)),
+                    FinancasEntry.entry_type.in_(["transfer_out", "transfer_in"]),
+                )
+            )
+        ).all()
+        for grp, etype, acc_id in trf_entries:
+            if grp:
+                transfer_counterparts.setdefault(grp, {})[etype] = acc_id
+
+    transfer_out_groups_in_pairs = {
+        e.recurrence_group_id
+        for _, e in pairs
+        if e.entry_type == "transfer_out" and e.recurrence_group_id
+    }
+
+    rows: list[dict[str, Any]] = []
+    total_in = 0.0
+    total_out = 0.0
+    full_count = 0
+    partial_count = 0
+    direct_count = 0
+    transfer_count = 0
+
+    for s, e in pairs:
+        is_transfer = e.entry_type in ("transfer_out", "transfer_in")
+        if (
+            account_id is None
+            and e.entry_type == "transfer_in"
+            and e.recurrence_group_id in transfer_out_groups_in_pairs
+        ):
+            continue
+
+        order_list = settlement_order_by_entry.get(e.id, [])
+        total_for_entry = len(order_list)
+        seq_idx = order_list.index(s.id) + 1 if s.id in order_list else 1
+
+        if is_transfer:
+            s_kind = "transfer"
+            s_kind_label = "Transferência"
+            s_seq = None
+        elif (e.code or "").startswith("AV-"):
+            s_kind = "direct"
+            s_kind_label = "Avulso"
+            s_seq = None
+        elif (
+            e.status == "partial"
+            or total_for_entry > 1
+            or round(float(s.principal_amount or 0.0), 2) + 0.01
+            < round(float(e.original_amount or 0.0), 2)
+        ):
+            s_kind = "partial"
+            s_kind_label = "Parcial"
+            s_seq = f"{seq_idx}/{total_for_entry}" if total_for_entry > 1 else None
+        else:
+            s_kind = "full"
+            s_kind_label = "Total"
+            s_seq = None
+
+        if norm_kind != "all" and s_kind != norm_kind:
+            continue
+
+        is_in = e.entry_type in ("receivable", "transfer_in")
+        amt = round(float(s.net_amount or 0.0), 2)
+        if not is_transfer:
+            if is_in:
+                total_in = round(total_in + amt, 2)
+            else:
+                total_out = round(total_out + amt, 2)
+
+        if s_kind == "full":
+            full_count += 1
+        elif s_kind == "partial":
+            partial_count += 1
+        elif s_kind == "direct":
+            direct_count += 1
+        elif s_kind == "transfer":
+            transfer_count += 1
+
+        acc_info = acc_map.get(s.account_id)
+        counterpart_id: uuid.UUID | None = None
+        if is_transfer and e.recurrence_group_id:
+            other_type = "transfer_in" if e.entry_type == "transfer_out" else "transfer_out"
+            counterpart_id = transfer_counterparts.get(e.recurrence_group_id, {}).get(other_type)
+        counterpart_info = acc_map.get(counterpart_id) if counterpart_id else None
+        cat_info = cat_map.get(e.category_id) if e.category_id else None
+        cc_info = cc_map.get(e.cost_center_id) if e.cost_center_id else None
+        pm_info = pm_map.get(s.payment_method_id) if s.payment_method_id else None
+
+        rows.append(
+            {
+                "settlement_id": str(s.id),
+                "entry_id": str(e.id),
+                "code": e.code,
+                "entry_type": e.entry_type,
+                "direction": "in" if is_in else "out",
+                "settlement_kind": s_kind,
+                "settlement_kind_label": s_kind_label,
+                "settlement_sequence": s_seq,
+                "movement_date": s.settlement_date,
+                "due_date": e.due_date,
+                "competence_date": e.competence_date,
+                "description": e.description,
+                "document_ref": s.document_ref or e.document_number,
+                "document_number": e.document_number,
+                "party_id": str(e.party_id) if e.party_id else None,
+                "party_name": e.party_name,
+                "account_id": str(s.account_id),
+                "account_name": acc_info["name"] if acc_info else "Conta Financeira",
+                "counterpart_account_id": str(counterpart_id) if counterpart_id else None,
+                "counterpart_account_name": (
+                    counterpart_info["name"] if counterpart_info else None
+                ),
+                "category_id": str(e.category_id) if e.category_id else None,
+                "category_name": (
+                    f"{cat_info['code']} - {cat_info['name']}" if cat_info else None
+                ),
+                "cost_center_id": str(e.cost_center_id) if e.cost_center_id else None,
+                "cost_center_name": (
+                    f"{cc_info['code']} - {cc_info['name']}" if cc_info else None
+                ),
+                "payment_method_id": str(s.payment_method_id) if s.payment_method_id else None,
+                "payment_method_name": pm_info["name"] if pm_info else None,
+                "principal_amount": round(float(s.principal_amount or 0.0), 2),
+                "interest_amount": round(float(s.interest_amount or 0.0), 2),
+                "discount_amount": round(float(s.discount_amount or 0.0), 2),
+                "fee_amount": round(float(s.fee_amount or 0.0), 2),
+                "amount": amt,
+                "entry_original_amount": round(float(e.original_amount or 0.0), 2),
+                "entry_paid_amount": round(float(e.paid_amount or 0.0), 2),
+                "entry_balance_amount": round(float(e.balance_amount or 0.0), 2),
+                "entry_status": e.status,
+                "observations": s.observations,
+                "entry_observations": e.observations,
+                "allocations_count": len(allocations_by_entry.get(e.id, [])),
+            }
+        )
+
+    return FinancasSettlementsListResponse(
+        rows=rows,
+        metrics={
+            "total_count": len(rows),
+            "total_inflows": total_in,
+            "total_outflows": total_out,
+            "net_result": round(total_in - total_out, 2),
+            "full_count": full_count,
+            "partial_count": partial_count,
+            "direct_count": direct_count,
+            "transfer_count": transfer_count,
+        },
+        filters={
+            "tab": norm_tab,
+            "period": resolved_period,
+            "date_from": date_from,
+            "date_to": date_to,
+            "settlement_kind": norm_kind,
+            "account_id": str(account_id) if account_id else None,
+            "category_id": str(category_id) if category_id else None,
+            "cost_center_id": str(cost_center_id) if cost_center_id else None,
+            "party_id": str(party_id) if party_id else None,
+            "payment_method_id": str(payment_method_id) if payment_method_id else None,
             "q": q or "",
         },
         deps=deps,

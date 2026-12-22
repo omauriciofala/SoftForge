@@ -12,6 +12,9 @@ export interface SearchableSelectProps {
   options: SearchableOption[];
   value?: string;
   onChange?: (value: string) => void;
+  onSearchChange?: (query: string) => void;
+  loading?: boolean;
+  selectedLabel?: string;
   placeholder?: string;
   searchPlaceholder?: string;
   emptyMessage?: string;
@@ -25,6 +28,9 @@ export const SearchableSelect: React.FC<SearchableSelectProps> = ({
   options,
   value = "",
   onChange,
+  onSearchChange,
+  loading = false,
+  selectedLabel,
   placeholder = "Pesquisar e selecionar...",
   searchPlaceholder = "Digite para filtrar...",
   emptyMessage = "Nenhum resultado encontrado.",
@@ -37,13 +43,20 @@ export const SearchableSelect: React.FC<SearchableSelectProps> = ({
   const [query, setQuery] = React.useState("");
   const containerRef = React.useRef<HTMLDivElement | null>(null);
   const searchInputRef = React.useRef<HTMLInputElement | null>(null);
+  const onSearchChangeRef = React.useRef(onSearchChange);
+  onSearchChangeRef.current = onSearchChange;
 
   const selectedOption = React.useMemo(
     () => options.find((opt) => opt.value === value),
     [options, value]
   );
 
+  const displaySelectedLabel = selectedOption?.label ?? (value ? selectedLabel : undefined);
+
   const filteredOptions = React.useMemo(() => {
+    if (onSearchChange) {
+      return options;
+    }
     const q = query.trim().toLowerCase();
     if (!q) return options;
     return options.filter(
@@ -52,7 +65,7 @@ export const SearchableSelect: React.FC<SearchableSelectProps> = ({
         opt.value.toLowerCase().includes(q) ||
         (opt.subtitle && opt.subtitle.toLowerCase().includes(q))
     );
-  }, [options, query]);
+  }, [options, query, onSearchChange]);
 
   React.useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
@@ -68,7 +81,12 @@ export const SearchableSelect: React.FC<SearchableSelectProps> = ({
     if (open) {
       setTimeout(() => searchInputRef.current?.focus(), 20);
     } else {
-      setQuery("");
+      setQuery((prev) => {
+        if (prev) {
+          onSearchChangeRef.current?.("");
+        }
+        return "";
+      });
     }
   }, [open]);
 
@@ -98,15 +116,15 @@ export const SearchableSelect: React.FC<SearchableSelectProps> = ({
       >
         <div className="flex items-center gap-2 truncate pr-2">
           <IconSearch size={14} className="shrink-0 text-muted-foreground" />
-          {selectedOption ? (
-            <span className="font-medium text-foreground truncate">{selectedOption.label}</span>
+          {displaySelectedLabel ? (
+            <span className="font-medium text-foreground truncate">{displaySelectedLabel}</span>
           ) : (
             <span className="text-muted-foreground truncate">{placeholder}</span>
           )}
         </div>
 
         <div className="flex items-center gap-1 shrink-0">
-          {clearable && selectedOption && !disabled && (
+          {clearable && Boolean(displaySelectedLabel) && !disabled && (
             <button
               type="button"
               onClick={(e) => {
@@ -132,7 +150,11 @@ export const SearchableSelect: React.FC<SearchableSelectProps> = ({
                 ref={searchInputRef}
                 type="text"
                 value={query}
-                onChange={(e) => setQuery(e.target.value)}
+                onChange={(e) => {
+                  const next = e.target.value;
+                  setQuery(next);
+                  onSearchChange?.(next);
+                }}
                 placeholder={searchPlaceholder}
                 className="h-8 w-full rounded border border-input bg-background pl-7 pr-7 text-xs focus:outline-none focus:ring-1 focus:ring-primary"
               />
@@ -141,6 +163,7 @@ export const SearchableSelect: React.FC<SearchableSelectProps> = ({
                   type="button"
                   onClick={() => {
                     setQuery("");
+                    onSearchChange?.("");
                     searchInputRef.current?.focus();
                   }}
                   className="absolute right-2 text-muted-foreground hover:text-foreground"
@@ -152,7 +175,9 @@ export const SearchableSelect: React.FC<SearchableSelectProps> = ({
           </div>
 
           <div className="max-h-56 overflow-y-auto p-1">
-            {filteredOptions.length === 0 ? (
+            {loading && filteredOptions.length === 0 ? (
+              <div className="py-4 text-center text-xs text-muted-foreground">Buscando...</div>
+            ) : filteredOptions.length === 0 ? (
               <div className="py-4 text-center text-xs text-muted-foreground">{emptyMessage}</div>
             ) : (
               filteredOptions.map((opt) => {

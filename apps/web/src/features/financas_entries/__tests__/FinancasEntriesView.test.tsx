@@ -35,65 +35,99 @@ const MOCK_DEPS = {
     { id: "acc-2", name: "Reserva" },
   ],
   categories: [
-    { id: "cat-1", code: "2.1", name: "Energia", full_path: "Despesas › Energia", has_children: false },
+    {
+      id: "cat-1",
+      code: "2.1",
+      name: "Energia",
+      full_path: "Despesas › Energia",
+      has_children: false,
+    },
   ],
   cost_centers: [{ id: "cc-1", code: "CC-1", name: "Matriz" }],
   parties: [{ id: "par-1", name: "CEMIG", trade_name: "CEMIG" }],
-  payment_methods: [],
+  payment_methods: [{ id: "pm-1", name: "PIX" }],
 };
 
 const MOCK_ROWS = [
   {
-    id: "e-1",
+    settlement_id: "s-1",
+    entry_id: "e-1",
     code: "CP-001",
     entry_type: "payable",
+    direction: "out",
+    settlement_kind: "partial",
+    settlement_kind_label: "Parcial",
+    settlement_sequence: "1/2",
+    movement_date: "2026-12-18",
+    due_date: "2026-12-20",
+    competence_date: "2026-12-01",
     description: "Conta de Luz",
+    document_ref: "NF-123",
     document_number: "NF-123",
+    party_id: "par-1",
     party_name: "CEMIG",
     account_id: "acc-1",
     account_name: "Conta Principal",
-    category_name: "Energia",
-    cost_center_name: "Matriz",
-    competence_date: "2026-12-01",
-    due_date: "2026-12-20",
-    original_amount: 350.5,
-    paid_amount: 0,
-    balance_amount: 350.5,
-    status: "pending",
-    is_overdue: false,
-    is_due_today: false,
-    last_settlement_date: null,
-    recurrence_type: "installment",
-    installment_number: 1,
-    installment_total: 3,
+    counterpart_account_id: null,
+    counterpart_account_name: null,
+    category_id: "cat-1",
+    category_name: "2.1 - Energia",
+    cost_center_id: "cc-1",
+    cost_center_name: "CC-1 - Matriz",
+    payment_method_id: "pm-1",
+    payment_method_name: "PIX",
+    principal_amount: 150.0,
+    interest_amount: 5.0,
+    discount_amount: 0.0,
+    fee_amount: 0.0,
+    amount: 155.0,
+    entry_original_amount: 350.5,
+    entry_paid_amount: 155.0,
+    entry_balance_amount: 200.5,
+    entry_status: "partial",
+    observations: "Primeira parte via PIX",
+    entry_observations: "Referente ao escritório",
     allocations_count: 1,
-    observations: "Referente ao escritório",
   },
   {
-    id: "e-2",
+    settlement_id: "s-2",
+    entry_id: "e-2",
     code: "TRF-001-S",
     entry_type: "transfer_out",
+    direction: "out",
+    settlement_kind: "transfer",
+    settlement_kind_label: "Transferência",
+    settlement_sequence: null,
+    movement_date: "2026-12-10",
+    due_date: "2026-12-10",
+    competence_date: "2026-12-10",
     description: "Aporte reserva",
+    document_ref: "TRF-001",
     document_number: "TRF-001",
+    party_id: null,
     party_name: "Para: Reserva",
     account_id: "acc-1",
     account_name: "Conta Principal",
     counterpart_account_id: "acc-2",
     counterpart_account_name: "Reserva",
-    competence_date: "2026-12-10",
-    due_date: "2026-12-10",
-    original_amount: 1000.0,
-    paid_amount: 1000.0,
-    balance_amount: 0,
-    status: "paid",
-    is_overdue: false,
-    is_due_today: false,
-    last_settlement_date: "2026-12-10",
-    recurrence_type: "single",
-    installment_number: 1,
-    installment_total: 1,
-    allocations_count: 0,
+    category_id: null,
+    category_name: null,
+    cost_center_id: null,
+    cost_center_name: null,
+    payment_method_id: null,
+    payment_method_name: null,
+    principal_amount: 1000.0,
+    interest_amount: 0.0,
+    discount_amount: 0.0,
+    fee_amount: 0.0,
+    amount: 1000.0,
+    entry_original_amount: 1000.0,
+    entry_paid_amount: 1000.0,
+    entry_balance_amount: 0,
+    entry_status: "paid",
     observations: null,
+    entry_observations: null,
+    allocations_count: 0,
   },
 ];
 
@@ -111,103 +145,221 @@ describe("FinancasEntriesView (/fin/lancamentos)", () => {
         filters: {},
       },
     });
+    mockPost.mockResolvedValue({ data: { status: "ok", message: "OK" } });
+    mockPatch.mockResolvedValue({ data: { status: "ok" } });
+    mockDelete.mockResolvedValue({ data: { status: "ok", message: "Estornado" } });
+    vi.spyOn(window, "confirm").mockReturnValue(true);
   });
 
-  it("renderiza cabeçalho operacional, 5 abas, sem botão Importar e sem barra de totais", async () => {
+  it("usa PeriodListingFilters (sem barra de totais), 4 abas e exibe Data/Baixa sem Vencimento", async () => {
     render(<FinancasEntriesView />);
 
     await waitFor(() => {
       expect(screen.getByText("Conta de Luz")).toBeInTheDocument();
     });
 
-    expect(screen.getByRole("button", { name: /Adicionar/i })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Nova Despesa" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Nova Receita" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Nova Transferência" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Imprimir" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Exportar CSV" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /Importar/i })).not.toBeInTheDocument();
+    expect(screen.getByTestId("period-listing-filters")).toBeInTheDocument();
+    expect(screen.getByText("Data da movimentação")).toBeInTheDocument();
 
+    // 4 abas sem Recorrentes
     const tablist = screen.getByRole("tablist", { name: "Tipos de lançamentos" });
     expect(within(tablist).getByRole("tab", { name: "Todos" })).toBeInTheDocument();
     expect(within(tablist).getByRole("tab", { name: "Receitas" })).toBeInTheDocument();
     expect(within(tablist).getByRole("tab", { name: "Despesas" })).toBeInTheDocument();
     expect(within(tablist).getByRole("tab", { name: "Transferências" })).toBeInTheDocument();
-    expect(within(tablist).getByRole("tab", { name: "Recorrentes" })).toBeInTheDocument();
+    expect(within(tablist).queryByRole("tab", { name: "Recorrentes" })).not.toBeInTheDocument();
 
-    // Transferência consolidada origem -> destino
+    // Modo compacto: Data e Baixa presentes, Vencimento e Situação ausentes
+    expect(screen.getByRole("columnheader", { name: "Data" })).toBeInTheDocument();
+    expect(screen.getByRole("columnheader", { name: "Baixa" })).toBeInTheDocument();
+    expect(screen.queryByRole("columnheader", { name: "Vencimento" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("columnheader", { name: "Situação" })).not.toBeInTheDocument();
+
+    // Transferência consolidada e sequência de baixa parcial
     expect(screen.getByText("Conta Principal → Reserva")).toBeInTheDocument();
-    // Sufixo discreto de parcela 1/3
-    expect(screen.getByText("(1/3)")).toBeInTheDocument();
+    expect(screen.getByText("(1/2)")).toBeInTheDocument();
 
-    // Troca de aba chama backend com entry_type correto
+    // Presets e Período personalizado no seletor de data
+    fireEvent.click(screen.getByTestId("period-selector-trigger"));
+    const menu = screen.getByTestId("period-selector-menu");
+    expect(within(menu).getByText("Hoje")).toBeInTheDocument();
+    expect(within(menu).getByText("Últimos 30 dias")).toBeInTheDocument();
+    expect(within(menu).getByText("Período personalizado")).toBeInTheDocument();
+
+    fireEvent.click(within(menu).getByText("Últimos 30 dias"));
+    await waitFor(() => {
+      expect(mockGet).toHaveBeenCalledWith(
+        "/api/v1/workspaces/ws-1/financas/settlements",
+        expect.objectContaining({
+          params: expect.objectContaining({ period: "last_30_days" }),
+        })
+      );
+    });
+
+    // Troca de aba envia tab=transfers
     fireEvent.click(within(tablist).getByRole("tab", { name: "Transferências" }));
     await waitFor(() => {
       expect(mockGet).toHaveBeenCalledWith(
-        "/api/v1/workspaces/ws-1/financas/entries",
+        "/api/v1/workspaces/ws-1/financas/settlements",
         expect.objectContaining({
-          params: expect.objectContaining({ entry_type: "transfers" }),
+          params: expect.objectContaining({ tab: "transfers" }),
         })
       );
     });
+  });
 
-    fireEvent.click(within(tablist).getByRole("tab", { name: "Recorrentes" }));
+  it("filtra por Tipo de Baixa em Mais filtros e expande colunas extras no toggle Detalhar", async () => {
+    render(<FinancasEntriesView />);
+
+    await waitFor(() => {
+      expect(screen.getByText("Conta de Luz")).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /Mais filtros/i }));
+    fireEvent.change(screen.getByLabelText("Tipo de Baixa"), {
+      target: { value: "partial" },
+    });
+
     await waitFor(() => {
       expect(mockGet).toHaveBeenCalledWith(
-        "/api/v1/workspaces/ws-1/financas/entries",
+        "/api/v1/workspaces/ws-1/financas/settlements",
         expect.objectContaining({
-          params: expect.objectContaining({ entry_type: "recurring" }),
+          params: expect.objectContaining({ settlement_kind: "partial" }),
         })
+      );
+    });
+
+    fireEvent.click(screen.getByRole("switch", { name: "Detalhar" }));
+    expect(
+      screen.getByRole("columnheader", { name: "Categoria / Centro de Custo" })
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("columnheader", { name: "Forma de Pagamento" })
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("columnheader", { name: "Título / Vencimento" })
+    ).toBeInTheDocument();
+    expect(screen.getByRole("columnheader", { name: "Observações" })).toBeInTheDocument();
+    expect(screen.getByText("PIX")).toBeInTheDocument();
+    expect(screen.getByText("NF-123")).toBeInTheDocument();
+    expect(screen.getByText(/Venc\. 20\/12\/2026/)).toBeInTheDocument();
+    expect(screen.getByText("Primeira parte via PIX")).toBeInTheDocument();
+  });
+
+  it("cria lançamento direto via /statement/direct-movement, edita título de origem e estorna baixa", async () => {
+    render(<FinancasEntriesView />);
+
+    await waitFor(() => {
+      expect(screen.getByText("Conta de Luz")).toBeInTheDocument();
+    });
+
+    // + Adicionar -> Nova Despesa (direta na conta)
+    fireEvent.click(screen.getByRole("button", { name: /Adicionar/i }));
+    fireEvent.click(screen.getByRole("menuitem", { name: /Nova Despesa/i }));
+    expect(screen.getByText("Nova Despesa (direta na conta)")).toBeInTheDocument();
+
+    fireEvent.change(screen.getByPlaceholderText(/Tarifa bancária/i), {
+      target: { value: "Tarifa Bancária" },
+    });
+    const dialog = screen.getByRole("dialog");
+    const inputs = dialog.querySelectorAll("input");
+    fireEvent.change(inputs[1], { target: { value: "50,00" } });
+
+    fireEvent.click(within(dialog).getByRole("button", { name: /^Salvar$/i }));
+    await waitFor(() => {
+      expect(mockPost).toHaveBeenCalledWith(
+        "/api/v1/workspaces/ws-1/financas/statement/direct-movement",
+        expect.objectContaining({
+          direction: "out",
+          account_id: "acc-1",
+          amount: 50,
+          description: "Tarifa Bancária",
+        })
+      );
+    });
+
+    // Clicar na descrição abre modal Ver / Editar Título de Origem
+    fireEvent.click(screen.getByText("Conta de Luz"));
+    expect(screen.getByText("Ver / Editar Título de Origem")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /^Salvar$/i }));
+    await waitFor(() => {
+      expect(mockPatch).toHaveBeenCalledWith(
+        "/api/v1/workspaces/ws-1/financas/entries/e-1",
+        expect.objectContaining({ description: "Conta de Luz" })
+      );
+    });
+
+    // Estornar baixa via ActionMenu na primeira linha
+    const rows = screen.getAllByRole("row");
+    const firstDataRow = rows[1];
+    fireEvent.click(within(firstDataRow).getByRole("button", { name: /Ações/i }));
+    fireEvent.click(screen.getByText("Estornar baixa"));
+    await waitFor(() => {
+      expect(mockDelete).toHaveBeenCalledWith(
+        "/api/v1/workspaces/ws-1/financas/settlements/s-1"
       );
     });
   });
 
-  it("toggle Detalhar exibe e oculta colunas extras na tabela", async () => {
+  it("busca cadastros em Pessoas via /financas/parties no filtro Todos clientes/fornecedores", async () => {
+    mockGet.mockImplementation((url: string, config?: any) => {
+      if (url === "/api/v1/workspaces/ws-1/financas/parties") {
+        return Promise.resolve({
+          data: [
+            {
+              id: "person-maria-1",
+              person_id: "person-maria-1",
+              party_id: null,
+              source: "person",
+              name: "Maria Oliveira",
+              display_name: "Maria Oliveira",
+              document: "123.456.789-01",
+              is_customer: true,
+              is_supplier: false,
+            },
+          ],
+        });
+      }
+      void config;
+      return Promise.resolve({
+        data: {
+          rows: MOCK_ROWS,
+          deps: MOCK_DEPS,
+          metrics: {},
+          filters: {},
+        },
+      });
+    });
+
     render(<FinancasEntriesView />);
 
     await waitFor(() => {
       expect(screen.getByText("Conta de Luz")).toBeInTheDocument();
     });
 
-    expect(screen.queryByRole("columnheader", { name: "Competência" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("columnheader", { name: "Observações" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Mais filtros/i }));
+    fireEvent.click(screen.getByText("Todos clientes/fornecedores"));
 
-    const toggle = screen.getByRole("switch", { name: "Detalhar" });
-    fireEvent.click(toggle);
-
-    expect(screen.getByRole("columnheader", { name: "Categoria / Centro de Custo" })).toBeInTheDocument();
-    expect(screen.getByRole("columnheader", { name: "Competência" })).toBeInTheDocument();
-    expect(screen.getByRole("columnheader", { name: "Documento" })).toBeInTheDocument();
-    expect(screen.getByRole("columnheader", { name: "Pagamento" })).toBeInTheDocument();
-    expect(screen.getByRole("columnheader", { name: "Observações" })).toBeInTheDocument();
-    expect(screen.getByText("NF-123")).toBeInTheDocument();
-    expect(screen.getByText("Referente ao escritório")).toBeInTheDocument();
-  });
-
-  it("abre modais inline de Nova Despesa, Edição, Baixa e Transferência", async () => {
-    render(<FinancasEntriesView />);
+    const searchInput = screen.getByPlaceholderText("Buscar em Pessoas (nome ou CPF/CNPJ)...");
+    fireEvent.change(searchInput, { target: { value: "Maria" } });
 
     await waitFor(() => {
-      expect(screen.getByText("Conta de Luz")).toBeInTheDocument();
+      expect(mockGet).toHaveBeenCalledWith(
+        "/api/v1/workspaces/ws-1/financas/parties",
+        expect.objectContaining({ params: { q: "Maria" } })
+      );
     });
 
-    // Nova Despesa
-    fireEvent.click(screen.getByRole("button", { name: "Nova Despesa" }));
-    expect(screen.getByText("Preencha os dados financeiros do lançamento.")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Cancelar" }));
+    const mariaOption = await screen.findByText("Maria Oliveira");
+    fireEvent.click(mariaOption);
 
-    // Editar ao clicar na descrição
-    fireEvent.click(screen.getByText("Conta de Luz"));
-    expect(screen.getByText("Editar Despesa")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Cancelar" }));
-
-    // Registrar Baixa
-    fireEvent.click(screen.getByRole("button", { name: "Registrar baixa Conta de Luz" }));
-    expect(screen.getByText("Confirmar Baixa")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Cancelar" }));
-
-    // Nova Transferência
-    fireEvent.click(screen.getByRole("button", { name: "Nova Transferência" }));
-    expect(screen.getByText("Nova Transferência entre Contas")).toBeInTheDocument();
+    await waitFor(() => {
+      expect(mockGet).toHaveBeenCalledWith(
+        "/api/v1/workspaces/ws-1/financas/settlements",
+        expect.objectContaining({
+          params: expect.objectContaining({ party_id: "person-maria-1" }),
+        })
+      );
+    });
   });
 });
