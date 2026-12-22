@@ -11,20 +11,23 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.slices.auth.models import OAuthAccount, User
 from src.slices.legendarios.models import (
+    LegendarioBase,
     LegendarioCidade,
     LegendarioEvento,
     LegendarioPresenca,
     LegendarioProfile,
 )
-from src.slices.pessoas.models import PessoasPerson
+from src.slices.pessoas.models import PessoasGroup, PessoasPerson, PessoasPersonGroupLink
 from src.slices.workspaces.models import Workspace, WorkspaceMember
 
 
-async def _seed_valedasmesas_workspace(db_session: AsyncSession) -> tuple[Workspace, User]:
+async def _seed_valedasmesas_workspace(
+    db_session: AsyncSession,
+) -> tuple[Workspace, LegendarioBase, User]:
     owner = User(
         id=uuid.uuid4(),
         email=f"owner-vdm-{uuid.uuid4().hex[:6]}@redepronta.com",
-        full_name="OWNER VALE DAS MESAS",
+        full_name="OWNER REDE PRONTA",
         is_active=True,
         is_superuser=False,
     )
@@ -33,8 +36,8 @@ async def _seed_valedasmesas_workspace(db_session: AsyncSession) -> tuple[Worksp
 
     ws = Workspace(
         id=uuid.uuid4(),
-        name="Vale das Mesas",
-        slug="valedasmesas",
+        name="Rede Pronta",
+        slug="rdp",
         owner_id=owner.id,
     )
     db_session.add(ws)
@@ -47,8 +50,20 @@ async def _seed_valedasmesas_workspace(db_session: AsyncSession) -> tuple[Worksp
             allowed_modules=None,
         )
     )
+    base = LegendarioBase(
+        id=uuid.uuid4(),
+        workspace_id=ws.id,
+        nome="Vale das Mesas",
+        slug="valedasmesas",
+        cidade="Ipatinga",
+        uf="MG",
+        domains=["dev2.valedasmesas.com", "valedasmesas.com"],
+        ativo=True,
+        is_default=True,
+    )
+    db_session.add(base)
     await db_session.commit()
-    return ws, owner
+    return ws, base, owner
 
 
 @pytest.mark.asyncio
@@ -66,6 +81,7 @@ async def test_legendarios_schema_tables_and_health(
     conn = await db_session.connection()
     tables = await conn.run_sync(_get_tables)
     expected = {
+        "legendarios_bases",
         "legendarios_cidades",
         "legendarios_igrejas",
         "legendarios_eventos",
@@ -86,13 +102,14 @@ async def test_legendarios_schema_tables_and_health(
     assert expected.issubset(tables)
 
     # Verifica preservação de legacy_id em presenças e cidade IBGE
-    ws, _ = await _seed_valedasmesas_workspace(db_session)
+    ws, base, _ = await _seed_valedasmesas_workspace(db_session)
     cidade = LegendarioCidade(nome="Ipatinga", uf="MG", codigo_ibge="3131307")
     db_session.add(cidade)
     await db_session.flush()
 
     ev = LegendarioEvento(
         workspace_id=ws.id,
+        base_id=base.id,
         numero_top=1286,
         nome="TOP 1286 - VALE DAS MESAS",
         slug="top-1286-vale-das-mesas",
@@ -104,6 +121,7 @@ async def test_legendarios_schema_tables_and_health(
 
     pres = LegendarioPresenca(
         workspace_id=ws.id,
+        base_id=base.id,
         legacy_id=42,
         evento_id=ev.id,
         is_open=True,
@@ -118,9 +136,9 @@ async def test_legendarios_cpf_auth_legacy_bcrypt_google_link_and_module_isolati
     client: AsyncClient,
     db_session: AsyncSession,
 ) -> None:
-    ws, _ = await _seed_valedasmesas_workspace(db_session)
+    ws, base, _owner = await _seed_valedasmesas_workspace(db_session)
 
-    # 1. Cadastro rápido por CPF sem e-mail e com número de Legendário
+    # 1. Cadastro rápido por CPF sem e-mail e com número de Legendário (sem WorkspaceMember!)
     cpf_novo = "52998224725"
     check_empty = await client.post("/api/v1/legendarios/auth/cpf/check", json={"cpf": cpf_novo})
     assert check_empty.status_code == 200
@@ -128,6 +146,7 @@ async def test_legendarios_cpf_auth_legacy_bcrypt_google_link_and_module_isolati
 
     reg = await client.post(
         "/api/v1/legendarios/auth/cpf/register",
+        headers={"X-Forwarded-Host": "dev2.valedasmesas.com"},
         json={
             "cpf": "529.982.247-25",
             "name": "João da Silva",
@@ -139,10 +158,39 @@ async def test_legendarios_cpf_auth_legacy_bcrypt_google_link_and_module_isolati
     assert reg.status_code == 201, reg.text
     reg_data = reg.json()
     assert reg_data["workspace_id"] == str(ws.id)
+    assert reg_data["base_id"] == str(base.id)
+    assert reg_data["base_slug"] == "valedasmesas"
+    assert reg_data["base_name"] == "Vale das Mesas"
     assert reg_data["user"]["role"] == "legendario"
     assert reg_data["user"]["numero_id"] == "12345"
-    assert reg_data["user"]["allowed_modules"] == ["legendarios"]
+    assert reg_data["user"]["allowed_modules"] is None
     assert reg_data["needs_birthdate_completion"] is False
+
+    # Garante ZERO poluição em workspace_members e vínculo no grupo LEGENDÁRIOS
+    reg_user_id = uuid.UUID(reg_data["user"]["id"])
+    reg_person_id = uuid.UUID(reg_data["user"]["person_id"])
+    wm_row = (
+        await db_session.execute(
+            select(WorkspaceMember).where(
+                WorkspaceMember.workspace_id == ws.id,
+                WorkspaceMember.user_id == reg_user_id,
+            )
+        )
+    ).scalar_one_or_none()
+    assert wm_row is None
+
+    group_link = (
+        await db_session.execute(
+            select(PessoasPersonGroupLink, PessoasGroup)
+            .join(PessoasGroup, PessoasGroup.id == PessoasPersonGroupLink.group_id)
+            .where(
+                PessoasPersonGroupLink.workspace_id == ws.id,
+                PessoasPersonGroupLink.person_id == reg_person_id,
+            )
+        )
+    ).first()
+    assert group_link is not None
+    assert group_link[1].name == "LEGENDÁRIOS"
 
     token = reg_data["access_token"]
     me_res = await client.get(
@@ -151,14 +199,20 @@ async def test_legendarios_cpf_auth_legacy_bcrypt_google_link_and_module_isolati
     )
     assert me_res.status_code == 200
     assert me_res.json()["user"]["cpf"] == cpf_novo
+    assert me_res.json()["base_id"] == str(base.id)
 
-    # Isolamento: usuário restrito a ['legendarios'] recebe 403 em outros módulos do workspace
+    # Isolamento: usuário do portal não é membro do workspace rdp -> 403 nas APIs corporativas
     forbidden_financas = await client.get(
         f"/api/v1/workspaces/{ws.id}/financas/accounts",
         headers={"Authorization": f"Bearer {token}"},
     )
     assert forbidden_financas.status_code == 403
-    assert forbidden_financas.json()["error"] == "MODULE_ACCESS_RESTRICTED"
+
+    forbidden_pessoas = await client.get(
+        f"/api/v1/workspaces/{ws.id}/pessoas/bootstrap",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert forbidden_pessoas.status_code == 403
 
     # 2. Pessoa pré-cadastrada sem e-mail (user_id=None) fazendo login via CPF + nascimento
     cpf_sem_user = "11144477735"
@@ -178,6 +232,7 @@ async def test_legendarios_cpf_auth_legacy_bcrypt_google_link_and_module_isolati
     db_session.add(
         LegendarioProfile(
             workspace_id=ws.id,
+            base_id=base.id,
             person_id=person_sem_user.id,
             papel="legendario",
             numero_id="7777",
@@ -258,3 +313,56 @@ async def test_legendarios_cpf_auth_legacy_bcrypt_google_link_and_module_isolati
         )
     ).scalars().all()
     assert len(oauth_count) == 1
+
+
+@pytest.mark.asyncio
+async def test_legendarios_base_host_resolution_and_suspended_block(
+    client: AsyncClient,
+    db_session: AsyncSession,
+) -> None:
+    ws, base_vdm, _owner = await _seed_valedasmesas_workspace(db_session)
+    base_betim = LegendarioBase(
+        id=uuid.uuid4(),
+        workspace_id=ws.id,
+        nome="Betim Legendários",
+        slug="betim",
+        cidade="Betim",
+        uf="MG",
+        domains=["betim.valedasmesas.com"],
+        ativo=True,
+        is_default=False,
+    )
+    base_suspensa = LegendarioBase(
+        id=uuid.uuid4(),
+        workspace_id=ws.id,
+        nome="Base Inativa",
+        slug="inativa",
+        domains=["inativa.valedasmesas.com"],
+        ativo=False,
+        is_default=False,
+    )
+    db_session.add_all([base_betim, base_suspensa])
+    await db_session.commit()
+
+    # Host matching via X-Forwarded-Host
+    res_vdm = await client.get(
+        "/api/v1/legendarios/base/atual",
+        headers={"X-Forwarded-Host": "dev2.valedasmesas.com:443"},
+    )
+    assert res_vdm.status_code == 200
+    assert res_vdm.json()["id"] == str(base_vdm.id)
+
+    res_betim = await client.get(
+        "/api/v1/legendarios/base/atual",
+        headers={"X-Forwarded-Host": "betim.valedasmesas.com"},
+    )
+    assert res_betim.status_code == 200
+    assert res_betim.json()["slug"] == "betim"
+
+    # Base inativa bloqueada com 403 BASE_SUSPENDED
+    res_susp = await client.get(
+        "/api/v1/legendarios/base/atual",
+        headers={"X-Forwarded-Host": "inativa.valedasmesas.com"},
+    )
+    assert res_susp.status_code == 403
+    assert res_susp.json()["error"] == "BASE_SUSPENDED"

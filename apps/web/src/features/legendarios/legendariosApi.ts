@@ -65,6 +65,49 @@ export interface LegendariosSliceSettingsResponse {
   is_enabled: boolean;
 }
 
+export interface LegendarioBaseItem {
+  id: string;
+  workspace_id: string;
+  nome: string;
+  slug: string;
+  cidade?: string | null;
+  uf?: string | null;
+  descricao?: string | null;
+  domains: string[];
+  ativo: boolean;
+  is_default: boolean;
+  pessoas_count: number;
+  eventos_count: number;
+  patches_pendentes_count: number;
+}
+
+export interface LegendarioBasesResponse {
+  bases: LegendarioBaseItem[];
+  active_base_id: string;
+}
+
+export interface LegendarioBaseUpsertPayload {
+  nome: string;
+  slug?: string | null;
+  cidade?: string | null;
+  uf?: string | null;
+  descricao?: string | null;
+  domains?: string[];
+  ativo?: boolean;
+  is_default?: boolean;
+}
+
+function buildScopeParams(
+  workspaceSlug?: string,
+  baseId?: string,
+  extra?: Record<string, string>
+): Record<string, string> | undefined {
+  const params: Record<string, string> = { ...(extra || {}) };
+  if (workspaceSlug) params.workspace_slug = workspaceSlug;
+  if (baseId) params.base_id = baseId;
+  return Object.keys(params).length > 0 ? params : undefined;
+}
+
 export const legendariosApi = {
   async getSliceSettings(workspaceId: string): Promise<LegendariosSliceSettingsResponse> {
     const res = await AXIOS_INSTANCE.get<LegendariosSliceSettingsResponse>(
@@ -81,35 +124,75 @@ export const legendariosApi = {
     return res.data;
   },
 
-  async getDashboard(
+  async listBases(workspaceSlug?: string): Promise<LegendarioBasesResponse> {
+    const res = await AXIOS_INSTANCE.get<LegendarioBasesResponse>("/api/v1/legendarios/bases", {
+      params: buildScopeParams(workspaceSlug),
+    });
+    return res.data;
+  },
+
+  async createBase(
+    payload: LegendarioBaseUpsertPayload,
     workspaceSlug?: string
+  ): Promise<{ message: string; base: LegendarioBaseItem }> {
+    const res = await AXIOS_INSTANCE.post<{ message: string; base: LegendarioBaseItem }>(
+      "/api/v1/legendarios/bases",
+      payload,
+      { params: buildScopeParams(workspaceSlug) }
+    );
+    return res.data;
+  },
+
+  async updateBase(
+    baseId: string,
+    payload: LegendarioBaseUpsertPayload,
+    workspaceSlug?: string
+  ): Promise<{ message: string; base: LegendarioBaseItem }> {
+    const res = await AXIOS_INSTANCE.put<{ message: string; base: LegendarioBaseItem }>(
+      `/api/v1/legendarios/bases/${baseId}`,
+      payload,
+      { params: buildScopeParams(workspaceSlug) }
+    );
+    return res.data;
+  },
+
+  async getDashboard(
+    workspaceSlug?: string,
+    baseId?: string
   ): Promise<{ dashboardModules: Record<string, boolean> }> {
     const res = await AXIOS_INSTANCE.get("/api/v1/legendarios/dashboard", {
-      params: workspaceSlug ? { workspace_slug: workspaceSlug } : undefined,
+      params: buildScopeParams(workspaceSlug, baseId),
     });
     return res.data;
   },
 
-  async getReportsSummary(workspaceSlug?: string): Promise<LegendariosReportsSummary> {
+  async getReportsSummary(
+    workspaceSlug?: string,
+    baseId?: string
+  ): Promise<LegendariosReportsSummary> {
     const res = await AXIOS_INSTANCE.get("/api/v1/legendarios/dashboard/relatorios", {
-      params: workspaceSlug ? { workspace_slug: workspaceSlug } : undefined,
+      params: buildScopeParams(workspaceSlug, baseId),
     });
     return res.data;
   },
 
-  async getPatchesPayload(workspaceSlug?: string): Promise<LegendariosPatchesSummaryPayload> {
+  async getPatchesPayload(
+    workspaceSlug?: string,
+    baseId?: string
+  ): Promise<LegendariosPatchesSummaryPayload> {
     const res = await AXIOS_INSTANCE.get("/api/v1/legendarios/dashboard/patches", {
-      params: workspaceSlug ? { workspace_slug: workspaceSlug } : undefined,
+      params: buildScopeParams(workspaceSlug, baseId),
     });
     return res.data;
   },
 
   async searchLegendarios(
     q: string,
-    workspaceSlug?: string
+    workspaceSlug?: string,
+    baseId?: string
   ): Promise<{ results: LegendarioSearchResult[] }> {
     const res = await AXIOS_INSTANCE.get("/api/v1/legendarios/dashboard/legendarios/buscar", {
-      params: workspaceSlug ? { q, workspace_slug: workspaceSlug } : { q },
+      params: buildScopeParams(workspaceSlug, baseId, { q }),
     });
     return res.data;
   },
@@ -117,7 +200,8 @@ export const legendariosApi = {
   async validatePatch(
     tipo: PendingPatchValidation["tipo"],
     targetId: string,
-    workspaceSlug?: string
+    workspaceSlug?: string,
+    baseId?: string
   ): Promise<LegendariosPatchesSummaryPayload & { message?: string }> {
     const res = await AXIOS_INSTANCE.post(
       "/api/v1/legendarios/dashboard/patches/validar",
@@ -126,7 +210,7 @@ export const legendariosApi = {
         target_id: targetId,
       },
       {
-        params: workspaceSlug ? { workspace_slug: workspaceSlug } : undefined,
+        params: buildScopeParams(workspaceSlug, baseId),
       }
     );
     return res.data;

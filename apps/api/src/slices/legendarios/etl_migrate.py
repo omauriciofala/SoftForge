@@ -9,6 +9,7 @@ import os
 import shutil
 import subprocess
 import sys
+import uuid
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -20,6 +21,17 @@ DEFAULT_PG_CONTAINER = "softforge-prod-postgres"
 DEFAULT_VDM_MEDIA_DIR = "/var/repo/dev.valedasmesas.com"
 DEFAULT_SF_UPLOADS_DIR = "/var/repo/dev-sf.redepronta.com/uploads"
 DEFAULT_FALLBACK_OWNER_ID = "f0a5322b-b753-5163-a3be-3a33dfe78df5"
+DEFAULT_TARGET_WORKSPACE_ID = "2946e1ab-12dd-4d46-9404-42a1b086a28a"
+DEFAULT_TARGET_WORKSPACE_SLUG = "rdp"
+DEFAULT_BASE_SLUG = "valedasmesas"
+DEFAULT_BASE_NAME = "Vale das Mesas"
+DEFAULT_BASE_DOMAINS: tuple[str, ...] = (
+    "valedasmesas.com",
+    "app.valedasmesas.com",
+    "dev2.valedasmesas.com",
+    "dev2-valedasmesas.agy1.redepronta.com",
+)
+LEGENDARIOS_GROUP_NAME = "LEGENDÁRIOS"
 LEGENDARIOS_ALLOWED_MODULE = "legendarios"
 
 
@@ -55,7 +67,10 @@ class EtlReport:
     dry_run: bool
     workspace_id: str
     workspace_slug: str
+    base_id: str = ""
+    base_slug: str = DEFAULT_BASE_SLUG
     reconciled_users: dict[str, str] = field(default_factory=dict)
+    reconciled_persons: dict[str, str] = field(default_factory=dict)
     media_total: int = 0
     media_copied: int = 0
     media_already_synced: int = 0
@@ -69,8 +84,12 @@ class EtlReport:
             "dry_run": self.dry_run,
             "workspace_id": self.workspace_id,
             "workspace_slug": self.workspace_slug,
+            "base_id": self.base_id,
+            "base_slug": self.base_slug,
             "reconciled_users_count": len(self.reconciled_users),
             "reconciled_users": self.reconciled_users,
+            "reconciled_persons_count": len(self.reconciled_persons),
+            "reconciled_persons": self.reconciled_persons,
             "media_total": self.media_total,
             "media_copied": self.media_copied,
             "media_already_synced": self.media_already_synced,
@@ -348,13 +367,84 @@ def execute_media_copy(items: list[MediaCopyItem], *, dry_run: bool) -> tuple[in
     return copied, already, missing
 
 
+def build_person_id_map(
+    vdm_persons: list[dict[str, str | None]],
+    user_id_map: dict[str, str],
+    existing_persons: list[dict[str, str | None]],
+) -> tuple[dict[str, str], set[str], int]:
+    """Reconcilia pessoas já existentes no workspace destino (user_id, CPF ou e-mail)."""
+    by_user_id: dict[str, str] = {}
+    by_doc_num: dict[str, str] = {}
+    by_email: dict[str, str] = {}
+    used_slugs: set[str] = set()
+    max_code = 0
+
+    for ep in existing_persons:
+        epid = str(ep.get("id") or "").strip()
+        if not epid:
+            continue
+        ep_uid = str(ep.get("user_id") or "").strip()
+        ep_doc = "".join(ch for ch in str(ep.get("doc_num") or "") if ch.isdigit())
+        ep_email = str(ep.get("ct_main_email") or "").strip().lower()
+        ep_slug = str(ep.get("slug") or "").strip()
+        if ep_uid:
+            by_user_id[ep_uid] = epid
+        if ep_doc:
+            by_doc_num[ep_doc] = epid
+        if ep_email:
+            by_email[ep_email] = epid
+        if ep_slug:
+            used_slugs.add(ep_slug)
+        try:
+            code_val = int(ep.get("code") or 0)
+            if code_val > max_code:
+                max_code = code_val
+        except ValueError:
+            pass
+
+    person_id_map: dict[str, str] = {}
+    for row in vdm_persons:
+        orig_pid = str(row.get("id") or "").strip()
+        if not orig_pid:
+            continue
+        mapped_uid = map_user_id(row.get("user_id"), user_id_map)
+        doc_digits = "".join(ch for ch in str(row.get("doc_num") or "") if ch.isdigit())
+        email = str(row.get("ct_main_email") or "").strip().lower()
+
+        target_pid: str | None = None
+        if mapped_uid and mapped_uid in by_user_id:
+            target_pid = by_user_id[mapped_uid]
+        elif doc_digits and doc_digits in by_doc_num:
+            target_pid = by_doc_num[doc_digits]
+        elif email and email in by_email:
+            target_pid = by_email[email]
+
+        final_pid = target_pid or orig_pid
+        person_id_map[orig_pid] = final_pid
+        if mapped_uid:
+            by_user_id.setdefault(mapped_uid, final_pid)
+        if doc_digits:
+            by_doc_num.setdefault(doc_digits, final_pid)
+        if email:
+            by_email.setdefault(email, final_pid)
+
+    return person_id_map, used_slugs, max_code
+
+
 def generate_migration_sql(
     data: dict[str, list[dict[str, str | None]]],
     existing_pg_users: dict[str, tuple[str, bool]],
     avatar_url_map: dict[str, str],
     file_meta_map: dict[str, tuple[int, str | None]],
+    *,
+    target_workspace_id: str = DEFAULT_TARGET_WORKSPACE_ID,
+    target_workspace_slug: str = DEFAULT_TARGET_WORKSPACE_SLUG,
+    target_base_id: str | None = None,
+    target_group_id: str | None = None,
+    existing_persons: list[dict[str, str | None]] | None = None,
+    base_domains: list[str] | None = None,
 ) -> tuple[str, dict[str, str]]:
-    """Gera script SQL idempotente em transação única para PostgreSQL 16."""
+    """Gera script SQL idempotente em transação única para workspace rdp + Base Vale das Mesas."""
     vdm_users = data["users"]
     user_id_map, users_to_upsert = build_user_id_map(vdm_users, existing_pg_users)
     reconciled_only = {k: v for k, v in user_id_map.items() if k != v}
@@ -362,6 +452,33 @@ def generate_migration_sql(
         (uid for _email, (uid, is_sup) in existing_pg_users.items() if is_sup),
         DEFAULT_FALLBACK_OWNER_ID,
     )
+
+    ws_id = target_workspace_id
+    ws_slug = target_workspace_slug
+    base_id = target_base_id or str(
+        uuid.uuid5(uuid.NAMESPACE_DNS, f"{ws_id}:base:{DEFAULT_BASE_SLUG}")
+    )
+    group_id = target_group_id or str(
+        uuid.uuid5(uuid.NAMESPACE_DNS, f"{ws_id}:group:{LEGENDARIOS_GROUP_NAME}")
+    )
+    domains_list = list(base_domains or DEFAULT_BASE_DOMAINS)
+
+    person_id_map, used_slugs, max_code = build_person_id_map(
+        data["pessoas_persons"],
+        user_id_map,
+        existing_persons or [],
+    )
+    reconciled_person_ids = {
+        orig: tgt for orig, tgt in person_id_map.items() if orig != tgt
+    }
+    existing_person_ids_set = {
+        str(ep.get("id")) for ep in (existing_persons or []) if ep.get("id")
+    }
+    existing_person_user_map: dict[str, str] = {
+        str(ep["id"]): str(ep["user_id"])
+        for ep in (existing_persons or [])
+        if ep.get("id") and ep.get("user_id")
+    }
 
     lines: list[str] = ["BEGIN;"]
 
@@ -400,59 +517,30 @@ def generate_migration_sql(
             "user_id = EXCLUDED.user_id, updated_at = EXCLUDED.updated_at;"
         )
 
-    # 3. workspaces
-    ws_rows = data["workspaces"]
-    ws_id = str(ws_rows[0]["id"]) if ws_rows else "4072af53-1132-592f-9e05-ce92c2fd9758"
-    ws_slug = str(ws_rows[0].get("slug") or "valedasmesas") if ws_rows else "valedasmesas"
-    for row in ws_rows:
-        owner_uid = map_user_id(row.get("owner_id"), user_id_map) or fallback_owner_uid
-        lines.append(
-            "INSERT INTO workspaces (id, name, slug, owner_id, created_at, updated_at) VALUES ("
-            f"{sql_str(row['id'])}::uuid, {sql_str(row.get('name') or 'Vale das Mesas')}, "
-            f"{sql_str(row.get('slug') or 'valedasmesas')}, {sql_str(owner_uid)}::uuid, "
-            f"{sql_ts(row.get('created_at'), default_now=True)}, {sql_ts(row.get('updated_at'), default_now=True)}"
-            ") ON CONFLICT (id) DO UPDATE SET "
-            "name = EXCLUDED.name, slug = EXCLUDED.slug, owner_id = EXCLUDED.owner_id, updated_at = EXCLUDED.updated_at;"
-        )
-
-    # 4. workspace_members (isolamento estrito em ["legendarios"] para membros não-owner)
-    for row in data["workspace_members"]:
-        mapped_uid = map_user_id(row.get("user_id"), user_id_map)
-        if not mapped_uid:
-            continue
-        role_lower = (row.get("role") or "member").strip().lower()
-        if role_lower not in {"owner", "admin", "member", "viewer"}:
-            role_lower = "member"
-        role_db = role_lower.upper()
-        allowed_sql = "NULL" if role_lower == "owner" else sql_json([LEGENDARIOS_ALLOWED_MODULE])
-        lines.append(
-            "INSERT INTO workspace_members (id, workspace_id, user_id, role, custom_role_key, open_tabs, allowed_modules, "
-            "created_at, updated_at) VALUES ("
-            f"{sql_str(row['id'])}::uuid, {sql_str(row['workspace_id'])}::uuid, {sql_str(mapped_uid)}::uuid, "
-            f"{sql_str(role_db)}, {sql_str(row.get('custom_role_key'))}, '[]'::json, {allowed_sql}, "
-            f"{sql_ts(row.get('created_at'), default_now=True)}, {sql_ts(row.get('updated_at'), default_now=True)}"
-            ") ON CONFLICT (workspace_id, user_id) DO UPDATE SET "
-            "role = EXCLUDED.role, custom_role_key = EXCLUDED.custom_role_key, "
-            "allowed_modules = EXCLUDED.allowed_modules, updated_at = EXCLUDED.updated_at;"
-        )
-
-    # Garante governança do superuser da plataforma SoftForge no workspace valedasmesas
-    for _email, (pg_uid, is_super) in existing_pg_users.items():
-        if is_super:
-            lines.append(
-                "INSERT INTO workspace_members (id, workspace_id, user_id, role, custom_role_key, open_tabs, allowed_modules, "
-                "created_at, updated_at) VALUES ("
-                f"gen_random_uuid(), {sql_str(ws_id)}::uuid, {sql_str(pg_uid)}::uuid, "
-                "'OWNER', 'administrador', '[]'::json, NULL, NOW(), NOW()"
-                ") ON CONFLICT (workspace_id, user_id) DO UPDATE SET role = 'OWNER', allowed_modules = NULL;"
-            )
-
-    # Habilita explicitamente a fatia opt-in legendarios no workspace migrado
+    # 3. Habilita fatia opt-in legendarios no workspace destino (rdp) — SEM criar workspace nem workspace_members!
     lines.append(
         "INSERT INTO workspace_slice_configs (id, workspace_id, slice_id, is_enabled, audit_mutations, "
         "emit_webhooks, custom_params, created_at, updated_at) VALUES ("
         f"gen_random_uuid(), {sql_str(ws_id)}::uuid, 'legendarios', TRUE, TRUE, TRUE, '{{}}'::json, NOW(), NOW()"
         ") ON CONFLICT (workspace_id, slice_id) DO UPDATE SET is_enabled = TRUE, updated_at = NOW();"
+    )
+
+    # 4. Grupo LEGENDÁRIOS em pessoas_groups e Base Vale das Mesas em legendarios_bases
+    lines.append(
+        "INSERT INTO pessoas_groups (id, workspace_id, name, description, color, status, is_trashed, "
+        "created_at, updated_at) VALUES ("
+        f"{sql_str(group_id)}::uuid, {sql_str(ws_id)}::uuid, {sql_str(LEGENDARIOS_GROUP_NAME)}, "
+        "'Integrantes e senderistas do movimento Legendários', '#ea580c', TRUE, FALSE, NOW(), NOW()"
+        ") ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, status = TRUE, is_trashed = FALSE, updated_at = NOW();"
+    )
+    lines.append(
+        "INSERT INTO legendarios_bases (id, workspace_id, nome, slug, cidade, uf, descricao, domains, "
+        "ativo, is_default, created_at, updated_at) VALUES ("
+        f"{sql_str(base_id)}::uuid, {sql_str(ws_id)}::uuid, {sql_str(DEFAULT_BASE_NAME)}, "
+        f"{sql_str(DEFAULT_BASE_SLUG)}, 'Ipatinga', 'MG', 'Base regional Vale das Mesas', "
+        f"{sql_json(domains_list)}, TRUE, TRUE, NOW(), NOW()"
+        ") ON CONFLICT (workspace_id, slug) DO UPDATE SET "
+        "nome = EXCLUDED.nome, domains = EXCLUDED.domains, ativo = TRUE, is_default = TRUE, updated_at = NOW();"
     )
 
     # 5. legendarios_cidades
@@ -467,15 +555,18 @@ def generate_migration_sql(
             "nome = EXCLUDED.nome, uf = EXCLUDED.uf, codigo_ibge = EXCLUDED.codigo_ibge, updated_at = EXCLUDED.updated_at;"
         )
 
-    # 6. stored_files
+    # 6. stored_files (sempre vinculados ao workspace destino rdp e ws/rdp/legacy/...)
     for row in data["stored_files"]:
         fid = str(row["id"])
-        mapped_uid = map_user_id(row.get("uploaded_by_user_id"), user_id_map)
-        if not mapped_uid:
-            mapped_uid = map_user_id(ws_rows[0].get("owner_id") if ws_rows else None, user_id_map) or fallback_owner_uid
+        mapped_uid = map_user_id(row.get("uploaded_by_user_id"), user_id_map) or fallback_owner_uid
         orig_path = str(row.get("storage_path") or "").lstrip("/")
         dest_rel = f"ws/{ws_slug}/legacy/{orig_path}"
-        size_bytes, checksum = file_meta_map.get(fid, (int(row.get("file_size_bytes") or 0), row.get("checksum_sha256")))
+        entity_id = row.get("entity_id")
+        if entity_id and row.get("entity_type") == "person":
+            entity_id = person_id_map.get(str(entity_id), str(entity_id))
+        size_bytes, checksum = file_meta_map.get(
+            fid, (int(row.get("file_size_bytes") or 0), row.get("checksum_sha256"))
+        )
         meta_obj: dict[str, Any] = {}
         raw_meta = row.get("metadata_json")
         if raw_meta:
@@ -491,61 +582,94 @@ def generate_migration_sql(
             "INSERT INTO stored_files (id, workspace_id, uploaded_by_user_id, scope, code, filename, content_type, "
             "file_size_bytes, storage_backend, storage_path, is_public, entity_type, entity_id, category, description, "
             "tags, metadata_json, checksum_sha256, width, height, storage_tier, pin_local, is_trashed, created_at, updated_at) VALUES ("
-            f"{sql_str(fid)}::uuid, {sql_str(row.get('workspace_id') or ws_id)}::uuid, {sql_str(mapped_uid)}::uuid, "
+            f"{sql_str(fid)}::uuid, {sql_str(ws_id)}::uuid, {sql_str(mapped_uid)}::uuid, "
             f"{sql_str(row.get('scope') or 'shared')}, {sql_str(row.get('code'))}, "
             f"{sql_str(row.get('filename') or 'arquivo')}, {sql_str(row.get('content_type') or 'application/octet-stream')}, "
             f"{size_bytes}, 'local', {sql_str(dest_rel)}, {sql_bool(row.get('is_public'), default=True)}, "
-            f"{sql_str(row.get('entity_type'))}, {sql_str(row.get('entity_id'))}, {sql_str(row.get('category'))}, "
+            f"{sql_str(row.get('entity_type'))}, {sql_str(entity_id)}, {sql_str(row.get('category'))}, "
             f"{sql_str(row.get('description'))}, {sql_json(row.get('tags'), default_obj=[])}, "
             f"{sql_json(meta_obj)}, {sql_str(checksum)}, {sql_int(row.get('width'))}, {sql_int(row.get('height'))}, "
             "'local', TRUE, FALSE, "
             f"{sql_ts(row.get('created_at'), default_now=True)}, {sql_ts(row.get('updated_at'), default_now=True)}"
             ") ON CONFLICT (id) DO UPDATE SET "
+            "workspace_id = EXCLUDED.workspace_id, entity_id = EXCLUDED.entity_id, "
             "storage_path = EXCLUDED.storage_path, file_size_bytes = EXCLUDED.file_size_bytes, "
             "checksum_sha256 = EXCLUDED.checksum_sha256, metadata_json = EXCLUDED.metadata_json, "
             "is_public = EXCLUDED.is_public, updated_at = EXCLUDED.updated_at;"
         )
 
-    # 7. pessoas_persons
+    # 7. pessoas_persons + vínculo obrigatório em pessoas_person_group_links (LEGENDÁRIOS)
+    next_code = max_code + 1
+    seen_target_pids: set[str] = set()
     for row in data["pessoas_persons"]:
-        pid = str(row["id"])
+        orig_pid = str(row["id"])
+        target_pid = person_id_map.get(orig_pid, orig_pid)
+        if target_pid in seen_target_pids:
+            continue
+        seen_target_pids.add(target_pid)
+
         mapped_uid = map_user_id(row.get("user_id"), user_id_map)
-        slug = (row.get("slug") or f"pessoa-{pid[:8]}").strip()[:180]
+        if target_pid in existing_person_ids_set:
+            # Preserva cadastro corporativo já existente em rdp (apenas enriquece campos ausentes)
+            final_uid = existing_person_user_map.get(target_pid) or mapped_uid
+            lines.append(
+                "UPDATE pessoas_persons SET "
+                f"user_id = COALESCE(user_id, {sql_str(final_uid) + '::uuid' if final_uid else 'NULL'}), "
+                f"pf_birth_date = COALESCE(pf_birth_date, {sql_date(row.get('pf_birth_date'))}), "
+                f"ct_mobile_phone = COALESCE(ct_mobile_phone, {sql_str(row.get('ct_mobile_phone'), max_len=40)}), "
+                f"ct_whatsapp_phone = COALESCE(ct_whatsapp_phone, {sql_str(row.get('ct_whatsapp_phone'), max_len=40)}), "
+                f"addr_city = COALESCE(addr_city, {sql_str(row.get('addr_city'), max_len=120)}), "
+                f"addr_state = COALESCE(addr_state, {sql_str(row.get('addr_state'), max_len=10)}), "
+                "updated_at = NOW() "
+                f"WHERE id = {sql_str(target_pid)}::uuid;"
+            )
+        else:
+            raw_slug = (row.get("slug") or f"pessoa-{target_pid[:8]}").strip()[:165]
+            slug = raw_slug if raw_slug not in used_slugs else f"{raw_slug[:150]}-{target_pid[:6]}"
+            used_slugs.add(slug)
+            assigned_code = next_code
+            next_code += 1
+            lines.append(
+                "INSERT INTO pessoas_persons (id, workspace_id, user_id, code, slug, name, profile_name, doc_num, "
+                "person_type, status, register_date, pf_rg, pf_birth_date, pf_gender, ct_main_email, "
+                "ct_mobile_phone, ct_whatsapp_phone, addr_postcode, addr_street, addr_number, addr_complement, "
+                "addr_neighborhood, addr_city, addr_state, addr_ibge_code, is_customer, is_supplier, is_employee, "
+                "is_outsourced, is_seller, is_driver, is_carrier, is_requester, is_user, is_contact, notes, "
+                "is_trashed, deleted_at, deleted_by_name, created_at, updated_at) VALUES ("
+                f"{sql_str(target_pid)}::uuid, {sql_str(ws_id)}::uuid, "
+                f"{sql_str(mapped_uid) + '::uuid' if mapped_uid else 'NULL'}, "
+                f"{assigned_code}, {sql_str(slug)}, {sql_str(row.get('name') or 'SEM NOME', max_len=255)}, "
+                f"{sql_str(row.get('profile_name'), max_len=255)}, {sql_str(row.get('doc_num'), max_len=20)}, "
+                f"{sql_str(row.get('person_type') or 'PF', max_len=10)}, {sql_str(row.get('status') or 'active', max_len=20)}, "
+                f"{sql_date(row.get('register_date'), default_today=True)}, {sql_str(row.get('pf_rg'), max_len=30)}, "
+                f"{sql_date(row.get('pf_birth_date'))}, {sql_str(row.get('pf_gender'), max_len=40)}, "
+                f"{sql_str(row.get('ct_main_email'), max_len=255)}, "
+                f"{sql_str(row.get('ct_mobile_phone'), max_len=40)}, {sql_str(row.get('ct_whatsapp_phone'), max_len=40)}, "
+                f"{sql_str(row.get('addr_postcode'), max_len=20)}, {sql_str(row.get('addr_street'), max_len=255)}, "
+                f"{sql_str(row.get('addr_number'), max_len=40)}, {sql_str(row.get('addr_complement'), max_len=255)}, "
+                f"{sql_str(row.get('addr_neighborhood'), max_len=120)}, {sql_str(row.get('addr_city'), max_len=120)}, "
+                f"{sql_str(row.get('addr_state'), max_len=10)}, {sql_str(row.get('addr_ibge_code'), max_len=20)}, "
+                f"{sql_bool(row.get('is_customer'))}, {sql_bool(row.get('is_supplier'))}, {sql_bool(row.get('is_employee'))}, "
+                f"{sql_bool(row.get('is_outsourced'))}, {sql_bool(row.get('is_seller'))}, {sql_bool(row.get('is_driver'))}, "
+                f"{sql_bool(row.get('is_carrier'))}, {sql_bool(row.get('is_requester'))}, "
+                f"{sql_bool(row.get('is_user'))}, {sql_bool(row.get('is_contact'), default=True)}, {sql_str(row.get('notes'))}, "
+                f"{sql_bool(row.get('is_trashed'))}, {sql_ts(row.get('deleted_at'))}, {sql_str(row.get('deleted_by_name'), max_len=160)}, "
+                f"{sql_ts(row.get('created_at'), default_now=True)}, {sql_ts(row.get('updated_at'), default_now=True)}"
+                ") ON CONFLICT (id) DO UPDATE SET "
+                "user_id = EXCLUDED.user_id, name = EXCLUDED.name, doc_num = EXCLUDED.doc_num, "
+                "pf_birth_date = EXCLUDED.pf_birth_date, ct_main_email = EXCLUDED.ct_main_email, "
+                "ct_mobile_phone = EXCLUDED.ct_mobile_phone, ct_whatsapp_phone = EXCLUDED.ct_whatsapp_phone, "
+                "addr_city = EXCLUDED.addr_city, addr_state = EXCLUDED.addr_state, "
+                "is_trashed = EXCLUDED.is_trashed, updated_at = EXCLUDED.updated_at;"
+            )
+
         lines.append(
-            "INSERT INTO pessoas_persons (id, workspace_id, user_id, code, slug, name, profile_name, doc_num, "
-            "person_type, status, register_date, pf_rg, pf_birth_date, pf_gender, ct_main_email, "
-            "ct_mobile_phone, ct_whatsapp_phone, addr_postcode, addr_street, addr_number, addr_complement, "
-            "addr_neighborhood, addr_city, addr_state, addr_ibge_code, is_customer, is_supplier, is_employee, "
-            "is_outsourced, is_seller, is_driver, is_carrier, is_requester, is_user, is_contact, notes, "
-            "is_trashed, deleted_at, deleted_by_name, created_at, updated_at) VALUES ("
-            f"{sql_str(pid)}::uuid, {sql_str(row['workspace_id'])}::uuid, "
-            f"{sql_str(mapped_uid) + '::uuid' if mapped_uid else 'NULL'}, "
-            f"{sql_int(row.get('code'), default=1)}, {sql_str(slug)}, {sql_str(row.get('name') or 'SEM NOME', max_len=255)}, "
-            f"{sql_str(row.get('profile_name'), max_len=255)}, {sql_str(row.get('doc_num'), max_len=20)}, "
-            f"{sql_str(row.get('person_type') or 'PF', max_len=10)}, {sql_str(row.get('status') or 'active', max_len=20)}, "
-            f"{sql_date(row.get('register_date'), default_today=True)}, {sql_str(row.get('pf_rg'), max_len=30)}, "
-            f"{sql_date(row.get('pf_birth_date'))}, {sql_str(row.get('pf_gender'), max_len=40)}, "
-            f"{sql_str(row.get('ct_main_email'), max_len=255)}, "
-            f"{sql_str(row.get('ct_mobile_phone'), max_len=40)}, {sql_str(row.get('ct_whatsapp_phone'), max_len=40)}, "
-            f"{sql_str(row.get('addr_postcode'), max_len=20)}, {sql_str(row.get('addr_street'), max_len=255)}, "
-            f"{sql_str(row.get('addr_number'), max_len=40)}, {sql_str(row.get('addr_complement'), max_len=255)}, "
-            f"{sql_str(row.get('addr_neighborhood'), max_len=120)}, {sql_str(row.get('addr_city'), max_len=120)}, "
-            f"{sql_str(row.get('addr_state'), max_len=10)}, {sql_str(row.get('addr_ibge_code'), max_len=20)}, "
-            f"{sql_bool(row.get('is_customer'))}, {sql_bool(row.get('is_supplier'))}, {sql_bool(row.get('is_employee'))}, "
-            f"{sql_bool(row.get('is_outsourced'))}, {sql_bool(row.get('is_seller'))}, {sql_bool(row.get('is_driver'))}, "
-            f"{sql_bool(row.get('is_carrier'))}, {sql_bool(row.get('is_requester'))}, "
-            f"{sql_bool(row.get('is_user'))}, {sql_bool(row.get('is_contact'), default=True)}, {sql_str(row.get('notes'))}, "
-            f"{sql_bool(row.get('is_trashed'))}, {sql_ts(row.get('deleted_at'))}, {sql_str(row.get('deleted_by_name'), max_len=160)}, "
-            f"{sql_ts(row.get('created_at'), default_now=True)}, {sql_ts(row.get('updated_at'), default_now=True)}"
-            ") ON CONFLICT (id) DO UPDATE SET "
-            "user_id = EXCLUDED.user_id, name = EXCLUDED.name, doc_num = EXCLUDED.doc_num, "
-            "pf_birth_date = EXCLUDED.pf_birth_date, ct_main_email = EXCLUDED.ct_main_email, "
-            "ct_mobile_phone = EXCLUDED.ct_mobile_phone, ct_whatsapp_phone = EXCLUDED.ct_whatsapp_phone, "
-            "addr_city = EXCLUDED.addr_city, addr_state = EXCLUDED.addr_state, "
-            "is_trashed = EXCLUDED.is_trashed, updated_at = EXCLUDED.updated_at;"
+            "INSERT INTO pessoas_person_group_links (id, workspace_id, person_id, group_id, created_at, updated_at) VALUES ("
+            f"gen_random_uuid(), {sql_str(ws_id)}::uuid, {sql_str(target_pid)}::uuid, {sql_str(group_id)}::uuid, NOW(), NOW()"
+            ") ON CONFLICT (workspace_id, person_id, group_id) DO NOTHING;"
         )
 
-    # 8. legendarios_igrejas
+    # 8. legendarios_igrejas (compartilhadas no workspace rdp)
     for row in data["legendarios_igrejas"]:
         norm = str(row.get("nome_normalizado") or "").strip()
         cid = row.get("cidade_id")
@@ -553,7 +677,7 @@ def generate_migration_sql(
         lines.append(
             "INSERT INTO legendarios_igrejas (id, workspace_id, nome, nome_normalizado, chave_unica, cidade_id, ativo, "
             "created_at, updated_at) VALUES ("
-            f"{sql_str(row['id'])}::uuid, {sql_str(row['workspace_id'])}::uuid, "
+            f"{sql_str(row['id'])}::uuid, {sql_str(ws_id)}::uuid, "
             f"{sql_str(row.get('nome') or '', max_len=180)}, {sql_str(norm, max_len=180)}, "
             f"{sql_str(chave, max_len=220)}, {sql_str(cid) + '::uuid' if cid else 'NULL'}, TRUE, "
             f"{sql_ts(row.get('created_at'), default_now=True)}, {sql_ts(row.get('updated_at'), default_now=True)}"
@@ -562,7 +686,7 @@ def generate_migration_sql(
             "chave_unica = EXCLUDED.chave_unica, cidade_id = EXCLUDED.cidade_id, updated_at = EXCLUDED.updated_at;"
         )
 
-    # 9. legendarios_eventos (pais antes de filhos)
+    # 9. legendarios_eventos (base-scoped)
     sorted_events = sorted(data["legendarios_eventos"], key=lambda r: 1 if r.get("evento_pai_id") else 0)
     for row in sorted_events:
         eid = str(row["id"])
@@ -572,11 +696,11 @@ def generate_migration_sql(
         img_id = row.get("imagem_id")
         pimg_id = row.get("patch_servico_imagem_id")
         lines.append(
-            "INSERT INTO legendarios_eventos (id, workspace_id, numero_top, nome, slug, tipo, sem_numero, recorrente, "
+            "INSERT INTO legendarios_eventos (id, workspace_id, base_id, numero_top, nome, slug, tipo, sem_numero, recorrente, "
             "recorrencia_dia_semana, recorrencia_hora_inicio, recorrencia_duracao_minutos, evento_pai_id, "
             "data_inicio, data_fim, data_evento, capacidade, local, cidade_id, imagem_id, patch_servico_imagem_id, "
             "descricao, created_at, updated_at) VALUES ("
-            f"{sql_str(eid)}::uuid, {sql_str(row['workspace_id'])}::uuid, {sql_int(row.get('numero_top'))}, "
+            f"{sql_str(eid)}::uuid, {sql_str(ws_id)}::uuid, {sql_str(base_id)}::uuid, {sql_int(row.get('numero_top'))}, "
             f"{sql_str(row.get('nome') or '', max_len=255)}, {sql_str(slug, max_len=180)}, "
             f"{sql_str(row.get('tipo') or 'generico', max_len=30)}, {sql_bool(row.get('sem_numero'))}, "
             f"{sql_bool(row.get('recorrente'))}, {sql_int(row.get('recorrencia_dia_semana'))}, "
@@ -590,21 +714,22 @@ def generate_migration_sql(
             f"{sql_str(row.get('descricao'))}, "
             f"{sql_ts(row.get('created_at'), default_now=True)}, {sql_ts(row.get('updated_at'), default_now=True)}"
             ") ON CONFLICT (id) DO UPDATE SET "
-            "numero_top = EXCLUDED.numero_top, nome = EXCLUDED.nome, slug = EXCLUDED.slug, tipo = EXCLUDED.tipo, "
+            "base_id = EXCLUDED.base_id, numero_top = EXCLUDED.numero_top, nome = EXCLUDED.nome, slug = EXCLUDED.slug, tipo = EXCLUDED.tipo, "
             "sem_numero = EXCLUDED.sem_numero, recorrente = EXCLUDED.recorrente, "
             "data_inicio = EXCLUDED.data_inicio, data_fim = EXCLUDED.data_fim, data_evento = EXCLUDED.data_evento, "
             "local = EXCLUDED.local, cidade_id = EXCLUDED.cidade_id, updated_at = EXCLUDED.updated_at;"
         )
 
-    # 10. legendarios_profiles
+    # 10. legendarios_profiles (com base_id preenchido)
     for row in data["legendarios_profiles"]:
         avatar = rewrite_avatar_url(row.get("avatar_url"), avatar_url_map)
         n_val_uid = map_user_id(row.get("numero_patch_validado_por_user_id"), user_id_map)
         t_val_uid = map_user_id(row.get("top_patch_validado_por_user_id"), user_id_map)
         ev_top_id = row.get("evento_top_id")
         igr_id = row.get("igreja_id")
+        target_pid = person_id_map.get(str(row["person_id"]), str(row["person_id"]))
         lines.append(
-            "INSERT INTO legendarios_profiles (id, workspace_id, person_id, papel, avatar_url, numero_id, "
+            "INSERT INTO legendarios_profiles (id, workspace_id, base_id, person_id, papel, avatar_url, numero_id, "
             "numero_patch_origem, numero_patch_validado_em, numero_patch_validado_por_user_id, "
             "evento_top_id, top_patch_origem, top_patch_validado_em, top_patch_validado_por_user_id, "
             "endereco_residencial, comercial_mesmo_residencial, cep_comercial, logradouro_comercial, "
@@ -612,7 +737,7 @@ def generate_migration_sql(
             "endereco_comercial, nome_esposa, telefone_esposa, igreja_id, igreja, lider_espiritual, "
             "contato_lider, pastor_cobertura, contato_pastor, celula, ministerios, cpf_revisao_pendente, "
             "created_at, updated_at) VALUES ("
-            f"{sql_str(row['id'])}::uuid, {sql_str(row['workspace_id'])}::uuid, {sql_str(row['person_id'])}::uuid, "
+            f"{sql_str(row['id'])}::uuid, {sql_str(ws_id)}::uuid, {sql_str(base_id)}::uuid, {sql_str(target_pid)}::uuid, "
             f"{sql_str(row.get('papel') or 'senderista', max_len=40)}, {sql_str(avatar, max_len=500)}, "
             f"{sql_str(row.get('numero_id'), max_len=30)}, {sql_str(row.get('numero_patch_origem'), max_len=20)}, "
             f"{sql_ts(row.get('numero_patch_validado_em'))}, {sql_str(n_val_uid) + '::uuid' if n_val_uid else 'NULL'}, "
@@ -630,57 +755,59 @@ def generate_migration_sql(
             f"{sql_str(row.get('celula'), max_len=120)}, {sql_str(row.get('ministerios'))}, "
             f"{sql_str(row.get('cpf_revisao_pendente'), max_len=255)}, "
             f"{sql_ts(row.get('created_at'), default_now=True)}, {sql_ts(row.get('updated_at'), default_now=True)}"
-            ") ON CONFLICT (id) DO UPDATE SET "
-            "papel = EXCLUDED.papel, avatar_url = EXCLUDED.avatar_url, numero_id = EXCLUDED.numero_id, "
+            ") ON CONFLICT (workspace_id, person_id) DO UPDATE SET "
+            "base_id = EXCLUDED.base_id, papel = EXCLUDED.papel, avatar_url = EXCLUDED.avatar_url, numero_id = EXCLUDED.numero_id, "
             "evento_top_id = EXCLUDED.evento_top_id, igreja_id = EXCLUDED.igreja_id, igreja = EXCLUDED.igreja, "
             "updated_at = EXCLUDED.updated_at;"
         )
 
     # 11. legendarios_eventos_pessoas
     for row in data["legendarios_eventos_pessoas"]:
+        target_pid = person_id_map.get(str(row["person_id"]), str(row["person_id"]))
         lines.append(
             "INSERT INTO legendarios_eventos_pessoas (id, workspace_id, evento_id, person_id, created_at, updated_at) VALUES ("
-            f"{sql_str(row['id'])}::uuid, {sql_str(row['workspace_id'])}::uuid, "
-            f"{sql_str(row['evento_id'])}::uuid, {sql_str(row['person_id'])}::uuid, "
+            f"{sql_str(row['id'])}::uuid, {sql_str(ws_id)}::uuid, "
+            f"{sql_str(row['evento_id'])}::uuid, {sql_str(target_pid)}::uuid, "
             f"{sql_ts(row.get('created_at'), default_now=True)}, {sql_ts(row.get('updated_at'), default_now=True)}"
             ") ON CONFLICT (workspace_id, evento_id, person_id) DO NOTHING;"
         )
 
-    # 12. legendarios_presencas (pais antes de ocorrências filhas, preservando legacy_id)
+    # 12. legendarios_presencas (base-scoped, pais antes de filhas)
     sorted_pres = sorted(data["legendarios_presencas"], key=lambda r: 1 if r.get("presenca_pai_id") else 0)
     for row in sorted_pres:
         pai_id = row.get("presenca_pai_id")
         lines.append(
-            "INSERT INTO legendarios_presencas (id, workspace_id, legacy_id, evento_id, presenca_pai_id, "
+            "INSERT INTO legendarios_presencas (id, workspace_id, base_id, legacy_id, evento_id, presenca_pai_id, "
             "data_referencia, is_open, recorrente, data_inicio, data_fim, observacoes, created_at, updated_at) VALUES ("
-            f"{sql_str(row['id'])}::uuid, {sql_str(row['workspace_id'])}::uuid, {sql_int(row.get('legacy_id'))}, "
+            f"{sql_str(row['id'])}::uuid, {sql_str(ws_id)}::uuid, {sql_str(base_id)}::uuid, {sql_int(row.get('legacy_id'))}, "
             f"{sql_str(row['evento_id'])}::uuid, {sql_str(pai_id) + '::uuid' if pai_id else 'NULL'}, "
             f"{sql_date(row.get('data_referencia'))}, {sql_bool(row.get('status'), default=True)}, "
             f"{sql_bool(row.get('recorrente'))}, {sql_ts(row.get('created_at'))}, "
             f"{sql_ts(row.get('expiracao_data'))}, {sql_str(row.get('descricao'), max_len=255)}, "
             f"{sql_ts(row.get('created_at'), default_now=True)}, {sql_ts(row.get('updated_at'), default_now=True)}"
             ") ON CONFLICT (id) DO UPDATE SET "
-            "legacy_id = EXCLUDED.legacy_id, is_open = EXCLUDED.is_open, "
+            "base_id = EXCLUDED.base_id, legacy_id = EXCLUDED.legacy_id, is_open = EXCLUDED.is_open, "
             "recorrente = EXCLUDED.recorrente, data_fim = EXCLUDED.data_fim, "
             "observacoes = EXCLUDED.observacoes, updated_at = EXCLUDED.updated_at;"
         )
 
     # 13. legendarios_presencas_pessoas
     for row in data["legendarios_presencas_pessoas"]:
+        target_pid = person_id_map.get(str(row["person_id"]), str(row["person_id"]))
         lines.append(
             "INSERT INTO legendarios_presencas_pessoas (id, workspace_id, presenca_id, person_id, created_at, updated_at) VALUES ("
-            f"{sql_str(row['id'])}::uuid, {sql_str(row['workspace_id'])}::uuid, "
-            f"{sql_str(row['presenca_id'])}::uuid, {sql_str(row['person_id'])}::uuid, "
+            f"{sql_str(row['id'])}::uuid, {sql_str(ws_id)}::uuid, "
+            f"{sql_str(row['presenca_id'])}::uuid, {sql_str(target_pid)}::uuid, "
             f"{sql_ts(row.get('created_at'), default_now=True)}, {sql_ts(row.get('updated_at'), default_now=True)}"
             ") ON CONFLICT (workspace_id, presenca_id, person_id) DO NOTHING;"
         )
 
-    # 14. legendarios_setores
+    # 14. legendarios_setores (compartilhados no workspace rdp)
     for row in data["legendarios_setores"]:
         img_id = row.get("imagem_id")
         lines.append(
             "INSERT INTO legendarios_setores (id, workspace_id, nome, nome_normalizado, imagem_id, created_at, updated_at) VALUES ("
-            f"{sql_str(row['id'])}::uuid, {sql_str(row['workspace_id'])}::uuid, "
+            f"{sql_str(row['id'])}::uuid, {sql_str(ws_id)}::uuid, "
             f"{sql_str(row.get('nome') or '', max_len=120)}, {sql_str(row.get('nome_normalizado') or '', max_len=120)}, "
             f"{sql_str(img_id) + '::uuid' if img_id else 'NULL'}, "
             f"{sql_ts(row.get('created_at'), default_now=True)}, {sql_ts(row.get('updated_at'), default_now=True)}"
@@ -693,11 +820,12 @@ def generate_migration_sql(
     for row in data["legendarios_servos"]:
         setor_id = row.get("setor_id")
         val_uid = map_user_id(row.get("validado_por_user_id"), user_id_map)
+        target_pid = person_id_map.get(str(row["person_id"]), str(row["person_id"]))
         lines.append(
             "INSERT INTO legendarios_servos (id, workspace_id, person_id, evento_top_id, setor_id, funcao, "
             "observacoes, origem, validado_em, validado_por_user_id, created_at, updated_at) VALUES ("
-            f"{sql_str(row['id'])}::uuid, {sql_str(row['workspace_id'])}::uuid, "
-            f"{sql_str(row['person_id'])}::uuid, {sql_str(row['evento_top_id'])}::uuid, "
+            f"{sql_str(row['id'])}::uuid, {sql_str(ws_id)}::uuid, "
+            f"{sql_str(target_pid)}::uuid, {sql_str(row['evento_top_id'])}::uuid, "
             f"{sql_str(setor_id) + '::uuid' if setor_id else 'NULL'}, "
             f"{sql_str(row.get('funcao') or 'servo', max_len=30)}, {sql_str(row.get('observacoes'), max_len=255)}, "
             f"{sql_str(row.get('origem') or 'oficial', max_len=20)}, {sql_ts(row.get('validado_em'))}, "
@@ -708,31 +836,32 @@ def generate_migration_sql(
             "origem = EXCLUDED.origem, validado_em = EXCLUDED.validado_em, updated_at = EXCLUDED.updated_at;"
         )
 
-    # 16. legendarios_patches
+    # 16. legendarios_patches (base-scoped)
     for row in data["legendarios_patches"]:
         ev_id = row.get("evento_id")
         img_id = row.get("imagem_id")
         lines.append(
-            "INSERT INTO legendarios_patches (id, workspace_id, nome, nome_normalizado, categoria, descricao, "
+            "INSERT INTO legendarios_patches (id, workspace_id, base_id, nome, nome_normalizado, categoria, descricao, "
             "evento_id, imagem_id, ativo, created_at, updated_at) VALUES ("
-            f"{sql_str(row['id'])}::uuid, {sql_str(row['workspace_id'])}::uuid, "
+            f"{sql_str(row['id'])}::uuid, {sql_str(ws_id)}::uuid, {sql_str(base_id)}::uuid, "
             f"{sql_str(row.get('nome') or '', max_len=140)}, {sql_str(row.get('nome_normalizado') or '', max_len=140)}, "
             f"{sql_str(row.get('categoria') or 'especial', max_len=40)}, {sql_str(row.get('descricao'), max_len=255)}, "
             f"{sql_str(ev_id) + '::uuid' if ev_id else 'NULL'}, {sql_str(img_id) + '::uuid' if img_id else 'NULL'}, "
             f"{sql_bool(row.get('ativo'), default=True)}, "
             f"{sql_ts(row.get('created_at'), default_now=True)}, {sql_ts(row.get('updated_at'), default_now=True)}"
             ") ON CONFLICT (id) DO UPDATE SET "
-            "nome = EXCLUDED.nome, categoria = EXCLUDED.categoria, ativo = EXCLUDED.ativo, updated_at = EXCLUDED.updated_at;"
+            "base_id = EXCLUDED.base_id, nome = EXCLUDED.nome, categoria = EXCLUDED.categoria, ativo = EXCLUDED.ativo, updated_at = EXCLUDED.updated_at;"
         )
 
     # 17. legendarios_patches_pessoas
     for row in data["legendarios_patches_pessoas"]:
         val_uid = map_user_id(row.get("validado_por_user_id"), user_id_map)
+        target_pid = person_id_map.get(str(row["person_id"]), str(row["person_id"]))
         lines.append(
             "INSERT INTO legendarios_patches_pessoas (id, workspace_id, patch_id, person_id, origem, "
             "validado_em, validado_por_user_id, observacoes, created_at, updated_at) VALUES ("
-            f"{sql_str(row['id'])}::uuid, {sql_str(row['workspace_id'])}::uuid, "
-            f"{sql_str(row['patch_id'])}::uuid, {sql_str(row['person_id'])}::uuid, "
+            f"{sql_str(row['id'])}::uuid, {sql_str(ws_id)}::uuid, "
+            f"{sql_str(row['patch_id'])}::uuid, {sql_str(target_pid)}::uuid, "
             f"{sql_str(row.get('origem') or 'autodeclarado', max_len=20)}, {sql_ts(row.get('validado_em'))}, "
             f"{sql_str(val_uid) + '::uuid' if val_uid else 'NULL'}, {sql_str(row.get('observacoes'), max_len=255)}, "
             f"{sql_ts(row.get('created_at'), default_now=True)}, {sql_ts(row.get('updated_at'), default_now=True)}"
@@ -740,13 +869,13 @@ def generate_migration_sql(
             "origem = EXCLUDED.origem, validado_em = EXCLUDED.validado_em, updated_at = EXCLUDED.updated_at;"
         )
 
-    # 18. legendarios_formularios
+    # 18. legendarios_formularios (base-scoped)
     for row in data["legendarios_formularios"]:
         exp_val = int(row.get("expiracao") or 0)
         lines.append(
-            "INSERT INTO legendarios_formularios (id, workspace_id, codigo, slug, tipo, titulo, descricao, "
+            "INSERT INTO legendarios_formularios (id, workspace_id, base_id, codigo, slug, tipo, titulo, descricao, "
             "is_open, data_inicio, data_fim, config_json, created_at, updated_at) VALUES ("
-            f"{sql_str(row['id'])}::uuid, {sql_str(row['workspace_id'])}::uuid, "
+            f"{sql_str(row['id'])}::uuid, {sql_str(ws_id)}::uuid, {sql_str(base_id)}::uuid, "
             f"{sql_str(row.get('codigo'), max_len=40)}, {sql_str(row.get('slug') or 'form', max_len=120)}, "
             f"{sql_str(row.get('tipo') or 'generico', max_len=50)}, {sql_str(row.get('titulo') or '', max_len=180)}, "
             f"{sql_str(row.get('descricao'))}, {sql_bool(row.get('status'), default=True)}, "
@@ -754,7 +883,7 @@ def generate_migration_sql(
             f"{sql_json({'expiracao': exp_val})}, "
             f"{sql_ts(row.get('created_at'), default_now=True)}, {sql_ts(row.get('updated_at'), default_now=True)}"
             ") ON CONFLICT (id) DO UPDATE SET "
-            "slug = EXCLUDED.slug, titulo = EXCLUDED.titulo, is_open = EXCLUDED.is_open, "
+            "base_id = EXCLUDED.base_id, slug = EXCLUDED.slug, titulo = EXCLUDED.titulo, is_open = EXCLUDED.is_open, "
             "data_fim = EXCLUDED.data_fim, config_json = EXCLUDED.config_json, updated_at = EXCLUDED.updated_at;"
         )
 
@@ -762,6 +891,7 @@ def generate_migration_sql(
     for row in data["legendarios_formularios_respostas"]:
         if not row.get("person_id"):
             continue
+        target_pid = person_id_map.get(str(row["person_id"]), str(row["person_id"]))
         resp_payload = {
             "numero_id": row.get("numero_id"),
             "cpf": row.get("cpf"),
@@ -774,51 +904,53 @@ def generate_migration_sql(
         lines.append(
             "INSERT INTO legendarios_formularios_respostas (id, workspace_id, formulario_id, person_id, "
             "respostas_json, created_at, updated_at) VALUES ("
-            f"{sql_str(row['id'])}::uuid, {sql_str(row['workspace_id'])}::uuid, "
-            f"{sql_str(row['formulario_id'])}::uuid, {sql_str(row['person_id'])}::uuid, "
+            f"{sql_str(row['id'])}::uuid, {sql_str(ws_id)}::uuid, "
+            f"{sql_str(row['formulario_id'])}::uuid, {sql_str(target_pid)}::uuid, "
             f"{sql_json(resp_payload)}, "
             f"{sql_ts(row.get('created_at'), default_now=True)}, {sql_ts(row.get('updated_at'), default_now=True)}"
             ") ON CONFLICT (id) DO UPDATE SET "
             "respostas_json = EXCLUDED.respostas_json, updated_at = EXCLUDED.updated_at;"
         )
 
-    # 20. legendarios_missoes
+    # 20. legendarios_missoes (base-scoped)
     for row in data["legendarios_missoes"]:
         lines.append(
-            "INSERT INTO legendarios_missoes (id, workspace_id, nome, descricao, data_inicio, data_fim, status, "
+            "INSERT INTO legendarios_missoes (id, workspace_id, base_id, nome, descricao, data_inicio, data_fim, status, "
             "created_at, updated_at) VALUES ("
-            f"{sql_str(row['id'])}::uuid, {sql_str(row['workspace_id'])}::uuid, "
+            f"{sql_str(row['id'])}::uuid, {sql_str(ws_id)}::uuid, {sql_str(base_id)}::uuid, "
             f"{sql_str(row.get('nome') or '', max_len=180)}, {sql_str(row.get('descricao'))}, "
             f"{sql_date(row.get('data_inicio'))}, {sql_date(row.get('data_fim'))}, "
             f"{sql_str(row.get('status') or 'PLANEJADA', max_len=40)}, "
             f"{sql_ts(row.get('created_at'), default_now=True)}, {sql_ts(row.get('updated_at'), default_now=True)}"
             ") ON CONFLICT (id) DO UPDATE SET "
-            "nome = EXCLUDED.nome, status = EXCLUDED.status, updated_at = EXCLUDED.updated_at;"
+            "base_id = EXCLUDED.base_id, nome = EXCLUDED.nome, status = EXCLUDED.status, updated_at = EXCLUDED.updated_at;"
         )
 
     # 21. legendarios_missoes_pessoas
     for row in data["legendarios_missoes_pessoas"]:
+        target_pid = person_id_map.get(str(row["person_id"]), str(row["person_id"]))
         lines.append(
             "INSERT INTO legendarios_missoes_pessoas (id, workspace_id, missao_id, person_id, created_at, updated_at) VALUES ("
-            f"{sql_str(row['id'])}::uuid, {sql_str(row['workspace_id'])}::uuid, "
-            f"{sql_str(row['missao_id'])}::uuid, {sql_str(row['person_id'])}::uuid, "
+            f"{sql_str(row['id'])}::uuid, {sql_str(ws_id)}::uuid, "
+            f"{sql_str(row['missao_id'])}::uuid, {sql_str(target_pid)}::uuid, "
             f"{sql_ts(row.get('created_at'), default_now=True)}, {sql_ts(row.get('updated_at'), default_now=True)}"
             ") ON CONFLICT (workspace_id, missao_id, person_id) DO NOTHING;"
         )
 
-    # 22. legendarios_configuracoes
+    # 22. legendarios_configuracoes (base-scoped)
     for row in data["legendarios_configuracoes"]:
         chave, val_json = transform_config_row(row)
         lines.append(
-            "INSERT INTO legendarios_configuracoes (id, workspace_id, chave, valor_json, created_at, updated_at) VALUES ("
-            f"{sql_str(row['id'])}::uuid, {sql_str(row['workspace_id'])}::uuid, "
+            "INSERT INTO legendarios_configuracoes (id, workspace_id, base_id, chave, valor_json, created_at, updated_at) VALUES ("
+            f"{sql_str(row['id'])}::uuid, {sql_str(ws_id)}::uuid, {sql_str(base_id)}::uuid, "
             f"{sql_str(chave, max_len=120)}, {sql_json(val_json)}, "
             f"{sql_ts(row.get('created_at'), default_now=True)}, {sql_ts(row.get('updated_at'), default_now=True)}"
-            ") ON CONFLICT (workspace_id, chave) DO UPDATE SET "
+            ") ON CONFLICT (workspace_id, base_id, chave) DO UPDATE SET "
             "valor_json = EXCLUDED.valor_json, updated_at = EXCLUDED.updated_at;"
         )
 
     lines.append("COMMIT;")
+    _ = reconciled_person_ids
     return "\n".join(lines), reconciled_only
 
 
@@ -916,30 +1048,81 @@ def _fetch_existing_pg_users(pg: PostgresConfig) -> dict[str, tuple[str, bool]]:
     return result
 
 
-def _fetch_target_counts(pg: PostgresConfig, ws_id: str) -> dict[str, int]:
+def _fetch_target_workspace_context(
+    pg: PostgresConfig,
+    workspace_slug: str = DEFAULT_TARGET_WORKSPACE_SLUG,
+) -> tuple[str, list[dict[str, str | None]], str | None, str | None]:
+    ws_out = _run_psql(
+        pg,
+        f"SELECT id::text FROM workspaces WHERE slug = {sql_str(workspace_slug)} LIMIT 1;",
+    ).strip()
+    if not ws_out:
+        raise RuntimeError(f"Workspace destino '{workspace_slug}' não encontrado no Postgres.")
+    ws_id = ws_out.splitlines()[0].strip()
+
+    persons_out = _run_psql(
+        pg,
+        f"SELECT id::text, COALESCE(user_id::text, ''), code::text, slug, COALESCE(doc_num, ''), COALESCE(ct_main_email, '') "
+        f"FROM pessoas_persons WHERE workspace_id = '{ws_id}'::uuid;",
+    )
+    existing_persons: list[dict[str, str | None]] = []
+    for line in persons_out.splitlines():
+        parts = line.split("|")
+        if len(parts) == 6:
+            existing_persons.append(
+                {
+                    "id": parts[0].strip(),
+                    "user_id": parts[1].strip() or None,
+                    "code": parts[2].strip(),
+                    "slug": parts[3].strip(),
+                    "doc_num": parts[4].strip() or None,
+                    "ct_main_email": parts[5].strip() or None,
+                }
+            )
+
+    group_out = _run_psql(
+        pg,
+        f"SELECT id::text FROM pessoas_groups WHERE workspace_id = '{ws_id}'::uuid "
+        "AND UPPER(name) IN ('LEGENDÁRIOS', 'LEGENDARIOS') ORDER BY created_at ASC LIMIT 1;",
+    ).strip()
+    group_id = group_out.splitlines()[0].strip() if group_out else None
+
+    base_out = _run_psql(
+        pg,
+        f"SELECT id::text FROM legendarios_bases WHERE workspace_id = '{ws_id}'::uuid "
+        f"AND slug = {sql_str(DEFAULT_BASE_SLUG)} LIMIT 1;",
+    ).strip()
+    base_id = base_out.splitlines()[0].strip() if base_out else None
+
+    return ws_id, existing_persons, base_id, group_id
+
+
+def _fetch_target_counts(
+    pg: PostgresConfig,
+    ws_id: str,
+    base_id: str,
+    group_id: str,
+) -> dict[str, int]:
     sql = f"""
-    SELECT 'users', COUNT(*) FROM users WHERE id IN (SELECT user_id FROM workspace_members WHERE workspace_id = '{ws_id}'::uuid);
-    SELECT 'oauth_accounts', COUNT(*) FROM oauth_accounts WHERE user_id IN (SELECT user_id FROM workspace_members WHERE workspace_id = '{ws_id}'::uuid);
     SELECT 'workspaces', COUNT(*) FROM workspaces WHERE id = '{ws_id}'::uuid;
-    SELECT 'workspace_members', COUNT(*) FROM workspace_members WHERE workspace_id = '{ws_id}'::uuid;
     SELECT 'cidades', COUNT(*) FROM legendarios_cidades;
-    SELECT 'stored_files', COUNT(*) FROM stored_files WHERE workspace_id = '{ws_id}'::uuid;
-    SELECT 'pessoas_persons', COUNT(*) FROM pessoas_persons WHERE workspace_id = '{ws_id}'::uuid;
+    SELECT 'stored_files', COUNT(*) FROM stored_files WHERE workspace_id = '{ws_id}'::uuid AND storage_path LIKE 'ws/{DEFAULT_TARGET_WORKSPACE_SLUG}/legacy/%';
+    SELECT 'pessoas_persons', COUNT(*) FROM pessoas_person_group_links WHERE workspace_id = '{ws_id}'::uuid AND group_id = '{group_id}'::uuid;
     SELECT 'legendarios_igrejas', COUNT(*) FROM legendarios_igrejas WHERE workspace_id = '{ws_id}'::uuid;
-    SELECT 'legendarios_eventos', COUNT(*) FROM legendarios_eventos WHERE workspace_id = '{ws_id}'::uuid;
-    SELECT 'legendarios_profiles', COUNT(*) FROM legendarios_profiles WHERE workspace_id = '{ws_id}'::uuid;
+    SELECT 'legendarios_eventos', COUNT(*) FROM legendarios_eventos WHERE workspace_id = '{ws_id}'::uuid AND base_id = '{base_id}'::uuid;
+    SELECT 'legendarios_profiles', COUNT(*) FROM legendarios_profiles WHERE workspace_id = '{ws_id}'::uuid AND base_id = '{base_id}'::uuid;
     SELECT 'legendarios_eventos_pessoas', COUNT(*) FROM legendarios_eventos_pessoas WHERE workspace_id = '{ws_id}'::uuid;
-    SELECT 'legendarios_presencas', COUNT(*) FROM legendarios_presencas WHERE workspace_id = '{ws_id}'::uuid;
+    SELECT 'legendarios_presencas', COUNT(*) FROM legendarios_presencas WHERE workspace_id = '{ws_id}'::uuid AND base_id = '{base_id}'::uuid;
     SELECT 'legendarios_presencas_pessoas', COUNT(*) FROM legendarios_presencas_pessoas WHERE workspace_id = '{ws_id}'::uuid;
     SELECT 'legendarios_setores', COUNT(*) FROM legendarios_setores WHERE workspace_id = '{ws_id}'::uuid;
     SELECT 'legendarios_servos', COUNT(*) FROM legendarios_servos WHERE workspace_id = '{ws_id}'::uuid;
-    SELECT 'legendarios_patches', COUNT(*) FROM legendarios_patches WHERE workspace_id = '{ws_id}'::uuid;
+    SELECT 'legendarios_patches', COUNT(*) FROM legendarios_patches WHERE workspace_id = '{ws_id}'::uuid AND base_id = '{base_id}'::uuid;
     SELECT 'legendarios_patches_pessoas', COUNT(*) FROM legendarios_patches_pessoas WHERE workspace_id = '{ws_id}'::uuid;
-    SELECT 'legendarios_formularios', COUNT(*) FROM legendarios_formularios WHERE workspace_id = '{ws_id}'::uuid;
+    SELECT 'legendarios_formularios', COUNT(*) FROM legendarios_formularios WHERE workspace_id = '{ws_id}'::uuid AND base_id = '{base_id}'::uuid;
     SELECT 'legendarios_formularios_respostas', COUNT(*) FROM legendarios_formularios_respostas WHERE workspace_id = '{ws_id}'::uuid;
-    SELECT 'legendarios_missoes', COUNT(*) FROM legendarios_missoes WHERE workspace_id = '{ws_id}'::uuid;
+    SELECT 'legendarios_missoes', COUNT(*) FROM legendarios_missoes WHERE workspace_id = '{ws_id}'::uuid AND base_id = '{base_id}'::uuid;
     SELECT 'legendarios_missoes_pessoas', COUNT(*) FROM legendarios_missoes_pessoas WHERE workspace_id = '{ws_id}'::uuid;
-    SELECT 'legendarios_configuracoes', COUNT(*) FROM legendarios_configuracoes WHERE workspace_id = '{ws_id}'::uuid;
+    SELECT 'legendarios_configuracoes', COUNT(*) FROM legendarios_configuracoes WHERE workspace_id = '{ws_id}'::uuid AND base_id = '{base_id}'::uuid;
     """
     out = _run_psql(pg, sql)
     counts: dict[str, int] = {}
@@ -1054,9 +1237,16 @@ def run_etl(
     for table, cols in SOURCE_TABLE_COLUMNS.items():
         data[table] = _fetch_mysql_table(mysql_cfg, table, cols, schema=mysql_schema)
 
-    ws_row = data["workspaces"][0] if data["workspaces"] else {}
-    ws_id = str(ws_row.get("id") or "4072af53-1132-592f-9e05-ce92c2fd9758")
-    ws_slug = str(ws_row.get("slug") or "valedasmesas")
+    ws_id, existing_persons, existing_base_id, existing_group_id = _fetch_target_workspace_context(
+        pg_cfg, DEFAULT_TARGET_WORKSPACE_SLUG
+    )
+    ws_slug = DEFAULT_TARGET_WORKSPACE_SLUG
+    base_id = existing_base_id or str(
+        uuid.uuid5(uuid.NAMESPACE_DNS, f"{ws_id}:base:{DEFAULT_BASE_SLUG}")
+    )
+    group_id = existing_group_id or str(
+        uuid.uuid5(uuid.NAMESPACE_DNS, f"{ws_id}:group:{LEGENDARIOS_GROUP_NAME}")
+    )
 
     media_items, avatar_url_map, file_meta_map = prepare_media_plan(
         data["stored_files"],
@@ -1067,11 +1257,22 @@ def run_etl(
     copied, already, missing = execute_media_copy(media_items, dry_run=dry_run)
 
     existing_pg_users = _fetch_existing_pg_users(pg_cfg)
+    user_id_map_preview, _ = build_user_id_map(data["users"], existing_pg_users)
+    person_id_map_preview, _slugs, _mc = build_person_id_map(
+        data["pessoas_persons"],
+        user_id_map_preview,
+        existing_persons,
+    )
     sql_script, reconciled_users = generate_migration_sql(
         data,
         existing_pg_users,
         avatar_url_map,
         file_meta_map,
+        target_workspace_id=ws_id,
+        target_workspace_slug=ws_slug,
+        target_base_id=base_id,
+        target_group_id=group_id,
+        existing_persons=existing_persons,
     )
 
     source_counts = {table: len(rows) for table, rows in data.items()}
@@ -1079,7 +1280,10 @@ def run_etl(
         dry_run=dry_run,
         workspace_id=ws_id,
         workspace_slug=ws_slug,
-        reconciled_users=reconciled_only if (reconciled_only := reconciled_users) else {},
+        base_id=base_id,
+        base_slug=DEFAULT_BASE_SLUG,
+        reconciled_users=reconciled_users,
+        reconciled_persons={k: v for k, v in person_id_map_preview.items() if k != v},
         media_total=len(media_items),
         media_copied=copied,
         media_already_synced=already,
@@ -1091,28 +1295,14 @@ def run_etl(
         return report
 
     _run_psql(pg_cfg, sql_script)
-    target_counts = _fetch_target_counts(pg_cfg, ws_id)
+    target_counts = _fetch_target_counts(pg_cfg, ws_id, base_id, group_id)
     report.target_counts = target_counts
 
-    vdm_emails = {
-        str(r.get("email") or "").strip().lower()
-        for r in data["users"]
-        if str(r.get("email") or "").strip()
-    }
-    extra_superusers = sum(
-        1
-        for email, (_uid, is_sup) in existing_pg_users.items()
-        if is_sup and email not in vdm_emails
-    )
-
     for table, src_cnt in source_counts.items():
+        if table in {"users", "oauth_accounts", "workspace_members", "workspaces"}:
+            continue
         tgt_cnt = target_counts.get(table, -1)
-        if table in {"users", "workspace_members"}:
-            if tgt_cnt != src_cnt + extra_superusers:
-                report.mismatches.append(
-                    f"{table}: origem={src_cnt} (+{extra_superusers} superuser) != destino={tgt_cnt}"
-                )
-        elif tgt_cnt != src_cnt:
+        if tgt_cnt != src_cnt:
             report.mismatches.append(f"{table}: origem={src_cnt} != destino={tgt_cnt}")
 
     return report
