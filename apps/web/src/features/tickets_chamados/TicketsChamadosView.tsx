@@ -81,8 +81,6 @@ export function TicketsChamadosView() {
   const [customerPersonId, setCustomerPersonId] = useState("");
   const [requesterPersonId, setRequesterPersonId] = useState("");
   const [assignedPersonId, setAssignedPersonId] = useState("");
-  const [popADepotId, setPopADepotId] = useState("");
-  const [popBDepotId, setPopBDepotId] = useState("");
   const [popAPointId, setPopAPointId] = useState("");
   const [popBPointId, setPopBPointId] = useState("");
   const [city, setCity] = useState("");
@@ -115,6 +113,7 @@ export function TicketsChamadosView() {
   const [serviceModalOpen, setServiceModalOpen] = useState(false);
   const [editingService, setEditingService] = useState<TicketsAppliedService | null>(null);
   const [svcLpuId, setSvcLpuId] = useState("");
+  const [svcTechnicianPersonId, setSvcTechnicianPersonId] = useState("");
   const [svcCode, setSvcCode] = useState("");
   const [svcDescription, setSvcDescription] = useState("");
   const [svcQuantity, setSvcQuantity] = useState("1");
@@ -200,17 +199,6 @@ export function TicketsChamadosView() {
     }));
   }, [data?.persons, requesterPersonId]);
 
-  const { availableDepots, isDepotsFilteredByRequester } = useMemo(() => {
-    const allDepots = data?.depots || [];
-    if (!requesterPersonId) {
-      return { availableDepots: allDepots, isDepotsFilteredByRequester: false };
-    }
-    const allowed = allDepots.filter(
-      (d) => d.requester_person_id === requesterPersonId || !d.requester_person_id
-    );
-    return { availableDepots: allowed, isDepotsFilteredByRequester: true };
-  }, [data?.depots, requesterPersonId]);
-
   const availablePopPoints = useMemo(() => {
     const allPoints = data?.pop_points || [];
     if (!requesterPersonId) {
@@ -228,19 +216,6 @@ export function TicketsChamadosView() {
   const handleRequesterChange = (nextRequesterId: string) => {
     setRequesterPersonId(nextRequesterId);
     setFormError(null);
-    const allDepots = data?.depots || [];
-    const nextValidDepots = nextRequesterId
-      ? allDepots.filter(
-          (d) => d.requester_person_id === nextRequesterId || !d.requester_person_id
-        )
-      : allDepots;
-    const validIds = new Set(nextValidDepots.map((d) => d.id));
-    if (popADepotId && !validIds.has(popADepotId)) {
-      setPopADepotId("");
-    }
-    if (popBDepotId && !validIds.has(popBDepotId)) {
-      setPopBDepotId("");
-    }
   };
 
   const openCreateModal = () => {
@@ -256,8 +231,6 @@ export function TicketsChamadosView() {
     setCustomerPersonId("");
     setRequesterPersonId("");
     setAssignedPersonId("");
-    setPopADepotId("");
-    setPopBDepotId("");
     setPopAPointId("");
     setPopBPointId("");
     setCity("Belo Horizonte");
@@ -291,8 +264,6 @@ export function TicketsChamadosView() {
     setCustomerPersonId(item.customer_person_id || "");
     setRequesterPersonId(item.requester_person_id || "");
     setAssignedPersonId(item.assigned_person_id || "");
-    setPopADepotId(item.pop_a_depot_id || "");
-    setPopBDepotId(item.pop_b_depot_id || "");
     setPopAPointId(item.pop_a_point_id || "");
     setPopBPointId(item.pop_b_point_id || "");
     setCity(item.city || "");
@@ -339,8 +310,6 @@ export function TicketsChamadosView() {
         customer_person_id: customerPersonId || null,
         requester_person_id: requesterPersonId || null,
         assigned_person_id: assignedPersonId || null,
-        pop_a_depot_id: popADepotId || null,
-        pop_b_depot_id: popBDepotId || null,
         pop_a_point_id: popAPointId || null,
         pop_b_point_id: popBPointId || null,
         city: city.trim() || null,
@@ -387,7 +356,7 @@ export function TicketsChamadosView() {
       description: item.description,
       priority: item.priority,
       technician_person_id: item.assigned_person_id,
-      depot_id: item.pop_a_depot_id,
+      depot_id: null,
       segment_id: item.segment_id,
       city: item.city,
       state: item.state,
@@ -496,6 +465,7 @@ export function TicketsChamadosView() {
   const openAddServiceModal = () => {
     setEditingService(null);
     setSvcLpuId("");
+    setSvcTechnicianPersonId("");
     setSvcCode("");
     setSvcDescription("");
     setSvcQuantity("1");
@@ -510,6 +480,7 @@ export function TicketsChamadosView() {
   const openEditServiceModal = (srv: TicketsAppliedService) => {
     setEditingService(srv);
     setSvcLpuId(srv.service_id || "");
+    setSvcTechnicianPersonId(srv.technician_person_id || "");
     setSvcCode(srv.service_code || "");
     setSvcDescription(srv.service_description);
     setSvcQuantity(String(srv.quantity));
@@ -558,6 +529,7 @@ export function TicketsChamadosView() {
     try {
       const payload = {
         service_id: svcLpuId || null,
+        technician_person_id: svcTechnicianPersonId || null,
         service_code: svcCode.trim() || null,
         service_description: svcDescription.trim() || null,
         quantity: qty,
@@ -1220,51 +1192,6 @@ export function TicketsChamadosView() {
                       activeTab === "FACILIDADES" ? "" : "invisible pointer-events-none select-none"
                     }`}
                   >
-                    {isDepotsFilteredByRequester && (
-                      <div className="text-[11px] text-muted-foreground rounded-md border border-border/70 bg-muted/20 px-3 py-1.5">
-                        Exibindo depósitos/POPs vinculados ao Solicitante selecionado e depósitos globais.
-                      </div>
-                    )}
-
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      <div>
-                        <label className="text-xs font-normal text-muted-foreground block mb-1">
-                          Site / POP Ponta A (Suprimentos)
-                        </label>
-                        <SearchableSelect
-                          value={popADepotId}
-                          onChange={(v) => setPopADepotId(v)}
-                          options={[
-                            { value: "", label: "Nenhum POP selecionado" },
-                            ...availableDepots.map((d) => ({
-                              value: d.id,
-                              label: d.name,
-                              subtitle: d.subtitle || undefined,
-                            })),
-                          ]}
-                          placeholder="Selecione o POP Ponta A..."
-                        />
-                      </div>
-                      <div>
-                        <label className="text-xs font-normal text-muted-foreground block mb-1">
-                          Site / POP Ponta B (Suprimentos)
-                        </label>
-                        <SearchableSelect
-                          value={popBDepotId}
-                          onChange={(v) => setPopBDepotId(v)}
-                          options={[
-                            { value: "", label: "Nenhum POP selecionado" },
-                            ...availableDepots.map((d) => ({
-                              value: d.id,
-                              label: d.name,
-                              subtitle: d.subtitle || undefined,
-                            })),
-                          ]}
-                          placeholder="Selecione o POP Ponta B..."
-                        />
-                      </div>
-                    </div>
-
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div>
                         <label className="text-xs font-normal text-muted-foreground block mb-1">
@@ -1773,6 +1700,11 @@ export function TicketsChamadosView() {
                                 {srv.service_description}
                               </div>
                               <div className="flex flex-wrap gap-1.5 mt-0.5">
+                                {srv.technician_name && (
+                                  <StatusBadge variant="neutral">
+                                    Técnico: {srv.technician_name}
+                                  </StatusBadge>
+                                )}
                                 {srv.is_cable_launch && (
                                   <StatusBadge variant="info">Lançamento de Cabo</StatusBadge>
                                 )}
@@ -1906,6 +1838,25 @@ export function TicketsChamadosView() {
                 })),
               ]}
               placeholder="Selecione um serviço LPU..."
+            />
+          </div>
+
+          <div>
+            <label className="text-xs font-normal text-muted-foreground block mb-1">
+              Técnico / Colaborador (Pessoas)
+            </label>
+            <SearchableSelect
+              value={svcTechnicianPersonId}
+              onChange={setSvcTechnicianPersonId}
+              options={[
+                { value: "", label: "Nenhum técnico vinculado" },
+                ...(data?.persons || []).map((p) => ({
+                  value: p.id,
+                  label: p.name,
+                  subtitle: p.subtitle || undefined,
+                })),
+              ]}
+              placeholder="Selecione o técnico executor..."
             />
           </div>
 

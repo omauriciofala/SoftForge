@@ -151,21 +151,15 @@ export const RdoReportDocument: React.FC<RdoReportDocumentProps> = ({ rdo }) => 
           <div>
             <div className="text-[11px] text-muted-foreground">POP Ponta A</div>
             <div className="font-semibold text-foreground">
-              {ticket.pop_a_point_name || ticket.pop_a_name || "—"}
+              {ticket.pop_a_point_name || "—"}
             </div>
-            {ticket.pop_a_point_name && ticket.pop_a_name && (
-              <div className="text-[11px] text-muted-foreground">Depósito: {ticket.pop_a_name}</div>
-            )}
           </div>
 
           <div>
             <div className="text-[11px] text-muted-foreground">POP Ponta B</div>
             <div className="font-semibold text-foreground">
-              {ticket.pop_b_point_name || ticket.pop_b_name || "—"}
+              {ticket.pop_b_point_name || "—"}
             </div>
-            {ticket.pop_b_point_name && ticket.pop_b_name && (
-              <div className="text-[11px] text-muted-foreground">Depósito: {ticket.pop_b_name}</div>
-            )}
           </div>
 
           <div>
@@ -286,6 +280,11 @@ export const RdoReportDocument: React.FC<RdoReportDocumentProps> = ({ rdo }) => 
                     </td>
                     <td className="px-3 py-2">
                       <div className="font-medium text-foreground">{srv.service_description}</div>
+                      {!rdo.is_public_view && srv.technician_name && (
+                        <div className="text-[11px] text-muted-foreground">
+                          Técnico: {srv.technician_name}
+                        </div>
+                      )}
                       {srv.is_cable_launch && (
                         <div className="text-[11px] text-primary">Lançamento de Cabo</div>
                       )}

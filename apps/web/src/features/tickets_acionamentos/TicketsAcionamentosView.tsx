@@ -1144,7 +1144,7 @@ export function TicketsAcionamentosView() {
                             : null);
                         const val = alloc.value ?? alloc.total_value ?? alloc.amount ?? alloc.cost;
                         return (
-                          <tr key={`${alloc.worker_id || alloc.person_id || techName}-${idx}`}>
+                          <tr key={`${alloc.person_id || techName}-${idx}`}>
                             <td className="w-12 px-3 py-2 text-center">
                               <ActionMenu align="left">
                                 <ActionMenuItem

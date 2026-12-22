@@ -85,8 +85,8 @@ export interface TicketsAppliedService {
   ticket_id: string;
   service_id: string | null;
   service_name: string | null;
-  worker_id: string | null;
-  worker_name: string | null;
+  technician_person_id: string | null;
+  technician_name: string | null;
   service_code: string | null;
   service_description: string;
   quantity: number;
@@ -160,10 +160,6 @@ export interface TicketsItem {
   requester_name: string | null;
   assigned_person_id: string | null;
   assigned_name: string | null;
-  pop_a_depot_id: string | null;
-  pop_a_name: string | null;
-  pop_b_depot_id: string | null;
-  pop_b_name: string | null;
   pop_a_point_id: string | null;
   pop_a_point_name: string | null;
   pop_b_point_id: string | null;
@@ -525,7 +521,7 @@ export const ticketsApi = {
     ticketId: string,
     payload: {
       service_id?: string | null;
-      worker_id?: string | null;
+      technician_person_id?: string | null;
       service_code?: string | null;
       service_description?: string | null;
       quantity: number;
@@ -548,7 +544,7 @@ export const ticketsApi = {
     appliedServiceId: string,
     payload: {
       service_id?: string | null;
-      worker_id?: string | null;
+      technician_person_id?: string | null;
       service_code?: string | null;
       service_description?: string | null;
       quantity?: number | null;
