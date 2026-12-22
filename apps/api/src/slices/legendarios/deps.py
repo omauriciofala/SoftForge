@@ -8,7 +8,7 @@ from datetime import date, datetime
 from typing import Annotated
 from zoneinfo import ZoneInfo
 
-from fastapi import Depends, Query
+from fastapi import Depends, Query, Request
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -18,12 +18,13 @@ from src.core.phone_utils import digits_only, normalize_br_phone_canonical
 from src.core.slugs import slugify_kebab, try_parse_uuid
 from src.slices.auth.dependencies import get_current_user, get_optional_current_user
 from src.slices.auth.models import User
-from src.slices.legendarios.auth_service import (
-    DEFAULT_WORKSPACE_SLUG,
-    LEGENDARIOS_ALLOWED_MODULE,
-    resolve_workspace_by_slug,
+from src.slices.legendarios.auth_service import LEGENDARIOS_ALLOWED_MODULE
+from src.slices.legendarios.base_service import (
+    ensure_person_in_legendarios_group,
+    is_person_in_legendarios_group,
+    resolve_legendario_base,
 )
-from src.slices.legendarios.models import LegendarioEvento, LegendarioProfile
+from src.slices.legendarios.models import LegendarioBase, LegendarioEvento, LegendarioProfile
 from src.slices.pessoas.models import PessoasPerson
 from src.slices.workspaces.models import Workspace, WorkspaceMember, WorkspaceRole
 
@@ -60,8 +61,9 @@ class LegendarioActorContext:
     """Contexto resolvido do usuário autenticado dentro do módulo Legendários."""
 
     workspace: Workspace
+    base: LegendarioBase
     user: User
-    member: WorkspaceMember
+    member: WorkspaceMember | None
     person: PessoasPerson
     profile: LegendarioProfile
     papel: str
@@ -70,7 +72,10 @@ class LegendarioActorContext:
     def is_manager(self) -> bool:
         return (
             self.user.is_superuser
-            or self.member.role in {WorkspaceRole.OWNER, WorkspaceRole.ADMIN}
+            or (
+                self.member is not None
+                and self.member.role in {WorkspaceRole.OWNER, WorkspaceRole.ADMIN}
+            )
             or self.papel in VALID_PAPEL_MANAGER
         )
 
@@ -78,7 +83,10 @@ class LegendarioActorContext:
     def is_admin(self) -> bool:
         return (
             self.user.is_superuser
-            or self.member.role in {WorkspaceRole.OWNER, WorkspaceRole.ADMIN}
+            or (
+                self.member is not None
+                and self.member.role in {WorkspaceRole.OWNER, WorkspaceRole.ADMIN}
+            )
             or self.papel in VALID_PAPEL_ADMIN
         )
 
@@ -195,9 +203,19 @@ def normalize_slug(value: str | None, fallback: str = "item") -> str:
 async def _ensure_actor_context(
     session: AsyncSession,
     user: User,
-    workspace_slug: str = DEFAULT_WORKSPACE_SLUG,
+    workspace_slug: str | None = None,
+    *,
+    request: Request | None = None,
+    base_id: uuid.UUID | None = None,
+    base_slug: str | None = None,
 ) -> LegendarioActorContext:
-    ws = await resolve_workspace_by_slug(session, workspace_slug)
+    base, ws = await resolve_legendario_base(
+        session,
+        request=request,
+        base_id=base_id,
+        base_slug=base_slug,
+        workspace_slug=workspace_slug,
+    )
 
     member = (
         await session.execute(
@@ -208,13 +226,6 @@ async def _ensure_actor_context(
         )
     ).scalar_one_or_none()
 
-    if not member and not user.is_superuser:
-        raise AppException(
-            message="Você não possui acesso ao workspace Vale das Mesas.",
-            status_code=403,
-            code="WORKSPACE_ACCESS_DENIED",
-        )
-
     if member and member.role != WorkspaceRole.OWNER and member.allowed_modules is not None:
         if LEGENDARIOS_ALLOWED_MODULE not in member.allowed_modules:
             raise AppException(
@@ -222,16 +233,6 @@ async def _ensure_actor_context(
                 status_code=403,
                 code="MODULE_ACCESS_RESTRICTED",
             )
-
-    if member is None:
-        # Fallback apenas para superuser global sem vínculo explícito
-        member = WorkspaceMember(
-            workspace_id=ws.id,
-            user_id=user.id,
-            role=WorkspaceRole.OWNER,
-            custom_role_key="administrador",
-            allowed_modules=None,
-        )
 
     person = (
         await session.execute(
@@ -244,6 +245,28 @@ async def _ensure_actor_context(
             .limit(1)
         )
     ).scalar_one_or_none()
+
+    profile: LegendarioProfile | None = None
+    in_group = False
+    if person is not None:
+        profile = (
+            await session.execute(
+                select(LegendarioProfile).where(
+                    LegendarioProfile.workspace_id == ws.id,
+                    LegendarioProfile.person_id == person.id,
+                )
+            )
+        ).scalar_one_or_none()
+        if profile is None:
+            in_group = await is_person_in_legendarios_group(session, ws.id, person.id)
+
+    has_portal_access = person is not None and (profile is not None or in_group)
+    if not user.is_superuser and member is None and not has_portal_access:
+        raise AppException(
+            message="Você não possui acesso ao portal Legendários.",
+            status_code=403,
+            code="WORKSPACE_ACCESS_DENIED",
+        )
 
     if person is None:
         max_code = (
@@ -267,32 +290,35 @@ async def _ensure_actor_context(
         )
         session.add(person)
         await session.flush()
+        await ensure_person_in_legendarios_group(session, ws.id, person.id)
 
-    profile = (
-        await session.execute(
-            select(LegendarioProfile).where(
-                LegendarioProfile.workspace_id == ws.id,
-                LegendarioProfile.person_id == person.id,
-            )
-        )
-    ).scalar_one_or_none()
+    is_ws_admin = user.is_superuser or (
+        member is not None and member.role in {WorkspaceRole.OWNER, WorkspaceRole.ADMIN}
+    )
 
     if profile is None:
-        default_papel = "administrador" if member.role in {WorkspaceRole.OWNER, WorkspaceRole.ADMIN} else "senderista"
+        default_papel = "administrador" if is_ws_admin else "senderista"
         profile = LegendarioProfile(
             workspace_id=ws.id,
+            base_id=base.id,
             person_id=person.id,
-            papel=member.custom_role_key or default_papel,
+            papel=(member.custom_role_key if member else None) or default_papel,
         )
         session.add(profile)
         await session.flush()
+        await ensure_person_in_legendarios_group(session, ws.id, person.id)
 
-    papel = (profile.papel or member.custom_role_key or "senderista").strip().lower()
-    if member.role in {WorkspaceRole.OWNER, WorkspaceRole.ADMIN} and papel not in VALID_PAPEL_ADMIN:
+    papel = (
+        profile.papel
+        or (member.custom_role_key if member else None)
+        or "senderista"
+    ).strip().lower()
+    if is_ws_admin and papel not in VALID_PAPEL_ADMIN:
         papel = "administrador"
 
     return LegendarioActorContext(
         workspace=ws,
+        base=base,
         user=user,
         member=member,
         person=person,
@@ -302,24 +328,44 @@ async def _ensure_actor_context(
 
 
 async def require_legendario_authenticated(
+    request: Request,
     current_user: Annotated[User, Depends(get_current_user)],
     session: Annotated[AsyncSession, Depends(get_db)],
-    workspace_slug: str = Query(default=DEFAULT_WORKSPACE_SLUG),
+    base_id: uuid.UUID | None = Query(default=None),
+    base_slug: str | None = Query(default=None),
+    workspace_slug: str | None = Query(default=None),
 ) -> LegendarioActorContext:
     """Exige usuário autenticado pertencente ao módulo Legendários."""
-    return await _ensure_actor_context(session, current_user, workspace_slug)
+    return await _ensure_actor_context(
+        session,
+        current_user,
+        workspace_slug,
+        request=request,
+        base_id=base_id,
+        base_slug=base_slug,
+    )
 
 
 async def get_optional_legendario_actor(
+    request: Request,
     current_user: Annotated[User | None, Depends(get_optional_current_user)],
     session: Annotated[AsyncSession, Depends(get_db)],
-    workspace_slug: str = Query(default=DEFAULT_WORKSPACE_SLUG),
+    base_id: uuid.UUID | None = Query(default=None),
+    base_slug: str | None = Query(default=None),
+    workspace_slug: str | None = Query(default=None),
 ) -> LegendarioActorContext | None:
     """Resolve contexto autenticado quando presente em endpoints híbridos públicos."""
     if current_user is None:
         return None
     try:
-        return await _ensure_actor_context(session, current_user, workspace_slug)
+        return await _ensure_actor_context(
+            session,
+            current_user,
+            workspace_slug,
+            request=request,
+            base_id=base_id,
+            base_slug=base_slug,
+        )
     except AppException:
         return None
 
@@ -331,7 +377,7 @@ async def require_legendario_member(
     if (
         ctx.papel not in VALID_PAPEL_MEMBER
         and not ctx.user.is_superuser
-        and ctx.member.role not in {WorkspaceRole.OWNER, WorkspaceRole.ADMIN}
+        and (ctx.member is None or ctx.member.role not in {WorkspaceRole.OWNER, WorkspaceRole.ADMIN})
     ):
         raise AppException(
             message="Recurso exclusivo para Legendários cadastrados.",

@@ -10,7 +10,9 @@ class CpfCheckRequest(BaseModel):
     """Requisição para checar existência de cadastro pelo CPF."""
 
     cpf: str = Field(min_length=11, max_length=18, description="CPF com ou sem pontuação")
-    workspace_slug: str = Field(default="valedasmesas", max_length=100)
+    workspace_slug: str | None = Field(default=None, max_length=100)
+    base_slug: str | None = Field(default=None, max_length=120)
+    base_id: uuid.UUID | None = None
 
 
 class CpfCheckResponse(BaseModel):
@@ -29,7 +31,9 @@ class CpfLoginRequest(BaseModel):
     cpf: str = Field(min_length=11, max_length=18)
     password: str | None = Field(default=None, min_length=4, max_length=128)
     birth_date: date | None = Field(default=None)
-    workspace_slug: str = Field(default="valedasmesas", max_length=100)
+    workspace_slug: str | None = Field(default=None, max_length=100)
+    base_slug: str | None = Field(default=None, max_length=120)
+    base_id: uuid.UUID | None = None
 
 
 class CpfRegisterRequest(BaseModel):
@@ -42,7 +46,9 @@ class CpfRegisterRequest(BaseModel):
     email: EmailStr | None = None
     password: str | None = Field(default=None, min_length=6, max_length=128)
     numero_id: str | None = Field(default=None, max_length=30)
-    workspace_slug: str = Field(default="valedasmesas", max_length=100)
+    workspace_slug: str | None = Field(default=None, max_length=100)
+    base_slug: str | None = Field(default=None, max_length=120)
+    base_id: uuid.UUID | None = None
 
 
 class LegendarioGoogleLinkRequest(BaseModel):
@@ -53,7 +59,9 @@ class LegendarioGoogleLinkRequest(BaseModel):
     full_name: str = Field(min_length=2, max_length=180)
     avatar_url: str | None = Field(default=None, max_length=500)
     cpf: str | None = Field(default=None, max_length=18)
-    workspace_slug: str = Field(default="valedasmesas", max_length=100)
+    workspace_slug: str | None = Field(default=None, max_length=100)
+    base_slug: str | None = Field(default=None, max_length=120)
+    base_id: uuid.UUID | None = None
 
 
 class LegendarioUserSummary(BaseModel):
@@ -81,6 +89,9 @@ class LegendarioAuthResponse(BaseModel):
     refresh_token: str
     token_type: str = "bearer"
     workspace_id: uuid.UUID
+    base_id: uuid.UUID | None = None
+    base_slug: str | None = None
+    base_name: str | None = None
     user: LegendarioUserSummary
     needs_birthdate_completion: bool = False
 
@@ -89,5 +100,8 @@ class LegendarioMeResponse(BaseModel):
     """Snapshot do usuário Legendário autenticado."""
 
     workspace_id: uuid.UUID
+    base_id: uuid.UUID | None = None
+    base_slug: str | None = None
+    base_name: str | None = None
     user: LegendarioUserSummary
     needs_birthdate_completion: bool = False

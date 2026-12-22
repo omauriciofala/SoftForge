@@ -13,13 +13,13 @@ from src.core.security import get_password_hash
 from src.core.slugs import generate_unique_slug
 from src.slices.auth.models import OAuthAccount, User
 from src.slices.legendarios.auth_service import (
-    ensure_legendario_membership,
     format_numero_legendario,
     is_placeholder_email,
     normalize_cpf,
     placeholder_email_for_uuid,
     verify_legacy_bcrypt_password,
 )
+from src.slices.legendarios.base_service import ensure_person_in_legendarios_group
 from src.slices.legendarios.catalog_service import (
     format_event_schedule_label,
     get_dashboard_modules_visibility,
@@ -494,7 +494,9 @@ async def get_dashboard_summary(
     session: AsyncSession,
     ctx: LegendarioActorContext,
 ) -> dict[str, Any]:
-    modules = await get_dashboard_modules_visibility(session, ctx.workspace.id)
+    modules = await get_dashboard_modules_visibility(
+        session, ctx.workspace.id, base_id=ctx.base.id
+    )
     person_payload = await _hydrate_person_relations(session, ctx.workspace.id, ctx.person, ctx.profile)
     return {
         "user": person_payload,
@@ -777,7 +779,7 @@ async def search_legendarios(
     escaped = raw.replace("%", r"\%").replace("_", r"\_")
     stmt = (
         select(PessoasPerson, LegendarioProfile)
-        .outerjoin(
+        .join(
             LegendarioProfile,
             (LegendarioProfile.person_id == PessoasPerson.id)
             & (LegendarioProfile.workspace_id == ctx.workspace.id),
@@ -957,24 +959,26 @@ async def get_unified_profile(
 async def list_legendarios_admin(
     session: AsyncSession,
     workspace_id: uuid.UUID,
+    *,
+    base_id: uuid.UUID | None = None,
 ) -> dict[str, Any]:
     from src.slices.legendarios.catalog_service import list_igrejas_catalog
 
-    rows = (
-        await session.execute(
-            select(PessoasPerson, LegendarioProfile)
-            .outerjoin(
-                LegendarioProfile,
-                (LegendarioProfile.person_id == PessoasPerson.id)
-                & (LegendarioProfile.workspace_id == workspace_id),
-            )
-            .where(
-                PessoasPerson.workspace_id == workspace_id,
-                PessoasPerson.is_trashed.is_(False),
-            )
-            .order_by(PessoasPerson.name.asc())
+    stmt = (
+        select(PessoasPerson, LegendarioProfile)
+        .join(
+            LegendarioProfile,
+            (LegendarioProfile.person_id == PessoasPerson.id)
+            & (LegendarioProfile.workspace_id == workspace_id),
         )
-    ).all()
+        .where(
+            PessoasPerson.workspace_id == workspace_id,
+            PessoasPerson.is_trashed.is_(False),
+        )
+    )
+    if base_id is not None:
+        stmt = stmt.where(LegendarioProfile.base_id == base_id)
+    rows = (await session.execute(stmt.order_by(PessoasPerson.name.asc()))).all()
 
     igrejas_rows = (
         await session.execute(select(LegendarioIgreja).where(LegendarioIgreja.workspace_id == workspace_id))
@@ -984,11 +988,10 @@ async def list_legendarios_admin(
     cidades_rows = (await session.execute(select(LegendarioCidade))).scalars().all()
     cidades_map = {c.id: c for c in cidades_rows}
 
-    tops_rows = (
-        await session.execute(
-            select(LegendarioEvento).where(LegendarioEvento.workspace_id == workspace_id)
-        )
-    ).scalars().all()
+    tops_stmt = select(LegendarioEvento).where(LegendarioEvento.workspace_id == workspace_id)
+    if base_id is not None:
+        tops_stmt = tops_stmt.where(LegendarioEvento.base_id == base_id)
+    tops_rows = (await session.execute(tops_stmt)).scalars().all()
     events_map = {e.id: e for e in tops_rows}
 
     servos_counts_rows = (
@@ -1038,6 +1041,8 @@ async def create_legendario_admin(
     session: AsyncSession,
     workspace_id: uuid.UUID,
     req: LegendarioAdminUpsertRequest,
+    *,
+    base_id: uuid.UUID | None = None,
 ) -> dict[str, Any]:
     raw_name = clean_display_name(req.name or "LEGENDÁRIO")
     papel = (req.role or "senderista").strip().lower()
@@ -1091,7 +1096,12 @@ async def create_legendario_admin(
     session.add(person)
     await session.flush()
 
-    profile = LegendarioProfile(workspace_id=workspace_id, person_id=person.id, papel=papel)
+    profile = LegendarioProfile(
+        workspace_id=workspace_id,
+        base_id=base_id,
+        person_id=person.id,
+        papel=papel,
+    )
     session.add(profile)
     await session.flush()
 
@@ -1102,8 +1112,7 @@ async def create_legendario_admin(
             session.add(
                 LegendarioEventoPessoa(workspace_id=workspace_id, evento_id=ev_id, person_id=person.id)
             )
-    if user is not None:
-        await ensure_legendario_membership(session, workspace_id, user, profile.papel)
+    await ensure_person_in_legendarios_group(session, workspace_id, person.id)
     await session.flush()
 
     return {

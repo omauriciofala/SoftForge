@@ -195,6 +195,25 @@ describe("Legendários — App Interno e Guarda de Acesso", () => {
       meusPatches: { resumo: { total_patches: 0, total_servicos: 0, total_validados: 0 } },
       gerenciamento: { pendentesValidacao: [] },
     });
+    const spyBases = vi.spyOn(legendariosApi, "listBases").mockResolvedValue({
+      active_base_id: "base-vdm",
+      bases: [
+        {
+          id: "base-vdm",
+          workspace_id: "ws-vdm",
+          nome: "Vale das Mesas",
+          slug: "valedasmesas",
+          cidade: "Ipatinga",
+          uf: "MG",
+          domains: ["valedasmesas.com", "dev2.valedasmesas.com"],
+          ativo: true,
+          is_default: true,
+          pessoas_count: 1667,
+          eventos_count: 22,
+          patches_pendentes_count: 0,
+        },
+      ],
+    });
 
     render(<LegendariosView hideSliceSettings />);
 
@@ -205,9 +224,123 @@ describe("Legendários — App Interno e Guarda de Acesso", () => {
     expect(spyDash).toHaveBeenCalledWith("valedasmesas");
     expect(spyRep).toHaveBeenCalledWith("valedasmesas");
     expect(spyPatches).toHaveBeenCalledWith("valedasmesas");
+    expect(spyBases).toHaveBeenCalledWith("valedasmesas");
     expect(screen.getByText("Legendários — Vale das Mesas")).toBeInTheDocument();
     expect(screen.getByText("22")).toBeInTheDocument();
     expect(screen.getByText("11")).toBeInTheDocument();
+  });
+
+  it("permite alternar Base no seletor e criar nova Base na aba Bases", async () => {
+    mockWorkspaceState.workspaces = [WS_RDP];
+    vi.spyOn(legendariosApi, "getSliceSettings").mockResolvedValue({ is_enabled: true });
+    vi.spyOn(legendariosApi, "getDashboard").mockResolvedValue({ dashboardModules: {} });
+    const spyRep = vi
+      .spyOn(legendariosApi, "getReportsSummary")
+      .mockResolvedValueOnce({
+        totalEventos: 22,
+        totalLegendarios: 1667,
+        totalServos: 11,
+        totalConfirmacoesGeral: 14,
+        totalComIgreja: 500,
+        totalSemIgreja: 1167,
+      })
+      .mockResolvedValueOnce({
+        totalEventos: 3,
+        totalLegendarios: 45,
+        totalServos: 4,
+        totalConfirmacoesGeral: 10,
+        totalComIgreja: 30,
+        totalSemIgreja: 15,
+      });
+    vi.spyOn(legendariosApi, "getPatchesPayload").mockResolvedValue({
+      meusPatches: { resumo: { total_patches: 0, total_servicos: 0, total_validados: 0 } },
+      gerenciamento: { pendentesValidacao: [] },
+    });
+    vi.spyOn(legendariosApi, "listBases").mockResolvedValue({
+      active_base_id: "base-vdm",
+      bases: [
+        {
+          id: "base-vdm",
+          workspace_id: "ws-rdp",
+          nome: "Vale das Mesas",
+          slug: "valedasmesas",
+          cidade: "Ipatinga",
+          uf: "MG",
+          domains: ["dev2.valedasmesas.com"],
+          ativo: true,
+          is_default: true,
+          pessoas_count: 1667,
+          eventos_count: 22,
+          patches_pendentes_count: 0,
+        },
+        {
+          id: "base-bh",
+          workspace_id: "ws-rdp",
+          nome: "Belo Horizonte",
+          slug: "bh",
+          cidade: "Belo Horizonte",
+          uf: "MG",
+          domains: ["bh.valedasmesas.com"],
+          ativo: true,
+          is_default: false,
+          pessoas_count: 45,
+          eventos_count: 3,
+          patches_pendentes_count: 0,
+        },
+      ],
+    });
+    const spyCreateBase = vi.spyOn(legendariosApi, "createBase").mockResolvedValue({
+      message: "Base criada com sucesso!",
+      base: {
+        id: "base-betim",
+        workspace_id: "ws-rdp",
+        nome: "Betim",
+        slug: "betim",
+        cidade: "Betim",
+        uf: "MG",
+        domains: ["betim.valedasmesas.com"],
+        ativo: true,
+        is_default: false,
+        pessoas_count: 0,
+        eventos_count: 0,
+        patches_pendentes_count: 0,
+      },
+    });
+
+    render(<LegendariosView hideSliceSettings />);
+
+    await waitFor(() => {
+      expect(screen.getByText("Legendários — Vale das Mesas")).toBeInTheDocument();
+    });
+
+    const baseSelect = screen.getByLabelText("Selecionar Base Legendários");
+    fireEvent.change(baseSelect, { target: { value: "base-bh" } });
+
+    await waitFor(() => {
+      expect(spyRep).toHaveBeenCalledWith("rdp", "base-bh");
+      expect(screen.getByText("Legendários — Belo Horizonte")).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /Bases/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Nova Base/i }));
+
+    fireEvent.change(screen.getByPlaceholderText("Ex.: Vale das Mesas"), {
+      target: { value: "Betim" },
+    });
+    fireEvent.change(screen.getByPlaceholderText("valedasmesas.com, dev2.valedasmesas.com"), {
+      target: { value: "betim.valedasmesas.com" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /^Salvar$/i }));
+
+    await waitFor(() => {
+      expect(spyCreateBase).toHaveBeenCalledWith(
+        expect.objectContaining({
+          nome: "Betim",
+          domains: ["betim.valedasmesas.com"],
+        }),
+        "rdp"
+      );
+    });
   });
 
   it("exibe estado amigável para owner quando desabilitado, permite ativar e trocar de workspace", async () => {

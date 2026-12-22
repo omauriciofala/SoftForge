@@ -300,6 +300,28 @@ class CensoServosRegistrarRequest(BaseModel):
     atuacoes: list[CensoServoAtuacaoItem] = Field(min_length=1, max_length=20)
 
 
+class LegendarioBaseCreateRequest(BaseModel):
+    nome: str = Field(min_length=2, max_length=180)
+    slug: str | None = Field(default=None, max_length=120)
+    cidade: str | None = Field(default=None, max_length=120)
+    uf: str | None = Field(default=None, max_length=2)
+    descricao: str | None = Field(default=None, max_length=1000)
+    domains: list[str] = Field(default_factory=list)
+    ativo: bool = True
+    is_default: bool = False
+
+
+class LegendarioBaseUpdateRequest(BaseModel):
+    nome: str | None = Field(default=None, min_length=2, max_length=180)
+    slug: str | None = Field(default=None, max_length=120)
+    cidade: str | None = Field(default=None, max_length=120)
+    uf: str | None = Field(default=None, max_length=2)
+    descricao: str | None = Field(default=None, max_length=1000)
+    domains: list[str] | None = None
+    ativo: bool | None = None
+    is_default: bool | None = None
+
+
 class GenericMessageResponse(BaseModel):
     message: str
     data: dict[str, Any] | None = None

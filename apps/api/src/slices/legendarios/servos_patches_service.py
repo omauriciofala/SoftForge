@@ -11,6 +11,7 @@ from src.core.errors import AppException, ForbiddenException, NotFoundException
 from src.core.slugs import generate_unique_slug
 from src.slices.legendarios.auth_service import format_numero_legendario
 from src.slices.legendarios.catalog_service import (
+    _resolve_effective_base_id,
     find_or_create_setor_by_nome,
     list_galeria_imagens,
     list_setores_catalog,
@@ -97,6 +98,8 @@ async def sync_legacy_servos_event(
 async def build_servos_dashboard_payload(
     session: AsyncSession,
     workspace_id: uuid.UUID,
+    *,
+    base_id: uuid.UUID | None = None,
 ) -> dict[str, Any]:
     servos_rows = (
         await session.execute(
@@ -110,7 +113,7 @@ async def build_servos_dashboard_payload(
     all_people = (
         await session.execute(
             select(PessoasPerson, LegendarioProfile)
-            .outerjoin(
+            .join(
                 LegendarioProfile,
                 (LegendarioProfile.person_id == PessoasPerson.id)
                 & (LegendarioProfile.workspace_id == workspace_id),
@@ -123,14 +126,19 @@ async def build_servos_dashboard_payload(
         )
     ).all()
 
+    tops_stmt = select(LegendarioEvento).where(
+        LegendarioEvento.workspace_id == workspace_id,
+        LegendarioEvento.tipo == "top",
+    )
+    if base_id is not None:
+        tops_stmt = tops_stmt.where(LegendarioEvento.base_id == base_id)
     tops = (
         await session.execute(
-            select(LegendarioEvento)
-            .where(
-                LegendarioEvento.workspace_id == workspace_id,
-                LegendarioEvento.tipo == "top",
+            tops_stmt.order_by(
+                LegendarioEvento.sem_numero.asc(),
+                LegendarioEvento.numero_top.desc().nullslast(),
+                LegendarioEvento.nome.asc(),
             )
-            .order_by(LegendarioEvento.sem_numero.asc(), LegendarioEvento.numero_top.desc().nullslast(), LegendarioEvento.nome.asc())
         )
     ).scalars().all()
     tops_map = {t.id: t for t in tops}
@@ -406,15 +414,16 @@ async def delete_servo(
 async def _get_numero_patch_imagem(
     session: AsyncSession,
     workspace_id: uuid.UUID,
+    *,
+    base_id: uuid.UUID | None = None,
 ) -> dict[str, Any] | None:
-    cfg = (
-        await session.execute(
-            select(LegendarioConfiguracao).where(
-                LegendarioConfiguracao.workspace_id == workspace_id,
-                LegendarioConfiguracao.chave == CONFIG_NUMERO_IMAGEM_KEY,
-            )
-        )
-    ).scalar_one_or_none()
+    stmt = select(LegendarioConfiguracao).where(
+        LegendarioConfiguracao.workspace_id == workspace_id,
+        LegendarioConfiguracao.chave == CONFIG_NUMERO_IMAGEM_KEY,
+    )
+    if base_id is not None:
+        stmt = stmt.where(LegendarioConfiguracao.base_id == base_id)
+    cfg = (await session.execute(stmt.limit(1))).scalar_one_or_none()
     if not cfg or not isinstance(cfg.valor_json, dict):
         return None
     raw_id = cfg.valor_json.get("imagem_id")
@@ -439,11 +448,15 @@ async def _set_numero_patch_imagem(
     session: AsyncSession,
     workspace_id: uuid.UUID,
     imagem_id: uuid.UUID | None,
+    *,
+    base_id: uuid.UUID | None = None,
 ) -> None:
+    effective_base_id = await _resolve_effective_base_id(session, workspace_id, base_id)
     cfg = (
         await session.execute(
             select(LegendarioConfiguracao).where(
                 LegendarioConfiguracao.workspace_id == workspace_id,
+                LegendarioConfiguracao.base_id == effective_base_id,
                 LegendarioConfiguracao.chave == CONFIG_NUMERO_IMAGEM_KEY,
             )
         )
@@ -455,6 +468,7 @@ async def _set_numero_patch_imagem(
         session.add(
             LegendarioConfiguracao(
                 workspace_id=workspace_id,
+                base_id=effective_base_id,
                 chave=CONFIG_NUMERO_IMAGEM_KEY,
                 valor_json=val,
             )
@@ -467,6 +481,8 @@ async def _resolve_or_create_top(
     workspace_id: uuid.UUID,
     evento_top_id: uuid.UUID | None,
     novo_top: NovoTopInput | None,
+    *,
+    base_id: uuid.UUID | None = None,
 ) -> LegendarioEvento:
     if evento_top_id is not None:
         top = (
@@ -489,6 +505,7 @@ async def _resolve_or_create_top(
             code="TOP_REQUIRED",
         )
 
+    effective_base_id = await _resolve_effective_base_id(session, workspace_id, base_id)
     sem_num = bool(novo_top.sem_numero)
     num_top = novo_top.numero_top
     local = clean_display_name(novo_top.local)
@@ -508,6 +525,7 @@ async def _resolve_or_create_top(
             await session.execute(
                 select(LegendarioEvento).where(
                     LegendarioEvento.workspace_id == workspace_id,
+                    LegendarioEvento.base_id == effective_base_id,
                     LegendarioEvento.tipo == "top",
                     LegendarioEvento.numero_top == num_top,
                 )
@@ -520,11 +538,15 @@ async def _resolve_or_create_top(
             session,
             LegendarioEvento,
             raw_value=nome,
-            scope_filters=(LegendarioEvento.workspace_id == workspace_id,),
+            scope_filters=(
+                LegendarioEvento.workspace_id == workspace_id,
+                LegendarioEvento.base_id == effective_base_id,
+            ),
             fallback=f"top-{num_top}",
         )
         ev = LegendarioEvento(
             workspace_id=workspace_id,
+            base_id=effective_base_id,
             numero_top=num_top,
             tipo="top",
             sem_numero=False,
@@ -542,6 +564,7 @@ async def _resolve_or_create_top(
         await session.execute(
             select(LegendarioEvento).where(
                 LegendarioEvento.workspace_id == workspace_id,
+                LegendarioEvento.base_id == effective_base_id,
                 LegendarioEvento.tipo == "top",
                 LegendarioEvento.sem_numero.is_(True),
                 func.lower(LegendarioEvento.nome) == nome_in.lower(),
@@ -555,11 +578,15 @@ async def _resolve_or_create_top(
         session,
         LegendarioEvento,
         raw_value=nome_in,
-        scope_filters=(LegendarioEvento.workspace_id == workspace_id,),
+        scope_filters=(
+            LegendarioEvento.workspace_id == workspace_id,
+            LegendarioEvento.base_id == effective_base_id,
+        ),
         fallback="top-especial",
     )
     ev = LegendarioEvento(
         workspace_id=workspace_id,
+        base_id=effective_base_id,
         numero_top=None,
         tipo="top",
         sem_numero=True,
@@ -599,6 +626,8 @@ async def build_patches_for_person(
     session: AsyncSession,
     workspace_id: uuid.UUID,
     person: PessoasPerson,
+    *,
+    base_id: uuid.UUID | None = None,
 ) -> dict[str, Any]:
     profile = (
         await session.execute(
@@ -629,7 +658,7 @@ async def build_patches_for_person(
     ).scalars().all()
     files_url: dict[uuid.UUID, str] = {f.id: build_download_url(f.id, f.checksum_sha256) for f in files_rows}
 
-    numero_img = await _get_numero_patch_imagem(session, workspace_id)
+    numero_img = await _get_numero_patch_imagem(session, workspace_id, base_id=base_id)
     num_ativo = bool(profile and profile.numero_id)
     num_origem = (profile.numero_patch_origem if profile else None) or ("oficial" if num_ativo else None)
     num_validado = num_ativo and bool(
@@ -757,9 +786,10 @@ async def build_patches_for_person(
             }
         )
 
-    outros_catalogo = (
-        await session.execute(select(LegendarioPatch).where(LegendarioPatch.workspace_id == workspace_id))
-    ).scalars().all()
+    outros_stmt = select(LegendarioPatch).where(LegendarioPatch.workspace_id == workspace_id)
+    if base_id is not None:
+        outros_stmt = outros_stmt.where(LegendarioPatch.base_id == base_id)
+    outros_catalogo = (await session.execute(outros_stmt)).scalars().all()
     patches_map = {p.id: p for p in outros_catalogo}
 
     conquistas = (
@@ -850,23 +880,30 @@ async def build_patches_for_person(
 async def _build_pending_validations(
     session: AsyncSession,
     workspace_id: uuid.UUID,
+    *,
+    base_id: uuid.UUID | None = None,
 ) -> list[dict[str, Any]]:
     items: list[dict[str, Any]] = []
-    people_rows = (
-        await session.execute(
-            select(PessoasPerson).where(PessoasPerson.workspace_id == workspace_id, PessoasPerson.is_trashed.is_(False))
+    people_stmt = (
+        select(PessoasPerson, LegendarioProfile)
+        .join(
+            LegendarioProfile,
+            (LegendarioProfile.person_id == PessoasPerson.id)
+            & (LegendarioProfile.workspace_id == workspace_id),
         )
-    ).scalars().all()
-    people_map = {p.id: p for p in people_rows}
-
-    profiles_rows = (
-        await session.execute(select(LegendarioProfile).where(LegendarioProfile.workspace_id == workspace_id))
-    ).scalars().all()
+        .where(PessoasPerson.workspace_id == workspace_id, PessoasPerson.is_trashed.is_(False))
+    )
+    if base_id is not None:
+        people_stmt = people_stmt.where(LegendarioProfile.base_id == base_id)
+    joined_rows = (await session.execute(people_stmt)).all()
+    people_map = {person.id: person for person, _prof in joined_rows}
+    profiles_rows = [prof for _person, prof in joined_rows]
     profile_num_by_person = {p.person_id: p.numero_id for p in profiles_rows}
 
-    events_rows = (
-        await session.execute(select(LegendarioEvento).where(LegendarioEvento.workspace_id == workspace_id))
-    ).scalars().all()
+    ev_stmt = select(LegendarioEvento).where(LegendarioEvento.workspace_id == workspace_id)
+    if base_id is not None:
+        ev_stmt = ev_stmt.where(LegendarioEvento.base_id == base_id)
+    events_rows = (await session.execute(ev_stmt)).scalars().all()
     events_map = {e.id: e for e in events_rows}
 
     setores_rows = (
@@ -874,9 +911,10 @@ async def _build_pending_validations(
     ).scalars().all()
     setores_map = {s.id: s for s in setores_rows}
 
-    patches_rows = (
-        await session.execute(select(LegendarioPatch).where(LegendarioPatch.workspace_id == workspace_id))
-    ).scalars().all()
+    patches_stmt = select(LegendarioPatch).where(LegendarioPatch.workspace_id == workspace_id)
+    if base_id is not None:
+        patches_stmt = patches_stmt.where(LegendarioPatch.base_id == base_id)
+    patches_rows = (await session.execute(patches_stmt)).scalars().all()
     patches_map = {p.id: p for p in patches_rows}
 
     for prof in profiles_rows:
@@ -982,15 +1020,20 @@ async def build_patches_app_payload(
     workspace_id: uuid.UUID,
     person: PessoasPerson,
     include_admin: bool,
+    *,
+    base_id: uuid.UUID | None = None,
 ) -> dict[str, Any]:
-    meus = await build_patches_for_person(session, workspace_id, person)
-    numero_img = await _get_numero_patch_imagem(session, workspace_id)
+    meus = await build_patches_for_person(session, workspace_id, person, base_id=base_id)
+    numero_img = await _get_numero_patch_imagem(session, workspace_id, base_id=base_id)
 
+    tops_stmt = select(LegendarioEvento).where(
+        LegendarioEvento.workspace_id == workspace_id, LegendarioEvento.tipo == "top"
+    )
+    if base_id is not None:
+        tops_stmt = tops_stmt.where(LegendarioEvento.base_id == base_id)
     tops = (
         await session.execute(
-            select(LegendarioEvento)
-            .where(LegendarioEvento.workspace_id == workspace_id, LegendarioEvento.tipo == "top")
-            .order_by(LegendarioEvento.sem_numero.asc(), LegendarioEvento.numero_top.desc().nullslast(), LegendarioEvento.nome.asc())
+            tops_stmt.order_by(LegendarioEvento.sem_numero.asc(), LegendarioEvento.numero_top.desc().nullslast(), LegendarioEvento.nome.asc())
         )
     ).scalars().all()
     setores_catalog = await list_setores_catalog(session, workspace_id)
@@ -999,20 +1042,20 @@ async def build_patches_app_payload(
     ).scalars().all()
     files_url = {f.id: build_download_url(f.id, f.checksum_sha256) for f in files_rows}
 
+    outros_stmt = select(LegendarioPatch).where(LegendarioPatch.workspace_id == workspace_id)
+    if base_id is not None:
+        outros_stmt = outros_stmt.where(LegendarioPatch.base_id == base_id)
     outros_all = (
-        await session.execute(
-            select(LegendarioPatch)
-            .where(LegendarioPatch.workspace_id == workspace_id)
-            .order_by(LegendarioPatch.nome.asc())
-        )
+        await session.execute(outros_stmt.order_by(LegendarioPatch.nome.asc()))
     ).scalars().all()
     conq_pids = {o["patch_id"] for o in meus["outros"]}
 
+    ev_map_stmt = select(LegendarioEvento).where(LegendarioEvento.workspace_id == workspace_id)
+    if base_id is not None:
+        ev_map_stmt = ev_map_stmt.where(LegendarioEvento.base_id == base_id)
     events_map = {
         e.id: e
-        for e in (
-            await session.execute(select(LegendarioEvento).where(LegendarioEvento.workspace_id == workspace_id))
-        ).scalars().all()
+        for e in (await session.execute(ev_map_stmt)).scalars().all()
     }
 
     outros_serialized = [
@@ -1068,7 +1111,9 @@ async def build_patches_app_payload(
             "outrosTodos": outros_serialized,
             "eventosOpcoes": eventos_opcoes,
             "galeriaImagens": await list_galeria_imagens(session, workspace_id),
-            "pendentesValidacao": await _build_pending_validations(session, workspace_id),
+            "pendentesValidacao": await _build_pending_validations(
+                session, workspace_id, base_id=base_id
+            ),
         }
 
     return payload
@@ -1114,7 +1159,9 @@ async def claim_numero_patch(
             ctx.profile.papel = "legendario"
         await session.flush()
 
-    payload = await build_patches_app_payload(session, ctx.workspace.id, ctx.person, ctx.is_manager)
+    payload = await build_patches_app_payload(
+        session, ctx.workspace.id, ctx.person, ctx.is_manager, base_id=ctx.base.id
+    )
     payload["message"] = f"Patch do Número #{num} acionado com sucesso!"
     return payload
 
@@ -1124,7 +1171,9 @@ async def claim_primeiro_top_patch(
     ctx: LegendarioActorContext,
     req: PatchClaimPrimeiroTopRequest,
 ) -> dict[str, Any]:
-    top = await _resolve_or_create_top(session, ctx.workspace.id, req.evento_top_id, req.novo_top)
+    top = await _resolve_or_create_top(
+        session, ctx.workspace.id, req.evento_top_id, req.novo_top, base_id=ctx.base.id
+    )
     if ctx.profile.evento_top_id != top.id:
         ctx.profile.evento_top_id = top.id
         ctx.profile.top_patch_origem = "autodeclarado"
@@ -1151,7 +1200,9 @@ async def claim_primeiro_top_patch(
         )
         await session.flush()
 
-    payload = await build_patches_app_payload(session, ctx.workspace.id, ctx.person, ctx.is_manager)
+    payload = await build_patches_app_payload(
+        session, ctx.workspace.id, ctx.person, ctx.is_manager, base_id=ctx.base.id
+    )
     payload["message"] = f"Patch de 1º TOP ({format_top_label(top, short=True) or top.nome}) acionado com sucesso!"
     return payload
 
@@ -1178,7 +1229,9 @@ async def remove_primeiro_top_patch(
     ctx.profile.top_patch_validado_por_user_id = None
     await session.flush()
 
-    payload = await build_patches_app_payload(session, ctx.workspace.id, ctx.person, ctx.is_manager)
+    payload = await build_patches_app_payload(
+        session, ctx.workspace.id, ctx.person, ctx.is_manager, base_id=ctx.base.id
+    )
     payload["message"] = "Patch de 1º TOP removido da sua coleção."
     return payload
 
@@ -1191,7 +1244,9 @@ async def claim_servico_patch(
     if req.funcao not in FUNCOES_SERVO:
         raise AppException(message="Função inválida.", status_code=422, code="INVALID_FUNCAO")
 
-    top = await _resolve_or_create_top(session, ctx.workspace.id, req.evento_top_id, req.novo_top)
+    top = await _resolve_or_create_top(
+        session, ctx.workspace.id, req.evento_top_id, req.novo_top, base_id=ctx.base.id
+    )
     setor_id = req.setor_id
     if req.novo_setor_nome and req.novo_setor_nome.strip():
         setor = await find_or_create_setor_by_nome(session, ctx.workspace.id, req.novo_setor_nome)
@@ -1226,7 +1281,9 @@ async def claim_servico_patch(
     await session.flush()
     await sync_legacy_servos_event(session, ctx.workspace.id, ctx.person.id, top.id)
 
-    payload = await build_patches_app_payload(session, ctx.workspace.id, ctx.person, ctx.is_manager)
+    payload = await build_patches_app_payload(
+        session, ctx.workspace.id, ctx.person, ctx.is_manager, base_id=ctx.base.id
+    )
     payload["message"] = f"Patch de Serviço em {format_top_label(top, short=True) or top.nome} acionado com sucesso!"
     return payload
 
@@ -1265,7 +1322,9 @@ async def update_servico_patch(
         servo.observacoes = req.observacoes
     await session.flush()
 
-    payload = await build_patches_app_payload(session, ctx.workspace.id, ctx.person, ctx.is_manager)
+    payload = await build_patches_app_payload(
+        session, ctx.workspace.id, ctx.person, ctx.is_manager, base_id=ctx.base.id
+    )
     payload["message"] = "Insígnia e função do serviço atualizadas com sucesso!"
     return payload
 
@@ -1312,7 +1371,9 @@ async def remove_servico_patch(
 
     await session.delete(servo)
     await session.flush()
-    payload = await build_patches_app_payload(session, ctx.workspace.id, ctx.person, ctx.is_manager)
+    payload = await build_patches_app_payload(
+        session, ctx.workspace.id, ctx.person, ctx.is_manager, base_id=ctx.base.id
+    )
     payload["message"] = "Patch de serviço removido da sua coleção."
     return payload
 
@@ -1376,7 +1437,9 @@ async def claim_outro_patch(
             )
             await session.flush()
 
-    payload = await build_patches_app_payload(session, ctx.workspace.id, ctx.person, ctx.is_manager)
+    payload = await build_patches_app_payload(
+        session, ctx.workspace.id, ctx.person, ctx.is_manager, base_id=ctx.base.id
+    )
     payload["message"] = f'Patch "{patch.nome}" acionado com sucesso!'
     return payload
 
@@ -1425,7 +1488,9 @@ async def remove_outro_patch(
     await session.delete(conq)
     await session.flush()
 
-    payload = await build_patches_app_payload(session, ctx.workspace.id, ctx.person, ctx.is_manager)
+    payload = await build_patches_app_payload(
+        session, ctx.workspace.id, ctx.person, ctx.is_manager, base_id=ctx.base.id
+    )
     payload["message"] = f'Patch "{patch.nome}" removido da sua coleção.'
     return payload
 
@@ -1446,6 +1511,7 @@ async def store_patch_catalogo(
         await session.execute(
             select(LegendarioPatch).where(
                 LegendarioPatch.workspace_id == ctx.workspace.id,
+                LegendarioPatch.base_id == ctx.base.id,
                 LegendarioPatch.nome_normalizado == norm,
             )
         )
@@ -1459,6 +1525,7 @@ async def store_patch_catalogo(
 
     patch = LegendarioPatch(
         workspace_id=ctx.workspace.id,
+        base_id=ctx.base.id,
         nome=nome,
         nome_normalizado=norm,
         categoria=req.categoria,
@@ -1470,7 +1537,9 @@ async def store_patch_catalogo(
     session.add(patch)
     await session.flush()
 
-    payload = await build_patches_app_payload(session, ctx.workspace.id, ctx.person, True)
+    payload = await build_patches_app_payload(
+        session, ctx.workspace.id, ctx.person, True, base_id=ctx.base.id
+    )
     payload["message"] = f'Patch "{patch.nome}" adicionado ao catálogo!'
     return payload
 
@@ -1485,6 +1554,7 @@ async def update_patch_catalogo(
         await session.execute(
             select(LegendarioPatch).where(
                 LegendarioPatch.workspace_id == ctx.workspace.id,
+                LegendarioPatch.base_id == ctx.base.id,
                 LegendarioPatch.id == patch_id,
             )
         )
@@ -1501,6 +1571,7 @@ async def update_patch_catalogo(
         await session.execute(
             select(LegendarioPatch).where(
                 LegendarioPatch.workspace_id == ctx.workspace.id,
+                LegendarioPatch.base_id == ctx.base.id,
                 LegendarioPatch.nome_normalizado == norm,
                 LegendarioPatch.id != patch.id,
             )
@@ -1522,7 +1593,9 @@ async def update_patch_catalogo(
     patch.ativo = req.ativo
     await session.flush()
 
-    payload = await build_patches_app_payload(session, ctx.workspace.id, ctx.person, True)
+    payload = await build_patches_app_payload(
+        session, ctx.workspace.id, ctx.person, True, base_id=ctx.base.id
+    )
     payload["message"] = f'Patch "{patch.nome}" atualizado!'
     return payload
 
@@ -1536,6 +1609,7 @@ async def destroy_patch_catalogo(
         await session.execute(
             select(LegendarioPatch).where(
                 LegendarioPatch.workspace_id == ctx.workspace.id,
+                LegendarioPatch.base_id == ctx.base.id,
                 LegendarioPatch.id == patch_id,
             )
         )
@@ -1546,7 +1620,9 @@ async def destroy_patch_catalogo(
     await session.delete(patch)
     await session.flush()
 
-    payload = await build_patches_app_payload(session, ctx.workspace.id, ctx.person, True)
+    payload = await build_patches_app_payload(
+        session, ctx.workspace.id, ctx.person, True, base_id=ctx.base.id
+    )
     payload["message"] = f'Patch "{nome}" excluído do catálogo.'
     return payload
 
@@ -1584,7 +1660,7 @@ async def update_patch_arte(
         imagem_id = stored.id
 
     if req.alvo_tipo == "numero":
-        await _set_numero_patch_imagem(session, ctx.workspace.id, imagem_id)
+        await _set_numero_patch_imagem(session, ctx.workspace.id, imagem_id, base_id=ctx.base.id)
     elif req.alvo_tipo in {"top_montanha", "top_servico"}:
         top = (
             await session.execute(
@@ -1627,7 +1703,9 @@ async def update_patch_arte(
         patch.imagem_id = imagem_id
 
     await session.flush()
-    payload = await build_patches_app_payload(session, ctx.workspace.id, ctx.person, True)
+    payload = await build_patches_app_payload(
+        session, ctx.workspace.id, ctx.person, True, base_id=ctx.base.id
+    )
     payload["message"] = (
         "Arte oficial desvinculada com sucesso." if req.remover else "Arte oficial atualizada com sucesso!"
     )
@@ -1698,6 +1776,8 @@ async def validar_patch(
         reg.validado_por_user_id = ctx.user.id
 
     await session.flush()
-    payload = await build_patches_app_payload(session, ctx.workspace.id, ctx.person, True)
+    payload = await build_patches_app_payload(
+        session, ctx.workspace.id, ctx.person, True, base_id=ctx.base.id
+    )
     payload["message"] = "Patch validado pela coordenação com sucesso!"
     return payload
