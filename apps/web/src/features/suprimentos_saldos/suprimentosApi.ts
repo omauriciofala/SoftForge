@@ -78,6 +78,10 @@ export interface SuprimentosDepot {
   neighborhood: string | null;
   city: string | null;
   state: string | null;
+  reference?: string | null;
+  gps_lat?: string | null;
+  gps_lng?: string | null;
+  ibge_code?: string | null;
   segments: string[];
   is_active: boolean;
   notes: string | null;
@@ -210,6 +214,18 @@ export interface SuprimentosOperation {
   department_id: string | null;
   department_name: string | null;
   document_number: string | null;
+  nf_number?: string | null;
+  nf_date?: string | null;
+  ptr_number?: string | null;
+  int_number?: string | null;
+  protocol_atrix?: string | null;
+  receipt_date?: string | null;
+  driver_person_id?: string | null;
+  driver_person_name?: string | null;
+  driver_description?: string | null;
+  receiver_person_id?: string | null;
+  receiver_person_name?: string | null;
+  receiver_description?: string | null;
   operation_date: string;
   status: string;
   total_items: number;
@@ -328,6 +344,24 @@ export interface SuprimentosInventory {
   updated_at: string;
 }
 
+export interface SuprimentosRfoCheckFollowup {
+  id: string;
+  workspace_id: string;
+  rfo_check_id: string;
+  description: string;
+  author_name: string | null;
+  followup_date: string;
+  legacy_id: number | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface SuprimentosRfoCheckFollowupCreate {
+  description: string;
+  author_name?: string | null;
+  followup_date?: string | null;
+}
+
 export interface SuprimentosRfoCheck {
   id: string;
   workspace_id: string;
@@ -350,7 +384,11 @@ export interface SuprimentosRfoCheck {
   situation: "RECEIVED" | "APPLIED" | "RECONCILED" | "VERIFIED" | "PENDING";
   source_type: "MANUAL" | "UPLOAD" | "APP";
   check_date: string;
+  docnum?: string | null;
+  discharged_at?: string | null;
   notes: string | null;
+  followups_count?: number;
+  followups?: SuprimentosRfoCheckFollowup[];
   created_at: string;
   updated_at: string;
 }
@@ -445,12 +483,52 @@ export async function fetchSuprimentosBootstrap(
   return res.data;
 }
 
+export async function fetchRfoFollowups(
+  wsId: string,
+  rfoId: string
+): Promise<SuprimentosRfoCheckFollowup[]> {
+  const res = await AXIOS_INSTANCE.get<SuprimentosRfoCheckFollowup[]>(
+    `/api/v1/workspaces/${wsId}/suprimentos/rfo-checks/${rfoId}/followups`
+  );
+  return res.data;
+}
+
+export async function createRfoFollowup(
+  wsId: string,
+  rfoId: string,
+  payload: SuprimentosRfoCheckFollowupCreate
+): Promise<SuprimentosRfoCheckFollowup> {
+  const res = await AXIOS_INSTANCE.post<SuprimentosRfoCheckFollowup>(
+    `/api/v1/workspaces/${wsId}/suprimentos/rfo-checks/${rfoId}/followups`,
+    payload
+  );
+  return res.data;
+}
+
+export async function deleteRfoFollowup(
+  wsId: string,
+  rfoId: string,
+  followupId: string
+): Promise<void> {
+  await AXIOS_INSTANCE.delete(
+    `/api/v1/workspaces/${wsId}/suprimentos/rfo-checks/${rfoId}/followups/${followupId}`
+  );
+}
+
 export function isoToBrDate(iso?: string | null): string {
   if (!iso) return "";
   const clean = iso.slice(0, 10);
   const parts = clean.split("-");
   if (parts.length !== 3) return iso;
   return `${parts[2]}/${parts[1]}/${parts[0]}`;
+}
+
+export function isoToBrDateTime(iso?: string | null): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return isoToBrDate(iso);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
 export function brDateToIso(br?: string | null): string | null {

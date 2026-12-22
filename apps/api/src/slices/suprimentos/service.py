@@ -25,6 +25,7 @@ from src.slices.suprimentos.models import (
     SuprimentosOperationItem,
     SuprimentosOperationType,
     SuprimentosRfoCheck,
+    SuprimentosRfoCheckFollowup,
     SuprimentosSerial,
     SuprimentosServiceItem,
     SuprimentosUnit,
@@ -45,6 +46,7 @@ from src.slices.suprimentos.schemas import (
     SuprimentosOverviewKPIs,
     SuprimentosPersonOption,
     SuprimentosRefOption,
+    SuprimentosRfoCheckFollowupRead,
     SuprimentosRfoCheckRead,
     SuprimentosSerialRead,
     SuprimentosServiceRead,
@@ -66,6 +68,12 @@ class SuprimentosService(
     SuprimentosOperationsMixin,
     SuprimentosInventoryMixin,
 ):
+    @staticmethod
+    def _person_display_name(person: PessoasPerson | None) -> str | None:
+        if person is None:
+            return None
+        return (person.profile_name or "").strip() or person.name
+
     def _resolve_depot_requester_info(
         self,
         depot_id: uuid.UUID,
@@ -271,6 +279,18 @@ class SuprimentosService(
                 )
             ).scalars()
         )
+        rfo_followups = list(
+            (
+                await db.execute(
+                    select(SuprimentosRfoCheckFollowup)
+                    .where(SuprimentosRfoCheckFollowup.workspace_id == workspace_id)
+                    .order_by(
+                        SuprimentosRfoCheckFollowup.followup_date.asc(),
+                        SuprimentosRfoCheckFollowup.created_at.asc(),
+                    )
+                )
+            ).scalars()
+        )
         persons = list(
             (
                 await db.execute(
@@ -448,6 +468,10 @@ class SuprimentosService(
                 neighborhood=d.neighborhood,
                 city=d.city,
                 state=d.state,
+                reference=d.reference,
+                gps_lat=d.gps_lat,
+                gps_lng=d.gps_lng,
+                ibge_code=d.ibge_code,
                 segments=list(d.segments or []),
                 is_active=d.is_active,
                 notes=d.notes,
@@ -640,6 +664,22 @@ class SuprimentosService(
                 if op.department_id in dept_map
                 else None,
                 document_number=op.document_number,
+                nf_number=op.nf_number,
+                nf_date=op.nf_date,
+                ptr_number=op.ptr_number,
+                int_number=op.int_number,
+                protocol_atrix=op.protocol_atrix,
+                receipt_date=op.receipt_date,
+                driver_person_id=op.driver_person_id,
+                driver_person_name=self._person_display_name(
+                    person_map.get(op.driver_person_id) if op.driver_person_id else None
+                ),
+                driver_description=op.driver_description,
+                receiver_person_id=op.receiver_person_id,
+                receiver_person_name=self._person_display_name(
+                    person_map.get(op.receiver_person_id) if op.receiver_person_id else None
+                ),
+                receiver_description=op.receiver_description,
                 operation_date=op.operation_date,
                 status=op.status,
                 total_items=op.total_items,
@@ -734,6 +774,12 @@ class SuprimentosService(
                 return unit_map[mat_item.unit_id].symbol
             return "UN"
 
+        followups_by_rfo: dict[uuid.UUID, list[SuprimentosRfoCheckFollowupRead]] = {}
+        for fu in rfo_followups:
+            followups_by_rfo.setdefault(fu.rfo_check_id, []).append(
+                SuprimentosRfoCheckFollowupRead.model_validate(fu)
+            )
+
         rfo_read = [
             SuprimentosRfoCheckRead(
                 id=r.id,
@@ -749,9 +795,9 @@ class SuprimentosService(
                 depot_id=r.depot_id,
                 depot_name=depot_map[r.depot_id].name if r.depot_id in depot_map else None,
                 technician_person_id=r.technician_person_id,
-                technician_person_name=person_map[r.technician_person_id].name
-                if r.technician_person_id in person_map
-                else None,
+                technician_person_name=self._person_display_name(
+                    person_map.get(r.technician_person_id) if r.technician_person_id else None
+                ),
                 department_id=r.department_id,
                 department_name=dept_map[r.department_id].name
                 if r.department_id in dept_map
@@ -763,7 +809,11 @@ class SuprimentosService(
                 situation=r.situation,
                 source_type=r.source_type,
                 check_date=r.check_date,
+                docnum=r.docnum,
+                discharged_at=r.discharged_at,
                 notes=r.notes,
+                followups_count=len(followups_by_rfo.get(r.id, [])),
+                followups=followups_by_rfo.get(r.id, []),
                 created_at=r.created_at,
                 updated_at=r.updated_at,
             )

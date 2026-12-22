@@ -3,7 +3,10 @@ import {
   IconArrowDownLeft,
   IconArrowUpRight,
   IconArrowsLeftRight,
+  IconChevronDown,
+  IconChevronRight,
   IconEye,
+  IconFileText,
   IconPlus,
   IconRefresh,
   IconTrash,
@@ -21,6 +24,7 @@ import { ListingFilters } from "@/components/ui/listing-filters";
 import { ListingHeader } from "@/components/ui/listing-header";
 import { MaskedInput } from "@/components/ui/masked-input";
 import { SearchableSelect } from "@/components/ui/searchable-select";
+import { StatusBadge } from "@/components/ui/status-badge";
 import { EntityAttachments } from "@/features/storage/EntityAttachments";
 import {
   SuprimentosBootstrapResponse,
@@ -64,6 +68,17 @@ export function SuprimentosMovimentacoesView() {
   const [personId, setPersonId] = useState("");
   const [departmentId, setDepartmentId] = useState("");
   const [documentNumber, setDocumentNumber] = useState("");
+  const [logisticsOpen, setLogisticsOpen] = useState(true);
+  const [nfNumber, setNfNumber] = useState("");
+  const [nfDateBr, setNfDateBr] = useState("");
+  const [ptrNumber, setPtrNumber] = useState("");
+  const [intNumber, setIntNumber] = useState("");
+  const [protocolAtrix, setProtocolAtrix] = useState("");
+  const [receiptDateBr, setReceiptDateBr] = useState("");
+  const [driverPersonId, setDriverPersonId] = useState("");
+  const [driverDescription, setDriverDescription] = useState("");
+  const [receiverPersonId, setReceiverPersonId] = useState("");
+  const [receiverDescription, setReceiverDescription] = useState("");
   const [operationDateBr, setOperationDateBr] = useState(() =>
     isoToBrDate(new Date().toISOString().slice(0, 10))
   );
@@ -111,7 +126,13 @@ export function SuprimentosMovimentacoesView() {
       return (
         op.protocol.toLowerCase().includes(q) ||
         (op.document_number || "").toLowerCase().includes(q) ||
+        (op.nf_number || "").toLowerCase().includes(q) ||
+        (op.ptr_number || "").toLowerCase().includes(q) ||
+        (op.int_number || "").toLowerCase().includes(q) ||
+        (op.protocol_atrix || "").toLowerCase().includes(q) ||
         (op.person_name || "").toLowerCase().includes(q) ||
+        (op.driver_person_name || "").toLowerCase().includes(q) ||
+        (op.receiver_person_name || "").toLowerCase().includes(q) ||
         (op.source_depot_name || "").toLowerCase().includes(q) ||
         (op.target_depot_name || "").toLowerCase().includes(q) ||
         op.items.some(
@@ -142,6 +163,17 @@ export function SuprimentosMovimentacoesView() {
     setPersonId("");
     setDepartmentId(departments[0]?.id || "");
     setDocumentNumber("");
+    setLogisticsOpen(true);
+    setNfNumber("");
+    setNfDateBr("");
+    setPtrNumber("");
+    setIntNumber("");
+    setProtocolAtrix("");
+    setReceiptDateBr("");
+    setDriverPersonId("");
+    setDriverDescription("");
+    setReceiverPersonId("");
+    setReceiverDescription("");
     setOperationDateBr(isoToBrDate(new Date().toISOString().slice(0, 10)));
     setNotes("");
     setItems([
@@ -181,6 +213,16 @@ export function SuprimentosMovimentacoesView() {
           person_id: personId || null,
           department_id: departmentId || null,
           document_number: documentNumber.trim() || null,
+          nf_number: nfNumber.trim() || null,
+          nf_date: brDateToIso(nfDateBr),
+          ptr_number: ptrNumber.trim() || null,
+          int_number: intNumber.trim() || null,
+          protocol_atrix: protocolAtrix.trim() || null,
+          receipt_date: brDateToIso(receiptDateBr),
+          driver_person_id: driverPersonId || null,
+          driver_description: driverDescription.trim() || null,
+          receiver_person_id: receiverPersonId || null,
+          receiver_description: receiverDescription.trim() || null,
           operation_date: brDateToIso(operationDateBr) || new Date().toISOString().slice(0, 10),
           notes: notes.trim() || null,
           items: validItems.map((i) => ({
@@ -403,6 +445,22 @@ export function SuprimentosMovimentacoesView() {
                           Doc: {op.document_number}
                         </div>
                       )}
+                      {(op.nf_number || op.ptr_number || op.int_number || op.protocol_atrix) && (
+                        <div className="mt-0.5 flex flex-wrap gap-1 font-sans font-normal">
+                          {op.nf_number && (
+                            <StatusBadge variant="neutral">NF {op.nf_number}</StatusBadge>
+                          )}
+                          {op.ptr_number && (
+                            <StatusBadge variant="info">PTR {op.ptr_number}</StatusBadge>
+                          )}
+                          {op.int_number && (
+                            <StatusBadge variant="info">INT {op.int_number}</StatusBadge>
+                          )}
+                          {op.protocol_atrix && (
+                            <StatusBadge variant="purple">Atrix {op.protocol_atrix}</StatusBadge>
+                          )}
+                        </div>
+                      )}
                     </td>
                     <td className="py-2 px-3 font-mono">{isoToBrDate(op.operation_date)}</td>
                     <td className="py-2 px-3">
@@ -449,7 +507,13 @@ export function SuprimentosMovimentacoesView() {
                       )}
                     </td>
                     <td className="py-2 px-3 text-muted-foreground">
-                      {op.person_name || "—"}
+                      <div>{op.person_name || "—"}</div>
+                      {op.driver_person_name && (
+                        <div className="text-[10px]">Motorista: {op.driver_person_name}</div>
+                      )}
+                      {op.receiver_person_name && (
+                        <div className="text-[10px]">Recebedor: {op.receiver_person_name}</div>
+                      )}
                     </td>
                     <td className="py-2 px-3 text-right font-mono">
                       {formatQty(op.total_quantity)} ({op.total_items})
@@ -585,6 +649,144 @@ export function SuprimentosMovimentacoesView() {
                     placeholder="Ex.: NF-000123 ou OS-9940"
                   />
                 </div>
+              </div>
+
+              {/* Logística & Documentos Fiscais */}
+              <div className="rounded-lg border border-border bg-muted/10">
+                <button
+                  type="button"
+                  onClick={() => setLogisticsOpen((prev) => !prev)}
+                  className="w-full flex items-center justify-between px-3 py-2 text-left text-xs font-semibold text-foreground hover:bg-muted/30 transition-colors rounded-lg"
+                >
+                  <span className="inline-flex items-center gap-1.5">
+                    <IconFileText size={14} className="text-primary" />
+                    <span>Logística & Documentos Fiscais</span>
+                  </span>
+                  {logisticsOpen ? <IconChevronDown size={14} /> : <IconChevronRight size={14} />}
+                </button>
+                {logisticsOpen && (
+                  <div className="px-3 pb-3 pt-2 border-t border-border space-y-3">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div>
+                        <label className="text-xs font-normal text-muted-foreground block mb-1">NF</label>
+                        <ClearableInput
+                          value={nfNumber}
+                          onChange={(e) => setNfNumber(e.target.value)}
+                          onClear={() => setNfNumber("")}
+                          maxLength={40}
+                          placeholder="Número da NF"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-xs font-normal text-muted-foreground block mb-1">Data NF</label>
+                        <MaskedInput
+                          mask="date"
+                          value={nfDateBr}
+                          onChange={(e) => setNfDateBr(e.target.value)}
+                          placeholder="DD/MM/AAAA"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-xs font-normal text-muted-foreground block mb-1">Data Recebimento</label>
+                        <MaskedInput
+                          mask="date"
+                          value={receiptDateBr}
+                          onChange={(e) => setReceiptDateBr(e.target.value)}
+                          placeholder="DD/MM/AAAA"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div>
+                        <label className="text-xs font-normal text-muted-foreground block mb-1">PTR</label>
+                        <ClearableInput
+                          value={ptrNumber}
+                          onChange={(e) => setPtrNumber(e.target.value)}
+                          onClear={() => setPtrNumber("")}
+                          maxLength={40}
+                          placeholder="Código PTR"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-xs font-normal text-muted-foreground block mb-1">INT</label>
+                        <ClearableInput
+                          value={intNumber}
+                          onChange={(e) => setIntNumber(e.target.value)}
+                          onClear={() => setIntNumber("")}
+                          maxLength={50}
+                          placeholder="Código INT"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-xs font-normal text-muted-foreground block mb-1">Protocolo Atrix</label>
+                        <ClearableInput
+                          value={protocolAtrix}
+                          onChange={(e) => setProtocolAtrix(e.target.value)}
+                          onClear={() => setProtocolAtrix("")}
+                          maxLength={40}
+                          placeholder="Protocolo Atrix"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="text-xs font-normal text-muted-foreground block mb-1">Motorista</label>
+                        <SearchableSelect
+                          value={driverPersonId}
+                          onChange={setDriverPersonId}
+                          placeholder="Selecione o motorista..."
+                          options={[
+                            { value: "", label: "— Nenhum —" },
+                            ...persons.map((p) => ({
+                              value: p.id,
+                              label: `#${p.code} ${p.name}`,
+                            })),
+                          ]}
+                        />
+                      </div>
+                      <div>
+                        <label className="text-xs font-normal text-muted-foreground block mb-1">Obs. Motorista</label>
+                        <ClearableInput
+                          value={driverDescription}
+                          onChange={(e) => setDriverDescription(e.target.value)}
+                          onClear={() => setDriverDescription("")}
+                          maxLength={120}
+                          placeholder="Observação do motorista..."
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="text-xs font-normal text-muted-foreground block mb-1">Recebedor</label>
+                        <SearchableSelect
+                          value={receiverPersonId}
+                          onChange={setReceiverPersonId}
+                          placeholder="Selecione o recebedor..."
+                          options={[
+                            { value: "", label: "— Nenhum —" },
+                            ...persons.map((p) => ({
+                              value: p.id,
+                              label: `#${p.code} ${p.name}`,
+                            })),
+                          ]}
+                        />
+                      </div>
+                      <div>
+                        <label className="text-xs font-normal text-muted-foreground block mb-1">Obs. Recebedor</label>
+                        <ClearableInput
+                          value={receiverDescription}
+                          onChange={(e) => setReceiverDescription(e.target.value)}
+                          onClear={() => setReceiverDescription("")}
+                          maxLength={120}
+                          placeholder="Observação do recebedor..."
+                        />
+                      </div>
+                    </div>
+                  </div>
+                )}
               </div>
 
               {/* Itens da Movimentação */}
@@ -775,7 +977,97 @@ export function SuprimentosMovimentacoesView() {
                 <IconX size={15} />
               </Button>
             </div>
-            <div className="p-5 space-y-4 text-xs">
+            <div className="p-5 space-y-4 max-h-[75vh] overflow-y-auto text-xs">
+              {(detailOp.document_number ||
+                detailOp.nf_number ||
+                detailOp.nf_date ||
+                detailOp.ptr_number ||
+                detailOp.int_number ||
+                detailOp.protocol_atrix ||
+                detailOp.receipt_date ||
+                detailOp.driver_person_name ||
+                detailOp.driver_description ||
+                detailOp.receiver_person_name ||
+                detailOp.receiver_description ||
+                detailOp.notes) && (
+                <div className="rounded-lg border border-border bg-muted/15 p-3 space-y-2.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {detailOp.document_number && (
+                      <StatusBadge variant="neutral">
+                        Doc: {detailOp.document_number}
+                      </StatusBadge>
+                    )}
+                    {detailOp.nf_number && (
+                      <StatusBadge variant="primary">
+                        NF: {detailOp.nf_number}
+                        {detailOp.nf_date ? ` (${isoToBrDate(detailOp.nf_date)})` : ""}
+                      </StatusBadge>
+                    )}
+                    {!detailOp.nf_number && detailOp.nf_date && (
+                      <StatusBadge variant="neutral">
+                        Data NF: {isoToBrDate(detailOp.nf_date)}
+                      </StatusBadge>
+                    )}
+                    {detailOp.ptr_number && (
+                      <StatusBadge variant="info">PTR: {detailOp.ptr_number}</StatusBadge>
+                    )}
+                    {detailOp.int_number && (
+                      <StatusBadge variant="info">INT: {detailOp.int_number}</StatusBadge>
+                    )}
+                    {detailOp.protocol_atrix && (
+                      <StatusBadge variant="purple">
+                        Atrix: {detailOp.protocol_atrix}
+                      </StatusBadge>
+                    )}
+                    {detailOp.receipt_date && (
+                      <StatusBadge variant="success">
+                        Recebimento: {isoToBrDate(detailOp.receipt_date)}
+                      </StatusBadge>
+                    )}
+                  </div>
+
+                  {(detailOp.driver_person_name ||
+                    detailOp.driver_description ||
+                    detailOp.receiver_person_name ||
+                    detailOp.receiver_description) && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1 border-t border-border/60">
+                      {(detailOp.driver_person_name || detailOp.driver_description) && (
+                        <div>
+                          <span className="text-muted-foreground">Motorista: </span>
+                          <span className="font-medium text-foreground">
+                            {detailOp.driver_person_name || "—"}
+                          </span>
+                          {detailOp.driver_description && (
+                            <div className="text-[11px] text-muted-foreground">
+                              {detailOp.driver_description}
+                            </div>
+                          )}
+                        </div>
+                      )}
+                      {(detailOp.receiver_person_name || detailOp.receiver_description) && (
+                        <div>
+                          <span className="text-muted-foreground">Recebedor: </span>
+                          <span className="font-medium text-foreground">
+                            {detailOp.receiver_person_name || "—"}
+                          </span>
+                          {detailOp.receiver_description && (
+                            <div className="text-[11px] text-muted-foreground">
+                              {detailOp.receiver_description}
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {detailOp.notes && (
+                    <div className="pt-1 border-t border-border/60 text-muted-foreground whitespace-pre-wrap break-words">
+                      <span className="font-medium text-foreground">Observações: </span>
+                      {detailOp.notes}
+                    </div>
+                  )}
+                </div>
+              )}
               <table className="w-full text-xs border-collapse">
                 <thead className="border-b border-border text-muted-foreground">
                   <tr>
