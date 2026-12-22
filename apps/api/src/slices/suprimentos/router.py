@@ -34,6 +34,8 @@ from src.slices.suprimentos.schemas import (
     SuprimentosOperationTypeRead,
     SuprimentosOperationTypeUpdate,
     SuprimentosRfoCheckCreate,
+    SuprimentosRfoCheckFollowupCreate,
+    SuprimentosRfoCheckFollowupRead,
     SuprimentosRfoCheckRead,
     SuprimentosRfoCheckUpdate,
     SuprimentosSerialCreate,
@@ -633,3 +635,62 @@ async def delete_suprimentos_rfo_check(
 ) -> dict[str, str]:
     _ = membership
     return await suprimentos_service.delete_rfo_check(db, workspace_id, rfo_id)
+
+
+@router.get(
+    "/rfo-checks/{rfo_id}/followups",
+    response_model=list[SuprimentosRfoCheckFollowupRead],
+)
+async def list_suprimentos_rfo_check_followups(
+    workspace_id: uuid.UUID,
+    rfo_id: uuid.UUID,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    membership: Annotated[
+        WorkspaceMember,
+        Depends(require_workspace_role(WorkspaceRole.VIEWER)),
+    ],
+) -> list[SuprimentosRfoCheckFollowupRead]:
+    _ = membership
+    return await suprimentos_service.list_rfo_check_followups(db, workspace_id, rfo_id)
+
+
+@router.post(
+    "/rfo-checks/{rfo_id}/followups",
+    response_model=SuprimentosRfoCheckFollowupRead,
+)
+async def create_suprimentos_rfo_check_followup(
+    workspace_id: uuid.UUID,
+    rfo_id: uuid.UUID,
+    payload: SuprimentosRfoCheckFollowupCreate,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    membership: Annotated[
+        WorkspaceMember,
+        Depends(require_workspace_role(WorkspaceRole.MEMBER)),
+    ],
+    current_user: Annotated[User, Depends(get_current_user)],
+) -> SuprimentosRfoCheckFollowupRead:
+    _ = membership
+    return await suprimentos_service.create_rfo_check_followup(
+        db,
+        workspace_id,
+        rfo_id,
+        payload,
+        default_author_name=current_user.full_name or current_user.email,
+    )
+
+
+@router.delete("/rfo-checks/{rfo_id}/followups/{followup_id}")
+async def delete_suprimentos_rfo_check_followup(
+    workspace_id: uuid.UUID,
+    rfo_id: uuid.UUID,
+    followup_id: uuid.UUID,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    membership: Annotated[
+        WorkspaceMember,
+        Depends(require_workspace_role(WorkspaceRole.MEMBER)),
+    ],
+) -> dict[str, str]:
+    _ = membership
+    return await suprimentos_service.delete_rfo_check_followup(
+        db, workspace_id, rfo_id, followup_id
+    )

@@ -160,6 +160,10 @@ class SuprimentosDepotCreate(BaseModel):
     neighborhood: str | None = Field(default=None, max_length=120)
     city: str | None = Field(default=None, max_length=120)
     state: str | None = Field(default=None, max_length=10)
+    reference: str | None = Field(default=None, max_length=160)
+    gps_lat: str | None = Field(default=None, max_length=32)
+    gps_lng: str | None = Field(default=None, max_length=32)
+    ibge_code: str | None = Field(default=None, max_length=20)
     segments: list[str] = Field(default_factory=list)
     is_active: bool = True
     notes: str | None = None
@@ -181,6 +185,10 @@ class SuprimentosDepotUpdate(BaseModel):
     neighborhood: str | None = Field(default=None, max_length=120)
     city: str | None = Field(default=None, max_length=120)
     state: str | None = Field(default=None, max_length=10)
+    reference: str | None = Field(default=None, max_length=160)
+    gps_lat: str | None = Field(default=None, max_length=32)
+    gps_lng: str | None = Field(default=None, max_length=32)
+    ibge_code: str | None = Field(default=None, max_length=20)
     segments: list[str] | None = None
     is_active: bool | None = None
     notes: str | None = None
@@ -210,6 +218,10 @@ class SuprimentosDepotRead(BaseModel):
     neighborhood: str | None = None
     city: str | None = None
     state: str | None = None
+    reference: str | None = None
+    gps_lat: str | None = None
+    gps_lng: str | None = None
+    ibge_code: str | None = None
     segments: list[str] = Field(default_factory=list)
     is_active: bool
     notes: str | None = None
@@ -423,6 +435,16 @@ class SuprimentosOperationCreate(BaseModel):
     person_id: uuid.UUID | None = None
     department_id: uuid.UUID | None = None
     document_number: str | None = Field(default=None, max_length=80)
+    nf_number: str | None = Field(default=None, max_length=40)
+    nf_date: date | None = None
+    ptr_number: str | None = Field(default=None, max_length=40)
+    int_number: str | None = Field(default=None, max_length=50)
+    protocol_atrix: str | None = Field(default=None, max_length=40)
+    receipt_date: date | None = None
+    driver_person_id: uuid.UUID | None = None
+    driver_description: str | None = Field(default=None, max_length=120)
+    receiver_person_id: uuid.UUID | None = None
+    receiver_description: str | None = Field(default=None, max_length=120)
     operation_date: date | None = None
     notes: str | None = None
     items: list[SuprimentosOperationItemInput] = Field(default_factory=list)
@@ -458,6 +480,18 @@ class SuprimentosOperationRead(BaseModel):
     department_id: uuid.UUID | None = None
     department_name: str | None = None
     document_number: str | None = None
+    nf_number: str | None = None
+    nf_date: date | None = None
+    ptr_number: str | None = None
+    int_number: str | None = None
+    protocol_atrix: str | None = None
+    receipt_date: date | None = None
+    driver_person_id: uuid.UUID | None = None
+    driver_person_name: str | None = None
+    driver_description: str | None = None
+    receiver_person_id: uuid.UUID | None = None
+    receiver_person_name: str | None = None
+    receiver_description: str | None = None
     operation_date: date
     status: str
     total_items: int
@@ -603,6 +637,26 @@ class SuprimentosInventoryRead(BaseModel):
 # =========================================================================
 # 11. Auditoria de Baixas RFO & Aplicações no App (/auditoria-rfo & /aplicacoes)
 # =========================================================================
+class SuprimentosRfoCheckFollowupCreate(BaseModel):
+    description: str = Field(..., min_length=1)
+    author_name: str | None = Field(default=None, max_length=120)
+    followup_date: datetime | None = None
+
+
+class SuprimentosRfoCheckFollowupRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    workspace_id: uuid.UUID
+    rfo_check_id: uuid.UUID
+    description: str
+    author_name: str | None = None
+    followup_date: datetime
+    legacy_id: int | None = None
+    created_at: datetime
+    updated_at: datetime
+
+
 class SuprimentosRfoCheckCreate(BaseModel):
     work_order_ref: str = Field(..., min_length=1, max_length=80)
     material_id: uuid.UUID
@@ -616,6 +670,8 @@ class SuprimentosRfoCheckCreate(BaseModel):
     situation: str = Field(default="APPLIED", max_length=24)
     source_type: str = Field(default="MANUAL", max_length=24)
     check_date: date | None = None
+    docnum: str | None = Field(default=None, max_length=60)
+    discharged_at: datetime | None = None
     notes: str | None = None
 
 
@@ -629,6 +685,8 @@ class SuprimentosRfoCheckUpdate(BaseModel):
     quantity_applied: float | None = None
     quantity_reconciled: float | None = None
     situation: str | None = Field(default=None, max_length=24)
+    docnum: str | None = Field(default=None, max_length=60)
+    discharged_at: datetime | None = None
     notes: str | None = None
 
 
@@ -654,7 +712,11 @@ class SuprimentosRfoCheckRead(BaseModel):
     situation: str
     source_type: str
     check_date: date
+    docnum: str | None = None
+    discharged_at: datetime | None = None
     notes: str | None = None
+    followups_count: int = 0
+    followups: list[SuprimentosRfoCheckFollowupRead] = Field(default_factory=list)
     created_at: datetime
     updated_at: datetime
 

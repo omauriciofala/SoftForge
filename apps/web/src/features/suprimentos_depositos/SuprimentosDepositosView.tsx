@@ -68,6 +68,10 @@ export function SuprimentosDepositosView() {
   const [neighborhood, setNeighborhood] = useState("");
   const [city, setCity] = useState("");
   const [stateUf, setStateUf] = useState("");
+  const [reference, setReference] = useState("");
+  const [gpsLat, setGpsLat] = useState("");
+  const [gpsLng, setGpsLng] = useState("");
+  const [ibgeCode, setIbgeCode] = useState("");
   const [isActive, setIsActive] = useState(true);
   const [notes, setNotes] = useState("");
   const [cepLoading, setCepLoading] = useState(false);
@@ -278,6 +282,10 @@ export function SuprimentosDepositosView() {
       setNeighborhood(depot.neighborhood || "");
       setCity(depot.city || "");
       setStateUf(depot.state || "");
+      setReference(depot.reference || "");
+      setGpsLat(depot.gps_lat || "");
+      setGpsLng(depot.gps_lng || "");
+      setIbgeCode(depot.ibge_code || "");
       setIsActive(depot.is_active);
       setNotes(depot.notes || "");
     } else {
@@ -299,6 +307,10 @@ export function SuprimentosDepositosView() {
       setNeighborhood("");
       setCity("");
       setStateUf("");
+      setReference("");
+      setGpsLat("");
+      setGpsLng("");
+      setIbgeCode("");
       setIsActive(true);
       setNotes("");
     }
@@ -344,6 +356,10 @@ export function SuprimentosDepositosView() {
         neighborhood: neighborhood.trim() || null,
         city: city.trim() || null,
         state: stateUf.trim().toUpperCase() || null,
+        reference: reference.trim() || null,
+        gps_lat: gpsLat.trim() || null,
+        gps_lng: gpsLng.trim() || null,
+        ibge_code: ibgeCode.trim() || null,
         is_active: isActive,
         notes: notes.trim() || null,
       };
@@ -870,6 +886,48 @@ export function SuprimentosDepositosView() {
                       onChange={(e) => setStateUf(e.target.value)}
                       onClear={() => setStateUf("")}
                       maxLength={2}
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label className="text-xs font-normal text-muted-foreground block mb-1">Referência</label>
+                  <ClearableInput
+                    value={reference}
+                    onChange={(e) => setReference(e.target.value)}
+                    onClear={() => setReference("")}
+                    maxLength={160}
+                    placeholder="Ponto de referência próximo ao depósito..."
+                  />
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  <div>
+                    <label className="text-xs font-normal text-muted-foreground block mb-1">Latitude GPS</label>
+                    <ClearableInput
+                      value={gpsLat}
+                      onChange={(e) => setGpsLat(e.target.value)}
+                      onClear={() => setGpsLat("")}
+                      maxLength={32}
+                      placeholder="Ex.: -1.4558"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-xs font-normal text-muted-foreground block mb-1">Longitude GPS</label>
+                    <ClearableInput
+                      value={gpsLng}
+                      onChange={(e) => setGpsLng(e.target.value)}
+                      onClear={() => setGpsLng("")}
+                      maxLength={32}
+                      placeholder="Ex.: -48.4902"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-xs font-normal text-muted-foreground block mb-1">Código IBGE</label>
+                    <ClearableInput
+                      value={ibgeCode}
+                      onChange={(e) => setIbgeCode(e.target.value)}
+                      onClear={() => setIbgeCode("")}
+                      maxLength={20}
+                      placeholder="Ex.: 1501402"
                     />
                   </div>
                 </div>
