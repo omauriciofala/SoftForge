@@ -132,11 +132,127 @@ type GatewayServer struct {
 	groupCache        sync.Map // key: groupJID (string), value: groupMeta
 	avatarMissCache   sync.Map // key: jid (string), value: time.Time (expireAt)
 	mediaRetryWaiters sync.Map // key: messageID (string), value: chan *events.MediaRetry
-	webrtcMu          sync.Mutex
-	webrtcAPI         *webrtc.API
-	webrtcCfg         webrtc.Configuration
-	callLog           *slog.Logger
-	logger            waLog.Logger
+	webrtcMu           sync.Mutex
+	webrtcAPI          *webrtc.API
+	webrtcCfg          webrtc.Configuration
+	behaviorMu         sync.RWMutex
+	behaviorStore      map[string]SessionBehaviorConfig
+	behaviorConfigPath string
+	callLog            *slog.Logger
+	logger             waLog.Logger
+}
+
+func (s *GatewayServer) resolveBehaviorConfigPath() string {
+	if s == nil {
+		return ""
+	}
+	if p := strings.TrimSpace(s.behaviorConfigPath); p != "" {
+		return p
+	}
+	if p := strings.TrimSpace(s.config.SQLiteMigratePath); p != "" {
+		return filepath.Join(filepath.Dir(p), "behavior_configs.json")
+	}
+	return ""
+}
+
+func (s *GatewayServer) loadBehaviorConfigs() {
+	if s == nil {
+		return
+	}
+	path := s.resolveBehaviorConfigPath()
+	s.behaviorMu.Lock()
+	defer s.behaviorMu.Unlock()
+	if s.behaviorStore == nil {
+		s.behaviorStore = make(map[string]SessionBehaviorConfig)
+	}
+	if path == "" {
+		return
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		if !os.IsNotExist(err) && s.logger != nil {
+			s.logger.Warnf("Aviso ao ler %s: %v", path, err)
+		}
+		return
+	}
+	if len(strings.TrimSpace(string(data))) == 0 {
+		return
+	}
+	loaded := make(map[string]SessionBehaviorConfig)
+	if err := json.Unmarshal(data, &loaded); err != nil {
+		if s.logger != nil {
+			s.logger.Warnf("Aviso ao parsear %s: %v", path, err)
+		}
+		return
+	}
+	for k, v := range loaded {
+		if strings.TrimSpace(k) != "" {
+			s.behaviorStore[k] = v
+		}
+	}
+	if s.logger != nil {
+		s.logger.Infof("Preferências de comportamento carregadas (%d instância(s)) de %s", len(loaded), path)
+	}
+}
+
+func (s *GatewayServer) getPersistedBehavior(instanceID string) (SessionBehaviorConfig, bool) {
+	if s == nil || strings.TrimSpace(instanceID) == "" {
+		return SessionBehaviorConfig{}, false
+	}
+	s.behaviorMu.RLock()
+	defer s.behaviorMu.RUnlock()
+	if s.behaviorStore == nil {
+		return SessionBehaviorConfig{}, false
+	}
+	cfg, ok := s.behaviorStore[instanceID]
+	return cfg, ok
+}
+
+func (s *GatewayServer) listPersistedBehaviors() map[string]SessionBehaviorConfig {
+	out := make(map[string]SessionBehaviorConfig)
+	if s == nil {
+		return out
+	}
+	s.behaviorMu.RLock()
+	defer s.behaviorMu.RUnlock()
+	for k, v := range s.behaviorStore {
+		out[k] = v
+	}
+	return out
+}
+
+func (s *GatewayServer) saveSessionBehavior(instanceID string, cfg SessionBehaviorConfig) error {
+	if s == nil || strings.TrimSpace(instanceID) == "" {
+		return nil
+	}
+	path := s.resolveBehaviorConfigPath()
+
+	s.behaviorMu.Lock()
+	if s.behaviorStore == nil {
+		s.behaviorStore = make(map[string]SessionBehaviorConfig)
+	}
+	s.behaviorStore[instanceID] = cfg
+	snapshot := make(map[string]SessionBehaviorConfig, len(s.behaviorStore))
+	for k, v := range s.behaviorStore {
+		snapshot[k] = v
+	}
+	s.behaviorMu.Unlock()
+
+	if path == "" {
+		return nil
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+		return err
+	}
+	raw, err := json.MarshalIndent(snapshot, "", "  ")
+	if err != nil {
+		return err
+	}
+	tmpPath := path + ".tmp"
+	if err := os.WriteFile(tmpPath, raw, 0644); err != nil {
+		return err
+	}
+	return os.Rename(tmpPath, path)
 }
 
 type groupMeta struct {
@@ -232,13 +348,18 @@ func main() {
 		migrateSQLiteToPostgresIfNeeded(rawDB, cfg.SQLiteMigratePath, logger)
 	}
 
+	defaultBehaviorPath := filepath.Join(filepath.Dir(cfg.SQLiteMigratePath), "behavior_configs.json")
 	server := &GatewayServer{
-		config:    cfg,
-		container: container,
-		db:        rawDB,
-		callLog:   slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo})),
-		logger:    logger,
+		config:             cfg,
+		container:          container,
+		db:                 rawDB,
+		behaviorStore:      make(map[string]SessionBehaviorConfig),
+		behaviorConfigPath: getEnv("BEHAVIOR_CONFIG_PATH", defaultBehaviorPath),
+		callLog:            slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo})),
+		logger:             logger,
 	}
+
+	server.loadBehaviorConfigs()
 
 	if _, _, rtcErr := server.ensureWebRTCAPI(); rtcErr != nil {
 		logger.Warnf("Aviso ao inicializar WebRTC UDP mux (porta=%d): %v", cfg.WebRTCUDPPort, rtcErr)
@@ -321,6 +442,7 @@ func (s *GatewayServer) buildMux() *http.ServeMux {
 	mux.HandleFunc("POST /api/sessions/{id}/download-media", s.handleDownloadRawMedia)
 	mux.HandleFunc("GET /api/sessions/{id}/avatar", s.handleGetAvatar)
 	mux.HandleFunc("GET /api/calls", s.handleListAllCalls)
+	mux.HandleFunc("GET /api/calls/diagnostics", s.handleCallsDiagnostics)
 	mux.HandleFunc("GET /api/sessions/{id}/calls", s.handleListSessionCalls)
 	mux.HandleFunc("POST /api/sessions/{id}/calls/outbound", s.handleOutboundCall)
 	mux.HandleFunc("POST /api/sessions/{id}/calls/{call_id}/sdp", s.handleCallSDP)
@@ -444,6 +566,9 @@ func (s *GatewayServer) handleStartSession(w http.ResponseWriter, r *http.Reques
 	session := s.getOrCreateSession(req.InstanceID)
 	if req.Config != nil {
 		session.setBehavior(*req.Config)
+		if err := s.saveSessionBehavior(req.InstanceID, *req.Config); err != nil && s.logger != nil {
+			s.logger.Warnf("Aviso ao persistir comportamento da sessão %s: %v", req.InstanceID, err)
+		}
 	}
 	session.mu.Lock()
 
@@ -2898,6 +3023,9 @@ func (s *GatewayServer) restoreSessions() {
 				Status:     "connected",
 				Phone:      d.ID.User,
 			}
+			if persisted, ok := s.getPersistedBehavior(instanceID); ok {
+				sess.Behavior = persisted
+			}
 			s.bindSessionCallController(sess, client)
 			client.AddEventHandler(func(rawEv any) {
 				s.handleWhatsAppEvent(sess, rawEv)
@@ -2960,6 +3088,9 @@ func (s *GatewayServer) getOrRestoreSession(instanceID string) *InstanceSession 
 				Status:     "connected",
 				Phone:      matchedDevice.ID.User,
 			}
+			if persisted, ok := s.getPersistedBehavior(instanceID); ok {
+				sess.Behavior = persisted
+			}
 			s.bindSessionCallController(sess, client)
 			client.AddEventHandler(func(rawEv any) {
 				s.handleWhatsAppEvent(sess, rawEv)
@@ -2982,6 +3113,9 @@ func (s *GatewayServer) getOrCreateSession(instanceID string) *InstanceSession {
 	sess := &InstanceSession{
 		InstanceID: instanceID,
 		Status:     "disconnected",
+	}
+	if persisted, ok := s.getPersistedBehavior(instanceID); ok {
+		sess.Behavior = persisted
 	}
 	actual, _ := s.sessions.LoadOrStore(instanceID, sess)
 	return actual.(*InstanceSession)

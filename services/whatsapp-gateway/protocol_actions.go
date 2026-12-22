@@ -1158,6 +1158,9 @@ func (s *GatewayServer) handleUpdateSessionConfig(w http.ResponseWriter, r *http
 		sess = s.getOrCreateSession(instanceID)
 	}
 	sess.setBehavior(cfg)
+	if err := s.saveSessionBehavior(instanceID, cfg); err != nil && s.logger != nil {
+		s.logger.Warnf("Aviso ao persistir comportamento da sessão %s: %v", instanceID, err)
+	}
 	s.applyIdlePresence(sess)
 
 	respondJSON(w, http.StatusOK, map[string]any{
