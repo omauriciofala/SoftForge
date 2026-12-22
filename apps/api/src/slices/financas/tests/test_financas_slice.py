@@ -594,3 +594,308 @@ async def test_financas_entries_unified_tabs(client: AsyncClient) -> None:
     assert len(rec_rows) == 2
 
 
+@pytest.mark.asyncio
+async def test_list_settlements_and_reverse_behaviors(client: AsyncClient) -> None:
+    workspace_id, headers = await _setup_workspace(client)
+
+    acc_a_resp = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/financas/accounts",
+        json={"name": "Conta A", "account_type": "checking", "initial_balance": 2000.0},
+        headers=headers,
+    )
+    assert acc_a_resp.status_code == 200
+    acc_a = acc_a_resp.json()["id"]
+
+    acc_b_resp = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/financas/accounts",
+        json={"name": "Conta B", "account_type": "checking", "initial_balance": 500.0},
+        headers=headers,
+    )
+    assert acc_b_resp.status_code == 200
+    acc_b = acc_b_resp.json()["id"]
+
+    # 1. Título em aberto (NÃO deve aparecer em /financas/settlements)
+    open_resp = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/financas/entries",
+        json={
+            "entry_type": "payable",
+            "description": "Título Em Aberto",
+            "original_amount": 300.0,
+            "due_date": "2026-12-10",
+            "account_id": acc_a,
+        },
+        headers=headers,
+    )
+    assert open_resp.status_code == 200
+
+    # 2. Título com baixa total (due_date em novembro, settlement_date em dezembro)
+    full_resp = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/financas/entries",
+        json={
+            "entry_type": "receivable",
+            "description": "Receita Baixa Total",
+            "original_amount": 400.0,
+            "due_date": "2026-11-15",
+            "account_id": acc_a,
+        },
+        headers=headers,
+    )
+    assert full_resp.status_code == 200
+    full_entry_id = full_resp.json()["id"]
+    full_settle = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/financas/entries/{full_entry_id}/settlements",
+        json={
+            "account_id": acc_a,
+            "settlement_date": "2026-12-05",
+            "principal_amount": 400.0,
+        },
+        headers=headers,
+    )
+    assert full_settle.status_code == 200
+
+    # 3. Título com 2 baixas parciais (1/2 e 2/2 em datas distintas)
+    part_resp = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/financas/entries",
+        json={
+            "entry_type": "payable",
+            "description": "Fornecedor Parcial",
+            "original_amount": 500.0,
+            "due_date": "2026-12-01",
+            "account_id": acc_a,
+        },
+        headers=headers,
+    )
+    assert part_resp.status_code == 200
+    part_entry_id = part_resp.json()["id"]
+    s1 = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/financas/entries/{part_entry_id}/settlements",
+        json={
+            "account_id": acc_a,
+            "settlement_date": "2026-12-06",
+            "principal_amount": 200.0,
+        },
+        headers=headers,
+    )
+    assert s1.status_code == 200
+    s2 = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/financas/entries/{part_entry_id}/settlements",
+        json={
+            "account_id": acc_a,
+            "settlement_date": "2026-12-12",
+            "principal_amount": 300.0,
+        },
+        headers=headers,
+    )
+    assert s2.status_code == 200
+
+    # 4. Lançamento avulso direto (AV-*)
+    direct_resp = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/financas/statement/direct-movement",
+        json={
+            "direction": "out",
+            "account_id": acc_a,
+            "amount": 75.0,
+            "movement_date": "2026-12-08",
+            "description": "Tarifa Avulsa Banco",
+        },
+        headers=headers,
+    )
+    assert direct_resp.status_code == 200
+    direct_entry_id = direct_resp.json()["entry_id"]
+
+    # 5. Transferência entre contas
+    trf_resp = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/financas/accounts/transfer",
+        json={
+            "from_account_id": acc_a,
+            "to_account_id": acc_b,
+            "amount": 250.0,
+            "transfer_date": "2026-12-09",
+            "description": "Reforço Conta B",
+        },
+        headers=headers,
+    )
+    assert trf_resp.status_code == 200
+
+    # Consulta range completo de dezembro em /financas/settlements
+    list_all = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/financas/settlements?period=2026-12-01..2026-12-31",
+        headers=headers,
+    )
+    assert list_all.status_code == 200
+    rows = list_all.json()["rows"]
+
+    # Título em aberto não aparece
+    assert not any(r["description"] == "Título Em Aberto" for r in rows)
+    # 1 full + 2 partial + 1 direct + 1 transferência consolidada = 5 linhas
+    assert len(rows) == 5
+
+    # Ordenação por settlement_date DESC (2026-12-12 primeiro, 2026-12-05 por último)
+    assert rows[0]["movement_date"] == "2026-12-12"
+    assert rows[-1]["movement_date"] == "2026-12-05"
+
+    # Classificação e sequência das baixas parciais
+    partial_rows = [r for r in rows if r["description"] == "Fornecedor Parcial"]
+    assert len(partial_rows) == 2
+    assert all(r["settlement_kind"] == "partial" for r in partial_rows)
+    assert {r["settlement_sequence"] for r in partial_rows} == {"1/2", "2/2"}
+
+    full_row = next(r for r in rows if r["description"] == "Receita Baixa Total")
+    assert full_row["settlement_kind"] == "full"
+    assert full_row["due_date"] == "2026-11-15"
+
+    direct_row = next(r for r in rows if r["description"] == "Tarifa Avulsa Banco")
+    assert direct_row["settlement_kind"] == "direct"
+
+    # Transferência consolidada sem filtro de conta
+    trf_rows = [r for r in rows if r["settlement_kind"] == "transfer"]
+    assert len(trf_rows) == 1
+    assert trf_rows[0]["entry_type"] == "transfer_out"
+    assert trf_rows[0]["account_name"] == "Conta A"
+    assert trf_rows[0]["counterpart_account_name"] == "Conta B"
+
+    # Filtro por range personalizado (06 a 09/12) exclui 05 e 12
+    sub_range = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/financas/settlements?period=2026-12-06..2026-12-09",
+        headers=headers,
+    )
+    assert sub_range.status_code == 200
+    assert {r["movement_date"] for r in sub_range.json()["rows"]} == {
+        "2026-12-06",
+        "2026-12-08",
+        "2026-12-09",
+    }
+
+    # Filtro por tab e settlement_kind
+    only_direct = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/financas/settlements?period=2026-12-01..2026-12-31&tab=payable&settlement_kind=direct",
+        headers=headers,
+    )
+    assert only_direct.status_code == 200
+    assert [r["description"] for r in only_direct.json()["rows"]] == ["Tarifa Avulsa Banco"]
+
+    # Filtro por account_id=Conta B exibe a perna transfer_in com contraparte Conta A
+    trf_b = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/financas/settlements?period=2026-12-01..2026-12-31&tab=transfers&account_id={acc_b}",
+        headers=headers,
+    )
+    assert trf_b.status_code == 200
+    assert len(trf_b.json()["rows"]) == 1
+    assert trf_b.json()["rows"][0]["entry_type"] == "transfer_in"
+    assert trf_b.json()["rows"][0]["counterpart_account_name"] == "Conta A"
+
+    # Estornar 1 baixa parcial reabre saldo do Título
+    s2_id = next(r["settlement_id"] for r in partial_rows if r["movement_date"] == "2026-12-12")
+    rev_part = await client.delete(
+        f"/api/v1/workspaces/{workspace_id}/financas/settlements/{s2_id}",
+        headers=headers,
+    )
+    assert rev_part.status_code == 200
+    entries_after = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/financas/entries?entry_type=payable&period=all",
+        headers=headers,
+    )
+    reopened = next(r for r in entries_after.json()["rows"] if r["id"] == part_entry_id)
+    assert reopened["status"] == "partial"
+    assert reopened["balance_amount"] == 300.0
+
+    # Estornar avulso direto remove também o FinancasEntry AV-*
+    rev_direct = await client.delete(
+        f"/api/v1/workspaces/{workspace_id}/financas/settlements/{direct_row['settlement_id']}",
+        headers=headers,
+    )
+    assert rev_direct.status_code == 200
+    entries_after_direct = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/financas/entries?entry_type=all&period=all",
+        headers=headers,
+    )
+    assert not any(r["id"] == direct_entry_id for r in entries_after_direct.json()["rows"])
+
+    # Estornar transferência remove ambas as pernas (origem e destino)
+    rev_trf = await client.delete(
+        f"/api/v1/workspaces/{workspace_id}/financas/settlements/{trf_rows[0]['settlement_id']}",
+        headers=headers,
+    )
+    assert rev_trf.status_code == 200
+    trf_after = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/financas/settlements?period=2026-12-01..2026-12-31&tab=transfers",
+        headers=headers,
+    )
+    assert trf_after.status_code == 200
+    assert trf_after.json()["rows"] == []
+
+
+@pytest.mark.asyncio
+async def test_financas_parties_searches_pessoas_and_provisions_on_settlement(
+    client: AsyncClient,
+) -> None:
+    workspace_id, headers = await _setup_workspace(client)
+
+    person_resp = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/pessoas/items",
+        json={
+            "name": "Maria Silva Consultoria",
+            "person_type": "PF",
+            "doc_num": "123.456.789-01",
+            "is_contact": True,
+        },
+        headers=headers,
+    )
+    assert person_resp.status_code == 200
+    person_id = person_resp.json()["id"]
+
+    # Busca por nome encontra a Pessoa mesmo sem financas_party_id prévio
+    search_resp = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/financas/parties?q=Maria",
+        headers=headers,
+    )
+    assert search_resp.status_code == 200
+    items = search_resp.json()
+    matched = [it for it in items if it["person_id"] == person_id]
+    assert len(matched) == 1
+    assert matched[0]["source"] == "person"
+    assert matched[0]["id"] == person_id
+
+    # Filtrar settlements antes de existir baixa retorna 200 com lista vazia
+    empty_resp = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/financas/settlements?party_id={person_id}&period=all",
+        headers=headers,
+    )
+    assert empty_resp.status_code == 200
+    assert empty_resp.json()["rows"] == []
+
+    # Lançamento direto usando person_id provisiona/vincula FinancasParty automaticamente
+    acc_resp = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/financas/accounts",
+        json={"name": "Conta Caixa", "account_type": "checking", "initial_balance": 1000.0},
+        headers=headers,
+    )
+    assert acc_resp.status_code == 200
+    acc_id = acc_resp.json()["id"]
+
+    direct_resp = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/financas/statement/direct-movement",
+        json={
+            "direction": "out",
+            "account_id": acc_id,
+            "amount": 180.0,
+            "movement_date": "2026-12-15",
+            "description": "Consultoria Maria",
+            "party_id": person_id,
+        },
+        headers=headers,
+    )
+    assert direct_resp.status_code == 200
+
+    after_resp = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/financas/settlements?party_id={person_id}&period=all",
+        headers=headers,
+    )
+    assert after_resp.status_code == 200
+    after_rows = after_resp.json()["rows"]
+    assert len(after_rows) == 1
+    assert after_rows[0]["party_name"].upper() == "MARIA SILVA CONSULTORIA"
+
+
+
+

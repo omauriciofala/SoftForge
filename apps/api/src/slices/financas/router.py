@@ -27,6 +27,7 @@ from src.slices.financas.schemas import (
     FinancasPersonEntryCreate,
     FinancasPersonOverviewResponse,
     FinancasSettlementCreate,
+    FinancasSettlementsListResponse,
     FinancasStatementResponse,
     FinancasTagCreate,
     FinancasTagResponse,
@@ -55,6 +56,7 @@ from src.slices.financas.service import (
     list_cost_centers,
     list_entries,
     list_parties,
+    list_settlements,
     register_settlement,
     sync_parties_from_conversa,
     transfer_between_accounts,
@@ -253,6 +255,49 @@ async def financas_delete_entry_endpoint(
     delete_future_group: bool = Query(default=False),
 ) -> dict[str, Any]:
     return await delete_entry(db, workspace_id, entry_id, delete_future_group)
+
+
+@router.get("/settlements", response_model=FinancasSettlementsListResponse)
+async def financas_list_settlements_endpoint(
+    workspace_id: uuid.UUID,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    membership: Annotated[
+        WorkspaceMember,
+        Depends(require_workspace_role(WorkspaceRole.VIEWER)),
+    ],
+    tab: str = Query(
+        default="all",
+        description="Aba de lançamentos: all | receivable | payable | transfers",
+    ),
+    period: str | None = Query(default=None),
+    date_from: str | None = Query(default=None),
+    date_to: str | None = Query(default=None),
+    settlement_kind: str = Query(
+        default="all",
+        description="Tipo de baixa: all | full | partial | direct",
+    ),
+    account_id: uuid.UUID | None = Query(default=None),
+    category_id: uuid.UUID | None = Query(default=None),
+    cost_center_id: uuid.UUID | None = Query(default=None),
+    party_id: uuid.UUID | None = Query(default=None),
+    payment_method_id: uuid.UUID | None = Query(default=None),
+    q: str | None = Query(default=None),
+) -> FinancasSettlementsListResponse:
+    return await list_settlements(
+        db=db,
+        workspace_id=workspace_id,
+        tab=tab,
+        period=period,
+        date_from=date_from,
+        date_to=date_to,
+        settlement_kind=settlement_kind,
+        account_id=account_id,
+        category_id=category_id,
+        cost_center_id=cost_center_id,
+        party_id=party_id,
+        payment_method_id=payment_method_id,
+        q=q,
+    )
 
 
 @router.post("/entries/{entry_id}/settlements")
