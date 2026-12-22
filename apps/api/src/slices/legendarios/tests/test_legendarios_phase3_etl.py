@@ -208,10 +208,11 @@ def test_transform_config_and_generate_idempotent_sql() -> None:
         {},
     )
     assert "BEGIN;" in sql and "COMMIT;" in sql
-    assert '["legendarios"]' in sql
-    assert "'MEMBER'" in sql
-    assert "'OWNER'" in sql
-    assert "ON CONFLICT (workspace_id, user_id) DO UPDATE" in sql
+    assert "INSERT INTO workspace_members" not in sql
+    assert "INSERT INTO workspaces" not in sql
+    assert "INSERT INTO pessoas_groups" in sql
+    assert "LEGENDÁRIOS" in sql
+    assert "INSERT INTO legendarios_bases" in sql
     assert "INSERT INTO workspace_slice_configs" in sql
     assert "'legendarios', TRUE" in sql
     assert "42" in sql

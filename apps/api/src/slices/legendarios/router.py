@@ -24,13 +24,18 @@ from src.slices.legendarios.auth_schemas import (
     LegendarioMeResponse,
 )
 from src.slices.legendarios.auth_service import (
-    DEFAULT_WORKSPACE_SLUG,
     check_cpf,
     get_authenticated_legendario_me,
     link_or_login_google_by_cpf,
     login_with_cpf,
     register_with_cpf,
-    resolve_workspace_by_slug,
+)
+from src.slices.legendarios.base_service import (
+    create_workspace_base,
+    list_workspace_bases,
+    resolve_legendario_base,
+    serialize_base,
+    update_workspace_base,
 )
 from src.slices.legendarios.catalog_service import (
     attach_igreja_legendarios,
@@ -221,12 +226,99 @@ async def legendarios_health() -> dict[str, str]:
     return {"status": "ok", "slice": "legendarios"}
 
 
+@router.get("/base/atual", summary="Resolve Base Legendários ativa pelo domínio ou parâmetro")
+async def base_atual(
+    request: Request,
+    session: Annotated[AsyncSession, Depends(get_db)],
+    base_id: uuid.UUID | None = Query(default=None),
+    base_slug: str | None = Query(default=None),
+    workspace_slug: str | None = Query(default=None),
+) -> dict[str, Any]:
+    base, _ws = await resolve_legendario_base(
+        session,
+        request=request,
+        base_id=base_id,
+        base_slug=base_slug,
+        workspace_slug=workspace_slug,
+    )
+    return serialize_base(base)
+
+
+@router.get("/bases", summary="Lista todas as Bases Legendários do workspace")
+async def list_bases_endpoint(
+    ctx: Annotated[LegendarioActorContext, Depends(require_legendario_manager)],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> dict[str, Any]:
+    bases = await list_workspace_bases(session, ctx.workspace.id)
+    return {"bases": bases, "active_base_id": str(ctx.base.id)}
+
+
+@router.post("/bases", status_code=status.HTTP_201_CREATED, summary="Cria nova Base Legendários")
+async def create_base_endpoint(
+    body: dict[str, Any],
+    ctx: Annotated[LegendarioActorContext, Depends(require_legendario_admin)],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> dict[str, Any]:
+    from src.slices.legendarios.schemas import LegendarioBaseCreateRequest
+
+    req = LegendarioBaseCreateRequest.model_validate(body)
+    base = await create_workspace_base(
+        session,
+        ctx.workspace.id,
+        nome=req.nome,
+        slug=req.slug,
+        cidade=req.cidade,
+        uf=req.uf,
+        descricao=req.descricao,
+        domains=req.domains,
+        ativo=req.ativo,
+        is_default=req.is_default,
+    )
+    await session.commit()
+    return {"message": "Base criada com sucesso!", "base": base}
+
+
+@router.put("/bases/{target_base_id}", summary="Atualiza Base Legendários")
+async def update_base_endpoint(
+    target_base_id: uuid.UUID,
+    body: dict[str, Any],
+    ctx: Annotated[LegendarioActorContext, Depends(require_legendario_admin)],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> dict[str, Any]:
+    from src.slices.legendarios.schemas import LegendarioBaseUpdateRequest
+
+    req = LegendarioBaseUpdateRequest.model_validate(body)
+    base = await update_workspace_base(
+        session,
+        ctx.workspace.id,
+        target_base_id,
+        nome=req.nome,
+        slug=req.slug,
+        cidade=req.cidade,
+        uf=req.uf,
+        descricao=req.descricao,
+        domains=req.domains,
+        ativo=req.ativo,
+        is_default=req.is_default,
+    )
+    await session.commit()
+    return {"message": "Base atualizada com sucesso!", "base": base}
+
+
 @router.post("/auth/cpf/check", response_model=CpfCheckResponse, summary="Verifica cadastro por CPF")
 async def auth_cpf_check(
     body: CpfCheckRequest,
+    request: Request,
     session: Annotated[AsyncSession, Depends(get_db)],
 ) -> CpfCheckResponse:
-    return await check_cpf(session, body.cpf, body.workspace_slug)
+    return await check_cpf(
+        session,
+        body.cpf,
+        body.workspace_slug,
+        request=request,
+        base_id=body.base_id,
+        base_slug=body.base_slug,
+    )
 
 
 @router.post("/auth/cpf/login", response_model=LegendarioAuthResponse, summary="Login CPF + senha/nascimento")
@@ -236,7 +328,7 @@ async def auth_cpf_login(
     response: Response,
     session: Annotated[AsyncSession, Depends(get_db)],
 ) -> LegendarioAuthResponse:
-    result = await login_with_cpf(session, body)
+    result = await login_with_cpf(session, body, request=request)
     await session.commit()
     set_auth_cookies(
         response,
@@ -262,7 +354,7 @@ async def auth_cpf_register(
     response: Response,
     session: Annotated[AsyncSession, Depends(get_db)],
 ) -> LegendarioAuthResponse:
-    result = await register_with_cpf(session, body)
+    result = await register_with_cpf(session, body, request=request)
     await session.commit()
     set_auth_cookies(
         response,
@@ -283,7 +375,7 @@ async def auth_google_link(
     response: Response,
     session: Annotated[AsyncSession, Depends(get_db)],
 ) -> LegendarioAuthResponse:
-    result = await link_or_login_google_by_cpf(session, body)
+    result = await link_or_login_google_by_cpf(session, body, request=request)
     await session.commit()
     set_auth_cookies(
         response,
@@ -299,11 +391,21 @@ async def auth_google_link(
 
 @router.get("/auth/me", response_model=LegendarioMeResponse, summary="Dados do Legendário autenticado")
 async def auth_me(
+    request: Request,
     current_user: Annotated[User, Depends(get_current_user)],
     session: Annotated[AsyncSession, Depends(get_db)],
-    workspace_slug: str = Query(default=DEFAULT_WORKSPACE_SLUG),
+    base_id: uuid.UUID | None = Query(default=None),
+    base_slug: str | None = Query(default=None),
+    workspace_slug: str | None = Query(default=None),
 ) -> LegendarioMeResponse:
-    return await get_authenticated_legendario_me(session, current_user, workspace_slug)
+    return await get_authenticated_legendario_me(
+        session,
+        current_user,
+        workspace_slug,
+        request=request,
+        base_id=base_id,
+        base_slug=base_slug,
+    )
 
 
 @router.post("/auth/logout", summary="Encerra sessão limpando cookies HttpOnly")
@@ -319,11 +421,20 @@ async def auth_logout(request: Request, response: Response) -> dict[str, str]:
 
 @router.get("/site/home", summary="Próximos eventos públicos para a landing page")
 async def site_home(
+    request: Request,
     session: Annotated[AsyncSession, Depends(get_db)],
-    workspace_slug: str = Query(default=DEFAULT_WORKSPACE_SLUG),
+    base_id: uuid.UUID | None = Query(default=None),
+    base_slug: str | None = Query(default=None),
+    workspace_slug: str | None = Query(default=None),
 ) -> dict[str, Any]:
-    ws = await resolve_workspace_by_slug(session, workspace_slug)
-    return await get_site_home(session, ws.id)
+    base, ws = await resolve_legendario_base(
+        session,
+        request=request,
+        base_id=base_id,
+        base_slug=base_slug,
+        workspace_slug=workspace_slug,
+    )
+    return await get_site_home(session, ws.id, base_id=base.id)
 
 
 @router.get("/cidades/buscar", summary="Autocomplete público de cidades IBGE")
@@ -338,11 +449,20 @@ async def cidades_buscar(
 @router.get("/presenca/confirmacao/{lista}", summary="Dados públicos para confirmação de presença")
 async def presenca_public_confirmation(
     lista: str,
+    request: Request,
     session: Annotated[AsyncSession, Depends(get_db)],
     actor: Annotated[LegendarioActorContext | None, Depends(get_optional_legendario_actor)],
-    workspace_slug: str = Query(default=DEFAULT_WORKSPACE_SLUG),
+    base_id: uuid.UUID | None = Query(default=None),
+    base_slug: str | None = Query(default=None),
+    workspace_slug: str | None = Query(default=None),
 ) -> dict[str, Any]:
-    ws = await resolve_workspace_by_slug(session, workspace_slug)
+    _base, ws = await resolve_legendario_base(
+        session,
+        request=request,
+        base_id=base_id,
+        base_slug=base_slug,
+        workspace_slug=workspace_slug,
+    )
     res = await get_public_confirmation_info(session, ws.id, lista, actor)
     await session.commit()
     return res
@@ -353,9 +473,17 @@ async def presenca_qrcode(
     lista: str,
     request: Request,
     session: Annotated[AsyncSession, Depends(get_db)],
-    workspace_slug: str = Query(default=DEFAULT_WORKSPACE_SLUG),
+    base_id: uuid.UUID | None = Query(default=None),
+    base_slug: str | None = Query(default=None),
+    workspace_slug: str | None = Query(default=None),
 ) -> dict[str, Any]:
-    ws = await resolve_workspace_by_slug(session, workspace_slug)
+    _base, ws = await resolve_legendario_base(
+        session,
+        request=request,
+        base_id=base_id,
+        base_slug=base_slug,
+        workspace_slug=workspace_slug,
+    )
     origin = str(request.base_url).rstrip("/")
     res = await get_qrcode_info(session, ws.id, lista, public_origin=origin)
     await session.commit()
@@ -365,10 +493,19 @@ async def presenca_qrcode(
 @router.get("/presenca/qrcode/{lista}/status", summary="Status ao vivo do QR Code de presença")
 async def presenca_qrcode_status(
     lista: str,
+    request: Request,
     session: Annotated[AsyncSession, Depends(get_db)],
-    workspace_slug: str = Query(default=DEFAULT_WORKSPACE_SLUG),
+    base_id: uuid.UUID | None = Query(default=None),
+    base_slug: str | None = Query(default=None),
+    workspace_slug: str | None = Query(default=None),
 ) -> dict[str, Any]:
-    ws = await resolve_workspace_by_slug(session, workspace_slug)
+    _base, ws = await resolve_legendario_base(
+        session,
+        request=request,
+        base_id=base_id,
+        base_slug=base_slug,
+        workspace_slug=workspace_slug,
+    )
     res = await get_qrcode_status(session, ws.id, lista)
     await session.commit()
     return res
@@ -379,9 +516,17 @@ async def presenca_qrcode_pdf(
     lista: str,
     request: Request,
     session: Annotated[AsyncSession, Depends(get_db)],
-    workspace_slug: str = Query(default=DEFAULT_WORKSPACE_SLUG),
+    base_id: uuid.UUID | None = Query(default=None),
+    base_slug: str | None = Query(default=None),
+    workspace_slug: str | None = Query(default=None),
 ) -> Response:
-    ws = await resolve_workspace_by_slug(session, workspace_slug)
+    _base, ws = await resolve_legendario_base(
+        session,
+        request=request,
+        base_id=base_id,
+        base_slug=base_slug,
+        workspace_slug=workspace_slug,
+    )
     pres = await resolve_presenca_by_ref(session, ws.id, lista)
     ev = (
         await session.execute(select(LegendarioEvento).where(LegendarioEvento.id == pres.evento_id))
@@ -428,12 +573,21 @@ async def presenca_qrcode_pdf(
 @router.get("/form/{slug}", summary="Exibe formulário público")
 async def form_public_show(
     slug: str,
+    request: Request,
     session: Annotated[AsyncSession, Depends(get_db)],
     actor: Annotated[LegendarioActorContext | None, Depends(get_optional_legendario_actor)],
-    workspace_slug: str = Query(default=DEFAULT_WORKSPACE_SLUG),
+    base_id: uuid.UUID | None = Query(default=None),
+    base_slug: str | None = Query(default=None),
+    workspace_slug: str | None = Query(default=None),
 ) -> dict[str, Any]:
-    ws = await resolve_workspace_by_slug(session, workspace_slug)
-    return await get_public_formulario(session, ws.id, slug, actor)
+    base, ws = await resolve_legendario_base(
+        session,
+        request=request,
+        base_id=base_id,
+        base_slug=base_slug,
+        workspace_slug=workspace_slug,
+    )
+    return await get_public_formulario(session, ws.id, slug, actor, base_id=base.id)
 
 
 @router.get("/form/{slug}/qrcode", summary="QR Code do formulário público")
@@ -441,21 +595,38 @@ async def form_qrcode(
     slug: str,
     request: Request,
     session: Annotated[AsyncSession, Depends(get_db)],
-    workspace_slug: str = Query(default=DEFAULT_WORKSPACE_SLUG),
+    base_id: uuid.UUID | None = Query(default=None),
+    base_slug: str | None = Query(default=None),
+    workspace_slug: str | None = Query(default=None),
 ) -> dict[str, Any]:
-    ws = await resolve_workspace_by_slug(session, workspace_slug)
+    base, ws = await resolve_legendario_base(
+        session,
+        request=request,
+        base_id=base_id,
+        base_slug=base_slug,
+        workspace_slug=workspace_slug,
+    )
     origin = str(request.base_url).rstrip("/")
-    return await get_formulario_qrcode(session, ws.id, slug, public_origin=origin)
+    return await get_formulario_qrcode(session, ws.id, slug, public_origin=origin, base_id=base.id)
 
 
 @router.get("/form/{slug}/qrcode/status", summary="Status do QR Code de formulário")
 async def form_qrcode_status(
     slug: str,
+    request: Request,
     session: Annotated[AsyncSession, Depends(get_db)],
-    workspace_slug: str = Query(default=DEFAULT_WORKSPACE_SLUG),
+    base_id: uuid.UUID | None = Query(default=None),
+    base_slug: str | None = Query(default=None),
+    workspace_slug: str | None = Query(default=None),
 ) -> dict[str, Any]:
-    ws = await resolve_workspace_by_slug(session, workspace_slug)
-    return await get_formulario_qrcode_status(session, ws.id, slug)
+    base, ws = await resolve_legendario_base(
+        session,
+        request=request,
+        base_id=base_id,
+        base_slug=base_slug,
+        workspace_slug=workspace_slug,
+    )
+    return await get_formulario_qrcode_status(session, ws.id, slug, base_id=base.id)
 
 
 @router.get("/form/{slug}/qrcode/pdf", summary="Cartaz PDF do QR Code de formulário")
@@ -463,13 +634,22 @@ async def form_qrcode_pdf(
     slug: str,
     request: Request,
     session: Annotated[AsyncSession, Depends(get_db)],
-    workspace_slug: str = Query(default=DEFAULT_WORKSPACE_SLUG),
+    base_id: uuid.UUID | None = Query(default=None),
+    base_slug: str | None = Query(default=None),
+    workspace_slug: str | None = Query(default=None),
 ) -> Response:
-    ws = await resolve_workspace_by_slug(session, workspace_slug)
+    base, ws = await resolve_legendario_base(
+        session,
+        request=request,
+        base_id=base_id,
+        base_slug=base_slug,
+        workspace_slug=workspace_slug,
+    )
     form = (
         await session.execute(
             select(LegendarioFormulario).where(
                 LegendarioFormulario.workspace_id == ws.id,
+                LegendarioFormulario.base_id == base.id,
                 LegendarioFormulario.slug == slug.strip(),
             )
         )
@@ -500,64 +680,118 @@ async def form_qrcode_pdf(
 
 @router.get("/censo-igreja/opcoes", summary="Opções públicas do Censo por Igreja")
 async def censo_igreja_opcoes_endpoint(
+    request: Request,
     session: Annotated[AsyncSession, Depends(get_db)],
     igreja: str = Query(default=""),
-    workspace_slug: str = Query(default=DEFAULT_WORKSPACE_SLUG),
+    base_id: uuid.UUID | None = Query(default=None),
+    base_slug: str | None = Query(default=None),
+    workspace_slug: str | None = Query(default=None),
 ) -> dict[str, Any]:
-    ws = await resolve_workspace_by_slug(session, workspace_slug)
+    _base, ws = await resolve_legendario_base(
+        session,
+        request=request,
+        base_id=base_id,
+        base_slug=base_slug,
+        workspace_slug=workspace_slug,
+    )
     return await censo_igreja_opcoes(session, ws.id, igreja)
 
 
 @router.post("/censo-igreja/identificar", summary="Identifica cadastro no Censo por Igreja")
 async def censo_igreja_identificar_endpoint(
     body: CensoIdentificarRequest,
+    request: Request,
     session: Annotated[AsyncSession, Depends(get_db)],
-    workspace_slug: str = Query(default=DEFAULT_WORKSPACE_SLUG),
+    base_id: uuid.UUID | None = Query(default=None),
+    base_slug: str | None = Query(default=None),
+    workspace_slug: str | None = Query(default=None),
 ) -> dict[str, Any]:
-    ws = await resolve_workspace_by_slug(session, workspace_slug)
+    _base, ws = await resolve_legendario_base(
+        session,
+        request=request,
+        base_id=base_id,
+        base_slug=base_slug,
+        workspace_slug=workspace_slug,
+    )
     return await censo_igreja_identificar(session, ws.id, body)
 
 
 @router.post("/censo-igreja/registrar", summary="Registra/higieniza vínculo com Igreja no Censo")
 async def censo_igreja_registrar_endpoint(
     body: CensoIgrejaRegistrarRequest,
+    request: Request,
     session: Annotated[AsyncSession, Depends(get_db)],
-    workspace_slug: str = Query(default=DEFAULT_WORKSPACE_SLUG),
+    base_id: uuid.UUID | None = Query(default=None),
+    base_slug: str | None = Query(default=None),
+    workspace_slug: str | None = Query(default=None),
 ) -> dict[str, Any]:
-    ws = await resolve_workspace_by_slug(session, workspace_slug)
-    res = await censo_igreja_registrar(session, ws.id, body)
+    base, ws = await resolve_legendario_base(
+        session,
+        request=request,
+        base_id=base_id,
+        base_slug=base_slug,
+        workspace_slug=workspace_slug,
+    )
+    res = await censo_igreja_registrar(session, ws.id, body, base_id=base.id)
     await session.commit()
     return res
 
 
 @router.get("/censo-servos/opcoes", summary="Opções públicas do Censo de Servos")
 async def censo_servos_opcoes_endpoint(
+    request: Request,
     session: Annotated[AsyncSession, Depends(get_db)],
     setor: str = Query(default=""),
-    workspace_slug: str = Query(default=DEFAULT_WORKSPACE_SLUG),
+    base_id: uuid.UUID | None = Query(default=None),
+    base_slug: str | None = Query(default=None),
+    workspace_slug: str | None = Query(default=None),
 ) -> dict[str, Any]:
-    ws = await resolve_workspace_by_slug(session, workspace_slug)
-    return await censo_servos_opcoes(session, ws.id, setor)
+    base, ws = await resolve_legendario_base(
+        session,
+        request=request,
+        base_id=base_id,
+        base_slug=base_slug,
+        workspace_slug=workspace_slug,
+    )
+    return await censo_servos_opcoes(session, ws.id, setor, base_id=base.id)
 
 
 @router.post("/censo-servos/identificar", summary="Identifica cadastro no Censo de Servos")
 async def censo_servos_identificar_endpoint(
     body: CensoIdentificarRequest,
+    request: Request,
     session: Annotated[AsyncSession, Depends(get_db)],
-    workspace_slug: str = Query(default=DEFAULT_WORKSPACE_SLUG),
+    base_id: uuid.UUID | None = Query(default=None),
+    base_slug: str | None = Query(default=None),
+    workspace_slug: str | None = Query(default=None),
 ) -> dict[str, Any]:
-    ws = await resolve_workspace_by_slug(session, workspace_slug)
+    _base, ws = await resolve_legendario_base(
+        session,
+        request=request,
+        base_id=base_id,
+        base_slug=base_slug,
+        workspace_slug=workspace_slug,
+    )
     return await censo_servos_identificar(session, ws.id, body)
 
 
 @router.post("/censo-servos/registrar", summary="Registra atuação de Servo no Censo público")
 async def censo_servos_registrar_endpoint(
     body: CensoServosRegistrarRequest,
+    request: Request,
     session: Annotated[AsyncSession, Depends(get_db)],
-    workspace_slug: str = Query(default=DEFAULT_WORKSPACE_SLUG),
+    base_id: uuid.UUID | None = Query(default=None),
+    base_slug: str | None = Query(default=None),
+    workspace_slug: str | None = Query(default=None),
 ) -> dict[str, Any]:
-    ws = await resolve_workspace_by_slug(session, workspace_slug)
-    res = await censo_servos_registrar(session, ws.id, body)
+    base, ws = await resolve_legendario_base(
+        session,
+        request=request,
+        base_id=base_id,
+        base_slug=base_slug,
+        workspace_slug=workspace_slug,
+    )
+    res = await censo_servos_registrar(session, ws.id, body, base_id=base.id)
     await session.commit()
     return res
 
@@ -746,7 +980,9 @@ async def dashboard_patches_index(
     ctx: Annotated[LegendarioActorContext, Depends(require_legendario_member)],
     session: Annotated[AsyncSession, Depends(get_db)],
 ) -> dict[str, Any]:
-    return await build_patches_app_payload(session, ctx.workspace.id, ctx.person, ctx.is_manager)
+    return await build_patches_app_payload(
+        session, ctx.workspace.id, ctx.person, ctx.is_manager, base_id=ctx.base.id
+    )
 
 
 @router.post("/dashboard/patches/numero", summary="Aciona Patch de Número do Legendário")
@@ -947,7 +1183,7 @@ async def dashboard_eventos_store(
     ctx: Annotated[LegendarioActorContext, Depends(require_legendario_manager)],
     session: Annotated[AsyncSession, Depends(get_db)],
 ) -> dict[str, Any]:
-    res = await create_evento(session, ctx.workspace.id, body)
+    res = await create_evento(session, ctx.workspace.id, body, base_id=ctx.base.id)
     await session.commit()
     return res
 
@@ -980,7 +1216,7 @@ async def dashboard_presenca_index(
     ctx: Annotated[LegendarioActorContext, Depends(require_legendario_manager)],
     session: Annotated[AsyncSession, Depends(get_db)],
 ) -> dict[str, Any]:
-    res = await list_presencas_admin(session, ctx.workspace.id)
+    res = await list_presencas_admin(session, ctx.workspace.id, base_id=ctx.base.id)
     await session.commit()
     return res
 
@@ -1196,7 +1432,7 @@ async def dashboard_servos_index(
     ctx: Annotated[LegendarioActorContext, Depends(require_legendario_manager)],
     session: Annotated[AsyncSession, Depends(get_db)],
 ) -> dict[str, Any]:
-    return await build_servos_dashboard_payload(session, ctx.workspace.id)
+    return await build_servos_dashboard_payload(session, ctx.workspace.id, base_id=ctx.base.id)
 
 
 @router.post("/dashboard/servos", status_code=status.HTTP_201_CREATED, summary="Registra atuação de Servo")
@@ -1238,7 +1474,7 @@ async def dashboard_legendarios_index(
     ctx: Annotated[LegendarioActorContext, Depends(require_legendario_manager)],
     session: Annotated[AsyncSession, Depends(get_db)],
 ) -> dict[str, Any]:
-    return await list_legendarios_admin(session, ctx.workspace.id)
+    return await list_legendarios_admin(session, ctx.workspace.id, base_id=ctx.base.id)
 
 
 @router.get("/dashboard/legendarios/{legendario_ref}/details", summary="Detalhes completos de Legendário")
@@ -1258,7 +1494,7 @@ async def dashboard_legendarios_store(
     ctx: Annotated[LegendarioActorContext, Depends(require_legendario_manager)],
     session: Annotated[AsyncSession, Depends(get_db)],
 ) -> dict[str, Any]:
-    res = await create_legendario_admin(session, ctx.workspace.id, body)
+    res = await create_legendario_admin(session, ctx.workspace.id, body, base_id=ctx.base.id)
     await session.commit()
     return res
 
@@ -1346,7 +1582,9 @@ async def dashboard_galeria_delete(
     ctx: Annotated[LegendarioActorContext, Depends(require_legendario_manager)],
     session: Annotated[AsyncSession, Depends(get_db)],
 ) -> dict[str, Any]:
-    res = await delete_galeria_imagem(session, ctx.workspace.id, file_id, ctx.member, ctx.user.id)
+    res = await delete_galeria_imagem(
+        session, ctx.workspace.id, file_id, ctx.member, ctx.user.id, user=ctx.user
+    )
     await session.commit()
     return res
 
@@ -1408,7 +1646,7 @@ async def dashboard_formularios_index(
     ctx: Annotated[LegendarioActorContext, Depends(require_legendario_manager)],
     session: Annotated[AsyncSession, Depends(get_db)],
 ) -> dict[str, Any]:
-    return await list_formularios(session, ctx.workspace.id)
+    return await list_formularios(session, ctx.workspace.id, base_id=ctx.base.id)
 
 
 @router.post("/dashboard/formularios", status_code=status.HTTP_201_CREATED, summary="Cria formulário externo (Gestor)")
@@ -1417,7 +1655,7 @@ async def dashboard_formularios_store(
     ctx: Annotated[LegendarioActorContext, Depends(require_legendario_manager)],
     session: Annotated[AsyncSession, Depends(get_db)],
 ) -> dict[str, Any]:
-    res = await create_formulario(session, ctx.workspace.id, body)
+    res = await create_formulario(session, ctx.workspace.id, body, base_id=ctx.base.id)
     await session.commit()
     return res
 
@@ -1509,6 +1747,7 @@ async def dashboard_relatorios_por_igreja_pdf(
     relatorio = await build_churches_report_data(
         session,
         ctx.workspace.id,
+        base_id=ctx.base.id,
         escopo=escopo,
         municipio=municipio,
         igreja_id=igreja_id,
@@ -1532,7 +1771,7 @@ async def dashboard_configuracoes_index(
     ctx: Annotated[LegendarioActorContext, Depends(require_legendario_admin)],
     session: Annotated[AsyncSession, Depends(get_db)],
 ) -> dict[str, Any]:
-    return await get_configuracoes_payload(session, ctx.workspace.id)
+    return await get_configuracoes_payload(session, ctx.workspace.id, base_id=ctx.base.id)
 
 
 @router.put("/dashboard/configuracoes/modulos", summary="Ativa/desativa módulos do painel (Admin)")
@@ -1541,7 +1780,9 @@ async def dashboard_configuracoes_modulos(
     ctx: Annotated[LegendarioActorContext, Depends(require_legendario_admin)],
     session: Annotated[AsyncSession, Depends(get_db)],
 ) -> dict[str, Any]:
-    res = await update_dashboard_modules_visibility(session, ctx.workspace.id, body.modules)
+    res = await update_dashboard_modules_visibility(
+        session, ctx.workspace.id, body.modules, base_id=ctx.base.id
+    )
     await session.commit()
     return res
 

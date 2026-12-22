@@ -14,6 +14,7 @@ from src.core.errors import AppException, NotFoundException
 from src.core.slugs import generate_unique_slug
 from src.slices.legendarios.catalog_service import (
     WEEKDAY_NAMES,
+    _resolve_effective_base_id,
     ensure_tz,
     format_duration_label,
     format_event_schedule_label,
@@ -147,6 +148,7 @@ async def ensure_current_window_occurrence(
     day_name = WEEKDAY_NAMES.get((w_start.weekday() + 1) % 7) or "Encontro"
     occ = LegendarioPresenca(
         workspace_id=master.workspace_id,
+        base_id=master.base_id,
         evento_id=master.evento_id,
         presenca_pai_id=master.id,
         data_referencia=ref_date,
@@ -314,7 +316,10 @@ async def list_dashboard_eventos(
     events = (
         await session.execute(
             select(LegendarioEvento)
-            .where(LegendarioEvento.workspace_id == ctx.workspace.id)
+            .where(
+                LegendarioEvento.workspace_id == ctx.workspace.id,
+                LegendarioEvento.base_id == ctx.base.id,
+            )
             .order_by(LegendarioEvento.created_at.desc())
         )
     ).scalars().all()
@@ -324,7 +329,10 @@ async def list_dashboard_eventos(
     pres_rows = (
         await session.execute(
             select(LegendarioPresenca)
-            .where(LegendarioPresenca.workspace_id == ctx.workspace.id)
+            .where(
+                LegendarioPresenca.workspace_id == ctx.workspace.id,
+                LegendarioPresenca.base_id == ctx.base.id,
+            )
             .order_by(LegendarioPresenca.created_at.desc())
         )
     ).scalars().all()
@@ -372,7 +380,10 @@ async def show_evento(
     evento_ref: str,
 ) -> dict[str, Any]:
     uid = parse_uuid_or_none(evento_ref)
-    stmt = select(LegendarioEvento).where(LegendarioEvento.workspace_id == ctx.workspace.id)
+    stmt = select(LegendarioEvento).where(
+        LegendarioEvento.workspace_id == ctx.workspace.id,
+        LegendarioEvento.base_id == ctx.base.id,
+    )
     stmt = stmt.where(LegendarioEvento.id == uid) if uid is not None else stmt.where(LegendarioEvento.slug == evento_ref)
     ev = (await session.execute(stmt)).scalar_one_or_none()
     if not ev:
@@ -487,13 +498,19 @@ async def create_evento(
     session: AsyncSession,
     workspace_id: uuid.UUID,
     req: EventoUpsertRequest,
+    *,
+    base_id: uuid.UUID | None = None,
 ) -> dict[str, Any]:
+    effective_base_id = await _resolve_effective_base_id(session, workspace_id, base_id)
     nome = clean_display_name(req.nome)
     slug = await generate_unique_slug(
         session,
         LegendarioEvento,
         raw_value=req.slug or nome,
-        scope_filters=(LegendarioEvento.workspace_id == workspace_id,),
+        scope_filters=(
+            LegendarioEvento.workspace_id == workspace_id,
+            LegendarioEvento.base_id == effective_base_id,
+        ),
         fallback="evento",
     )
     numero_top = req.numero_top if (req.tipo == "top" and not req.sem_numero) else None
@@ -502,6 +519,7 @@ async def create_evento(
 
     ev = LegendarioEvento(
         workspace_id=workspace_id,
+        base_id=effective_base_id,
         nome=nome,
         slug=slug,
         tipo=req.tipo.strip().lower(),
@@ -528,6 +546,7 @@ async def create_evento(
     if ev.recorrente and ev.recorrencia_dia_semana is not None and ev.recorrencia_hora_inicio:
         master = LegendarioPresenca(
             workspace_id=workspace_id,
+            base_id=effective_base_id,
             evento_id=ev.id,
             recorrente=True,
             is_open=True,
@@ -631,23 +650,23 @@ async def delete_evento(
 async def list_presencas_admin(
     session: AsyncSession,
     workspace_id: uuid.UUID,
+    *,
+    base_id: uuid.UUID | None = None,
 ) -> dict[str, Any]:
+    ev_stmt = select(LegendarioEvento).where(LegendarioEvento.workspace_id == workspace_id)
+    if base_id is not None:
+        ev_stmt = ev_stmt.where(LegendarioEvento.base_id == base_id)
     events = (
-        await session.execute(
-            select(LegendarioEvento)
-            .where(LegendarioEvento.workspace_id == workspace_id)
-            .order_by(LegendarioEvento.created_at.desc())
-        )
+        await session.execute(ev_stmt.order_by(LegendarioEvento.created_at.desc()))
     ).scalars().all()
     ev_map = {e.id: e for e in events}
     c_map, i_map = await _load_events_aux_maps(session, events)
 
+    pres_stmt = select(LegendarioPresenca).where(LegendarioPresenca.workspace_id == workspace_id)
+    if base_id is not None:
+        pres_stmt = pres_stmt.where(LegendarioPresenca.base_id == base_id)
     presencas = (
-        await session.execute(
-            select(LegendarioPresenca)
-            .where(LegendarioPresenca.workspace_id == workspace_id)
-            .order_by(LegendarioPresenca.created_at.desc())
-        )
+        await session.execute(pres_stmt.order_by(LegendarioPresenca.created_at.desc()))
     ).scalars().all()
 
     counts_rows = (
@@ -710,7 +729,10 @@ async def list_open_presences(
     events = (
         await session.execute(
             select(LegendarioEvento)
-            .where(LegendarioEvento.workspace_id == ctx.workspace.id)
+            .where(
+                LegendarioEvento.workspace_id == ctx.workspace.id,
+                LegendarioEvento.base_id == ctx.base.id,
+            )
             .order_by(LegendarioEvento.created_at.desc())
         )
     ).scalars().all()
@@ -719,7 +741,10 @@ async def list_open_presences(
     presencas = (
         await session.execute(
             select(LegendarioPresenca)
-            .where(LegendarioPresenca.workspace_id == ctx.workspace.id)
+            .where(
+                LegendarioPresenca.workspace_id == ctx.workspace.id,
+                LegendarioPresenca.base_id == ctx.base.id,
+            )
             .order_by(LegendarioPresenca.created_at.desc())
         )
     ).scalars().all()
@@ -792,6 +817,7 @@ async def create_presenca(
             obs = format_event_schedule_label(ev)
         pres = LegendarioPresenca(
             workspace_id=workspace_id,
+            base_id=ev.base_id,
             evento_id=ev.id,
             legacy_id=req.legacy_id,
             is_open=req.status,
@@ -807,6 +833,7 @@ async def create_presenca(
         data_fim = (now_utc + timedelta(minutes=req.expiracao)) if (req.status and req.expiracao > 0) else None
         pres = LegendarioPresenca(
             workspace_id=workspace_id,
+            base_id=ev.base_id,
             evento_id=ev.id,
             legacy_id=req.legacy_id,
             is_open=req.status,
@@ -909,6 +936,7 @@ async def generate_recurring_occurrence(
     else:
         occ = LegendarioPresenca(
             workspace_id=workspace_id,
+            base_id=master.base_id,
             evento_id=master.evento_id,
             presenca_pai_id=master.id,
             data_referencia=ref_date,
@@ -1396,7 +1424,7 @@ async def selectable_presence_users(
     rows = (
         await session.execute(
             select(PessoasPerson, LegendarioProfile)
-            .outerjoin(
+            .join(
                 LegendarioProfile,
                 (LegendarioProfile.person_id == PessoasPerson.id)
                 & (LegendarioProfile.workspace_id == workspace_id),

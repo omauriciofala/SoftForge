@@ -589,6 +589,10 @@ class SuprimentosCatalogMixin:
             neighborhood=payload.neighborhood,
             city=payload.city,
             state=payload.state,
+            reference=payload.reference.strip() if payload.reference else None,
+            gps_lat=payload.gps_lat.strip() if payload.gps_lat else None,
+            gps_lng=payload.gps_lng.strip() if payload.gps_lng else None,
+            ibge_code=payload.ibge_code.strip() if payload.ibge_code else None,
             segments=list(payload.segments or []),
             is_active=payload.is_active,
             notes=payload.notes,
@@ -632,6 +636,8 @@ class SuprimentosCatalogMixin:
                 status_code=status.HTTP_404_NOT_FOUND, detail="Depósito não encontrado."
             )
         for field, val in payload.model_dump(exclude_unset=True).items():
+            if field in ("reference", "gps_lat", "gps_lng", "ibge_code") and isinstance(val, str):
+                val = val.strip() or None
             setattr(depot, field, val)
         if depot.position_level in (1, 2):
             depot.code = ""

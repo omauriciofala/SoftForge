@@ -195,6 +195,9 @@ class FinancasPartyResponse(BaseModel):
     city: str | None = None
     uf: str | None = None
     status: bool
+    source: str = "party"  # person | party
+    person_id: uuid.UUID | None = None
+    party_id: uuid.UUID | None = None
 
 
 class FinancasTagCreate(BaseModel):
@@ -302,6 +305,13 @@ class FinancasCashFlowResponse(BaseModel):
 
 
 class FinancasStatementResponse(BaseModel):
+    rows: list[dict[str, Any]]
+    metrics: dict[str, Any]
+    filters: dict[str, Any]
+    deps: dict[str, Any]
+
+
+class FinancasSettlementsListResponse(BaseModel):
     rows: list[dict[str, Any]]
     metrics: dict[str, Any]
     filters: dict[str, Any]

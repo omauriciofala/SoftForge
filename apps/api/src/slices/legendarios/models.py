@@ -23,6 +23,31 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from src.core.database import Base
 
 
+class LegendarioBase(Base):
+    """Bases regionais (1:N) do ecossistema Legendários dentro de um workspace."""
+
+    __tablename__ = "legendarios_bases"
+    __table_args__ = (
+        UniqueConstraint("workspace_id", "slug", name="uq_legendarios_bases_ws_slug"),
+        Index("ix_legendarios_bases_ws_active", "workspace_id", "ativo"),
+    )
+
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    nome: Mapped[str] = mapped_column(String(180), nullable=False)
+    slug: Mapped[str] = mapped_column(String(120), nullable=False)
+    cidade: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    uf: Mapped[str | None] = mapped_column(String(2), nullable=True)
+    descricao: Mapped[str | None] = mapped_column(Text, nullable=True)
+    domains: Mapped[list[str]] = mapped_column(JSON, default=list, nullable=False)
+    ativo: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    is_default: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+
+
 class LegendarioCidade(Base):
     """Catálogo IBGE de municípios brasileiros para endereço e eventos."""
 
@@ -65,14 +90,20 @@ class LegendarioEvento(Base):
 
     __tablename__ = "legendarios_eventos"
     __table_args__ = (
-        UniqueConstraint("workspace_id", "slug", name="uq_legendarios_eventos_ws_slug"),
-        Index("ix_legendarios_eventos_ws_tipo", "workspace_id", "tipo"),
-        Index("ix_legendarios_eventos_ws_num_top", "workspace_id", "numero_top"),
+        UniqueConstraint("workspace_id", "base_id", "slug", name="uq_legendarios_eventos_base_slug"),
+        Index("ix_legendarios_eventos_base_tipo", "base_id", "tipo"),
+        Index("ix_legendarios_eventos_base_num_top", "base_id", "numero_top"),
     )
 
     workspace_id: Mapped[uuid.UUID] = mapped_column(
         Uuid(as_uuid=True),
         ForeignKey("workspaces.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    base_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("legendarios_bases.id", ondelete="CASCADE"),
         index=True,
         nullable=False,
     )
@@ -137,6 +168,12 @@ class LegendarioProfile(Base):
         ForeignKey("workspaces.id", ondelete="CASCADE"),
         index=True,
         nullable=False,
+    )
+    base_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("legendarios_bases.id", ondelete="SET NULL"),
+        index=True,
+        nullable=True,
     )
     person_id: Mapped[uuid.UUID] = mapped_column(
         Uuid(as_uuid=True),
@@ -234,6 +271,12 @@ class LegendarioPresenca(Base):
     workspace_id: Mapped[uuid.UUID] = mapped_column(
         Uuid(as_uuid=True),
         ForeignKey("workspaces.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    base_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("legendarios_bases.id", ondelete="CASCADE"),
         index=True,
         nullable=False,
     )
@@ -359,12 +402,18 @@ class LegendarioPatch(Base):
 
     __tablename__ = "legendarios_patches"
     __table_args__ = (
-        UniqueConstraint("workspace_id", "nome_normalizado", name="uq_legendarios_patches_ws_nome"),
+        UniqueConstraint("workspace_id", "base_id", "nome_normalizado", name="uq_legendarios_patches_base_nome"),
     )
 
     workspace_id: Mapped[uuid.UUID] = mapped_column(
         Uuid(as_uuid=True),
         ForeignKey("workspaces.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    base_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("legendarios_bases.id", ondelete="CASCADE"),
         index=True,
         nullable=False,
     )
@@ -429,12 +478,18 @@ class LegendarioFormulario(Base):
 
     __tablename__ = "legendarios_formularios"
     __table_args__ = (
-        UniqueConstraint("workspace_id", "slug", name="uq_legendarios_formularios_ws_slug"),
+        UniqueConstraint("workspace_id", "base_id", "slug", name="uq_legendarios_formularios_base_slug"),
     )
 
     workspace_id: Mapped[uuid.UUID] = mapped_column(
         Uuid(as_uuid=True),
         ForeignKey("workspaces.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    base_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("legendarios_bases.id", ondelete="CASCADE"),
         index=True,
         nullable=False,
     )
@@ -494,6 +549,12 @@ class LegendarioMissao(Base):
         index=True,
         nullable=False,
     )
+    base_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("legendarios_bases.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
     nome: Mapped[str] = mapped_column(String(180), nullable=False)
     descricao: Mapped[str | None] = mapped_column(Text, nullable=True)
     data_inicio: Mapped[date | None] = mapped_column(Date, nullable=True)
@@ -530,16 +591,22 @@ class LegendarioMissaoPessoa(Base):
 
 
 class LegendarioConfiguracao(Base):
-    """Configurações chave-valor do módulo Legendários por workspace."""
+    """Configurações chave-valor do módulo Legendários por base."""
 
     __tablename__ = "legendarios_configuracoes"
     __table_args__ = (
-        UniqueConstraint("workspace_id", "chave", name="uq_legendarios_config_ws_chave"),
+        UniqueConstraint("workspace_id", "base_id", "chave", name="uq_legendarios_config_base_chave"),
     )
 
     workspace_id: Mapped[uuid.UUID] = mapped_column(
         Uuid(as_uuid=True),
         ForeignKey("workspaces.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    base_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("legendarios_bases.id", ondelete="CASCADE"),
         index=True,
         nullable=False,
     )

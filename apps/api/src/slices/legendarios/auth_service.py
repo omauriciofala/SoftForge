@@ -4,6 +4,7 @@ import uuid
 from datetime import date
 
 import bcrypt
+from fastapi import Request
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -22,11 +23,14 @@ from src.slices.legendarios.auth_schemas import (
     LegendarioMeResponse,
     LegendarioUserSummary,
 )
+from src.slices.legendarios.base_service import (
+    ensure_person_in_legendarios_group,
+    resolve_legendario_base,
+)
 from src.slices.legendarios.models import LegendarioProfile
 from src.slices.pessoas.models import PessoasPerson
-from src.slices.workspaces.models import Workspace, WorkspaceMember, WorkspaceRole
+from src.slices.workspaces.models import WorkspaceMember, WorkspaceRole
 
-DEFAULT_WORKSPACE_SLUG = "valedasmesas"
 LEGENDARIOS_ALLOWED_MODULE = "legendarios"
 
 
@@ -108,30 +112,13 @@ def map_papel_to_workspace_role(papel: str | None) -> WorkspaceRole:
     return WorkspaceRole.VIEWER
 
 
-async def resolve_workspace_by_slug(
-    session: AsyncSession,
-    slug: str = DEFAULT_WORKSPACE_SLUG,
-) -> Workspace:
-    """Resolve o workspace pelo slug (ex: valedasmesas)."""
-    clean_slug = (slug or DEFAULT_WORKSPACE_SLUG).strip().lower()
-    stmt = select(Workspace).where(Workspace.slug == clean_slug)
-    ws = (await session.execute(stmt)).scalar_one_or_none()
-    if not ws:
-        raise AppException(
-            message=f"Workspace '{clean_slug}' não encontrado.",
-            status_code=404,
-            code="WORKSPACE_NOT_FOUND",
-        )
-    return ws
-
-
 async def ensure_legendario_membership(
     session: AsyncSession,
     workspace_id: uuid.UUID,
     user: User,
     papel: str = "senderista",
 ) -> WorkspaceMember:
-    """Garante vínculo do usuário ao workspace isolado no módulo legendarios."""
+    """Mantido apenas para compatibilidade interna de staff já vinculado."""
     stmt = select(WorkspaceMember).where(
         WorkspaceMember.workspace_id == workspace_id,
         WorkspaceMember.user_id == user.id,
@@ -189,6 +176,7 @@ async def _get_or_create_profile(
     workspace_id: uuid.UUID,
     person_id: uuid.UUID,
     default_papel: str = "senderista",
+    base_id: uuid.UUID | None = None,
 ) -> LegendarioProfile:
     stmt = select(LegendarioProfile).where(
         LegendarioProfile.workspace_id == workspace_id,
@@ -196,9 +184,13 @@ async def _get_or_create_profile(
     )
     profile = (await session.execute(stmt)).scalar_one_or_none()
     if profile:
+        if profile.base_id is None and base_id is not None:
+            profile.base_id = base_id
+            await session.flush()
         return profile
     profile = LegendarioProfile(
         workspace_id=workspace_id,
+        base_id=base_id,
         person_id=person_id,
         papel=default_papel,
     )
@@ -304,7 +296,16 @@ async def _build_user_summary(
             )
         ).scalar_one_or_none()
 
-    papel = (profile.papel if profile else None) or (member.custom_role_key if member else None) or "senderista"
+    papel = (
+        (profile.papel if profile else None)
+        or (member.custom_role_key if member else None)
+        or (
+            "administrador"
+            if user.is_superuser
+            or (member is not None and member.role in {WorkspaceRole.OWNER, WorkspaceRole.ADMIN})
+            else "senderista"
+        )
+    )
     needs_birth = bool(person is None or person.pf_birth_date is None)
 
     summary = LegendarioUserSummary(
@@ -326,11 +327,21 @@ async def _build_user_summary(
 async def check_cpf(
     session: AsyncSession,
     cpf_raw: str,
-    workspace_slug: str = DEFAULT_WORKSPACE_SLUG,
+    workspace_slug: str | None = None,
+    *,
+    request: Request | None = None,
+    base_id: uuid.UUID | None = None,
+    base_slug: str | None = None,
 ) -> CpfCheckResponse:
     """Consulta existência de cadastro pelo CPF sem vazar dados sensíveis."""
     cpf = normalize_cpf(cpf_raw)
-    ws = await resolve_workspace_by_slug(session, workspace_slug)
+    _base, ws = await resolve_legendario_base(
+        session,
+        request=request,
+        base_id=base_id,
+        base_slug=base_slug,
+        workspace_slug=workspace_slug,
+    )
     person = await _find_person_by_cpf(session, ws.id, cpf)
     if not person:
         return CpfCheckResponse(exists=False, has_password=False, needs_birthdate=True)
@@ -353,10 +364,18 @@ async def check_cpf(
 async def login_with_cpf(
     session: AsyncSession,
     req: CpfLoginRequest,
+    *,
+    request: Request | None = None,
 ) -> LegendarioAuthResponse:
     """Autentica via CPF + senha (compatível Bcrypt legado) ou data de nascimento."""
     cpf = normalize_cpf(req.cpf)
-    ws = await resolve_workspace_by_slug(session, req.workspace_slug)
+    base, ws = await resolve_legendario_base(
+        session,
+        request=request,
+        base_id=req.base_id,
+        base_slug=req.base_slug,
+        workspace_slug=req.workspace_slug,
+    )
     person = await _find_person_by_cpf(session, ws.id, cpf)
     if not person:
         raise UnauthorizedException(message="CPF não encontrado no cadastro.")
@@ -378,16 +397,19 @@ async def login_with_cpf(
     if not authenticated:
         raise UnauthorizedException(message="Credenciais inválidas para o CPF informado.")
 
-    profile = await _get_or_create_profile(session, ws.id, person.id)
-    member = await ensure_legendario_membership(session, ws.id, user, profile.papel)
+    profile = await _get_or_create_profile(session, ws.id, person.id, base_id=base.id)
+    await ensure_person_in_legendarios_group(session, ws.id, person.id)
     tokens: TokenResponse = await create_tokens_for_user(session, user)
-    summary, needs_birth = await _build_user_summary(session, ws.id, user, person, profile, member)
+    summary, needs_birth = await _build_user_summary(session, ws.id, user, person, profile)
 
     return LegendarioAuthResponse(
         access_token=tokens.access_token,
         refresh_token=tokens.refresh_token,
         token_type=tokens.token_type,
         workspace_id=ws.id,
+        base_id=base.id,
+        base_slug=base.slug,
+        base_name=base.nome,
         user=summary,
         needs_birthdate_completion=needs_birth,
     )
@@ -396,10 +418,18 @@ async def login_with_cpf(
 async def register_with_cpf(
     session: AsyncSession,
     req: CpfRegisterRequest,
+    *,
+    request: Request | None = None,
 ) -> LegendarioAuthResponse:
-    """Cadastra ou completa pessoa por CPF, provisiona User e emite sessão."""
+    """Cadastra ou completa pessoa por CPF, vincula ao grupo LEGENDÁRIOS e emite sessão."""
     cpf = normalize_cpf(req.cpf)
-    ws = await resolve_workspace_by_slug(session, req.workspace_slug)
+    base, ws = await resolve_legendario_base(
+        session,
+        request=request,
+        base_id=req.base_id,
+        base_slug=req.base_slug,
+        workspace_slug=req.workspace_slug,
+    )
     existing = await _find_person_by_cpf(session, ws.id, cpf)
     if existing:
         raise AppException(
@@ -453,22 +483,27 @@ async def register_with_cpf(
 
     user = await _provision_user_for_person(session, person, password=req.password)
     papel = "legendario" if numero_id else "senderista"
-    profile = await _get_or_create_profile(session, ws.id, person.id, default_papel=papel)
+    profile = await _get_or_create_profile(
+        session, ws.id, person.id, default_papel=papel, base_id=base.id
+    )
     if numero_id:
         profile.numero_id = numero_id
         profile.numero_patch_origem = "autodeclarado"
         profile.papel = "legendario"
         await session.flush()
 
-    member = await ensure_legendario_membership(session, ws.id, user, profile.papel)
+    await ensure_person_in_legendarios_group(session, ws.id, person.id)
     tokens = await create_tokens_for_user(session, user)
-    summary, needs_birth = await _build_user_summary(session, ws.id, user, person, profile, member)
+    summary, needs_birth = await _build_user_summary(session, ws.id, user, person, profile)
 
     return LegendarioAuthResponse(
         access_token=tokens.access_token,
         refresh_token=tokens.refresh_token,
         token_type=tokens.token_type,
         workspace_id=ws.id,
+        base_id=base.id,
+        base_slug=base.slug,
+        base_name=base.nome,
         user=summary,
         needs_birthdate_completion=needs_birth,
     )
@@ -477,9 +512,17 @@ async def register_with_cpf(
 async def link_or_login_google_by_cpf(
     session: AsyncSession,
     req: LegendarioGoogleLinkRequest,
+    *,
+    request: Request | None = None,
 ) -> LegendarioAuthResponse:
     """Autentica ou vincula conta Google a uma pessoa/usuário evitando duplicidade por CPF."""
-    ws = await resolve_workspace_by_slug(session, req.workspace_slug)
+    base, ws = await resolve_legendario_base(
+        session,
+        request=request,
+        base_id=req.base_id,
+        base_slug=req.base_slug,
+        workspace_slug=req.workspace_slug,
+    )
     email = str(req.email).strip().lower()
 
     oauth_acc = (
@@ -573,16 +616,19 @@ async def link_or_login_google_by_cpf(
                 person.ct_main_email = email
             await session.flush()
 
-    profile = await _get_or_create_profile(session, ws.id, person.id)
-    member = await ensure_legendario_membership(session, ws.id, user, profile.papel)
+    profile = await _get_or_create_profile(session, ws.id, person.id, base_id=base.id)
+    await ensure_person_in_legendarios_group(session, ws.id, person.id)
     tokens = await create_tokens_for_user(session, user)
-    summary, needs_birth = await _build_user_summary(session, ws.id, user, person, profile, member)
+    summary, needs_birth = await _build_user_summary(session, ws.id, user, person, profile)
 
     return LegendarioAuthResponse(
         access_token=tokens.access_token,
         refresh_token=tokens.refresh_token,
         token_type=tokens.token_type,
         workspace_id=ws.id,
+        base_id=base.id,
+        base_slug=base.slug,
+        base_name=base.nome,
         user=summary,
         needs_birthdate_completion=needs_birth,
     )
@@ -591,13 +637,26 @@ async def link_or_login_google_by_cpf(
 async def get_authenticated_legendario_me(
     session: AsyncSession,
     user: User,
-    workspace_slug: str = DEFAULT_WORKSPACE_SLUG,
+    workspace_slug: str | None = None,
+    *,
+    request: Request | None = None,
+    base_id: uuid.UUID | None = None,
+    base_slug: str | None = None,
 ) -> LegendarioMeResponse:
     """Retorna snapshot completo do legendário autenticado."""
-    ws = await resolve_workspace_by_slug(session, workspace_slug)
+    base, ws = await resolve_legendario_base(
+        session,
+        request=request,
+        base_id=base_id,
+        base_slug=base_slug,
+        workspace_slug=workspace_slug,
+    )
     summary, needs_birth = await _build_user_summary(session, ws.id, user)
     return LegendarioMeResponse(
         workspace_id=ws.id,
+        base_id=base.id,
+        base_slug=base.slug,
+        base_name=base.nome,
         user=summary,
         needs_birthdate_completion=needs_birth,
     )

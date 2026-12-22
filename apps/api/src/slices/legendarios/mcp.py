@@ -129,7 +129,7 @@ async def execute_slice_tool(
 
         stmt = (
             select(PessoasPerson, LegendarioProfile)
-            .outerjoin(
+            .join(
                 LegendarioProfile,
                 (LegendarioProfile.person_id == PessoasPerson.id)
                 & (LegendarioProfile.workspace_id == workspace_id),
@@ -276,8 +276,11 @@ async def execute_slice_tool(
         if pid is not None:
             person = (
                 await session.execute(
-                    select(PessoasPerson).where(
+                    select(PessoasPerson)
+                    .join(LegendarioProfile, LegendarioProfile.person_id == PessoasPerson.id)
+                    .where(
                         PessoasPerson.workspace_id == workspace_id,
+                        LegendarioProfile.workspace_id == workspace_id,
                         PessoasPerson.id == pid,
                         PessoasPerson.is_trashed.is_(False),
                     )
@@ -298,8 +301,11 @@ async def execute_slice_tool(
         elif cpf_digits:
             person = (
                 await session.execute(
-                    select(PessoasPerson).where(
+                    select(PessoasPerson)
+                    .join(LegendarioProfile, LegendarioProfile.person_id == PessoasPerson.id)
+                    .where(
                         PessoasPerson.workspace_id == workspace_id,
+                        LegendarioProfile.workspace_id == workspace_id,
                         PessoasPerson.doc_num == cpf_digits,
                         PessoasPerson.is_trashed.is_(False),
                     )

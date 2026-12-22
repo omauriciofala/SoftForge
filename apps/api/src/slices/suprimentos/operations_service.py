@@ -8,18 +8,22 @@ from fastapi import HTTPException, status
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.slices.pessoas.models import PessoasPerson
 from src.slices.suprimentos.models import (
     SuprimentosBalance,
     SuprimentosDepot,
     SuprimentosOperation,
     SuprimentosOperationItem,
     SuprimentosRfoCheck,
+    SuprimentosRfoCheckFollowup,
     SuprimentosSerial,
 )
 from src.slices.suprimentos.schemas import (
     SuprimentosOperationCreate,
     SuprimentosOperationRead,
     SuprimentosRfoCheckCreate,
+    SuprimentosRfoCheckFollowupCreate,
+    SuprimentosRfoCheckFollowupRead,
     SuprimentosRfoCheckRead,
     SuprimentosRfoCheckUpdate,
     SuprimentosSerialCreate,
@@ -75,6 +79,30 @@ class SuprimentosOperationsMixin:
         bal.applied_ram_qty = max(0.0, round(float(bal.applied_ram_qty or 0.0) + applied_ram_delta, 4))
         bal.updated_at = datetime.now(UTC)
         return bal
+
+    async def _validate_workspace_person(
+        self,
+        db: AsyncSession,
+        workspace_id: uuid.UUID,
+        person_id: uuid.UUID | None,
+        label: str,
+    ) -> None:
+        if person_id is None:
+            return
+        person_obj = (
+            await db.execute(
+                select(PessoasPerson).where(
+                    PessoasPerson.id == person_id,
+                    PessoasPerson.workspace_id == workspace_id,
+                    PessoasPerson.is_trashed.is_(False),
+                )
+            )
+        ).scalar_one_or_none()
+        if person_obj is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"{label} não encontrado(a) neste workspace.",
+            )
 
     # =====================================================================
     # 7. Movimentações de Estoque (Recálculo Atômico de Saldos + Seriais)
@@ -140,6 +168,13 @@ class SuprimentosOperationsMixin:
                         detail="Movimentações de estoque só podem ocorrer em Depósitos Físicos (P3).",
                     )
 
+        await self._validate_workspace_person(
+            db, workspace_id, payload.driver_person_id, "Motorista"
+        )
+        await self._validate_workspace_person(
+            db, workspace_id, payload.receiver_person_id, "Recebedor"
+        )
+
         count = (
             await db.execute(
                 select(func.count(SuprimentosOperation.id)).where(
@@ -162,6 +197,20 @@ class SuprimentosOperationsMixin:
             person_id=payload.person_id,
             department_id=payload.department_id,
             document_number=payload.document_number.strip() if payload.document_number else None,
+            nf_number=payload.nf_number.strip() if payload.nf_number else None,
+            nf_date=payload.nf_date,
+            ptr_number=payload.ptr_number.strip() if payload.ptr_number else None,
+            int_number=payload.int_number.strip() if payload.int_number else None,
+            protocol_atrix=payload.protocol_atrix.strip() if payload.protocol_atrix else None,
+            receipt_date=payload.receipt_date,
+            driver_person_id=payload.driver_person_id,
+            driver_description=payload.driver_description.strip()
+            if payload.driver_description
+            else None,
+            receiver_person_id=payload.receiver_person_id,
+            receiver_description=payload.receiver_description.strip()
+            if payload.receiver_description
+            else None,
             operation_date=payload.operation_date or date.today(),
             status="COMPLETED",
             total_items=len(payload.items),
@@ -469,6 +518,8 @@ class SuprimentosOperationsMixin:
             situation=payload.situation,
             source_type=payload.source_type,
             check_date=payload.check_date or date.today(),
+            docnum=payload.docnum.strip() if payload.docnum else None,
+            discharged_at=payload.discharged_at,
             notes=payload.notes,
         )
         db.add(rfo)
@@ -510,6 +561,8 @@ class SuprimentosOperationsMixin:
                 status_code=status.HTTP_404_NOT_FOUND, detail="Registro RFO não encontrado."
             )
         for field, val in payload.model_dump(exclude_unset=True).items():
+            if field == "docnum" and isinstance(val, str):
+                val = val.strip() or None
             setattr(rfo, field, val)
         rfo.updated_at = datetime.now(UTC)
         await db.commit()
@@ -538,5 +591,101 @@ class SuprimentosOperationsMixin:
                 status_code=status.HTTP_404_NOT_FOUND, detail="Registro RFO não encontrado."
             )
         await db.delete(rfo)
+        await db.commit()
+        return {"status": "deleted"}
+
+    async def _get_rfo_check_or_404(
+        self, db: AsyncSession, workspace_id: uuid.UUID, rfo_id: uuid.UUID
+    ) -> SuprimentosRfoCheck:
+        rfo = (
+            await db.execute(
+                select(SuprimentosRfoCheck).where(
+                    SuprimentosRfoCheck.id == rfo_id,
+                    SuprimentosRfoCheck.workspace_id == workspace_id,
+                )
+            )
+        ).scalar_one_or_none()
+        if not rfo:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="Registro RFO não encontrado."
+            )
+        return rfo
+
+    async def list_rfo_check_followups(
+        self, db: AsyncSession, workspace_id: uuid.UUID, rfo_id: uuid.UUID
+    ) -> list[SuprimentosRfoCheckFollowupRead]:
+        await self._get_rfo_check_or_404(db, workspace_id, rfo_id)
+        rows = list(
+            (
+                await db.execute(
+                    select(SuprimentosRfoCheckFollowup)
+                    .where(
+                        SuprimentosRfoCheckFollowup.workspace_id == workspace_id,
+                        SuprimentosRfoCheckFollowup.rfo_check_id == rfo_id,
+                    )
+                    .order_by(
+                        SuprimentosRfoCheckFollowup.followup_date.asc(),
+                        SuprimentosRfoCheckFollowup.created_at.asc(),
+                    )
+                )
+            ).scalars()
+        )
+        return [SuprimentosRfoCheckFollowupRead.model_validate(item) for item in rows]
+
+    async def create_rfo_check_followup(
+        self,
+        db: AsyncSession,
+        workspace_id: uuid.UUID,
+        rfo_id: uuid.UUID,
+        payload: SuprimentosRfoCheckFollowupCreate,
+        default_author_name: str | None = None,
+    ) -> SuprimentosRfoCheckFollowupRead:
+        await self._get_rfo_check_or_404(db, workspace_id, rfo_id)
+        description = payload.description.strip()
+        if not description:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="A descrição do acompanhamento é obrigatória.",
+            )
+        author_name = (
+            payload.author_name.strip()
+            if payload.author_name and payload.author_name.strip()
+            else default_author_name
+        )
+        fu = SuprimentosRfoCheckFollowup(
+            workspace_id=workspace_id,
+            rfo_check_id=rfo_id,
+            description=description,
+            author_name=author_name,
+            followup_date=payload.followup_date or datetime.now(UTC),
+        )
+        db.add(fu)
+        await db.commit()
+        await db.refresh(fu)
+        return SuprimentosRfoCheckFollowupRead.model_validate(fu)
+
+    async def delete_rfo_check_followup(
+        self,
+        db: AsyncSession,
+        workspace_id: uuid.UUID,
+        rfo_id: uuid.UUID,
+        followup_id: uuid.UUID,
+    ) -> dict[str, str]:
+        await self._get_rfo_check_or_404(db, workspace_id, rfo_id)
+        fu = (
+            await db.execute(
+                select(SuprimentosRfoCheckFollowup).where(
+                    SuprimentosRfoCheckFollowup.id == followup_id,
+                    SuprimentosRfoCheckFollowup.rfo_check_id == rfo_id,
+                    SuprimentosRfoCheckFollowup.workspace_id == workspace_id,
+                )
+            )
+        ).scalar_one_or_none()
+        if not fu:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Acompanhamento RFO não encontrado.",
+            )
+        await db.delete(fu)
         await db.commit()
         return {"status": "deleted"}

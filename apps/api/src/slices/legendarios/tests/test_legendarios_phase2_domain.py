@@ -11,8 +11,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.slices.auth.models import OAuthAccount, User
 from src.slices.auth.service import create_tokens_for_user
+from src.slices.legendarios.base_service import ensure_person_in_legendarios_group
 from src.slices.legendarios.mcp import TOOLS_DEFINITIONS, execute_slice_tool
 from src.slices.legendarios.models import (
+    LegendarioBase,
     LegendarioCidade,
     LegendarioEvento,
     LegendarioEventoPessoa,
@@ -28,11 +30,11 @@ from src.slices.workspaces.models import Workspace, WorkspaceMember, WorkspaceRo
 
 async def _seed_ws_with_admin_and_member(
     db_session: AsyncSession,
-) -> tuple[Workspace, User, PessoasPerson, str, User, PessoasPerson, str]:
+) -> tuple[Workspace, LegendarioBase, User, PessoasPerson, str, User, PessoasPerson, str]:
     admin_user = User(
         id=uuid.uuid4(),
         email=f"admin-vdm-{uuid.uuid4().hex[:6]}@redepronta.com",
-        full_name="ADMIN VALE DAS MESAS",
+        full_name="ADMIN REDE PRONTA",
         is_active=True,
         is_superuser=False,
     )
@@ -48,30 +50,36 @@ async def _seed_ws_with_admin_and_member(
 
     ws = Workspace(
         id=uuid.uuid4(),
-        name="Vale das Mesas",
-        slug="valedasmesas",
+        name="Rede Pronta",
+        slug="rdp",
         owner_id=admin_user.id,
     )
     db_session.add(ws)
     await db_session.flush()
 
-    db_session.add_all(
-        [
-            WorkspaceMember(
-                workspace_id=ws.id,
-                user_id=admin_user.id,
-                role=WorkspaceRole.OWNER,
-                custom_role_key="administrador",
-                allowed_modules=None,
-            ),
-            WorkspaceMember(
-                workspace_id=ws.id,
-                user_id=member_user.id,
-                role=WorkspaceRole.MEMBER,
-                custom_role_key="legendario",
-                allowed_modules=["legendarios"],
-            ),
-        ]
+    base = LegendarioBase(
+        id=uuid.uuid4(),
+        workspace_id=ws.id,
+        nome="Vale das Mesas",
+        slug="valedasmesas",
+        cidade="Ipatinga",
+        uf="MG",
+        domains=["dev2.valedasmesas.com", "valedasmesas.com"],
+        ativo=True,
+        is_default=True,
+    )
+    db_session.add(base)
+    await db_session.flush()
+
+    # Somente staff corporativo possui WorkspaceMember; member_user NÃO tem WorkspaceMember
+    db_session.add(
+        WorkspaceMember(
+            workspace_id=ws.id,
+            user_id=admin_user.id,
+            role=WorkspaceRole.OWNER,
+            custom_role_key="administrador",
+            allowed_modules=None,
+        )
     )
 
     admin_person = PessoasPerson(
@@ -111,6 +119,7 @@ async def _seed_ws_with_admin_and_member(
         [
             LegendarioProfile(
                 workspace_id=ws.id,
+                base_id=base.id,
                 person_id=admin_person.id,
                 papel="administrador",
                 numero_id="1001",
@@ -118,11 +127,14 @@ async def _seed_ws_with_admin_and_member(
             ),
             LegendarioProfile(
                 workspace_id=ws.id,
+                base_id=base.id,
                 person_id=member_person.id,
                 papel="legendario",
             ),
         ]
     )
+    await ensure_person_in_legendarios_group(db_session, ws.id, admin_person.id)
+    await ensure_person_in_legendarios_group(db_session, ws.id, member_person.id)
     await db_session.commit()
 
     admin_tokens = await create_tokens_for_user(db_session, admin_user)
@@ -131,6 +143,7 @@ async def _seed_ws_with_admin_and_member(
 
     return (
         ws,
+        base,
         admin_user,
         admin_person,
         admin_tokens.access_token,
@@ -145,7 +158,7 @@ async def test_phase2_site_cidades_igrejas_setores_merge_and_config(
     client: AsyncClient,
     db_session: AsyncSession,
 ) -> None:
-    ws, _au, _ap, admin_tok, _mu, member_person, member_tok = await _seed_ws_with_admin_and_member(db_session)
+    ws, base, _au, _ap, admin_tok, _mu, member_person, member_tok = await _seed_ws_with_admin_and_member(db_session)
 
     cid1 = LegendarioCidade(nome="Ipatinga", uf="MG", codigo_ibge="3131307")
     cid2 = LegendarioCidade(nome="Coronel Fabriciano", uf="MG", codigo_ibge="3119401")
@@ -153,6 +166,7 @@ async def test_phase2_site_cidades_igrejas_setores_merge_and_config(
 
     ev_future = LegendarioEvento(
         workspace_id=ws.id,
+        base_id=base.id,
         nome="MANADA VALE DAS MESAS",
         slug="manada-vale-das-mesas",
         tipo="manada",
@@ -165,6 +179,7 @@ async def test_phase2_site_cidades_igrejas_setores_merge_and_config(
     )
     ev_top = LegendarioEvento(
         workspace_id=ws.id,
+        base_id=base.id,
         nome="TOP 1286",
         slug="top-1286",
         tipo="top",
@@ -287,7 +302,7 @@ async def test_phase2_events_presences_legacy_id_servos_patches_and_pdfs(
     client: AsyncClient,
     db_session: AsyncSession,
 ) -> None:
-    ws, _au, admin_person, admin_tok, _mu, member_person, member_tok = await _seed_ws_with_admin_and_member(db_session)
+    ws, _base, _au, admin_person, admin_tok, _mu, member_person, member_tok = await _seed_ws_with_admin_and_member(db_session)
     auth_admin = {"Authorization": f"Bearer {admin_tok}"}
     auth_member = {"Authorization": f"Bearer {member_tok}"}
 
@@ -532,13 +547,14 @@ async def test_phase2_formularios_censos_and_legendarios_crud(
     client: AsyncClient,
     db_session: AsyncSession,
 ) -> None:
-    ws, _au, _ap, admin_tok, _mu, member_person, member_tok = await _seed_ws_with_admin_and_member(db_session)
+    ws, base, _au, _ap, admin_tok, _mu, member_person, member_tok = await _seed_ws_with_admin_and_member(db_session)
     auth_admin = {"Authorization": f"Bearer {admin_tok}"}
     auth_member = {"Authorization": f"Bearer {member_tok}"}
 
     cid = LegendarioCidade(nome="Timóteo", uf="MG", codigo_ibge="3168705")
     top = LegendarioEvento(
         workspace_id=ws.id,
+        base_id=base.id,
         nome="TOP 1100",
         slug="top-1100",
         tipo="top",
@@ -547,6 +563,7 @@ async def test_phase2_formularios_censos_and_legendarios_crud(
     setor = LegendarioSetor(workspace_id=ws.id, nome="Segurança", nome_normalizado="seguranca")
     form = LegendarioFormulario(
         workspace_id=ws.id,
+        base_id=base.id,
         slug="fmn",
         tipo="captura_numeros",
         titulo="Captura de Números FMN",
@@ -633,3 +650,108 @@ async def test_phase2_formularios_censos_and_legendarios_crud(
     )
     assert unlink.status_code == 200
     assert unlink.json()["user"]["google_id"] is None
+
+
+@pytest.mark.asyncio
+async def test_phase2_multi_base_and_corporate_rdp_isolation(
+    client: AsyncClient,
+    db_session: AsyncSession,
+) -> None:
+    ws, base_vdm, _au, _ap, admin_tok, _mu, _mp, member_tok = await _seed_ws_with_admin_and_member(
+        db_session
+    )
+    auth_admin = {"Authorization": f"Bearer {admin_tok}"}
+    auth_member = {"Authorization": f"Bearer {member_tok}"}
+
+    # Pessoa corporativa no workspace rdp SEM LegendarioProfile nem grupo LEGENDÁRIOS
+    corp_person = PessoasPerson(
+        id=uuid.uuid4(),
+        workspace_id=ws.id,
+        code=999,
+        name="FORNECEDOR CORPORATIVO RDP",
+        slug="fornecedor-corporativo-rdp",
+        doc_num="98765432100",
+        pf_birth_date=date(1980, 2, 2),
+        is_user=False,
+        is_contact=True,
+    )
+    db_session.add(corp_person)
+    await db_session.commit()
+
+    # Portal member (sem WorkspaceMember) recebe 403 em rota corporativa de pessoas
+    corp_denied = await client.get(
+        f"/api/v1/workspaces/{ws.id}/pessoas/bootstrap", headers=auth_member
+    )
+    assert corp_denied.status_code == 403
+
+    # Pessoa corporativa nunca vaza em listagem, busca, relatórios nem MCP
+    admin_list = await client.get("/api/v1/legendarios/dashboard/legendarios", headers=auth_admin)
+    assert admin_list.status_code == 200
+    names_list = {item["name"] for item in admin_list.json()["legendarios"]}
+    assert "FORNECEDOR CORPORATIVO RDP" not in names_list
+
+    search_corp = await client.get(
+        "/api/v1/legendarios/dashboard/legendarios/buscar?q=FORNECEDOR",
+        headers=auth_admin,
+    )
+    assert search_corp.status_code == 200
+    assert search_corp.json()["results"] == []
+
+    rel_res = await client.get("/api/v1/legendarios/dashboard/relatorios", headers=auth_admin)
+    assert rel_res.status_code == 200
+    assert rel_res.json()["totalLegendarios"] == 2
+    assert all(a["name"] != "FORNECEDOR CORPORATIVO RDP" for a in rel_res.json()["aniversariantes"])
+
+    mcp_search = await execute_slice_tool("search_legendarios", {"q": "FORNECEDOR"}, db_session, ws.id)
+    assert json.loads(mcp_search["content"][0]["text"])["total"] == 0
+
+    # CRUD de Bases e isolamento de eventos por Base
+    create_b2 = await client.post(
+        "/api/v1/legendarios/bases",
+        headers=auth_admin,
+        json={
+            "nome": "Betim Legendários",
+            "slug": "betim",
+            "cidade": "Betim",
+            "uf": "MG",
+            "domains": ["betim.valedasmesas.com"],
+            "ativo": True,
+        },
+    )
+    assert create_b2.status_code == 201, create_b2.text
+    b2_id = create_b2.json()["base"]["id"]
+
+    upd_b2 = await client.put(
+        f"/api/v1/legendarios/bases/{b2_id}",
+        headers=auth_admin,
+        json={"descricao": "Base Regional Betim"},
+    )
+    assert upd_b2.status_code == 200
+    assert upd_b2.json()["base"]["descricao"] == "Base Regional Betim"
+
+    future_iso = (datetime.now(UTC) + timedelta(days=3)).isoformat()
+    ev_vdm = await client.post(
+        f"/api/v1/legendarios/dashboard/eventos/store?base_id={base_vdm.id}",
+        headers=auth_admin,
+        json={"nome": "TOP 901 VDM", "tipo": "top", "numero_top": 901, "data_inicio": future_iso},
+    )
+    assert ev_vdm.status_code == 201
+
+    ev_betim = await client.post(
+        f"/api/v1/legendarios/dashboard/eventos/store?base_id={b2_id}",
+        headers=auth_admin,
+        json={"nome": "TOP 505 BETIM", "tipo": "top", "numero_top": 505, "data_inicio": future_iso},
+    )
+    assert ev_betim.status_code == 201
+
+    home_vdm = await client.get(f"/api/v1/legendarios/site/home?base_id={base_vdm.id}")
+    home_betim = await client.get(
+        "/api/v1/legendarios/site/home",
+        headers={"X-Forwarded-Host": "betim.valedasmesas.com"},
+    )
+    assert [e["nome"] for e in home_vdm.json()["eventos"]] == ["TOP 901 VDM"]
+    assert [e["nome"] for e in home_betim.json()["eventos"]] == ["TOP 505 BETIM"]
+
+    bases_list = await client.get("/api/v1/legendarios/bases", headers=auth_admin)
+    assert bases_list.status_code == 200
+    assert len(bases_list.json()["bases"]) == 2

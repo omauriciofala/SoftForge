@@ -8,7 +8,9 @@ from sqlalchemy import CursorResult, case, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.errors import AppException, NotFoundException
+from src.slices.auth.models import User
 from src.slices.brasilapi.service import lookup_cep
+from src.slices.legendarios.base_service import ensure_person_in_legendarios_group
 from src.slices.legendarios.deps import (
     SAO_PAULO_TZ,
     clean_display_name,
@@ -16,6 +18,7 @@ from src.slices.legendarios.deps import (
     strip_accents_lower,
 )
 from src.slices.legendarios.models import (
+    LegendarioBase,
     LegendarioCidade,
     LegendarioConfiguracao,
     LegendarioEvento,
@@ -218,22 +221,22 @@ def resolve_next_occurrence_dt(evento: LegendarioEvento, now: datetime | None = 
 async def get_site_home(
     session: AsyncSession,
     workspace_id: uuid.UUID,
+    *,
+    base_id: uuid.UUID | None = None,
 ) -> dict[str, Any]:
     """Retorna até 6 próximos eventos públicos para a Landing Page."""
     now_sp = datetime.now(SAO_PAULO_TZ)
-    stmt = (
-        select(LegendarioEvento)
-        .where(
-            LegendarioEvento.workspace_id == workspace_id,
-            or_(
-                LegendarioEvento.recorrente.is_(True),
-                LegendarioEvento.data_inicio >= now_sp - timedelta(days=1),
-                LegendarioEvento.data_evento >= now_sp - timedelta(days=1),
-            ),
-        )
-        .order_by(LegendarioEvento.created_at.desc())
-        .limit(24)
+    stmt = select(LegendarioEvento).where(
+        LegendarioEvento.workspace_id == workspace_id,
+        or_(
+            LegendarioEvento.recorrente.is_(True),
+            LegendarioEvento.data_inicio >= now_sp - timedelta(days=1),
+            LegendarioEvento.data_evento >= now_sp - timedelta(days=1),
+        ),
     )
+    if base_id is not None:
+        stmt = stmt.where(LegendarioEvento.base_id == base_id)
+    stmt = stmt.order_by(LegendarioEvento.created_at.desc()).limit(24)
     events = (await session.execute(stmt)).scalars().all()
     cidade_ids = {ev.cidade_id for ev in events if ev.cidade_id is not None}
     cidades_map: dict[uuid.UUID, LegendarioCidade] = {}
@@ -798,6 +801,7 @@ async def attach_igreja_legendarios(
                     igreja=igreja.nome,
                 )
             )
+            await ensure_person_in_legendarios_group(session, workspace_id, person.id)
         linked += 1
     await session.flush()
 
@@ -1116,22 +1120,43 @@ async def delete_setor(
     return {"message": "Setor excluído com sucesso!", "setores": await list_setores_catalog(session, workspace_id)}
 
 
+async def _resolve_effective_base_id(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    base_id: uuid.UUID | None,
+) -> uuid.UUID:
+    if base_id is not None:
+        return base_id
+    found = (
+        await session.execute(
+            select(LegendarioBase.id)
+            .where(LegendarioBase.workspace_id == workspace_id)
+            .order_by(LegendarioBase.is_default.desc(), LegendarioBase.created_at.asc())
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+    if found is None:
+        raise AppException("Base Legendários não encontrada.", status_code=404, code="BASE_NOT_FOUND")
+    return found
+
+
 async def get_dashboard_modules_visibility(
     session: AsyncSession,
     workspace_id: uuid.UUID,
+    *,
+    base_id: uuid.UUID | None = None,
 ) -> dict[str, bool]:
     defaults: dict[str, bool] = {
         item["key"]: True if item["locked"] else bool(item["default"])
         for item in DASHBOARD_MODULES_CATALOG
     }
-    row = (
-        await session.execute(
-            select(LegendarioConfiguracao).where(
-                LegendarioConfiguracao.workspace_id == workspace_id,
-                LegendarioConfiguracao.chave == CONFIG_DASHBOARD_MODULES_KEY,
-            )
-        )
-    ).scalar_one_or_none()
+    stmt = select(LegendarioConfiguracao).where(
+        LegendarioConfiguracao.workspace_id == workspace_id,
+        LegendarioConfiguracao.chave == CONFIG_DASHBOARD_MODULES_KEY,
+    )
+    if base_id is not None:
+        stmt = stmt.where(LegendarioConfiguracao.base_id == base_id)
+    row = (await session.execute(stmt.limit(1))).scalar_one_or_none()
     if row and isinstance(row.valor_json, dict):
         for key in defaults:
             if key == "configuracoes":
@@ -1145,8 +1170,13 @@ async def update_dashboard_modules_visibility(
     session: AsyncSession,
     workspace_id: uuid.UUID,
     incoming: dict[str, bool],
+    *,
+    base_id: uuid.UUID | None = None,
 ) -> dict[str, Any]:
-    current = await get_dashboard_modules_visibility(session, workspace_id)
+    effective_base_id = await _resolve_effective_base_id(session, workspace_id, base_id)
+    current = await get_dashboard_modules_visibility(
+        session, workspace_id, base_id=effective_base_id
+    )
     for item in DASHBOARD_MODULES_CATALOG:
         k = item["key"]
         if item["locked"]:
@@ -1158,6 +1188,7 @@ async def update_dashboard_modules_visibility(
         await session.execute(
             select(LegendarioConfiguracao).where(
                 LegendarioConfiguracao.workspace_id == workspace_id,
+                LegendarioConfiguracao.base_id == effective_base_id,
                 LegendarioConfiguracao.chave == CONFIG_DASHBOARD_MODULES_KEY,
             )
         )
@@ -1168,6 +1199,7 @@ async def update_dashboard_modules_visibility(
         session.add(
             LegendarioConfiguracao(
                 workspace_id=workspace_id,
+                base_id=effective_base_id,
                 chave=CONFIG_DASHBOARD_MODULES_KEY,
                 valor_json=current,
             )
@@ -1190,8 +1222,10 @@ async def update_dashboard_modules_visibility(
 async def get_configuracoes_payload(
     session: AsyncSession,
     workspace_id: uuid.UUID,
+    *,
+    base_id: uuid.UUID | None = None,
 ) -> dict[str, Any]:
-    visibility = await get_dashboard_modules_visibility(session, workspace_id)
+    visibility = await get_dashboard_modules_visibility(session, workspace_id, base_id=base_id)
     return {
         "dashboardModules": visibility,
         "dashboardModulesCatalog": [
@@ -1304,8 +1338,9 @@ async def delete_galeria_imagem(
     session: AsyncSession,
     workspace_id: uuid.UUID,
     file_id: uuid.UUID,
-    member: WorkspaceMember,
+    member: WorkspaceMember | None,
     user_id: uuid.UUID,
+    user: User | None = None,
 ) -> dict[str, Any]:
     # Limpa eventuais referências diretas nas tabelas do domínio antes de remover
     await session.execute(
@@ -1336,6 +1371,7 @@ async def delete_galeria_imagem(
         session=session,
         workspace_id=workspace_id,
         file_id=file_id,
+        user=user,
         membership=member,
         force_purge=True,
     )

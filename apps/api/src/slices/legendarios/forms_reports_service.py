@@ -11,7 +11,9 @@ from src.core.errors import AppException, NotFoundException
 from src.core.phone_utils import digits_only, normalize_br_phone_canonical
 from src.core.slugs import generate_unique_slug
 from src.slices.legendarios.auth_service import format_numero_legendario, normalize_cpf
+from src.slices.legendarios.base_service import ensure_person_in_legendarios_group
 from src.slices.legendarios.catalog_service import (
+    _resolve_effective_base_id,
     ensure_tz,
     find_or_create_igreja_by_nome,
     list_igrejas_catalog,
@@ -102,13 +104,14 @@ def _serialize_formulario(
 async def list_formularios(
     session: AsyncSession,
     workspace_id: uuid.UUID,
+    *,
+    base_id: uuid.UUID | None = None,
 ) -> dict[str, Any]:
+    stmt = select(LegendarioFormulario).where(LegendarioFormulario.workspace_id == workspace_id)
+    if base_id is not None:
+        stmt = stmt.where(LegendarioFormulario.base_id == base_id)
     forms = (
-        await session.execute(
-            select(LegendarioFormulario)
-            .where(LegendarioFormulario.workspace_id == workspace_id)
-            .order_by(LegendarioFormulario.created_at.asc())
-        )
+        await session.execute(stmt.order_by(LegendarioFormulario.created_at.asc()))
     ).scalars().all()
 
     counts_rows = (
@@ -128,12 +131,18 @@ async def create_formulario(
     session: AsyncSession,
     workspace_id: uuid.UUID,
     req: FormularioCreateRequest,
+    *,
+    base_id: uuid.UUID | None = None,
 ) -> dict[str, Any]:
+    effective_base_id = await _resolve_effective_base_id(session, workspace_id, base_id)
     clean_slug = await generate_unique_slug(
         session,
         LegendarioFormulario,
         raw_value=req.slug,
-        scope_filters=(LegendarioFormulario.workspace_id == workspace_id,),
+        scope_filters=(
+            LegendarioFormulario.workspace_id == workspace_id,
+            LegendarioFormulario.base_id == effective_base_id,
+        ),
         fallback="form",
     )
     now_utc = datetime.now(UTC)
@@ -142,6 +151,7 @@ async def create_formulario(
     cfg["expiracao"] = req.expiracao
     form = LegendarioFormulario(
         workspace_id=workspace_id,
+        base_id=effective_base_id,
         slug=clean_slug,
         tipo=req.tipo,
         titulo=clean_display_name(req.titulo),
@@ -225,6 +235,7 @@ async def update_formulario_slug(
         await session.execute(
             select(LegendarioFormulario.id).where(
                 LegendarioFormulario.workspace_id == workspace_id,
+                LegendarioFormulario.base_id == form.base_id,
                 LegendarioFormulario.slug == clean_slug,
                 LegendarioFormulario.id != form.id,
             )
@@ -303,15 +314,16 @@ async def get_public_formulario(
     workspace_id: uuid.UUID,
     slug: str,
     actor: LegendarioActorContext | None,
+    *,
+    base_id: uuid.UUID | None = None,
 ) -> dict[str, Any]:
-    form = (
-        await session.execute(
-            select(LegendarioFormulario).where(
-                LegendarioFormulario.workspace_id == workspace_id,
-                LegendarioFormulario.slug == slug.strip(),
-            )
-        )
-    ).scalar_one_or_none()
+    stmt = select(LegendarioFormulario).where(
+        LegendarioFormulario.workspace_id == workspace_id,
+        LegendarioFormulario.slug == slug.strip(),
+    )
+    if base_id is not None:
+        stmt = stmt.where(LegendarioFormulario.base_id == base_id)
+    form = (await session.execute(stmt.limit(1))).scalar_one_or_none()
     if not form:
         raise NotFoundException(message="Formulário não encontrado.")
 
@@ -392,6 +404,7 @@ async def submit_public_formulario(
         await session.execute(
             select(LegendarioFormulario).where(
                 LegendarioFormulario.workspace_id == ctx.workspace.id,
+                LegendarioFormulario.base_id == ctx.base.id,
                 LegendarioFormulario.slug == slug.strip(),
             )
         )
@@ -502,15 +515,16 @@ async def get_formulario_qrcode(
     workspace_id: uuid.UUID,
     slug: str,
     public_origin: str = "https://app.valedasmesas.com",
+    *,
+    base_id: uuid.UUID | None = None,
 ) -> dict[str, Any]:
-    form = (
-        await session.execute(
-            select(LegendarioFormulario).where(
-                LegendarioFormulario.workspace_id == workspace_id,
-                LegendarioFormulario.slug == slug.strip(),
-            )
-        )
-    ).scalar_one_or_none()
+    stmt = select(LegendarioFormulario).where(
+        LegendarioFormulario.workspace_id == workspace_id,
+        LegendarioFormulario.slug == slug.strip(),
+    )
+    if base_id is not None:
+        stmt = stmt.where(LegendarioFormulario.base_id == base_id)
+    form = (await session.execute(stmt.limit(1))).scalar_one_or_none()
     if not form:
         raise NotFoundException(message="Formulário não encontrado.")
 
@@ -558,15 +572,16 @@ async def get_formulario_qrcode_status(
     session: AsyncSession,
     workspace_id: uuid.UUID,
     slug: str,
+    *,
+    base_id: uuid.UUID | None = None,
 ) -> dict[str, Any]:
-    form = (
-        await session.execute(
-            select(LegendarioFormulario).where(
-                LegendarioFormulario.workspace_id == workspace_id,
-                LegendarioFormulario.slug == slug.strip(),
-            )
-        )
-    ).scalar_one_or_none()
+    stmt = select(LegendarioFormulario).where(
+        LegendarioFormulario.workspace_id == workspace_id,
+        LegendarioFormulario.slug == slug.strip(),
+    )
+    if base_id is not None:
+        stmt = stmt.where(LegendarioFormulario.base_id == base_id)
+    form = (await session.execute(stmt.limit(1))).scalar_one_or_none()
     if not form:
         raise NotFoundException(message="Formulário não encontrado.")
     count = int(
@@ -679,6 +694,8 @@ async def censo_igreja_registrar(
     session: AsyncSession,
     workspace_id: uuid.UUID,
     req: CensoIgrejaRegistrarRequest,
+    *,
+    base_id: uuid.UUID | None = None,
 ) -> dict[str, Any]:
     cpf = normalize_cpf(req.cpf)
     num = format_numero_legendario(req.numero_id)
@@ -751,6 +768,7 @@ async def censo_igreja_registrar(
         if prof is None:
             prof = LegendarioProfile(
                 workspace_id=workspace_id,
+                base_id=base_id,
                 person_id=person.id,
                 papel="legendario" if num else "senderista",
             )
@@ -790,6 +808,7 @@ async def censo_igreja_registrar(
         session.add(
             LegendarioProfile(
                 workspace_id=workspace_id,
+                base_id=base_id,
                 person_id=person.id,
                 papel="legendario" if num else "senderista",
                 numero_id=num,
@@ -797,6 +816,7 @@ async def censo_igreja_registrar(
                 igreja=None if req.sem_igreja else (igreja_reg.nome if igreja_reg else None),
             )
         )
+    await ensure_person_in_legendarios_group(session, workspace_id, person.id)
     await session.flush()
     first_name = (person.name.split(" ")[0] if person.name else "") or "Legendário"
     return {
@@ -817,12 +837,18 @@ async def censo_servos_opcoes(
     session: AsyncSession,
     workspace_id: uuid.UUID,
     setor_param: str = "",
+    *,
+    base_id: uuid.UUID | None = None,
 ) -> dict[str, Any]:
+    ev_stmt = select(LegendarioEvento).where(
+        LegendarioEvento.workspace_id == workspace_id,
+        LegendarioEvento.tipo == "top",
+    )
+    if base_id is not None:
+        ev_stmt = ev_stmt.where(LegendarioEvento.base_id == base_id)
     tops = (
         await session.execute(
-            select(LegendarioEvento)
-            .where(LegendarioEvento.workspace_id == workspace_id, LegendarioEvento.tipo == "top")
-            .order_by(LegendarioEvento.sem_numero.asc(), LegendarioEvento.numero_top.desc().nullslast())
+            ev_stmt.order_by(LegendarioEvento.sem_numero.asc(), LegendarioEvento.numero_top.desc().nullslast())
         )
     ).scalars().all()
     setores = await list_setores_catalog(session, workspace_id)
@@ -885,6 +911,8 @@ async def censo_servos_registrar(
     session: AsyncSession,
     workspace_id: uuid.UUID,
     req: CensoServosRegistrarRequest,
+    *,
+    base_id: uuid.UUID | None = None,
 ) -> dict[str, Any]:
     cpf = normalize_cpf(req.cpf)
     num = format_numero_legendario(req.numero_id)
@@ -937,6 +965,7 @@ async def censo_servos_registrar(
         if prof is None:
             prof = LegendarioProfile(
                 workspace_id=workspace_id,
+                base_id=base_id,
                 person_id=person.id,
                 papel="legendario" if num else "senderista",
             )
@@ -971,11 +1000,13 @@ async def censo_servos_registrar(
         session.add(
             LegendarioProfile(
                 workspace_id=workspace_id,
+                base_id=base_id,
                 person_id=person.id,
                 papel="legendario" if num else "senderista",
                 numero_id=num,
             )
         )
+    await ensure_person_in_legendarios_group(session, workspace_id, person.id)
 
     resumo: list[dict[str, str]] = []
     for item in req.atuacoes:
@@ -1033,6 +1064,7 @@ async def build_churches_report_data(
     session: AsyncSession,
     workspace_id: uuid.UUID,
     *,
+    base_id: uuid.UUID | None = None,
     escopo: str = "todos",
     municipio: str = "",
     igreja_id: str = "",
@@ -1057,24 +1089,26 @@ async def build_churches_report_data(
     ).scalars().all()
     igrejas_map = {i.id: i for i in igrejas_rows}
 
+    tops_stmt = select(LegendarioEvento).where(LegendarioEvento.workspace_id == workspace_id)
+    if base_id is not None:
+        tops_stmt = tops_stmt.where(LegendarioEvento.base_id == base_id)
     tops_map = {
         e.id: e
-        for e in (
-            await session.execute(select(LegendarioEvento).where(LegendarioEvento.workspace_id == workspace_id))
-        ).scalars().all()
+        for e in (await session.execute(tops_stmt)).scalars().all()
     }
 
-    people_rows = (
-        await session.execute(
-            select(PessoasPerson, LegendarioProfile)
-            .outerjoin(
-                LegendarioProfile,
-                (LegendarioProfile.person_id == PessoasPerson.id)
-                & (LegendarioProfile.workspace_id == workspace_id),
-            )
-            .where(PessoasPerson.workspace_id == workspace_id, PessoasPerson.is_trashed.is_(False))
+    people_stmt = (
+        select(PessoasPerson, LegendarioProfile)
+        .join(
+            LegendarioProfile,
+            (LegendarioProfile.person_id == PessoasPerson.id)
+            & (LegendarioProfile.workspace_id == workspace_id),
         )
-    ).all()
+        .where(PessoasPerson.workspace_id == workspace_id, PessoasPerson.is_trashed.is_(False))
+    )
+    if base_id is not None:
+        people_stmt = people_stmt.where(LegendarioProfile.base_id == base_id)
+    people_rows = (await session.execute(people_stmt)).all()
 
     all_muns_map: dict[str, dict[str, Any]] = {}
     all_igrs_map: dict[str, dict[str, Any]] = {}
@@ -1270,10 +1304,14 @@ async def get_followup_reports(
     ctx: LegendarioActorContext,
 ) -> dict[str, Any]:
     ws_id = ctx.workspace.id
+    base_id = ctx.base.id
     total_eventos = int(
         (
             await session.execute(
-                select(func.count(LegendarioEvento.id)).where(LegendarioEvento.workspace_id == ws_id)
+                select(func.count(LegendarioEvento.id)).where(
+                    LegendarioEvento.workspace_id == ws_id,
+                    LegendarioEvento.base_id == base_id,
+                )
             )
         ).scalar_one()
         or 0
@@ -1283,6 +1321,7 @@ async def get_followup_reports(
             await session.execute(
                 select(func.count(LegendarioPresenca.id)).where(
                     LegendarioPresenca.workspace_id == ws_id,
+                    LegendarioPresenca.base_id == base_id,
                     LegendarioPresenca.recorrente.is_(False),
                 )
             )
@@ -1292,8 +1331,14 @@ async def get_followup_reports(
     total_confirmacoes = int(
         (
             await session.execute(
-                select(func.count(LegendarioPresencaPessoa.id)).where(
-                    LegendarioPresencaPessoa.workspace_id == ws_id
+                select(func.count(LegendarioPresencaPessoa.id))
+                .join(
+                    LegendarioPresenca,
+                    LegendarioPresenca.id == LegendarioPresencaPessoa.presenca_id,
+                )
+                .where(
+                    LegendarioPresencaPessoa.workspace_id == ws_id,
+                    LegendarioPresenca.base_id == base_id,
                 )
             )
         ).scalar_one()
@@ -1302,9 +1347,16 @@ async def get_followup_reports(
     total_legendarios = int(
         (
             await session.execute(
-                select(func.count(PessoasPerson.id)).where(
+                select(func.count(PessoasPerson.id))
+                .join(
+                    LegendarioProfile,
+                    (LegendarioProfile.person_id == PessoasPerson.id)
+                    & (LegendarioProfile.workspace_id == ws_id),
+                )
+                .where(
                     PessoasPerson.workspace_id == ws_id,
                     PessoasPerson.is_trashed.is_(False),
+                    LegendarioProfile.base_id == base_id,
                 )
             )
         ).scalar_one()
@@ -1313,8 +1365,14 @@ async def get_followup_reports(
     total_servos = int(
         (
             await session.execute(
-                select(func.count(func.distinct(LegendarioServo.person_id))).where(
-                    LegendarioServo.workspace_id == ws_id
+                select(func.count(func.distinct(LegendarioServo.person_id)))
+                .join(
+                    LegendarioEvento,
+                    LegendarioEvento.id == LegendarioServo.evento_top_id,
+                )
+                .where(
+                    LegendarioServo.workspace_id == ws_id,
+                    LegendarioEvento.base_id == base_id,
                 )
             )
         ).scalar_one()
@@ -1325,6 +1383,7 @@ async def get_followup_reports(
             await session.execute(
                 select(func.count(LegendarioPatch.id)).where(
                     LegendarioPatch.workspace_id == ws_id,
+                    LegendarioPatch.base_id == base_id,
                     LegendarioPatch.ativo.is_(True),
                 )
             )
@@ -1363,7 +1422,7 @@ async def get_followup_reports(
     birth_rows = (
         await session.execute(
             select(PessoasPerson, LegendarioProfile)
-            .outerjoin(
+            .join(
                 LegendarioProfile,
                 (LegendarioProfile.person_id == PessoasPerson.id)
                 & (LegendarioProfile.workspace_id == ws_id),
@@ -1372,6 +1431,7 @@ async def get_followup_reports(
                 PessoasPerson.workspace_id == ws_id,
                 PessoasPerson.is_trashed.is_(False),
                 PessoasPerson.pf_birth_date.is_not(None),
+                LegendarioProfile.base_id == base_id,
             )
         )
     ).all()
@@ -1405,7 +1465,7 @@ async def get_followup_reports(
     aniversariantes.sort(key=lambda a: (a["mes"], a["dia"], strip_accents_lower(a["name"])))
 
     hoje = datetime.now(SAO_PAULO_TZ)
-    rel_igrejas = await build_churches_report_data(session, ws_id)
+    rel_igrejas = await build_churches_report_data(session, ws_id, base_id=base_id)
 
     return {
         "totalEventos": total_eventos,

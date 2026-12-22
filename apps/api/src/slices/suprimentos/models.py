@@ -129,6 +129,7 @@ class SuprimentosDepot(Base):
         Index("ix_suprimentos_depots_workspace_id", "workspace_id"),
         Index("ix_suprimentos_depots_ws_position", "workspace_id", "position_level"),
         Index("ix_suprimentos_depots_parent_id", "parent_id"),
+        Index("ix_suprimentos_depots_ws_legacy_id", "workspace_id", "legacy_id"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
@@ -162,10 +163,16 @@ class SuprimentosDepot(Base):
     neighborhood: Mapped[str | None] = mapped_column(String(120), nullable=True)
     city: Mapped[str | None] = mapped_column(String(120), nullable=True)
     state: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    reference: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    gps_lat: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    gps_lng: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    ibge_code: Mapped[str | None] = mapped_column(String(20), nullable=True)
 
     segments: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    legacy_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    legacy_uuid: Mapped[str | None] = mapped_column(String(36), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=_utcnow, onupdate=_utcnow
@@ -179,6 +186,7 @@ class SuprimentosMaterial(Base):
     __table_args__ = (
         Index("ix_suprimentos_materials_workspace_id", "workspace_id"),
         Index("ix_suprimentos_materials_ws_code", "workspace_id", "code"),
+        Index("ix_suprimentos_materials_ws_legacy_id", "workspace_id", "legacy_id"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
@@ -209,6 +217,8 @@ class SuprimentosMaterial(Base):
         JSON, nullable=False, default=list
     )
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    legacy_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    legacy_uuid: Mapped[str | None] = mapped_column(String(36), nullable=True)
 
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
     updated_at: Mapped[datetime] = mapped_column(
@@ -302,6 +312,7 @@ class SuprimentosOperation(Base):
     __table_args__ = (
         Index("ix_suprimentos_operations_workspace_id", "workspace_id"),
         Index("ix_suprimentos_operations_ws_nature", "workspace_id", "nature"),
+        Index("ix_suprimentos_operations_ws_legacy_id", "workspace_id", "legacy_id"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
@@ -328,6 +339,20 @@ class SuprimentosOperation(Base):
         Uuid, ForeignKey("suprimentos_departments.id", ondelete="SET NULL"), nullable=True
     )
     document_number: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    nf_number: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    nf_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    ptr_number: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    int_number: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    protocol_atrix: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    receipt_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    driver_person_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid, ForeignKey("pessoas_persons.id", ondelete="SET NULL"), nullable=True
+    )
+    driver_description: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    receiver_person_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid, ForeignKey("pessoas_persons.id", ondelete="SET NULL"), nullable=True
+    )
+    receiver_description: Mapped[str | None] = mapped_column(String(120), nullable=True)
     operation_date: Mapped[date] = mapped_column(Date, nullable=False, default=date.today)
     status: Mapped[str] = mapped_column(
         String(24), nullable=False, default="COMPLETED"
@@ -337,6 +362,8 @@ class SuprimentosOperation(Base):
     total_cost: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_by_name: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    legacy_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    legacy_uuid: Mapped[str | None] = mapped_column(String(36), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=_utcnow, onupdate=_utcnow
@@ -351,6 +378,7 @@ class SuprimentosOperationItem(Base):
         Index("ix_suprimentos_operation_items_workspace_id", "workspace_id"),
         Index("ix_suprimentos_operation_items_operation_id", "operation_id"),
         Index("ix_suprimentos_operation_items_material_id", "material_id"),
+        Index("ix_suprimentos_operation_items_ws_legacy_id", "workspace_id", "legacy_id"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
@@ -368,6 +396,7 @@ class SuprimentosOperationItem(Base):
     batch_number: Mapped[str | None] = mapped_column(String(80), nullable=True)
     serial_numbers: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
     notes: Mapped[str | None] = mapped_column(String(280), nullable=True)
+    legacy_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=_utcnow, onupdate=_utcnow
@@ -381,6 +410,7 @@ class SuprimentosSerial(Base):
     __table_args__ = (
         Index("ix_suprimentos_serials_workspace_id", "workspace_id"),
         Index("ix_suprimentos_serials_ws_serial", "workspace_id", "serial_number"),
+        Index("ix_suprimentos_serials_ws_legacy_id", "workspace_id", "legacy_id"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
@@ -407,6 +437,8 @@ class SuprimentosSerial(Base):
     )
     work_order_ref: Mapped[str | None] = mapped_column(String(80), nullable=True)
     notes: Mapped[str | None] = mapped_column(String(280), nullable=True)
+    legacy_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    legacy_uuid: Mapped[str | None] = mapped_column(String(36), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=_utcnow, onupdate=_utcnow
@@ -456,7 +488,10 @@ class SuprimentosRfoCheck(Base):
     """Auditoria de Baixas em Campo / RFO e Controle de Aplicações no App."""
 
     __tablename__ = "suprimentos_rfo_checks"
-    __table_args__ = (Index("ix_suprimentos_rfo_checks_workspace_id", "workspace_id"),)
+    __table_args__ = (
+        Index("ix_suprimentos_rfo_checks_workspace_id", "workspace_id"),
+        Index("ix_suprimentos_rfo_checks_ws_legacy_id", "workspace_id", "legacy_id"),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
     workspace_id: Mapped[uuid.UUID] = mapped_column(
@@ -487,7 +522,38 @@ class SuprimentosRfoCheck(Base):
         String(24), nullable=False, default="MANUAL"
     )  # MANUAL | UPLOAD | APP
     check_date: Mapped[date] = mapped_column(Date, nullable=False, default=date.today)
+    docnum: Mapped[str | None] = mapped_column(String(60), nullable=True)
+    discharged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    legacy_ticket_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    legacy_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, onupdate=_utcnow
+    )
+
+
+class SuprimentosRfoCheckFollowup(Base):
+    """Acompanhamento / Follow-up de Auditoria RFO em Campo."""
+
+    __tablename__ = "suprimentos_rfo_check_followups"
+    __table_args__ = (
+        Index("ix_suprimentos_rfo_check_followups_workspace_id", "workspace_id"),
+        Index("ix_suprimentos_rfo_check_followups_rfo_check_id", "rfo_check_id"),
+        Index("ix_suprimentos_rfo_check_followups_ws_legacy_id", "workspace_id", "legacy_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False
+    )
+    rfo_check_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("suprimentos_rfo_checks.id", ondelete="CASCADE"), nullable=False
+    )
+    description: Mapped[str] = mapped_column(Text, nullable=False)
+    author_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    followup_date: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    legacy_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=_utcnow, onupdate=_utcnow
