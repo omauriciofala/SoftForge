@@ -884,14 +884,22 @@ export const FinancasStatementView: React.FC = () => {
             <table className="w-full text-left text-xs">
               <thead className="border-b border-border/60 bg-muted/30 text-[11px] uppercase tracking-wider text-muted-foreground">
                 <tr>
-                  <th className="px-4 py-3 font-semibold">Data da Baixa</th>
-                  <th className="px-4 py-3 font-semibold">Conta / Carteira</th>
+                  <th className="px-4 py-3 font-semibold whitespace-nowrap w-px">Data da Baixa</th>
+                  <th className="px-4 py-3 font-semibold whitespace-nowrap w-px">
+                    Conta / Carteira
+                  </th>
                   <th className="px-4 py-3 font-semibold">Histórico & Documento</th>
                   <th className="px-4 py-3 font-semibold">Favorecido / Origem</th>
                   <th className="px-4 py-3 font-semibold">Classificação</th>
-                  <th className="px-4 py-3 text-right font-semibold">Valor Efetivado</th>
-                  <th className="px-4 py-3 text-right font-semibold">Saldo Após Mov.</th>
-                  <th className="px-4 py-3 text-right font-semibold">Ações</th>
+                  <th className="px-4 py-3 text-right font-semibold whitespace-nowrap w-px">
+                    Valor Efetivado
+                  </th>
+                  <th className="px-4 py-3 text-right font-semibold whitespace-nowrap w-px">
+                    Saldo Após Mov.
+                  </th>
+                  <th className="px-4 py-3 text-right font-semibold whitespace-nowrap w-px">
+                    Ações
+                  </th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border/60">
@@ -899,10 +907,10 @@ export const FinancasStatementView: React.FC = () => {
                   const isIn = r.direction === "in";
                   return (
                     <tr key={r.settlement_id} className="hover:bg-muted/30">
-                      <td className="px-4 py-3 font-mono whitespace-nowrap">
+                      <td className="px-4 py-3 font-mono whitespace-nowrap w-px">
                         {formatDateBr(r.movement_date)}
                       </td>
-                      <td className="px-4 py-3 font-medium text-foreground">
+                      <td className="px-4 py-3 font-medium text-foreground whitespace-nowrap w-px">
                         <div>{r.account_name}</div>
                         <div className="text-[10px] text-muted-foreground">
                           {r.payment_method_name}
@@ -942,7 +950,7 @@ export const FinancasStatementView: React.FC = () => {
                         </div>
                       </td>
                       <td
-                        className={`px-4 py-3 text-right font-mono font-semibold whitespace-nowrap ${
+                        className={`px-4 py-3 text-right font-mono font-semibold whitespace-nowrap w-px ${
                           isIn ? "text-emerald-600" : "text-rose-600"
                         }`}
                       >
@@ -956,13 +964,13 @@ export const FinancasStatementView: React.FC = () => {
                         )}
                       </td>
                       <td
-                        className={`px-4 py-3 text-right font-mono font-bold whitespace-nowrap ${
+                        className={`px-4 py-3 text-right font-mono font-bold whitespace-nowrap w-px ${
                           r.running_balance >= 0 ? "text-foreground" : "text-rose-600"
                         }`}
                       >
                         R$ {formatBrl(r.running_balance)}
                       </td>
-                      <td className="px-4 py-3 text-right">
+                      <td className="px-4 py-3 text-right whitespace-nowrap w-px">
                         <ActionMenu align="right" title="Ações da Movimentação">
                           <ActionMenuItem
                             icon={<IconPaperclip className="h-4 w-4" />}

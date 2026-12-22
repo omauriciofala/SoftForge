@@ -151,7 +151,7 @@ describe("FinancasEntriesView (/fin/lancamentos)", () => {
     vi.spyOn(window, "confirm").mockReturnValue(true);
   });
 
-  it("usa PeriodListingFilters (sem barra de totais), 4 abas e exibe Data/Baixa sem Vencimento", async () => {
+  it("usa PeriodListingFilters (sem barra de totais), 4 abas e exibe Data sem Baixa/Vencimento no modo compacto", async () => {
     render(<FinancasEntriesView />);
 
     await waitFor(() => {
@@ -169,15 +169,15 @@ describe("FinancasEntriesView (/fin/lancamentos)", () => {
     expect(within(tablist).getByRole("tab", { name: "Transferências" })).toBeInTheDocument();
     expect(within(tablist).queryByRole("tab", { name: "Recorrentes" })).not.toBeInTheDocument();
 
-    // Modo compacto: Data e Baixa presentes, Vencimento e Situação ausentes
+    // Modo compacto: Data presente; Baixa, Vencimento e Situação ausentes
     expect(screen.getByRole("columnheader", { name: "Data" })).toBeInTheDocument();
-    expect(screen.getByRole("columnheader", { name: "Baixa" })).toBeInTheDocument();
+    expect(screen.queryByRole("columnheader", { name: "Baixa" })).not.toBeInTheDocument();
     expect(screen.queryByRole("columnheader", { name: "Vencimento" })).not.toBeInTheDocument();
     expect(screen.queryByRole("columnheader", { name: "Situação" })).not.toBeInTheDocument();
 
-    // Transferência consolidada e sequência de baixa parcial
+    // Transferência consolidada; sequência de baixa parcial oculta fora do modo Detalhar
     expect(screen.getByText("Conta Principal → Reserva")).toBeInTheDocument();
-    expect(screen.getByText("(1/2)")).toBeInTheDocument();
+    expect(screen.queryByText("(1/2)")).not.toBeInTheDocument();
 
     // Presets e Período personalizado no seletor de data
     fireEvent.click(screen.getByTestId("period-selector-trigger"));
@@ -229,7 +229,17 @@ describe("FinancasEntriesView (/fin/lancamentos)", () => {
       );
     });
 
-    fireEvent.click(screen.getByRole("switch", { name: "Detalhar" }));
+    const detailToggle = screen.getByRole("switch", { name: "Detalhar" });
+    fireEvent.click(detailToggle);
+
+    const headersAfterDetail = screen
+      .getAllByRole("columnheader")
+      .map((th) => th.textContent?.trim());
+    const contaIdx = headersAfterDetail.indexOf("Conta");
+    expect(contaIdx).toBeGreaterThanOrEqual(0);
+    expect(headersAfterDetail[contaIdx + 1]).toBe("Baixa");
+    expect(screen.getByText("(1/2)")).toBeInTheDocument();
+
     expect(
       screen.getByRole("columnheader", { name: "Categoria / Centro de Custo" })
     ).toBeInTheDocument();
@@ -244,6 +254,10 @@ describe("FinancasEntriesView (/fin/lancamentos)", () => {
     expect(screen.getByText("NF-123")).toBeInTheDocument();
     expect(screen.getByText(/Venc\. 20\/12\/2026/)).toBeInTheDocument();
     expect(screen.getByText("Primeira parte via PIX")).toBeInTheDocument();
+
+    fireEvent.click(detailToggle);
+    expect(screen.queryByRole("columnheader", { name: "Baixa" })).not.toBeInTheDocument();
+    expect(screen.queryByText("(1/2)")).not.toBeInTheDocument();
   });
 
   it("cria lançamento direto via /statement/direct-movement, edita título de origem e estorna baixa", async () => {
@@ -519,5 +533,60 @@ describe("FinancasEntriesView (/fin/lancamentos)", () => {
     } finally {
       openSpy.mockRestore();
     }
+  });
+
+  it("compacta colunas curtas com w-px whitespace-nowrap e mantém colunas textuais fluidas nos modos compacto e Detalhar", async () => {
+    render(<FinancasEntriesView />);
+
+    await waitFor(() => {
+      expect(screen.getByText("Conta de Luz")).toBeInTheDocument();
+    });
+
+    const assertWidths = (baseCompactLabels: string[], fluidLabels: string[]) => {
+      const table = screen.getByRole("table");
+      const ths = within(table).getAllByRole("columnheader");
+      const tds = within(within(table).getAllByRole("row")[1]).getAllByRole("cell");
+      const labels = ths.map((th) => th.textContent?.trim() || "");
+      const compactLabels = labels.includes("Saldo")
+        ? [...baseCompactLabels, "Saldo"]
+        : baseCompactLabels;
+
+      for (const label of compactLabels) {
+        const idx = labels.indexOf(label);
+        expect(idx, `coluna compacta ${label}`).toBeGreaterThanOrEqual(0);
+        expect(ths[idx].className).toContain("w-px");
+        expect(ths[idx].className).toContain("whitespace-nowrap");
+        expect(tds[idx].className).toContain("w-px");
+        expect(tds[idx].className).toContain("whitespace-nowrap");
+      }
+
+      for (const label of fluidLabels) {
+        const idx = labels.indexOf(label);
+        expect(idx, `coluna fluida ${label}`).toBeGreaterThanOrEqual(0);
+        expect(ths[idx].className).not.toContain("w-px");
+        expect(tds[idx].className).not.toContain("w-px");
+      }
+    };
+
+    assertWidths(
+      ["Data", "Tipo", "Conta", "Valor", "Ações"],
+      ["Descrição", "Cliente / Fornecedor"]
+    );
+
+    fireEvent.click(screen.getByRole("switch", { name: "Detalhar" }));
+
+    assertWidths(
+      [
+        "Data",
+        "Tipo",
+        "Conta",
+        "Baixa",
+        "Forma de Pagamento",
+        "Título / Vencimento",
+        "Valor",
+        "Ações",
+      ],
+      ["Descrição", "Cliente / Fornecedor", "Categoria / Centro de Custo", "Observações"]
+    );
   });
 });
