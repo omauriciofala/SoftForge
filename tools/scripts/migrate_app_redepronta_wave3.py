@@ -1073,6 +1073,7 @@ async def run_load():
                     ws_id,
                 )
             ]
+            person_by_id = {r["id"]: r for r in person_rows}
             person_by_legacy_id = {
                 int(r["legacy_id"]): r
                 for r in person_rows
