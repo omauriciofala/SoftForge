@@ -21,6 +21,25 @@ description: "Gerencia tarefas autônomas de desenvolvimento criadas e executada
    - **Etapas visuais no terminal (2+ passos):** ao iniciar o Momento 2, registre 3 a 7 etapas curtas em PT-BR no rastreador nativo do agente (`agy`→`update_steps`, `claude`→`TodoWrite`/`TaskCreate`+`TaskUpdate`, `codex`→`update_plan`, `opencode`→`todowrite`, `hermes`→`todo`), mantendo 1 `in_progress` por vez; se a tool não estiver disponível, opere em fallback silencioso.
    - A transição `5. Homologação` → `6. Concluída` ocorre via `/sf-atualiza-prod` (`promote-release`, gravando `prod_version`) ou botão `Concluir` na UI (`/ia/tarefas/homologacao`). Se reprovada, `Devolver` retorna para `3. Plano`.
 
+### Resposta obrigatória no chat após `submit` (Momento 2)
+
+Ao finalizar `dev_tasks.py submit` com sucesso, responda de forma enxuta com metadados de
+homologação e o bloco **`### O que foi implementado`** contendo **2 a 5 bullets curtos em
+linguagem funcional/de negócio** (sem lista de arquivos, símbolos ou saída de testes — esses
+ficam registrados no relatório automático em `Relatórios/` no Obsidian):
+
+```markdown
+**Entrega em Homologação concluída!**
+
+- **Tarefa:** `<CODIGO>` — `<Título>`
+- **Commit:** `<hash>` (branch `dev`)
+- **Homologação:** `https://dev-<dominio>/`
+
+### O que foi implementado
+- Resumo funcional curto 1...
+- Resumo funcional curto 2...
+```
+
 ---
 
 ## 1. Controlador Único & Travas em 3 Camadas
