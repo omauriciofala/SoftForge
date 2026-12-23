@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Iterable, Sequence
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.errors import AppException, ForbiddenException, NotFoundException
@@ -56,6 +57,27 @@ from src.slices.storage.models import StoredFile
 from src.slices.storage.service import build_download_url, upload_workspace_file
 
 CONFIG_NUMERO_IMAGEM_KEY = "patch_numero_imagem_id"
+_UNSET: Any = object()
+
+
+async def _load_file_urls_by_ids(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    file_ids: Iterable[uuid.UUID | None],
+) -> dict[uuid.UUID, str]:
+    ids = {fid for fid in file_ids if fid is not None}
+    if not ids:
+        return {}
+    rows = (
+        await session.execute(
+            select(StoredFile.id, StoredFile.checksum_sha256).where(
+                StoredFile.workspace_id == workspace_id,
+                StoredFile.is_trashed.is_(False),
+                StoredFile.id.in_(ids),
+            )
+        )
+    ).all()
+    return {row[0]: build_download_url(row[0], row[1]) for row in rows}
 
 
 async def sync_legacy_servos_event(
@@ -110,21 +132,48 @@ async def build_servos_dashboard_payload(
     ).scalars().all()
 
     person_ids_with_servos = {s.person_id for s in servos_rows}
-    all_people = (
-        await session.execute(
-            select(PessoasPerson, LegendarioProfile)
-            .join(
-                LegendarioProfile,
-                (LegendarioProfile.person_id == PessoasPerson.id)
-                & (LegendarioProfile.workspace_id == workspace_id),
-            )
-            .where(
-                PessoasPerson.workspace_id == workspace_id,
-                PessoasPerson.is_trashed.is_(False),
-            )
-            .order_by(PessoasPerson.name.asc())
+    opcoes_stmt = (
+        select(
+            PessoasPerson.id,
+            PessoasPerson.name,
+            LegendarioProfile.numero_id,
+            LegendarioProfile.evento_top_id,
         )
-    ).all()
+        .join(
+            LegendarioProfile,
+            (LegendarioProfile.person_id == PessoasPerson.id)
+            & (LegendarioProfile.workspace_id == workspace_id),
+        )
+        .where(
+            PessoasPerson.workspace_id == workspace_id,
+            PessoasPerson.is_trashed.is_(False),
+        )
+        .order_by(PessoasPerson.name.asc())
+    )
+    if base_id is not None:
+        opcoes_stmt = opcoes_stmt.where(
+            or_(LegendarioProfile.base_id == base_id, LegendarioProfile.base_id.is_(None))
+        )
+    opcoes_rows = (await session.execute(opcoes_stmt)).all()
+
+    all_people: Sequence[Any] = []
+    if person_ids_with_servos:
+        all_people = (
+            await session.execute(
+                select(PessoasPerson, LegendarioProfile)
+                .join(
+                    LegendarioProfile,
+                    (LegendarioProfile.person_id == PessoasPerson.id)
+                    & (LegendarioProfile.workspace_id == workspace_id),
+                )
+                .where(
+                    PessoasPerson.workspace_id == workspace_id,
+                    PessoasPerson.is_trashed.is_(False),
+                    PessoasPerson.id.in_(person_ids_with_servos),
+                )
+                .order_by(PessoasPerson.name.asc())
+            )
+        ).all()
 
     tops_stmt = select(LegendarioEvento).where(
         LegendarioEvento.workspace_id == workspace_id,
@@ -162,20 +211,25 @@ async def build_servos_dashboard_payload(
     servos_list: list[dict[str, Any]] = []
     legendarios_opcoes: list[dict[str, Any]] = []
 
-    for person, profile in all_people:
-        num = format_numero_legendario(profile.numero_id) if profile else None
-        top_ev = tops_map.get(profile.evento_top_id) if profile and profile.evento_top_id else None
+    for person_id, person_name, raw_num, evento_top_id in opcoes_rows:
+        num = format_numero_legendario(raw_num)
+        top_ev = tops_map.get(evento_top_id) if evento_top_id else None
         top_label = format_top_label(top_ev, short=True)
 
         suffix = " • ".join([p for p in [f"#{num}" if num else None, top_label] if p])
         legendarios_opcoes.append(
             {
-                "id": str(person.id),
-                "name": person.name,
+                "id": str(person_id),
+                "name": person_name,
                 "numero_id": num,
-                "label": f"{person.name} ({suffix})" if suffix else person.name,
+                "label": f"{person_name} ({suffix})" if suffix else person_name,
             }
         )
+
+    for person, profile in all_people:
+        num = format_numero_legendario(profile.numero_id) if profile else None
+        top_ev = tops_map.get(profile.evento_top_id) if profile and profile.evento_top_id else None
+        top_label = format_top_label(top_ev, short=True)
 
         if person.id not in person_ids_with_servos:
             continue
@@ -628,6 +682,11 @@ async def build_patches_for_person(
     person: PessoasPerson,
     *,
     base_id: uuid.UUID | None = None,
+    preloaded_numero_img: Any = _UNSET,
+    preloaded_events: Sequence[LegendarioEvento] | None = None,
+    preloaded_outros: Sequence[LegendarioPatch] | None = None,
+    preloaded_setores: Sequence[LegendarioSetor] | None = None,
+    preloaded_files_url: dict[uuid.UUID, str] | None = None,
 ) -> dict[str, Any]:
     profile = (
         await session.execute(
@@ -653,12 +712,110 @@ async def build_patches_for_person(
     )
     participated_event_ids = presence_event_ids | linked_event_ids
 
-    files_rows = (
-        await session.execute(select(StoredFile).where(StoredFile.workspace_id == workspace_id, StoredFile.is_trashed.is_(False)))
-    ).scalars().all()
-    files_url: dict[uuid.UUID, str] = {f.id: build_download_url(f.id, f.checksum_sha256) for f in files_rows}
+    numero_img = (
+        await _get_numero_patch_imagem(session, workspace_id, base_id=base_id)
+        if preloaded_numero_img is _UNSET
+        else preloaded_numero_img
+    )
 
-    numero_img = await _get_numero_patch_imagem(session, workspace_id, base_id=base_id)
+    servos_rows = (
+        await session.execute(
+            select(LegendarioServo)
+            .where(
+                LegendarioServo.workspace_id == workspace_id,
+                LegendarioServo.person_id == person.id,
+            )
+            .order_by(LegendarioServo.created_at.desc())
+        )
+    ).scalars().all()
+
+    if preloaded_events is not None:
+        all_events = list(preloaded_events)
+    else:
+        all_events = list(
+            (
+                await session.execute(
+                    select(LegendarioEvento).where(LegendarioEvento.workspace_id == workspace_id)
+                )
+            )
+            .scalars()
+            .all()
+        )
+    events_map = {e.id: e for e in all_events}
+    child_servos_by_top: dict[uuid.UUID, list[uuid.UUID]] = {}
+    for e in all_events:
+        if e.tipo == "servos" and e.evento_pai_id is not None:
+            child_servos_by_top.setdefault(e.evento_pai_id, []).append(e.id)
+
+    top_ev: LegendarioEvento | None = None
+    if profile and profile.evento_top_id:
+        candidate_top = events_map.get(profile.evento_top_id)
+        if candidate_top is not None and candidate_top.tipo == "top":
+            top_ev = candidate_top
+        elif preloaded_events is not None:
+            top_ev = (
+                await session.execute(
+                    select(LegendarioEvento).where(
+                        LegendarioEvento.id == profile.evento_top_id,
+                        LegendarioEvento.tipo == "top",
+                    )
+                )
+            ).scalar_one_or_none()
+
+    if preloaded_setores is not None:
+        setores_rows = list(preloaded_setores)
+    else:
+        setores_rows = list(
+            (
+                await session.execute(
+                    select(LegendarioSetor).where(LegendarioSetor.workspace_id == workspace_id)
+                )
+            )
+            .scalars()
+            .all()
+        )
+    setores_map = {s.id: s for s in setores_rows}
+
+    if preloaded_outros is not None:
+        outros_catalogo = list(preloaded_outros)
+    else:
+        outros_stmt = select(LegendarioPatch).where(LegendarioPatch.workspace_id == workspace_id)
+        if base_id is not None:
+            outros_stmt = outros_stmt.where(LegendarioPatch.base_id == base_id)
+        outros_catalogo = list((await session.execute(outros_stmt)).scalars().all())
+    patches_map = {p.id: p for p in outros_catalogo}
+
+    conquistas = (
+        await session.execute(
+            select(LegendarioPatchPessoa).where(
+                LegendarioPatchPessoa.workspace_id == workspace_id,
+                LegendarioPatchPessoa.person_id == person.id,
+            )
+        )
+    ).scalars().all()
+
+    if preloaded_files_url is not None:
+        files_url = preloaded_files_url
+    else:
+        needed_file_ids: list[uuid.UUID | None] = []
+        if top_ev is not None:
+            needed_file_ids.append(top_ev.imagem_id)
+        for sp in servos_rows:
+            t_ev = events_map.get(sp.evento_top_id)
+            if t_ev is not None:
+                needed_file_ids.append(t_ev.patch_servico_imagem_id)
+            s_row = setores_map.get(sp.setor_id) if sp.setor_id else None
+            if s_row is not None:
+                needed_file_ids.append(s_row.imagem_id)
+        for c in conquistas:
+            p_row = patches_map.get(c.patch_id)
+            if p_row is not None:
+                needed_file_ids.append(p_row.imagem_id)
+        for p_row in outros_catalogo:
+            if p_row.ativo and p_row.evento_id and p_row.evento_id in participated_event_ids:
+                needed_file_ids.append(p_row.imagem_id)
+        files_url = await _load_file_urls_by_ids(session, workspace_id, needed_file_ids)
+
     num_ativo = bool(profile and profile.numero_id)
     num_origem = (profile.numero_patch_origem if profile else None) or ("oficial" if num_ativo else None)
     num_validado = num_ativo and bool(
@@ -674,18 +831,6 @@ async def build_patches_for_person(
         "validado_em": profile.numero_patch_validado_em.isoformat() if profile and profile.numero_patch_validado_em else None,
     }
 
-    top_ev = (
-        (
-            await session.execute(
-                select(LegendarioEvento).where(
-                    LegendarioEvento.id == profile.evento_top_id,
-                    LegendarioEvento.tipo == "top",
-                )
-            )
-        ).scalar_one_or_none()
-        if profile and profile.evento_top_id
-        else None
-    )
     top_ativo = top_ev is not None
     top_origem = (profile.top_patch_origem if profile else None) or ("oficial" if top_ativo else None)
     top_validado = top_ativo and bool(
@@ -708,31 +853,6 @@ async def build_patches_for_person(
         "bloqueado_por_presenca": top_pres_blk,
         "pode_remover": top_ativo and top_origem == "autodeclarado" and not top_pres_blk,
     }
-
-    servos_rows = (
-        await session.execute(
-            select(LegendarioServo)
-            .where(
-                LegendarioServo.workspace_id == workspace_id,
-                LegendarioServo.person_id == person.id,
-            )
-            .order_by(LegendarioServo.created_at.desc())
-        )
-    ).scalars().all()
-
-    all_events = (
-        await session.execute(select(LegendarioEvento).where(LegendarioEvento.workspace_id == workspace_id))
-    ).scalars().all()
-    events_map = {e.id: e for e in all_events}
-    child_servos_by_top: dict[uuid.UUID, list[uuid.UUID]] = {}
-    for e in all_events:
-        if e.tipo == "servos" and e.evento_pai_id is not None:
-            child_servos_by_top.setdefault(e.evento_pai_id, []).append(e.id)
-
-    setores_rows = (
-        await session.execute(select(LegendarioSetor).where(LegendarioSetor.workspace_id == workspace_id))
-    ).scalars().all()
-    setores_map = {s.id: s for s in setores_rows}
 
     setores_unicos_map: dict[uuid.UUID, dict[str, Any]] = {}
     servicos_list: list[dict[str, Any]] = []
@@ -785,21 +905,6 @@ async def build_patches_for_person(
                 "pode_remover": origem == "autodeclarado" and not pres_blk,
             }
         )
-
-    outros_stmt = select(LegendarioPatch).where(LegendarioPatch.workspace_id == workspace_id)
-    if base_id is not None:
-        outros_stmt = outros_stmt.where(LegendarioPatch.base_id == base_id)
-    outros_catalogo = (await session.execute(outros_stmt)).scalars().all()
-    patches_map = {p.id: p for p in outros_catalogo}
-
-    conquistas = (
-        await session.execute(
-            select(LegendarioPatchPessoa).where(
-                LegendarioPatchPessoa.workspace_id == workspace_id,
-                LegendarioPatchPessoa.person_id == person.id,
-            )
-        )
-    ).scalars().all()
 
     outros_by_pid: dict[uuid.UUID, dict[str, Any]] = {}
     for c in conquistas:
@@ -882,40 +987,113 @@ async def _build_pending_validations(
     workspace_id: uuid.UUID,
     *,
     base_id: uuid.UUID | None = None,
+    preloaded_events_map: dict[uuid.UUID, LegendarioEvento] | None = None,
+    preloaded_setores_map: dict[uuid.UUID, LegendarioSetor] | None = None,
+    preloaded_patches_map: dict[uuid.UUID, LegendarioPatch] | None = None,
 ) -> list[dict[str, Any]]:
     items: list[dict[str, Any]] = []
-    people_stmt = (
-        select(PessoasPerson, LegendarioProfile)
-        .join(
-            LegendarioProfile,
-            (LegendarioProfile.person_id == PessoasPerson.id)
-            & (LegendarioProfile.workspace_id == workspace_id),
-        )
-        .where(PessoasPerson.workspace_id == workspace_id, PessoasPerson.is_trashed.is_(False))
+
+    pending_profiles_stmt = select(LegendarioProfile).where(
+        LegendarioProfile.workspace_id == workspace_id,
+        or_(
+            and_(
+                LegendarioProfile.numero_id.is_not(None),
+                LegendarioProfile.numero_patch_origem == "autodeclarado",
+                LegendarioProfile.numero_patch_validado_em.is_(None),
+            ),
+            and_(
+                LegendarioProfile.evento_top_id.is_not(None),
+                LegendarioProfile.top_patch_origem == "autodeclarado",
+                LegendarioProfile.top_patch_validado_em.is_(None),
+            ),
+        ),
     )
     if base_id is not None:
-        people_stmt = people_stmt.where(LegendarioProfile.base_id == base_id)
-    joined_rows = (await session.execute(people_stmt)).all()
-    people_map = {person.id: person for person, _prof in joined_rows}
-    profiles_rows = [prof for _person, prof in joined_rows]
-    profile_num_by_person = {p.person_id: p.numero_id for p in profiles_rows}
+        pending_profiles_stmt = pending_profiles_stmt.where(LegendarioProfile.base_id == base_id)
+    profiles_rows = (await session.execute(pending_profiles_stmt)).scalars().all()
 
-    ev_stmt = select(LegendarioEvento).where(LegendarioEvento.workspace_id == workspace_id)
-    if base_id is not None:
-        ev_stmt = ev_stmt.where(LegendarioEvento.base_id == base_id)
-    events_rows = (await session.execute(ev_stmt)).scalars().all()
-    events_map = {e.id: e for e in events_rows}
-
-    setores_rows = (
-        await session.execute(select(LegendarioSetor).where(LegendarioSetor.workspace_id == workspace_id))
+    servos = (
+        await session.execute(
+            select(LegendarioServo).where(
+                LegendarioServo.workspace_id == workspace_id,
+                LegendarioServo.origem == "autodeclarado",
+                LegendarioServo.validado_em.is_(None),
+            )
+        )
     ).scalars().all()
-    setores_map = {s.id: s for s in setores_rows}
 
-    patches_stmt = select(LegendarioPatch).where(LegendarioPatch.workspace_id == workspace_id)
-    if base_id is not None:
-        patches_stmt = patches_stmt.where(LegendarioPatch.base_id == base_id)
-    patches_rows = (await session.execute(patches_stmt)).scalars().all()
-    patches_map = {p.id: p for p in patches_rows}
+    outros = (
+        await session.execute(
+            select(LegendarioPatchPessoa).where(
+                LegendarioPatchPessoa.workspace_id == workspace_id,
+                LegendarioPatchPessoa.origem == "autodeclarado",
+                LegendarioPatchPessoa.validado_em.is_(None),
+            )
+        )
+    ).scalars().all()
+
+    pending_person_ids = (
+        {p.person_id for p in profiles_rows}
+        | {sv.person_id for sv in servos}
+        | {reg.person_id for reg in outros}
+    )
+    if not pending_person_ids:
+        return []
+
+    people_rows = (
+        await session.execute(
+            select(PessoasPerson).where(
+                PessoasPerson.workspace_id == workspace_id,
+                PessoasPerson.is_trashed.is_(False),
+                PessoasPerson.id.in_(pending_person_ids),
+            )
+        )
+    ).scalars().all()
+    people_map = {person.id: person for person in people_rows}
+
+    profile_num_by_person: dict[uuid.UUID, str | None] = {
+        p.person_id: p.numero_id for p in profiles_rows
+    }
+    missing_num_pids = pending_person_ids - set(profile_num_by_person.keys())
+    if missing_num_pids:
+        num_rows = (
+            await session.execute(
+                select(LegendarioProfile.person_id, LegendarioProfile.numero_id).where(
+                    LegendarioProfile.workspace_id == workspace_id,
+                    LegendarioProfile.person_id.in_(missing_num_pids),
+                )
+            )
+        ).all()
+        for pid, num in num_rows:
+            profile_num_by_person[pid] = num
+
+    if preloaded_events_map is not None:
+        events_map = preloaded_events_map
+    else:
+        ev_stmt = select(LegendarioEvento).where(LegendarioEvento.workspace_id == workspace_id)
+        if base_id is not None:
+            ev_stmt = ev_stmt.where(LegendarioEvento.base_id == base_id)
+        events_map = {e.id: e for e in (await session.execute(ev_stmt)).scalars().all()}
+
+    if preloaded_setores_map is not None:
+        setores_map = preloaded_setores_map
+    elif servos:
+        setores_rows = (
+            await session.execute(select(LegendarioSetor).where(LegendarioSetor.workspace_id == workspace_id))
+        ).scalars().all()
+        setores_map = {s.id: s for s in setores_rows}
+    else:
+        setores_map = {}
+
+    if preloaded_patches_map is not None:
+        patches_map = preloaded_patches_map
+    elif outros:
+        patches_stmt = select(LegendarioPatch).where(LegendarioPatch.workspace_id == workspace_id)
+        if base_id is not None:
+            patches_stmt = patches_stmt.where(LegendarioPatch.base_id == base_id)
+        patches_map = {p.id: p for p in (await session.execute(patches_stmt)).scalars().all()}
+    else:
+        patches_map = {}
 
     for prof in profiles_rows:
         person = people_map.get(prof.person_id)
@@ -953,15 +1131,6 @@ async def _build_pending_validations(
                     }
                 )
 
-    servos = (
-        await session.execute(
-            select(LegendarioServo).where(
-                LegendarioServo.workspace_id == workspace_id,
-                LegendarioServo.origem == "autodeclarado",
-                LegendarioServo.validado_em.is_(None),
-            )
-        )
-    ).scalars().all()
     for sv in servos:
         person = people_map.get(sv.person_id)
         ev = events_map.get(sv.evento_top_id)
@@ -983,15 +1152,6 @@ async def _build_pending_validations(
             }
         )
 
-    outros = (
-        await session.execute(
-            select(LegendarioPatchPessoa).where(
-                LegendarioPatchPessoa.workspace_id == workspace_id,
-                LegendarioPatchPessoa.origem == "autodeclarado",
-                LegendarioPatchPessoa.validado_em.is_(None),
-            )
-        )
-    ).scalars().all()
     for reg in outros:
         person = people_map.get(reg.person_id)
         patch = patches_map.get(reg.patch_id)
@@ -1023,24 +1183,33 @@ async def build_patches_app_payload(
     *,
     base_id: uuid.UUID | None = None,
 ) -> dict[str, Any]:
-    meus = await build_patches_for_person(session, workspace_id, person, base_id=base_id)
     numero_img = await _get_numero_patch_imagem(session, workspace_id, base_id=base_id)
 
-    tops_stmt = select(LegendarioEvento).where(
-        LegendarioEvento.workspace_id == workspace_id, LegendarioEvento.tipo == "top"
-    )
+    ev_map_stmt = select(LegendarioEvento).where(LegendarioEvento.workspace_id == workspace_id)
     if base_id is not None:
-        tops_stmt = tops_stmt.where(LegendarioEvento.base_id == base_id)
-    tops = (
+        ev_map_stmt = ev_map_stmt.where(LegendarioEvento.base_id == base_id)
+    all_events = (await session.execute(ev_map_stmt)).scalars().all()
+    events_map = {e.id: e for e in all_events}
+
+    tops = sorted(
+        (e for e in all_events if e.tipo == "top"),
+        key=lambda t: (
+            bool(t.sem_numero),
+            0 if t.numero_top is not None else 1,
+            -(t.numero_top or 0),
+            t.nome or "",
+        ),
+    )
+
+    setores_rows = (
         await session.execute(
-            tops_stmt.order_by(LegendarioEvento.sem_numero.asc(), LegendarioEvento.numero_top.desc().nullslast(), LegendarioEvento.nome.asc())
+            select(LegendarioSetor)
+            .where(LegendarioSetor.workspace_id == workspace_id)
+            .order_by(LegendarioSetor.nome.asc())
         )
     ).scalars().all()
+    setores_map = {s.id: s for s in setores_rows}
     setores_catalog = await list_setores_catalog(session, workspace_id)
-    files_rows = (
-        await session.execute(select(StoredFile).where(StoredFile.workspace_id == workspace_id, StoredFile.is_trashed.is_(False)))
-    ).scalars().all()
-    files_url = {f.id: build_download_url(f.id, f.checksum_sha256) for f in files_rows}
 
     outros_stmt = select(LegendarioPatch).where(LegendarioPatch.workspace_id == workspace_id)
     if base_id is not None:
@@ -1048,15 +1217,30 @@ async def build_patches_app_payload(
     outros_all = (
         await session.execute(outros_stmt.order_by(LegendarioPatch.nome.asc()))
     ).scalars().all()
-    conq_pids = {o["patch_id"] for o in meus["outros"]}
+    patches_map = {p.id: p for p in outros_all}
 
-    ev_map_stmt = select(LegendarioEvento).where(LegendarioEvento.workspace_id == workspace_id)
-    if base_id is not None:
-        ev_map_stmt = ev_map_stmt.where(LegendarioEvento.base_id == base_id)
-    events_map = {
-        e.id: e
-        for e in (await session.execute(ev_map_stmt)).scalars().all()
-    }
+    needed_file_ids: list[uuid.UUID | None] = []
+    for t in tops:
+        needed_file_ids.append(t.imagem_id)
+        needed_file_ids.append(t.patch_servico_imagem_id)
+    for p in outros_all:
+        needed_file_ids.append(p.imagem_id)
+    for s in setores_rows:
+        needed_file_ids.append(s.imagem_id)
+    files_url = await _load_file_urls_by_ids(session, workspace_id, needed_file_ids)
+
+    meus = await build_patches_for_person(
+        session,
+        workspace_id,
+        person,
+        base_id=base_id,
+        preloaded_numero_img=numero_img,
+        preloaded_events=all_events,
+        preloaded_outros=outros_all,
+        preloaded_setores=setores_rows,
+        preloaded_files_url=files_url,
+    )
+    conq_pids = {o["patch_id"] for o in meus["outros"]}
 
     outros_serialized = [
         {
@@ -1112,7 +1296,12 @@ async def build_patches_app_payload(
             "eventosOpcoes": eventos_opcoes,
             "galeriaImagens": await list_galeria_imagens(session, workspace_id),
             "pendentesValidacao": await _build_pending_validations(
-                session, workspace_id, base_id=base_id
+                session,
+                workspace_id,
+                base_id=base_id,
+                preloaded_events_map=events_map,
+                preloaded_setores_map=setores_map,
+                preloaded_patches_map=patches_map,
             ),
         }
 
