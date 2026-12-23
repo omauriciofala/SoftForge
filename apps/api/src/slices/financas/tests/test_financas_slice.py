@@ -724,7 +724,9 @@ async def test_list_settlements_and_reverse_behaviors(client: AsyncClient) -> No
         headers=headers,
     )
     assert list_all.status_code == 200
-    rows = list_all.json()["rows"]
+    list_all_data = list_all.json()
+    rows = list_all_data["rows"]
+    metrics_all = list_all_data["metrics"]
 
     # Título em aberto não aparece
     assert not any(r["description"] == "Título Em Aberto" for r in rows)
@@ -734,6 +736,15 @@ async def test_list_settlements_and_reverse_behaviors(client: AsyncClient) -> No
     # Ordenação por settlement_date DESC (2026-12-12 primeiro, 2026-12-05 por último)
     assert rows[0]["movement_date"] == "2026-12-12"
     assert rows[-1]["movement_date"] == "2026-12-05"
+
+    # Saldo progressivo cronológico em "Todas as contas" (transferência não altera saldo)
+    assert metrics_all["transfers_included_in_balance"] is False
+    assert metrics_all["total_inflows"] == 400.0
+    assert metrics_all["total_outflows"] == 575.0
+    assert metrics_all["net_result"] == -175.0
+    assert metrics_all["total_transfers"] == 250.0
+    assert [r["running_balance"] for r in rows] == [-175.0, 125.0, 125.0, 200.0, 400.0]
+    assert rows[0]["running_balance"] == metrics_all["net_result"]
 
     # Classificação e sequência das baixas parciais
     partial_rows = [r for r in rows if r["description"] == "Fornecedor Parcial"]
@@ -756,17 +767,36 @@ async def test_list_settlements_and_reverse_behaviors(client: AsyncClient) -> No
     assert trf_rows[0]["account_name"] == "Conta A"
     assert trf_rows[0]["counterpart_account_name"] == "Conta B"
 
-    # Filtro por range personalizado (06 a 09/12) exclui 05 e 12
+    # Aba Transferências sem conta filtrada: running_balance=None e saldo zerado
+    trf_all = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/financas/settlements?period=2026-12-01..2026-12-31&tab=transfers",
+        headers=headers,
+    )
+    assert trf_all.status_code == 200
+    trf_all_data = trf_all.json()
+    assert len(trf_all_data["rows"]) == 1
+    assert trf_all_data["rows"][0]["running_balance"] is None
+    assert trf_all_data["metrics"]["total_inflows"] == 0.0
+    assert trf_all_data["metrics"]["total_outflows"] == 0.0
+    assert trf_all_data["metrics"]["net_result"] == 0.0
+    assert trf_all_data["metrics"]["total_transfers"] == 250.0
+    assert trf_all_data["metrics"]["transfers_included_in_balance"] is False
+
+    # Filtro por range personalizado (06 a 09/12) exclui 05 e 12 e parte do saldo 0
     sub_range = await client.get(
         f"/api/v1/workspaces/{workspace_id}/financas/settlements?period=2026-12-06..2026-12-09",
         headers=headers,
     )
     assert sub_range.status_code == 200
-    assert {r["movement_date"] for r in sub_range.json()["rows"]} == {
+    sub_data = sub_range.json()
+    assert {r["movement_date"] for r in sub_data["rows"]} == {
         "2026-12-06",
         "2026-12-08",
         "2026-12-09",
     }
+    assert [r["running_balance"] for r in sub_data["rows"]] == [-275.0, -275.0, -200.0]
+    assert sub_data["metrics"]["net_result"] == -275.0
+    assert sub_data["metrics"]["total_transfers"] == 250.0
 
     # Filtro por tab e settlement_kind
     only_direct = await client.get(
@@ -774,17 +804,47 @@ async def test_list_settlements_and_reverse_behaviors(client: AsyncClient) -> No
         headers=headers,
     )
     assert only_direct.status_code == 200
-    assert [r["description"] for r in only_direct.json()["rows"]] == ["Tarifa Avulsa Banco"]
+    only_direct_data = only_direct.json()
+    assert [r["description"] for r in only_direct_data["rows"]] == ["Tarifa Avulsa Banco"]
+    assert only_direct_data["rows"][0]["running_balance"] == -75.0
+    assert only_direct_data["metrics"]["net_result"] == -75.0
 
-    # Filtro por account_id=Conta B exibe a perna transfer_in com contraparte Conta A
+    # Filtro por account_id=Conta B exibe a perna transfer_in com contraparte Conta A e inclui no saldo
     trf_b = await client.get(
         f"/api/v1/workspaces/{workspace_id}/financas/settlements?period=2026-12-01..2026-12-31&tab=transfers&account_id={acc_b}",
         headers=headers,
     )
     assert trf_b.status_code == 200
-    assert len(trf_b.json()["rows"]) == 1
-    assert trf_b.json()["rows"][0]["entry_type"] == "transfer_in"
-    assert trf_b.json()["rows"][0]["counterpart_account_name"] == "Conta A"
+    trf_b_data = trf_b.json()
+    assert len(trf_b_data["rows"]) == 1
+    assert trf_b_data["rows"][0]["entry_type"] == "transfer_in"
+    assert trf_b_data["rows"][0]["counterpart_account_name"] == "Conta A"
+    assert trf_b_data["rows"][0]["running_balance"] == 250.0
+    assert trf_b_data["metrics"]["total_inflows"] == 250.0
+    assert trf_b_data["metrics"]["total_outflows"] == 0.0
+    assert trf_b_data["metrics"]["net_result"] == 250.0
+    assert trf_b_data["metrics"]["total_transfers"] == 0.0
+    assert trf_b_data["metrics"]["transfers_included_in_balance"] is True
+
+    # Filtro por account_id=Conta A (tab=all): transfer_out subtrai do running_balance e net_result
+    list_acc_a = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/financas/settlements?period=2026-12-01..2026-12-31&account_id={acc_a}",
+        headers=headers,
+    )
+    assert list_acc_a.status_code == 200
+    acc_a_data = list_acc_a.json()
+    assert acc_a_data["metrics"]["transfers_included_in_balance"] is True
+    assert acc_a_data["metrics"]["total_transfers"] == 0.0
+    assert acc_a_data["metrics"]["total_inflows"] == 400.0
+    assert acc_a_data["metrics"]["total_outflows"] == 825.0
+    assert acc_a_data["metrics"]["net_result"] == -425.0
+    assert [r["running_balance"] for r in acc_a_data["rows"]] == [
+        -425.0,
+        -125.0,
+        125.0,
+        200.0,
+        400.0,
+    ]
 
     # Estornar 1 baixa parcial reabre saldo do Título
     s2_id = next(r["settlement_id"] for r in partial_rows if r["movement_date"] == "2026-12-12")

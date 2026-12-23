@@ -81,6 +81,7 @@ const MOCK_ROWS = [
     discount_amount: 0.0,
     fee_amount: 0.0,
     amount: 155.0,
+    running_balance: -155.0,
     entry_original_amount: 350.5,
     entry_paid_amount: 155.0,
     entry_balance_amount: 200.5,
@@ -121,6 +122,7 @@ const MOCK_ROWS = [
     discount_amount: 0.0,
     fee_amount: 0.0,
     amount: 1000.0,
+    running_balance: 0.0,
     entry_original_amount: 1000.0,
     entry_paid_amount: 1000.0,
     entry_balance_amount: 0,
@@ -130,6 +132,15 @@ const MOCK_ROWS = [
     allocations_count: 0,
   },
 ];
+
+const MOCK_METRICS = {
+  total_count: 2,
+  total_inflows: 0,
+  total_outflows: 155,
+  net_result: -155,
+  total_transfers: 1000,
+  transfers_included_in_balance: false,
+};
 
 describe("FinancasEntriesView (/fin/lancamentos)", () => {
   beforeEach(() => {
@@ -141,7 +152,7 @@ describe("FinancasEntriesView (/fin/lancamentos)", () => {
       data: {
         rows: MOCK_ROWS,
         deps: MOCK_DEPS,
-        metrics: {},
+        metrics: MOCK_METRICS,
         filters: {},
       },
     });
@@ -465,6 +476,169 @@ describe("FinancasEntriesView (/fin/lancamentos)", () => {
     });
   });
 
+  it("exibe coluna Saldo visível por padrão (incluindo '—' para null) e barra de resumo no rodapé", async () => {
+    render(<FinancasEntriesView />);
+
+    await waitFor(() => {
+      expect(screen.getByText("Conta de Luz")).toBeInTheDocument();
+    });
+
+    // Coluna Saldo visível sem ligar Detalhar
+    expect(screen.getByRole("columnheader", { name: "Saldo" })).toBeInTheDocument();
+    const dataRows = screen.getAllByRole("row");
+    expect(within(dataRows[1]).getByText("R$ -155,00")).toBeInTheDocument();
+    expect(within(dataRows[2]).getByText("R$ 0,00")).toBeInTheDocument();
+
+    // Barra de resumo no rodapé com contagem, Entradas, Saídas, Transferências informativas e Saldo
+    const summaryBar = screen.getByTestId("lancamentos-summary-bar");
+    expect(within(summaryBar).getByText("2 lançamentos")).toBeInTheDocument();
+    expect(within(summaryBar).getByText("Entradas")).toBeInTheDocument();
+    expect(within(summaryBar).getByText("+ R$ 0,00")).toBeInTheDocument();
+    expect(within(summaryBar).getByText("Saídas")).toBeInTheDocument();
+    expect(within(summaryBar).getByText("- R$ 155,00")).toBeInTheDocument();
+    expect(within(summaryBar).getByText("Transferências")).toBeInTheDocument();
+    expect(within(summaryBar).getByText("R$ 1.000,00")).toBeInTheDocument();
+    expect(within(summaryBar).getByText("Saldo")).toBeInTheDocument();
+    expect(within(summaryBar).getByText("R$ -155,00")).toBeInTheDocument();
+
+    // Quando running_balance é null (ex.: aba Transferências sem conta filtrada), exibe "—"
+    mockGet.mockResolvedValueOnce({
+      data: {
+        rows: [{ ...MOCK_ROWS[1], running_balance: null }],
+        deps: MOCK_DEPS,
+        metrics: {
+          total_count: 1,
+          total_inflows: 0,
+          total_outflows: 0,
+          net_result: 0,
+          total_transfers: 1000,
+          transfers_included_in_balance: false,
+        },
+        filters: {},
+      },
+    });
+    const tablist = screen.getByRole("tablist", { name: "Tipos de lançamentos" });
+    fireEvent.click(within(tablist).getByRole("tab", { name: "Transferências" }));
+    await waitFor(() => {
+      const updatedRows = screen.getAllByRole("row");
+      expect(within(updatedRows[1]).getByText("—")).toBeInTheDocument();
+    });
+    const updatedSummary = screen.getByTestId("lancamentos-summary-bar");
+    expect(within(updatedSummary).getByText("1 lançamento")).toBeInTheDocument();
+    expect(within(updatedSummary).getByText("Transferências")).toBeInTheDocument();
+  });
+
+  it("oculta Transferências informativas no rodapé ao filtrar conta específica e quando total_transfers=0", async () => {
+    render(<FinancasEntriesView />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId("lancamentos-summary-bar")).toBeInTheDocument();
+    });
+    expect(
+      within(screen.getByTestId("lancamentos-summary-bar")).getByText("Transferências")
+    ).toBeInTheDocument();
+
+    // Filtrando uma conta específica
+    mockGet.mockResolvedValueOnce({
+      data: {
+        rows: [
+          { ...MOCK_ROWS[0], running_balance: -1155.0 },
+          { ...MOCK_ROWS[1], running_balance: -1000.0 },
+        ],
+        deps: MOCK_DEPS,
+        metrics: {
+          total_count: 2,
+          total_inflows: 0,
+          total_outflows: 1155,
+          net_result: -1155,
+          total_transfers: 0,
+          transfers_included_in_balance: true,
+        },
+        filters: {},
+      },
+    });
+    fireEvent.change(screen.getByLabelText("Conta ou Cartão"), {
+      target: { value: "acc-1" },
+    });
+    await waitFor(() => {
+      const bar = screen.getByTestId("lancamentos-summary-bar");
+      expect(within(bar).getByText("R$ -1.155,00")).toBeInTheDocument();
+      expect(within(bar).queryByText("Transferências")).not.toBeInTheDocument();
+    });
+
+    // Voltando para Todas as contas com total_transfers=0
+    mockGet.mockResolvedValueOnce({
+      data: {
+        rows: [MOCK_ROWS[0]],
+        deps: MOCK_DEPS,
+        metrics: {
+          total_count: 1,
+          total_inflows: 0,
+          total_outflows: 155,
+          net_result: -155,
+          total_transfers: 0,
+          transfers_included_in_balance: false,
+        },
+        filters: {},
+      },
+    });
+    fireEvent.change(screen.getByLabelText("Conta ou Cartão"), {
+      target: { value: "" },
+    });
+    await waitFor(() => {
+      const bar = screen.getByTestId("lancamentos-summary-bar");
+      expect(within(bar).getByText("1 lançamento")).toBeInTheDocument();
+      expect(within(bar).queryByText("Transferências")).not.toBeInTheDocument();
+    });
+  });
+
+  it("inclui coluna Saldo após Valor na exportação CSV", async () => {
+    let capturedBlob: Blob | null = null;
+    const origCreateObjectURL = URL.createObjectURL;
+    const origRevokeObjectURL = URL.revokeObjectURL;
+    URL.createObjectURL = vi.fn((blob: Blob) => {
+      capturedBlob = blob;
+      return "blob:mock-csv";
+    });
+    URL.revokeObjectURL = vi.fn();
+    const clickSpy = vi
+      .spyOn(HTMLAnchorElement.prototype, "click")
+      .mockImplementation(() => undefined);
+
+    mockGet.mockResolvedValueOnce({
+      data: {
+        rows: [MOCK_ROWS[0], { ...MOCK_ROWS[1], running_balance: null }],
+        deps: MOCK_DEPS,
+        metrics: MOCK_METRICS,
+        filters: {},
+      },
+    });
+
+    try {
+      render(<FinancasEntriesView />);
+      await waitFor(() => {
+        expect(screen.getByText("Conta de Luz")).toBeInTheDocument();
+      });
+
+      fireEvent.click(screen.getByRole("button", { name: "Exportar CSV" }));
+      expect(capturedBlob).not.toBeNull();
+      const csvText = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ""));
+        reader.onerror = () => reject(reader.error);
+        reader.readAsText(capturedBlob as Blob);
+      });
+      const lines = csvText.replace(/^\uFEFF/, "").split("\n");
+      expect(lines[0]).toContain('"Valor";"Saldo";"Categoria"');
+      expect(lines[1]).toContain('"155,00";"-155,00"');
+      expect(lines[2]).toContain('"1.000,00";""');
+    } finally {
+      URL.createObjectURL = origCreateObjectURL;
+      URL.revokeObjectURL = origRevokeObjectURL;
+      clickSpy.mockRestore();
+    }
+  });
+
   it("desabilita o botão Imprimir quando não há lançamentos filtrados", async () => {
     mockGet.mockResolvedValueOnce({
       data: {
@@ -630,14 +804,11 @@ describe("FinancasEntriesView (/fin/lancamentos)", () => {
       expect(screen.getByText("Conta de Luz")).toBeInTheDocument();
     });
 
-    const assertWidths = (baseCompactLabels: string[], fluidLabels: string[]) => {
+    const assertWidths = (compactLabels: string[], fluidLabels: string[]) => {
       const table = screen.getByRole("table");
       const ths = within(table).getAllByRole("columnheader");
       const tds = within(within(table).getAllByRole("row")[1]).getAllByRole("cell");
       const labels = ths.map((th) => th.textContent?.trim() || "");
-      const compactLabels = labels.includes("Saldo")
-        ? [...baseCompactLabels, "Saldo"]
-        : baseCompactLabels;
 
       for (const label of compactLabels) {
         const idx = labels.indexOf(label);
@@ -657,7 +828,7 @@ describe("FinancasEntriesView (/fin/lancamentos)", () => {
     };
 
     assertWidths(
-      ["Data", "Tipo", "Conta", "Valor", "Ações"],
+      ["Data", "Tipo", "Conta", "Valor", "Saldo", "Ações"],
       ["Descrição", "Cliente / Fornecedor"]
     );
 
@@ -672,6 +843,7 @@ describe("FinancasEntriesView (/fin/lancamentos)", () => {
         "Forma de Pagamento",
         "Título / Vencimento",
         "Valor",
+        "Saldo",
         "Ações",
       ],
       ["Descrição", "Cliente / Fornecedor", "Categoria / Centro de Custo", "Observações"]
