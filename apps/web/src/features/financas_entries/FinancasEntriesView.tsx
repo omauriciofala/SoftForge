@@ -4,6 +4,7 @@ import {
   IconArrowUp,
   IconArrowsUpDown,
   IconCalendar,
+  IconCash,
   IconDownload,
   IconEdit,
   IconPaperclip,
@@ -24,7 +25,10 @@ import {
 } from "@/components/ui/period-listing-filters";
 import { SearchableSelect, type SearchableOption } from "@/components/ui/searchable-select";
 import { Switch } from "@/components/ui/switch";
-import { truncateSummaryText } from "@/features/financas_payables/FinancasEntriesShared";
+import {
+  FinancasTitleEditModal,
+  truncateSummaryText,
+} from "@/features/financas_payables/FinancasEntriesShared";
 import { EntityAttachments } from "@/features/storage/EntityAttachments";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
@@ -44,7 +48,6 @@ const SETTLEMENT_KIND_OPTIONS = [
   { value: "all", label: "Todos os tipos" },
   { value: "full", label: "Baixa total" },
   { value: "partial", label: "Baixa parcial" },
-  { value: "direct", label: "Avulso / Direto" },
 ];
 
 function formatBrl(val: number | undefined | null): string {
@@ -178,19 +181,12 @@ export const FinancasEntriesView: React.FC = () => {
   const [directSaving, setDirectSaving] = useState(false);
   const [directError, setDirectError] = useState<string | null>(null);
 
-  // Modal Ver / Editar Título de origem (PATCH /entries/{entry_id})
-  const [editingRow, setEditingRow] = useState<any | null>(null);
-  const [editDesc, setEditDesc] = useState("");
-  const [editDoc, setEditDoc] = useState("");
-  const [editAmount, setEditAmount] = useState("");
-  const [editDueDate, setEditDueDate] = useState(todayBr());
-  const [editCompetenceDate, setEditCompetenceDate] = useState(todayBr());
-  const [editCategoryId, setEditCategoryId] = useState("");
-  const [editCostCenterId, setEditCostCenterId] = useState("");
-  const [editPartyId, setEditPartyId] = useState("");
-  const [editObs, setEditObs] = useState("");
-  const [editSaving, setEditSaving] = useState(false);
-  const [editError, setEditError] = useState<string | null>(null);
+  // Modal Unificado do Título (2 abas: Dados do Título + Lançamentos)
+  const [titleModalState, setTitleModalState] = useState<{
+    entryId: string;
+    initialTab: "details" | "settlements";
+    initialEditingSettlementId?: string | null;
+  } | null>(null);
 
   // Modal Nova Transferência (POST /accounts/transfer)
   const [transferModalOpen, setTransferModalOpen] = useState(false);
@@ -503,69 +499,17 @@ export const FinancasEntriesView: React.FC = () => {
     }
   };
 
-  const openEditTitleModal = (row: any) => {
+  const openEditTitleModal = (
+    row: any,
+    initialTab: "details" | "settlements" = "details",
+    initialEditingSettlementId: string | null = null
+  ) => {
     if (row.entry_type === "transfer_out" || row.entry_type === "transfer_in") return;
-    setEditingRow(row);
-    setEditDesc(row.description || "");
-    setEditDoc(row.document_number || "");
-    setEditAmount(formatBrl(row.entry_original_amount ?? row.amount));
-    setEditDueDate(formatDateBr(row.due_date));
-    setEditCompetenceDate(formatDateBr(row.competence_date || row.movement_date));
-    setEditCategoryId(row.category_id ? String(row.category_id) : "");
-    setEditCostCenterId(row.cost_center_id ? String(row.cost_center_id) : "");
-    setEditPartyId(row.party_id ? String(row.party_id) : "");
-    if (row.party_id && row.party_name) {
-      setPartyLabelCache((prev) => ({
-        ...prev,
-        [String(row.party_id)]: String(row.party_name),
-      }));
-    }
-    setEditObs(row.entry_observations ?? row.observations ?? "");
-    setEditError(null);
-  };
-
-  const handleSaveTitleEdit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!workspaceId || !editingRow) return;
-    if (!editDesc.trim()) {
-      setEditError("Informe a descrição do título.");
-      return;
-    }
-    const amt = parseBrlNumber(editAmount);
-    if (amt <= 0) {
-      setEditError("Informe um valor maior que zero.");
-      return;
-    }
-    setEditSaving(true);
-    setEditError(null);
-    setFeedbackMsg(null);
-    try {
-      await AXIOS_INSTANCE.patch(
-        `/api/v1/workspaces/${workspaceId}/financas/entries/${editingRow.entry_id}`,
-        {
-          description: editDesc.trim(),
-          document_number: editDoc.trim() || null,
-          original_amount: amt,
-          due_date: brToIso(editDueDate),
-          competence_date: brToIso(editCompetenceDate),
-          category_id: editCategoryId || null,
-          cost_center_id: editCostCenterId || null,
-          party_id: editPartyId || null,
-          observations: editObs.trim() || null,
-        }
-      );
-      setEditingRow(null);
-      setFeedbackMsg("Título de origem atualizado com sucesso.");
-      await loadSettlements();
-    } catch (err: any) {
-      setEditError(
-        err?.response?.data?.detail ||
-          err?.response?.data?.message ||
-          "Erro ao atualizar o título de origem."
-      );
-    } finally {
-      setEditSaving(false);
-    }
+    setTitleModalState({
+      entryId: String(row.entry_id),
+      initialTab,
+      initialEditingSettlementId,
+    });
   };
 
   const openTransferModal = () => {
@@ -630,9 +574,7 @@ export const FinancasEntriesView: React.FC = () => {
       row.entry_type === "transfer_out" || row.entry_type === "transfer_in";
     const confirmText = isTransfer
       ? `Deseja estornar a transferência "${row.description}" nas contas de origem e destino?`
-      : row.settlement_kind === "direct"
-        ? `Deseja estornar o lançamento avulso "${row.description}"?`
-        : `Deseja estornar esta baixa de "${row.description}"? O saldo do título será reaberto.`;
+      : `Deseja estornar esta baixa de "${row.description}"? Se o título nasceu em Lançamentos sem outras baixas, será excluído; caso contrário, o saldo será reaberto.`;
     if (!window.confirm(confirmText)) return;
 
     setFeedbackMsg(null);
@@ -785,7 +727,7 @@ export const FinancasEntriesView: React.FC = () => {
     <div className="space-y-4">
       <ListingHeader
         title="Lançamentos"
-        subtitle="Baixas totais/parciais, avulsos e transferências nas contas."
+        subtitle="Baixas efetivadas de títulos e transferências entre contas."
         sliceId="financas_entries"
       />
 
@@ -1293,9 +1235,19 @@ export const FinancasEntriesView: React.FC = () => {
                           {!isTransfer && (
                             <ActionMenuItem
                               icon={<IconEdit size={14} />}
-                              onClick={() => openEditTitleModal(row)}
+                              onClick={() => openEditTitleModal(row, "details")}
                             >
                               Ver / Editar Título
+                            </ActionMenuItem>
+                          )}
+                          {!isTransfer && (
+                            <ActionMenuItem
+                              icon={<IconCash size={14} />}
+                              onClick={() =>
+                                openEditTitleModal(row, "settlements", String(row.settlement_id))
+                              }
+                            >
+                              Editar lançamento
                             </ActionMenuItem>
                           )}
                           <ActionMenuItem
@@ -1331,10 +1283,10 @@ export const FinancasEntriesView: React.FC = () => {
         size="xl"
         title={
           directDirection === "in"
-            ? "Nova Receita (direta na conta)"
-            : "Nova Despesa (direta na conta)"
+            ? "Nova Receita (título quitado na conta)"
+            : "Nova Despesa (título quitado na conta)"
         }
-        subtitle="Movimentação já efetivada diretamente na conta financeira."
+        subtitle="Cria um título em Pagar/Receber já quitado na conta."
         footer={
           <div className="flex items-center justify-end gap-2 w-full">
             <Button
@@ -1379,7 +1331,7 @@ export const FinancasEntriesView: React.FC = () => {
                 type="text"
                 value={directDesc}
                 onChange={(e) => setDirectDesc(e.target.value)}
-                placeholder="Ex.: Tarifa bancária, Recebimento avulso no caixa..."
+                placeholder="Ex.: Tarifa bancária, Recebimento imediato no caixa..."
                 className="h-9 w-full rounded-md border border-input bg-background px-3 text-xs"
               />
             </div>
@@ -1484,175 +1436,18 @@ export const FinancasEntriesView: React.FC = () => {
         </div>
       </Modal>
 
-      {/* Modal Ver / Editar Título de Origem */}
-      <Modal
-        open={Boolean(editingRow)}
-        onClose={() => setEditingRow(null)}
-        closeOnBackdrop={false}
-        size="xl"
-        title="Ver / Editar Título de Origem"
-        subtitle={
-          editingRow
-            ? `Título ${editingRow.code || ""} vinculado à baixa em ${formatDateBr(
-                editingRow.movement_date
-              )}`
-            : ""
-        }
-        footer={
-          <div className="flex items-center justify-end gap-2 w-full">
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => setEditingRow(null)}
-            >
-              Cancelar
-            </Button>
-            <Button
-              type="submit"
-              form="financas-entries-edit-title-form"
-              size="sm"
-              disabled={editSaving}
-            >
-              {editSaving ? "Salvando..." : "Salvar"}
-            </Button>
-          </div>
-        }
-      >
-        {editingRow && (
-          <form
-            id="financas-entries-edit-title-form"
-            onSubmit={handleSaveTitleEdit}
-            className="space-y-4"
-          >
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-3 rounded-lg border border-border bg-muted/20 p-3 text-xs">
-              <div>
-                <div className="text-[11px] text-muted-foreground">Data da movimentação</div>
-                <div className="font-mono font-semibold text-foreground">
-                  {formatDateBr(editingRow.movement_date)}
-                </div>
-              </div>
-              <div>
-                <div className="text-[11px] text-muted-foreground">Conta</div>
-                <div className="font-medium text-foreground truncate">
-                  {editingRow.account_name || "—"}
-                </div>
-              </div>
-              <div>
-                <div className="text-[11px] text-muted-foreground">Valor movimentado</div>
-                <div className="font-mono font-semibold text-foreground">
-                  R$ {formatBrl(editingRow.amount)}
-                </div>
-              </div>
-              <div>
-                <div className="text-[11px] text-muted-foreground">Tipo de baixa</div>
-                <div className={`font-medium ${settlementKindClass(editingRow.settlement_kind)}`}>
-                  {editingRow.settlement_kind_label}
-                  {editingRow.settlement_sequence ? ` (${editingRow.settlement_sequence})` : ""}
-                </div>
-              </div>
-            </div>
-
-            {editError && (
-              <div className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
-                {editError}
-              </div>
-            )}
-
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-              <div className="md:col-span-2">
-                <label className="block text-xs font-medium mb-1">Descrição</label>
-                <input
-                  type="text"
-                  value={editDesc}
-                  onChange={(e) => setEditDesc(e.target.value)}
-                  className="h-9 w-full rounded-md border border-input bg-background px-3 text-xs"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium mb-1">Valor do Título (R$)</label>
-                <MaskedInput
-                  mask="currency"
-                  value={editAmount}
-                  onValueChange={(masked) => setEditAmount(masked)}
-                />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-              <div>
-                <label className="block text-xs font-medium mb-1">Vencimento do Título</label>
-                <MaskedInput
-                  mask="date"
-                  value={editDueDate}
-                  onValueChange={(masked) => setEditDueDate(masked)}
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium mb-1">Data de Competência</label>
-                <MaskedInput
-                  mask="date"
-                  value={editCompetenceDate}
-                  onValueChange={(masked) => setEditCompetenceDate(masked)}
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium mb-1">Documento</label>
-                <input
-                  type="text"
-                  value={editDoc}
-                  onChange={(e) => setEditDoc(e.target.value)}
-                  className="h-9 w-full rounded-md border border-input bg-background px-3 text-xs"
-                />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-              <div>
-                <label className="block text-xs font-medium mb-1">Cliente / Fornecedor</label>
-                <SearchableSelect
-                  options={partyOptions}
-                  value={editPartyId}
-                  onChange={setEditPartyId}
-                  onSearchChange={handlePartySearchChange}
-                  loading={partySearchLoading}
-                  selectedLabel={editPartyId ? partyLabelCache[editPartyId] : undefined}
-                  placeholder="Selecione..."
-                  searchPlaceholder="Buscar em Pessoas (nome ou CPF/CNPJ)..."
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium mb-1">Categoria</label>
-                <SearchableSelect
-                  options={categoryOptions}
-                  value={editCategoryId}
-                  onChange={setEditCategoryId}
-                  placeholder="Selecione a categoria..."
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium mb-1">Centro de Custo</label>
-                <SearchableSelect
-                  options={costCenterOptions}
-                  value={editCostCenterId}
-                  onChange={setEditCostCenterId}
-                  placeholder="Selecione o centro de custo..."
-                />
-              </div>
-            </div>
-
-            <div>
-              <label className="block text-xs font-medium mb-1">Observações do Título</label>
-              <textarea
-                rows={2}
-                value={editObs}
-                onChange={(e) => setEditObs(e.target.value)}
-                className="w-full rounded-md border border-input bg-background px-3 py-2 text-xs"
-              />
-            </div>
-          </form>
-        )}
-      </Modal>
+      {/* Modal Unificado do Título (Dados do Título + Lançamentos) */}
+      <FinancasTitleEditModal
+        open={Boolean(titleModalState)}
+        workspaceId={workspaceId}
+        entryId={titleModalState?.entryId || null}
+        initialTab={titleModalState?.initialTab || "details"}
+        initialEditingSettlementId={titleModalState?.initialEditingSettlementId || null}
+        onClose={() => setTitleModalState(null)}
+        onChanged={async () => {
+          await loadSettlements();
+        }}
+      />
 
       {/* Modal Nova Transferência */}
       <Modal

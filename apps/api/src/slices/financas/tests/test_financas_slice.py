@@ -688,7 +688,7 @@ async def test_list_settlements_and_reverse_behaviors(client: AsyncClient) -> No
     )
     assert s2.status_code == 200
 
-    # 4. Lançamento avulso direto (AV-*)
+    # 4. Lançamento direto em /fin/lancamentos gera Título normal CP-* já quitado
     direct_resp = await client.post(
         f"/api/v1/workspaces/{workspace_id}/financas/statement/direct-movement",
         json={
@@ -702,6 +702,7 @@ async def test_list_settlements_and_reverse_behaviors(client: AsyncClient) -> No
     )
     assert direct_resp.status_code == 200
     direct_entry_id = direct_resp.json()["entry_id"]
+    assert direct_resp.json()["code"].startswith("CP-")
 
     # 5. Transferência entre contas
     trf_resp = await client.post(
@@ -745,7 +746,8 @@ async def test_list_settlements_and_reverse_behaviors(client: AsyncClient) -> No
     assert full_row["due_date"] == "2026-11-15"
 
     direct_row = next(r for r in rows if r["description"] == "Tarifa Avulsa Banco")
-    assert direct_row["settlement_kind"] == "direct"
+    assert direct_row["settlement_kind"] == "full"
+    assert direct_row["code"].startswith("CP-")
 
     # Transferência consolidada sem filtro de conta
     trf_rows = [r for r in rows if r["settlement_kind"] == "transfer"]
@@ -799,7 +801,7 @@ async def test_list_settlements_and_reverse_behaviors(client: AsyncClient) -> No
     assert reopened["status"] == "partial"
     assert reopened["balance_amount"] == 300.0
 
-    # Estornar avulso direto remove também o FinancasEntry AV-*
+    # Estornar título nascido direto em /fin/lancamentos remove também o FinancasEntry
     rev_direct = await client.delete(
         f"/api/v1/workspaces/{workspace_id}/financas/settlements/{direct_row['settlement_id']}",
         headers=headers,
@@ -1086,3 +1088,132 @@ async def test_settlements_report_pdf_endpoint_and_rbac(
         headers=other_headers,
     )
     assert forbidden_resp.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_entry_detail_and_update_settlement_lifecycle(client: AsyncClient) -> None:
+    workspace_id, headers = await _setup_workspace(client)
+
+    acc1_resp = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/financas/accounts",
+        json={"name": "Conta 1", "account_type": "checking", "initial_balance": 5000.0},
+        headers=headers,
+    )
+    acc2_resp = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/financas/accounts",
+        json={"name": "Conta 2", "account_type": "checking", "initial_balance": 5000.0},
+        headers=headers,
+    )
+    acc1 = acc1_resp.json()["id"]
+    acc2 = acc2_resp.json()["id"]
+
+    # Criar título a pagar de R$ 1.000,00
+    create_resp = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/financas/entries",
+        json={
+            "entry_type": "payable",
+            "description": "Consultoria Mensal",
+            "due_date": "2026-12-20",
+            "original_amount": 1000.0,
+            "account_id": acc1,
+        },
+        headers=headers,
+    )
+    assert create_resp.status_code == 200
+    entry_id = create_resp.json()["id"]
+
+    # Baixa parcial de R$ 400,00
+    s1_resp = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/financas/entries/{entry_id}/settlements",
+        json={
+            "account_id": acc1,
+            "settlement_date": "2026-12-10",
+            "principal_amount": 400.0,
+            "document_ref": "COMP-1",
+        },
+        headers=headers,
+    )
+    assert s1_resp.status_code == 200
+
+    # GET /entries/{entry_id} traz settlements[] enriquecidos
+    detail_resp = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/financas/entries/{entry_id}",
+        headers=headers,
+    )
+    assert detail_resp.status_code == 200
+    entry_detail = detail_resp.json()["entry"]
+    assert entry_detail["status"] == "partial"
+    assert entry_detail["balance_amount"] == 600.0
+    assert len(entry_detail["settlements"]) == 1
+    s1_id = entry_detail["settlements"][0]["id"]
+
+    # PATCH /entries/{id} impede reduzir original_amount abaixo do já amortizado (400)
+    bad_entry_patch = await client.patch(
+        f"/api/v1/workspaces/{workspace_id}/financas/entries/{entry_id}",
+        json={"original_amount": 300.0},
+        headers=headers,
+    )
+    assert bad_entry_patch.status_code == 400
+
+    # PATCH /settlements/{id} impede principal > original_amount
+    bad_settle_patch = await client.patch(
+        f"/api/v1/workspaces/{workspace_id}/financas/settlements/{s1_id}",
+        json={"principal_amount": 1200.0},
+        headers=headers,
+    )
+    assert bad_settle_patch.status_code == 400
+
+    # PATCH /settlements/{id} edita conta, data, principal (+ juros - desconto + taxa) e quita o título
+    ok_patch = await client.patch(
+        f"/api/v1/workspaces/{workspace_id}/financas/settlements/{s1_id}",
+        json={
+            "account_id": acc2,
+            "settlement_date": "2026-12-15",
+            "principal_amount": 1000.0,
+            "interest_amount": 20.0,
+            "discount_amount": 10.0,
+            "fee_amount": 5.0,
+            "document_ref": "COMP-EDITADO",
+            "observations": "Ajuste conferido",
+        },
+        headers=headers,
+    )
+    assert ok_patch.status_code == 200
+    patch_data = ok_patch.json()
+    assert patch_data["entry_status"] == "paid"
+    assert patch_data["balance_amount"] == 0.0
+    assert patch_data["net_amount"] == 1015.0
+
+    # Reabrir parcialmente ao editar principal para R$ 500,00
+    reopen_patch = await client.patch(
+        f"/api/v1/workspaces/{workspace_id}/financas/settlements/{s1_id}",
+        json={"principal_amount": 500.0},
+        headers=headers,
+    )
+    assert reopen_patch.status_code == 200
+    assert reopen_patch.json()["entry_status"] == "partial"
+    assert reopen_patch.json()["balance_amount"] == 500.0
+
+    # Confirmar bloqueio de edição de transferência
+    trf_resp = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/financas/accounts/transfer",
+        json={
+            "from_account_id": acc1,
+            "to_account_id": acc2,
+            "amount": 100.0,
+            "transfer_date": "2026-12-18",
+        },
+        headers=headers,
+    )
+    assert trf_resp.status_code == 200
+    trf_list = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/financas/settlements?period=2026-12-01..2026-12-31&tab=transfers",
+        headers=headers,
+    )
+    trf_sid = trf_list.json()["rows"][0]["settlement_id"]
+    trf_patch = await client.patch(
+        f"/api/v1/workspaces/{workspace_id}/financas/settlements/{trf_sid}",
+        json={"principal_amount": 90.0},
+        headers=headers,
+    )
+    assert trf_patch.status_code == 400
