@@ -985,8 +985,15 @@ async def list_legendarios_admin(
     ).scalars().all()
     igrejas_map = {i.id: i for i in igrejas_rows}
 
-    cidades_rows = (await session.execute(select(LegendarioCidade))).scalars().all()
-    cidades_map = {c.id: c for c in cidades_rows}
+    cidade_ids = {i.cidade_id for i in igrejas_rows if i.cidade_id is not None}
+    cidades_map: dict[uuid.UUID, LegendarioCidade] = {}
+    if cidade_ids:
+        cidades_rows = (
+            await session.execute(
+                select(LegendarioCidade).where(LegendarioCidade.id.in_(cidade_ids))
+            )
+        ).scalars().all()
+        cidades_map = {c.id: c for c in cidades_rows}
 
     tops_stmt = select(LegendarioEvento).where(LegendarioEvento.workspace_id == workspace_id)
     if base_id is not None:
