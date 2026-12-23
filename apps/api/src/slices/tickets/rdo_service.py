@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import uuid
 from datetime import UTC, datetime
 from typing import Any
@@ -45,9 +46,43 @@ from src.slices.tickets.schemas import (
     TicketsTimelineEventRead,
 )
 
+_STORAGE_FILE_URL_RE = re.compile(
+    r"/api/v1/storage/files/([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})/download",
+    re.IGNORECASE,
+)
+
 
 def _utcnow() -> datetime:
     return datetime.now(UTC)
+
+
+def _parse_uuid(value: Any) -> uuid.UUID | None:
+    if isinstance(value, uuid.UUID):
+        return value
+    if not isinstance(value, str):
+        return None
+    clean = value.strip()
+    if not clean:
+        return None
+    try:
+        return uuid.UUID(clean)
+    except ValueError:
+        return None
+
+
+def _extract_stored_file_uuid(att: dict[str, Any]) -> uuid.UUID | None:
+    for key in ("stored_file_id", "file_id"):
+        parsed = _parse_uuid(att.get(key))
+        if parsed is not None:
+            return parsed
+    raw_url = att.get("url")
+    if isinstance(raw_url, str):
+        match = _STORAGE_FILE_URL_RE.search(raw_url.strip())
+        if match:
+            parsed = _parse_uuid(match.group(1))
+            if parsed is not None:
+                return parsed
+    return _parse_uuid(att.get("id"))
 
 
 def _is_public_safe_url(url: str | None) -> bool:
@@ -56,6 +91,7 @@ def _is_public_safe_url(url: str | None) -> bool:
     lower = url.strip().lower()
     if (
         lower.startswith("/api/v1/storage/share/")
+        or lower.startswith("/api/v1/tickets/public/rdo/")
         or lower.startswith("/s/")
         or lower.startswith("/api/arq/s/")
     ):
@@ -65,10 +101,20 @@ def _is_public_safe_url(url: str | None) -> bool:
     return lower.startswith("https://") or lower.startswith("http://")
 
 
-def _sanitize_attachment_for_public(att: dict[str, Any]) -> dict[str, Any]:
+def _sanitize_attachment_for_public(
+    att: dict[str, Any],
+    public_access_code: str | None = None,
+) -> dict[str, Any]:
     clean = dict(att)
     raw_url = clean.get("url")
-    if isinstance(raw_url, str) and not _is_public_safe_url(raw_url):
+    if isinstance(raw_url, str) and _is_public_safe_url(raw_url):
+        return clean
+    if public_access_code:
+        sf_uuid = _extract_stored_file_uuid(clean)
+        if sf_uuid is not None:
+            clean["url"] = f"/api/v1/tickets/public/rdo/{public_access_code}/attachments/{sf_uuid}"
+            return clean
+    if isinstance(raw_url, str):
         clean["url"] = None
     return clean
 
@@ -78,6 +124,7 @@ def serialize_timeline_event(
     ec_map: dict[uuid.UUID, TicketsEvidenceClassification] | None = None,
     *,
     redact_private_urls: bool = False,
+    public_access_code: str | None = None,
 ) -> TicketsTimelineEventRead:
     meta = dict(ev.metadata_json or {})
     raw_attachments = meta.get("attachments")
@@ -86,7 +133,9 @@ def serialize_timeline_event(
         for item in raw_attachments:
             if isinstance(item, dict):
                 attachments.append(
-                    _sanitize_attachment_for_public(item) if redact_private_urls else dict(item)
+                    _sanitize_attachment_for_public(item, public_access_code=public_access_code)
+                    if redact_private_urls
+                    else dict(item)
                 )
 
     ec = (
@@ -732,13 +781,19 @@ async def _build_rdo_report_for_ticket(
     timeline_by_task: dict[uuid.UUID, list[TicketsTimelineEventRead]] = {}
     ticket_timeline: list[TicketsTimelineEventRead] = []
 
+    public_code = ticket.access_code if redact_public else None
     for ev in raw_timeline:
         if ev.id in seen_tl_ids:
             continue
         if not include_internal and ev.is_internal:
             continue
         seen_tl_ids.add(ev.id)
-        ev_read = serialize_timeline_event(ev, ec_map, redact_private_urls=redact_public)
+        ev_read = serialize_timeline_event(
+            ev,
+            ec_map,
+            redact_private_urls=redact_public,
+            public_access_code=public_code,
+        )
         timeline_reads.append(ev_read)
         if ev.ticket_id == ticket.id:
             ticket_timeline.append(ev_read)
@@ -792,6 +847,7 @@ async def _build_rdo_report_for_ticket(
             share_by_file[sh.file_id] = sh
 
     attachments_out: list[TicketsRdoAttachmentItem] = []
+    seen_att_idx_by_key: dict[str, int] = {}
     for lnk, sf in link_rows:
         file_url: str | None
         if include_internal:
@@ -800,10 +856,13 @@ async def _build_rdo_report_for_ticket(
             share = share_by_file.get(sf.id)
             if share is not None:
                 file_url = f"/api/v1/storage/share/{share.token}/download"
+            elif ticket.access_code:
+                file_url = f"/api/v1/tickets/public/rdo/{ticket.access_code}/attachments/{sf.id}"
             elif sf.is_public:
                 file_url = f"/api/v1/storage/files/{sf.id}/download"
             else:
                 file_url = None
+        seen_att_idx_by_key[str(sf.id)] = len(attachments_out)
         attachments_out.append(
             TicketsRdoAttachmentItem(
                 id=str(sf.id),
@@ -818,14 +877,36 @@ async def _build_rdo_report_for_ticket(
             )
         )
 
-    # Anexos embutidos na timeline (apenas de eventos permitidos pelo include_internal)
+    # Anexos embutidos na timeline (apenas de eventos permitidos pelo include_internal, com deduplicação)
     for ev_read in timeline_reads:
         for idx, att in enumerate(ev_read.attachments):
-            att_id = str(att.get("id") or att.get("file_id") or f"{ev_read.id}-{idx}")
+            sf_uuid = _extract_stored_file_uuid(att)
+            att_id = str(sf_uuid or att.get("id") or att.get("file_id") or f"{ev_read.id}-{idx}")
             att_name = str(att.get("filename") or att.get("name") or f"evidencia-{idx + 1}")
+            att_caption = att.get("caption") if isinstance(att.get("caption"), str) else ev_read.message
+
+            existing_idx = seen_att_idx_by_key.get(att_id)
+            if existing_idx is not None:
+                existing = attachments_out[existing_idx]
+                updates: dict[str, Any] = {}
+                if not existing.evidence_classification_name and ev_read.evidence_classification_name:
+                    updates["evidence_classification_name"] = ev_read.evidence_classification_name
+                    updates["evidence_classification_color"] = ev_read.evidence_classification_color
+                if not existing.caption and att_caption:
+                    updates["caption"] = att_caption
+                if not existing.sender_name and ev_read.author_name:
+                    updates["sender_name"] = ev_read.author_name
+                if updates:
+                    attachments_out[existing_idx] = existing.model_copy(update=updates)
+                continue
+
             att_url = att.get("url") if isinstance(att.get("url"), str) else None
             if redact_public and not _is_public_safe_url(att_url):
-                att_url = None
+                if sf_uuid is not None and ticket.access_code:
+                    att_url = f"/api/v1/tickets/public/rdo/{ticket.access_code}/attachments/{sf_uuid}"
+                else:
+                    att_url = None
+            seen_att_idx_by_key[att_id] = len(attachments_out)
             attachments_out.append(
                 TicketsRdoAttachmentItem(
                     id=att_id,
@@ -834,7 +915,7 @@ async def _build_rdo_report_for_ticket(
                     file_size_bytes=int(att["file_size_bytes"]) if isinstance(att.get("file_size_bytes"), int) else None,
                     url=att_url,
                     source="timeline",
-                    caption=att.get("caption") if isinstance(att.get("caption"), str) else ev_read.message,
+                    caption=att_caption,
                     sender_name=ev_read.author_name,
                     occurred_at=ev_read.created_at,
                     evidence_classification_name=ev_read.evidence_classification_name,
@@ -1076,3 +1157,100 @@ async def get_public_ticket_rdo_by_access_code(
             detail="RDO não encontrado para o código de acesso informado.",
         )
     return await _build_rdo_report_for_ticket(db, ticket, include_internal=False)
+
+
+async def get_public_rdo_attachment_file(
+    db: AsyncSession,
+    access_code: str,
+    file_id: uuid.UUID,
+) -> StoredFile:
+    """Resolve um arquivo do Cofre vinculado publicamente a um RDO via `access_code`."""
+    clean_code = access_code.strip()
+    if not clean_code:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="RDO não encontrado.",
+        )
+    ticket = (
+        await db.execute(
+            select(TicketsItem)
+            .where(TicketsItem.access_code == clean_code)
+            .order_by(TicketsItem.created_at.desc())
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+    if not ticket:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="RDO não encontrado para o código de acesso informado.",
+        )
+
+    sf = await db.get(StoredFile, file_id)
+    if not sf or sf.workspace_id != ticket.workspace_id or sf.is_trashed:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Anexo não encontrado para este RDO.",
+        )
+
+    linked_row = (
+        await db.execute(
+            select(StorageFileModuleLink.id)
+            .where(
+                StorageFileModuleLink.workspace_id == ticket.workspace_id,
+                StorageFileModuleLink.module_key == "tickets",
+                StorageFileModuleLink.context_id == str(ticket.id),
+                StorageFileModuleLink.file_id == sf.id,
+            )
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+    if linked_row is not None:
+        return sf
+
+    occur_ids = list(
+        (
+            await db.execute(
+                select(TicketsFieldOccur.id).where(
+                    TicketsFieldOccur.workspace_id == ticket.workspace_id,
+                    TicketsFieldOccur.ticket_id == ticket.id,
+                )
+            )
+        ).scalars().all()
+    )
+    task_ids = list(
+        (
+            await db.execute(
+                select(TicketsBackofficeTask.id).where(
+                    TicketsBackofficeTask.workspace_id == ticket.workspace_id,
+                    TicketsBackofficeTask.ticket_id == ticket.id,
+                )
+            )
+        ).scalars().all()
+    )
+    tl_conds = [TicketsTimelineEvent.ticket_id == ticket.id]
+    if occur_ids:
+        tl_conds.append(TicketsTimelineEvent.field_occur_id.in_(occur_ids))
+    if task_ids:
+        tl_conds.append(TicketsTimelineEvent.task_id.in_(task_ids))
+
+    public_events = (
+        await db.execute(
+            select(TicketsTimelineEvent).where(
+                TicketsTimelineEvent.workspace_id == ticket.workspace_id,
+                TicketsTimelineEvent.is_internal.is_(False),
+                or_(*tl_conds),
+            )
+        )
+    ).scalars().all()
+    for ev in public_events:
+        raw_atts = (ev.metadata_json or {}).get("attachments")
+        if not isinstance(raw_atts, list):
+            continue
+        for item in raw_atts:
+            if isinstance(item, dict) and _extract_stored_file_uuid(item) == sf.id:
+                return sf
+
+    raise HTTPException(
+        status_code=status.HTTP_404_NOT_FOUND,
+        detail="Anexo não encontrado para este RDO.",
+    )
