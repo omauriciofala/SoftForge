@@ -3,12 +3,14 @@ from __future__ import annotations
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query, Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.database import get_db
 from src.slices.auth.dependencies import get_current_user
 from src.slices.auth.models import User
+from src.slices.storage.cloud_tier import ensure_file_local_hydrated
+from src.slices.storage.core_io import build_efficient_file_response
 from src.slices.tickets import pops_service, rdo_service
 from src.slices.tickets import service as tickets_service
 from src.slices.tickets.models import TicketsEvidenceClassification
@@ -923,6 +925,28 @@ async def get_public_ticket_rdo_endpoint(
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> TicketsRdoReportResponse:
     return await rdo_service.get_public_ticket_rdo_by_access_code(db, access_code)
+
+
+@public_router.get(
+    "/rdo/{access_code}/attachments/{file_id}",
+    summary="Visualizar ou baixar anexo/foto de RDO público",
+)
+async def get_public_ticket_rdo_attachment_endpoint(
+    access_code: str,
+    file_id: uuid.UUID,
+    request: Request,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    thumb: bool = Query(default=False, description="Se True, serve miniatura WebP quando disponível"),
+) -> Response:
+    sf = await rdo_service.get_public_rdo_attachment_file(db, access_code, file_id)
+    if not thumb:
+        sf = await ensure_file_local_hydrated(db, sf, touch_access=True)
+    return build_efficient_file_response(
+        request,
+        sf,
+        thumb=thumb,
+        cache_control="public, max-age=3600",
+    )
 
 
 router.include_router(ws_router)
