@@ -54,6 +54,7 @@ for sat in data.get("satellites") or []:
         str(sat.get("tag_prefix") or "v"),
         ",".join(str(x) for x in (sat.get("diff_excludes") or [])),
         ",".join(str(x) for x in (sat.get("rsync_excludes") or [])),
+        str(sat.get("min_version") or ""),
     ]
     if fields[1] and fields[2] and fields[3]:
         print("\t".join(fields))
@@ -127,6 +128,7 @@ compute_target_version_for_repo() {
   local prod_dir="$1"
   local tag_prefix="${2:-v}"
   local explicit_ver="${3:-}"
+  local min_ver="${4:-}"
   git -C "${prod_dir}" fetch origin --tags --quiet 2>/dev/null || true
   EXISTING_HEAD_TAG="$(git -C "${prod_dir}" tag --points-at HEAD "${tag_prefix}*" | sort -V | tail -n1)"
   local last_tag
@@ -145,6 +147,12 @@ compute_target_version_for_repo() {
     maj="${maj:-1}"; min="${min:-0}"; pat="${pat:-0}"
     pat=$((pat + 1))
     NEW_VERSION="${tag_prefix}${maj}.${min}.${pat}"
+    if [[ -n "${min_ver}" ]]; then
+      [[ "${min_ver}" != "${tag_prefix}"* ]] && min_ver="${tag_prefix}${min_ver}"
+      local highest
+      highest="$(printf '%s\n%s\n' "${NEW_VERSION#"${tag_prefix}"}" "${min_ver#"${tag_prefix}"}" | sort -V | tail -n1)"
+      NEW_VERSION="${tag_prefix}${highest}"
+    fi
   fi
 }
 
@@ -443,7 +451,7 @@ fi
 SATELLITE_ROWS="$(load_satellites_tsv "${SATELLITES_MANIFEST}")"
 declare -a SAT_PROMO_LINES=()
 
-while IFS=$'\t' read -r sat_slug sat_domain sat_dev sat_prod sat_verify sat_health sat_obs sat_prefix sat_diff_excl sat_rsync_excl; do
+while IFS=$'\t' read -r sat_slug sat_domain sat_dev sat_prod sat_verify sat_health sat_obs sat_prefix sat_diff_excl sat_rsync_excl sat_min_ver; do
   [[ -z "${sat_domain}" ]] && continue
   if [[ ! -e "${sat_dev}/.git" ]]; then
     echo "[ERRO] Repositório Dev do satélite ${sat_domain} não encontrado em ${sat_dev}" >&2
@@ -499,7 +507,7 @@ fi
 
 ANY_SAT_DIFF=0
 declare -a SAT_DIFF_FLAGS=()
-while IFS=$'\t' read -r sat_slug sat_domain sat_dev sat_prod sat_verify sat_health sat_obs sat_prefix sat_diff_excl sat_rsync_excl; do
+while IFS=$'\t' read -r sat_slug sat_domain sat_dev sat_prod sat_verify sat_health sat_obs sat_prefix sat_diff_excl sat_rsync_excl sat_min_ver; do
   [[ -z "${sat_domain}" ]] && continue
   declare -a sat_diff_args=()
   build_rsync_exclude_args "${sat_diff_excl}" sat_diff_args
@@ -858,7 +866,7 @@ else
 fi
 
 # Promoção dos Satélites 2ª Geração com diff detectado
-while IFS=$'\t' read -r sat_slug sat_domain sat_dev sat_prod sat_verify sat_health sat_obs sat_prefix sat_diff_excl sat_rsync_excl; do
+while IFS=$'\t' read -r sat_slug sat_domain sat_dev sat_prod sat_verify sat_health sat_obs sat_prefix sat_diff_excl sat_rsync_excl sat_min_ver; do
   [[ -z "${sat_domain}" ]] && continue
   sat_flag="0"
   for entry in "${SAT_DIFF_FLAGS[@]}"; do
@@ -881,10 +889,33 @@ while IFS=$'\t' read -r sat_slug sat_domain sat_dev sat_prod sat_verify sat_heal
     (cd "${sat_dev}" && bash -lc "${sat_verify}")
   fi
 
+  if [[ -n "${sat_min_ver}" ]]; then
+    sat_min_norm="${sat_min_ver}"
+    [[ "${sat_min_norm}" != "${sat_prefix}"* ]] && sat_min_norm="${sat_prefix}${sat_min_norm}"
+    if ! git -C "${sat_prod}" rev-parse -q --verify "refs/tags/${sat_min_norm}" >/dev/null 2>&1; then
+      prev_tag="$(git -C "${sat_prod}" tag -l "${sat_prefix}*" --sort=-v:refname | head -n1)"
+      if [[ -n "${prev_tag}" ]]; then
+        prev_clean="${prev_tag#"${sat_prefix}"}"
+        IFS='.' read -r prev_maj prev_min _ <<< "${prev_clean}"
+        if [[ -n "${prev_maj}" && -n "${prev_min}" ]]; then
+          freeze_branch="release/${sat_prefix}${prev_maj}.${prev_min}.x"
+          git -C "${sat_prod}" branch -f "${freeze_branch}" "${sat_prod_before}"
+          echo "      Série anterior congelada em ${freeze_branch} (${sat_prod_before} / ${prev_tag}) antes da transição para ${sat_min_norm}."
+          if git -C "${sat_prod}" remote get-url origin >/dev/null 2>&1; then
+            git -C "${sat_prod}" push origin "${freeze_branch}" >/dev/null 2>&1 || true
+          fi
+        fi
+      fi
+    fi
+  fi
+
   declare -a sat_rsync_args=()
   build_rsync_exclude_args "${sat_rsync_excl}" sat_rsync_args
   echo "[Satélite ${sat_domain}] Sincronizando arquivos + dist/ para ${sat_prod}..."
   rsync -avc --delete "${sat_rsync_args[@]}" "${sat_dev}/" "${sat_prod}/"
+  if [[ -d "${sat_prod}/dist" ]]; then
+    chmod -R a+rX "${sat_prod}/dist" 2>/dev/null || true
+  fi
 
   if [[ -n "$(git -C "${sat_prod}" status --porcelain)" ]]; then
     git -C "${sat_prod}" add -A
@@ -920,7 +951,7 @@ while IFS=$'\t' read -r sat_slug sat_domain sat_dev sat_prod sat_verify sat_heal
   if [[ "${SKIP_TAG}" -eq 1 ]]; then
     SAT_PROMO_LINES+=(" ${sat_domain}: Dev (${sat_dev_head}) -> Produção (${sat_prod_after}) [sem tag]")
   else
-    compute_target_version_for_repo "${sat_prod}" "${sat_prefix}" ""
+    compute_target_version_for_repo "${sat_prod}" "${sat_prefix}" "" "${sat_min_ver}"
     sat_new_ver="${NEW_VERSION}"
     if [[ -z "${EXISTING_HEAD_TAG}" ]]; then
       git -C "${sat_prod}" tag -f -a "${sat_new_ver}" -m "${sat_new_ver} — ${sat_dev_msg}"
