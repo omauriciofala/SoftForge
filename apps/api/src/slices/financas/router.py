@@ -26,6 +26,7 @@ from src.slices.financas.schemas import (
     FinancasDirectMovementRequest,
     FinancasEntriesListResponse,
     FinancasEntryCreate,
+    FinancasEntryDetailResponse,
     FinancasEntryUpdate,
     FinancasOverviewResponse,
     FinancasPartyCreate,
@@ -34,6 +35,7 @@ from src.slices.financas.schemas import (
     FinancasPersonOverviewResponse,
     FinancasSettlementCreate,
     FinancasSettlementsListResponse,
+    FinancasSettlementUpdate,
     FinancasStatementResponse,
     FinancasTagCreate,
     FinancasTagResponse,
@@ -54,6 +56,7 @@ from src.slices.financas.service import (
     delete_entry,
     delete_settlement,
     get_cash_flow,
+    get_entry_detail,
     get_financas_overview,
     get_person_financial_overview,
     get_statement,
@@ -70,6 +73,7 @@ from src.slices.financas.service import (
     update_category,
     update_cost_center,
     update_entry,
+    update_settlement,
 )
 from src.slices.themes.service import ThemeService
 from src.slices.workspaces.dependencies import require_workspace_role
@@ -236,6 +240,19 @@ async def financas_create_entry_endpoint(
     return await create_entry(db, workspace_id, payload)
 
 
+@router.get("/entries/{entry_id}", response_model=FinancasEntryDetailResponse)
+async def financas_get_entry_detail_endpoint(
+    workspace_id: uuid.UUID,
+    entry_id: uuid.UUID,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    membership: Annotated[
+        WorkspaceMember,
+        Depends(require_workspace_role(WorkspaceRole.VIEWER)),
+    ],
+) -> FinancasEntryDetailResponse:
+    return await get_entry_detail(db, workspace_id, entry_id)
+
+
 @router.patch("/entries/{entry_id}")
 async def financas_update_entry_endpoint(
     workspace_id: uuid.UUID,
@@ -389,6 +406,20 @@ async def financas_register_settlement_endpoint(
     ],
 ) -> dict[str, Any]:
     return await register_settlement(db, workspace_id, entry_id, payload)
+
+
+@router.patch("/settlements/{settlement_id}")
+async def financas_update_settlement_endpoint(
+    workspace_id: uuid.UUID,
+    settlement_id: uuid.UUID,
+    payload: FinancasSettlementUpdate,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    membership: Annotated[
+        WorkspaceMember,
+        Depends(require_workspace_role(WorkspaceRole.MEMBER)),
+    ],
+) -> dict[str, Any]:
+    return await update_settlement(db, workspace_id, settlement_id, payload)
 
 
 @router.delete("/settlements/{settlement_id}")
