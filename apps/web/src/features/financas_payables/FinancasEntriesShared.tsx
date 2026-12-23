@@ -26,6 +26,7 @@ import { SearchableSelect, type SearchableOption } from "@/components/ui/searcha
 import { Switch } from "@/components/ui/switch";
 import { EntityAttachments } from "@/features/storage/EntityAttachments";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
+import { FinancasTitleSettlementsTab } from "./FinancasTitleSettlementsTab";
 
 const RECURRENCE_TYPE_OPTIONS: SearchableOption[] = [
   { value: "single", label: "Único (À vista)" },
@@ -169,6 +170,9 @@ export const FinancasEntriesWorkspace: React.FC<FinancasEntriesWorkspaceProps> =
   // Formulário de Título (Novo / Editar)
   const [showEntryForm, setShowEntryForm] = useState(false);
   const [editingEntryId, setEditingEntryId] = useState<string | null>(null);
+  const [editingEntryRecord, setEditingEntryRecord] = useState<any | null>(null);
+  const [entryModalTab, setEntryModalTab] = useState<"details" | "settlements">("details");
+  const [showTitleAttachmentsModal, setShowTitleAttachmentsModal] = useState(false);
   const [description, setDescription] = useState("");
   const [documentNumber, setDocumentNumber] = useState("");
   const [partyId, setPartyId] = useState("");
@@ -274,6 +278,9 @@ export const FinancasEntriesWorkspace: React.FC<FinancasEntriesWorkspaceProps> =
 
   const handleOpenCreateEntry = useCallback(() => {
     setEditingEntryId(null);
+    setEditingEntryRecord(null);
+    setEntryModalTab("details");
+    setShowTitleAttachmentsModal(false);
     setDescription("");
     setDocumentNumber("");
     setPartyId(parties[0]?.id ? String(parties[0].id) : "");
@@ -319,8 +326,28 @@ export const FinancasEntriesWorkspace: React.FC<FinancasEntriesWorkspaceProps> =
     }
   }, [payload, handleOpenCreateEntry]);
 
+  const refreshEditingEntry = useCallback(
+    async (entryId: string) => {
+      if (!activeWorkspace) return;
+      try {
+        const res = await AXIOS_INSTANCE.get(
+          `/api/v1/workspaces/${activeWorkspace.id}/financas/entries/${entryId}`
+        );
+        if (res.data?.entry) {
+          setEditingEntryRecord(res.data.entry);
+        }
+      } catch {
+        // Fallback silencioso para manter o registro local visível
+      }
+    },
+    [activeWorkspace]
+  );
+
   const handleOpenEditEntry = (row: any) => {
     setEditingEntryId(row.id);
+    setEditingEntryRecord(row);
+    setEntryModalTab("details");
+    setShowTitleAttachmentsModal(false);
     setEditingExternalSource(row.external_source || null);
     setEditingExternalMeta(
       row.external_metadata && typeof row.external_metadata === "object"
@@ -372,6 +399,7 @@ export const FinancasEntriesWorkspace: React.FC<FinancasEntriesWorkspaceProps> =
     setShowQuickParty(false);
     setSettlingEntry(null);
     setShowEntryForm(true);
+    void refreshEditingEntry(row.id);
   };
 
   const handleLookupQuickPartyCnpj = async () => {
@@ -1006,58 +1034,132 @@ export const FinancasEntriesWorkspace: React.FC<FinancasEntriesWorkspaceProps> =
         }
         subtitle="Suporta lançamento único, parcelado ou recorrente, rateio multi-categoria e cadastro rápido por CNPJ."
         headerActions={
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => setShowQuickParty((v) => !v)}
-          >
-            <IconUserPlus className="mr-1.5 h-3.5 w-3.5" />
-            {isPayable ? "Novo Fornecedor (CNPJ)" : "Novo Cliente (CNPJ)"}
-          </Button>
+          entryModalTab === "details" || !editingEntryId ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setShowQuickParty((v) => !v)}
+            >
+              <IconUserPlus className="mr-1.5 h-3.5 w-3.5" />
+              {isPayable ? "Novo Fornecedor (CNPJ)" : "Novo Cliente (CNPJ)"}
+            </Button>
+          ) : undefined
         }
         bodyClassName="p-5 sm:p-6 pb-20"
         footer={
-          <>
-            <div className="text-xs text-muted-foreground">
-              {editingEntryId
-                ? "As alterações serão salvas diretamente no lançamento selecionado."
-                : isPayable
-                  ? "Preencha os dados do compromisso e salve para registrar em Contas a Pagar."
-                  : "Preencha os dados do recebível e salve para registrar em Contas a Receber."}
-            </div>
-            <div className="flex items-center gap-2">
+          editingEntryId && entryModalTab === "settlements" ? (
+            <>
+              <div className="text-xs text-muted-foreground">
+                Alterações nas baixas atualizam automaticamente o saldo e a situação deste título.
+              </div>
               <Button
                 type="button"
                 variant="outline"
                 size="sm"
-                disabled={submitting}
                 onClick={() => {
                   setShowEntryForm(false);
                   setShowQuickParty(false);
                 }}
               >
-                Cancelar
+                Fechar
               </Button>
-              {!editingEntryId && (
+            </>
+          ) : (
+            <>
+              <div className="text-xs text-muted-foreground">
+                {editingEntryId
+                  ? "As alterações serão salvas diretamente no lançamento selecionado."
+                  : isPayable
+                    ? "Preencha os dados do compromisso e salve para registrar em Contas a Pagar."
+                    : "Preencha os dados do recebível e salve para registrar em Contas a Receber."}
+              </div>
+              <div className="flex items-center gap-2">
                 <Button
                   type="button"
                   variant="outline"
                   size="sm"
                   disabled={submitting}
-                  onClick={() => void submitEntry(true)}
+                  onClick={() => {
+                    setShowEntryForm(false);
+                    setShowQuickParty(false);
+                  }}
                 >
-                  Criar e adicionar outro
+                  Cancelar
                 </Button>
-              )}
-              <Button type="submit" form="financas-entry-form" size="sm" disabled={submitting}>
-                {submitting ? "Salvando..." : "Salvar"}
-              </Button>
-            </div>
-          </>
+                {!editingEntryId && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={submitting}
+                    onClick={() => void submitEntry(true)}
+                  >
+                    Criar e adicionar outro
+                  </Button>
+                )}
+                <Button type="submit" form="financas-entry-form" size="sm" disabled={submitting}>
+                  {submitting ? "Salvando..." : "Salvar"}
+                </Button>
+              </div>
+            </>
+          )
         }
       >
         <div className="mx-auto max-w-5xl space-y-6">
+          {editingEntryId && (
+            <div
+              role="tablist"
+              aria-label="Seções do título"
+              className="flex items-center gap-1 border-b border-border"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={entryModalTab === "details"}
+                onClick={() => setEntryModalTab("details")}
+                className={`border-b-2 px-4 py-2 text-xs transition-colors ${
+                  entryModalTab === "details"
+                    ? "border-primary font-semibold text-primary"
+                    : "border-transparent text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                Dados do Título
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={entryModalTab === "settlements"}
+                onClick={() => setEntryModalTab("settlements")}
+                className={`border-b-2 px-4 py-2 text-xs transition-colors ${
+                  entryModalTab === "settlements"
+                    ? "border-primary font-semibold text-primary"
+                    : "border-transparent text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                Lançamentos (
+                {Array.isArray(editingEntryRecord?.settlements)
+                  ? editingEntryRecord.settlements.length
+                  : editingEntryRecord?.settlements_count || 0}
+                )
+              </button>
+            </div>
+          )}
+
+          {editingEntryId && entryModalTab === "settlements" ? (
+            <FinancasTitleSettlementsTab
+              workspaceId={activeWorkspace?.id || ""}
+              entry={editingEntryRecord || { id: editingEntryId, entry_type: entryType, settlements: [] }}
+              accounts={accounts}
+              paymentMethods={paymentMethods}
+              onChanged={async () => {
+                await refreshEditingEntry(editingEntryId);
+                await fetchEntries();
+              }}
+              onOpenAttachments={() => setShowTitleAttachmentsModal(true)}
+            />
+          ) : (
+            <>
           {entryModalError && (
             <div
               role="alert"
@@ -1595,7 +1697,32 @@ export const FinancasEntriesWorkspace: React.FC<FinancasEntriesWorkspaceProps> =
               )}
             </section>
           </form>
+            </>
+          )}
         </div>
+      </Modal>
+
+      {/* Modal de Comprovantes do Título (aberto pela aba Lançamentos) */}
+      <Modal
+        open={Boolean(showTitleAttachmentsModal && editingEntryId)}
+        onClose={() => setShowTitleAttachmentsModal(false)}
+        size="lg"
+        closeOnBackdrop
+        icon={<IconPaperclip className="h-4 w-4" />}
+        title={`Comprovantes — ${editingEntryRecord?.code || description || "Título"}`}
+        subtitle="Acervo unificado de notas fiscais, boletos e comprovantes deste título."
+      >
+        {editingEntryId && (
+          <EntityAttachments
+            entityType="financas"
+            entityId={editingEntryId}
+            entityLabel={description || editingEntryRecord?.description || "Título Financeiro"}
+            contextGroup="lancamentos"
+            targetRoute={isPayable ? "/fin/pagar" : "/fin/receber"}
+            defaultCategory="comprovante"
+            title="Notas Fiscais, Boletos & Comprovantes"
+          />
+        )}
       </Modal>
 
       {/* Modal de Baixa Parcial ou Total */}
@@ -2162,5 +2289,566 @@ export const FinancasEntriesWorkspace: React.FC<FinancasEntriesWorkspaceProps> =
         )}
       </DataTableCard>
     </div>
+  );
+};
+
+export interface FinancasTitleEditModalProps {
+  open: boolean;
+  workspaceId: string;
+  entryId: string | null;
+  initialTab?: "details" | "settlements";
+  initialEditingSettlementId?: string | null;
+  onClose: () => void;
+  onChanged: () => Promise<void> | void;
+}
+
+export const FinancasTitleEditModal: React.FC<FinancasTitleEditModalProps> = ({
+  open,
+  workspaceId,
+  entryId,
+  initialTab = "details",
+  initialEditingSettlementId = null,
+  onClose,
+  onChanged,
+}) => {
+  const [activeTab, setActiveTab] = useState<"details" | "settlements">(initialTab);
+  const [loading, setLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [entryRecord, setEntryRecord] = useState<any | null>(null);
+  const [deps, setDeps] = useState<any>({
+    accounts: [],
+    categories: [],
+    cost_centers: [],
+    parties: [],
+    payment_methods: [],
+  });
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [noticeMsg, setNoticeMsg] = useState<string | null>(null);
+  const [showAttachmentsModal, setShowAttachmentsModal] = useState(false);
+
+  const [description, setDescription] = useState("");
+  const [documentNumber, setDocumentNumber] = useState("");
+  const [originalAmount, setOriginalAmount] = useState("");
+  const [dueDate, setDueDate] = useState(() => todayBrDate());
+  const [competenceDate, setCompetenceDate] = useState(() => todayBrDate());
+  const [partyId, setPartyId] = useState("");
+  const [partyLabelCache, setPartyLabelCache] = useState<Record<string, string>>({});
+  const [remoteParties, setRemoteParties] = useState<any[] | null>(null);
+  const [partySearchLoading, setPartySearchLoading] = useState(false);
+  const partySearchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [categoryId, setCategoryId] = useState("");
+  const [costCenterId, setCostCenterId] = useState("");
+  const [observations, setObservations] = useState("");
+
+  const populateForm = useCallback((entry: any) => {
+    setDescription(entry?.description || "");
+    setDocumentNumber(entry?.document_number || "");
+    setOriginalAmount(formatBrl(entry?.original_amount));
+    setDueDate(entry?.due_date ? formatDateBr(entry.due_date) : todayBrDate());
+    setCompetenceDate(
+      entry?.competence_date
+        ? formatDateBr(entry.competence_date)
+        : entry?.due_date
+          ? formatDateBr(entry.due_date)
+          : todayBrDate()
+    );
+    setPartyId(entry?.party_id ? String(entry.party_id) : "");
+    if (entry?.party_id && entry?.party_name) {
+      setPartyLabelCache((prev) => ({
+        ...prev,
+        [String(entry.party_id)]: String(entry.party_name),
+      }));
+    }
+    setCategoryId(entry?.category_id ? String(entry.category_id) : "");
+    setCostCenterId(entry?.cost_center_id ? String(entry.cost_center_id) : "");
+    setObservations(entry?.observations || "");
+  }, []);
+
+  const loadDetail = useCallback(
+    async (populateFields: boolean) => {
+      if (!workspaceId || !entryId) return;
+      setLoading(true);
+      setErrorMsg(null);
+      try {
+        const res = await AXIOS_INSTANCE.get(
+          `/api/v1/workspaces/${workspaceId}/financas/entries/${entryId}`
+        );
+        const nextEntry = res.data?.entry || null;
+        setEntryRecord(nextEntry);
+        if (res.data?.deps) {
+          setDeps(res.data.deps);
+          const initialParties = res.data.deps.parties || [];
+          if (initialParties.length > 0) {
+            setPartyLabelCache((prev) => {
+              const next = { ...prev };
+              for (const p of initialParties) {
+                const label = String(p.display_name || p.trade_name || p.name || "").trim();
+                if (label) next[String(p.id)] = label;
+              }
+              return next;
+            });
+          }
+        }
+        if (populateFields && nextEntry) {
+          populateForm(nextEntry);
+        }
+      } catch (err: any) {
+        setErrorMsg(
+          err?.response?.data?.detail ||
+            err?.response?.data?.message ||
+            "Não foi possível carregar os dados do título."
+        );
+      } finally {
+        setLoading(false);
+      }
+    },
+    [workspaceId, entryId, populateForm]
+  );
+
+  useEffect(() => {
+    if (!open || !entryId) return;
+    setActiveTab(initialTab);
+    setNoticeMsg(null);
+    setErrorMsg(null);
+    setShowAttachmentsModal(false);
+    void loadDetail(true);
+  }, [open, entryId, initialTab, loadDetail]);
+
+  useEffect(() => {
+    return () => {
+      if (partySearchTimerRef.current) {
+        clearTimeout(partySearchTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handlePartySearchChange = useCallback(
+    (q: string) => {
+      if (partySearchTimerRef.current) {
+        clearTimeout(partySearchTimerRef.current);
+        partySearchTimerRef.current = null;
+      }
+      const trimmed = q.trim();
+      if (!trimmed || !workspaceId) {
+        setRemoteParties(null);
+        setPartySearchLoading(false);
+        return;
+      }
+      setPartySearchLoading(true);
+      partySearchTimerRef.current = setTimeout(async () => {
+        try {
+          const res = await AXIOS_INSTANCE.get(
+            `/api/v1/workspaces/${workspaceId}/financas/parties`,
+            { params: { q: trimmed } }
+          );
+          const list = Array.isArray(res.data) ? res.data : [];
+          setRemoteParties(list);
+          if (list.length > 0) {
+            setPartyLabelCache((prev) => {
+              const next = { ...prev };
+              for (const p of list) {
+                const label = String(p.display_name || p.trade_name || p.name || "").trim();
+                if (label) next[String(p.id)] = label;
+              }
+              return next;
+            });
+          }
+        } catch {
+          // ignore
+        } finally {
+          setPartySearchLoading(false);
+        }
+      }, 250);
+    },
+    [workspaceId]
+  );
+
+  const isPayable = entryRecord?.entry_type !== "receivable";
+  const partyOptions: SearchableOption[] = useMemo(
+    () => (remoteParties ?? deps.parties ?? []).map(formatPartyOption),
+    [remoteParties, deps.parties]
+  );
+  const categoryOptions: SearchableOption[] = useMemo(
+    () =>
+      (deps.categories || [])
+        .filter((c: any) => !c.has_children && c.can_receive_entries !== false)
+        .map((c: any) => ({
+          value: String(c.id),
+          label: `${c.code ? `${c.code} · ` : ""}${c.full_path || c.name}`,
+        })),
+    [deps.categories]
+  );
+  const costCenterOptions: SearchableOption[] = useMemo(
+    () =>
+      (deps.cost_centers || []).map((cc: any) => ({
+        value: String(cc.id),
+        label: `${cc.code ? `${cc.code} · ` : ""}${cc.name}`,
+      })),
+    [deps.cost_centers]
+  );
+
+  const handleSaveDetails = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!workspaceId || !entryId) return;
+    setErrorMsg(null);
+    setNoticeMsg(null);
+    if (!description.trim()) {
+      setErrorMsg("Informe a descrição do título.");
+      return;
+    }
+    const amt = parseBrlNumber(originalAmount);
+    if (amt <= 0) {
+      setErrorMsg("Informe um valor maior que zero.");
+      return;
+    }
+    setSaving(true);
+    try {
+      await AXIOS_INSTANCE.patch(
+        `/api/v1/workspaces/${workspaceId}/financas/entries/${entryId}`,
+        {
+          description: description.trim(),
+          document_number: documentNumber.trim() || null,
+          original_amount: amt,
+          due_date: brDateToIso(dueDate),
+          competence_date: brDateToIso(competenceDate),
+          party_id: partyId || null,
+          category_id: categoryId || null,
+          cost_center_id: costCenterId || null,
+          observations: observations.trim() || null,
+        }
+      );
+      setNoticeMsg("Título atualizado com sucesso.");
+      await loadDetail(true);
+      await onChanged();
+    } catch (err: any) {
+      setErrorMsg(
+        err?.response?.data?.detail ||
+          err?.response?.data?.message ||
+          "Erro ao atualizar título."
+      );
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const settlementsCount = Array.isArray(entryRecord?.settlements)
+    ? entryRecord.settlements.length
+    : entryRecord?.settlements_count || 0;
+
+  return (
+    <>
+      <Modal
+        open={open && Boolean(entryId)}
+        onClose={() => {
+          if (!saving) onClose();
+        }}
+        size="full"
+        closeOnBackdrop={false}
+        icon={<IconFileInvoice className="h-4 w-4" />}
+        title={
+          entryRecord?.code
+            ? `Editar Título Financeiro — ${entryRecord.code}`
+            : "Editar Título Financeiro"
+        }
+        subtitle="Gerencie os dados cadastrais do título e todas as baixas (lançamentos) em um único lugar."
+        bodyClassName="p-5 sm:p-6 pb-20"
+        footer={
+          activeTab === "settlements" ? (
+            <>
+              <div className="text-xs text-muted-foreground">
+                Alterações nas baixas atualizam automaticamente o saldo e a situação deste título.
+              </div>
+              <Button type="button" variant="outline" size="sm" onClick={onClose}>
+                Fechar
+              </Button>
+            </>
+          ) : (
+            <>
+              <div className="text-xs text-muted-foreground">
+                As alterações serão salvas diretamente no título selecionado.
+              </div>
+              <div className="flex items-center gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={saving}
+                  onClick={onClose}
+                >
+                  Cancelar
+                </Button>
+                <Button
+                  type="submit"
+                  form="financas-unified-title-form"
+                  size="sm"
+                  disabled={saving || loading}
+                >
+                  {saving ? "Salvando..." : "Salvar"}
+                </Button>
+              </div>
+            </>
+          )
+        }
+      >
+        <div className="mx-auto max-w-5xl space-y-5">
+          <div
+            role="tablist"
+            aria-label="Seções do título"
+            className="flex items-center gap-1 border-b border-border"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "details"}
+              onClick={() => setActiveTab("details")}
+              className={`border-b-2 px-4 py-2 text-xs transition-colors ${
+                activeTab === "details"
+                  ? "border-primary font-semibold text-primary"
+                  : "border-transparent text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              Dados do Título
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "settlements"}
+              onClick={() => setActiveTab("settlements")}
+              className={`border-b-2 px-4 py-2 text-xs transition-colors ${
+                activeTab === "settlements"
+                  ? "border-primary font-semibold text-primary"
+                  : "border-transparent text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              Lançamentos ({settlementsCount})
+            </button>
+          </div>
+
+          {errorMsg && (
+            <div
+              role="alert"
+              className="rounded-md border border-destructive/40 bg-destructive/10 px-4 py-2.5 text-xs font-medium text-destructive"
+            >
+              {errorMsg}
+            </div>
+          )}
+
+          {noticeMsg && (
+            <div
+              role="status"
+              className="rounded-md border border-emerald-500/40 bg-emerald-500/10 px-4 py-2.5 text-xs font-medium text-emerald-700 dark:text-emerald-300"
+            >
+              {noticeMsg}
+            </div>
+          )}
+
+          {loading && !entryRecord ? (
+            <div className="flex items-center justify-center gap-2 py-12 text-xs text-muted-foreground">
+              <IconRefresh size={15} className="animate-spin" />
+              <span>Carregando dados do título...</span>
+            </div>
+          ) : activeTab === "settlements" && entryRecord ? (
+            <FinancasTitleSettlementsTab
+              workspaceId={workspaceId}
+              entry={entryRecord}
+              accounts={deps.accounts || []}
+              paymentMethods={deps.payment_methods || []}
+              initialEditingSettlementId={initialEditingSettlementId}
+              onChanged={async () => {
+                await loadDetail(true);
+                await onChanged();
+              }}
+              onOpenAttachments={() => setShowAttachmentsModal(true)}
+            />
+          ) : (
+            <form
+              id="financas-unified-title-form"
+              onSubmit={handleSaveDetails}
+              className="space-y-5"
+            >
+              <section className="rounded-lg border border-border bg-background/60 p-4 space-y-4">
+                <h4 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground border-b border-border/60 pb-2">
+                  Informações do título
+                </h4>
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-4">
+                  <div className="md:col-span-2 space-y-1">
+                    <label
+                      htmlFor="unified-title-description-input"
+                      className="text-xs font-normal text-muted-foreground"
+                    >
+                      Descrição
+                    </label>
+                    <ClearableInput
+                      id="unified-title-description-input"
+                      value={description}
+                      onChange={(e) => setDescription(e.target.value)}
+                      onClear={() => setDescription("")}
+                      required
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-xs font-normal text-muted-foreground">
+                      {isPayable ? "Fornecedor / Favorecido" : "Cliente / Pagador"}
+                    </label>
+                    <SearchableSelect
+                      options={partyOptions}
+                      value={partyId}
+                      onChange={setPartyId}
+                      onSearchChange={handlePartySearchChange}
+                      loading={partySearchLoading}
+                      selectedLabel={partyId ? partyLabelCache[partyId] : undefined}
+                      placeholder="Selecione..."
+                      searchPlaceholder="Buscar em Pessoas (nome ou CPF/CNPJ)..."
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label
+                      htmlFor="unified-title-amount-input"
+                      className="text-xs font-normal text-muted-foreground"
+                    >
+                      Valor do Título (R$)
+                    </label>
+                    <ClearableInput
+                      id="unified-title-amount-input"
+                      inputMode="decimal"
+                      value={originalAmount}
+                      onChange={(e) => setOriginalAmount(e.target.value)}
+                      onClear={() => setOriginalAmount("")}
+                      required
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label
+                      htmlFor="unified-title-competence-input"
+                      className="text-xs font-normal text-muted-foreground"
+                    >
+                      Data de Competência
+                    </label>
+                    <MaskedInput
+                      id="unified-title-competence-input"
+                      mask="date"
+                      value={competenceDate}
+                      onChange={(e) => setCompetenceDate(e.target.value)}
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label
+                      htmlFor="unified-title-due-input"
+                      className="text-xs font-normal text-muted-foreground"
+                    >
+                      Data de Vencimento
+                    </label>
+                    <MaskedInput
+                      id="unified-title-due-input"
+                      mask="date"
+                      value={dueDate}
+                      onChange={(e) => setDueDate(e.target.value)}
+                      required
+                    />
+                  </div>
+                  <div className="md:col-span-2 space-y-1">
+                    <label
+                      htmlFor="unified-title-doc-input"
+                      className="text-xs font-normal text-muted-foreground"
+                    >
+                      Nº Documento / NF / Boleto
+                    </label>
+                    <ClearableInput
+                      id="unified-title-doc-input"
+                      value={documentNumber}
+                      onChange={(e) => setDocumentNumber(e.target.value)}
+                      onClear={() => setDocumentNumber("")}
+                    />
+                  </div>
+                </div>
+              </section>
+
+              <section className="rounded-lg border border-border bg-background/60 p-4 space-y-4">
+                <h4 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground border-b border-border/60 pb-2">
+                  Classificação
+                </h4>
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                  <div className="space-y-1">
+                    <label className="text-xs font-normal text-muted-foreground">Categoria</label>
+                    <SearchableSelect
+                      options={categoryOptions}
+                      value={categoryId}
+                      onChange={setCategoryId}
+                      placeholder="Selecione a categoria..."
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-xs font-normal text-muted-foreground">
+                      Centro de Custo
+                    </label>
+                    <SearchableSelect
+                      options={costCenterOptions}
+                      value={costCenterId}
+                      onChange={setCostCenterId}
+                      placeholder="Selecione o centro de custo..."
+                    />
+                  </div>
+                </div>
+              </section>
+
+              <section className="rounded-lg border border-border bg-background/60 p-4 space-y-4">
+                <h4 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground border-b border-border/60 pb-2">
+                  Observações e Anexos
+                </h4>
+                <div className="space-y-1">
+                  <label
+                    htmlFor="unified-title-obs-input"
+                    className="text-xs font-normal text-muted-foreground"
+                  >
+                    Observações
+                  </label>
+                  <textarea
+                    id="unified-title-obs-input"
+                    rows={3}
+                    value={observations}
+                    onChange={(e) => setObservations(e.target.value)}
+                    className="w-full rounded-md border border-input bg-background px-3 py-2 text-xs text-foreground focus:outline-none focus:border-primary"
+                  />
+                </div>
+                {entryId && (
+                  <EntityAttachments
+                    entityType="financas"
+                    entityId={entryId}
+                    entityLabel={description || "Título Financeiro"}
+                    contextGroup="lancamentos"
+                    targetRoute={isPayable ? "/fin/pagar" : "/fin/receber"}
+                    defaultCategory="comprovante"
+                    title="Notas Fiscais, Boletos & Comprovantes"
+                    compact={true}
+                  />
+                )}
+              </section>
+            </form>
+          )}
+        </div>
+      </Modal>
+
+      <Modal
+        open={Boolean(showAttachmentsModal && entryId)}
+        onClose={() => setShowAttachmentsModal(false)}
+        size="lg"
+        closeOnBackdrop
+        icon={<IconPaperclip className="h-4 w-4" />}
+        title={`Comprovantes — ${entryRecord?.code || description || "Título"}`}
+        subtitle="Acervo unificado de notas fiscais, boletos e comprovantes deste título."
+      >
+        {entryId && (
+          <EntityAttachments
+            entityType="financas"
+            entityId={entryId}
+            entityLabel={description || entryRecord?.description || "Título Financeiro"}
+            contextGroup="lancamentos"
+            targetRoute={isPayable ? "/fin/pagar" : "/fin/receber"}
+            defaultCategory="comprovante"
+            title="Notas Fiscais, Boletos & Comprovantes"
+          />
+        )}
+      </Modal>
+    </>
   );
 };

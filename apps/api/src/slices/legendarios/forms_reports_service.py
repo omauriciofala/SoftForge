@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Sequence
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
@@ -1069,6 +1070,8 @@ async def build_churches_report_data(
     municipio: str = "",
     igreja_id: str = "",
     q: str = "",
+    preloaded_people_rows: Sequence[Any] | None = None,
+    preloaded_events_map: dict[uuid.UUID, LegendarioEvento] | None = None,
 ) -> dict[str, Any]:
     clean_escopo = (escopo or "todos").strip().lower()
     if clean_escopo not in {"todos", "igrejas", "desigrejados"}:
@@ -1080,35 +1083,47 @@ async def build_churches_report_data(
         filter_igr = ""
     search_norm = strip_accents_lower(q)
 
-    cidades_map = {
-        c.id: c
-        for c in (await session.execute(select(LegendarioCidade))).scalars().all()
-    }
     igrejas_rows = (
         await session.execute(select(LegendarioIgreja).where(LegendarioIgreja.workspace_id == workspace_id))
     ).scalars().all()
     igrejas_map = {i.id: i for i in igrejas_rows}
 
-    tops_stmt = select(LegendarioEvento).where(LegendarioEvento.workspace_id == workspace_id)
-    if base_id is not None:
-        tops_stmt = tops_stmt.where(LegendarioEvento.base_id == base_id)
-    tops_map = {
-        e.id: e
-        for e in (await session.execute(tops_stmt)).scalars().all()
-    }
+    cidade_ids = {i.cidade_id for i in igrejas_rows if i.cidade_id is not None}
+    cidades_map: dict[uuid.UUID, LegendarioCidade] = {}
+    if cidade_ids:
+        cidades_rows = (
+            await session.execute(
+                select(LegendarioCidade).where(LegendarioCidade.id.in_(cidade_ids))
+            )
+        ).scalars().all()
+        cidades_map = {c.id: c for c in cidades_rows}
 
-    people_stmt = (
-        select(PessoasPerson, LegendarioProfile)
-        .join(
-            LegendarioProfile,
-            (LegendarioProfile.person_id == PessoasPerson.id)
-            & (LegendarioProfile.workspace_id == workspace_id),
+    if preloaded_events_map is not None:
+        tops_map = preloaded_events_map
+    else:
+        tops_stmt = select(LegendarioEvento).where(LegendarioEvento.workspace_id == workspace_id)
+        if base_id is not None:
+            tops_stmt = tops_stmt.where(LegendarioEvento.base_id == base_id)
+        tops_map = {
+            e.id: e
+            for e in (await session.execute(tops_stmt)).scalars().all()
+        }
+
+    if preloaded_people_rows is not None:
+        people_rows = preloaded_people_rows
+    else:
+        people_stmt = (
+            select(PessoasPerson, LegendarioProfile)
+            .join(
+                LegendarioProfile,
+                (LegendarioProfile.person_id == PessoasPerson.id)
+                & (LegendarioProfile.workspace_id == workspace_id),
+            )
+            .where(PessoasPerson.workspace_id == workspace_id, PessoasPerson.is_trashed.is_(False))
         )
-        .where(PessoasPerson.workspace_id == workspace_id, PessoasPerson.is_trashed.is_(False))
-    )
-    if base_id is not None:
-        people_stmt = people_stmt.where(LegendarioProfile.base_id == base_id)
-    people_rows = (await session.execute(people_stmt)).all()
+        if base_id is not None:
+            people_stmt = people_stmt.where(LegendarioProfile.base_id == base_id)
+        people_rows = (await session.execute(people_stmt)).all()
 
     all_muns_map: dict[str, dict[str, Any]] = {}
     all_igrs_map: dict[str, dict[str, Any]] = {}
@@ -1418,8 +1433,8 @@ async def get_followup_reports(
             }
         )
 
-    # Aniversariantes
-    birth_rows = (
+    # Carrega pessoas e eventos da base uma única vez para aniversariantes e relatório de igrejas
+    all_people_rows = (
         await session.execute(
             select(PessoasPerson, LegendarioProfile)
             .join(
@@ -1430,7 +1445,6 @@ async def get_followup_reports(
             .where(
                 PessoasPerson.workspace_id == ws_id,
                 PessoasPerson.is_trashed.is_(False),
-                PessoasPerson.pf_birth_date.is_not(None),
                 LegendarioProfile.base_id == base_id,
             )
         )
@@ -1438,11 +1452,16 @@ async def get_followup_reports(
     tops_map = {
         e.id: e
         for e in (
-            await session.execute(select(LegendarioEvento).where(LegendarioEvento.workspace_id == ws_id))
+            await session.execute(
+                select(LegendarioEvento).where(
+                    LegendarioEvento.workspace_id == ws_id,
+                    LegendarioEvento.base_id == base_id,
+                )
+            )
         ).scalars().all()
     }
     aniversariantes: list[dict[str, Any]] = []
-    for p, prof in birth_rows:
+    for p, prof in all_people_rows:
         if not p.pf_birth_date:
             continue
         ev_top = tops_map.get(prof.evento_top_id) if prof and prof.evento_top_id else None
@@ -1465,7 +1484,13 @@ async def get_followup_reports(
     aniversariantes.sort(key=lambda a: (a["mes"], a["dia"], strip_accents_lower(a["name"])))
 
     hoje = datetime.now(SAO_PAULO_TZ)
-    rel_igrejas = await build_churches_report_data(session, ws_id, base_id=base_id)
+    rel_igrejas = await build_churches_report_data(
+        session,
+        ws_id,
+        base_id=base_id,
+        preloaded_people_rows=all_people_rows,
+        preloaded_events_map=tops_map,
+    )
 
     return {
         "totalEventos": total_eventos,

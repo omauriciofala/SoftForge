@@ -216,7 +216,9 @@ describe("FinancasEntriesView (/fin/lancamentos)", () => {
     });
 
     fireEvent.click(screen.getByRole("button", { name: /Mais filtros/i }));
-    fireEvent.change(screen.getByLabelText("Tipo de Baixa"), {
+    const tipoBaixaSelect = screen.getByLabelText("Tipo de Baixa");
+    expect(within(tipoBaixaSelect).queryByRole("option", { name: /Avulso/i })).not.toBeInTheDocument();
+    fireEvent.change(tipoBaixaSelect, {
       target: { value: "partial" },
     });
 
@@ -267,10 +269,10 @@ describe("FinancasEntriesView (/fin/lancamentos)", () => {
       expect(screen.getByText("Conta de Luz")).toBeInTheDocument();
     });
 
-    // + Adicionar -> Nova Despesa (direta na conta)
+    // + Adicionar -> Nova Despesa (título quitado na conta)
     fireEvent.click(screen.getByRole("button", { name: /Adicionar/i }));
     fireEvent.click(screen.getByRole("menuitem", { name: /Nova Despesa/i }));
-    expect(screen.getByText("Nova Despesa (direta na conta)")).toBeInTheDocument();
+    expect(screen.getByText("Nova Despesa (título quitado na conta)")).toBeInTheDocument();
 
     fireEvent.change(screen.getByPlaceholderText(/Tarifa bancária/i), {
       target: { value: "Tarifa Bancária" },
@@ -292,9 +294,72 @@ describe("FinancasEntriesView (/fin/lancamentos)", () => {
       );
     });
 
-    // Clicar na descrição abre modal Ver / Editar Título de Origem
+    // Clicar na descrição abre o modal unificado do Título na aba Dados do Título
+    mockGet.mockImplementation((url: string) => {
+      if (url === "/api/v1/workspaces/ws-1/financas/entries/e-1") {
+        return Promise.resolve({
+          data: {
+            entry: {
+              id: "e-1",
+              code: "CP-001",
+              entry_type: "payable",
+              description: "Conta de Luz",
+              document_number: "NF-123",
+              due_date: "2026-12-20",
+              competence_date: "2026-12-01",
+              original_amount: 350.5,
+              paid_amount: 155.0,
+              balance_amount: 200.5,
+              status: "partial",
+              account_id: "acc-1",
+              party_id: "par-1",
+              party_name: "CEMIG",
+              category_id: "cat-1",
+              cost_center_id: "cc-1",
+              observations: "Referente ao escritório",
+              settlements: [
+                {
+                  id: "s-1",
+                  entry_id: "e-1",
+                  account_id: "acc-1",
+                  account_name: "Conta Principal",
+                  payment_method_id: "pm-1",
+                  payment_method_name: "PIX",
+                  settlement_date: "2026-12-18",
+                  principal_amount: 150.0,
+                  interest_amount: 5.0,
+                  discount_amount: 0.0,
+                  fee_amount: 0.0,
+                  net_amount: 155.0,
+                  document_ref: "NF-123",
+                  observations: "Primeira parte via PIX",
+                },
+              ],
+            },
+            deps: MOCK_DEPS,
+          },
+        });
+      }
+      return Promise.resolve({
+        data: {
+          rows: MOCK_ROWS,
+          deps: MOCK_DEPS,
+          metrics: {},
+          filters: {},
+        },
+      });
+    });
+
     fireEvent.click(screen.getByText("Conta de Luz"));
-    expect(screen.getByText("Ver / Editar Título de Origem")).toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.getByText(/Editar Título Financeiro/i)).toBeInTheDocument();
+    });
+    expect(screen.getByRole("tab", { name: "Dados do Título" })).toHaveAttribute(
+      "aria-selected",
+      "true"
+    );
+    expect(screen.getByRole("tab", { name: "Lançamentos (1)" })).toBeInTheDocument();
+
     fireEvent.click(screen.getByRole("button", { name: /^Salvar$/i }));
     await waitFor(() => {
       expect(mockPatch).toHaveBeenCalledWith(
@@ -303,9 +368,32 @@ describe("FinancasEntriesView (/fin/lancamentos)", () => {
       );
     });
 
-    // Estornar baixa via ActionMenu na primeira linha
+    // Fechar modal e testar "Editar lançamento" no menu kebab -> abre direto na aba Lançamentos
+    fireEvent.click(screen.getByRole("button", { name: "Cancelar" }));
     const rows = screen.getAllByRole("row");
     const firstDataRow = rows[1];
+    fireEvent.click(within(firstDataRow).getByRole("button", { name: /Ações/i }));
+    fireEvent.click(screen.getByText("Editar lançamento"));
+
+    await waitFor(() => {
+      expect(screen.getByRole("tab", { name: "Lançamentos (1)" })).toHaveAttribute(
+        "aria-selected",
+        "true"
+      );
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("title-settlement-inline-form")).toBeInTheDocument();
+    });
+    fireEvent.click(within(screen.getByTestId("title-settlement-inline-form")).getByRole("button", { name: /^Salvar$/i }));
+    await waitFor(() => {
+      expect(mockPatch).toHaveBeenCalledWith(
+        "/api/v1/workspaces/ws-1/financas/settlements/s-1",
+        expect.objectContaining({ account_id: "acc-1", principal_amount: 150 })
+      );
+    });
+    fireEvent.click(screen.getAllByRole("button", { name: "Fechar" })[0]);
+
+    // Estornar baixa via ActionMenu na primeira linha
     fireEvent.click(within(firstDataRow).getByRole("button", { name: /Ações/i }));
     fireEvent.click(screen.getByText("Estornar baixa"));
     await waitFor(() => {

@@ -168,6 +168,8 @@ async def resolve_effective_active_presence(
     presenca: LegendarioPresenca,
     evento: LegendarioEvento | None = None,
     now: datetime | None = None,
+    *,
+    preloaded_children: Sequence[LegendarioPresenca] | None = None,
 ) -> LegendarioPresenca | None:
     if not presenca.recorrente:
         return presenca if is_single_presenca_open(presenca, now) else None
@@ -183,17 +185,29 @@ async def resolve_effective_active_presence(
     if win_occ and is_single_presenca_open(win_occ, now):
         return win_occ
 
-    children = (
-        await session.execute(
-            select(LegendarioPresenca)
-            .where(
-                LegendarioPresenca.workspace_id == presenca.workspace_id,
-                LegendarioPresenca.presenca_pai_id == presenca.id,
-                LegendarioPresenca.is_open.is_(True),
-            )
-            .order_by(LegendarioPresenca.data_referencia.desc(), LegendarioPresenca.created_at.desc())
+    if preloaded_children is not None:
+        children = sorted(
+            (ch for ch in preloaded_children if ch.is_open),
+            key=lambda c: (
+                c.data_referencia or date.min,
+                c.created_at or datetime.min.replace(tzinfo=UTC),
+            ),
+            reverse=True,
         )
-    ).scalars().all()
+    else:
+        children = list(
+            (
+                await session.execute(
+                    select(LegendarioPresenca)
+                    .where(
+                        LegendarioPresenca.workspace_id == presenca.workspace_id,
+                        LegendarioPresenca.presenca_pai_id == presenca.id,
+                        LegendarioPresenca.is_open.is_(True),
+                    )
+                    .order_by(LegendarioPresenca.data_referencia.desc(), LegendarioPresenca.created_at.desc())
+                )
+            ).scalars().all()
+        )
     for ch in children:
         if is_single_presenca_open(ch, now):
             return ch
@@ -337,8 +351,11 @@ async def list_dashboard_eventos(
         )
     ).scalars().all()
     pres_by_event: dict[uuid.UUID, list[LegendarioPresenca]] = {}
+    children_by_parent: dict[uuid.UUID, list[LegendarioPresenca]] = {}
     for p in pres_rows:
         pres_by_event.setdefault(p.evento_id, []).append(p)
+        if p.presenca_pai_id is not None:
+            children_by_parent.setdefault(p.presenca_pai_id, []).append(p)
 
     confirmed_pres_ids = set(
         (
@@ -359,7 +376,12 @@ async def list_dashboard_eventos(
         listas = pres_by_event.get(ev.id, [])
         active: LegendarioPresenca | None = None
         for p in listas:
-            eff = await resolve_effective_active_presence(session, p, ev)
+            eff = await resolve_effective_active_presence(
+                session,
+                p,
+                ev,
+                preloaded_children=children_by_parent.get(p.id, []) if p.recorrente else None,
+            )
             if eff is not None:
                 active = eff
                 break

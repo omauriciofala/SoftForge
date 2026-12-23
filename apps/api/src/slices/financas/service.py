@@ -44,6 +44,7 @@ from src.slices.financas.schemas import (
     FinancasEntriesListResponse,
     FinancasEntryAllocationInput,
     FinancasEntryCreate,
+    FinancasEntryDetailResponse,
     FinancasEntryUpdate,
     FinancasOverviewCashFlowPoint,
     FinancasOverviewResponse,
@@ -56,6 +57,7 @@ from src.slices.financas.schemas import (
     FinancasPersonOverviewResponse,
     FinancasSettlementCreate,
     FinancasSettlementsListResponse,
+    FinancasSettlementUpdate,
     FinancasStatementResponse,
     FinancasTagCreate,
     FinancasTagResponse,
@@ -2812,6 +2814,33 @@ async def create_entry(
     }
 
 
+def _is_direct_origin_entry(entry: FinancasEntry) -> bool:
+    if (entry.code or "").startswith("AV-"):
+        return True
+    meta = entry.external_metadata_json
+    return isinstance(meta, dict) and meta.get("origin") == "lancamentos_direct"
+
+
+async def get_entry_detail(
+    db: AsyncSession,
+    workspace_id: uuid.UUID,
+    entry_id: uuid.UUID,
+) -> FinancasEntryDetailResponse:
+    """Retorna um Título enriquecido com suas baixas (settlements), rateios e dependências."""
+    await ensure_financas_defaults(db, workspace_id)
+    entry = await db.scalar(
+        select(FinancasEntry).where(
+            FinancasEntry.id == entry_id,
+            FinancasEntry.workspace_id == workspace_id,
+        )
+    )
+    if not entry:
+        raise HTTPException(status_code=404, detail="Título não encontrado.")
+    deps = await get_form_dependencies(db, workspace_id)
+    rows = await _build_entry_rows(db, [entry], deps, date.today().isoformat())
+    return FinancasEntryDetailResponse(entry=rows[0], deps=deps)
+
+
 async def update_entry(
     db: AsyncSession,
     workspace_id: uuid.UUID,
@@ -2860,6 +2889,26 @@ async def update_entry(
         await _assert_leaf_category(db, workspace_id, data["category_id"])
 
     raw_orig_amount = data.get("original_amount")
+    if raw_orig_amount is not None:
+        settled_principal = float(
+            (
+                await db.scalar(
+                    select(func.coalesce(func.sum(FinancasSettlement.principal_amount), 0.0)).where(
+                        FinancasSettlement.workspace_id == workspace_id,
+                        FinancasSettlement.entry_id == entry.id,
+                    )
+                )
+            )
+            or 0.0
+        )
+        if round(float(raw_orig_amount), 2) < round(settled_principal, 2) - 0.05:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=(
+                    f"O valor do título (R$ {float(raw_orig_amount):,.2f}) não pode ser menor que o "
+                    f"total já amortizado nas baixas (R$ {settled_principal:,.2f})."
+                ),
+            )
     effective_amount = float(
         raw_orig_amount if raw_orig_amount is not None else (entry.original_amount or 0.0)
     )
@@ -3059,6 +3108,154 @@ async def register_settlement(
     }
 
 
+async def update_settlement(
+    db: AsyncSession,
+    workspace_id: uuid.UUID,
+    settlement_id: uuid.UUID,
+    payload: FinancasSettlementUpdate,
+) -> dict[str, Any]:
+    """Edita uma baixa existente de um Título (conta, data, valores, documento e observações)."""
+    settlement = await db.scalar(
+        select(FinancasSettlement).where(
+            FinancasSettlement.id == settlement_id,
+            FinancasSettlement.workspace_id == workspace_id,
+        )
+    )
+    if not settlement:
+        raise HTTPException(status_code=404, detail="Lançamento de baixa não encontrado.")
+
+    entry = await db.scalar(
+        select(FinancasEntry).where(
+            FinancasEntry.id == settlement.entry_id,
+            FinancasEntry.workspace_id == workspace_id,
+        )
+    )
+    if not entry:
+        raise HTTPException(status_code=404, detail="Título vinculado não encontrado.")
+    if entry.entry_type in ("transfer_out", "transfer_in"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Transferências entre contas não podem ser editadas por este endpoint.",
+        )
+    if entry.status == "cancelled":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Não é possível editar lançamentos de um título cancelado.",
+        )
+
+    data = payload.model_dump(exclude_unset=True)
+    if "account_id" in data and data["account_id"] is not None:
+        acc = await db.scalar(
+            select(FinancasAccount).where(
+                FinancasAccount.id == data["account_id"],
+                FinancasAccount.workspace_id == workspace_id,
+            )
+        )
+        if not acc:
+            raise HTTPException(status_code=400, detail="Selecione uma Conta / Carteira válida.")
+        settlement.account_id = acc.id
+    if "payment_method_id" in data:
+        settlement.payment_method_id = data["payment_method_id"]
+    if "settlement_date" in data and data["settlement_date"]:
+        settlement.settlement_date = str(data["settlement_date"])[:10]
+    if "document_ref" in data:
+        settlement.document_ref = (data["document_ref"] or "").strip() or None
+    if "observations" in data:
+        settlement.observations = (data["observations"] or "").strip() or None
+
+    new_principal = round(
+        float(
+            data["principal_amount"]
+            if "principal_amount" in data and data["principal_amount"] is not None
+            else (settlement.principal_amount or 0.0)
+        ),
+        2,
+    )
+    new_interest = max(
+        0.0,
+        round(
+            float(
+                data["interest_amount"]
+                if "interest_amount" in data and data["interest_amount"] is not None
+                else (settlement.interest_amount or 0.0)
+            ),
+            2,
+        ),
+    )
+    new_discount = max(
+        0.0,
+        round(
+            float(
+                data["discount_amount"]
+                if "discount_amount" in data and data["discount_amount"] is not None
+                else (settlement.discount_amount or 0.0)
+            ),
+            2,
+        ),
+    )
+    new_fee = max(
+        0.0,
+        round(
+            float(
+                data["fee_amount"]
+                if "fee_amount" in data and data["fee_amount"] is not None
+                else (settlement.fee_amount or 0.0)
+            ),
+            2,
+        ),
+    )
+
+    other_principals = float(
+        (
+            await db.scalar(
+                select(func.coalesce(func.sum(FinancasSettlement.principal_amount), 0.0)).where(
+                    FinancasSettlement.workspace_id == workspace_id,
+                    FinancasSettlement.entry_id == entry.id,
+                    FinancasSettlement.id != settlement.id,
+                )
+            )
+        )
+        or 0.0
+    )
+    max_allowed = max(0.0, round(float(entry.original_amount or 0.0) - other_principals, 2))
+    if new_principal > max_allowed + 0.05:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                f"O valor amortizado (R$ {new_principal:,.2f}) excede o saldo disponível do título "
+                f"(R$ {max_allowed:,.2f}). Use o campo Juros/Multa para acréscimos."
+            ),
+        )
+    if abs(new_principal - max_allowed) <= 0.05:
+        new_principal = max_allowed
+
+    if entry.entry_type in ("receivable", "transfer_in"):
+        new_net = max(0.0, round(new_principal + new_interest - new_discount - new_fee, 2))
+    else:
+        new_net = max(0.0, round(new_principal + new_interest + new_fee - new_discount, 2))
+
+    settlement.principal_amount = new_principal
+    settlement.interest_amount = new_interest
+    settlement.discount_amount = new_discount
+    settlement.fee_amount = new_fee
+    settlement.net_amount = new_net
+
+    await db.flush()
+    await _recalculate_entry_totals(db, workspace_id, entry)
+    await db.commit()
+
+    return {
+        "status": "ok",
+        "id": str(settlement.id),
+        "entry_id": str(entry.id),
+        "entry_status": entry.status,
+        "balance_amount": entry.balance_amount,
+        "paid_amount": entry.paid_amount,
+        "net_amount": settlement.net_amount,
+        "message": "Lançamento atualizado com sucesso.",
+    }
+
+
 async def delete_settlement(
     db: AsyncSession,
     workspace_id: uuid.UUID,
@@ -3118,7 +3315,7 @@ async def delete_settlement(
     await db.delete(settlement)
     await db.flush()
     if entry:
-        if (entry.code or "").startswith("AV-"):
+        if _is_direct_origin_entry(entry):
             remaining = await db.scalar(
                 select(func.count(FinancasSettlement.id)).where(
                     FinancasSettlement.workspace_id == workspace_id,
@@ -3130,7 +3327,7 @@ async def delete_settlement(
                 await db.commit()
                 return {
                     "status": "ok",
-                    "message": "Lançamento avulso estornado com sucesso.",
+                    "message": "Lançamento estornado com sucesso.",
                 }
         await _recalculate_entry_totals(db, workspace_id, entry)
     await db.commit()
@@ -3169,7 +3366,7 @@ async def create_direct_movement(
     amount = round(float(payload.amount), 2)
 
     resolved_party_id: uuid.UUID | None = None
-    party_name = "Lançamento Avulso de Caixa"
+    party_name: str | None = None
     party_doc = None
     if payload.party_id:
         party = await _resolve_party_or_person(
@@ -3184,7 +3381,9 @@ async def create_direct_movement(
             party_name = party.trade_name or party.name
             party_doc = party.document
 
-    code = f"AV-{'E' if is_in else 'S'}-{mov_date.replace('-', '')}-{random.randint(100, 999)}"
+    prefix = "CR" if is_in else "CP"
+    ym = mov_date[:7].replace("-", "")
+    code = f"{prefix}-{ym}-{random.randint(1000, 9999)}"
     entry = FinancasEntry(
         workspace_id=workspace_id,
         code=code,
@@ -3207,6 +3406,7 @@ async def create_direct_movement(
         last_settlement_date=mov_date,
         recurrence_type="single",
         observations=(payload.observations or "").strip() or None,
+        external_metadata_json={"origin": "lancamentos_direct"},
     )
     db.add(entry)
     await db.flush()
@@ -3221,14 +3421,17 @@ async def create_direct_movement(
             principal_amount=amount,
             net_amount=amount,
             document_ref=(payload.document_number or "").strip() or code,
-            observations=(payload.observations or "").strip() or "Lançamento direto pelo Extrato.",
+            observations=(payload.observations or "").strip() or None,
         )
     )
     await db.commit()
     return {
         "status": "ok",
         "entry_id": str(entry.id),
-        "message": f"{'Entrada' if is_in else 'Saída'} avulsa registrada no Extrato com sucesso!",
+        "code": code,
+        "message": (
+            f"{'Receita' if is_in else 'Despesa'} registrada com título {code} quitado na conta."
+        ),
     }
 
 
@@ -3560,13 +3763,10 @@ async def list_settlements(
         total_for_entry = len(order_list)
         seq_idx = order_list.index(s.id) + 1 if s.id in order_list else 1
 
+        is_direct_origin = _is_direct_origin_entry(e)
         if is_transfer:
             s_kind = "transfer"
             s_kind_label = "Transferência"
-            s_seq = None
-        elif (e.code or "").startswith("AV-"):
-            s_kind = "direct"
-            s_kind_label = "Avulso"
             s_seq = None
         elif (
             e.status == "partial"
@@ -3582,7 +3782,10 @@ async def list_settlements(
             s_kind_label = "Total"
             s_seq = None
 
-        if norm_kind != "all" and s_kind != norm_kind:
+        if norm_kind == "direct":
+            if is_transfer or not is_direct_origin:
+                continue
+        elif norm_kind != "all" and s_kind != norm_kind:
             continue
 
         is_in = e.entry_type in ("receivable", "transfer_in")
@@ -3597,10 +3800,10 @@ async def list_settlements(
             full_count += 1
         elif s_kind == "partial":
             partial_count += 1
-        elif s_kind == "direct":
-            direct_count += 1
         elif s_kind == "transfer":
             transfer_count += 1
+        if not is_transfer and is_direct_origin:
+            direct_count += 1
 
         acc_info = acc_map.get(s.account_id)
         counterpart_id: uuid.UUID | None = None

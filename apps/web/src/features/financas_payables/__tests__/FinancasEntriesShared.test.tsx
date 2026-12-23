@@ -691,4 +691,135 @@ describe("FinancasEntriesWorkspace (Resumo de Lançamento e prefixo PG:)", () =>
       expect(tds[idx].className).not.toContain("w-px");
     }
   });
+
+  it("exibe aba Lançamentos dentro de Editar Título com resumo, grid, nova baixa inline, edição e estorno, mantendo Baixar rápido", async () => {
+    window.history.pushState({}, "", "/fin/pagar");
+    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(true);
+    const mockDelete = vi.fn().mockResolvedValue({ data: { status: "ok", message: "Estornado" } });
+    const apiModule = await import("@/lib/api-client");
+    (apiModule.AXIOS_INSTANCE as any).delete = mockDelete;
+
+    const titleRow = {
+      id: "entry-tab-1",
+      code: "CP-202612-1000",
+      entry_type: "payable",
+      description: "Serviço Anual",
+      document_number: "NF-500",
+      due_date: "2026-12-20",
+      competence_date: "2026-12-01",
+      party_name: "Fornecedor XYZ",
+      original_amount: 1000,
+      paid_amount: 500,
+      balance_amount: 500,
+      fee_amount: 0,
+      status: "partial",
+      is_overdue: false,
+      allocations: [],
+      settlements: [
+        {
+          id: "settle-1",
+          entry_id: "entry-tab-1",
+          account_id: "acc-1",
+          account_name: "Conta Itaú",
+          payment_method_id: "pm-1",
+          payment_method_name: "PIX",
+          settlement_date: "2026-12-10",
+          principal_amount: 500,
+          interest_amount: 0,
+          discount_amount: 0,
+          fee_amount: 0,
+          net_amount: 500,
+          document_ref: "PIX-001",
+          observations: "Primeira metade",
+        },
+      ],
+    };
+
+    const depsWithAcc = {
+      ...EMPTY_DEPS,
+      accounts: [{ id: "acc-1", name: "Conta Itaú", account_type_label: "Conta Corrente", is_default: true }],
+      payment_methods: [{ id: "pm-1", name: "PIX" }],
+    };
+
+    mockGet.mockImplementation((url: string) => {
+      if (url === "/api/v1/workspaces/ws-fin-1/financas/entries/entry-tab-1") {
+        return Promise.resolve({ data: { entry: titleRow, deps: depsWithAcc } });
+      }
+      return Promise.resolve({
+        data: {
+          rows: [titleRow],
+          metrics: { ...EMPTY_METRICS, total_count: 1, total_amount: 1000 },
+          deps: depsWithAcc,
+        },
+      });
+    });
+    mockPost.mockResolvedValue({ data: { status: "ok", message: "Baixa registrada" } });
+    mockPatch.mockResolvedValue({ data: { status: "ok", message: "Lançamento atualizado" } });
+
+    try {
+      render(<FinancasEntriesWorkspace entryType="payable" />);
+
+      await waitFor(() => {
+        expect(screen.getByText("Serviço Anual")).toBeInTheDocument();
+      });
+
+      // Botão Baixar rápido continua abrindo o modal rápido separado
+      fireEvent.click(screen.getByRole("button", { name: /^Baixar$/i }));
+      expect(screen.getByText(/Registrar Baixa — Serviço Anual/i)).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "Cancelar" }));
+
+      // Clicar na descrição abre Editar Título com as 2 abas
+      fireEvent.click(screen.getByText("Serviço Anual"));
+      expect(screen.getByRole("tab", { name: "Dados do Título" })).toBeInTheDocument();
+      const settlementsTab = screen.getByRole("tab", { name: "Lançamentos (1)" });
+      fireEvent.click(settlementsTab);
+
+      await waitFor(() => {
+        expect(within(screen.getByRole("dialog")).getByText("Valor Original")).toBeInTheDocument();
+      });
+      expect(screen.getByText("PIX-001 • Primeira metade")).toBeInTheDocument();
+
+      // Abrir formulário inline para nova baixa (+ Novo Lançamento)
+      fireEvent.click(screen.getByRole("button", { name: /Novo Lançamento/i }));
+      const inlineForm = screen.getByTestId("title-settlement-inline-form");
+      expect(within(inlineForm).getByText("Registrar nova baixa")).toBeInTheDocument();
+      fireEvent.click(within(inlineForm).getByRole("button", { name: /^Salvar$/i }));
+      await waitFor(() => {
+        expect(mockPost).toHaveBeenCalledWith(
+          "/api/v1/workspaces/ws-fin-1/financas/entries/entry-tab-1/settlements",
+          expect.objectContaining({ account_id: "acc-1", principal_amount: 500 })
+        );
+      });
+
+      // Editar baixa existente pelo menu de ações da grid
+      const dialog = screen.getByRole("dialog");
+      const innerTable = within(dialog).getByRole("table");
+      fireEvent.click(
+        within(within(innerTable).getAllByRole("row")[1]).getByRole("button", { name: /Ações/i })
+      );
+      fireEvent.click(screen.getByText("Editar"));
+      const editForm = await screen.findByTestId("title-settlement-inline-form");
+      expect(within(editForm).getByText("Editar lançamento")).toBeInTheDocument();
+      fireEvent.click(within(editForm).getByRole("button", { name: /^Salvar$/i }));
+      await waitFor(() => {
+        expect(mockPatch).toHaveBeenCalledWith(
+          "/api/v1/workspaces/ws-fin-1/financas/settlements/settle-1",
+          expect.objectContaining({ account_id: "acc-1", principal_amount: 500 })
+        );
+      });
+
+      // Estornar baixa pelo menu de ações da grid
+      fireEvent.click(
+        within(within(innerTable).getAllByRole("row")[1]).getByRole("button", { name: /Ações/i })
+      );
+      fireEvent.click(screen.getByText("Estornar"));
+      await waitFor(() => {
+        expect(mockDelete).toHaveBeenCalledWith(
+          "/api/v1/workspaces/ws-fin-1/financas/settlements/settle-1"
+        );
+      });
+    } finally {
+      confirmSpy.mockRestore();
+    }
+  });
 });

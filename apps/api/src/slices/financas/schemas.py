@@ -289,6 +289,23 @@ class FinancasSettlementCreate(BaseModel):
     observations: str | None = None
 
 
+class FinancasSettlementUpdate(BaseModel):
+    account_id: uuid.UUID | None = None
+    payment_method_id: uuid.UUID | None = None
+    settlement_date: str | None = None
+    principal_amount: float | None = Field(default=None, gt=0)
+    interest_amount: float | None = Field(default=None, ge=0.0)
+    discount_amount: float | None = Field(default=None, ge=0.0)
+    fee_amount: float | None = Field(default=None, ge=0.0)
+    document_ref: str | None = None
+    observations: str | None = None
+
+
+class FinancasEntryDetailResponse(BaseModel):
+    entry: dict[str, Any]
+    deps: dict[str, Any]
+
+
 class FinancasEntriesListResponse(BaseModel):
     rows: list[dict[str, Any]]
     metrics: dict[str, Any]
