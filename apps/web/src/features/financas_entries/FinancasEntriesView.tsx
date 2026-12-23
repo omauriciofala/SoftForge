@@ -149,6 +149,21 @@ export const FinancasEntriesView: React.FC = () => {
   const [addMenuOpen, setAddMenuOpen] = useState(false);
 
   const [rows, setRows] = useState<any[]>([]);
+  const [metrics, setMetrics] = useState<{
+    total_count: number;
+    total_inflows: number;
+    total_outflows: number;
+    net_result: number;
+    total_transfers: number;
+    transfers_included_in_balance: boolean;
+  }>({
+    total_count: 0,
+    total_inflows: 0,
+    total_outflows: 0,
+    net_result: 0,
+    total_transfers: 0,
+    transfers_included_in_balance: false,
+  });
   const [deps, setDeps] = useState<any>({
     accounts: [],
     categories: [],
@@ -222,7 +237,20 @@ export const FinancasEntriesView: React.FC = () => {
           },
         }
       );
-      setRows(res.data?.rows || []);
+      const nextRows = res.data?.rows || [];
+      setRows(nextRows);
+      const rawMetrics = res.data?.metrics || {};
+      setMetrics({
+        total_count:
+          typeof rawMetrics.total_count === "number" ? rawMetrics.total_count : nextRows.length,
+        total_inflows: Number(rawMetrics.total_inflows || 0),
+        total_outflows: Number(rawMetrics.total_outflows || 0),
+        net_result: Number(rawMetrics.net_result || 0),
+        total_transfers: Number(rawMetrics.total_transfers || 0),
+        transfers_included_in_balance: Boolean(
+          rawMetrics.transfers_included_in_balance ?? Boolean(accountId)
+        ),
+      });
       if (res.data?.deps) {
         setDeps(res.data.deps);
         const initialParties = res.data.deps.parties || [];
@@ -658,6 +686,7 @@ export const FinancasEntriesView: React.FC = () => {
       "Cliente/Fornecedor",
       "Conta",
       "Valor",
+      "Saldo",
       "Categoria",
       "Centro de Custo",
       "Forma de Pagamento",
@@ -691,6 +720,9 @@ export const FinancasEntriesView: React.FC = () => {
           partyOrRoute,
           row.account_name || "",
           formatBrl(row.amount),
+          row.running_balance === null || row.running_balance === undefined
+            ? ""
+            : formatBrl(row.running_balance),
           row.category_name || "",
           row.cost_center_name || "",
           row.payment_method_name || "",
@@ -986,7 +1018,7 @@ export const FinancasEntriesView: React.FC = () => {
       )}
 
       {/* Card Unificado: 4 Abas + Switch Detalhar + Tabela de Lançamentos Efetivados */}
-      <DataTableCard>
+      <DataTableCard tableKey="financas_entries">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-3 print:hidden">
           <div
             role="tablist"
@@ -1040,6 +1072,7 @@ export const FinancasEntriesView: React.FC = () => {
             description="Títulos em aberto são gerenciados em Contas a Pagar e Contas a Receber. Ajuste o período ou clique em + Adicionar para registrar uma movimentação efetivada."
           />
         ) : (
+          <>
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
               <thead className="border-b border-border bg-muted/30 text-[11px] uppercase tracking-wider text-muted-foreground">
@@ -1076,6 +1109,9 @@ export const FinancasEntriesView: React.FC = () => {
                   )}
                   <th className="px-3 py-2.5 font-semibold whitespace-nowrap w-px text-right">
                     Valor
+                  </th>
+                  <th className="px-3 py-2.5 font-semibold whitespace-nowrap w-px text-right">
+                    Saldo
                   </th>
                   <th className="px-3 py-2.5 font-semibold whitespace-nowrap w-px text-right print:hidden">
                     Ações
@@ -1230,6 +1266,19 @@ export const FinancasEntriesView: React.FC = () => {
                       >
                         R$ {formatBrl(row.amount)}
                       </td>
+                      <td
+                        className={`px-3 py-2.5 font-mono text-right whitespace-nowrap w-px tabular-nums ${
+                          row.running_balance === null || row.running_balance === undefined
+                            ? "text-muted-foreground font-normal"
+                            : Number(row.running_balance) >= 0
+                              ? "text-foreground font-semibold"
+                              : "text-rose-600 dark:text-rose-400 font-semibold"
+                        }`}
+                      >
+                        {row.running_balance === null || row.running_balance === undefined
+                          ? "—"
+                          : `R$ ${formatBrl(row.running_balance)}`}
+                      </td>
                       <td className="px-3 py-2.5 text-right whitespace-nowrap w-px print:hidden">
                         <ActionMenu>
                           {!isTransfer && (
@@ -1272,6 +1321,54 @@ export const FinancasEntriesView: React.FC = () => {
               </tbody>
             </table>
           </div>
+          <div
+            data-testid="lancamentos-summary-bar"
+            className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 border-t border-border bg-muted/25 px-4 py-3 text-xs"
+          >
+            <span className="font-medium text-muted-foreground">
+              {metrics.total_count}{" "}
+              {metrics.total_count === 1 ? "lançamento" : "lançamentos"}
+            </span>
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5">
+              <div className="flex items-center gap-1.5">
+                <span className="text-muted-foreground">Entradas</span>
+                <span className="font-mono font-semibold tabular-nums text-emerald-600 dark:text-emerald-400">
+                  + R$ {formatBrl(metrics.total_inflows)}
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <span className="text-muted-foreground">Saídas</span>
+                <span className="font-mono font-semibold tabular-nums text-rose-600 dark:text-rose-400">
+                  - R$ {formatBrl(metrics.total_outflows)}
+                </span>
+              </div>
+              {!accountId &&
+                !metrics.transfers_included_in_balance &&
+                metrics.total_transfers > 0 && (
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-muted-foreground">Transferências</span>
+                    <span className="font-mono font-medium tabular-nums text-muted-foreground">
+                      R$ {formatBrl(metrics.total_transfers)}
+                    </span>
+                  </div>
+                )}
+              <div className="flex items-center gap-1.5 border-l border-border pl-4">
+                <span className="font-semibold text-foreground">Saldo</span>
+                <span
+                  className={`font-mono font-bold tabular-nums ${
+                    metrics.net_result > 0
+                      ? "text-emerald-600 dark:text-emerald-400"
+                      : metrics.net_result < 0
+                        ? "text-rose-600 dark:text-rose-400"
+                        : "text-foreground"
+                  }`}
+                >
+                  R$ {formatBrl(metrics.net_result)}
+                </span>
+              </div>
+            </div>
+          </div>
+          </>
         )}
       </DataTableCard>
 
