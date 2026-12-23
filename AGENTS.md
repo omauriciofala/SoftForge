@@ -22,6 +22,7 @@
         ```
         *(Tarefas-raiz vão sempre para `5. Homologação` (`review`); apenas subtarefas encerram direto em `6. Concluída` via guardrail).*
         - **Etapas visuais no terminal (tarefas 2+ passos):** organize 3 a 7 etapas curtas em PT-BR no rastreador nativo do agente (`agy`→`update_steps`, `claude`→`TodoWrite`/`TaskCreate`+`TaskUpdate`, `codex`→`update_plan`, `opencode`→`todowrite`, `hermes`→`todo`), mantendo apenas 1 etapa `in_progress` por vez e usando fallback silencioso caso a tool não esteja exposta na sessão.
+        - **Resumo funcional no chat (`### O que foi implementado`):** tanto ao concluir entregas em `dev` (`submit`, template em `.agents/skills/sf-dev-tasks/SKILL.md`) quanto ao promover para produção (`/sf-atualiza-prod`, template em `.agents/skills/sf-atualiza-prod/SKILL.md`), responda com metadados enxutos e **2 a 5 bullets curtos em linguagem funcional/de negócio** — sem lista de arquivos, símbolos ou detalhes internos de código (que permanecem em `Relatórios/` e `Change-log.md` no Obsidian).
 3. **Segundo Cérebro no Obsidian (`5. Agêntico/Projetos/<dominio>/`):**
    - Mantenha sincronizados na pasta canônica do projeto no Obsidian: `Ficha-Tecnica.md`, `Glossario.md` (Linguagem Ubíqua), `ADRs/`, `Planos/`, `Relatórios/` e `Change-log.md`.
 4. **Princípios Karpathy + Verificação Determinística (`verify.py` / `sf audit-design`):**

@@ -59,9 +59,52 @@ Comando canônico do **próprio projeto** para promover `dev` → produção de 
 
 ## 5. Resposta obrigatória no chat
 
-Ao concluir, responda **"Promoção para Produção concluída com sucesso!"** incluindo
-obrigatoriamente a linha:
-- **`Data e Hora:`** `DD/MM/AAAA às HH:MM` (horário local `America/Sao_Paulo` impresso pelo script).
+Ao concluir, responda com **"Promoção para Produção concluída com sucesso!"** seguindo o
+mesmo padrão funcional de `atualizar-producao` (Seção 3.4): metadados enxutos e bloco
+**`### O que foi implementado`** com **2 a 5 bullets curtos em linguagem funcional/de
+negócio** — **sem** lista de arquivos, símbolos ou detalhes internos de código (esses
+permanecem no `Change-log.md`). **Nunca** declare "zero downtime" para `sf.redepronta.com`.
+
+### Promoção de um único domínio
+
+```markdown
+**Promoção para Produção concluída com sucesso!**
+
+- **Versão Publicada:** `vX.Y.z` (`dev <hash>` → `main <hash>`)
+- **Data e Hora:** `DD/MM/AAAA às HH:MM`
+- **Ambiente:** `https://<dominio>/`
+
+### O que foi implementado
+- Resumo funcional curto 1...
+- Resumo funcional curto 2...
+```
+
+### Promoção multi-domínio (`sf.redepronta.com` + satélites na mesma janela)
+
+Quando mais de um domínio de `deploy/satellites.json` for promovido na mesma janela,
+mantenha o cabeçalho de sucesso com `Data e Hora` global (`America/Sao_Paulo` impresso pelo
+script) e agrupe em **um subbloco por produto/domínio promovido**:
+
+```markdown
+**Promoção para Produção concluída com sucesso!**
+
+- **Data e Hora:** `DD/MM/AAAA às HH:MM`
+
+#### sf.redepronta.com
+- **Versão Publicada:** `vX.Y.z` (`dev <hash>` → `main <hash>`)
+- **Ambiente:** `https://sf.redepronta.com/`
+
+**O que foi implementado**
+- Resumo funcional curto 1...
+- Resumo funcional curto 2...
+
+#### <satelite.dominio>
+- **Versão Publicada:** `vX.Y.z` (`dev <hash>` → `main <hash>`)
+- **Ambiente:** `https://<satelite.dominio>/`
+
+**O que foi implementado**
+- Resumo funcional curto 1...
+```
 
 ## 6. Relação com o CoreDebian
 
