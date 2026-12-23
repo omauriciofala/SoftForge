@@ -432,22 +432,23 @@ def extract_wave3_from_mysql(env_path: Path, provider_id: int) -> dict[str, list
         """,
         "ticket_timeline": f"""
             SELECT JSON_OBJECT(
-                'id', id,
-                'occur_id', occur_id,
-                'description', description,
-                'changes_payload', changes_payload,
-                'created_date', DATE_FORMAT(created_date, '%Y-%m-%d %H:%i:%s'),
-                'who_name', who_name,
-                'who_type', who_type,
-                'from_type', from_type,
-                'files', files,
-                'tags', tags,
-                'provider_id', provider_id,
-                'uuid', uuid
+                'id', tt.id,
+                'occur_id', tt.occur_id,
+                'description', tt.description,
+                'changes_payload', tt.changes_payload,
+                'created_date', DATE_FORMAT(tt.created_date, '%Y-%m-%d %H:%i:%s'),
+                'who_name', tt.who_name,
+                'who_type', tt.who_type,
+                'from_type', tt.from_type,
+                'files', tt.files,
+                'tags', tt.tags,
+                'provider_id', tt.provider_id,
+                'uuid', tt.uuid
             )
-            FROM ticket_timeline
-            WHERE provider_id = {pid}
-            ORDER BY id ASC
+            FROM ticket_timeline tt
+            INNER JOIN tickets t ON t.id = tt.occur_id
+            WHERE t.provider_id = {pid}
+            ORDER BY tt.id ASC
         """,
         "field_service_timeline": f"""
             SELECT JSON_OBJECT(
