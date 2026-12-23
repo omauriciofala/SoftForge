@@ -80,21 +80,18 @@ rsync_has_meaningful_diff() {
   shift 2
   local dry_out
   dry_out="$(rsync -avcn --itemize-changes --delete "$@" "${src_dir}/" "${dst_dir}/" 2>&1 || true)"
-  python3 - "${dry_out}" << 'PY'
-import re
-import sys
-
-lines = sys.argv[1].splitlines()
-for ln in lines:
+  python3 -c '
+import re, sys
+for raw in sys.stdin:
+    ln = raw.rstrip("\r\n")
     if not ln or ln.startswith(("sending incremental", "cannot delete", "sent ", "total size")):
         continue
     if re.match(r"^[<>ch.*]", ln):
-        # Ignorar alterações apenas de timestamp em diretórios (.d..t......)
         if re.match(r"^\.d[.+Stpoguax]*\s", ln):
             continue
         sys.exit(0)
 sys.exit(1)
-PY
+' <<< "${dry_out}"
 }
 
 sf_diff_touches_runtime() {
@@ -103,14 +100,13 @@ sf_diff_touches_runtime() {
   shift 2
   local dry_out
   dry_out="$(rsync -ain --delete "$@" "${src_dir}/" "${dst_dir}/" 2>&1 || true)"
-  python3 - "${dry_out}" << 'PY'
-import re
-import sys
-
+  python3 -c '
+import re, sys
 runtime_re = re.compile(
     r"^(?:apps/|services/|themes/|packages/|docker-compose|Dockerfile|alembic|pyproject\.toml)"
 )
-for ln in sys.argv[1].splitlines():
+for raw in sys.stdin:
+    ln = raw.rstrip("\r\n")
     if not ln or ln.startswith(("sending incremental", "cannot delete", "sent ", "total size")):
         continue
     if re.match(r"^\.d[.+Stpoguax]*\s", ln):
@@ -121,7 +117,7 @@ for ln in sys.argv[1].splitlines():
         if runtime_re.match(path):
             sys.exit(0)
 sys.exit(1)
-PY
+' <<< "${dry_out}"
 }
 
 compute_target_version_for_repo() {
