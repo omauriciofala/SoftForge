@@ -3743,8 +3743,10 @@ async def list_settlements(
     }
 
     rows: list[dict[str, Any]] = []
+    include_transfers_in_balance = account_id is not None
     total_in = 0.0
     total_out = 0.0
+    total_transfers = 0.0
     full_count = 0
     partial_count = 0
     direct_count = 0
@@ -3790,7 +3792,9 @@ async def list_settlements(
 
         is_in = e.entry_type in ("receivable", "transfer_in")
         amt = round(float(s.net_amount or 0.0), 2)
-        if not is_transfer:
+        if is_transfer and not include_transfers_in_balance:
+            total_transfers = round(total_transfers + amt, 2)
+        else:
             if is_in:
                 total_in = round(total_in + amt, 2)
             else:
@@ -3864,13 +3868,34 @@ async def list_settlements(
             }
         )
 
+    running = 0.0
+    for row in reversed(rows):
+        if norm_tab == "transfers" and not include_transfers_in_balance:
+            row["running_balance"] = None
+        elif row["settlement_kind"] == "transfer" and not include_transfers_in_balance:
+            row["running_balance"] = 0.0 if running == 0 else round(running, 2)
+        else:
+            if row["direction"] == "in":
+                running = round(running + float(row["amount"]), 2)
+            else:
+                running = round(running - float(row["amount"]), 2)
+            if running == 0:
+                running = 0.0
+            row["running_balance"] = running
+
+    net_result = round(total_in - total_out, 2)
+    if net_result == 0:
+        net_result = 0.0
+
     return FinancasSettlementsListResponse(
         rows=rows,
         metrics={
             "total_count": len(rows),
             "total_inflows": total_in,
             "total_outflows": total_out,
-            "net_result": round(total_in - total_out, 2),
+            "net_result": net_result,
+            "total_transfers": round(total_transfers, 2),
+            "transfers_included_in_balance": include_transfers_in_balance,
             "full_count": full_count,
             "partial_count": partial_count,
             "direct_count": direct_count,
