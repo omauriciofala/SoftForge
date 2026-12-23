@@ -5,6 +5,7 @@ import pytest
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.slices.storage.core_io import get_local_storage_root
 from src.slices.storage.models import StorageFileModuleLink, StorageShareLink, StoredFile
 from src.slices.suprimentos.models import SuprimentosMaterial, SuprimentosRfoCheck
 
@@ -351,9 +352,16 @@ async def test_wave3_timelines_rdo_authenticated_vs_public_isolation(
     assert ev_task_priv.status_code == 200
     assert ev_task_priv.json()["task_id"] == task_id
 
-    # 3. Vincula 2 arquivos via StorageFileModuleLink (1 com ShareLink público, 1 privado sem ShareLink)
+    # 3. Vincula 2 arquivos via StorageFileModuleLink (1 com ShareLink público, 1 sem ShareLink)
     ws_uuid = uuid.UUID(workspace_id)
     uid_uuid = uuid.UUID(user_id)
+    other_ws_uuid = uuid.UUID(other_ws_id)
+
+    storage_root = get_local_storage_root()
+    priv_rel_path = f"test/rdo_priv_{uuid.uuid4().hex}.pdf"
+    priv_disk_path = storage_root / priv_rel_path
+    priv_disk_path.parent.mkdir(parents=True, exist_ok=True)
+    priv_disk_path.write_bytes(b"%PDF-1.4 RDO TEST")
 
     sf_shared = StoredFile(
         workspace_id=ws_uuid,
@@ -370,13 +378,51 @@ async def test_wave3_timelines_rdo_authenticated_vs_public_isolation(
         uploaded_by_user_id=uid_uuid,
         filename="contrato_sigiloso.pdf",
         content_type="application/pdf",
-        file_size_bytes=4096,
+        file_size_bytes=len(b"%PDF-1.4 RDO TEST"),
         storage_backend="local",
-        storage_path="test/contrato_sigiloso.pdf",
+        storage_path=priv_rel_path,
         is_public=False,
     )
-    db_session.add_all([sf_shared, sf_private])
+    sf_internal_only = StoredFile(
+        workspace_id=ws_uuid,
+        uploaded_by_user_id=uid_uuid,
+        filename="somente_interno.pdf",
+        content_type="application/pdf",
+        file_size_bytes=128,
+        storage_backend="local",
+        storage_path=priv_rel_path,
+        is_public=False,
+    )
+    sf_other_tenant = StoredFile(
+        workspace_id=other_ws_uuid,
+        uploaded_by_user_id=uid_uuid,
+        filename="outro_tenant.pdf",
+        content_type="application/pdf",
+        file_size_bytes=128,
+        storage_backend="local",
+        storage_path=priv_rel_path,
+        is_public=False,
+    )
+    db_session.add_all([sf_shared, sf_private, sf_internal_only, sf_other_tenant])
     await db_session.flush()
+
+    ev_internal_with_file = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/tickets/items/{ticket_id}/timeline",
+        headers=headers,
+        json={
+            "message": "SEGREDO INTERNO COM ANEXO: não deve aparecer no RDO público",
+            "is_internal": True,
+            "attachments": [
+                {
+                    "id": str(sf_internal_only.id),
+                    "stored_file_id": str(sf_internal_only.id),
+                    "filename": "somente_interno.pdf",
+                    "url": f"/api/v1/storage/files/{sf_internal_only.id}/download",
+                }
+            ],
+        },
+    )
+    assert ev_internal_with_file.status_code == 200
 
     db_session.add_all(
         [
@@ -396,7 +442,7 @@ async def test_wave3_timelines_rdo_authenticated_vs_public_isolation(
                 module_key="tickets",
                 context_group="entity",
                 context_id=ticket_id,
-                caption="Documento sem link público",
+                caption="Foto/Documento vinculado ao RDO",
                 sender_name="Financeiro",
                 occurred_at=datetime.now(UTC),
             ),
@@ -484,10 +530,12 @@ async def test_wave3_timelines_rdo_authenticated_vs_public_isolation(
     # Anexo de evento interno NÃO pode aparecer no RDO público
     pub_att_names = [a["filename"] for a in pub_rdo["attachments"]]
     assert "planilha_custos_interna.xlsx" not in pub_att_names
+    assert "somente_interno.pdf" not in pub_att_names
     assert "foto_otdr_compartilhada.pdf" in pub_att_names
 
-    # Arquivo com share link recebe URL pública de share; arquivo sem share link tem url=None;
-    # anexo de timeline com URL privada tem url=None
+    # Arquivo com share link mantém URL pública de share; arquivo vinculado ao RDO recebe
+    # URL contextual pública /api/v1/tickets/public/rdo/{access_code}/attachments/{file_id};
+    # anexo de timeline com URL mock privada sem UUID tem url=None
     pub_shared_att = next(
         a for a in pub_rdo["attachments"] if a["filename"] == "foto_otdr_compartilhada.pdf"
     )
@@ -497,7 +545,27 @@ async def test_wave3_timelines_rdo_authenticated_vs_public_isolation(
     pub_priv_att = next(
         a for a in pub_rdo["attachments"] if a["filename"] == "contrato_sigiloso.pdf"
     )
-    assert pub_priv_att["url"] is None
+    assert (
+        pub_priv_att["url"]
+        == f"/api/v1/tickets/public/rdo/{access_code}/attachments/{sf_private.id}"
+    )
+
+    try:
+        dl_pub_resp = await client.get(pub_priv_att["url"])
+        assert dl_pub_resp.status_code == 200
+        assert dl_pub_resp.content == b"%PDF-1.4 RDO TEST"
+
+        dl_other_resp = await client.get(
+            f"/api/v1/tickets/public/rdo/{access_code}/attachments/{sf_other_tenant.id}"
+        )
+        assert dl_other_resp.status_code == 404
+
+        dl_internal_resp = await client.get(
+            f"/api/v1/tickets/public/rdo/{access_code}/attachments/{sf_internal_only.id}"
+        )
+        assert dl_internal_resp.status_code == 404
+    finally:
+        priv_disk_path.unlink(missing_ok=True)
 
     pub_tl_att = next(a for a in pub_rdo["attachments"] if a["filename"] == "caixa_vedada.jpg")
     assert pub_tl_att["url"] is None
