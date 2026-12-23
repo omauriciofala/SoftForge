@@ -66,21 +66,86 @@ export interface TicketsTaskTemplate {
   updated_at: string;
 }
 
-export interface TicketsTimelineEvent {
+export interface TicketsEvidenceClassification {
+  id: string;
+  workspace_id: string;
+  name: string;
+  color: string;
+  icon: string | null;
+  sort_order: number;
+  is_active: boolean;
+  legacy_id: number | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface TicketsAppliedService {
   id: string;
   workspace_id: string;
   ticket_id: string;
+  service_id: string | null;
+  service_name: string | null;
+  technician_person_id: string | null;
+  technician_name: string | null;
+  service_code: string | null;
+  service_description: string;
+  quantity: number;
+  company_price: number;
+  worker_price: number;
+  total_company: number;
+  total_worker: number;
+  is_cable_launch: boolean;
+  add_worker: boolean;
+  legacy_id: number | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface TicketsTimelineAttachment {
+  id?: string;
+  stored_file_id?: string;
+  file_id?: string;
+  filename?: string;
+  name?: string;
+  content_type?: string | null;
+  file_size_bytes?: number | null;
+  url?: string | null;
+  caption?: string | null;
+}
+
+export interface TicketsTimelineEvent {
+  id: string;
+  workspace_id: string;
+  ticket_id: string | null;
+  field_occur_id: string | null;
+  task_id: string | null;
   event_type: string;
   author_name: string | null;
   message: string;
+  is_internal: boolean;
+  evidence_classification_id: string | null;
+  evidence_classification_name: string | null;
+  evidence_classification_color: string | null;
+  attachments: TicketsTimelineAttachment[];
   metadata_json: Record<string, any>;
   created_at: string;
+}
+
+export interface TicketsTimelineEventCreatePayload {
+  event_type?: string;
+  author_name?: string | null;
+  message: string;
+  is_internal?: boolean;
+  evidence_classification_id?: string | null;
+  attachments?: TicketsTimelineAttachment[];
+  metadata_json?: Record<string, any>;
 }
 
 export interface TicketsItem {
   id: string;
   workspace_id: string;
   protocol: string;
+  access_code: string | null;
   title: string;
   description: string | null;
   status: string;
@@ -95,23 +160,38 @@ export interface TicketsItem {
   requester_name: string | null;
   assigned_person_id: string | null;
   assigned_name: string | null;
-  pop_a_depot_id: string | null;
-  pop_a_name: string | null;
-  pop_b_depot_id: string | null;
-  pop_b_name: string | null;
+  pop_a_point_id: string | null;
+  pop_a_point_name: string | null;
+  pop_b_point_id: string | null;
+  pop_b_point_name: string | null;
   city: string | null;
   state: string | null;
   address: string | null;
+  gps_lat: string | null;
+  gps_lng: string | null;
   facility_type: string | null;
   equipment_label: string | null;
   interface_label: string | null;
+  rfo_reason: string | null;
+  rfo_cause: string | null;
+  rfo_tasks: string | null;
+  rfo_date_start: string | null;
+  rfo_date_end: string | null;
+  rfo_date_validated: string | null;
+  closing_description: string | null;
   external_protocols: Record<string, any>;
   sla_due_at: string | null;
   closed_at: string | null;
   created_by_name: string | null;
   notes: string | null;
+  legacy_id: number | null;
+  legacy_uuid: string | null;
   occurs_count: number;
   tasks_count: number;
+  applied_services_count: number;
+  applied_services_total_company: number;
+  applied_services_total_worker: number;
+  attachments_count: number;
   timeline: TicketsTimelineEvent[];
   created_at: string;
   updated_at: string;
@@ -137,14 +217,41 @@ export interface TicketsBackofficeTask {
   due_date: string | null;
   completed_at: string | null;
   notes: string | null;
+  legacy_id: number | null;
+  legacy_uuid: string | null;
+  timeline: TicketsTimelineEvent[];
   created_at: string;
   updated_at: string;
+}
+
+export interface TicketsWorkerAllocation {
+  worker_id?: string | null;
+  worker_name?: string | null;
+  technician_name?: string | null;
+  person_id?: string | null;
+  name?: string | null;
+  role?: string | null;
+  km_start?: number | null;
+  start_km?: number | null;
+  initial_km?: number | null;
+  km_end?: number | null;
+  end_km?: number | null;
+  final_km?: number | null;
+  km_total?: number | null;
+  total_km?: number | null;
+  value?: number | null;
+  total_value?: number | null;
+  amount?: number | null;
+  cost?: number | null;
+  notes?: string | null;
+  [key: string]: any;
 }
 
 export interface TicketsFieldOccur {
   id: string;
   workspace_id: string;
   protocol: string;
+  access_code: string | null;
   ticket_id: string | null;
   ticket_protocol: string | null;
   title: string;
@@ -175,7 +282,11 @@ export interface TicketsFieldOccur {
     serial_number?: string;
     notes?: string;
   }>;
+  worker_allocations: TicketsWorkerAllocation[];
   rfo_summary: string | null;
+  legacy_id: number | null;
+  legacy_uuid: string | null;
+  timeline: TicketsTimelineEvent[];
   created_at: string;
   updated_at: string;
 }
@@ -187,6 +298,7 @@ export interface TicketsRefOption {
   is_customer?: boolean;
   is_requester?: boolean;
   requester_person_id?: string | null;
+  extra?: Record<string, any>;
 }
 
 export interface TicketsKpisSummary {
@@ -213,12 +325,54 @@ export interface TicketsBootstrapResponse {
   channels: TicketsChannel[];
   status_configs: TicketsStatusConfig[];
   task_templates: TicketsTaskTemplate[];
+  evidence_classifications?: TicketsEvidenceClassification[];
   tickets: TicketsItem[];
   tasks: TicketsBackofficeTask[];
   field_occurs: TicketsFieldOccur[];
   persons: TicketsRefOption[];
   depots: TicketsRefOption[];
   materials: TicketsRefOption[];
+  pop_points?: TicketsRefOption[];
+  lpu_services?: TicketsRefOption[];
+}
+
+export interface TicketsRdoAttachmentItem {
+  id: string;
+  filename: string;
+  content_type: string | null;
+  file_size_bytes: number | null;
+  url: string | null;
+  source: string;
+  caption: string | null;
+  sender_name: string | null;
+  occurred_at: string | null;
+  evidence_classification_name: string | null;
+  evidence_classification_color: string | null;
+}
+
+export interface TicketsRdoMaterialItem {
+  material_id: string | null;
+  code: string | null;
+  name: string;
+  quantity: number;
+  serial_number: string | null;
+  notes: string | null;
+  occur_protocol: string | null;
+  applied_at: string | null;
+}
+
+export interface TicketsRdoReportResponse {
+  ticket: TicketsItem;
+  occurs: TicketsFieldOccur[];
+  tasks: TicketsBackofficeTask[];
+  timeline: TicketsTimelineEvent[];
+  applied_services: TicketsAppliedService[];
+  materials: TicketsRdoMaterialItem[];
+  attachments: TicketsRdoAttachmentItem[];
+  total_company_services: number;
+  total_worker_services: number;
+  is_public_view: boolean;
+  generated_at: string;
 }
 
 export const TICKETS_PRIORITY_LABELS: Record<string, string> = {
@@ -284,6 +438,16 @@ export function formatDateBr(iso: string | null | undefined): string {
   }
 }
 
+export function formatCurrencyBrl(value: number | null | undefined): string {
+  const num = typeof value === "number" && Number.isFinite(value) ? value : 0;
+  return num.toLocaleString("pt-BR", {
+    style: "currency",
+    currency: "BRL",
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+}
+
 export const ticketsApi = {
   async getBootstrap(workspaceId: string): Promise<TicketsBootstrapResponse> {
     const res = await AXIOS_INSTANCE.get<TicketsBootstrapResponse>(
@@ -319,10 +483,166 @@ export const ticketsApi = {
   async addTimelineEvent(
     workspaceId: string,
     ticketId: string,
-    payload: { event_type?: string; message: string }
+    payload: TicketsTimelineEventCreatePayload
   ): Promise<TicketsTimelineEvent> {
     const res = await AXIOS_INSTANCE.post<TicketsTimelineEvent>(
       `/api/v1/workspaces/${workspaceId}/tickets/items/${ticketId}/timeline`,
+      payload
+    );
+    return res.data;
+  },
+
+  async getTicketRdo(workspaceId: string, ticketId: string): Promise<TicketsRdoReportResponse> {
+    const res = await AXIOS_INSTANCE.get<TicketsRdoReportResponse>(
+      `/api/v1/workspaces/${workspaceId}/tickets/items/${ticketId}/rdo`
+    );
+    return res.data;
+  },
+
+  async getPublicTicketRdo(accessCode: string): Promise<TicketsRdoReportResponse> {
+    const res = await AXIOS_INSTANCE.get<TicketsRdoReportResponse>(
+      `/api/v1/tickets/public/rdo/${encodeURIComponent(accessCode)}`
+    );
+    return res.data;
+  },
+
+  async listAppliedServices(
+    workspaceId: string,
+    ticketId: string
+  ): Promise<TicketsAppliedService[]> {
+    const res = await AXIOS_INSTANCE.get<TicketsAppliedService[]>(
+      `/api/v1/workspaces/${workspaceId}/tickets/items/${ticketId}/services`
+    );
+    return res.data;
+  },
+
+  async createAppliedService(
+    workspaceId: string,
+    ticketId: string,
+    payload: {
+      service_id?: string | null;
+      technician_person_id?: string | null;
+      service_code?: string | null;
+      service_description?: string | null;
+      quantity: number;
+      company_price?: number | null;
+      worker_price?: number | null;
+      is_cable_launch?: boolean;
+      add_worker?: boolean;
+    }
+  ): Promise<TicketsAppliedService> {
+    const res = await AXIOS_INSTANCE.post<TicketsAppliedService>(
+      `/api/v1/workspaces/${workspaceId}/tickets/items/${ticketId}/services`,
+      payload
+    );
+    return res.data;
+  },
+
+  async updateAppliedService(
+    workspaceId: string,
+    ticketId: string,
+    appliedServiceId: string,
+    payload: {
+      service_id?: string | null;
+      technician_person_id?: string | null;
+      service_code?: string | null;
+      service_description?: string | null;
+      quantity?: number | null;
+      company_price?: number | null;
+      worker_price?: number | null;
+      is_cable_launch?: boolean | null;
+      add_worker?: boolean | null;
+    }
+  ): Promise<TicketsAppliedService> {
+    const res = await AXIOS_INSTANCE.put<TicketsAppliedService>(
+      `/api/v1/workspaces/${workspaceId}/tickets/items/${ticketId}/services/${appliedServiceId}`,
+      payload
+    );
+    return res.data;
+  },
+
+  async deleteAppliedService(
+    workspaceId: string,
+    ticketId: string,
+    appliedServiceId: string
+  ): Promise<void> {
+    await AXIOS_INSTANCE.delete(
+      `/api/v1/workspaces/${workspaceId}/tickets/items/${ticketId}/services/${appliedServiceId}`
+    );
+  },
+
+  async listEvidenceClassifications(
+    workspaceId: string
+  ): Promise<TicketsEvidenceClassification[]> {
+    const res = await AXIOS_INSTANCE.get<TicketsEvidenceClassification[]>(
+      `/api/v1/workspaces/${workspaceId}/tickets/evidence-classifications`
+    );
+    return res.data;
+  },
+
+  async createEvidenceClassification(
+    workspaceId: string,
+    payload: {
+      name: string;
+      color?: string;
+      icon?: string | null;
+      sort_order?: number;
+      is_active?: boolean;
+    }
+  ): Promise<TicketsEvidenceClassification> {
+    const res = await AXIOS_INSTANCE.post<TicketsEvidenceClassification>(
+      `/api/v1/workspaces/${workspaceId}/tickets/evidence-classifications`,
+      payload
+    );
+    return res.data;
+  },
+
+  async updateEvidenceClassification(
+    workspaceId: string,
+    classificationId: string,
+    payload: {
+      name?: string;
+      color?: string;
+      icon?: string | null;
+      sort_order?: number;
+      is_active?: boolean;
+    }
+  ): Promise<TicketsEvidenceClassification> {
+    const res = await AXIOS_INSTANCE.put<TicketsEvidenceClassification>(
+      `/api/v1/workspaces/${workspaceId}/tickets/evidence-classifications/${classificationId}`,
+      payload
+    );
+    return res.data;
+  },
+
+  async deleteEvidenceClassification(
+    workspaceId: string,
+    classificationId: string
+  ): Promise<void> {
+    await AXIOS_INSTANCE.delete(
+      `/api/v1/workspaces/${workspaceId}/tickets/evidence-classifications/${classificationId}`
+    );
+  },
+
+  async addOccurTimelineEvent(
+    workspaceId: string,
+    occurId: string,
+    payload: TicketsTimelineEventCreatePayload
+  ): Promise<TicketsTimelineEvent> {
+    const res = await AXIOS_INSTANCE.post<TicketsTimelineEvent>(
+      `/api/v1/workspaces/${workspaceId}/tickets/occurs/${occurId}/timeline`,
+      payload
+    );
+    return res.data;
+  },
+
+  async addTaskTimelineEvent(
+    workspaceId: string,
+    taskId: string,
+    payload: TicketsTimelineEventCreatePayload
+  ): Promise<TicketsTimelineEvent> {
+    const res = await AXIOS_INSTANCE.post<TicketsTimelineEvent>(
+      `/api/v1/workspaces/${workspaceId}/tickets/tasks/${taskId}/timeline`,
       payload
     );
     return res.data;

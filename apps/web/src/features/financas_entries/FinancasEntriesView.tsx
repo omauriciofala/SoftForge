@@ -158,6 +158,7 @@ export const FinancasEntriesView: React.FC = () => {
   const [partyLabelCache, setPartyLabelCache] = useState<Record<string, string>>({});
   const partySearchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [loading, setLoading] = useState(false);
+  const [printingPdf, setPrintingPdf] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [feedbackMsg, setFeedbackMsg] = useState<string | null>(null);
 
@@ -651,6 +652,61 @@ export const FinancasEntriesView: React.FC = () => {
     }
   };
 
+  const handlePrintPdf = async () => {
+    if (!workspaceId || printingPdf || rows.length === 0) return;
+    const popup = window.open("", "_blank");
+    setPrintingPdf(true);
+    setErrorMsg(null);
+    try {
+      const res = await AXIOS_INSTANCE.get(
+        `/api/v1/workspaces/${workspaceId}/financas/settlements/report.pdf`,
+        {
+          params: {
+            tab: activeTab,
+            period,
+            settlement_kind: settlementKind,
+            account_id: accountId || undefined,
+            category_id: categoryId || undefined,
+            cost_center_id: costCenterId || undefined,
+            party_id: partyId || undefined,
+            payment_method_id: paymentMethodId || undefined,
+            q: appliedSearch.trim() || undefined,
+          },
+          responseType: "blob",
+        }
+      );
+      const blob =
+        res.data instanceof Blob
+          ? res.data
+          : new Blob([res.data], { type: "application/pdf" });
+      const blobUrl = URL.createObjectURL(blob);
+      if (popup && !popup.closed) {
+        popup.location.href = blobUrl;
+      } else {
+        const fallback = window.open(blobUrl, "_blank", "noopener,noreferrer");
+        if (!fallback) {
+          const link = document.createElement("a");
+          link.href = blobUrl;
+          link.target = "_blank";
+          link.rel = "noopener noreferrer";
+          link.click();
+        }
+      }
+      window.setTimeout(() => URL.revokeObjectURL(blobUrl), 60_000);
+    } catch (err: any) {
+      if (popup && !popup.closed) {
+        popup.close();
+      }
+      setErrorMsg(
+        err?.response?.data?.detail ||
+          err?.response?.data?.message ||
+          "Não foi possível gerar o relatório PDF dos lançamentos."
+      );
+    } finally {
+      setPrintingPdf(false);
+    }
+  };
+
   const handleExportCsv = () => {
     const headers = [
       "Data",
@@ -832,12 +888,23 @@ export const FinancasEntriesView: React.FC = () => {
             type="button"
             variant="outline"
             size="sm"
-            onClick={() => window.print()}
-            title="Imprimir"
+            disabled={loading || printingPdf || rows.length === 0}
+            onClick={() => void handlePrintPdf()}
+            title={
+              rows.length === 0
+                ? "Nenhum lançamento para imprimir"
+                : printingPdf
+                  ? "Gerando relatório PDF..."
+                  : "Imprimir relatório (PDF)"
+            }
             aria-label="Imprimir"
             className="h-8 w-8 p-0"
           >
-            <IconPrinter size={15} />
+            {printingPdf ? (
+              <IconRefresh size={15} className="animate-spin" />
+            ) : (
+              <IconPrinter size={15} />
+            )}
           </Button>
           <Button
             type="button"
@@ -1035,34 +1102,40 @@ export const FinancasEntriesView: React.FC = () => {
             <table className="w-full text-left text-xs">
               <thead className="border-b border-border bg-muted/30 text-[11px] uppercase tracking-wider text-muted-foreground">
                 <tr>
-                  <th className="px-3 py-2.5 font-semibold whitespace-nowrap">Data</th>
-                  <th className="px-2 py-2.5 font-semibold whitespace-nowrap text-center">Tipo</th>
+                  <th className="px-3 py-2.5 font-semibold whitespace-nowrap w-px">Data</th>
+                  <th className="px-2 py-2.5 font-semibold whitespace-nowrap w-px text-center">
+                    Tipo
+                  </th>
                   <th className="px-3 py-2.5 font-semibold whitespace-nowrap">Descrição</th>
                   <th className="px-3 py-2.5 font-semibold whitespace-nowrap">
                     Cliente / Fornecedor
                   </th>
-                  <th className="px-3 py-2.5 font-semibold whitespace-nowrap">Conta</th>
-                  <th className="px-3 py-2.5 font-semibold whitespace-nowrap">Baixa</th>
+                  <th className="px-3 py-2.5 font-semibold whitespace-nowrap w-px">Conta</th>
+                  {detailed && (
+                    <th className="px-3 py-2.5 font-semibold whitespace-nowrap w-px">Baixa</th>
+                  )}
                   {detailed && (
                     <th className="px-3 py-2.5 font-semibold whitespace-nowrap">
                       Categoria / Centro de Custo
                     </th>
                   )}
                   {detailed && (
-                    <th className="px-3 py-2.5 font-semibold whitespace-nowrap">
+                    <th className="px-3 py-2.5 font-semibold whitespace-nowrap w-px">
                       Forma de Pagamento
                     </th>
                   )}
                   {detailed && (
-                    <th className="px-3 py-2.5 font-semibold whitespace-nowrap">
+                    <th className="px-3 py-2.5 font-semibold whitespace-nowrap w-px">
                       Título / Vencimento
                     </th>
                   )}
                   {detailed && (
                     <th className="px-3 py-2.5 font-semibold whitespace-nowrap">Observações</th>
                   )}
-                  <th className="px-3 py-2.5 font-semibold whitespace-nowrap text-right">Valor</th>
-                  <th className="px-3 py-2.5 font-semibold whitespace-nowrap text-right print:hidden">
+                  <th className="px-3 py-2.5 font-semibold whitespace-nowrap w-px text-right">
+                    Valor
+                  </th>
+                  <th className="px-3 py-2.5 font-semibold whitespace-nowrap w-px text-right print:hidden">
                     Ações
                   </th>
                 </tr>
@@ -1095,10 +1168,10 @@ export const FinancasEntriesView: React.FC = () => {
 
                   return (
                     <tr key={row.settlement_id} className="hover:bg-muted/30 transition-colors">
-                      <td className="px-3 py-2.5 font-mono whitespace-nowrap">
+                      <td className="px-3 py-2.5 font-mono whitespace-nowrap w-px">
                         {formatDateBr(row.movement_date)}
                       </td>
-                      <td className="px-2 py-2.5 text-center whitespace-nowrap">
+                      <td className="px-2 py-2.5 text-center whitespace-nowrap w-px">
                         {isTransfer ? (
                           <IconArrowsUpDown
                             size={14}
@@ -1144,21 +1217,23 @@ export const FinancasEntriesView: React.FC = () => {
                       >
                         {partyOrRoute}
                       </td>
-                      <td className="px-3 py-2.5 whitespace-nowrap text-muted-foreground">
+                      <td className="px-3 py-2.5 whitespace-nowrap w-px text-muted-foreground">
                         {row.account_name || "—"}
                       </td>
-                      <td
-                        className={`px-3 py-2.5 whitespace-nowrap ${settlementKindClass(
-                          row.settlement_kind
-                        )}`}
-                      >
-                        {row.settlement_kind_label || "—"}
-                        {row.settlement_sequence ? (
-                          <span className="ml-1 font-mono text-[11px] text-muted-foreground">
-                            ({row.settlement_sequence})
-                          </span>
-                        ) : null}
-                      </td>
+                      {detailed && (
+                        <td
+                          className={`px-3 py-2.5 whitespace-nowrap w-px ${settlementKindClass(
+                            row.settlement_kind
+                          )}`}
+                        >
+                          {row.settlement_kind_label || "—"}
+                          {row.settlement_sequence ? (
+                            <span className="ml-1 font-mono text-[11px] text-muted-foreground">
+                              ({row.settlement_sequence})
+                            </span>
+                          ) : null}
+                        </td>
+                      )}
                       {detailed && (
                         <td className="px-3 py-2.5 max-w-[240px] truncate text-muted-foreground">
                           {truncateSummaryText(
@@ -1174,12 +1249,12 @@ export const FinancasEntriesView: React.FC = () => {
                         </td>
                       )}
                       {detailed && (
-                        <td className="px-3 py-2.5 whitespace-nowrap text-muted-foreground">
+                        <td className="px-3 py-2.5 whitespace-nowrap w-px text-muted-foreground">
                           {row.payment_method_name || "—"}
                         </td>
                       )}
                       {detailed && (
-                        <td className="px-3 py-2.5 whitespace-nowrap text-muted-foreground">
+                        <td className="px-3 py-2.5 whitespace-nowrap w-px text-muted-foreground">
                           <div className="font-mono">{row.document_ref || row.code || "—"}</div>
                           {(row.settlement_kind === "full" ||
                             row.settlement_kind === "partial") && (
@@ -1203,7 +1278,7 @@ export const FinancasEntriesView: React.FC = () => {
                         </td>
                       )}
                       <td
-                        className={`px-3 py-2.5 font-mono font-semibold text-right whitespace-nowrap tabular-nums ${
+                        className={`px-3 py-2.5 font-mono font-semibold text-right whitespace-nowrap w-px tabular-nums ${
                           isTransfer
                             ? "text-foreground"
                             : isIn
@@ -1213,7 +1288,7 @@ export const FinancasEntriesView: React.FC = () => {
                       >
                         R$ {formatBrl(row.amount)}
                       </td>
-                      <td className="px-3 py-2.5 text-right whitespace-nowrap print:hidden">
+                      <td className="px-3 py-2.5 text-right whitespace-nowrap w-px print:hidden">
                         <ActionMenu>
                           {!isTransfer && (
                             <ActionMenuItem

@@ -362,111 +362,16 @@ def extract_wave1_from_mysql(env_path: Path, provider_id: int) -> dict[str, list
             WHERE l.provider_id = {pid}
             ORDER BY l.id ASC
         """,
-        "teams": f"""
-            SELECT JSON_OBJECT(
-                'id', id,
-                'provider_id', provider_id,
-                'code', code,
-                'description', description,
-                'status', status,
-                'phone_whatsapp', phone_whatsapp,
-                'phone_telegram', phone_telegram,
-                'cnl', cnl,
-                'uuid', uuid,
-                'created_date', DATE_FORMAT(created_date, '%Y-%m-%d %H:%i:%s'),
-                'modified_date', DATE_FORMAT(modified_date, '%Y-%m-%d %H:%i:%s')
-            )
-            FROM teams
-            WHERE provider_id = {pid}
-            ORDER BY id ASC
-        """,
-        "teams_workers": f"""
-            SELECT JSON_OBJECT(
-                'id', id,
-                'team_id', team_id,
-                'worker_id', worker_id,
-                'is_leader', is_leader
-            )
-            FROM teams_workers
-            WHERE provider_id = {pid}
-            ORDER BY id ASC
-        """,
         "workers": f"""
             SELECT JSON_OBJECT(
                 'id', id,
                 'person_id', person_id,
-                'requester_exclusive_id', requester_exclusive_id,
-                'code', code,
                 'name', name,
-                'cpf', cpf,
-                'rg', rg,
-                'mother_name', mother_name,
-                'cnpj', cnpj,
-                'company_name', company_name,
-                'phone', phone,
-                'phone_group', phone_group,
-                'email', email,
                 'pix', pix,
-                'city', city,
-                'contract_type', contract_type,
-                'has_ot', has_ot,
-                'odometer_start', odometer_start,
-                'balance_start_amount', balance_start_amount,
-                'balance_km_start_amount', balance_km_start_amount,
-                'attendance_status', attendance_status,
-                'attendance_date', DATE_FORMAT(attendance_date, '%Y-%m-%d %H:%i:%s'),
-                'day_off_status', day_off_status,
-                'day_off_return_date', DATE_FORMAT(day_off_return_date, '%Y-%m-%d'),
-                'inter_journey_status', inter_journey_status,
-                'status', status,
-                'uuid', uuid,
                 'created_at', DATE_FORMAT(COALESCE(created_at, created), '%Y-%m-%d %H:%i:%s'),
                 'updated_at', DATE_FORMAT(COALESCE(updated_at, modified_date, created_at, created), '%Y-%m-%d %H:%i:%s')
             )
             FROM workers
-            WHERE provider_id = {pid}
-            ORDER BY id ASC
-        """,
-        "workers_attendance_check": f"""
-            SELECT JSON_OBJECT(
-                'id', id,
-                'worker_id', worker_id,
-                'created_date', DATE_FORMAT(created_date, '%Y-%m-%d %H:%i:%s'),
-                'pontomais_date', DATE_FORMAT(pontomais_date, '%Y-%m-%d %H:%i:%s')
-            )
-            FROM workers_attendance_check
-            WHERE provider_id = {pid}
-            ORDER BY id ASC
-        """,
-        "workers_invoice_types": """
-            SELECT JSON_OBJECT(
-                'id', id,
-                'name', name,
-                'status', status,
-                'operation_type', operation_type
-            )
-            FROM workers_invoice_types
-            ORDER BY id ASC
-        """,
-        "workers_invoice": f"""
-            SELECT JSON_OBJECT(
-                'id', id,
-                'worker_id', worker_id,
-                'type_id', type_id,
-                'operation_id', operation_id,
-                'description', description,
-                'amount', amount,
-                'amount_km', amount_km,
-                'transaction_date', DATE_FORMAT(transaction_date, '%Y-%m-%d'),
-                'free_id', free_id,
-                'paid_status', paid_status,
-                'approval_status', approval_status,
-                'approval_date', DATE_FORMAT(approval_date, '%Y-%m-%d %H:%i:%s'),
-                'approval_note', approval_note,
-                'created_date', DATE_FORMAT(created_date, '%Y-%m-%d %H:%i:%s'),
-                'edited_date', DATE_FORMAT(COALESCE(edited_date, created_date), '%Y-%m-%d %H:%i:%s')
-            )
-            FROM workers_invoice
             WHERE provider_id = {pid}
             ORDER BY id ASC
         """,
@@ -635,11 +540,7 @@ async def verify_schema(conn, env_name):
     required_tables = {
         "workspaces",
         "pessoas_persons",
-        "pessoas_teams",
-        "pessoas_workers",
-        "pessoas_worker_attendances",
-        "pessoas_worker_invoice_types",
-        "pessoas_worker_invoices",
+        "pessoas_financial_accounts",
         "tickets_pops",
         "tickets_pop_equipment_types",
         "tickets_pop_points",
@@ -1594,513 +1495,81 @@ async def run_load():
             stats.append(st_lpu.as_dict())
 
             # -----------------------------------------------------------------
-            # 7. teams -> pessoas_teams
+            # 7. workers (pix) -> pessoas_financial_accounts (merge idempotente)
             # -----------------------------------------------------------------
-            st_teams = StatCounter("pessoas_teams", len(PAYLOAD["teams"]))
-            existing_teams = [
+            def classify_pix_type(raw_pix):
+                digits = re.sub(r"[^0-9]", "", raw_pix)
+                if "@" in raw_pix:
+                    return "email"
+                if len(digits) == 11 and ("." in raw_pix or "-" in raw_pix):
+                    return "cpf"
+                if len(digits) == 14:
+                    return "cnpj"
+                if 10 <= len(digits) <= 13:
+                    return "phone"
+                return "random"
+
+            pix_sources = [
+                w for w in PAYLOAD.get("workers", [])
+                if w.get("person_id") is not None and not is_empty_val(w.get("pix"))
+            ]
+            st_pix = StatCounter("pessoas_financial_accounts", len(pix_sources))
+            existing_fin_accs = [
                 dict(r)
                 for r in await conn.fetch(
-                    "SELECT * FROM pessoas_teams WHERE workspace_id = $1", ws_id
+                    "SELECT id, person_id, pix_key, is_default FROM pessoas_financial_accounts WHERE workspace_id = $1",
+                    ws_id,
                 )
             ]
-            team_by_legacy_id = {
-                int(r["legacy_id"]): r for r in existing_teams if r.get("legacy_id") is not None
+            existing_pix_keys = {
+                (r["person_id"], str(r["pix_key"]).strip().lower())
+                for r in existing_fin_accs
+                if r.get("pix_key")
             }
-            team_by_legacy_uuid = {
-                str(r["legacy_uuid"]).strip().lower(): r
-                for r in existing_teams
-                if r.get("legacy_uuid")
+            persons_with_default_acc = {
+                r["person_id"] for r in existing_fin_accs if r.get("is_default")
             }
-            team_by_name = {
-                norm_upper(r["name"]): r for r in existing_teams if norm_upper(r.get("name"))
-            }
-            team_map = {}
 
-            for src in PAYLOAD["teams"]:
-                src_id = int(src["id"])
-                src_uuid = norm_str(src.get("uuid"), 36)
-                src_name = norm_str(src.get("description"), 140) or f"EQUIPE-{src_id}"
-                src_code = int(src["code"]) if src.get("code") is not None else None
-                src_wa = norm_str(src.get("phone_whatsapp"), 40)
-                src_tg = norm_str(src.get("phone_telegram"), 40)
-                src_cnl = norm_str(src.get("cnl"), 10)
-                src_active = bool(src.get("status") if src.get("status") is not None else 1)
-                created_dt = parse_dt(src.get("created_date")) or now_utc
-                updated_dt = parse_dt(src.get("modified_date")) or created_dt
-
-                match = team_by_legacy_id.get(src_id)
-                if match is None and src_uuid and src_uuid.lower() in team_by_legacy_uuid:
-                    cand = team_by_legacy_uuid[src_uuid.lower()]
-                    if cand.get("legacy_id") is None or int(cand["legacy_id"]) == src_id:
-                        match = cand
-                if match is None:
-                    cand = team_by_name.get(norm_upper(src_name))
-                    if cand is not None and (
-                        cand.get("legacy_id") is None or int(cand["legacy_id"]) == src_id
-                    ):
-                        match = cand
-
-                if match is not None:
-                    updates = {}
-                    if match.get("legacy_id") is None:
-                        updates["legacy_id"] = src_id
-                    if is_empty_val(match.get("legacy_uuid")) and src_uuid:
-                        updates["legacy_uuid"] = src_uuid
-                    for col, val in (
-                        ("phone_whatsapp", src_wa),
-                        ("phone_telegram", src_tg),
-                        ("cnl", src_cnl),
-                    ):
-                        if is_empty_val(match.get(col)) and not is_empty_val(val):
-                            updates[col] = val
-
-                    if updates:
-                        updates["updated_at"] = now_utc
-                        set_clauses = [f"{k} = ${i}" for i, k in enumerate(updates.keys(), 1)]
-                        params = list(updates.values()) + [match["id"]]
-                        await conn.execute(
-                            f"UPDATE pessoas_teams SET {', '.join(set_clauses)} WHERE id = ${len(params)}",
-                            *params,
-                        )
-                        match.update(updates)
-                        st_teams.updated += 1
-                    else:
-                        st_teams.preserved += 1
-                    team_map[src_id] = match["id"]
-                else:
-                    new_id = uuid.uuid4()
-                    await conn.execute(
-                        """
-                        INSERT INTO pessoas_teams (
-                            id, workspace_id, code, name, phone_whatsapp, phone_telegram,
-                            cnl, is_active, legacy_id, legacy_uuid, created_at, updated_at
-                        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
-                        """,
-                        new_id,
-                        ws_id,
-                        src_code,
-                        src_name,
-                        src_wa,
-                        src_tg,
-                        src_cnl,
-                        src_active,
-                        src_id,
-                        src_uuid,
-                        created_dt,
-                        updated_dt,
-                    )
-                    team_map[src_id] = new_id
-                    st_teams.inserted += 1
-
-            stats.append(st_teams.as_dict())
-
-            # -----------------------------------------------------------------
-            # 8. workers -> pessoas_workers
-            # -----------------------------------------------------------------
-            tw_worker_to_team = {}
-            for tw in PAYLOAD["teams_workers"]:
-                wid_int = int(tw["worker_id"])
-                if wid_int not in tw_worker_to_team:
-                    tw_worker_to_team[wid_int] = int(tw["team_id"])
-
-            st_workers = StatCounter("pessoas_workers", len(PAYLOAD["workers"]))
-            existing_workers = [
-                dict(r)
-                for r in await conn.fetch(
-                    "SELECT * FROM pessoas_workers WHERE workspace_id = $1", ws_id
-                )
-            ]
-            w_by_legacy_id = {
-                int(r["legacy_id"]): r for r in existing_workers if r.get("legacy_id") is not None
-            }
-            w_by_legacy_uuid = {
-                str(r["legacy_uuid"]).strip().lower(): r
-                for r in existing_workers
-                if r.get("legacy_uuid")
-            }
-            w_by_person_id = {
-                r["person_id"]: r for r in existing_workers if r.get("person_id") is not None
-            }
-            worker_map = {}
-
-            for src in PAYLOAD["workers"]:
-                src_id = int(src["id"])
-                src_uuid = norm_str(src.get("uuid"), 36)
-                resolved_person_id = (
-                    person_map.get(int(src["person_id"]))
-                    if src.get("person_id") is not None
-                    else None
-                )
-                resolved_team_id = (
-                    team_map.get(tw_worker_to_team[src_id])
-                    if src_id in tw_worker_to_team
-                    else None
-                )
-                req_excl_person_id = None
-                if src.get("requester_exclusive_id") is not None:
-                    src_req_pid = requester_to_src_person.get(int(src["requester_exclusive_id"]))
-                    if src_req_pid is not None:
-                        req_excl_person_id = person_map.get(src_req_pid)
-
+            for src in pix_sources:
+                p_uuid = person_map.get(int(src["person_id"]))
+                if p_uuid is None:
+                    st_pix.preserved += 1
+                    continue
+                pix_clean = norm_str(src.get("pix"), 180)
+                if not pix_clean:
+                    st_pix.preserved += 1
+                    continue
+                k = (p_uuid, pix_clean.lower())
+                if k in existing_pix_keys:
+                    st_pix.preserved += 1
+                    continue
+                is_def = p_uuid not in persons_with_default_acc
                 created_dt = parse_dt(src.get("created_at")) or now_utc
                 updated_dt = parse_dt(src.get("updated_at")) or created_dt
-
-                w_fields = {
-                    "person_id": resolved_person_id,
-                    "team_id": resolved_team_id,
-                    "requester_exclusive_person_id": req_excl_person_id,
-                    "code": int(src["code"]) if src.get("code") is not None else None,
-                    "name": norm_str(src.get("name"), 120) or f"TECNICO-{src_id}",
-                    "cpf": norm_digits(src.get("cpf"), 20) or norm_str(src.get("cpf"), 20),
-                    "rg": norm_str(src.get("rg"), 50),
-                    "mother_name": norm_str(src.get("mother_name"), 100),
-                    "cnpj": norm_digits(src.get("cnpj"), 24) or norm_str(src.get("cnpj"), 24),
-                    "company_name": norm_str(src.get("company_name"), 120),
-                    "phone": norm_str(src.get("phone"), 30),
-                    "phone_group": norm_str(src.get("phone_group"), 40),
-                    "email": norm_str(src.get("email"), 120),
-                    "pix": norm_str(src.get("pix"), 120),
-                    "city": norm_str(src.get("city"), 80),
-                    "contract_type": int(src.get("contract_type") or 0),
-                    "has_ot": bool(src.get("has_ot") or 0),
-                    "odometer_start": (
-                        int(src["odometer_start"])
-                        if src.get("odometer_start") is not None
-                        else None
-                    ),
-                    "balance_start_amount": float(src.get("balance_start_amount") or 0.0),
-                    "balance_km_start_amount": (
-                        float(src["balance_km_start_amount"])
-                        if src.get("balance_km_start_amount") is not None
-                        else None
-                    ),
-                    "attendance_status": bool(src.get("attendance_status") or 0),
-                    "attendance_date": parse_dt(src.get("attendance_date")),
-                    "day_off_status": bool(src.get("day_off_status") or 0),
-                    "day_off_return_date": parse_date(src.get("day_off_return_date")),
-                    "inter_journey_status": bool(src.get("inter_journey_status") or 0),
-                    "is_active": bool(src.get("status") if src.get("status") is not None else 1),
-                }
-
-                match = w_by_legacy_id.get(src_id)
-                if match is None and src_uuid and src_uuid.lower() in w_by_legacy_uuid:
-                    cand = w_by_legacy_uuid[src_uuid.lower()]
-                    if cand.get("legacy_id") is None or int(cand["legacy_id"]) == src_id:
-                        match = cand
-                if match is None and resolved_person_id is not None:
-                    cand = w_by_person_id.get(resolved_person_id)
-                    if cand is not None and (
-                        cand.get("legacy_id") is None or int(cand["legacy_id"]) == src_id
-                    ):
-                        match = cand
-
-                if match is not None:
-                    updates = {}
-                    if match.get("legacy_id") is None:
-                        updates["legacy_id"] = src_id
-                    if is_empty_val(match.get("legacy_uuid")) and src_uuid:
-                        updates["legacy_uuid"] = src_uuid
-                    for col in (
-                        "person_id",
-                        "team_id",
-                        "requester_exclusive_person_id",
-                        "cpf",
-                        "rg",
-                        "mother_name",
-                        "cnpj",
-                        "company_name",
-                        "phone",
-                        "phone_group",
-                        "email",
-                        "pix",
-                        "city",
-                    ):
-                        if is_empty_val(match.get(col)) and not is_empty_val(w_fields[col]):
-                            updates[col] = w_fields[col]
-
-                    if updates:
-                        updates["updated_at"] = now_utc
-                        set_clauses = [f"{k} = ${i}" for i, k in enumerate(updates.keys(), 1)]
-                        params = list(updates.values()) + [match["id"]]
-                        await conn.execute(
-                            f"UPDATE pessoas_workers SET {', '.join(set_clauses)} WHERE id = ${len(params)}",
-                            *params,
-                        )
-                        match.update(updates)
-                        st_workers.updated += 1
-                    else:
-                        st_workers.preserved += 1
-                    worker_map[src_id] = match["id"]
-                else:
-                    new_id = uuid.uuid4()
-                    row_data = {
-                        "id": new_id,
-                        "workspace_id": ws_id,
-                        "legacy_id": src_id,
-                        "legacy_uuid": src_uuid,
-                        "created_at": created_dt,
-                        "updated_at": updated_dt,
-                        **w_fields,
-                    }
-                    cols = list(row_data.keys())
-                    placeholders = [f"${i}" for i in range(1, len(cols) + 1)]
-                    await conn.execute(
-                        f"INSERT INTO pessoas_workers ({', '.join(cols)}) VALUES ({', '.join(placeholders)})",
-                        *[row_data[c] for c in cols],
-                    )
-                    worker_map[src_id] = new_id
-                    st_workers.inserted += 1
-
-            stats.append(st_workers.as_dict())
-
-            # -----------------------------------------------------------------
-            # 9. workers_attendance_check -> pessoas_worker_attendances
-            # -----------------------------------------------------------------
-            st_att = StatCounter(
-                "pessoas_worker_attendances", len(PAYLOAD["workers_attendance_check"])
-            )
-            existing_att = [
-                dict(r)
-                for r in await conn.fetch(
-                    "SELECT * FROM pessoas_worker_attendances WHERE workspace_id = $1", ws_id
+                await conn.execute(
+                    """
+                    INSERT INTO pessoas_financial_accounts (
+                        id, workspace_id, person_id, label, pix_key_type, pix_key,
+                        is_default, notes, created_at, updated_at
+                    ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+                    """,
+                    uuid.uuid4(),
+                    ws_id,
+                    p_uuid,
+                    "PIX Principal (Migrado)",
+                    classify_pix_type(pix_clean),
+                    pix_clean,
+                    is_def,
+                    "Importado via ETL Onda 1 (workers.pix)",
+                    created_dt,
+                    updated_dt,
                 )
-            ]
-            att_by_legacy_id = {
-                int(r["legacy_id"]): r for r in existing_att if r.get("legacy_id") is not None
-            }
-            att_by_worker_dt = {
-                (r["worker_id"], r["checked_at"]): r
-                for r in existing_att
-                if r.get("worker_id") is not None and r.get("checked_at") is not None
-            }
+                existing_pix_keys.add(k)
+                if is_def:
+                    persons_with_default_acc.add(p_uuid)
+                st_pix.inserted += 1
 
-            for src in PAYLOAD["workers_attendance_check"]:
-                src_id = int(src["id"])
-                worker_uuid = worker_map.get(int(src["worker_id"]))
-                if worker_uuid is None:
-                    warnings.append(
-                        f"pessoas_worker_attendances: skip legacy_id={src_id} (worker_id={src.get('worker_id')} não mapeado)."
-                    )
-                    st_att.preserved += 1
-                    continue
-                checked_at = (
-                    parse_dt(src.get("created_date"))
-                    or parse_dt(src.get("pontomais_date"))
-                    or now_utc
-                )
-                external_date = parse_dt(src.get("pontomais_date"))
-
-                match = att_by_legacy_id.get(src_id)
-                if match is None:
-                    cand = att_by_worker_dt.get((worker_uuid, checked_at))
-                    if cand is not None and (
-                        cand.get("legacy_id") is None or int(cand["legacy_id"]) == src_id
-                    ):
-                        match = cand
-
-                if match is not None:
-                    updates = {}
-                    if match.get("legacy_id") is None:
-                        updates["legacy_id"] = src_id
-                    if match.get("external_date") is None and external_date is not None:
-                        updates["external_date"] = external_date
-                    if updates:
-                        updates["updated_at"] = now_utc
-                        set_clauses = [f"{k} = ${i}" for i, k in enumerate(updates.keys(), 1)]
-                        params = list(updates.values()) + [match["id"]]
-                        await conn.execute(
-                            f"UPDATE pessoas_worker_attendances SET {', '.join(set_clauses)} WHERE id = ${len(params)}",
-                            *params,
-                        )
-                        st_att.updated += 1
-                    else:
-                        st_att.preserved += 1
-                else:
-                    await conn.execute(
-                        """
-                        INSERT INTO pessoas_worker_attendances (
-                            id, workspace_id, worker_id, checked_at, external_date,
-                            notes, legacy_id, created_at, updated_at
-                        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
-                        """,
-                        uuid.uuid4(),
-                        ws_id,
-                        worker_uuid,
-                        checked_at,
-                        external_date,
-                        None,
-                        src_id,
-                        checked_at,
-                        checked_at,
-                    )
-                    st_att.inserted += 1
-
-            stats.append(st_att.as_dict())
-
-            # -----------------------------------------------------------------
-            # 10. workers_invoice_types -> pessoas_worker_invoice_types
-            # -----------------------------------------------------------------
-            st_inv_types = StatCounter(
-                "pessoas_worker_invoice_types", len(PAYLOAD["workers_invoice_types"])
-            )
-            existing_inv_types = [
-                dict(r)
-                for r in await conn.fetch(
-                    "SELECT * FROM pessoas_worker_invoice_types WHERE workspace_id = $1", ws_id
-                )
-            ]
-            it_by_legacy_id = {
-                int(r["legacy_id"]): r for r in existing_inv_types if r.get("legacy_id") is not None
-            }
-            it_by_name = {
-                norm_upper(r["name"]): r for r in existing_inv_types if norm_upper(r.get("name"))
-            }
-            invoice_type_map = {}
-
-            for src in PAYLOAD["workers_invoice_types"]:
-                src_id = int(src["id"])
-                src_name = norm_str(src.get("name"), 80) or f"TIPO-{src_id}"
-                op_type = int(src["operation_type"]) if src.get("operation_type") is not None else 1
-                is_active = bool(src.get("status") if src.get("status") is not None else 1)
-
-                match = it_by_legacy_id.get(src_id)
-                if match is None:
-                    cand = it_by_name.get(norm_upper(src_name))
-                    if cand is not None and (
-                        cand.get("legacy_id") is None or int(cand["legacy_id"]) == src_id
-                    ):
-                        match = cand
-
-                if match is not None:
-                    updates = {}
-                    if match.get("legacy_id") is None:
-                        updates["legacy_id"] = src_id
-                    if updates:
-                        updates["updated_at"] = now_utc
-                        set_clauses = [f"{k} = ${i}" for i, k in enumerate(updates.keys(), 1)]
-                        params = list(updates.values()) + [match["id"]]
-                        await conn.execute(
-                            f"UPDATE pessoas_worker_invoice_types SET {', '.join(set_clauses)} WHERE id = ${len(params)}",
-                            *params,
-                        )
-                        st_inv_types.updated += 1
-                    else:
-                        st_inv_types.preserved += 1
-                    invoice_type_map[src_id] = match["id"]
-                else:
-                    new_id = uuid.uuid4()
-                    await conn.execute(
-                        """
-                        INSERT INTO pessoas_worker_invoice_types (
-                            id, workspace_id, name, operation_type, is_active,
-                            legacy_id, created_at, updated_at
-                        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
-                        """,
-                        new_id,
-                        ws_id,
-                        src_name,
-                        op_type,
-                        is_active,
-                        src_id,
-                        now_utc,
-                        now_utc,
-                    )
-                    invoice_type_map[src_id] = new_id
-                    st_inv_types.inserted += 1
-
-            stats.append(st_inv_types.as_dict())
-
-            # -----------------------------------------------------------------
-            # 11. workers_invoice -> pessoas_worker_invoices
-            # -----------------------------------------------------------------
-            st_inv = StatCounter("pessoas_worker_invoices", len(PAYLOAD["workers_invoice"]))
-            existing_invoices = [
-                dict(r)
-                for r in await conn.fetch(
-                    "SELECT * FROM pessoas_worker_invoices WHERE workspace_id = $1", ws_id
-                )
-            ]
-            inv_by_legacy_id = {
-                int(r["legacy_id"]): r for r in existing_invoices if r.get("legacy_id") is not None
-            }
-
-            for src in PAYLOAD["workers_invoice"]:
-                src_id = int(src["id"])
-                worker_uuid = worker_map.get(int(src["worker_id"]))
-                if worker_uuid is None:
-                    warnings.append(
-                        f"pessoas_worker_invoices: skip legacy_id={src_id} (worker_id={src.get('worker_id')} não mapeado)."
-                    )
-                    st_inv.preserved += 1
-                    continue
-
-                inv_type_uuid = (
-                    invoice_type_map.get(int(src["type_id"]))
-                    if src.get("type_id") is not None
-                    else None
-                )
-                operation_id = int(src["operation_id"]) if src.get("operation_id") is not None else 1
-                description = norm_str(src.get("description"), 300)
-                amount = float(src.get("amount") or 0.0)
-                amount_km = float(src["amount_km"]) if src.get("amount_km") is not None else None
-                tx_date = parse_date(src.get("transaction_date")) or now_utc.date()
-                ref_code = norm_str(src.get("free_id"), 80)
-                paid_status = int(src["paid_status"]) if src.get("paid_status") is not None else -1
-                approval_status = (
-                    int(src["approval_status"]) if src.get("approval_status") is not None else 1
-                )
-                approval_date = parse_dt(src.get("approval_date"))
-                approval_note = norm_str(src.get("approval_note"), 300)
-                created_dt = parse_dt(src.get("created_date")) or now_utc
-                updated_dt = parse_dt(src.get("edited_date")) or created_dt
-
-                match = inv_by_legacy_id.get(src_id)
-                if match is not None:
-                    updates = {}
-                    if match.get("invoice_type_id") is None and inv_type_uuid is not None:
-                        updates["invoice_type_id"] = inv_type_uuid
-                    if updates:
-                        updates["updated_at"] = now_utc
-                        set_clauses = [f"{k} = ${i}" for i, k in enumerate(updates.keys(), 1)]
-                        params = list(updates.values()) + [match["id"]]
-                        await conn.execute(
-                            f"UPDATE pessoas_worker_invoices SET {', '.join(set_clauses)} WHERE id = ${len(params)}",
-                            *params,
-                        )
-                        st_inv.updated += 1
-                    else:
-                        st_inv.preserved += 1
-                else:
-                    await conn.execute(
-                        """
-                        INSERT INTO pessoas_worker_invoices (
-                            id, workspace_id, worker_id, invoice_type_id, operation_id,
-                            description, amount, amount_km, transaction_date, reference_code,
-                            paid_status, approval_status, approval_date, approval_note,
-                            legacy_id, created_at, updated_at
-                        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
-                        """,
-                        uuid.uuid4(),
-                        ws_id,
-                        worker_uuid,
-                        inv_type_uuid,
-                        operation_id,
-                        description,
-                        amount,
-                        amount_km,
-                        tx_date,
-                        ref_code,
-                        paid_status,
-                        approval_status,
-                        approval_date,
-                        approval_note,
-                        src_id,
-                        created_dt,
-                        updated_dt,
-                    )
-                    st_inv.inserted += 1
-
-            stats.append(st_inv.as_dict())
+            stats.append(st_pix.as_dict())
 
             if ARGS["apply"]:
                 await tx.commit()

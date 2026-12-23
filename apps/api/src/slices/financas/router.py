@@ -1,10 +1,16 @@
 import uuid
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.database import get_db
+from src.slices.auth.dependencies import get_current_user
+from src.slices.auth.models import User
+from src.slices.financas.pdf_service import (
+    generate_settlements_report_pdf,
+    sanitize_filename_token,
+)
 from src.slices.financas.schemas import (
     FinancasAccountCreate,
     FinancasAccountResponse,
@@ -65,6 +71,7 @@ from src.slices.financas.service import (
     update_cost_center,
     update_entry,
 )
+from src.slices.themes.service import ThemeService
 from src.slices.workspaces.dependencies import require_workspace_role
 from src.slices.workspaces.models import WorkspaceMember, WorkspaceRole
 
@@ -297,6 +304,76 @@ async def financas_list_settlements_endpoint(
         party_id=party_id,
         payment_method_id=payment_method_id,
         q=q,
+    )
+
+
+@router.get(
+    "/settlements/report.pdf",
+    summary="Gerar relatório PDF de lançamentos filtrados",
+    responses={200: {"content": {"application/pdf": {}}}},
+)
+async def financas_settlements_report_pdf_endpoint(
+    workspace_id: uuid.UUID,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    membership: Annotated[
+        WorkspaceMember,
+        Depends(require_workspace_role(WorkspaceRole.VIEWER)),
+    ],
+    current_user: Annotated[User, Depends(get_current_user)],
+    tab: str = Query(
+        default="all",
+        description="Aba de lançamentos: all | receivable | payable | transfers",
+    ),
+    period: str | None = Query(default=None),
+    date_from: str | None = Query(default=None),
+    date_to: str | None = Query(default=None),
+    settlement_kind: str = Query(
+        default="all",
+        description="Tipo de baixa: all | full | partial | direct",
+    ),
+    account_id: uuid.UUID | None = Query(default=None),
+    category_id: uuid.UUID | None = Query(default=None),
+    cost_center_id: uuid.UUID | None = Query(default=None),
+    party_id: uuid.UUID | None = Query(default=None),
+    payment_method_id: uuid.UUID | None = Query(default=None),
+    q: str | None = Query(default=None),
+) -> Response:
+    _ = membership
+    data = await list_settlements(
+        db=db,
+        workspace_id=workspace_id,
+        tab=tab,
+        period=period,
+        date_from=date_from,
+        date_to=date_to,
+        settlement_kind=settlement_kind,
+        account_id=account_id,
+        category_id=category_id,
+        cost_center_id=cost_center_id,
+        party_id=party_id,
+        payment_method_id=payment_method_id,
+        q=q,
+    )
+    tenant_profile = await ThemeService.get_tenant_profile(db, workspace_id)
+    theme_cfg = await ThemeService.evaluate_workspace_theme(db, workspace_id)
+    emitted_by = (current_user.full_name or current_user.email or "Operador").strip()
+    pdf_bytes = generate_settlements_report_pdf(
+        rows=data.rows,
+        metrics=data.metrics,
+        filters=data.filters,
+        deps=data.deps,
+        tenant_profile=tenant_profile,
+        emitted_by=emitted_by,
+        primary_color=theme_cfg.custom_primary_color,
+    )
+    safe_period = sanitize_filename_token(str(data.filters.get("period") or period or "geral"))
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'inline; filename="relatorio-lancamentos-{safe_period}.pdf"',
+            "Cache-Control": "no-store",
+        },
     )
 
 

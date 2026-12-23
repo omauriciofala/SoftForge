@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import secrets
+import string
 import uuid
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
@@ -9,22 +11,28 @@ from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.slices.pessoas.models import PessoasPerson
+from src.slices.storage.models import StorageFileModuleLink, StoredFile
 from src.slices.suprimentos.models import (
     SuprimentosDepot,
     SuprimentosMaterial,
     SuprimentosRfoCheck,
+    SuprimentosServiceItem,
 )
 from src.slices.tickets.models import (
+    TicketsAppliedService,
     TicketsBackofficeTask,
     TicketsCategory,
     TicketsChannel,
+    TicketsEvidenceClassification,
     TicketsFieldOccur,
     TicketsItem,
+    TicketsPopPoint,
     TicketsSegment,
     TicketsStatusConfig,
     TicketsTaskTemplate,
     TicketsTimelineEvent,
 )
+from src.slices.tickets.rdo_service import serialize_timeline_event
 from src.slices.tickets.schemas import (
     TicketsBackofficeTaskCreate,
     TicketsBackofficeTaskRead,
@@ -36,6 +44,7 @@ from src.slices.tickets.schemas import (
     TicketsChannelCreate,
     TicketsChannelRead,
     TicketsChannelUpdate,
+    TicketsEvidenceClassificationRead,
     TicketsFieldOccurApplyMaterial,
     TicketsFieldOccurCreate,
     TicketsFieldOccurRead,
@@ -58,6 +67,8 @@ from src.slices.tickets.schemas import (
     TicketsTimelineEventCreate,
     TicketsTimelineEventRead,
 )
+
+_ACCESS_CODE_ALPHABET = string.ascii_uppercase + string.digits
 
 
 def _utcnow() -> datetime:
@@ -367,6 +378,35 @@ async def get_tickets_bootstrap(
         )
     ).scalars().all()
 
+    evidence_classifications = (
+        await db.execute(
+            select(TicketsEvidenceClassification)
+            .where(TicketsEvidenceClassification.workspace_id == workspace_id)
+            .order_by(
+                TicketsEvidenceClassification.sort_order.asc(),
+                TicketsEvidenceClassification.name.asc(),
+            )
+        )
+    ).scalars().all()
+    ec_map = {ec.id: ec for ec in evidence_classifications}
+
+    pop_points = (
+        await db.execute(
+            select(TicketsPopPoint)
+            .where(TicketsPopPoint.workspace_id == workspace_id)
+            .order_by(TicketsPopPoint.name.asc())
+        )
+    ).scalars().all()
+    point_map = {pt.id: pt.name for pt in pop_points}
+
+    lpu_services = (
+        await db.execute(
+            select(SuprimentosServiceItem)
+            .where(SuprimentosServiceItem.workspace_id == workspace_id)
+            .order_by(SuprimentosServiceItem.code.asc(), SuprimentosServiceItem.name.asc())
+        )
+    ).scalars().all()
+
     tickets_rows = (
         await db.execute(
             select(TicketsItem)
@@ -384,10 +424,56 @@ async def get_tickets_bootstrap(
         )
     ).scalars().all()
     timeline_by_ticket: dict[uuid.UUID, list[TicketsTimelineEventRead]] = {}
+    timeline_by_occur: dict[uuid.UUID, list[TicketsTimelineEventRead]] = {}
+    timeline_by_task: dict[uuid.UUID, list[TicketsTimelineEventRead]] = {}
     for ev in timeline_rows:
-        timeline_by_ticket.setdefault(ev.ticket_id, []).append(
-            TicketsTimelineEventRead.model_validate(ev)
+        ev_read = serialize_timeline_event(ev, ec_map)
+        if ev.ticket_id is not None:
+            timeline_by_ticket.setdefault(ev.ticket_id, []).append(ev_read)
+        if ev.field_occur_id is not None:
+            timeline_by_occur.setdefault(ev.field_occur_id, []).append(ev_read)
+        if ev.task_id is not None:
+            timeline_by_task.setdefault(ev.task_id, []).append(ev_read)
+
+    applied_services_rows = (
+        await db.execute(
+            select(TicketsAppliedService).where(
+                TicketsAppliedService.workspace_id == workspace_id
+            )
         )
+    ).scalars().all()
+    svc_count_by_ticket: dict[uuid.UUID, int] = {}
+    svc_company_by_ticket: dict[uuid.UUID, float] = {}
+    svc_worker_by_ticket: dict[uuid.UUID, float] = {}
+    for svc in applied_services_rows:
+        svc_count_by_ticket[svc.ticket_id] = svc_count_by_ticket.get(svc.ticket_id, 0) + 1
+        svc_company_by_ticket[svc.ticket_id] = round(
+            svc_company_by_ticket.get(svc.ticket_id, 0.0)
+            + float(svc.quantity) * float(svc.company_price),
+            2,
+        )
+        if svc.add_worker:
+            svc_worker_by_ticket[svc.ticket_id] = round(
+                svc_worker_by_ticket.get(svc.ticket_id, 0.0)
+                + float(svc.quantity) * float(svc.worker_price),
+                2,
+            )
+
+    attachments_rows = (
+        await db.execute(
+            select(StorageFileModuleLink.context_id, func.count(StorageFileModuleLink.id))
+            .join(StoredFile, StoredFile.id == StorageFileModuleLink.file_id)
+            .where(
+                StorageFileModuleLink.workspace_id == workspace_id,
+                StorageFileModuleLink.module_key == "tickets",
+                StoredFile.is_trashed.is_(False),
+            )
+            .group_by(StorageFileModuleLink.context_id)
+        )
+    ).all()
+    attachments_count_by_ctx: dict[str, int] = {
+        str(ctx_id): int(cnt) for ctx_id, cnt in attachments_rows if ctx_id
+    }
 
     tasks_rows = (
         await db.execute(
@@ -422,6 +508,7 @@ async def get_tickets_bootstrap(
                 id=t.id,
                 workspace_id=t.workspace_id,
                 protocol=t.protocol,
+                access_code=t.access_code,
                 title=t.title,
                 description=t.description,
                 status=t.status,
@@ -436,23 +523,38 @@ async def get_tickets_bootstrap(
                 requester_name=person_map.get(t.requester_person_id) if t.requester_person_id else None,
                 assigned_person_id=t.assigned_person_id,
                 assigned_name=person_map.get(t.assigned_person_id) if t.assigned_person_id else None,
-                pop_a_depot_id=t.pop_a_depot_id,
-                pop_a_name=depot_map.get(t.pop_a_depot_id) if t.pop_a_depot_id else None,
-                pop_b_depot_id=t.pop_b_depot_id,
-                pop_b_name=depot_map.get(t.pop_b_depot_id) if t.pop_b_depot_id else None,
+                pop_a_point_id=t.pop_a_point_id,
+                pop_a_point_name=point_map.get(t.pop_a_point_id) if t.pop_a_point_id else None,
+                pop_b_point_id=t.pop_b_point_id,
+                pop_b_point_name=point_map.get(t.pop_b_point_id) if t.pop_b_point_id else None,
                 city=t.city,
                 state=t.state,
                 address=t.address,
+                gps_lat=t.gps_lat,
+                gps_lng=t.gps_lng,
                 facility_type=t.facility_type,
                 equipment_label=t.equipment_label,
                 interface_label=t.interface_label,
+                rfo_reason=t.rfo_reason,
+                rfo_cause=t.rfo_cause,
+                rfo_tasks=t.rfo_tasks,
+                rfo_date_start=t.rfo_date_start,
+                rfo_date_end=t.rfo_date_end,
+                rfo_date_validated=t.rfo_date_validated,
+                closing_description=t.closing_description,
                 external_protocols=t.external_protocols or {},
                 sla_due_at=t.sla_due_at,
                 closed_at=t.closed_at,
                 created_by_name=t.created_by_name,
                 notes=t.notes,
+                legacy_id=t.legacy_id,
+                legacy_uuid=t.legacy_uuid,
                 occurs_count=occurs_count_by_ticket.get(t.id, 0),
                 tasks_count=tasks_count_by_ticket.get(t.id, 0),
+                applied_services_count=svc_count_by_ticket.get(t.id, 0),
+                applied_services_total_company=svc_company_by_ticket.get(t.id, 0.0),
+                applied_services_total_worker=svc_worker_by_ticket.get(t.id, 0.0),
+                attachments_count=attachments_count_by_ctx.get(str(t.id), 0),
                 timeline=timeline_by_ticket.get(t.id, []),
                 created_at=t.created_at,
                 updated_at=t.updated_at,
@@ -482,6 +584,9 @@ async def get_tickets_bootstrap(
                 due_date=tk.due_date,
                 completed_at=tk.completed_at,
                 notes=tk.notes,
+                legacy_id=tk.legacy_id,
+                legacy_uuid=tk.legacy_uuid,
+                timeline=timeline_by_task.get(tk.id, []),
                 created_at=tk.created_at,
                 updated_at=tk.updated_at,
             )
@@ -494,6 +599,7 @@ async def get_tickets_bootstrap(
                 id=oc.id,
                 workspace_id=oc.workspace_id,
                 protocol=oc.protocol,
+                access_code=oc.access_code,
                 ticket_id=oc.ticket_id,
                 ticket_protocol=ticket_proto_map.get(oc.ticket_id) if oc.ticket_id else None,
                 title=oc.title,
@@ -516,7 +622,11 @@ async def get_tickets_bootstrap(
                 closed_at=oc.closed_at,
                 cancel_reason=oc.cancel_reason,
                 applied_materials=oc.applied_materials or [],
+                worker_allocations=oc.worker_allocations or [],
                 rfo_summary=oc.rfo_summary,
+                legacy_id=oc.legacy_id,
+                legacy_uuid=oc.legacy_uuid,
+                timeline=timeline_by_occur.get(oc.id, []),
                 created_at=oc.created_at,
                 updated_at=oc.updated_at,
             )
@@ -547,6 +657,28 @@ async def get_tickets_bootstrap(
         occurs_closed=sum(1 for oc in occurs_rows if oc.stage == "CLOSED"),
     )
 
+    lpu_options: list[TicketsRefOption] = []
+    for srv in lpu_services:
+        comp_price = float(srv.unit_price or 0.0)
+        wrk_price = (
+            float(srv.worker_price)
+            if srv.worker_price is not None
+            else round(comp_price * (float(srv.target_percent or 0.0) / 100.0), 2)
+        )
+        lpu_options.append(
+            TicketsRefOption(
+                id=srv.id,
+                name=f"{srv.code} — {srv.name}" if srv.code else srv.name,
+                subtitle=f"Empresa: R$ {comp_price:.2f} | Técnico: R$ {wrk_price:.2f}",
+                requester_person_id=srv.requester_person_id,
+                extra={
+                    "code": srv.code,
+                    "unit_price": comp_price,
+                    "worker_price": wrk_price,
+                },
+            )
+        )
+
     return TicketsBootstrapResponse(
         kpis=kpis,
         categories=[TicketsCategoryRead.model_validate(cat) for cat in categories],
@@ -554,6 +686,9 @@ async def get_tickets_bootstrap(
         channels=[TicketsChannelRead.model_validate(c) for c in channels],
         status_configs=[TicketsStatusConfigRead.model_validate(st) for st in status_configs],
         task_templates=[TicketsTaskTemplateRead.model_validate(tp) for tp in task_templates],
+        evidence_classifications=[
+            TicketsEvidenceClassificationRead.model_validate(ec) for ec in evidence_classifications
+        ],
         tickets=tickets_out,
         tasks=tasks_out,
         field_occurs=occurs_out,
@@ -584,6 +719,18 @@ async def get_tickets_bootstrap(
             TicketsRefOption(id=m.id, name=f"{m.code} — {m.name}", subtitle=m.short_name)
             for m in materials
         ],
+        pop_points=[
+            TicketsRefOption(
+                id=pt.id,
+                name=pt.name,
+                subtitle=(
+                    f"{pt.city}/{pt.state}" if pt.city and pt.state else (pt.city or pt.description)
+                ),
+                requester_person_id=pt.requester_person_id,
+            )
+            for pt in pop_points
+        ],
+        lpu_services=lpu_options,
     )
 
 
@@ -593,6 +740,29 @@ async def _next_protocol(db: AsyncSession, model: Any, workspace_id: uuid.UUID, 
     ).scalars().all()
     seq = len(rows) + 1
     return f"{prefix}-2026-{seq:04d}"
+
+
+async def _generate_access_code(db: AsyncSession, model: Any) -> str:
+    for _ in range(10):
+        candidate = "".join(secrets.choice(_ACCESS_CODE_ALPHABET) for _ in range(8))
+        exists = (
+            await db.execute(select(model.id).where(model.access_code == candidate).limit(1))
+        ).scalar_one_or_none()
+        if exists is None:
+            return candidate
+    return secrets.token_hex(4).upper()
+
+
+async def _validate_pop_point_in_workspace(
+    db: AsyncSession, workspace_id: uuid.UUID, point_id: uuid.UUID | None, label: str
+) -> None:
+    if point_id is None:
+        return
+    pt = await db.get(TicketsPopPoint, point_id)
+    if not pt or pt.workspace_id != workspace_id:
+        raise HTTPException(
+            status_code=404, detail=f"{label} não encontrado neste workspace."
+        )
 
 
 # =============================================================================
@@ -607,6 +777,11 @@ async def create_ticket(
     protocol = payload.protocol or await _next_protocol(db, TicketsItem, workspace_id, "CHM")
     status = "WAITING_FIELD" if payload.dispatch_field_occur else payload.status
 
+    await _validate_pop_point_in_workspace(db, workspace_id, payload.pop_a_point_id, "Ponto POP A")
+    await _validate_pop_point_in_workspace(db, workspace_id, payload.pop_b_point_id, "Ponto POP B")
+
+    access_code = (payload.access_code or "").strip() or await _generate_access_code(db, TicketsItem)
+
     sla_hours = 8
     if payload.segment_id:
         seg = await db.get(TicketsSegment, payload.segment_id)
@@ -616,6 +791,7 @@ async def create_ticket(
     item = TicketsItem(
         workspace_id=workspace_id,
         protocol=protocol,
+        access_code=access_code,
         title=payload.title,
         description=payload.description,
         status=status,
@@ -625,14 +801,23 @@ async def create_ticket(
         customer_person_id=payload.customer_person_id,
         requester_person_id=payload.requester_person_id,
         assigned_person_id=payload.assigned_person_id,
-        pop_a_depot_id=payload.pop_a_depot_id,
-        pop_b_depot_id=payload.pop_b_depot_id,
+        pop_a_point_id=payload.pop_a_point_id,
+        pop_b_point_id=payload.pop_b_point_id,
         city=payload.city,
         state=payload.state,
         address=payload.address,
+        gps_lat=payload.gps_lat,
+        gps_lng=payload.gps_lng,
         facility_type=payload.facility_type,
         equipment_label=payload.equipment_label,
         interface_label=payload.interface_label,
+        rfo_reason=payload.rfo_reason,
+        rfo_cause=payload.rfo_cause,
+        rfo_tasks=payload.rfo_tasks,
+        rfo_date_start=payload.rfo_date_start,
+        rfo_date_end=payload.rfo_date_end,
+        rfo_date_validated=payload.rfo_date_validated,
+        closing_description=payload.closing_description,
         external_protocols=payload.external_protocols or {},
         sla_due_at=payload.sla_due_at or (_utcnow() + timedelta(hours=sla_hours)),
         created_by_name=author_name,
@@ -653,16 +838,18 @@ async def create_ticket(
 
     if payload.dispatch_field_occur:
         occur_proto = await _next_protocol(db, TicketsFieldOccur, workspace_id, "ACI")
+        occur_access = await _generate_access_code(db, TicketsFieldOccur)
         occur = TicketsFieldOccur(
             workspace_id=workspace_id,
             protocol=occur_proto,
+            access_code=occur_access,
             ticket_id=item.id,
             title=f"[Campo] {payload.title}",
             description=payload.description,
             stage="MOBILIZED",
             priority=payload.priority,
             technician_person_id=payload.technician_person_id or payload.assigned_person_id,
-            depot_id=payload.pop_a_depot_id,
+            depot_id=None,
             segment_id=payload.segment_id,
             city=payload.city,
             state=payload.state,
@@ -724,6 +911,11 @@ async def update_ticket(
 
     old_status = item.status
     data = payload.model_dump(exclude_unset=True)
+    if "pop_a_point_id" in data:
+        await _validate_pop_point_in_workspace(db, workspace_id, data["pop_a_point_id"], "Ponto POP A")
+    if "pop_b_point_id" in data:
+        await _validate_pop_point_in_workspace(db, workspace_id, data["pop_b_point_id"], "Ponto POP B")
+
     for k, v in data.items():
         setattr(item, k, v)
 
@@ -767,13 +959,26 @@ async def add_ticket_timeline_event(
     if not item or item.workspace_id != workspace_id:
         raise HTTPException(status_code=404, detail="Chamado não encontrado.")
 
+    if payload.evidence_classification_id is not None:
+        ec = await db.get(TicketsEvidenceClassification, payload.evidence_classification_id)
+        if not ec or ec.workspace_id != workspace_id:
+            raise HTTPException(
+                status_code=404, detail="Classificação de evidência não encontrada neste workspace."
+            )
+
+    meta = dict(payload.metadata_json or {})
+    if payload.attachments:
+        meta["attachments"] = payload.attachments
+
     ev = TicketsTimelineEvent(
         workspace_id=workspace_id,
         ticket_id=ticket_id,
         event_type=payload.event_type,
         author_name=payload.author_name or author_name,
         message=payload.message,
-        metadata_json=payload.metadata_json or {},
+        is_internal=payload.is_internal,
+        evidence_classification_id=payload.evidence_classification_id,
+        metadata_json=meta,
     )
     db.add(ev)
     await db.commit()
@@ -872,10 +1077,14 @@ async def create_field_occur(
     protocol = payload.protocol or await _next_protocol(
         db, TicketsFieldOccur, workspace_id, "ACI"
     )
+    access_code = (payload.access_code or "").strip() or await _generate_access_code(
+        db, TicketsFieldOccur
+    )
     now = _utcnow()
     occur = TicketsFieldOccur(
         workspace_id=workspace_id,
         protocol=protocol,
+        access_code=access_code,
         ticket_id=payload.ticket_id,
         title=payload.title,
         description=payload.description,
@@ -888,6 +1097,7 @@ async def create_field_occur(
         state=payload.state,
         address=payload.address,
         is_fast_dispatch=payload.is_fast_dispatch,
+        worker_allocations=payload.worker_allocations or [],
         mobilized_at=now,
         displaced_at=now if payload.stage in ("DISPLACED", "RESOLVING", "CLOSED") else None,
         arrived_at=now if payload.stage in ("RESOLVING", "CLOSED") else None,

@@ -151,7 +151,7 @@ describe("FinancasEntriesView (/fin/lancamentos)", () => {
     vi.spyOn(window, "confirm").mockReturnValue(true);
   });
 
-  it("usa PeriodListingFilters (sem barra de totais), 4 abas e exibe Data/Baixa sem Vencimento", async () => {
+  it("usa PeriodListingFilters (sem barra de totais), 4 abas e exibe Data sem Baixa/Vencimento no modo compacto", async () => {
     render(<FinancasEntriesView />);
 
     await waitFor(() => {
@@ -169,15 +169,15 @@ describe("FinancasEntriesView (/fin/lancamentos)", () => {
     expect(within(tablist).getByRole("tab", { name: "Transferências" })).toBeInTheDocument();
     expect(within(tablist).queryByRole("tab", { name: "Recorrentes" })).not.toBeInTheDocument();
 
-    // Modo compacto: Data e Baixa presentes, Vencimento e Situação ausentes
+    // Modo compacto: Data presente; Baixa, Vencimento e Situação ausentes
     expect(screen.getByRole("columnheader", { name: "Data" })).toBeInTheDocument();
-    expect(screen.getByRole("columnheader", { name: "Baixa" })).toBeInTheDocument();
+    expect(screen.queryByRole("columnheader", { name: "Baixa" })).not.toBeInTheDocument();
     expect(screen.queryByRole("columnheader", { name: "Vencimento" })).not.toBeInTheDocument();
     expect(screen.queryByRole("columnheader", { name: "Situação" })).not.toBeInTheDocument();
 
-    // Transferência consolidada e sequência de baixa parcial
+    // Transferência consolidada; sequência de baixa parcial oculta fora do modo Detalhar
     expect(screen.getByText("Conta Principal → Reserva")).toBeInTheDocument();
-    expect(screen.getByText("(1/2)")).toBeInTheDocument();
+    expect(screen.queryByText("(1/2)")).not.toBeInTheDocument();
 
     // Presets e Período personalizado no seletor de data
     fireEvent.click(screen.getByTestId("period-selector-trigger"));
@@ -229,7 +229,17 @@ describe("FinancasEntriesView (/fin/lancamentos)", () => {
       );
     });
 
-    fireEvent.click(screen.getByRole("switch", { name: "Detalhar" }));
+    const detailToggle = screen.getByRole("switch", { name: "Detalhar" });
+    fireEvent.click(detailToggle);
+
+    const headersAfterDetail = screen
+      .getAllByRole("columnheader")
+      .map((th) => th.textContent?.trim());
+    const contaIdx = headersAfterDetail.indexOf("Conta");
+    expect(contaIdx).toBeGreaterThanOrEqual(0);
+    expect(headersAfterDetail[contaIdx + 1]).toBe("Baixa");
+    expect(screen.getByText("(1/2)")).toBeInTheDocument();
+
     expect(
       screen.getByRole("columnheader", { name: "Categoria / Centro de Custo" })
     ).toBeInTheDocument();
@@ -244,6 +254,10 @@ describe("FinancasEntriesView (/fin/lancamentos)", () => {
     expect(screen.getByText("NF-123")).toBeInTheDocument();
     expect(screen.getByText(/Venc\. 20\/12\/2026/)).toBeInTheDocument();
     expect(screen.getByText("Primeira parte via PIX")).toBeInTheDocument();
+
+    fireEvent.click(detailToggle);
+    expect(screen.queryByRole("columnheader", { name: "Baixa" })).not.toBeInTheDocument();
+    expect(screen.queryByText("(1/2)")).not.toBeInTheDocument();
   });
 
   it("cria lançamento direto via /statement/direct-movement, edita título de origem e estorna baixa", async () => {
@@ -361,5 +375,218 @@ describe("FinancasEntriesView (/fin/lancamentos)", () => {
         })
       );
     });
+  });
+
+  it("desabilita o botão Imprimir quando não há lançamentos filtrados", async () => {
+    mockGet.mockResolvedValueOnce({
+      data: {
+        rows: [],
+        deps: MOCK_DEPS,
+        metrics: {},
+        filters: {},
+      },
+    });
+
+    render(<FinancasEntriesView />);
+
+    await waitFor(() => {
+      expect(screen.getByText("Nenhum lançamento encontrado")).toBeInTheDocument();
+    });
+
+    const printBtn = screen.getByRole("button", { name: "Imprimir" });
+    expect(printBtn).toBeDisabled();
+    expect(printBtn).toHaveAttribute("title", "Nenhum lançamento para imprimir");
+  });
+
+  it("gera relatório PDF com os filtros ativos e abre em nova aba sem chamar window.print()", async () => {
+    const printSpy = vi.spyOn(window, "print").mockImplementation(() => {});
+    const fakePopup = {
+      closed: false,
+      location: { href: "" },
+      close: vi.fn(),
+    } as unknown as Window;
+    const openSpy = vi.spyOn(window, "open").mockReturnValue(fakePopup);
+    const origCreateObjectURL = URL.createObjectURL;
+    const origRevokeObjectURL = URL.revokeObjectURL;
+    const createObjectUrlSpy = vi.fn(() => "blob:mock-pdf");
+    const revokeSpy = vi.fn();
+    URL.createObjectURL = createObjectUrlSpy;
+    URL.revokeObjectURL = revokeSpy;
+
+    try {
+      mockGet.mockImplementation((url: string, config?: any) => {
+        if (url === "/api/v1/workspaces/ws-1/financas/settlements/report.pdf") {
+          void config;
+          return Promise.resolve({
+            data: new Blob(["%PDF-1.4 mock"], { type: "application/pdf" }),
+          });
+        }
+        return Promise.resolve({
+          data: {
+            rows: MOCK_ROWS,
+            deps: MOCK_DEPS,
+            metrics: {},
+            filters: {},
+          },
+        });
+      });
+
+      render(<FinancasEntriesView />);
+
+      await waitFor(() => {
+        expect(screen.getByText("Conta de Luz")).toBeInTheDocument();
+      });
+
+      // Aplica filtros: aba Despesas + Conta Principal + busca "Luz"
+      const tablist = screen.getByRole("tablist", { name: "Tipos de lançamentos" });
+      fireEvent.click(within(tablist).getByRole("tab", { name: "Despesas" }));
+      fireEvent.change(screen.getByLabelText("Conta ou Cartão"), {
+        target: { value: "acc-1" },
+      });
+      const searchInput = screen.getByPlaceholderText(
+        "Descrição, código, documento ou favorecido"
+      );
+      fireEvent.change(searchInput, { target: { value: "Luz" } });
+      fireEvent.click(screen.getByRole("button", { name: "Pesquisar" }));
+
+      await waitFor(() => {
+        expect(mockGet).toHaveBeenCalledWith(
+          "/api/v1/workspaces/ws-1/financas/settlements",
+          expect.objectContaining({
+            params: expect.objectContaining({
+              tab: "payable",
+              account_id: "acc-1",
+              q: "Luz",
+            }),
+          })
+        );
+      });
+
+      const printBtn = screen.getByRole("button", { name: "Imprimir" });
+      expect(printBtn).not.toBeDisabled();
+      fireEvent.click(printBtn);
+
+      await waitFor(() => {
+        expect(mockGet).toHaveBeenCalledWith(
+          "/api/v1/workspaces/ws-1/financas/settlements/report.pdf",
+          expect.objectContaining({
+            responseType: "blob",
+            params: expect.objectContaining({
+              tab: "payable",
+              account_id: "acc-1",
+              q: "Luz",
+            }),
+          })
+        );
+      });
+
+      expect(printSpy).not.toHaveBeenCalled();
+      expect(openSpy).toHaveBeenCalledWith("", "_blank");
+      expect(createObjectUrlSpy).toHaveBeenCalledTimes(1);
+      expect(fakePopup.location.href).toBe("blob:mock-pdf");
+      expect(fakePopup.close).not.toHaveBeenCalled();
+    } finally {
+      URL.createObjectURL = origCreateObjectURL;
+      URL.revokeObjectURL = origRevokeObjectURL;
+      printSpy.mockRestore();
+      openSpy.mockRestore();
+    }
+  });
+
+  it("fecha a aba pré-aberta e exibe mensagem de erro se falhar ao gerar o PDF", async () => {
+    const fakePopup = {
+      closed: false,
+      location: { href: "" },
+      close: vi.fn(),
+    } as unknown as Window;
+    const openSpy = vi.spyOn(window, "open").mockReturnValue(fakePopup);
+
+    try {
+      mockGet.mockImplementation((url: string) => {
+        if (url === "/api/v1/workspaces/ws-1/financas/settlements/report.pdf") {
+          return Promise.reject({
+            response: { data: { detail: "Falha ao renderizar PDF" } },
+          });
+        }
+        return Promise.resolve({
+          data: {
+            rows: MOCK_ROWS,
+            deps: MOCK_DEPS,
+            metrics: {},
+            filters: {},
+          },
+        });
+      });
+
+      render(<FinancasEntriesView />);
+
+      await waitFor(() => {
+        expect(screen.getByText("Conta de Luz")).toBeInTheDocument();
+      });
+
+      fireEvent.click(screen.getByRole("button", { name: "Imprimir" }));
+
+      await waitFor(() => {
+        expect(screen.getByText("Falha ao renderizar PDF")).toBeInTheDocument();
+      });
+      expect(fakePopup.close).toHaveBeenCalledTimes(1);
+    } finally {
+      openSpy.mockRestore();
+    }
+  });
+
+  it("compacta colunas curtas com w-px whitespace-nowrap e mantém colunas textuais fluidas nos modos compacto e Detalhar", async () => {
+    render(<FinancasEntriesView />);
+
+    await waitFor(() => {
+      expect(screen.getByText("Conta de Luz")).toBeInTheDocument();
+    });
+
+    const assertWidths = (baseCompactLabels: string[], fluidLabels: string[]) => {
+      const table = screen.getByRole("table");
+      const ths = within(table).getAllByRole("columnheader");
+      const tds = within(within(table).getAllByRole("row")[1]).getAllByRole("cell");
+      const labels = ths.map((th) => th.textContent?.trim() || "");
+      const compactLabels = labels.includes("Saldo")
+        ? [...baseCompactLabels, "Saldo"]
+        : baseCompactLabels;
+
+      for (const label of compactLabels) {
+        const idx = labels.indexOf(label);
+        expect(idx, `coluna compacta ${label}`).toBeGreaterThanOrEqual(0);
+        expect(ths[idx].className).toContain("w-px");
+        expect(ths[idx].className).toContain("whitespace-nowrap");
+        expect(tds[idx].className).toContain("w-px");
+        expect(tds[idx].className).toContain("whitespace-nowrap");
+      }
+
+      for (const label of fluidLabels) {
+        const idx = labels.indexOf(label);
+        expect(idx, `coluna fluida ${label}`).toBeGreaterThanOrEqual(0);
+        expect(ths[idx].className).not.toContain("w-px");
+        expect(tds[idx].className).not.toContain("w-px");
+      }
+    };
+
+    assertWidths(
+      ["Data", "Tipo", "Conta", "Valor", "Ações"],
+      ["Descrição", "Cliente / Fornecedor"]
+    );
+
+    fireEvent.click(screen.getByRole("switch", { name: "Detalhar" }));
+
+    assertWidths(
+      [
+        "Data",
+        "Tipo",
+        "Conta",
+        "Baixa",
+        "Forma de Pagamento",
+        "Título / Vencimento",
+        "Valor",
+        "Ações",
+      ],
+      ["Descrição", "Cliente / Fornecedor", "Categoria / Centro de Custo", "Observações"]
+    );
   });
 });

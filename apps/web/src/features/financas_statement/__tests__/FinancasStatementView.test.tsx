@@ -197,4 +197,69 @@ describe("FinancasStatementView (Modals de Transferência e Movimentação Avuls
       expect(screen.queryByRole("dialog")).toBeNull();
     });
   });
+
+  it("compacta Data da Baixa e colunas curtas com w-px whitespace-nowrap mantendo colunas textuais fluidas", async () => {
+    mockGet.mockResolvedValueOnce({
+      data: {
+        ...STATEMENT_PAYLOAD,
+        rows: [
+          {
+            settlement_id: "stmt-1",
+            entry_id: "entry-1",
+            movement_date: "2026-12-10",
+            account_name: "Banco Itaú",
+            payment_method_name: "PIX",
+            description: "Pagamento Fornecedor",
+            code: "CP-001",
+            document_ref: "NF-99",
+            party_name: "Fornecedor Alpha",
+            category_name: "Despesas",
+            cost_center_name: "Matriz",
+            direction: "out",
+            amount: 250,
+            fee_amount: 0,
+            running_balance: 750,
+            allocations: [],
+          },
+        ],
+      },
+    });
+
+    render(<FinancasStatementView />);
+
+    await waitFor(() => {
+      expect(screen.getByText("Pagamento Fornecedor")).toBeTruthy();
+    });
+
+    const table = screen.getByRole("table");
+    const ths = within(table).getAllByRole("columnheader");
+    const tds = within(within(table).getAllByRole("row")[1]).getAllByRole("cell");
+    const labels = ths.map((th) => th.textContent?.trim() || "");
+
+    for (const label of [
+      "Data da Baixa",
+      "Conta / Carteira",
+      "Valor Efetivado",
+      "Saldo Após Mov.",
+      "Ações",
+    ]) {
+      const idx = labels.indexOf(label);
+      expect(idx, `coluna compacta ${label}`).toBeGreaterThanOrEqual(0);
+      expect(ths[idx].className).toContain("w-px");
+      expect(ths[idx].className).toContain("whitespace-nowrap");
+      expect(tds[idx].className).toContain("w-px");
+      expect(tds[idx].className).toContain("whitespace-nowrap");
+    }
+
+    for (const label of [
+      "Histórico & Documento",
+      "Favorecido / Origem",
+      "Classificação",
+    ]) {
+      const idx = labels.indexOf(label);
+      expect(idx, `coluna fluida ${label}`).toBeGreaterThanOrEqual(0);
+      expect(ths[idx].className).not.toContain("w-px");
+      expect(tds[idx].className).not.toContain("w-px");
+    }
+  });
 });

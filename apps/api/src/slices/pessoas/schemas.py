@@ -562,27 +562,3 @@ class PessoasFinancialAccountRead(BaseModel):
     created_at: datetime
     updated_at: datetime
 
-
-from src.slices.pessoas.workers_schemas import (  # noqa: E402, I001
-    PessoasTeamBase as PessoasTeamBase,
-    PessoasTeamCreate as PessoasTeamCreate,
-    PessoasTeamRead as PessoasTeamRead,
-    PessoasTeamUpdate as PessoasTeamUpdate,
-    PessoasWorkerAttendanceCreate as PessoasWorkerAttendanceCreate,
-    PessoasWorkerAttendanceRead as PessoasWorkerAttendanceRead,
-    PessoasWorkerBase as PessoasWorkerBase,
-    PessoasWorkerCreate as PessoasWorkerCreate,
-    PessoasWorkerInvoiceApprovalAction as PessoasWorkerInvoiceApprovalAction,
-    PessoasWorkerInvoiceCreate as PessoasWorkerInvoiceCreate,
-    PessoasWorkerInvoicePayAction as PessoasWorkerInvoicePayAction,
-    PessoasWorkerInvoiceRead as PessoasWorkerInvoiceRead,
-    PessoasWorkerInvoiceTypeCreate as PessoasWorkerInvoiceTypeCreate,
-    PessoasWorkerInvoiceTypeRead as PessoasWorkerInvoiceTypeRead,
-    PessoasWorkerInvoiceTypeUpdate as PessoasWorkerInvoiceTypeUpdate,
-    PessoasWorkerInvoiceUpdate as PessoasWorkerInvoiceUpdate,
-    PessoasWorkerPersonOption as PessoasWorkerPersonOption,
-    PessoasWorkerRead as PessoasWorkerRead,
-    PessoasWorkersBootstrapResponse as PessoasWorkersBootstrapResponse,
-    PessoasWorkersKPIs as PessoasWorkersKPIs,
-    PessoasWorkerUpdate as PessoasWorkerUpdate,
-)
