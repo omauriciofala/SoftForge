@@ -86,6 +86,38 @@
         ".vite/",
         "coverage/"
       ]
+    },
+    {
+      "slug": "conversa",
+      "domain": "conversa.redepronta.com",
+      "dev_path": "/var/www/dev-conversa.redepronta.com",
+      "prod_path": "/var/www/conversa.redepronta.com",
+      "verify_cmd": "npm run typecheck && npm run lint && npm test && npm run build",
+      "health_url": "https://conversa.redepronta.com/",
+      "obsidian_project": "conversa.redepronta.com",
+      "tag_prefix": "v",
+      "min_version": "v2.0.0",
+      "diff_excludes": [
+        ".git/",
+        ".env*",
+        "*.bak*",
+        ".softforge-gate",
+        "AGENTS.md",
+        "node_modules/",
+        "dist/",
+        ".vite/",
+        "coverage/"
+      ],
+      "rsync_excludes": [
+        ".git/",
+        ".env*",
+        "*.bak*",
+        ".softforge-gate",
+        "AGENTS.md",
+        "node_modules/",
+        ".vite/",
+        "coverage/"
+      ]
     }
   ]
 }
