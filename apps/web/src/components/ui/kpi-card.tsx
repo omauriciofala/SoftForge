@@ -25,9 +25,14 @@ export const KpiCard: React.FC<KpiCardProps> = ({
   variant = "default",
   subtitle,
   className,
+  ...rest
 }) => {
+  const sfAttrs = Object.fromEntries(
+    Object.entries(rest as Record<string, unknown>).filter(([k]) => k.startsWith("data-sf-"))
+  );
   return (
     <div
+      {...sfAttrs}
       className={cn(
         "flex items-center justify-between rounded-lg border border-border bg-card px-4 py-3 shadow-2xs",
         className
@@ -68,7 +73,11 @@ export const KpiGrid: React.FC<KpiGridProps> = ({
   children,
   cols = 4,
   className,
+  ...rest
 }) => {
+  const sfAttrs = Object.fromEntries(
+    Object.entries(rest as Record<string, unknown>).filter(([k]) => k.startsWith("data-sf-"))
+  );
   const colsClass =
     cols === 2
       ? "sm:grid-cols-2"
@@ -78,7 +87,7 @@ export const KpiGrid: React.FC<KpiGridProps> = ({
           ? "sm:grid-cols-2 lg:grid-cols-5"
           : "sm:grid-cols-2 lg:grid-cols-4";
   return (
-    <div className={cn("grid grid-cols-1 gap-3", colsClass, className)}>
+    <div {...sfAttrs} className={cn("grid grid-cols-1 gap-3", colsClass, className)}>
       {children}
     </div>
   );

@@ -68,6 +68,7 @@ import {
 // Icones oficiais do Tabler (layout shell)
 import {
   IconBook,
+  IconBrush,
   IconChevronDown,
   IconChevronRight,
   IconCode,
@@ -112,6 +113,27 @@ const LazyVoiceCallsGlobalOverlay =
     ? React.lazy(() =>
         Object.values(voiceCallsOverlayModules)[0]().then((m) => ({
           default: m.VoiceCallsGlobalOverlay,
+        }))
+      )
+    : null;
+
+const designModeModules =
+  typeof __SF_DESIGN_MODE__ !== "undefined" && __SF_DESIGN_MODE__
+    ? import.meta.glob<{
+        DesignModeRoot: React.ComponentType<{
+          active: boolean;
+          onClose: () => void;
+        }>;
+      }>("../design_mode/DesignModeProvider.tsx")
+    : {};
+
+const LazyDesignModeRoot =
+  typeof __SF_DESIGN_MODE__ !== "undefined" &&
+  __SF_DESIGN_MODE__ &&
+  Object.keys(designModeModules).length > 0
+    ? React.lazy(() =>
+        Object.values(designModeModules)[0]().then((m) => ({
+          default: m.DesignModeRoot,
         }))
       )
     : null;
@@ -511,6 +533,8 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
   const [hasOpenedQuickShare, setHasOpenedQuickShare] = useState(false);
   const [isAgentDrawerOpen, setIsAgentDrawerOpen] = useState(false);
   const [hasOpenedAgentDrawer, setHasOpenedAgentDrawer] = useState(false);
+  const [isDesignModeOpen, setIsDesignModeOpen] = useState(false);
+  const [hasOpenedDesignMode, setHasOpenedDesignMode] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
     if (typeof window !== "undefined") {
       return localStorage.getItem(STORAGE_PRIMARY_COLLAPSED_KEY) === "1";
@@ -651,6 +675,35 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
     (activeFeature?.appId === "email" && activeFeature?.id !== "webmail_config");
 
   const isDevEnv = isDevelopmentEnvironment();
+  const canUseDesignMode =
+    typeof __SF_DESIGN_MODE__ !== "undefined" &&
+    __SF_DESIGN_MODE__ &&
+    Boolean(LazyDesignModeRoot) &&
+    isDevEnv &&
+    Boolean(
+      user?.is_superuser ||
+        activeWorkspace?.role === "owner" ||
+        activeWorkspace?.role === "admin"
+    );
+
+  useEffect(() => {
+    if (
+      typeof __SF_DESIGN_MODE__ === "undefined" ||
+      !__SF_DESIGN_MODE__ ||
+      !canUseDesignMode
+    ) {
+      return;
+    }
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.altKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === "d") {
+        e.preventDefault();
+        setHasOpenedDesignMode(true);
+        setIsDesignModeOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [canUseDesignMode]);
   const devEnvUrl = isDevEnv ? null : resolveDevelopmentEnvironmentUrl();
   const showHomeDevEnvLink =
     !isDevEnv &&
@@ -1675,6 +1728,31 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
                 </Button>
               )}
 
+            {/* Modo Design Direto na Tela (exclusivo dev-sf, zero bytes em produção) */}
+            {typeof __SF_DESIGN_MODE__ !== "undefined" &&
+              __SF_DESIGN_MODE__ &&
+              canUseDesignMode && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  data-testid="topbar-design-mode-btn"
+                  onClick={() => {
+                    setHasOpenedDesignMode(true);
+                    setIsDesignModeOpen((prev) => !prev);
+                  }}
+                  title="Modo Design (Alt + D)"
+                  aria-label="Modo Design"
+                  className={`h-8 w-8 p-0 bg-transparent ${
+                    isDesignModeOpen
+                      ? "text-primary bg-primary/15 ring-1 ring-primary/40"
+                      : "text-slate-700 hover:bg-orange-200/70 hover:text-slate-950"
+                  }`}
+                >
+                  <IconBrush size={17} stroke={1.7} />
+                </Button>
+              )}
+
             {/* Alternador Claro / Escuro */}
             <Button
               variant="ghost"
@@ -1827,6 +1905,19 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
           <LazyVoiceCallsGlobalOverlay />
         </React.Suspense>
       ) : null}
+      {typeof __SF_DESIGN_MODE__ !== "undefined" &&
+        __SF_DESIGN_MODE__ &&
+        LazyDesignModeRoot &&
+        canUseDesignMode &&
+        (hasOpenedDesignMode || isDesignModeOpen) && (
+          <React.Suspense fallback={null}>
+            <LazyDesignModeRoot
+              active={isDesignModeOpen}
+              onClose={() => setIsDesignModeOpen(false)}
+            />
+          </React.Suspense>
+        )}
+
       <ShellDrawerHost />
     </div>
     </ShellDrawerProvider>

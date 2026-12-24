@@ -1829,6 +1829,27 @@ class BridgeServer:
                     writer.close()
                 return
 
+            if cmd == "design_mode":
+                import importlib.util as _ilu
+
+                design_bridge_path = Path(__file__).resolve().parent / "sf-design-bridge.py"
+                spec = _ilu.spec_from_file_location("sf_design_bridge_mod", str(design_bridge_path))
+                if not spec or not spec.loader:
+                    writer.write(
+                        (json.dumps({"ok": False, "error": "sf-design-bridge.py ausente"}) + "\n").encode("utf-8")
+                    )
+                    await writer.drain()
+                    writer.close()
+                    return
+                mod = _ilu.module_from_spec(spec)
+                spec.loader.exec_module(mod)
+                loop = asyncio.get_running_loop()
+                resp = await loop.run_in_executor(None, mod.handle_design_request, req)
+                writer.write((json.dumps(resp, ensure_ascii=False) + "\n").encode("utf-8"))
+                await writer.drain()
+                writer.close()
+                return
+
             writer.write((json.dumps({"ok": False, "error": f"Unknown cmd: {cmd}"}) + "\n").encode("utf-8"))
             await writer.drain()
             writer.close()

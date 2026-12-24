@@ -6,9 +6,28 @@ export default defineConfig(({ mode }) => {
   const envDir = path.resolve(__dirname, "../../");
   const env = loadEnv(mode, envDir, "");
   const targetApi = env.VITE_API_BASE_URL || "http://127.0.0.1:8002";
+  const isDesignMode =
+    String(process.env.VITE_DESIGN_MODE ?? env.VITE_DESIGN_MODE ?? "")
+      .trim()
+      .toLowerCase() === "true";
 
   return {
-    plugins: [react()],
+    plugins: [
+      react(
+        isDesignMode
+          ? {
+              babel: {
+                plugins: [
+                  path.resolve(__dirname, "./build/babel-plugin-sf-design-loc.cjs"),
+                ],
+              },
+            }
+          : undefined
+      ),
+    ],
+    define: {
+      __SF_DESIGN_MODE__: JSON.stringify(isDesignMode),
+    },
     envDir,
     resolve: {
       alias: {
@@ -16,6 +35,8 @@ export default defineConfig(({ mode }) => {
       },
     },
     build: {
+      minify: isDesignMode ? false : "esbuild",
+      reportCompressedSize: !isDesignMode,
       rollupOptions: {
         output: {
           manualChunks(id) {

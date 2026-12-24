@@ -70,10 +70,13 @@ services:
       SERVE_SPA: "true"
       WEB_DIST_DIR: "/app/web_dist"
       REPO_ROOT: "/var/repo/dev-sf.redepronta.com"
+      SOFTFORGE_DESIGN_BRIDGE_SOCKET: "/run/sf-design-bridge/design.sock"
     ports: !override
       - "127.0.0.1:3011:8000"
     volumes: !override
+      - ./apps/web/dist:/app/web_dist:ro
       - ./themes:/app/themes:ro
+      - /home/mol/.cache/sf-design-bridge:/run/sf-design-bridge
       - /var/repo/dev-sf.redepronta.com/uploads:/app/uploads
       - /var/repo/dev-sf.redepronta.com:/var/repo/dev-sf.redepronta.com
     networks:

@@ -23,6 +23,7 @@ export interface SearchableSelectProps {
   disabled?: boolean;
   className?: string;
   triggerClassName?: string;
+  [key: `data-sf-${string}`]: string | undefined;
 }
 
 export const SearchableSelect: React.FC<SearchableSelectProps> = ({
@@ -39,7 +40,14 @@ export const SearchableSelect: React.FC<SearchableSelectProps> = ({
   disabled = false,
   className,
   triggerClassName,
+  ...rest
 }) => {
+  const sfAttrs: Record<string, string | undefined> = {};
+  for (const [k, v] of Object.entries(rest)) {
+    if (k.startsWith("data-sf-")) {
+      sfAttrs[k] = v;
+    }
+  }
   const [open, setOpen] = React.useState(false);
   const [query, setQuery] = React.useState("");
   const containerRef = React.useRef<HTMLDivElement | null>(null);
@@ -92,7 +100,7 @@ export const SearchableSelect: React.FC<SearchableSelectProps> = ({
   }, [open]);
 
   return (
-    <div ref={containerRef} className={cn("relative w-full", className)}>
+    <div ref={containerRef} {...sfAttrs} className={cn("relative w-full", className)}>
       <div
         role="combobox"
         data-sf-filter-control="searchable-select"
