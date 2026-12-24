@@ -3,7 +3,7 @@ from __future__ import annotations
 import uuid
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, File, Query, Request, Response, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, Query, Request, Response, UploadFile, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.database import get_db
@@ -86,6 +86,39 @@ from src.slices.rdo.diario_service import (
     upsert_diario,
 )
 from src.slices.rdo.excel_exporter import exportar_diario_excel
+from src.slices.rdo.fotos_service import (
+    atualizar_evidencia,
+    atualizar_fotos_lote,
+    auto_organizar_fotos_obra,
+    listar_fotos_obra,
+    obter_midia_evidencia,
+    upload_foto_obra,
+)
+from src.slices.rdo.mesa_service import (
+    aprovar_elemento_mesa,
+    atualizar_elemento_mesa,
+    calcular_relatorio_financeiro_mesa,
+    criar_elemento_mesa,
+    deletar_elemento_mesa,
+    exportar_elementos_pendentes_txt,
+    importar_elementos_lote,
+    listar_elementos_mesa,
+    listar_pendencias_mesa,
+    listar_servicos_executados_mesa,
+    obter_erp_overview,
+    reprovar_elemento_mesa,
+)
+from src.slices.rdo.pdf_exporter import (
+    gerar_pdf_mesa_recusados,
+    gerar_pdf_mesa_servicos,
+    gerar_pdf_relatorio_financeiro,
+    gerar_pdf_relatorio_fotografico,
+)
+from src.slices.rdo.prestador_service import (
+    atualizar_evidencia_prestador,
+    listar_evidencias_prestador,
+    upload_evidencia_prestador,
+)
 from src.slices.rdo.schemas import (
     RdoAuthResponse,
     RdoDeleteResponse,
@@ -94,6 +127,9 @@ from src.slices.rdo.schemas import (
     RdoDiarioUpsertRequest,
     RdoDocumentoFiscalCreate,
     RdoDocumentoFiscalRead,
+    RdoEvidenciaUpdateRequest,
+    RdoFotosAutoOrganizarRequest,
+    RdoFotosLoteRequest,
     RdoKitFusaoCreate,
     RdoKitFusaoRead,
     RdoKitFusaoUpdate,
@@ -113,6 +149,11 @@ from src.slices.rdo.schemas import (
     RdoMensalCreate,
     RdoMensalRead,
     RdoMeResponse,
+    RdoMesaElementoAprovarRequest,
+    RdoMesaElementoCreate,
+    RdoMesaElementoReprovarRequest,
+    RdoMesaElementosLoteRequest,
+    RdoMesaElementoUpdate,
     RdoMovimentacaoRead,
     RdoObraCreate,
     RdoObraRead,
@@ -126,6 +167,7 @@ from src.slices.rdo.schemas import (
     RdoPessoaGrupoItem,
     RdoPessoaRead,
     RdoPessoaUpdate,
+    RdoPrestadorEvidenciaUpdateRequest,
     RdoPrestadorMeResponse,
     RdoServicoGradeCreate,
     RdoServicoGradeMateriaisUpdate,
@@ -134,6 +176,7 @@ from src.slices.rdo.schemas import (
     RdoServicoMestreCreate,
     RdoServicoMestreRead,
     RdoServicoMestreUpdate,
+    RdoSincronizarWhatsappRequest,
     RdoTipoCaboCreate,
     RdoTipoCaboRead,
     RdoTipoCaboUpdate,
@@ -142,6 +185,7 @@ from src.slices.rdo.schemas import (
     RdoUsuarioUpdate,
     RdoWhatsappGrupoOption,
 )
+from src.slices.rdo.whatsapp_ingest import sincronizar_whatsapp_obra
 
 router = APIRouter(prefix="/rdo", tags=["RDO"])
 
@@ -1242,3 +1286,741 @@ async def rdo_list_cgm_movimentacoes(
         painel_item_id=painel_item_id,
         documento_fiscal_id=documento_fiscal_id,
     )
+
+
+# =============================================================================
+# ONDA 4 — MESA DE CONFERÊNCIA (ELEMENTOS, SERVIÇOS, PENDÊNCIAS, FINANCEIRO)
+# =============================================================================
+
+
+@router.get(
+    "/obras/{obra_id}/mesa/elementos",
+    summary="Lista elementos da MESA com conciliação, datas RDO/evidência, prestadores e KPIs",
+)
+async def rdo_mesa_list_elementos(
+    obra_id: uuid.UUID,
+    ctx: Annotated[RdoActorContext, Depends(require_rdo_staff)],
+    session: Annotated[AsyncSession, Depends(get_db)],
+    tipo: str | None = Query(default=None),
+    status_filtro: str | None = Query(default=None, alias="status"),
+    rdo_status: str | None = Query(default=None),
+    pop: str | None = Query(default=None),
+    area: str | None = Query(default=None),
+    porta: str | None = Query(default=None),
+    prestador_id: str | None = Query(default=None),
+    busca: str | None = Query(default=None),
+) -> dict[str, Any]:
+    return await listar_elementos_mesa(
+        session,
+        ctx.workspace.id,
+        obra_id,
+        tipo=tipo,
+        status=status_filtro,
+        rdo_status=rdo_status,
+        pop=pop,
+        area=area,
+        porta=porta,
+        prestador_id=prestador_id,
+        busca=busca,
+    )
+
+
+@router.post(
+    "/obras/{obra_id}/mesa/elementos",
+    status_code=status.HTTP_201_CREATED,
+    summary="Cadastra elemento de projeto na MESA",
+)
+async def rdo_mesa_create_elemento(
+    obra_id: uuid.UUID,
+    body: RdoMesaElementoCreate,
+    ctx: Annotated[RdoActorContext, Depends(require_rdo_staff)],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> dict[str, Any]:
+    result = await criar_elemento_mesa(
+        session,
+        ctx.workspace.id,
+        obra_id,
+        codigo=body.codigo,
+        tipo=body.tipo,
+        observacao=body.observacao,
+        qtd_fusoes=body.qtd_fusoes,
+    )
+    await session.commit()
+    return result
+
+
+@router.post(
+    "/obras/{obra_id}/mesa/elementos/lote",
+    status_code=status.HTTP_201_CREATED,
+    summary="Importa elementos em lote (CODIGO;FUSOES ou TAB)",
+)
+async def rdo_mesa_import_elementos_lote(
+    obra_id: uuid.UUID,
+    body: RdoMesaElementosLoteRequest,
+    ctx: Annotated[RdoActorContext, Depends(require_rdo_staff)],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> dict[str, Any]:
+    result = await importar_elementos_lote(
+        session,
+        ctx.workspace.id,
+        obra_id,
+        texto=body.texto,
+        tipo=body.tipo,
+        observacao=body.observacao,
+        ignorar_duplicados=body.ignorar_duplicados,
+    )
+    await session.commit()
+    return result
+
+
+@router.get(
+    "/obras/{obra_id}/mesa/elementos/exportar-pendentes",
+    summary="Exporta relatório .txt de elementos pendentes e reprovados da MESA",
+)
+async def rdo_mesa_exportar_pendentes(
+    obra_id: uuid.UUID,
+    ctx: Annotated[RdoActorContext, Depends(require_rdo_staff)],
+    session: Annotated[AsyncSession, Depends(get_db)],
+    tipo: str | None = Query(default=None),
+    pop: str | None = Query(default=None),
+    area: str | None = Query(default=None),
+    porta: str | None = Query(default=None),
+    prestador_id: str | None = Query(default=None),
+) -> Response:
+    content, filename = await exportar_elementos_pendentes_txt(
+        session,
+        ctx.workspace.id,
+        obra_id,
+        tipo=tipo,
+        pop=pop,
+        area=area,
+        porta=porta,
+        prestador_id=prestador_id,
+    )
+    return Response(
+        content=content,
+        media_type="text/plain; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@router.put(
+    "/obras/{obra_id}/mesa/elementos/{elemento_id}",
+    summary="Atualiza código, tipo, observação e fusões de um elemento da MESA",
+)
+async def rdo_mesa_update_elemento(
+    obra_id: uuid.UUID,
+    elemento_id: uuid.UUID,
+    body: RdoMesaElementoUpdate,
+    ctx: Annotated[RdoActorContext, Depends(require_rdo_staff)],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> dict[str, Any]:
+    result = await atualizar_elemento_mesa(
+        session,
+        ctx.workspace.id,
+        obra_id,
+        elemento_id,
+        codigo=body.codigo,
+        tipo=body.tipo,
+        observacao=body.observacao,
+        qtd_fusoes=body.qtd_fusoes,
+        fields_set=set(body.model_fields_set),
+    )
+    await session.commit()
+    return result
+
+
+@router.delete(
+    "/obras/{obra_id}/mesa/elementos/{elemento_id}",
+    summary="Remove um elemento cadastrado da MESA",
+)
+async def rdo_mesa_delete_elemento(
+    obra_id: uuid.UUID,
+    elemento_id: uuid.UUID,
+    ctx: Annotated[RdoActorContext, Depends(require_rdo_staff)],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> dict[str, Any]:
+    result = await deletar_elemento_mesa(session, ctx.workspace.id, obra_id, elemento_id)
+    await session.commit()
+    return result
+
+
+@router.post(
+    "/obras/{obra_id}/mesa/elementos/{elemento_id}/aprovar",
+    summary="Aprova elemento na MESA (ou move para faturado/conciliado)",
+)
+async def rdo_mesa_aprovar_elemento(
+    obra_id: uuid.UUID,
+    elemento_id: uuid.UUID,
+    ctx: Annotated[RdoActorContext, Depends(require_rdo_staff)],
+    session: Annotated[AsyncSession, Depends(get_db)],
+    body: RdoMesaElementoAprovarRequest | None = None,
+) -> dict[str, Any]:
+    result = await aprovar_elemento_mesa(
+        session,
+        ctx.workspace.id,
+        obra_id,
+        elemento_id,
+        status_destino=body.status if body is not None else "aprovado",
+    )
+    await session.commit()
+    return result
+
+
+@router.post(
+    "/obras/{obra_id}/mesa/elementos/{elemento_id}/reprovar",
+    summary="Reprova elemento na MESA (v1.0.59: oculta fotos, retira do RDO/KPI, grava histórico e data de corte)",
+)
+async def rdo_mesa_reprovar_elemento(
+    obra_id: uuid.UUID,
+    elemento_id: uuid.UUID,
+    body: RdoMesaElementoReprovarRequest,
+    ctx: Annotated[RdoActorContext, Depends(require_rdo_staff)],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> dict[str, Any]:
+    result = await reprovar_elemento_mesa(
+        session,
+        ctx.workspace.id,
+        obra_id,
+        elemento_id,
+        motivo=body.motivo,
+        tipo_pendencia=body.tipo_pendencia,
+        usuario_nome=ctx.user.full_name or ctx.user.email,
+    )
+    await session.commit()
+    return result
+
+
+@router.get(
+    "/obras/{obra_id}/mesa/servicos",
+    summary="Lista serviços executados na MESA (Lançamento e Fusão) com filtros por prestador e período",
+)
+async def rdo_mesa_list_servicos(
+    obra_id: uuid.UUID,
+    ctx: Annotated[RdoActorContext, Depends(require_rdo_staff)],
+    session: Annotated[AsyncSession, Depends(get_db)],
+    rdo_mensal_id: uuid.UUID | None = Query(default=None),
+    prestador_id: str | None = Query(default=None),
+    data_inicio: str | None = Query(default=None),
+    data_fim: str | None = Query(default=None),
+) -> dict[str, Any]:
+    return await listar_servicos_executados_mesa(
+        session,
+        ctx.workspace.id,
+        obra_id,
+        rdo_mensal_id=rdo_mensal_id,
+        prestador_id=prestador_id,
+        data_inicio=data_inicio,
+        data_fim=data_fim,
+    )
+
+
+@router.get(
+    "/obras/{obra_id}/mesa/pendencias",
+    summary="Lista pendências da MESA (TODAS | ABERTAS | RESOLVIDAS)",
+)
+async def rdo_mesa_list_pendencias(
+    obra_id: uuid.UUID,
+    ctx: Annotated[RdoActorContext, Depends(require_rdo_staff)],
+    session: Annotated[AsyncSession, Depends(get_db)],
+    status_filtro: str | None = Query(default="TODAS", alias="status"),
+    tipo_pendencia: str | None = Query(default=None),
+    prestador_id: str | None = Query(default=None),
+    busca: str | None = Query(default=None),
+) -> dict[str, Any]:
+    return await listar_pendencias_mesa(
+        session,
+        ctx.workspace.id,
+        obra_id,
+        prestador_id=prestador_id,
+        tipo_pendencia=tipo_pendencia,
+        status=status_filtro,
+        busca=busca,
+    )
+
+
+@router.get(
+    "/obras/{obra_id}/mesa/relatorio-financeiro",
+    summary="Calcula fechamento financeiro da MESA em JSON (estritamente admin)",
+)
+async def rdo_mesa_relatorio_financeiro_json(
+    obra_id: uuid.UUID,
+    ctx: Annotated[RdoActorContext, Depends(require_rdo_admin)],
+    session: Annotated[AsyncSession, Depends(get_db)],
+    rdo_mensal_id: uuid.UUID | None = Query(default=None),
+    prestador_id: str | None = Query(default=None),
+    tipo: str | None = Query(default=None),
+    codigo_lpu: str | None = Query(default=None),
+    data_inicio: str | None = Query(default=None),
+    data_fim: str | None = Query(default=None),
+) -> dict[str, Any]:
+    return await calcular_relatorio_financeiro_mesa(
+        session,
+        obra_id,
+        prestador_id=prestador_id,
+        data_inicio=data_inicio,
+        data_fim=data_fim,
+        codigo_lpu=codigo_lpu,
+        workspace_id=ctx.workspace.id,
+        rdo_mensal_id=rdo_mensal_id,
+        tipo=tipo,
+    )
+
+
+# =============================================================================
+# ONDA 4 — 4 RELATÓRIOS PDF (REPORTLAB PURO + PILLOW)
+# =============================================================================
+
+
+@router.get(
+    "/obras/{obra_id}/relatorio-fotografico/pdf",
+    summary="Gera PDF A4 Retrato do Relatório Fotográfico de Evidências (ReportLab)",
+)
+async def rdo_exportar_relatorio_fotografico_pdf(
+    obra_id: uuid.UUID,
+    ctx: Annotated[RdoActorContext, Depends(require_rdo_staff)],
+    session: Annotated[AsyncSession, Depends(get_db)],
+    secao: str | None = Query(default=None),
+    elementos: list[str] | None = Query(default=None),
+    prestador_id: str | None = Query(default=None),
+    rdo_mensal_id: uuid.UUID | None = Query(default=None),
+    data_inicio: str | None = Query(default=None),
+    data_fim: str | None = Query(default=None),
+    incluir_ocultas: bool = Query(default=False),
+    fotos_por_pagina: int = Query(default=4),
+    ordenacao: str = Query(default="data_asc"),
+    mostrar_prestador: bool = Query(default=True),
+    mostrar_legenda: bool = Query(default=True),
+) -> Response:
+    pdf_bytes, filename = await gerar_pdf_relatorio_fotografico(
+        session,
+        ctx.workspace.id,
+        obra_id,
+        secao=secao,
+        elementos=elementos,
+        prestador_id=prestador_id,
+        rdo_mensal_id=rdo_mensal_id,
+        data_inicio=data_inicio,
+        data_fim=data_fim,
+        incluir_ocultas=incluir_ocultas,
+        fotos_por_pagina=fotos_por_pagina,
+        ordenacao=ordenacao,
+        mostrar_prestador=mostrar_prestador,
+        mostrar_legenda=mostrar_legenda,
+    )
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@router.get(
+    "/obras/{obra_id}/mesa/servicos/pdf",
+    summary="Gera PDF A4 Retrato de Serviços Executados da MESA (ReportLab)",
+)
+async def rdo_exportar_mesa_servicos_pdf(
+    obra_id: uuid.UUID,
+    ctx: Annotated[RdoActorContext, Depends(require_rdo_staff)],
+    session: Annotated[AsyncSession, Depends(get_db)],
+    rdo_mensal_id: uuid.UUID | None = Query(default=None),
+    prestador_id: str | None = Query(default=None),
+    tipo: str | None = Query(default=None),
+    codigo_lpu: str | None = Query(default=None),
+    data_inicio: str | None = Query(default=None),
+    data_fim: str | None = Query(default=None),
+) -> Response:
+    pdf_bytes, filename = await gerar_pdf_mesa_servicos(
+        session,
+        ctx.workspace.id,
+        obra_id,
+        rdo_mensal_id=rdo_mensal_id,
+        prestador_id=prestador_id,
+        tipo=tipo,
+        codigo_lpu=codigo_lpu,
+        data_inicio=data_inicio,
+        data_fim=data_fim,
+    )
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@router.get(
+    "/obras/{obra_id}/mesa/recusados/pdf",
+    summary="Gera PDF A4 Retrato de Elementos Recusados da MESA (ReportLab)",
+)
+async def rdo_exportar_mesa_recusados_pdf(
+    obra_id: uuid.UUID,
+    ctx: Annotated[RdoActorContext, Depends(require_rdo_staff)],
+    session: Annotated[AsyncSession, Depends(get_db)],
+    prestador_id: str | None = Query(default=None),
+    incluir_fotos: bool = Query(default=True),
+) -> Response:
+    pdf_bytes, filename = await gerar_pdf_mesa_recusados(
+        session,
+        ctx.workspace.id,
+        obra_id,
+        prestador_id=prestador_id,
+        incluir_fotos=incluir_fotos,
+    )
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@router.get(
+    "/obras/{obra_id}/mesa/relatorio-financeiro/pdf",
+    summary="Gera PDF A4 Retrato do Relatório Financeiro da MESA (estritamente admin)",
+)
+async def rdo_exportar_relatorio_financeiro_pdf(
+    obra_id: uuid.UUID,
+    ctx: Annotated[RdoActorContext, Depends(require_rdo_admin)],
+    session: Annotated[AsyncSession, Depends(get_db)],
+    rdo_mensal_id: uuid.UUID | None = Query(default=None),
+    prestador_id: str | None = Query(default=None),
+    tipo: str | None = Query(default=None),
+    codigo_lpu: str | None = Query(default=None),
+    data_inicio: str | None = Query(default=None),
+    data_fim: str | None = Query(default=None),
+) -> Response:
+    pdf_bytes, filename = await gerar_pdf_relatorio_financeiro(
+        session,
+        ctx.workspace.id,
+        obra_id,
+        rdo_mensal_id=rdo_mensal_id,
+        prestador_id=prestador_id,
+        tipo=tipo,
+        codigo_lpu=codigo_lpu,
+        data_inicio=data_inicio,
+        data_fim=data_fim,
+    )
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+# =============================================================================
+# ONDA 4 — FOTOS / EVIDÊNCIAS, STREAMING DE MÍDIA E SINCRONIZAÇÃO WHATSAPP
+# =============================================================================
+
+
+@router.get(
+    "/obras/{obra_id}/fotos",
+    summary="Lista evidências fotográficas da obra com busca #legacy_id, filtros e paginação",
+)
+async def rdo_list_fotos(
+    obra_id: uuid.UUID,
+    ctx: Annotated[RdoActorContext, Depends(require_rdo_staff)],
+    session: Annotated[AsyncSession, Depends(get_db)],
+    data: str | None = Query(default=None),
+    rdo_mensal_id: uuid.UUID | None = Query(default=None),
+    busca: str | None = Query(default=None),
+    elemento: str | None = Query(default=None),
+    secao: str | None = Query(default=None),
+    prestador_id: str | None = Query(default=None),
+    origem: str | None = Query(default=None),
+    incluir_relatorio: bool | None = Query(default=None),
+    lixeira: bool = Query(default=False),
+    limit: int = Query(default=200, ge=1, le=2500),
+    offset: int = Query(default=0, ge=0),
+) -> dict[str, Any]:
+    return await listar_fotos_obra(
+        session,
+        ctx.workspace.id,
+        obra_id,
+        data=data,
+        rdo_mensal_id=rdo_mensal_id,
+        busca=busca,
+        elemento=elemento,
+        secao=secao,
+        prestador_id=prestador_id,
+        origem=origem,
+        incluir_relatorio=incluir_relatorio,
+        lixeira=lixeira,
+        limit=limit,
+        offset=offset,
+    )
+
+
+@router.post(
+    "/obras/{obra_id}/fotos/upload",
+    status_code=status.HTTP_201_CREATED,
+    summary="Upload de foto deduplicado por SHA-256 no Storage central (ARQ-XXXX) + auto-cadastro MESA",
+)
+async def rdo_upload_foto(
+    obra_id: uuid.UUID,
+    ctx: Annotated[RdoActorContext, Depends(require_rdo_staff)],
+    session: Annotated[AsyncSession, Depends(get_db)],
+    file: UploadFile = File(...),
+    secao: str = Form("lancamento"),
+    data_msg: str | None = Form(None),
+    hora_msg: str | None = Form(None),
+    legenda: str = Form(""),
+    elemento: str | None = Form(None),
+    nome_elemento: str | None = Form(None),
+    lote: str | None = Form(None),
+    funcao_bobina: str | None = Form(None),
+    metro: float | None = Form(None),
+    qtd_fusoes: int | None = Form(None),
+    prestador_profile_id: uuid.UUID | None = Form(None),
+    incluir_relatorio: bool = Form(True),
+) -> dict[str, Any]:
+    raw_bytes = await file.read()
+    result = await upload_foto_obra(
+        session,
+        ctx.workspace.id,
+        obra_id,
+        filename=file.filename or "foto.jpg",
+        raw_bytes=raw_bytes,
+        uploader_user_id=ctx.user.id,
+        secao=secao,
+        data_msg=data_msg,
+        hora_msg=hora_msg,
+        legenda=legenda,
+        elemento=elemento,
+        nome_elemento=nome_elemento,
+        lote=lote,
+        funcao_bobina=funcao_bobina,
+        metro=metro,
+        qtd_fusoes=qtd_fusoes,
+        prestador_profile_id=prestador_profile_id,
+        incluir_relatorio=incluir_relatorio,
+    )
+    await session.commit()
+    return result
+
+
+@router.post(
+    "/obras/{obra_id}/fotos/lote",
+    summary="Atualiza lote de fotos aplicando regra estrita de data de corte da reprovação",
+)
+async def rdo_fotos_lote(
+    obra_id: uuid.UUID,
+    body: RdoFotosLoteRequest,
+    ctx: Annotated[RdoActorContext, Depends(require_rdo_staff)],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> dict[str, Any]:
+    result = await atualizar_fotos_lote(
+        session,
+        ctx.workspace.id,
+        obra_id,
+        ids=body.ids,
+        payload=body.model_dump(),
+        fields_set=set(body.model_fields_set),
+    )
+    await session.commit()
+    return result
+
+
+@router.post(
+    "/obras/{obra_id}/fotos/auto-organizar",
+    summary="Reordena fotos por CEOLR -> CEOSP -> CTO preservando nomes com barra `/`",
+)
+async def rdo_fotos_auto_organizar(
+    obra_id: uuid.UUID,
+    ctx: Annotated[RdoActorContext, Depends(require_rdo_staff)],
+    session: Annotated[AsyncSession, Depends(get_db)],
+    body: RdoFotosAutoOrganizarRequest | None = None,
+) -> dict[str, Any]:
+    req = body or RdoFotosAutoOrganizarRequest()
+    result = await auto_organizar_fotos_obra(
+        session,
+        ctx.workspace.id,
+        obra_id,
+        data=req.data,
+        rdo_mensal_id=req.rdo_mensal_id,
+        secao=req.secao,
+    )
+    await session.commit()
+    return result
+
+
+@router.post(
+    "/obras/{obra_id}/fotos/sincronizar-whatsapp",
+    summary="Sincroniza mídias dos grupos WhatsApp vinculados lendo somente o banco local",
+)
+async def rdo_fotos_sincronizar_whatsapp(
+    obra_id: uuid.UUID,
+    ctx: Annotated[RdoActorContext, Depends(require_rdo_staff)],
+    session: Annotated[AsyncSession, Depends(get_db)],
+    body: RdoSincronizarWhatsappRequest | None = None,
+) -> dict[str, Any]:
+    req = body or RdoSincronizarWhatsappRequest()
+    result = await sincronizar_whatsapp_obra(
+        session,
+        ctx.workspace.id,
+        obra_id,
+        data_inicio=req.data_inicio,
+        data_fim=req.data_fim,
+        limit=req.limit,
+    )
+    await session.commit()
+    return result
+
+
+@router.get(
+    "/evidencias/{evidencia_id}/media",
+    summary="Serve imagem original ou miniatura WebP/JPEG via Pillow (Staff ou Prestador dono)",
+)
+async def rdo_get_evidencia_media(
+    evidencia_id: uuid.UUID,
+    request: Request,
+    ctx: Annotated[RdoActorContext, Depends(require_rdo_prestador_or_staff)],
+    session: Annotated[AsyncSession, Depends(get_db)],
+    thumb: int = Query(default=0, ge=0, le=1),
+) -> Response:
+    media = await obter_midia_evidencia(
+        session,
+        ctx,
+        evidencia_id,
+        thumb=bool(thumb),
+        if_none_match=request.headers.get("if-none-match"),
+    )
+    headers = {
+        "ETag": media["etag"],
+        "Cache-Control": media["cache_control"],
+    }
+    if media["not_modified"]:
+        return Response(status_code=status.HTTP_304_NOT_MODIFIED, headers=headers)
+    return Response(
+        content=media["content"],
+        media_type=media["media_type"],
+        headers=headers,
+    )
+
+
+@router.put(
+    "/evidencias/{evidencia_id}",
+    summary="Edita evidência fotográfica individual aplicando regra de data de corte da reprovação",
+)
+async def rdo_update_evidencia(
+    evidencia_id: uuid.UUID,
+    body: RdoEvidenciaUpdateRequest,
+    ctx: Annotated[RdoActorContext, Depends(require_rdo_staff)],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> dict[str, Any]:
+    result = await atualizar_evidencia(
+        session,
+        ctx.workspace.id,
+        evidencia_id,
+        payload=body.model_dump(),
+        fields_set=set(body.model_fields_set),
+    )
+    await session.commit()
+    return result
+
+
+# =============================================================================
+# ONDA 4 — PORTAL DO PRESTADOR (ZERO-MEMBER, OWNER-ONLY, SEM TARIFAS)
+# =============================================================================
+
+
+@router.get(
+    "/prestador/evidencias",
+    summary="Lista evidências do próprio prestador agrupadas por área sem expor tarifas",
+)
+async def rdo_prestador_list_evidencias(
+    ctx: Annotated[RdoActorContext, Depends(require_rdo_prestador_or_staff)],
+    session: Annotated[AsyncSession, Depends(get_db)],
+    obra_id: uuid.UUID | None = Query(default=None),
+    data_inicio: str | None = Query(default=None),
+    data_fim: str | None = Query(default=None),
+    area: str | None = Query(default=None),
+    q: str | None = Query(default=None),
+) -> dict[str, Any]:
+    return await listar_evidencias_prestador(
+        session,
+        ctx,
+        obra_id=obra_id,
+        data_inicio=data_inicio,
+        data_fim=data_fim,
+        area=area,
+        q=q,
+    )
+
+
+@router.put(
+    "/prestador/evidencias/{evidencia_id}",
+    summary="Atualiza evidência própria do prestador (owner-only + regra data_msg > data_corte)",
+)
+async def rdo_prestador_update_evidencia(
+    evidencia_id: uuid.UUID,
+    body: RdoPrestadorEvidenciaUpdateRequest,
+    ctx: Annotated[RdoActorContext, Depends(require_rdo_prestador_or_staff)],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> dict[str, Any]:
+    result = await atualizar_evidencia_prestador(
+        session,
+        ctx,
+        evidencia_id,
+        payload=body.model_dump(),
+        fields_set=set(body.model_fields_set),
+    )
+    await session.commit()
+    return result
+
+
+@router.post(
+    "/prestador/evidencias/upload",
+    status_code=status.HTTP_201_CREATED,
+    summary="Envia evidência fotográfica do próprio prestador (owner-only + liberação de reprovado)",
+)
+async def rdo_prestador_upload_evidencia(
+    ctx: Annotated[RdoActorContext, Depends(require_rdo_prestador_or_staff)],
+    session: Annotated[AsyncSession, Depends(get_db)],
+    obra_id: uuid.UUID = Form(...),
+    file: UploadFile = File(...),
+    secao: str = Form("fusao"),
+    data_msg: str | None = Form(None),
+    hora_msg: str | None = Form(None),
+    legenda: str = Form(""),
+    elemento: str | None = Form(None),
+    nome_elemento: str | None = Form(None),
+    lote: str | None = Form(None),
+    funcao_bobina: str | None = Form(None),
+    metro: float | None = Form(None),
+    qtd_fusoes: int | None = Form(None),
+) -> dict[str, Any]:
+    raw_bytes = await file.read()
+    result = await upload_evidencia_prestador(
+        session,
+        ctx,
+        obra_id=obra_id,
+        filename=file.filename or "foto.jpg",
+        raw_bytes=raw_bytes,
+        secao=secao,
+        data_msg=data_msg,
+        hora_msg=hora_msg,
+        legenda=legenda,
+        elemento=elemento,
+        nome_elemento=nome_elemento,
+        lote=lote,
+        funcao_bobina=funcao_bobina,
+        metro=metro,
+        qtd_fusoes=qtd_fusoes,
+    )
+    await session.commit()
+    return result
+
+
+# =============================================================================
+# ONDA 4 — VISÃO EXECUTIVA ERP (sf.redepronta.com/obras)
+# =============================================================================
+
+
+@router.get(
+    "/erp/overview",
+    summary="Visão executiva consolidada das obras RDO para o App Interno ERP",
+)
+async def rdo_erp_overview(
+    ctx: Annotated[RdoActorContext, Depends(require_rdo_staff)],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> dict[str, Any]:
+    return await obter_erp_overview(session, ctx.workspace.id, ctx.workspace.slug)
