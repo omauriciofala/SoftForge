@@ -1,6 +1,9 @@
+import os
 import uuid
 from typing import Any, Protocol
 
+from src.config import settings
+from src.core.errors import AppException
 from src.slices.billing.models import PaymentInvoice, PaymentMethod
 
 
@@ -26,8 +29,13 @@ class MercadoPagoGateway:
     """
 
     def __init__(self, access_token: str | None = None) -> None:
-        self.access_token = access_token
-        self.is_live = bool(access_token and not access_token.startswith("TEST-MOCK"))
+        resolved = (
+            access_token
+            if access_token is not None
+            else (os.environ.get("MERCADOPAGO_ACCESS_TOKEN") or None)
+        )
+        self.access_token = resolved
+        self.is_live = bool(resolved and not resolved.startswith("TEST-MOCK"))
 
     async def create_charge(
         self,
@@ -36,6 +44,12 @@ class MercadoPagoGateway:
         payer_cpf_cnpj: str | None = None,
     ) -> dict[str, Any]:
         if not self.is_live:
+            if settings.ENVIRONMENT == "production":
+                raise AppException(
+                    message="Gateway de pagamentos não configurado em ambiente de produção.",
+                    status_code=503,
+                    code="BILLING_GATEWAY_NOT_CONFIGURED",
+                )
             # Geração Mock offline determinística para dev e testes locais
             fake_payment_id = f"mp_mock_{uuid.uuid4().hex[:12]}"
             amount_reais = invoice.amount_cents / 100.0
@@ -63,7 +77,7 @@ class MercadoPagoGateway:
         # Em produção com Access Token:
         import httpx
 
-        async with httpx.AsyncClient() as client:
+        async with httpx.AsyncClient(timeout=15.0) as client:
             headers = {
                 "Authorization": f"Bearer {self.access_token}",
                 "Content-Type": "application/json",
@@ -98,11 +112,17 @@ class MercadoPagoGateway:
 
     async def fetch_payment_status(self, payment_id: str) -> dict[str, Any]:
         if not self.is_live:
+            if settings.ENVIRONMENT == "production":
+                raise AppException(
+                    message="Gateway de pagamentos não configurado em ambiente de produção.",
+                    status_code=503,
+                    code="BILLING_GATEWAY_NOT_CONFIGURED",
+                )
             return {"status": "approved", "id": payment_id}
 
         import httpx
 
-        async with httpx.AsyncClient() as client:
+        async with httpx.AsyncClient(timeout=15.0) as client:
             headers = {"Authorization": f"Bearer {self.access_token}"}
             resp = await client.get(f"https://api.mercadopago.com/v1/payments/{payment_id}", headers=headers)
             resp.raise_for_status()

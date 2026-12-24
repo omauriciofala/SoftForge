@@ -1,3 +1,4 @@
+import ipaddress
 from collections.abc import Callable
 from typing import Literal
 
@@ -7,15 +8,50 @@ from src.core.errors import RateLimitExceededException
 from src.core.ratelimit.limiter import get_rate_limiter
 from src.slices.apikeys.dependencies import get_current_api_key
 
+_TRUSTED_PROXY_NETWORKS = (
+    ipaddress.ip_network("127.0.0.0/8"),
+    ipaddress.ip_network("10.0.0.0/8"),
+    ipaddress.ip_network("172.16.0.0/12"),
+    ipaddress.ip_network("192.168.0.0/16"),
+    ipaddress.ip_network("::1/128"),
+    ipaddress.ip_network("fc00::/7"),
+)
+
+
+def _is_trusted_proxy(ip_str: str) -> bool:
+    clean = (ip_str or "").strip()
+    if not clean:
+        return False
+    if clean in ("testclient", "localhost"):
+        return True
+    try:
+        addr = ipaddress.ip_address(clean)
+    except ValueError:
+        return False
+    return any(addr in net for net in _TRUSTED_PROXY_NETWORKS)
+
 
 def get_client_ip(request: Request) -> str:
-    """Extrai o IP real do cliente considerando cabeçalhos de proxy reverso."""
+    """Extrai o IP real do cliente de forma resistente a spoofing de X-Forwarded-For."""
+    peer_host = request.client.host if (request.client and request.client.host) else "127.0.0.1"
     forwarded = request.headers.get("x-forwarded-for")
-    if forwarded:
-        return forwarded.split(",")[0].strip()
-    if request.client and request.client.host:
-        return request.client.host
-    return "127.0.0.1"
+    if forwarded and _is_trusted_proxy(peer_host):
+        valid_ips: list[str] = []
+        for raw_part in forwarded.split(","):
+            candidate = raw_part.strip()
+            if not candidate:
+                continue
+            try:
+                ipaddress.ip_address(candidate)
+            except ValueError:
+                continue
+            valid_ips.append(candidate)
+        for candidate in reversed(valid_ips):
+            if not _is_trusted_proxy(candidate):
+                return candidate
+        if valid_ips:
+            return valid_ips[-1]
+    return peer_host
 
 
 def check_rate_limit(

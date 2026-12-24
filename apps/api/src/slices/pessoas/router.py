@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.database import get_db
+from src.core.ratelimit import check_rate_limit
 from src.slices.audit.service import log_audit_event
 from src.slices.auth.dependencies import get_current_user
 from src.slices.auth.models import User
@@ -449,7 +450,13 @@ async def revoke_auto_cadastro_invite(
 # ====== ROTAS PÚBLICAS DE AUTO-CADASTRO EXTERNO (USO ÚNICO / 24H) ======
 
 
-@public_router.get("/{token}", response_model=PessoasPublicInviteInfo)
+@public_router.get(
+    "/{token}",
+    response_model=PessoasPublicInviteInfo,
+    dependencies=[
+        Depends(check_rate_limit(requests=30, window_seconds=60, by="ip", action="pessoas_auto_cadastro_info"))
+    ],
+)
 async def get_public_auto_cadastro_info(
     token: str,
     db: Annotated[AsyncSession, Depends(get_db)],
@@ -457,7 +464,13 @@ async def get_public_auto_cadastro_info(
     return await pessoas_service.get_public_invite_info(db, token)
 
 
-@public_router.post("/{token}", response_model=PessoasPublicRegistrationResponse)
+@public_router.post(
+    "/{token}",
+    response_model=PessoasPublicRegistrationResponse,
+    dependencies=[
+        Depends(check_rate_limit(requests=15, window_seconds=60, by="ip", action="pessoas_auto_cadastro_submit"))
+    ],
+)
 async def submit_public_auto_cadastro(
     token: str,
     payload: PessoasPublicRegistrationPayload,
@@ -466,7 +479,13 @@ async def submit_public_auto_cadastro(
     return await pessoas_service.submit_public_registration(db, token, payload)
 
 
-@public_router.get("/{token}/cnpj/{cnpj}", response_model=BrasilApiCnpjResponse)
+@public_router.get(
+    "/{token}/cnpj/{cnpj}",
+    response_model=BrasilApiCnpjResponse,
+    dependencies=[
+        Depends(check_rate_limit(requests=15, window_seconds=60, by="ip", action="pessoas_auto_cadastro_cnpj"))
+    ],
+)
 async def public_auto_cadastro_lookup_cnpj(
     token: str,
     cnpj: str,
@@ -476,7 +495,13 @@ async def public_auto_cadastro_lookup_cnpj(
     return await lookup_cnpj(cnpj)
 
 
-@public_router.get("/{token}/cep/{cep}", response_model=BrasilApiCepResponse)
+@public_router.get(
+    "/{token}/cep/{cep}",
+    response_model=BrasilApiCepResponse,
+    dependencies=[
+        Depends(check_rate_limit(requests=30, window_seconds=60, by="ip", action="pessoas_auto_cadastro_cep"))
+    ],
+)
 async def public_auto_cadastro_lookup_cep(
     token: str,
     cep: str,

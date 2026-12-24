@@ -7,10 +7,11 @@ import zlib
 import pytest
 from httpx import AsyncClient
 from PIL import Image
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.config import settings
+from src.slices.auth.models import User
 from src.slices.storage.core_io import resolve_local_storage_file_path
 from src.slices.storage.models import StoredFile
 
@@ -810,10 +811,11 @@ async def test_storage_spreadsheet_xlsx_preview_and_upload_preview(
 @pytest.mark.asyncio
 async def test_storage_server_repo_explorer_and_crud_operations(
     client: AsyncClient,
+    db_session: AsyncSession,
     tmp_path: pytest.TempPathFactory,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Valida navegação e operações completas (pasta, upload, texto, planilha, zip, rename, delete e proteção path traversal) em Servidor (repo)."""
+    """Valida restrição is_superuser e operações completas (pasta, upload, download streaming, texto, planilha, zip, rename, delete) em Servidor (repo)."""
     monkeypatch.setenv("STORAGE_SERVER_REPO_ROOT", str(tmp_path))
 
     email = f"repo_admin_{uuid.uuid4().hex[:6]}@softforge.com"
@@ -834,6 +836,23 @@ async def test_storage_server_repo_explorer_and_crud_operations(
     )
     ws_id = ws_resp.json()["id"]
 
+    # 0. Owner comum (não superuser) deve receber 403 Forbidden em /storage/repo/*
+    denied_exp = await client.get(
+        f"/api/v1/workspaces/{ws_id}/storage/repo/explorer",
+        headers=headers,
+    )
+    assert denied_exp.status_code == 403
+    denied_mk = await client.post(
+        f"/api/v1/workspaces/{ws_id}/storage/repo/folders",
+        json={"parent_path": "", "name": "bloqueado"},
+        headers=headers,
+    )
+    assert denied_mk.status_code == 403
+
+    # Promove a superuser da plataforma para validar CRUD completo
+    await db_session.execute(update(User).where(User.email == email).values(is_superuser=True))
+    await db_session.commit()
+
     # 1. Cria pasta em /var/repo/
     mk_resp = await client.post(
         f"/api/v1/workspaces/{ws_id}/storage/repo/folders",
@@ -843,7 +862,7 @@ async def test_storage_server_repo_explorer_and_crud_operations(
     assert mk_resp.status_code == 201
     assert mk_resp.json()["path"] == "dev-projeto"
 
-    # 2. Cria arquivo de texto dentro de dev-projeto
+    # 2. Cria arquivo de texto dentro de dev-projeto e valida download streaming (FileResponse)
     txt_save = await client.put(
         f"/api/v1/workspaces/{ws_id}/storage/repo/text",
         json={"path": "dev-projeto/README.md", "content": "# Repo Server Test"},
@@ -851,6 +870,13 @@ async def test_storage_server_repo_explorer_and_crud_operations(
     )
     assert txt_save.status_code == 200
     assert txt_save.json()["code"].startswith("REPO-")
+    dl_resp = await client.get(
+        f"/api/v1/workspaces/{ws_id}/storage/repo/download",
+        params={"path": "dev-projeto/README.md"},
+        headers=headers,
+    )
+    assert dl_resp.status_code == 200
+    assert dl_resp.text == "# Repo Server Test"
 
     # 3. Faz upload de planilha .xlsx para dev-projeto
     xlsx_bytes = _make_sample_xlsx_bytes()
@@ -1364,6 +1390,7 @@ async def test_quick_share_file_and_text_and_short_s_route(client: AsyncClient) 
 @pytest.mark.asyncio
 async def test_storage_repo_explorer_uses_configurable_repo_root(
     client: AsyncClient,
+    db_session: AsyncSession,
     tmp_path: pytest.TempPathFactory,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1377,6 +1404,8 @@ async def test_storage_repo_explorer_uses_configurable_repo_root(
         "/api/v1/auth/register",
         json={"email": email, "password": "Password123!", "full_name": "Repo Config"},
     )
+    await db_session.execute(update(User).where(User.email == email).values(is_superuser=True))
+    await db_session.commit()
     login_resp = await client.post(
         "/api/v1/auth/login",
         json={"email": email, "password": "Password123!"},
@@ -1607,6 +1636,117 @@ async def test_storage_folder_slug_generation_rename_and_explorer_lookup(
     )
     assert new_lookup.status_code == 200
     assert new_lookup.json()["current_folder"]["id"] == f1["id"]
+
+
+@pytest.mark.asyncio
+async def test_storage_file_read_enforces_allowed_modules_conversa_compat_and_suspension(
+    client: AsyncClient,
+    db_session: AsyncSession,
+) -> None:
+    """Valida _authorize_file_read com allowed_modules (compatível com Conversa 2G) e bloqueio de pessoa suspensa."""
+    from datetime import date
+
+    from src.slices.pessoas.models import PessoasPerson
+    from src.slices.workspaces.models import WorkspaceMember, WorkspaceRole
+
+    owner_email = f"st_own_{uuid.uuid4().hex[:6]}@softforge.com"
+    agent_email = f"st_conv_{uuid.uuid4().hex[:6]}@softforge.com"
+    for em in (owner_email, agent_email):
+        await client.post(
+            "/api/v1/auth/register",
+            json={"email": em, "password": "Password123!", "full_name": em},
+        )
+    owner_tok = (
+        await client.post(
+            "/api/v1/auth/login", json={"email": owner_email, "password": "Password123!"}
+        )
+    ).json()["access_token"]
+    agent_tok = (
+        await client.post(
+            "/api/v1/auth/login", json={"email": agent_email, "password": "Password123!"}
+        )
+    ).json()["access_token"]
+    owner_headers = {"Authorization": f"Bearer {owner_tok}"}
+    agent_headers = {"Authorization": f"Bearer {agent_tok}"}
+
+    ws_id = (
+        await client.post(
+            "/api/v1/workspaces",
+            json={"name": "Storage Mod WS", "slug": f"st-mod-{uuid.uuid4().hex[:6]}"},
+            headers=owner_headers,
+        )
+    ).json()["id"]
+
+    # Owner sobe 1 mídia de conversa (conversa_media) e 1 anexo de finanças (financas)
+    up_conv = await client.post(
+        f"/api/v1/workspaces/{ws_id}/storage/upload",
+        data={"scope": "module", "entity_type": "conversa_media"},
+        files={"file": ("audio.txt", b"conteudo-conversa", "text/plain")},
+        headers=owner_headers,
+    )
+    assert up_conv.status_code == 201
+    conv_file_id = up_conv.json()["id"]
+
+    up_fin = await client.post(
+        f"/api/v1/workspaces/{ws_id}/storage/upload",
+        data={"scope": "module", "entity_type": "financas"},
+        files={"file": ("dre.txt", b"conteudo-financas", "text/plain")},
+        headers=owner_headers,
+    )
+    assert up_fin.status_code == 201
+    fin_file_id = up_fin.json()["id"]
+
+    # Adiciona membro do satélite Conversa 2G com allowed_modules=["conversa"]
+    agent_user = (
+        await db_session.execute(select(User).where(User.email == agent_email))
+    ).scalar_one()
+    ws_uuid = uuid.UUID(ws_id)
+    db_session.add(
+        WorkspaceMember(
+            workspace_id=ws_uuid,
+            user_id=agent_user.id,
+            role=WorkspaceRole.MEMBER,
+            allowed_modules=["conversa"],
+        )
+    )
+    await db_session.commit()
+
+    # 1. Pode baixar mídia do módulo autorizado ("conversa_media" -> "conversa")
+    ok_conv = await client.get(
+        f"/api/v1/storage/files/{conv_file_id}/download",
+        headers=agent_headers,
+    )
+    assert ok_conv.status_code == 200
+    assert ok_conv.content == b"conteudo-conversa"
+
+    # 2. NÃO pode baixar arquivo de módulo não autorizado ("financas")
+    denied_fin = await client.get(
+        f"/api/v1/storage/files/{fin_file_id}/download",
+        headers=agent_headers,
+    )
+    assert denied_fin.status_code == 403
+
+    # 3. Se pessoa for suspensa (status="blocked"), perde acesso até às mídias de conversa
+    db_session.add(
+        PessoasPerson(
+            workspace_id=ws_uuid,
+            user_id=agent_user.id,
+            code=902,
+            name="ATENDENTE SUSPENSO",
+            slug=f"atend-susp-{uuid.uuid4().hex[:6]}",
+            person_type="PF",
+            status="blocked",
+            register_date=date.today(),
+            is_user=True,
+        )
+    )
+    await db_session.commit()
+
+    denied_susp = await client.get(
+        f"/api/v1/storage/files/{conv_file_id}/download",
+        headers=agent_headers,
+    )
+    assert denied_susp.status_code == 403
 
 
 

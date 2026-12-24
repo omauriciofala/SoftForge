@@ -4,15 +4,17 @@ import uuid
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, File, Form, Query, Request, Response, UploadFile, status
+from fastapi.responses import FileResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.database import get_db
 from src.core.errors import ForbiddenException, NotFoundException
+from src.core.ratelimit import check_rate_limit
 from src.slices.audit.service import log_audit_event
 from src.slices.auth.dependencies import get_current_user, get_optional_current_user
 from src.slices.auth.models import User
-from src.slices.storage.models import StoredFile
+from src.slices.storage.models import StorageFileModuleLink, StoredFile
 from src.slices.storage.schemas import (
     AvatarUploadResponse,
     StorageBatchActionRequest,
@@ -166,6 +168,17 @@ def _parse_person_links_form(raw_links: str | None) -> list[StorageFilePersonLin
         return None
 
 
+def _module_token_allowed(raw_key: str | None, norm_allowed: set[str]) -> bool:
+    token = str(raw_key or "").strip().lower()
+    if not token:
+        return False
+    hyphen = token.replace("_", "-")
+    if token in norm_allowed or hyphen in norm_allowed:
+        return True
+    prefix = hyphen.split("-", 1)[0]
+    return bool(prefix and prefix in norm_allowed)
+
+
 async def _authorize_file_read(
     session: AsyncSession,
     file: StoredFile,
@@ -177,19 +190,66 @@ async def _authorize_file_read(
     if not current_user:
         raise ForbiddenException(message="Acesso restrito a membros autorizados.")
     if file.workspace_id:
+        if current_user.is_superuser:
+            return
         membership_stmt = select(WorkspaceMember).where(
             WorkspaceMember.workspace_id == file.workspace_id,
             WorkspaceMember.user_id == current_user.id,
         )
         res = await session.execute(membership_stmt)
         member = res.scalar_one_or_none()
-        if not member and not current_user.is_superuser:
+        if not member:
             raise ForbiddenException(message="Você não possui autorização para baixar este arquivo.")
+
+        if member.role != WorkspaceRole.OWNER:
+            try:
+                from src.slices.pessoas.models import PessoasPerson
+            except ImportError:
+                PessoasPerson = None  # type: ignore[assignment,misc]
+
+            if PessoasPerson is not None:
+                person_row = (
+                    await session.execute(
+                        select(PessoasPerson.status, PessoasPerson.is_trashed).where(
+                            PessoasPerson.workspace_id == file.workspace_id,
+                            PessoasPerson.user_id == current_user.id,
+                        )
+                    )
+                ).first()
+                if person_row is not None:
+                    p_status, p_trashed = person_row
+                    if p_trashed or p_status in ("blocked", "inactive"):
+                        raise ForbiddenException(
+                            message="Seu acesso a este workspace está suspenso pois o cadastro em Pessoas encontra-se inativo ou bloqueado."
+                        )
+
+            from src.slices.workspaces.dependencies import normalize_allowed_modules
+
+            allowed_modules = normalize_allowed_modules(member.allowed_modules)
+            if allowed_modules is not None:
+                norm_allowed = {m.replace("_", "-") for m in allowed_modules} | set(allowed_modules)
+                has_storage_access = bool({"storage", "arquivos"} & norm_allowed)
+                is_uploader = file.uploaded_by_user_id == current_user.id
+                if not has_storage_access and not is_uploader:
+                    entity_ok = _module_token_allowed(file.entity_type, norm_allowed)
+                    if not entity_ok:
+                        link_keys = (
+                            await session.execute(
+                                select(StorageFileModuleLink.module_key).where(
+                                    StorageFileModuleLink.file_id == file.id,
+                                    StorageFileModuleLink.workspace_id == file.workspace_id,
+                                )
+                            )
+                        ).scalars().all()
+                        if not any(_module_token_allowed(mk, norm_allowed) for mk in link_keys):
+                            raise ForbiddenException(
+                                message="Acesso restrito aos módulos autorizados neste workspace."
+                            )
+
         if (
             file.scope == "personal"
             and file.uploaded_by_user_id != current_user.id
-            and not current_user.is_superuser
-            and (not member or member.role not in (WorkspaceRole.OWNER, WorkspaceRole.ADMIN))
+            and member.role not in (WorkspaceRole.OWNER, WorkspaceRole.ADMIN)
         ):
             raise ForbiddenException(message="Este arquivo pertence a uma pasta pessoal privada.")
     elif file.uploaded_by_user_id != current_user.id and not current_user.is_superuser:
@@ -811,6 +871,9 @@ async def revoke_share_endpoint(
     response_model=StoragePublicShareInfoResponse,
     summary="Consultar metadados públicos de um Link de Compartilhamento",
     description="Endpoint público que retorna nome do item, tamanho, validade e se exige senha antes do download.",
+    dependencies=[
+        Depends(check_rate_limit(requests=60, window_seconds=60, by="ip", action="storage_public_share"))
+    ],
 )
 async def get_public_share_metadata_endpoint(
     token: str,
@@ -823,6 +886,9 @@ async def get_public_share_metadata_endpoint(
     "/storage/share/{token}/download",
     summary="Baixar arquivo ou pasta (.ZIP) através de Link de Compartilhamento Público",
     description="Faz download direto do item compartilhado. Se protegido por senha, informe `?password=...`.",
+    dependencies=[
+        Depends(check_rate_limit(requests=60, window_seconds=60, by="ip", action="storage_public_share_download"))
+    ],
 )
 async def download_public_share_get_endpoint(
     token: str,
@@ -843,6 +909,9 @@ async def download_public_share_get_endpoint(
     "/storage/share/{token}/download",
     summary="Baixar arquivo ou pasta (.ZIP) via POST enviando senha no corpo",
     description="Permite baixar conteúdo de link protegido por senha sem expor a senha na query string.",
+    dependencies=[
+        Depends(check_rate_limit(requests=30, window_seconds=60, by="ip", action="storage_public_share_post"))
+    ],
 )
 async def download_public_share_post_endpoint(
     token: str,
@@ -1320,20 +1389,25 @@ async def _authorize_repo_admin(
     workspace_id: uuid.UUID,
     current_user: User | None,
 ) -> None:
+    _ = session, workspace_id
     if not current_user:
-        raise ForbiddenException(message="Autenticação obrigatória para acessar o diretório de servidor (REPO_ROOT).")
-    if current_user.is_superuser:
-        return
-    stmt = select(WorkspaceMember).where(
-        WorkspaceMember.workspace_id == workspace_id,
-        WorkspaceMember.user_id == current_user.id,
-    )
-    res = await session.execute(stmt)
-    member = res.scalar_one_or_none()
-    if not member or member.role not in (WorkspaceRole.OWNER, WorkspaceRole.ADMIN):
         raise ForbiddenException(
-            message="Acesso ao diretório de servidor (REPO_ROOT) é restrito a Administradores e Proprietários do Workspace."
+            message="Autenticação obrigatória para acessar o diretório de servidor (REPO_ROOT)."
         )
+    if not current_user.is_superuser:
+        raise ForbiddenException(
+            message="Acesso ao diretório de servidor (REPO_ROOT) é restrito exclusivamente a Superadministradores."
+        )
+
+
+def _require_repo_superuser(
+    current_user: Annotated[User, Depends(get_current_user)],
+) -> User:
+    if not current_user.is_superuser:
+        raise ForbiddenException(
+            message="Acesso ao diretório de servidor (REPO_ROOT) é restrito exclusivamente a Superadministradores."
+        )
+    return current_user
 
 
 @router.get(
@@ -1343,12 +1417,12 @@ async def _authorize_repo_admin(
     description=(
         "Lista a árvore de pastas do diretório raiz configurado (`REPO_ROOT`, padrão `/var/repo`), "
         "breadcrumbs, subpastas e arquivos do diretório selecionado. "
-        "Restrito a Administradores e Proprietários do Workspace."
+        "Restrito exclusivamente a Superadministradores da plataforma."
     ),
 )
 async def get_repo_explorer_endpoint(
     workspace_id: uuid.UUID,
-    current_user: Annotated[User, Depends(get_current_user)],
+    current_user: Annotated[User, Depends(_require_repo_superuser)],
     membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))],
     path: str = Query(default="", description="Caminho relativo dentro de REPO_ROOT"),
     search: str | None = Query(default=None, description="Filtro de busca em pastas e arquivos"),
@@ -1366,7 +1440,7 @@ async def get_repo_explorer_endpoint(
 @router.get(
     "/workspaces/{workspace_id}/storage/repo/download",
     summary="Baixar ou visualizar arquivo físico de REPO_ROOT",
-    description="Faz streaming do arquivo físico localizado em `{REPO_ROOT}/{path}` para Administradores/Owners.",
+    description="Faz streaming do arquivo físico localizado em `{REPO_ROOT}/{path}` exclusivamente para Superadministradores.",
 )
 async def download_repo_file_endpoint(
     workspace_id: uuid.UUID,
@@ -1381,8 +1455,8 @@ async def download_repo_file_endpoint(
     if not target_file.is_file():
         raise ForbiddenException(message="O caminho solicitado não é um arquivo.")
     media_type = mimetypes.guess_type(target_file.name)[0] or "application/octet-stream"
-    return Response(
-        content=target_file.read_bytes(),
+    return FileResponse(
+        path=target_file,
         media_type=media_type,
         headers={"Content-Disposition": f'inline; filename="{target_file.name}"'},
     )
@@ -1395,7 +1469,7 @@ async def download_repo_file_endpoint(
 )
 async def read_repo_text_endpoint(
     workspace_id: uuid.UUID,
-    current_user: Annotated[User, Depends(get_current_user)],
+    current_user: Annotated[User, Depends(_require_repo_superuser)],
     membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))],
     path: str = Query(..., description="Caminho relativo do arquivo em REPO_ROOT"),
 ) -> StorageRepoTextResponse:
@@ -1411,7 +1485,7 @@ async def read_repo_text_endpoint(
 async def save_repo_text_endpoint(
     workspace_id: uuid.UUID,
     req: StorageRepoTextSaveRequest,
-    current_user: Annotated[User, Depends(get_current_user)],
+    current_user: Annotated[User, Depends(_require_repo_superuser)],
     membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))],
     request: Request,
 ) -> StorageRepoTextResponse:
@@ -1436,7 +1510,7 @@ async def save_repo_text_endpoint(
 )
 async def read_repo_spreadsheet_endpoint(
     workspace_id: uuid.UUID,
-    current_user: Annotated[User, Depends(get_current_user)],
+    current_user: Annotated[User, Depends(_require_repo_superuser)],
     membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))],
     path: str = Query(..., description="Caminho relativo da planilha em REPO_ROOT"),
     max_rows: int = Query(default=500, ge=1, le=2000),
@@ -1454,7 +1528,7 @@ async def read_repo_spreadsheet_endpoint(
 async def create_repo_folder_endpoint(
     workspace_id: uuid.UUID,
     req: StorageRepoCreateFolderRequest,
-    current_user: Annotated[User, Depends(get_current_user)],
+    current_user: Annotated[User, Depends(_require_repo_superuser)],
     membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))],
     request: Request,
 ) -> StorageRepoFolderItem:
@@ -1480,7 +1554,7 @@ async def create_repo_folder_endpoint(
 )
 async def upload_repo_file_endpoint(
     workspace_id: uuid.UUID,
-    current_user: Annotated[User, Depends(get_current_user)],
+    current_user: Annotated[User, Depends(_require_repo_superuser)],
     membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))],
     request: Request,
     file: UploadFile = File(...),
@@ -1515,7 +1589,7 @@ async def upload_repo_file_endpoint(
 )
 async def replace_repo_file_content_endpoint(
     workspace_id: uuid.UUID,
-    current_user: Annotated[User, Depends(get_current_user)],
+    current_user: Annotated[User, Depends(_require_repo_superuser)],
     membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))],
     request: Request,
     file: UploadFile = File(...),
@@ -1549,7 +1623,7 @@ async def replace_repo_file_content_endpoint(
 async def rename_repo_item_endpoint(
     workspace_id: uuid.UUID,
     req: StorageRepoRenameItemRequest,
-    current_user: Annotated[User, Depends(get_current_user)],
+    current_user: Annotated[User, Depends(_require_repo_superuser)],
     membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))],
     request: Request,
 ) -> dict[str, str]:
@@ -1573,7 +1647,7 @@ async def rename_repo_item_endpoint(
 )
 async def delete_repo_item_endpoint(
     workspace_id: uuid.UUID,
-    current_user: Annotated[User, Depends(get_current_user)],
+    current_user: Annotated[User, Depends(_require_repo_superuser)],
     membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))],
     request: Request,
     path: str = Query(..., description="Caminho relativo em REPO_ROOT a ser excluído"),
@@ -1599,7 +1673,7 @@ async def delete_repo_item_endpoint(
 async def download_repo_zip_endpoint(
     workspace_id: uuid.UUID,
     req: StorageRepoZipRequest,
-    current_user: Annotated[User, Depends(get_current_user)],
+    current_user: Annotated[User, Depends(_require_repo_superuser)],
     membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))],
 ) -> Response:
     _ = workspace_id, current_user, membership
@@ -1700,6 +1774,9 @@ public_short_share_router = APIRouter(tags=["Compartilhamento Rápido Público (
 @public_short_share_router.get(
     "/s/{token}",
     summary="Servir link curto público (/s/{token}) inline, como leitor Markdown/texto ou download",
+    dependencies=[
+        Depends(check_rate_limit(requests=60, window_seconds=60, by="ip", action="storage_short_share"))
+    ],
 )
 async def get_public_short_share_endpoint(
     token: str,
@@ -1724,6 +1801,9 @@ async def get_public_short_share_endpoint(
 @public_short_share_router.post(
     "/s/{token}",
     summary="Validar senha via formulário HTML do link curto público (/s/{token})",
+    dependencies=[
+        Depends(check_rate_limit(requests=20, window_seconds=60, by="ip", action="storage_short_share_post"))
+    ],
 )
 async def post_public_short_share_password_endpoint(
     token: str,
@@ -1742,6 +1822,9 @@ async def post_public_short_share_password_endpoint(
 @public_short_share_router.get(
     "/s/{token}/raw",
     summary="Servir texto/Markdown puro (text/plain) de um link curto público",
+    dependencies=[
+        Depends(check_rate_limit(requests=60, window_seconds=60, by="ip", action="storage_short_share_raw"))
+    ],
 )
 async def get_public_short_share_raw_endpoint(
     token: str,

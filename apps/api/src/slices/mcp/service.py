@@ -6,6 +6,7 @@ import time
 import uuid
 from typing import Any
 
+from loguru import logger
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -20,6 +21,7 @@ from src.slices.mcp.schemas import (
     McpToolDescriptor,
     McpToolExecuteResponse,
 )
+from src.slices.workspaces.dependencies import normalize_allowed_modules
 from src.slices.workspaces.models import Workspace, WorkspaceMember, WorkspaceRole, WorkspaceSliceConfig
 
 MCP_SERVER_NAME = "softforge-mcp-server"
@@ -322,6 +324,38 @@ async def verify_mcp_access_and_scope(
             message="Usuários com perfil Viewer possuem acesso somente leitura no Servidor MCP."
         )
 
+    if member.role != WorkspaceRole.OWNER:
+        allowed_modules = normalize_allowed_modules(member.allowed_modules)
+        if allowed_modules is not None:
+            norm_allowed = {m.replace("_", "-") for m in allowed_modules} | set(allowed_modules)
+            clean_slice = slice_id.strip().lower()
+            norm_slice = {clean_slice, clean_slice.replace("_", "-")}
+            if not (norm_slice & norm_allowed):
+                raise ForbiddenException(
+                    message=f"Acesso restrito aos módulos autorizados neste workspace ('{slice_id}' não permitido)."
+                )
+
+        try:
+            from src.slices.pessoas.models import PessoasPerson
+        except ImportError:
+            PessoasPerson = None  # type: ignore[assignment,misc]
+
+        if PessoasPerson is not None:
+            person_row = (
+                await session.execute(
+                    select(PessoasPerson.status, PessoasPerson.is_trashed).where(
+                        PessoasPerson.workspace_id == workspace_id,
+                        PessoasPerson.user_id == user.id,
+                    )
+                )
+            ).first()
+            if person_row is not None:
+                p_status, p_trashed = person_row
+                if p_trashed or p_status in ("blocked", "inactive"):
+                    raise ForbiddenException(
+                        message="Seu acesso a este workspace está suspenso pois o cadastro em Pessoas encontra-se inativo ou bloqueado."
+                    )
+
 
 async def execute_mcp_tool(
     session: AsyncSession,
@@ -358,6 +392,7 @@ async def execute_mcp_tool(
             timeout=MCP_TOOL_TIMEOUT_SECONDS,
         )
     except TimeoutError:
+        await session.rollback()
         raw_result = {
             "content": [
                 {
@@ -371,13 +406,16 @@ async def execute_mcp_tool(
             "isError": True,
         }
     except AppException as exc:
+        await session.rollback()
         raw_result = {
             "content": [{"type": "text", "text": exc.message}],
             "isError": True,
         }
-    except Exception as exc:
+    except Exception:
+        await session.rollback()
+        logger.exception(f"[MCP] Erro interno ao executar tool '{tool_name}' no workspace {workspace_id}")
         raw_result = {
-            "content": [{"type": "text", "text": f"Erro ao executar '{tool_name}': {exc}"}],
+            "content": [{"type": "text", "text": f"Erro interno ao executar '{tool_name}'."}],
             "isError": True,
         }
     duration_ms = round((time.perf_counter() - t0) * 1000.0, 2)

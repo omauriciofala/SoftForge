@@ -81,3 +81,28 @@ async def test_rate_limit_exceeded_returns_http_429(client: AsyncClient) -> None
 
     # Limpa o limiter para não poluir testes posteriores
     limiter.clear()
+
+
+def test_get_client_ip_resists_xff_spoofing() -> None:
+    """Valida que get_client_ip ignora spoofing à esquerda no X-Forwarded-For e exige peer proxy confiável."""
+    from starlette.requests import Request
+
+    from src.core.ratelimit.dependencies import get_client_ip
+
+    def _make_req(peer_ip: str, xff: str | None = None) -> Request:
+        headers = [(b"x-forwarded-for", xff.encode())] if xff else []
+        scope = {
+            "type": "http",
+            "method": "GET",
+            "path": "/test",
+            "headers": headers,
+            "client": (peer_ip, 12345),
+        }
+        return Request(scope)
+
+    # Atrás do Traefik (172.18.0.2): atacante injeta 1.1.1.1 à esquerda, Traefik anexa IP real à direita
+    assert get_client_ip(_make_req("172.18.0.2", "1.1.1.1, 198.51.100.77")) == "198.51.100.77"
+    # Conexão direta de IP público: X-Forwarded-For é totalmente ignorado
+    assert get_client_ip(_make_req("203.0.113.9", "1.1.1.1")) == "203.0.113.9"
+    # Sem XFF em loopback local
+    assert get_client_ip(_make_req("127.0.0.1")) == "127.0.0.1"
