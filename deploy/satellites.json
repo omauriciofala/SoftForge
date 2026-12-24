@@ -90,7 +90,7 @@
     {
       "slug": "conversa",
       "domain": "conversa.redepronta.com",
-      "dev_path": "/var/www/dev-conversa.redepronta.com",
+      "dev_path": "/var/www/dev2-conversa.redepronta.com",
       "prod_path": "/var/www/conversa.redepronta.com",
       "verify_cmd": "npm run typecheck && npm run lint && npm test && npm run build",
       "health_url": "https://conversa.redepronta.com/",
