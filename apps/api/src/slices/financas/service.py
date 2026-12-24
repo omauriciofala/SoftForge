@@ -9,6 +9,7 @@ from fastapi import HTTPException, status
 from sqlalchemy import delete, exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.core.text import unaccent_ilike
 from src.slices.brasilapi.service import lookup_cnpj
 from src.slices.conversa.models import ConversaContact
 
@@ -1605,8 +1606,8 @@ async def list_parties(
             p_stmt = p_stmt.where(PessoasPerson.is_customer.is_(True))
         if like:
             conds = [
-                PessoasPerson.name.ilike(like),
-                PessoasPerson.profile_name.ilike(like),
+                unaccent_ilike(PessoasPerson.name, q_clean),
+                unaccent_ilike(PessoasPerson.profile_name, q_clean),
                 PessoasPerson.doc_num.ilike(like),
             ]
             if digits:
@@ -1658,8 +1659,8 @@ async def list_parties(
             stmt = stmt.where(FinancasParty.is_customer.is_(True))
         if like:
             conds = [
-                FinancasParty.name.ilike(like),
-                FinancasParty.trade_name.ilike(like),
+                unaccent_ilike(FinancasParty.name, q_clean),
+                unaccent_ilike(FinancasParty.trade_name, q_clean),
                 FinancasParty.document.ilike(like),
             ]
             if digits:

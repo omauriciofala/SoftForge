@@ -425,10 +425,10 @@ export const PersonFormModal: React.FC<PersonFormModalProps> = ({
       setLoadedPerson(null);
       const baseForm = makeEmptyPersonForm(presetRole);
       if (initialName?.trim()) {
-        baseForm.name = initialName.trim();
+        baseForm.name = normalizePersonNameUppercase(initialName);
       }
       if (initialEmail?.trim()) {
-        baseForm.ct_main_email = initialEmail.trim();
+        baseForm.ct_main_email = initialEmail.trim().toLowerCase();
       }
       setForm(baseForm);
       setLoadingPerson(false);
@@ -558,19 +558,19 @@ export const PersonFormModal: React.FC<PersonFormModalProps> = ({
         pj_foundation_date_br: d.data_inicio_atividade
           ? isoToBrDate(d.data_inicio_atividade)
           : prev.pj_foundation_date_br,
-        pj_cnae: d.cnae_fiscal_descricao || prev.pj_cnae,
-        ct_main_email: d.email || prev.ct_main_email,
+        pj_cnae: normalizePersonNameUppercase(d.cnae_fiscal_descricao) || prev.pj_cnae,
+        ct_main_email: d.email ? String(d.email).trim().toLowerCase() : prev.ct_main_email,
         ct_mobile_phone: d.ddd_telefone_1 ? formatPhoneBr(d.ddd_telefone_1) : prev.ct_mobile_phone,
         ct_whatsapp_phone: d.ddd_telefone_1
           ? formatPhoneBr(d.ddd_telefone_1)
           : prev.ct_whatsapp_phone,
         addr_postcode: d.cep || prev.addr_postcode,
-        addr_street: d.logradouro || prev.addr_street,
-        addr_number: d.numero || prev.addr_number,
-        addr_complement: d.complemento || prev.addr_complement,
-        addr_neighborhood: d.bairro || prev.addr_neighborhood,
-        addr_city: d.municipio || prev.addr_city,
-        addr_state: d.uf || prev.addr_state,
+        addr_street: normalizePersonNameUppercase(d.logradouro) || prev.addr_street,
+        addr_number: normalizePersonNameUppercase(d.numero) || prev.addr_number,
+        addr_complement: normalizePersonNameUppercase(d.complemento) || prev.addr_complement,
+        addr_neighborhood: normalizePersonNameUppercase(d.bairro) || prev.addr_neighborhood,
+        addr_city: normalizePersonNameUppercase(d.municipio) || prev.addr_city,
+        addr_state: normalizePersonNameUppercase(d.uf) || prev.addr_state,
       }));
       setLocalFeedback({
         type: "success",
@@ -596,10 +596,10 @@ export const PersonFormModal: React.FC<PersonFormModalProps> = ({
       setForm((prev) => ({
         ...prev,
         addr_postcode: `${digits.slice(0, 5)}-${digits.slice(5, 8)}`,
-        addr_street: d.street || prev.addr_street,
-        addr_neighborhood: d.neighborhood || prev.addr_neighborhood,
-        addr_city: d.city || prev.addr_city,
-        addr_state: d.state || prev.addr_state,
+        addr_street: normalizePersonNameUppercase(d.street) || prev.addr_street,
+        addr_neighborhood: normalizePersonNameUppercase(d.neighborhood) || prev.addr_neighborhood,
+        addr_city: normalizePersonNameUppercase(d.city) || prev.addr_city,
+        addr_state: normalizePersonNameUppercase(d.state) || prev.addr_state,
       }));
     } catch {
       // Silencioso no blur se CEP não encontrado
@@ -646,30 +646,30 @@ export const PersonFormModal: React.FC<PersonFormModalProps> = ({
       person_type: form.person_type,
       status: form.status,
       register_date: brToIsoDate(form.register_date_br) || undefined,
-      pf_rg: form.pf_rg.trim() || null,
+      pf_rg: normalizePersonNameUppercase(form.pf_rg) || null,
       pf_birth_date: brToIsoDate(form.pf_birth_date_br),
       pf_gender: form.pf_gender || null,
       mother_name: normalizedMotherName,
       father_name: normalizedFatherName,
-      place_of_birth: form.place_of_birth.trim() || null,
+      place_of_birth: normalizePersonNameUppercase(form.place_of_birth) || null,
       education_level: form.education_level || null,
       marital_status: form.marital_status || null,
-      pj_state_number: form.pj_state_number.trim() || null,
-      pj_city_number: form.pj_city_number.trim() || null,
+      pj_state_number: normalizePersonNameUppercase(form.pj_state_number) || null,
+      pj_city_number: normalizePersonNameUppercase(form.pj_city_number) || null,
       pj_foundation_date: brToIsoDate(form.pj_foundation_date_br),
-      pj_cnae: form.pj_cnae.trim() || null,
-      ct_main_email: form.ct_main_email.trim() || null,
+      pj_cnae: normalizePersonNameUppercase(form.pj_cnae) || null,
+      ct_main_email: form.ct_main_email.trim().toLowerCase() || null,
       ct_website_url: form.ct_website_url.trim() || null,
       ct_mobile_phone: form.ct_mobile_phone.trim() || null,
       ct_whatsapp_phone: (form.ct_whatsapp_phone || form.ct_mobile_phone).trim() || null,
       ct_landline_phone: form.ct_landline_phone.trim() || null,
       addr_postcode: form.addr_postcode.trim() || null,
-      addr_street: form.addr_street.trim() || null,
-      addr_number: form.addr_number.trim() || null,
-      addr_complement: form.addr_complement.trim() || null,
-      addr_neighborhood: form.addr_neighborhood.trim() || null,
-      addr_city: form.addr_city.trim() || null,
-      addr_state: form.addr_state.trim().toUpperCase() || null,
+      addr_street: normalizePersonNameUppercase(form.addr_street) || null,
+      addr_number: normalizePersonNameUppercase(form.addr_number) || null,
+      addr_complement: normalizePersonNameUppercase(form.addr_complement) || null,
+      addr_neighborhood: normalizePersonNameUppercase(form.addr_neighborhood) || null,
+      addr_city: normalizePersonNameUppercase(form.addr_city) || null,
+      addr_state: normalizePersonNameUppercase(form.addr_state) || null,
       addr_ibge_code: form.addr_ibge_code.trim() || null,
       is_customer: form.is_customer,
       is_supplier: form.is_supplier,
@@ -1042,15 +1042,9 @@ export const PersonFormModal: React.FC<PersonFormModalProps> = ({
                           Nome Completo / Razão Social <span className="text-destructive">*</span>
                         </label>
                         <ClearableInput
-                          className="uppercase placeholder:normal-case"
+                          uppercase
                           value={form.name}
                           onChange={(e) => setForm((prev) => ({ ...prev, name: e.target.value }))}
-                          onBlur={() =>
-                            setForm((prev) => ({
-                              ...prev,
-                              name: normalizePersonNameUppercase(prev.name),
-                            }))
-                          }
                           onClear={() => setForm((prev) => ({ ...prev, name: "" }))}
                           placeholder="Nome civil completo ou razão social da empresa"
                           required
@@ -1062,16 +1056,10 @@ export const PersonFormModal: React.FC<PersonFormModalProps> = ({
                           Nome de Perfil / Nome Fantasia
                         </label>
                         <ClearableInput
-                          className="uppercase placeholder:normal-case"
+                          uppercase
                           value={form.profile_name}
                           onChange={(e) =>
                             setForm((prev) => ({ ...prev, profile_name: e.target.value }))
-                          }
-                          onBlur={() =>
-                            setForm((prev) => ({
-                              ...prev,
-                              profile_name: normalizePersonNameUppercase(prev.profile_name),
-                            }))
                           }
                           onClear={() => setForm((prev) => ({ ...prev, profile_name: "" }))}
                           placeholder="Nome usual, comercial ou apelido"
@@ -1229,6 +1217,7 @@ export const PersonFormModal: React.FC<PersonFormModalProps> = ({
                             RG
                           </label>
                           <ClearableInput
+                            uppercase
                             value={form.pf_rg}
                             onChange={(e) => setForm((p) => ({ ...p, pf_rg: e.target.value }))}
                             onClear={() => setForm((p) => ({ ...p, pf_rg: "" }))}
@@ -1272,6 +1261,7 @@ export const PersonFormModal: React.FC<PersonFormModalProps> = ({
                             Naturalidade
                           </label>
                           <ClearableInput
+                            uppercase
                             value={form.place_of_birth}
                             onChange={(e) =>
                               setForm((p) => ({ ...p, place_of_birth: e.target.value }))
@@ -1314,16 +1304,10 @@ export const PersonFormModal: React.FC<PersonFormModalProps> = ({
                             Nome da Mãe
                           </label>
                           <ClearableInput
-                            className="uppercase placeholder:normal-case"
+                            uppercase
                             value={form.mother_name}
                             onChange={(e) =>
                               setForm((p) => ({ ...p, mother_name: e.target.value }))
-                            }
-                            onBlur={() =>
-                              setForm((p) => ({
-                                ...p,
-                                mother_name: normalizePersonNameUppercase(p.mother_name),
-                              }))
                             }
                             onClear={() => setForm((p) => ({ ...p, mother_name: "" }))}
                             placeholder="Nome completo da mãe"
@@ -1335,16 +1319,10 @@ export const PersonFormModal: React.FC<PersonFormModalProps> = ({
                             Nome do Pai
                           </label>
                           <ClearableInput
-                            className="uppercase placeholder:normal-case"
+                            uppercase
                             value={form.father_name}
                             onChange={(e) =>
                               setForm((p) => ({ ...p, father_name: e.target.value }))
-                            }
-                            onBlur={() =>
-                              setForm((p) => ({
-                                ...p,
-                                father_name: normalizePersonNameUppercase(p.father_name),
-                              }))
                             }
                             onClear={() => setForm((p) => ({ ...p, father_name: "" }))}
                             placeholder="Nome completo do pai"
@@ -1379,6 +1357,7 @@ export const PersonFormModal: React.FC<PersonFormModalProps> = ({
                             Inscrição Estadual (IE)
                           </label>
                           <ClearableInput
+                            uppercase
                             value={form.pj_state_number}
                             onChange={(e) =>
                               setForm((p) => ({ ...p, pj_state_number: e.target.value }))
@@ -1393,6 +1372,7 @@ export const PersonFormModal: React.FC<PersonFormModalProps> = ({
                             Inscrição Municipal (IM)
                           </label>
                           <ClearableInput
+                            uppercase
                             value={form.pj_city_number}
                             onChange={(e) =>
                               setForm((p) => ({ ...p, pj_city_number: e.target.value }))
@@ -1421,6 +1401,7 @@ export const PersonFormModal: React.FC<PersonFormModalProps> = ({
                             Atividade Econômica Principal (CNAE)
                           </label>
                           <ClearableInput
+                            uppercase
                             value={form.pj_cnae}
                             onChange={(e) => setForm((p) => ({ ...p, pj_cnae: e.target.value }))}
                             onClear={() => setForm((p) => ({ ...p, pj_cnae: "" }))}
@@ -1860,6 +1841,7 @@ export const PersonFormModal: React.FC<PersonFormModalProps> = ({
                         Logradouro
                       </label>
                       <ClearableInput
+                        uppercase
                         value={form.addr_street}
                         onChange={(e) => setForm((p) => ({ ...p, addr_street: e.target.value }))}
                         onClear={() => setForm((p) => ({ ...p, addr_street: "" }))}
@@ -1872,6 +1854,7 @@ export const PersonFormModal: React.FC<PersonFormModalProps> = ({
                         Número
                       </label>
                       <ClearableInput
+                        uppercase
                         value={form.addr_number}
                         onChange={(e) => setForm((p) => ({ ...p, addr_number: e.target.value }))}
                         onClear={() => setForm((p) => ({ ...p, addr_number: "" }))}
@@ -1884,6 +1867,7 @@ export const PersonFormModal: React.FC<PersonFormModalProps> = ({
                         Complemento
                       </label>
                       <ClearableInput
+                        uppercase
                         value={form.addr_complement}
                         onChange={(e) =>
                           setForm((p) => ({ ...p, addr_complement: e.target.value }))
@@ -1898,6 +1882,7 @@ export const PersonFormModal: React.FC<PersonFormModalProps> = ({
                         Bairro
                       </label>
                       <ClearableInput
+                        uppercase
                         value={form.addr_neighborhood}
                         onChange={(e) =>
                           setForm((p) => ({ ...p, addr_neighborhood: e.target.value }))
@@ -1912,6 +1897,7 @@ export const PersonFormModal: React.FC<PersonFormModalProps> = ({
                         Cidade
                       </label>
                       <ClearableInput
+                        uppercase
                         value={form.addr_city}
                         onChange={(e) => setForm((p) => ({ ...p, addr_city: e.target.value }))}
                         onClear={() => setForm((p) => ({ ...p, addr_city: "" }))}
@@ -1924,6 +1910,7 @@ export const PersonFormModal: React.FC<PersonFormModalProps> = ({
                         UF
                       </label>
                       <ClearableInput
+                        uppercase
                         value={form.addr_state}
                         onChange={(e) =>
                           setForm((p) => ({

@@ -11,6 +11,7 @@ from src.core.errors import AppException, ForbiddenException, NotFoundException
 from src.core.phone_utils import digits_only, normalize_br_phone_canonical
 from src.core.security import get_password_hash
 from src.core.slugs import generate_unique_slug
+from src.core.text import unaccent_ilike
 from src.slices.auth.models import OAuthAccount, User
 from src.slices.legendarios.auth_service import (
     format_numero_legendario,
@@ -796,10 +797,10 @@ async def search_legendarios(
         )
 
     filters = [
-        PessoasPerson.name.ilike(f"%{escaped}%"),
-        PessoasPerson.addr_city.ilike(f"%{escaped}%"),
-        LegendarioProfile.igreja.ilike(f"%{escaped}%"),
-        LegendarioEvento.nome.ilike(f"%{escaped}%"),
+        unaccent_ilike(PessoasPerson.name, raw),
+        unaccent_ilike(PessoasPerson.addr_city, raw),
+        unaccent_ilike(LegendarioProfile.igreja, raw),
+        unaccent_ilike(LegendarioEvento.nome, raw),
     ]
     if digits:
         filters.append(LegendarioProfile.numero_id.ilike(f"%{digits}%"))

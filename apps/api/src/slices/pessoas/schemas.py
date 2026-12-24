@@ -5,7 +5,29 @@ import uuid
 from datetime import date, datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator, model_validator
+
+from src.core.text import normalize_uppercase_text
+
+_PERSON_SCHEMA_UPPER_LIMITS: dict[str, int] = {
+    "name": 255,
+    "profile_name": 255,
+    "mother_name": 255,
+    "father_name": 255,
+    "place_of_birth": 120,
+    "pj_cnae": 160,
+    "pf_rg": 30,
+    "pj_state_number": 40,
+    "pj_city_number": 40,
+    "addr_street": 255,
+    "addr_number": 40,
+    "addr_complement": 255,
+    "addr_neighborhood": 120,
+    "addr_city": 120,
+    "addr_state": 10,
+}
+
+_PERSON_UPPER_FIELDS = tuple(_PERSON_SCHEMA_UPPER_LIMITS.keys())
 
 ALLOWED_INVITE_ROLES: tuple[str, ...] = (
     "customer",
@@ -76,12 +98,40 @@ class PessoasGroupCreate(BaseModel):
     color: str = Field(default="#206bc4", max_length=24)
     status: bool = True
 
+    @field_validator("name")
+    @classmethod
+    def normalize_name(cls, value: str) -> str:
+        normalized = normalize_uppercase_text(value, max_len=160)
+        if not normalized:
+            raise ValueError("Informe o nome do grupo.")
+        return normalized
+
+    @field_validator("description")
+    @classmethod
+    def normalize_description(cls, value: str | None) -> str | None:
+        return normalize_uppercase_text(value, max_len=255)
+
 
 class PessoasGroupUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=160)
     description: str | None = Field(default=None, max_length=255)
     color: str | None = Field(default=None, max_length=24)
     status: bool | None = None
+
+    @field_validator("name")
+    @classmethod
+    def normalize_name(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        normalized = normalize_uppercase_text(value, max_len=160)
+        if not normalized:
+            raise ValueError("Informe o nome do grupo.")
+        return normalized
+
+    @field_validator("description")
+    @classmethod
+    def normalize_description(cls, value: str | None) -> str | None:
+        return normalize_uppercase_text(value, max_len=255)
 
 
 class PessoasGroupRead(BaseModel):
@@ -159,6 +209,26 @@ class PessoasPersonCreate(BaseModel):
     legacy_id: int | None = None
     legacy_uuid: str | None = Field(default=None, max_length=36)
 
+    @field_validator(*_PERSON_UPPER_FIELDS)
+    @classmethod
+    def normalize_upper_fields(cls, value: str | None, info: ValidationInfo) -> str | None:
+        field_name = info.field_name or ""
+        max_len = _PERSON_SCHEMA_UPPER_LIMITS.get(field_name, 255)
+        normalized = normalize_uppercase_text(value, max_len=max_len)
+        if field_name == "name":
+            if not normalized:
+                raise ValueError("Informe o nome da pessoa.")
+            return normalized
+        return normalized
+
+    @field_validator("ct_main_email")
+    @classmethod
+    def normalize_email(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip().lower()[:255]
+        return cleaned or None
+
 
 class PessoasPersonUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=255)
@@ -217,6 +287,28 @@ class PessoasPersonUpdate(BaseModel):
     group_ids: list[uuid.UUID] | None = None
     legacy_id: int | None = None
     legacy_uuid: str | None = Field(default=None, max_length=36)
+
+    @field_validator(*_PERSON_UPPER_FIELDS)
+    @classmethod
+    def normalize_upper_fields(cls, value: str | None, info: ValidationInfo) -> str | None:
+        if value is None:
+            return None
+        field_name = info.field_name or ""
+        max_len = _PERSON_SCHEMA_UPPER_LIMITS.get(field_name, 255)
+        normalized = normalize_uppercase_text(value, max_len=max_len)
+        if field_name == "name":
+            if not normalized:
+                raise ValueError("Informe o nome da pessoa.")
+            return normalized
+        return normalized
+
+    @field_validator("ct_main_email")
+    @classmethod
+    def normalize_email(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip().lower()[:255]
+        return cleaned or None
 
 
 class PessoasPersonRead(BaseModel):
@@ -447,6 +539,22 @@ class PessoasPublicRegistrationPayload(BaseModel):
     addr_state: str | None = Field(default=None, max_length=8)
     addr_ibge_code: str | None = Field(default=None, max_length=20)
 
+    @field_validator(*_PERSON_UPPER_FIELDS)
+    @classmethod
+    def normalize_upper_fields(cls, value: str | None, info: ValidationInfo) -> str | None:
+        field_name = info.field_name or ""
+        max_len = _PERSON_SCHEMA_UPPER_LIMITS.get(field_name, 255)
+        if field_name == "addr_complement":
+            max_len = 160
+        elif field_name == "addr_state":
+            max_len = 8
+        normalized = normalize_uppercase_text(value, max_len=max_len)
+        if field_name == "name":
+            if not normalized:
+                raise ValueError("Informe o nome completo ou razão social.")
+            return normalized
+        return normalized
+
     @field_validator("doc_num")
     @classmethod
     def validate_doc_num(cls, value: str) -> str:
@@ -458,7 +566,7 @@ class PessoasPublicRegistrationPayload(BaseModel):
     @field_validator("ct_main_email")
     @classmethod
     def validate_email(cls, value: str) -> str:
-        clean = (value or "").strip()
+        clean = (value or "").strip().lower()
         if not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", clean):
             raise ValueError("Informe um e-mail principal válido.")
         return clean
@@ -498,6 +606,20 @@ class PessoasMyAddressUpdate(BaseModel):
     addr_state: str | None = Field(default=None, max_length=10)
     addr_ibge_code: str | None = Field(default=None, max_length=20)
 
+    @field_validator(
+        "addr_street",
+        "addr_number",
+        "addr_complement",
+        "addr_neighborhood",
+        "addr_city",
+        "addr_state",
+    )
+    @classmethod
+    def normalize_address_fields(cls, value: str | None, info: ValidationInfo) -> str | None:
+        field_name = info.field_name or ""
+        max_len = 2 if field_name == "addr_state" else _PERSON_SCHEMA_UPPER_LIMITS.get(field_name, 255)
+        return normalize_uppercase_text(value, max_len=max_len)
+
 
 PixKeyTypeLiteral = Literal["cpf", "cnpj", "email", "phone", "random"]
 BankAccountTypeLiteral = Literal["checking", "savings", "payment"]
@@ -516,6 +638,12 @@ class PessoasFinancialAccountCreate(BaseModel):
     holder_document: str | None = Field(default=None, max_length=30)
     is_default: bool = False
     notes: str | None = None
+
+    @field_validator("label", "bank_name", "holder_name")
+    @classmethod
+    def normalize_upper_fields(cls, value: str | None, info: ValidationInfo) -> str | None:
+        max_len = 160 if info.field_name == "holder_name" else 120
+        return normalize_uppercase_text(value, max_len=max_len)
 
     @model_validator(mode="after")
     def validate_pix_or_bank(self) -> PessoasFinancialAccountCreate:
@@ -539,6 +667,12 @@ class PessoasFinancialAccountUpdate(BaseModel):
     holder_document: str | None = Field(default=None, max_length=30)
     is_default: bool | None = None
     notes: str | None = None
+
+    @field_validator("label", "bank_name", "holder_name")
+    @classmethod
+    def normalize_upper_fields(cls, value: str | None, info: ValidationInfo) -> str | None:
+        max_len = 160 if info.field_name == "holder_name" else 120
+        return normalize_uppercase_text(value, max_len=max_len)
 
 
 class PessoasFinancialAccountRead(BaseModel):

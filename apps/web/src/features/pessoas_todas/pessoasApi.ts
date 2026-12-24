@@ -1,4 +1,5 @@
 import { AXIOS_INSTANCE } from "@/lib/api-client";
+import { normalizeUppercaseText } from "@/lib/text";
 
 export interface PessoasGroupSummary {
   id: string;
@@ -374,23 +375,27 @@ export function formatPhoneBr(raw: string | null | undefined): string {
 }
 
 export function normalizePersonNameUppercase(value: string | null | undefined): string {
-  return (value || "").trim().replace(/\s+/g, " ").toLocaleUpperCase("pt-BR");
+  return normalizeUppercaseText(value);
 }
 
 export type PersonCredentialsCopyVariant = "employee" | "contact";
+export type PersonCredentialsDetailLevel = "simple" | "expanded";
+
+export type PersonCredentialsSource = Pick<
+  PessoasPerson,
+  | "name"
+  | "ct_whatsapp_phone"
+  | "ct_mobile_phone"
+  | "ct_landline_phone"
+  | "doc_num"
+  | "pf_rg"
+  | "mother_name"
+>;
 
 export function formatPersonCredentialsCopyText(
-  person: Pick<
-    PessoasPerson,
-    | "name"
-    | "ct_whatsapp_phone"
-    | "ct_mobile_phone"
-    | "ct_landline_phone"
-    | "doc_num"
-    | "pf_rg"
-    | "mother_name"
-  >,
-  variant: PersonCredentialsCopyVariant
+  person: PersonCredentialsSource,
+  variant: PersonCredentialsCopyVariant,
+  detailLevel: PersonCredentialsDetailLevel = "expanded"
 ): string {
   const header = variant === "employee" ? "*DADOS DO COLABORADOR:*" : "*DADOS DO CONTATO:*";
   const nameVal = normalizePersonNameUppercase(person.name);
@@ -404,19 +409,33 @@ export function formatPersonCredentialsCopyText(
   const rawDoc = (person.doc_num || "").trim();
   // formatCpfCnpj retorna "—" quando vazio; manter vazio para credenciais
   const cpfVal = rawDoc ? formatCpfCnpj(rawDoc) : "";
-  const rgVal = (person.pf_rg || "").trim();
+  const rgVal = normalizeUppercaseText(person.pf_rg);
   const motherVal = normalizePersonNameUppercase(person.mother_name);
 
   const formatLine = (label: string, val: string): string => (val ? `${label} ${val}` : label);
 
-  return [
+  const lines = [
     header,
     formatLine("NOME:", nameVal),
     formatLine("TEL.:", phoneVal),
     formatLine("CPF:", cpfVal),
-    formatLine("RG:", rgVal),
-    formatLine("MÃE:", motherVal),
-  ].join("\n");
+  ];
+
+  if (detailLevel === "expanded") {
+    lines.push(formatLine("RG:", rgVal));
+    lines.push(formatLine("MÃE:", motherVal));
+  }
+
+  return lines.join("\n");
+}
+
+export function formatCollaboratorsContactBlocks(
+  persons: PersonCredentialsSource[],
+  detailLevel: PersonCredentialsDetailLevel = "simple"
+): string {
+  return persons
+    .map((person) => formatPersonCredentialsCopyText(person, "employee", detailLevel))
+    .join("\n\n");
 }
 
 export async function copyTextToClipboard(text: string): Promise<boolean> {

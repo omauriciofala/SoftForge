@@ -34,6 +34,7 @@ os.environ["STORAGE_LOCAL_DIR"] = f"/tmp/softforge_pytest_uploads_{os.getenv('PY
 
 import src.core.database as core_db
 from src.core.database import Base, discover_and_import_models, get_db
+from src.core.text import strip_accents
 from src.main import app
 
 # Descobre e importa dinamicamente todos os models de todas as fatias
@@ -68,6 +69,11 @@ if _IS_SQLITE_TEST_DB:
 
     @event.listens_for(test_engine.sync_engine, "connect")
     def _configure_sqlite_pragmas(dbapi_conn: Any, _connection_record: Any) -> None:
+        dbapi_conn.create_function(
+            "unaccent",
+            1,
+            lambda v: strip_accents(str(v)) if v is not None else None,
+        )
         cursor = dbapi_conn.cursor()
         try:
             cursor.execute("PRAGMA synchronous = OFF")
@@ -149,6 +155,7 @@ async def setup_test_database() -> AsyncGenerator[None, Any]:
         try:
             async with test_engine.begin() as conn:
                 await conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
+                await conn.execute(text("CREATE EXTENSION IF NOT EXISTS unaccent"))
         except Exception as exc:
             raise RuntimeError(
                 f"Extensão pgvector indisponível no banco de teste '{db_name}': {exc}"

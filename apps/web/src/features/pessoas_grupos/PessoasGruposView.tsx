@@ -10,6 +10,7 @@ import {
   IconX,
 } from "@tabler/icons-react";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
+import { normalizeSearchText, normalizeUppercaseText } from "@/lib/text";
 import { ActionMenu, ActionMenuItem, ActionMenuSeparator } from "@/components/ui/action-menu";
 import { Button } from "@/components/ui/button";
 import { ClearableInput } from "@/components/ui/clearable-input";
@@ -70,10 +71,12 @@ export const PessoasGruposView: React.FC = () => {
   }, [fetchGroups]);
 
   const filteredGroups = useMemo(() => {
-    if (!search.trim()) return groups;
-    const q = search.trim().toLowerCase();
+    const q = normalizeSearchText(search);
+    if (!q) return groups;
     return groups.filter(
-      (g) => g.name.toLowerCase().includes(q) || (g.description || "").toLowerCase().includes(q)
+      (g) =>
+        normalizeSearchText(g.name).includes(q) ||
+        normalizeSearchText(g.description).includes(q)
     );
   }, [groups, search]);
 
@@ -97,12 +100,14 @@ export const PessoasGruposView: React.FC = () => {
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!activeWorkspace || !name.trim()) return;
+    const normalizedName = normalizeUppercaseText(name);
+    const normalizedDescription = normalizeUppercaseText(description) || null;
+    if (!activeWorkspace || !normalizedName) return;
     setSaving(true);
     try {
       const payload = {
-        name: name.trim(),
-        description: description.trim() || null,
+        name: normalizedName,
+        description: normalizedDescription,
         color,
         status,
       };
@@ -111,13 +116,13 @@ export const PessoasGruposView: React.FC = () => {
           `/api/v1/workspaces/${activeWorkspace.id}/pessoas/groups/${editingId}`,
           payload
         );
-        setFeedback({ type: "success", text: `Grupo "${name}" atualizado com sucesso!` });
+        setFeedback({ type: "success", text: `Grupo "${normalizedName}" atualizado com sucesso!` });
       } else {
         await AXIOS_INSTANCE.post(
           `/api/v1/workspaces/${activeWorkspace.id}/pessoas/groups`,
           payload
         );
-        setFeedback({ type: "success", text: `Grupo "${name}" criado com sucesso!` });
+        setFeedback({ type: "success", text: `Grupo "${normalizedName}" criado com sucesso!` });
       }
       setModalOpen(false);
       await fetchGroups();
@@ -354,6 +359,7 @@ export const PessoasGruposView: React.FC = () => {
                   Nome do Grupo <span className="text-destructive">*</span>
                 </label>
                 <ClearableInput
+                  uppercase
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   onClear={() => setName("")}
@@ -365,6 +371,7 @@ export const PessoasGruposView: React.FC = () => {
               <div>
                 <label className="text-xs font-normal text-muted-foreground block mb-1">Descrição</label>
                 <ClearableInput
+                  uppercase
                   value={description}
                   onChange={(e) => setDescription(e.target.value)}
                   onClear={() => setDescription("")}

@@ -1,11 +1,13 @@
 import * as React from "react";
 import { IconX } from "@tabler/icons-react";
+import { normalizeUppercaseText, toUppercaseInputValue } from "@/lib/text";
 import { cn } from "@/lib/utils";
 
 export interface ClearableInputProps extends React.InputHTMLAttributes<HTMLInputElement> {
   leftIcon?: React.ReactNode;
   onClear?: () => void;
   containerClassName?: string;
+  uppercase?: boolean;
 }
 
 export function sanitizeNumericText(raw: string, allowNegative: boolean): string {
@@ -34,6 +36,7 @@ export const ClearableInput = React.forwardRef<HTMLInputElement, ClearableInputP
       leftIcon,
       type,
       inputMode,
+      uppercase = false,
       min,
       max: _max,
       step: _step,
@@ -43,6 +46,8 @@ export const ClearableInput = React.forwardRef<HTMLInputElement, ClearableInputP
       onClear,
       onFocus,
       onBlur,
+      onCompositionStart,
+      onCompositionEnd,
       onKeyDown,
       onWheel,
       disabled,
@@ -51,6 +56,7 @@ export const ClearableInput = React.forwardRef<HTMLInputElement, ClearableInputP
     ref
   ) => {
     const innerRef = React.useRef<HTMLInputElement | null>(null);
+    const isComposingRef = React.useRef(false);
     const isControlled = value !== undefined;
     const isNumeric = type === "number" || inputMode === "decimal" || inputMode === "numeric";
     const allowNegative = min === undefined || Number(min) < 0;
@@ -91,6 +97,27 @@ export const ClearableInput = React.forwardRef<HTMLInputElement, ClearableInputP
       }
     };
 
+    const restoreSelection = (
+      target: HTMLInputElement,
+      selStart: number | null,
+      selEnd: number | null
+    ) => {
+      if (selStart === null || selEnd === null) return;
+      const apply = () => {
+        try {
+          if (document.activeElement === target) {
+            target.setSelectionRange(selStart, selEnd);
+          }
+        } catch {
+          // Alguns tipos de input não suportam setSelectionRange
+        }
+      };
+      apply();
+      if (typeof window !== "undefined" && typeof window.requestAnimationFrame === "function") {
+        window.requestAnimationFrame(apply);
+      }
+    };
+
     const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
       if (isNumeric) {
         const cleaned = sanitizeNumericText(e.target.value, allowNegative);
@@ -104,10 +131,43 @@ export const ClearableInput = React.forwardRef<HTMLInputElement, ClearableInputP
         onChange?.(e);
         return;
       }
+      if (uppercase && !isComposingRef.current) {
+        const selStart = e.target.selectionStart;
+        const selEnd = e.target.selectionEnd;
+        const upper = toUppercaseInputValue(e.target.value);
+        if (e.target.value !== upper) {
+          e.target.value = upper;
+          restoreSelection(e.target, selStart, selEnd);
+        }
+      }
       if (!isControlled) {
         setInternalValue(e.target.value);
       }
       onChange?.(e);
+    };
+
+    const handleCompositionStart = (e: React.CompositionEvent<HTMLInputElement>) => {
+      isComposingRef.current = true;
+      onCompositionStart?.(e);
+    };
+
+    const handleCompositionEnd = (e: React.CompositionEvent<HTMLInputElement>) => {
+      isComposingRef.current = false;
+      if (uppercase && !isNumeric) {
+        const target = e.currentTarget;
+        const selStart = target.selectionStart;
+        const selEnd = target.selectionEnd;
+        const upper = toUppercaseInputValue(target.value);
+        if (target.value !== upper) {
+          target.value = upper;
+          restoreSelection(target, selStart, selEnd);
+          if (!isControlled) {
+            setInternalValue(upper);
+          }
+          onChange?.(e as unknown as React.ChangeEvent<HTMLInputElement>);
+        }
+      }
+      onCompositionEnd?.(e);
     };
 
     const handleFocus = (e: React.FocusEvent<HTMLInputElement>) => {
@@ -122,6 +182,15 @@ export const ClearableInput = React.forwardRef<HTMLInputElement, ClearableInputP
       if (isNumeric) {
         setIsFocused(false);
         setFocusedText(propStr);
+      } else if (uppercase) {
+        const normalized = normalizeUppercaseText(e.target.value);
+        if (e.target.value !== normalized) {
+          e.target.value = normalized;
+          if (!isControlled) {
+            setInternalValue(normalized);
+          }
+          onChange?.(e as unknown as React.ChangeEvent<HTMLInputElement>);
+        }
       }
       onBlur?.(e);
     };
@@ -176,11 +245,14 @@ export const ClearableInput = React.forwardRef<HTMLInputElement, ClearableInputP
           onChange={handleChange}
           onFocus={handleFocus}
           onBlur={handleBlur}
+          onCompositionStart={handleCompositionStart}
+          onCompositionEnd={handleCompositionEnd}
           onKeyDown={handleKeyDown}
           onWheel={handleWheel}
           disabled={disabled}
           className={cn(
             "flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-xs shadow-2xs transition-colors placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50",
+            uppercase && !isNumeric && "uppercase placeholder:normal-case",
             leftIcon && "pl-8",
             hasValue && !disabled && "pr-8",
             className

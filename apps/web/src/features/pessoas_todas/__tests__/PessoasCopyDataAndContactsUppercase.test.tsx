@@ -5,6 +5,7 @@ import { AXIOS_INSTANCE } from "@/lib/api-client";
 import { PessoasDirectoryEngine } from "../PessoasDirectoryEngine";
 import { PersonFormModal } from "../components/PersonFormModal";
 import {
+  formatCollaboratorsContactBlocks,
   formatPersonCredentialsCopyText,
   type PessoasBootstrapResponse,
   type PessoasPerson,
@@ -161,6 +162,60 @@ describe("Q5C-4A3 — Copiar Dados de Credenciais e Contatos em MAIÚSCULAS", ()
         "CPF:",
         "RG:",
         "MÃE:",
+      ].join("\n")
+    );
+  });
+
+  it("suporta modo simples vs expandido e concatena múltiplos colaboradores na ordem recebida", () => {
+    const colabA = makePerson({
+      id: "c-a",
+      name: "antonio reis ribeiro dos santos",
+      ct_whatsapp_phone: "9193423126",
+      doc_num: "42621429220",
+      pf_rg: "2498332 pc-pa",
+      mother_name: "djanira ribeiro dos santos",
+    });
+    const colabB = makePerson({
+      id: "c-b",
+      name: "maria conceição",
+      ct_whatsapp_phone: null,
+      ct_mobile_phone: "99988887777",
+      doc_num: null,
+      pf_rg: null,
+      mother_name: null,
+    });
+
+    expect(formatPersonCredentialsCopyText(colabA, "employee", "simple")).toBe(
+      [
+        "*DADOS DO COLABORADOR:*",
+        "NOME: ANTONIO REIS RIBEIRO DOS SANTOS",
+        "TEL.: (91) 9342-3126",
+        "CPF: 426.214.292-20",
+      ].join("\n")
+    );
+
+    expect(formatPersonCredentialsCopyText(colabA, "employee", "expanded")).toBe(
+      [
+        "*DADOS DO COLABORADOR:*",
+        "NOME: ANTONIO REIS RIBEIRO DOS SANTOS",
+        "TEL.: (91) 9342-3126",
+        "CPF: 426.214.292-20",
+        "RG: 2498332 PC-PA",
+        "MÃE: DJANIRA RIBEIRO DOS SANTOS",
+      ].join("\n")
+    );
+
+    expect(formatCollaboratorsContactBlocks([colabB, colabA], "simple")).toBe(
+      [
+        "*DADOS DO COLABORADOR:*",
+        "NOME: MARIA CONCEIÇÃO",
+        "TEL.: (99) 98888-7777",
+        "CPF:",
+        "",
+        "*DADOS DO COLABORADOR:*",
+        "NOME: ANTONIO REIS RIBEIRO DOS SANTOS",
+        "TEL.: (91) 9342-3126",
+        "CPF: 426.214.292-20",
       ].join("\n")
     );
   });
