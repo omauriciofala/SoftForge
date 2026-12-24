@@ -1,6 +1,6 @@
 ---
 name: sf-pytest
-description: "Padrão oficial de testes automatizados para o SoftForge: testes assíncronos de Vertical Slices com httpx.AsyncClient, fixtures de autenticação JWT, validação de RBAC/multi-tenancy por workspace_id e integração com verify.py."
+description: "Padrão oficial de testes automatizados e TDD (Red -> Green -> Refactor) no SoftForge: testes assíncronos de Vertical Slices na fronteira pública com httpx.AsyncClient, fixtures de autenticação JWT, validação de RBAC/multi-tenancy por workspace_id e integração com verify.py. Use ao escrever testes, implementar regras de negócio críticas, cálculos, parsers, APIs ou corrigir regressões."
 ---
 
 # Testes de Fatias FastAPI com Pytest (`sf-pytest`)
@@ -77,7 +77,21 @@ async def test_tenant_isolation_forbidden(client: AsyncClient) -> None:
 
 ---
 
-## 4. Como Executar os Testes (Servidor `agy1` e Ambientes Locais)
+## 4. TDD em Fatias Verticais (Red → Green → Refactor)
+
+Use em regras de negócio críticas, cálculos, parsers, APIs e correções de regressão.
+
+1. **Teste a fronteira pública (*seam*), nunca detalhes internos:** acione a rota HTTP, a função principal do `service` ou o comando CLI e verifique o resultado observável (resposta, estado no banco de teste). Proibido testar métodos privados, fazer *mock* de funções da mesma classe ou escrever testes que copiam a implementação. Um bom teste sobrevive à refatoração interna.
+2. **Planeje as fatias de comportamento em ordem:** caso feliz mínimo → regra de negócio principal → bordas (`403` multi-tenant, RBAC, `422`).
+3. **Uma fatia por vez, nunca horizontal:**
+   - **Red:** escreva só o teste da fatia atual e confirme que falha pelo motivo certo (comportamento ausente, não erro de importação).
+   - **Green:** o código mínimo que passa, sem antecipar as próximas fatias (ver `/sf-ponytail`).
+   - **Refactor:** com o verde, remova duplicação e alinhe nomes ao `Glossario.md` do projeto (`/sf-ponytail design`); rode os testes de novo.
+4. **Antes de entregar:** `./tools/sf-cli/target/release/sf audit-design && python3 tools/scripts/verify.py`.
+
+---
+
+## 5. Como Executar os Testes (Servidor `agy1` e Ambientes Locais)
 
 ```bash
 # Testar uma fatia específica rapidamente no sandbox Postgres:
@@ -92,7 +106,7 @@ python3 tools/scripts/verify.py
 
 ---
 
-## 5. Checklist de Qualidade
+## 6. Checklist de Qualidade
 
 - [ ] Usa `httpx.AsyncClient` (`client: AsyncClient`) — nunca `starlette.testclient.TestClient` síncrono legado?
 - [ ] Gera e-mails e slugs únicos (`uuid.uuid4().hex`) sem depender de ordem de execução?

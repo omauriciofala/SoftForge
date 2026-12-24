@@ -13,7 +13,7 @@ Guia oficial de comunicação HTTP, cache e estado assíncrono no frontend do So
 
 1. **Clientes HTTP Tipados por Fatia (`*Api.ts` sobre `@/lib/api-client`):**
    - Cada fatia declara seus tipos e funções HTTP em `apps/web/src/features/<fatia>/<fatia>Api.ts` usando exclusivamente o `apiClient` centralizado (`@/lib/api-client`), que injeta o `Authorization: Bearer`, renova o JWT silenciosamente em `HTTP 401` e propaga cabeçalhos de diagnóstico.
-   - **Não** importe `apps/web/src/api/generated/` (legado Orval em descontinuação conforme `ADR-0007`) nem use `fetch` / `axios.create` avulso sem os interceptors de sessão.
+   - **Não** use código gerado (Orval foi aposentado) nem `fetch` / `axios.create` avulso sem os interceptors de sessão.
 2. **Isolamento Multi-Tenant na Query Key:**
    - Toda `queryKey` de recurso de negócio **deve incluir `workspaceId`**, garantindo que a troca de Workspace no topo da tela nunca misture cache entre tenants.
 3. **Sem Estado Duplicado:**
