@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, Path, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.database import get_db
-from src.core.errors import NotFoundException
+from src.core.errors import ForbiddenException, NotFoundException
 from src.slices.audit.service import log_audit_event
 from src.slices.auth.dependencies import get_current_user
 from src.slices.auth.models import User
@@ -25,6 +25,16 @@ from src.slices.workspaces.dependencies import require_workspace_role
 from src.slices.workspaces.models import WorkspaceMember, WorkspaceRole
 
 router = APIRouter(tags=["Feature Flags & Toggles"])
+
+
+def _require_superuser(
+    current_user: Annotated[User, Depends(get_current_user)],
+) -> User:
+    if not current_user.is_superuser:
+        raise ForbiddenException(
+            message="Apenas superadministradores podem gerenciar feature flags globais."
+        )
+    return current_user
 
 
 # ============================================================================
@@ -57,7 +67,7 @@ async def list_features(
 async def create_feature(
     data: FeatureFlagCreate,
     session: Annotated[AsyncSession, Depends(get_db)],
-    current_user: Annotated[User, Depends(get_current_user)],
+    current_user: Annotated[User, Depends(_require_superuser)],
     request: Request,
 ) -> FeatureFlag:
     flag = await FeatureFlagService.create_flag(session, data)
@@ -104,7 +114,7 @@ async def update_feature(
     flag_id: Annotated[uuid.UUID, Path(description="ID da Feature Flag")],
     data: FeatureFlagUpdate,
     session: Annotated[AsyncSession, Depends(get_db)],
-    current_user: Annotated[User, Depends(get_current_user)],
+    current_user: Annotated[User, Depends(_require_superuser)],
     request: Request,
 ) -> FeatureFlag:
     flag = await FeatureFlagService.get_flag_by_id(session, flag_id)
@@ -137,7 +147,7 @@ async def update_feature(
 async def delete_feature(
     flag_id: Annotated[uuid.UUID, Path(description="ID da Feature Flag")],
     session: Annotated[AsyncSession, Depends(get_db)],
-    current_user: Annotated[User, Depends(get_current_user)],
+    current_user: Annotated[User, Depends(_require_superuser)],
     request: Request,
 ) -> None:
     flag = await FeatureFlagService.get_flag_by_id(session, flag_id)

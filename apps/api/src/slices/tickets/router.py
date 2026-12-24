@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, Query, Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.database import get_db
+from src.core.ratelimit import check_rate_limit
 from src.slices.auth.dependencies import get_current_user
 from src.slices.auth.models import User
 from src.slices.storage.cloud_tier import ensure_file_local_hydrated
@@ -919,7 +920,13 @@ async def delete_pop_equipment_endpoint(
 
 
 # 10. RDO Público (sem autenticação via access_code)
-@public_router.get("/rdo/{access_code}", response_model=TicketsRdoReportResponse)
+@public_router.get(
+    "/rdo/{access_code}",
+    response_model=TicketsRdoReportResponse,
+    dependencies=[
+        Depends(check_rate_limit(requests=60, window_seconds=60, by="ip", action="tickets_public_rdo"))
+    ],
+)
 async def get_public_ticket_rdo_endpoint(
     access_code: str,
     db: Annotated[AsyncSession, Depends(get_db)],
@@ -930,6 +937,13 @@ async def get_public_ticket_rdo_endpoint(
 @public_router.get(
     "/rdo/{access_code}/attachments/{file_id}",
     summary="Visualizar ou baixar anexo/foto de RDO público",
+    dependencies=[
+        Depends(
+            check_rate_limit(
+                requests=180, window_seconds=60, by="ip", action="tickets_public_rdo_attachment"
+            )
+        )
+    ],
 )
 async def get_public_ticket_rdo_attachment_endpoint(
     access_code: str,

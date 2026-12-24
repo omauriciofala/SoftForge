@@ -266,6 +266,7 @@ async def test_wave3_timelines_rdo_authenticated_vs_public_isolation(
             "rfo_cause": "Água na caixa de emenda",
             "rfo_tasks": "Refeitas 8 fusões e vedação",
             "closing_description": "Link restabelecido com -17.4 dBm",
+            "notes": "OBSERVACAO INTERNA SIGILOSA DO BACKOFFICE",
             "dispatch_field_occur": True,
             "create_backoffice_task": True,
         },
@@ -275,6 +276,20 @@ async def test_wave3_timelines_rdo_authenticated_vs_public_isolation(
     ticket_id = tck["id"]
     access_code = tck["access_code"]
     assert access_code
+
+    svc_resp = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/tickets/items/{ticket_id}/services",
+        headers=headers,
+        json={
+            "service_code": "LPU-RDO-01",
+            "service_description": "Fusão óptica emergencial",
+            "quantity": 1,
+            "company_price": 500.0,
+            "worker_price": 220.0,
+            "add_worker": True,
+        },
+    )
+    assert svc_resp.status_code == 200
 
     boot = (
         await client.get(
@@ -491,6 +506,10 @@ async def test_wave3_timelines_rdo_authenticated_vs_public_isolation(
     assert auth_rdo_resp.status_code == 200
     auth_rdo = auth_rdo_resp.json()
     assert auth_rdo["is_public_view"] is False
+    assert auth_rdo["total_company_services"] == 500.0
+    assert auth_rdo["total_worker_services"] == 220.0
+    assert len(auth_rdo["tasks"]) >= 1
+    assert auth_rdo["ticket"]["notes"] == "OBSERVACAO INTERNA SIGILOSA DO BACKOFFICE"
     assert auth_rdo["ticket"]["pop_a_point_name"] == "POP Pampulha Core"
     assert auth_rdo["ticket"]["attachments_count"] == 2
     assert len(auth_rdo["materials"]) == 1
@@ -513,6 +532,18 @@ async def test_wave3_timelines_rdo_authenticated_vs_public_isolation(
     pub_rdo = pub_rdo_resp.json()
     assert pub_rdo["is_public_view"] is True
     assert pub_rdo["ticket"]["id"] == ticket_id
+    # Redação comercial e interna no RDO público: mantém Total Empresa, zera repasse técnico e oculta tasks/notes
+    assert pub_rdo["total_company_services"] == 500.0
+    assert pub_rdo["total_worker_services"] == 0.0
+    assert pub_rdo["ticket"]["applied_services_total_worker"] == 0.0
+    assert pub_rdo["tasks"] == []
+    assert pub_rdo["ticket"]["tasks_count"] == 0
+    assert pub_rdo["ticket"]["notes"] is None
+    assert len(pub_rdo["applied_services"]) == 1
+    assert pub_rdo["applied_services"][0]["total_company"] == 500.0
+    assert pub_rdo["applied_services"][0]["worker_price"] == 0.0
+    assert pub_rdo["applied_services"][0]["total_worker"] == 0.0
+    assert pub_rdo["applied_services"][0]["technician_name"] is None
     assert len(pub_rdo["materials"]) == 1
     assert pub_rdo["materials"][0]["code"] == "MAT-CEO-09"
 

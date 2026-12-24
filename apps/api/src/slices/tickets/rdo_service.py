@@ -805,7 +805,21 @@ async def _build_rdo_report_for_ticket(
     # Serviços aplicados
     applied_services_out = await list_applied_services(db, workspace_id, ticket.id)
     total_company = round(sum(s.total_company for s in applied_services_out), 2)
-    total_worker = round(sum(s.total_worker for s in applied_services_out), 2)
+    if redact_public:
+        applied_services_out = [
+            s.model_copy(
+                update={
+                    "worker_price": 0.0,
+                    "total_worker": 0.0,
+                    "add_worker": False,
+                    "technician_name": None,
+                }
+            )
+            for s in applied_services_out
+        ]
+        total_worker = 0.0
+    else:
+        total_worker = round(sum(s.total_worker for s in applied_services_out), 2)
 
     # Anexos do hub de Storage (StorageFileModuleLink module_key='tickets', context_id=str(ticket.id))
     link_rows = (
@@ -1021,35 +1035,39 @@ async def _build_rdo_report_for_ticket(
         for oc in occurs
     ]
 
-    tasks_out = [
-        TicketsBackofficeTaskRead(
-            id=tk.id,
-            workspace_id=tk.workspace_id,
-            protocol=tk.protocol,
-            ticket_id=tk.ticket_id,
-            ticket_protocol=ticket.protocol,
-            template_id=tk.template_id,
-            template_title=tpl_map.get(tk.template_id) if tk.template_id else None,
-            title=tk.title,
-            description=tk.description,
-            prompt_text=tk.prompt_text,
-            status=tk.status,
-            priority=tk.priority,
-            assigned_person_id=tk.assigned_person_id,
-            assigned_name=person_map.get(tk.assigned_person_id) if tk.assigned_person_id else None,
-            requester_person_id=tk.requester_person_id,
-            requester_name=person_map.get(tk.requester_person_id) if tk.requester_person_id else None,
-            due_date=tk.due_date,
-            completed_at=tk.completed_at,
-            notes=tk.notes,
-            legacy_id=tk.legacy_id,
-            legacy_uuid=tk.legacy_uuid,
-            timeline=timeline_by_task.get(tk.id, []),
-            created_at=tk.created_at,
-            updated_at=tk.updated_at,
-        )
-        for tk in tasks
-    ]
+    tasks_out = (
+        []
+        if redact_public
+        else [
+            TicketsBackofficeTaskRead(
+                id=tk.id,
+                workspace_id=tk.workspace_id,
+                protocol=tk.protocol,
+                ticket_id=tk.ticket_id,
+                ticket_protocol=ticket.protocol,
+                template_id=tk.template_id,
+                template_title=tpl_map.get(tk.template_id) if tk.template_id else None,
+                title=tk.title,
+                description=tk.description,
+                prompt_text=tk.prompt_text,
+                status=tk.status,
+                priority=tk.priority,
+                assigned_person_id=tk.assigned_person_id,
+                assigned_name=person_map.get(tk.assigned_person_id) if tk.assigned_person_id else None,
+                requester_person_id=tk.requester_person_id,
+                requester_name=person_map.get(tk.requester_person_id) if tk.requester_person_id else None,
+                due_date=tk.due_date,
+                completed_at=tk.completed_at,
+                notes=tk.notes,
+                legacy_id=tk.legacy_id,
+                legacy_uuid=tk.legacy_uuid,
+                timeline=timeline_by_task.get(tk.id, []),
+                created_at=tk.created_at,
+                updated_at=tk.updated_at,
+            )
+            for tk in tasks
+        ]
+    )
 
     ticket_out = TicketsItemRead(
         id=ticket.id,
@@ -1093,7 +1111,7 @@ async def _build_rdo_report_for_ticket(
         sla_due_at=ticket.sla_due_at,
         closed_at=ticket.closed_at,
         created_by_name=ticket.created_by_name,
-        notes=ticket.notes,
+        notes=None if redact_public else ticket.notes,
         legacy_id=ticket.legacy_id,
         legacy_uuid=ticket.legacy_uuid,
         occurs_count=len(occurs_out),
