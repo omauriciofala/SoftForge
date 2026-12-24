@@ -138,7 +138,10 @@
         "node_modules/",
         "dist/",
         ".vite/",
-        "coverage/"
+        "coverage/",
+        ".venv/",
+        "data/",
+        "uploads/"
       ],
       "rsync_excludes": [
         ".git/",
@@ -148,7 +151,10 @@
         "AGENTS.md",
         "node_modules/",
         ".vite/",
-        "coverage/"
+        "coverage/",
+        ".venv/",
+        "data/",
+        "uploads/"
       ]
     }
   ]
