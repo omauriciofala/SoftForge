@@ -1132,3 +1132,203 @@ async def auto_organizar_fotos_obra(
         "total_reordenadas": total_reordenadas,
         "ordem": ordem_final,
     }
+
+
+def classificar_grupo_tipo_evidencia(elemento: str | None) -> str:
+    """Mapeia o campo `elemento` de uma evidência para um dos 8 grupos base do relatório."""
+    el = (elemento or "").strip()
+    if not el:
+        return "__sem_classificacao__"
+    el_up = el.upper()
+    if el_up.startswith("BOBINA"):
+        return "__bobinas__"
+    if el_up.startswith("CEOLR"):
+        return "CEOLR"
+    if el_up.startswith("CEOSP"):
+        return "CEOSP"
+    if el_up.startswith("CTO"):
+        return "CTO"
+    if el_up.startswith("DIO"):
+        return "DIO"
+    if "RESERVA" in el_up:
+        return "Reserva Técnica"
+    if "CORDOALHA" in el_up:
+        return "Cordoalha"
+    return el
+
+
+def evidencia_corresponde_filtros_tipo(
+    elemento: str | None,
+    *,
+    grupos_tipo: list[str] | None = None,
+    subtipos: list[str] | None = None,
+    elementos_legado: list[str] | None = None,
+) -> bool:
+    """Avalia filtros em 2 níveis (grupos base e subtipos) + retrocompatibilidade `elementos`."""
+    el_ev = (elemento or "").strip()
+    grupo_ev = classificar_grupo_tipo_evidencia(el_ev)
+
+    tokens: list[str] = []
+    for seq in (grupos_tipo, subtipos, elementos_legado):
+        if seq:
+            for item in seq:
+                for p in str(item).split(","):
+                    if p.strip():
+                        tokens.append(p.strip())
+    if not tokens:
+        return True
+
+    for tok in tokens:
+        if tok == "__bobinas__" and (el_ev.upper().startswith("BOBINA") or grupo_ev == "__bobinas__"):
+            return True
+        if tok == "__sem_classificacao__" and not el_ev:
+            return True
+        if tok in ("CTO", "CEOLR", "CEOSP", "DIO", "Cordoalha", "Reserva Técnica"):
+            if grupo_ev == tok or el_ev.upper().startswith(tok.upper()):
+                return True
+        if el_ev.lower() == tok.lower():
+            return True
+    return False
+
+
+async def reordenar_fotos_obra(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    obra_id: uuid.UUID,
+    *,
+    evidencia_ids: list[uuid.UUID],
+) -> dict[str, Any]:
+    """Atualiza `posicao = 1..N` in-place seguindo a ordem enviada para evidências da obra."""
+    await _ensure_obra(session, workspace_id, obra_id)
+    if not evidencia_ids:
+        return {"sucesso": True, "total_reordenadas": 0, "ordem": []}
+
+    unique_ids: list[uuid.UUID] = []
+    seen: set[uuid.UUID] = set()
+    for eid in evidencia_ids:
+        if eid not in seen:
+            seen.add(eid)
+            unique_ids.append(eid)
+
+    rows = (
+        await session.execute(
+            select(RdoEvidencia).where(
+                RdoEvidencia.workspace_id == workspace_id,
+                RdoEvidencia.obra_id == obra_id,
+                RdoEvidencia.id.in_(unique_ids),
+            )
+        )
+    ).scalars().all()
+    by_id = {ev.id: ev for ev in rows}
+
+    ordem: list[dict[str, Any]] = []
+    pos = 1
+    for eid in unique_ids:
+        ev = by_id.get(eid)
+        if ev is None:
+            continue
+        ev.posicao = pos
+        ordem.append({"id": ev.id, "posicao": pos})
+        pos += 1
+
+    await session.flush()
+    return {
+        "sucesso": True,
+        "total_reordenadas": len(ordem),
+        "ordem": ordem,
+    }
+
+
+async def previa_relatorio_fotografico(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    obra_id: uuid.UUID,
+    *,
+    modo_periodo: str = "mes",
+    ano: int | None = None,
+    mes: int | None = None,
+    rdo_mensal_id: uuid.UUID | None = None,
+    data_inicio: str | None = None,
+    data_fim: str | None = None,
+    prestador_id: str | None = None,
+    secao: str | None = None,
+    grupos_tipo: list[str] | None = None,
+    subtipos: list[str] | None = None,
+    elementos: list[str] | None = None,
+    incluir_ocultas: bool = False,
+) -> dict[str, Any]:
+    """Calcula contagem e distribuição em 2 níveis do Relatório Fotográfico antes da geração do PDF."""
+    await _ensure_obra(session, workspace_id, obra_id)
+    modo_prest, pid_sel = interpretar_filtro_prestador(prestador_id)
+    d_ini = normalizar_data_iso_estrita(data_inicio, campo="data_inicio", obrigatorio=False)
+    d_fim = normalizar_data_iso_estrita(data_fim, campo="data_fim", obrigatorio=False)
+    if d_ini and d_fim and d_ini > d_fim:
+        raise AppException(
+            message="A data final não pode ser anterior à data inicial.",
+            status_code=400,
+        )
+
+    modo_norm = (modo_periodo or "mes").strip().lower()
+    mes_prefix: str | None = None
+    if modo_norm == "mes" and not (d_ini or d_fim) and rdo_mensal_id is None and ano and mes:
+        mes_prefix = f"{int(ano):04d}-{int(mes):02d}"
+
+    stmt = select(RdoEvidencia).where(
+        RdoEvidencia.workspace_id == workspace_id,
+        RdoEvidencia.obra_id == obra_id,
+        RdoEvidencia.excluida.is_(False),
+    )
+    if not incluir_ocultas:
+        stmt = stmt.where(RdoEvidencia.incluir_relatorio.is_(True))
+    if modo_norm == "mes" and rdo_mensal_id is not None and not (d_ini or d_fim):
+        stmt = stmt.where(RdoEvidencia.rdo_mensal_id == rdo_mensal_id)
+    if modo_prest == "sem_prestador":
+        stmt = stmt.where(RdoEvidencia.prestador_profile_id.is_(None))
+    elif modo_prest == "id" and pid_sel is not None:
+        stmt = stmt.where(RdoEvidencia.prestador_profile_id == pid_sel)
+
+    sec_norm = (secao or "").strip().lower()
+    if sec_norm in ("fusao", "lancamento", "outros"):
+        stmt = stmt.where(RdoEvidencia.secao == sec_norm)
+
+    rows = list((await session.execute(stmt)).scalars().all())
+
+    elementos_disponiveis_set: set[str] = set()
+    por_secao: dict[str, int] = {}
+    por_grupo: dict[str, int] = {}
+    total_fotos = 0
+
+    for ev in rows:
+        dt_ev = normalizar_data_iso_curta(ev.data_msg)
+        if mes_prefix and (not dt_ev or not dt_ev.startswith(mes_prefix)):
+            continue
+        if modo_norm in ("intervalo", "personalizado") or d_ini or d_fim:
+            if d_ini and (not dt_ev or dt_ev < d_ini):
+                continue
+            if d_fim and (not dt_ev or dt_ev > d_fim):
+                continue
+
+        el_clean = (ev.elemento or "").strip()
+        if el_clean:
+            elementos_disponiveis_set.add(el_clean)
+
+        if not evidencia_corresponde_filtros_tipo(
+            ev.elemento,
+            grupos_tipo=grupos_tipo,
+            subtipos=subtipos,
+            elementos_legado=elementos,
+        ):
+            continue
+
+        total_fotos += 1
+        sec_k = (ev.secao or "outros").strip().lower()
+        por_secao[sec_k] = por_secao.get(sec_k, 0) + 1
+        grp_k = classificar_grupo_tipo_evidencia(ev.elemento)
+        por_grupo[grp_k] = por_grupo.get(grp_k, 0) + 1
+
+    return {
+        "total_fotos": total_fotos,
+        "por_secao": por_secao,
+        "por_grupo": por_grupo,
+        "elementos_disponiveis": sorted(elementos_disponiveis_set),
+    }
