@@ -3,14 +3,13 @@ import type { FeatureMetadata } from "@/features/registry";
 
 export const FEATURE_META: Partial<FeatureMetadata> = {
   id: "rdo_obras",
-  appId: "obras",
-  slug: "painel",
-  aliases: ["obras", "rdo-obras", "diario-de-obra"],
+  appId: "tickets",
+  slug: "obras",
+  aliases: ["rdo-obras", "diario-de-obra"],
   label: "Obras & RDO",
   icon: IconBuildingFactory2,
   exportName: "RdoObrasView",
   category: "addon",
-  order: 1,
+  order: 40,
   showInSidebar: true,
-  sidebarSection: "Operações de Campo",
 };

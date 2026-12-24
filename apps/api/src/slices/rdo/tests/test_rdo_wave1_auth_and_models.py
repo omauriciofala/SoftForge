@@ -338,3 +338,111 @@ async def test_rdo_auth_login_email_phone_alias_and_zero_member_isolation(
 
     res_logout = await client.post("/api/v1/rdo/auth/logout")
     assert res_logout.status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_rdo_hierarchical_allowed_modules_tickets_vs_rdo_isolation(
+    client: AsyncClient,
+    db_session: AsyncSession,
+) -> None:
+    """Hierarquia de allowed_modules: 'tickets' inclui API RDO; 'rdo' isolado permanece restrito ao Satélite RDO."""
+    from src.core.security import create_access_token
+
+    owner = User(
+        id=uuid.uuid4(),
+        email="owner-hier@redepronta.com",
+        hashed_password=get_password_hash("Owner123!"),
+        full_name="OWNER",
+        is_active=True,
+    )
+    tickets_user = User(
+        id=uuid.uuid4(),
+        email="tickets-member@redepronta.com",
+        hashed_password=get_password_hash("Tickets123!"),
+        full_name="TICKETS MEMBER",
+        is_active=True,
+    )
+    rdo_only_user = User(
+        id=uuid.uuid4(),
+        email="rdo-only@redepronta.com",
+        hashed_password=get_password_hash("RdoOnly123!"),
+        full_name="RDO ONLY",
+        is_active=True,
+    )
+    carroz_only_user = User(
+        id=uuid.uuid4(),
+        email="carroz-only@redepronta.com",
+        hashed_password=get_password_hash("Carroz123!"),
+        full_name="CARROZ ONLY",
+        is_active=True,
+    )
+    db_session.add_all([owner, tickets_user, rdo_only_user, carroz_only_user])
+    await db_session.flush()
+
+    ws = Workspace(
+        id=uuid.uuid4(),
+        name="Rede Pronta Hier",
+        slug="rdp-hier",
+        owner_id=owner.id,
+    )
+    db_session.add(ws)
+    await db_session.flush()
+
+    db_session.add_all(
+        [
+            WorkspaceMember(workspace_id=ws.id, user_id=owner.id, role=WorkspaceRole.OWNER),
+            WorkspaceMember(
+                workspace_id=ws.id,
+                user_id=tickets_user.id,
+                role=WorkspaceRole.MEMBER,
+                allowed_modules=["tickets"],
+            ),
+            WorkspaceMember(
+                workspace_id=ws.id,
+                user_id=rdo_only_user.id,
+                role=WorkspaceRole.MEMBER,
+                allowed_modules=["rdo"],
+            ),
+            WorkspaceMember(
+                workspace_id=ws.id,
+                user_id=carroz_only_user.id,
+                role=WorkspaceRole.MEMBER,
+                allowed_modules=["carroz"],
+            ),
+            RdoObra(
+                workspace_id=ws.id,
+                legacy_id=501,
+                nome="OBRA HIERARQUIA",
+                ativa=True,
+            ),
+        ]
+    )
+    await db_session.commit()
+
+    tickets_headers = {"Authorization": f"Bearer {create_access_token({'sub': str(tickets_user.id)})}"}
+    rdo_only_headers = {"Authorization": f"Bearer {create_access_token({'sub': str(rdo_only_user.id)})}"}
+    carroz_headers = {"Authorization": f"Bearer {create_access_token({'sub': str(carroz_only_user.id)})}"}
+
+    # 1. Membro com allowed_modules=["tickets"] acessa API RDO e API Tickets
+    res_tkt_rdo = await client.get("/api/v1/rdo/obras?workspace_slug=rdp-hier", headers=tickets_headers)
+    assert res_tkt_rdo.status_code == 200, res_tkt_rdo.text
+    assert len(res_tkt_rdo.json()) == 1
+
+    res_tkt_own = await client.get(f"/api/v1/workspaces/{ws.id}/tickets/bootstrap", headers=tickets_headers)
+    assert res_tkt_own.status_code == 200, res_tkt_own.text
+
+    # 2. Membro com allowed_modules=["rdo"] acessa API RDO, mas é bloqueado em /workspaces/{ws}/tickets/*
+    res_rdo_ok = await client.get("/api/v1/rdo/obras?workspace_slug=rdp-hier", headers=rdo_only_headers)
+    assert res_rdo_ok.status_code == 200, res_rdo_ok.text
+
+    res_rdo_tkt_blocked = await client.get(
+        f"/api/v1/workspaces/{ws.id}/tickets/bootstrap",
+        headers=rdo_only_headers,
+    )
+    assert res_rdo_tkt_blocked.status_code == 403
+    assert res_rdo_tkt_blocked.json()["error"] == "MODULE_ACCESS_RESTRICTED"
+
+    # 3. Membro com allowed_modules=["carroz"] é bloqueado na API RDO
+    res_carroz_blocked = await client.get("/api/v1/rdo/obras?workspace_slug=rdp-hier", headers=carroz_headers)
+    assert res_carroz_blocked.status_code == 403
+    assert res_carroz_blocked.json()["error"] == "MODULE_ACCESS_RESTRICTED"

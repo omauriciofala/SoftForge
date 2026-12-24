@@ -12,8 +12,9 @@ from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.config import settings
+from src.core.security import create_access_token
+from src.core.security import get_password_hash as hash_password
 from src.slices.auth.models import User
-from src.slices.auth.security import create_access_token, hash_password
 from src.slices.design_studio import dev_bridge_router as router_mod
 
 

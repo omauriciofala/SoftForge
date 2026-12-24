@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { RouterProvider } from "@/core/router";
 import { DashboardLayout } from "@/features/dashboard/DashboardLayout";
@@ -296,7 +296,22 @@ describe("PrimarySidebarSections — Seções semânticas por objetivos (ZONA 1.
       "tickets_tarefas",
       "tickets_acionamentos",
       "tickets_pops",
+      "rdo_obras",
     ]);
+  });
+
+  it("não redireciona rota removida /obras/painel para /tkt/obras, caindo no fallback padrão /home/inicio", async () => {
+    window.history.replaceState(null, "", "/obras/painel");
+
+    render(
+      <RouterProvider>
+        <DashboardLayout />
+      </RouterProvider>
+    );
+
+    await waitFor(() => {
+      expect(window.location.pathname).toBe("/home/inicio");
+    });
   });
 
   it("renderiza as 4 seções no App Agêntico aberto e lista contínua sem divisores quando recolhido (w-14)", () => {

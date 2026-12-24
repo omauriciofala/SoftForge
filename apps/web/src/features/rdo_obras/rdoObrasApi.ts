@@ -117,7 +117,8 @@ export function getRdoSatelliteUrl(): string {
     !host ||
     host === "localhost" ||
     host === "127.0.0.1" ||
-    host.startsWith("dev-")
+    host.startsWith("dev-") ||
+    host.startsWith("dev2-")
   ) {
     return "https://dev2-rdo.redepronta.com";
   }

@@ -94,7 +94,7 @@ CANONICAL_MODULES: tuple[CanonicalModuleSpec, ...] = (
         slug="tkt",
         label="Tickets",
         order=30,
-        slice_dirs=("tickets",),
+        slice_dirs=("tickets", "rdo"),
         aliases=(
             "tickets",
             "ticket",
@@ -102,6 +102,10 @@ CANONICAL_MODULES: tuple[CanonicalModuleSpec, ...] = (
             "tickets_chamados",
             "tickets_tarefas",
             "tickets_acionamentos",
+            "rdo",
+            "rdo_obras",
+            "rdo_obra",
+            "rdo_evidencia",
         ),
     ),
     CanonicalModuleSpec(
@@ -159,14 +163,6 @@ CANONICAL_MODULES: tuple[CanonicalModuleSpec, ...] = (
         slice_dirs=("carroz",),
         aliases=("carroz", "carroz_vehicle", "carroz_store"),
     ),
-    CanonicalModuleSpec(
-        key="rdo",
-        slug="rdo",
-        label="RDO (Obras)",
-        order=90,
-        slice_dirs=(),
-        aliases=("rdo", "rdo_obra", "rdo_evidencia"),
-    ),
 )
 
 _SPEC_BY_KEY: dict[str, CanonicalModuleSpec] = {s.key: s for s in CANONICAL_MODULES}
@@ -194,7 +190,8 @@ CONTEXT_GROUP_LABELS: dict[str, str] = {
     "tarefas_ia": "Tarefas Agênticas",
     "documentos": "Documentos & Base RAG",
     "pessoas": "Cadastro de Pessoas",
-    "obras": "Obras & Relatórios RDO",
+    "obras": "Obras & RDO",
+    "evidencias": "Obras & RDO",
     "veiculos": "Veículos (Carroz)",
     "entity": "Registros Vinculados",
 }
@@ -214,8 +211,57 @@ _MODULE_PREFIX_RULES: tuple[tuple[str, str], ...] = (
     ("project", "projects"),
     ("knowledge", "knowledge"),
     ("carroz", "carroz"),
-    ("rdo", "rdo"),
+    ("rdo", "tickets"),
 )
+
+_RDO_TICKETS_CONTEXT_GROUPS: frozenset[str] = frozenset({"obras", "evidencias", "rdo_obras"})
+_RDO_LEGACY_MODULE_KEYS: frozenset[str] = frozenset({"rdo", "rdo_obras", "rdo_obra", "rdo_evidencia"})
+
+
+def normalize_module_context_group(
+    raw_module_key: str | None,
+    norm_module_key: str | None,
+    raw_context_group: str | None,
+) -> str:
+    """Normaliza subgrupos legados de RDO sob `tickets` para o subgrupo canônico `obras`."""
+    cg = (raw_context_group or "entity").strip().lower() or "entity"
+    raw_mk = (raw_module_key or "").strip().lower()
+    if norm_module_key == "tickets" and (
+        raw_mk in _RDO_LEGACY_MODULE_KEYS
+        or raw_mk.startswith("rdo")
+        or cg in _RDO_TICKETS_CONTEXT_GROUPS
+    ):
+        return "obras"
+    return cg
+
+
+def normalize_module_target_route(
+    norm_module_key: str | None,
+    norm_context_group: str | None,
+    raw_target_route: Any,
+) -> str | None:
+    """Normaliza rotas legadas de RDO (`/obras/*`, `/rdo/obras/*`) para `/tkt/obras`."""
+    clean = _sanitize_target_route(raw_target_route)
+    if norm_module_key == "tickets" and norm_context_group == "obras":
+        if (
+            not clean
+            or clean == "/obras"
+            or clean.startswith("/obras/")
+            or clean.startswith("/rdo/obras")
+        ):
+            return "/tkt/obras"
+    return clean
+
+
+def expand_context_group_aliases(module_key: str | None, context_group: str | None) -> list[str]:
+    """Expande aliases de subgrupo para filtros SQL (ex.: `tickets` + `obras` inclui `evidencias`)."""
+    cg = (context_group or "").strip().lower()
+    if not cg:
+        return []
+    norm_mk = normalize_module_key(module_key) if module_key else ""
+    if norm_mk == "tickets" and cg in _RDO_TICKETS_CONTEXT_GROUPS:
+        return sorted(_RDO_TICKETS_CONTEXT_GROUPS)
+    return [cg]
 
 
 def normalize_module_key(raw: str | None) -> str:
@@ -453,21 +499,22 @@ async def build_module_buckets_sql(
 
     for raw_mk, raw_cg, cnt, b_sum in grp_rows:
         mk = normalize_module_key(raw_mk) or (raw_mk or "").strip().lower() or "general"
-        cg = (raw_cg or "entity").strip().lower() or "entity"
+        cg = normalize_module_context_group(raw_mk, mk, raw_cg)
         gk = (mk, cg)
         grp_counts[gk] = grp_counts.get(gk, 0) + int(cnt or 0)
         grp_bytes[gk] = grp_bytes.get(gk, 0) + int(b_sum or 0)
 
     for raw_mk, raw_cg, raw_cid, c_label, t_route, cnt, b_sum, act_at in ctx_rows:
         mk = normalize_module_key(raw_mk) or (raw_mk or "").strip().lower() or "general"
-        cg = (raw_cg or "entity").strip().lower() or "entity"
+        cg = normalize_module_context_group(raw_mk, mk, raw_cg)
+        norm_route = normalize_module_target_route(mk, cg, t_route)
         cid = (raw_cid or "").strip() or "general"
         ck = (mk, cg, cid)
         existing = ctx_map.get(ck)
         if existing is None:
             ctx_map[ck] = {
                 "context_label": (c_label or "").strip() or cid,
-                "target_route": t_route,
+                "target_route": norm_route,
                 "files_count": int(cnt or 0),
                 "total_bytes": int(b_sum or 0),
                 "last_activity_at": act_at,
@@ -477,8 +524,8 @@ async def build_module_buckets_sql(
             existing["total_bytes"] += int(b_sum or 0)
             if c_label and (existing["context_label"] == cid):
                 existing["context_label"] = str(c_label).strip()
-            if t_route and not existing["target_route"]:
-                existing["target_route"] = t_route
+            if norm_route and not existing["target_route"]:
+                existing["target_route"] = norm_route
             if act_at and (
                 existing["last_activity_at"] is None
                 or _sort_datetime_ts(act_at) > _sort_datetime_ts(existing["last_activity_at"])
@@ -663,13 +710,15 @@ def infer_default_context_group_and_route(
     explicit_route = _sanitize_target_route(meta.get("target_route"))
 
     if explicit_group:
-        cg = explicit_group
+        cg = normalize_module_context_group(raw_et, mod_key, explicit_group)
     elif mod_key == "conversa":
         cg = "groups" if "group" in raw_et or meta.get("origin_kind") == "group" else "direct"
     elif mod_key == "email":
         cg = "email_threads"
     elif mod_key == "tickets":
-        if "tarefa" in raw_et:
+        if raw_et.startswith("rdo") or "obra" in raw_et:
+            cg = "obras"
+        elif "tarefa" in raw_et:
             cg = "tarefas"
         elif "acionamento" in raw_et:
             cg = "acionamentos"
@@ -707,7 +756,9 @@ def infer_default_context_group_and_route(
             explicit_route = "/mail/inbox"
         elif mod_key == "tickets":
             explicit_route = (
-                "/tkt/tarefas"
+                "/tkt/obras"
+                if cg == "obras"
+                else "/tkt/tarefas"
                 if cg == "tarefas"
                 else "/tkt/acionamentos"
                 if cg == "acionamentos"
@@ -757,18 +808,21 @@ def serialize_module_links(file: StoredFile) -> list[StorageFileModuleLinkRespon
     )
 
     for lk in raw_links:
-        mod_label, _ = resolve_module_meta(lk.module_key)
+        norm_mk = normalize_module_key(lk.module_key) or (lk.module_key or "").strip().lower()
+        norm_cg = normalize_module_context_group(lk.module_key, norm_mk, lk.context_group)
+        norm_route = normalize_module_target_route(norm_mk, norm_cg, lk.target_route)
+        mod_label, _ = resolve_module_meta(norm_mk)
         out.append(
             StorageFileModuleLinkResponse(
                 id=lk.id,
                 file_id=lk.file_id,
-                module_key=lk.module_key,
+                module_key=norm_mk,
                 module_label=mod_label,
-                context_group=lk.context_group or "entity",
-                context_group_label=resolve_context_group_label(lk.context_group),
+                context_group=norm_cg,
+                context_group_label=resolve_context_group_label(norm_cg),
                 context_id=lk.context_id or "",
                 context_label=lk.context_label,
-                target_route=lk.target_route,
+                target_route=norm_route,
                 external_ref=lk.external_ref,
                 sender_name=lk.sender_name,
                 caption=lk.caption,
@@ -922,11 +976,11 @@ async def ensure_file_module_link(
 ) -> StorageFileModuleLink:
     """Cria ou atualiza de forma idempotente uma ocorrência de origem em `storage_file_module_links`."""
     norm_mod = normalize_module_key(module_key) or (module_key or "general").strip().lower()
-    clean_group = (context_group or "entity").strip().lower() or "entity"
+    clean_group = normalize_module_context_group(module_key, norm_mod, context_group)
     clean_ctx_id = (context_id or "").strip()[:140]
     clean_ext = (external_ref or "").strip()[:160] or None
     clean_label = (context_label or "").strip()[:255] or None
-    clean_route = _sanitize_target_route(target_route)
+    clean_route = normalize_module_target_route(norm_mod, clean_group, target_route)
     clean_sender = (sender_name or "").strip()[:160] or None
     clean_caption = (caption or "").strip()[:500] or None
     ts = occurred_at or datetime.now(UTC)
@@ -1279,14 +1333,15 @@ def collect_file_module_occurrences(
         mk = normalize_module_key(lk.module_key) or (lk.module_key or "").strip().lower()
         if not mk:
             continue
-        cg = (lk.context_group or "entity").strip().lower() or "entity"
+        cg = normalize_module_context_group(lk.module_key, mk, lk.context_group)
+        norm_route = normalize_module_target_route(mk, cg, lk.target_route)
         cid = (lk.context_id or "geral").strip() or "geral"
         key = (mk, cg, cid)
         if key in seen:
             continue
         seen.add(key)
         lbl = (lk.context_label or "").strip() or (cid[:12] if cid != "geral" else "Geral")
-        occurrences.append((mk, cg, cid, lbl, lk.target_route, lk.occurred_at or lk.created_at))
+        occurrences.append((mk, cg, cid, lbl, norm_route, lk.occurred_at or lk.created_at))
 
     # Fallback para arquivos legados com entity_type ou scope='module' sem linha em storage_file_module_links
     if not occurrences:
