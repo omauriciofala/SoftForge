@@ -66,6 +66,9 @@ cmd_up() {
 
   ensure_shared_data_ready
 
+  mkdir -p /home/mol/.cache/sf-design-bridge
+  chmod 755 /home/mol/.cache/sf-design-bridge
+
   # Remove eventuais containers legados/locais obsoletos sem remover volumes (preserva softforge-dev-redis dedicado)
   docker rm -f softforge-dev-web >/dev/null 2>&1 || true
   if [[ -z "${COMPOSE_PROFILES:-}" ]]; then
@@ -74,9 +77,15 @@ cmd_up() {
 
   local up_args=(up -d)
   if (( do_build == 1 )); then
+    echo "[staging-env] Compilando SPA de staging com Modo Design ativo (VITE_DESIGN_MODE=true)..."
+    VITE_DESIGN_MODE=true npm --prefix "${PROJECT_ROOT}/apps/web" run build
     echo "[staging-env] Compilando imagens de homologação (api prod-spa + worker prod) e subindo stack staging..."
     up_args+=(--build)
   else
+    if [[ ! -f "${PROJECT_ROOT}/apps/web/dist/index.html" ]]; then
+      echo "[staging-env] Bundle apps/web/dist ausente; compilando com VITE_DESIGN_MODE=true..."
+      (cd "${PROJECT_ROOT}/apps/web" && VITE_DESIGN_MODE=true ./node_modules/.bin/vite build)
+    fi
     echo "[staging-env] Subindo stack staging sem rebuild (--no-build)..."
   fi
 

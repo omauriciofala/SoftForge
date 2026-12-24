@@ -33,9 +33,14 @@ export const EmptyState: React.FC<EmptyStateProps> = ({
   onAction,
   action,
   className,
+  ...rest
 }) => {
+  const sfAttrs = Object.fromEntries(
+    Object.entries(rest as Record<string, unknown>).filter(([k]) => k.startsWith("data-sf-"))
+  );
   return (
     <div
+      {...sfAttrs}
       className={cn(
         "flex flex-col items-center justify-center py-12 px-4 text-center",
         className
@@ -905,7 +910,11 @@ export const DataTableCard: React.FC<DataTableCardProps> = ({
   sort,
   onSortChange,
   className,
+  ...rest
 }) => {
+  const sfAttrs = Object.fromEntries(
+    Object.entries(rest as Record<string, unknown>).filter(([k]) => k.startsWith("data-sf-"))
+  );
   const { tableKey: resolvedKey, columns } = useTableColumns(tableKey);
   const discoveredRef = React.useRef<TableColumnConfig[] | null>(null);
   const [internalSort, setInternalSort] =
@@ -955,7 +964,7 @@ export const DataTableCard: React.FC<DataTableCardProps> = ({
     : 0;
 
   return (
-    <div className="space-y-2.5">
+    <div {...sfAttrs} className="space-y-2.5">
       {/* Moldura Canônica da Tabela (fecha na última linha de dados) */}
       <div
         className={cn(

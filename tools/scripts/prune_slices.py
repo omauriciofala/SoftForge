@@ -78,6 +78,7 @@ OPTIONAL_SLICES: tuple[str, ...] = (
     "suprimentos",
     "tickets",
     "carroz",
+    "design_studio",
 )
 
 # Aliases aceitos em --keep (ex.: --keep conversa mapeia para whatsapp)
@@ -153,6 +154,7 @@ SLICE_WEB_FEATURES: dict[str, tuple[str, ...]] = {
     "webmail": ("webmail",),
     "toolbox": ("toolbox",),
     "carroz": ("carroz",),
+    "design_studio": ("design_mode",),
     "whatsapp": (
         "whatsapp",
         "conversa_inbox",
