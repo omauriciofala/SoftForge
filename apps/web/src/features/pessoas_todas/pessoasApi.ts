@@ -379,19 +379,23 @@ export function normalizePersonNameUppercase(value: string | null | undefined): 
 }
 
 export type PersonCredentialsCopyVariant = "employee" | "contact";
+export type PersonCredentialsDetailLevel = "simple" | "expanded";
+
+export type PersonCredentialsSource = Pick<
+  PessoasPerson,
+  | "name"
+  | "ct_whatsapp_phone"
+  | "ct_mobile_phone"
+  | "ct_landline_phone"
+  | "doc_num"
+  | "pf_rg"
+  | "mother_name"
+>;
 
 export function formatPersonCredentialsCopyText(
-  person: Pick<
-    PessoasPerson,
-    | "name"
-    | "ct_whatsapp_phone"
-    | "ct_mobile_phone"
-    | "ct_landline_phone"
-    | "doc_num"
-    | "pf_rg"
-    | "mother_name"
-  >,
-  variant: PersonCredentialsCopyVariant
+  person: PersonCredentialsSource,
+  variant: PersonCredentialsCopyVariant,
+  detailLevel: PersonCredentialsDetailLevel = "expanded"
 ): string {
   const header = variant === "employee" ? "*DADOS DO COLABORADOR:*" : "*DADOS DO CONTATO:*";
   const nameVal = normalizePersonNameUppercase(person.name);
@@ -410,14 +414,28 @@ export function formatPersonCredentialsCopyText(
 
   const formatLine = (label: string, val: string): string => (val ? `${label} ${val}` : label);
 
-  return [
+  const lines = [
     header,
     formatLine("NOME:", nameVal),
     formatLine("TEL.:", phoneVal),
     formatLine("CPF:", cpfVal),
-    formatLine("RG:", rgVal),
-    formatLine("MÃE:", motherVal),
-  ].join("\n");
+  ];
+
+  if (detailLevel === "expanded") {
+    lines.push(formatLine("RG:", rgVal));
+    lines.push(formatLine("MÃE:", motherVal));
+  }
+
+  return lines.join("\n");
+}
+
+export function formatCollaboratorsContactBlocks(
+  persons: PersonCredentialsSource[],
+  detailLevel: PersonCredentialsDetailLevel = "simple"
+): string {
+  return persons
+    .map((person) => formatPersonCredentialsCopyText(person, "employee", detailLevel))
+    .join("\n\n");
 }
 
 export async function copyTextToClipboard(text: string): Promise<boolean> {
