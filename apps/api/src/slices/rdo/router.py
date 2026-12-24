@@ -107,6 +107,7 @@ from src.slices.rdo.mesa_service import (
     listar_elementos_mesa,
     listar_pendencias_mesa,
     listar_servicos_executados_mesa,
+    obter_detalhes_elemento_mesa,
     obter_erp_overview,
     reprovar_elemento_mesa,
 )
@@ -1409,6 +1410,24 @@ async def rdo_mesa_exportar_pendentes(
     )
 
 
+@router.get(
+    "/obras/{obra_id}/mesa/elementos/{elemento_id}/detalhes",
+    summary="Retorna detalhes, data de corte, evidências e histórico cronológico de um elemento da MESA",
+)
+async def rdo_mesa_get_elemento_detalhes(
+    obra_id: uuid.UUID,
+    elemento_id: uuid.UUID,
+    ctx: Annotated[RdoActorContext, Depends(require_rdo_staff)],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> dict[str, Any]:
+    return await obter_detalhes_elemento_mesa(
+        session,
+        ctx.workspace.id,
+        obra_id,
+        elemento_id,
+    )
+
+
 @router.put(
     "/obras/{obra_id}/mesa/elementos/{elemento_id}",
     summary="Atualiza código, tipo, observação e fusões de um elemento da MESA",
@@ -1729,6 +1748,10 @@ async def rdo_exportar_mesa_recusados_pdf(
     ctx: Annotated[RdoActorContext, Depends(require_rdo_staff)],
     session: Annotated[AsyncSession, Depends(get_db)],
     prestador_id: str | None = Query(default=None),
+    tipo_pendencia: str | None = Query(default=None),
+    somente_abertas: bool = Query(default=True),
+    data_inicio: str | None = Query(default=None),
+    data_fim: str | None = Query(default=None),
     incluir_fotos: bool = Query(default=True),
 ) -> Response:
     pdf_bytes, filename = await gerar_pdf_mesa_recusados(
@@ -1736,6 +1759,10 @@ async def rdo_exportar_mesa_recusados_pdf(
         ctx.workspace.id,
         obra_id,
         prestador_id=prestador_id,
+        tipo_pendencia=tipo_pendencia,
+        somente_abertas=somente_abertas,
+        data_inicio=data_inicio,
+        data_fim=data_fim,
         incluir_fotos=incluir_fotos,
     )
     return Response(
