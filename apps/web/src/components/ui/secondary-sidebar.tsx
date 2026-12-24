@@ -20,6 +20,7 @@ export interface SecondarySidebarProps {
   onNavigate: (to: string) => void;
   searchPlaceholder?: string;
   itemCounters?: Record<string, SecondarySidebarItemCounter>;
+  storageKey?: string;
   className?: string;
 }
 
@@ -41,13 +42,14 @@ export const SecondarySidebar: React.FC<SecondarySidebarProps> = ({
   onNavigate,
   searchPlaceholder = "Filtrar...",
   itemCounters,
+  storageKey = SECONDARY_SIDEBAR_STORAGE_KEY,
   className,
 }) => {
   const [query, setQuery] = React.useState("");
   const sidebarRef = React.useRef<HTMLElement | null>(null);
   const [width, setWidth] = React.useState<number>(() => {
     if (typeof window === "undefined") return SECONDARY_SIDEBAR_DEFAULT_WIDTH;
-    const saved = Number(window.localStorage.getItem(SECONDARY_SIDEBAR_STORAGE_KEY));
+    const saved = Number(window.localStorage.getItem(storageKey));
     if (
       Number.isFinite(saved) &&
       saved >= SECONDARY_SIDEBAR_MIN_WIDTH &&
@@ -79,7 +81,7 @@ export const SecondarySidebar: React.FC<SecondarySidebarProps> = ({
       );
       setWidth(nextWidth);
       try {
-        window.localStorage.setItem(SECONDARY_SIDEBAR_STORAGE_KEY, String(nextWidth));
+        window.localStorage.setItem(storageKey, String(nextWidth));
       } catch {
         // ignore
       }
@@ -95,16 +97,16 @@ export const SecondarySidebar: React.FC<SecondarySidebarProps> = ({
 
     window.addEventListener("mousemove", onMouseMove);
     window.addEventListener("mouseup", onMouseUp);
-  }, []);
+  }, [storageKey]);
 
   const handleResetWidth = React.useCallback(() => {
     setWidth(SECONDARY_SIDEBAR_DEFAULT_WIDTH);
     try {
-      window.localStorage.removeItem(SECONDARY_SIDEBAR_STORAGE_KEY);
+      window.localStorage.removeItem(storageKey);
     } catch {
       // ignore
     }
-  }, []);
+  }, [storageKey]);
 
   const filteredGroups = React.useMemo(() => {
     const q = query.trim().toLowerCase();
