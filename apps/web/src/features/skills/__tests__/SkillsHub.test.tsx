@@ -322,16 +322,21 @@ describe("Hub de Skills, Meta, Vitrine Pública e Painel Admin Sem Modais", () =
 
   it("identifica hostnames, parseia rotas públicas/admin e remove frontmatter na renderização", () => {
     expect(isPublicSkillsHost("skills.redepronta.com")).toBe(true);
+    expect(isPublicSkillsHost("dev2-skills.redepronta.com")).toBe(true);
+    expect(isPublicSkillsHost("dev2-skills.agy1.redepronta.com:443")).toBe(true);
     expect(isPublicSkillsHost("dev-skills.redepronta.com")).toBe(true);
     expect(isPublicSkillsHost("dev-skills.agy1.redepronta.com:443")).toBe(true);
     expect(isPublicSkillsHost("sf.redepronta.com")).toBe(false);
     expect(isPublicSkillsHost("localhost")).toBe(false);
 
     expect(resolveSkillsHubOrigin("sf.redepronta.com")).toBe("https://skills.redepronta.com");
-    expect(resolveSkillsHubOrigin("dev-sf.redepronta.com")).toBe(
-      "https://dev-skills.redepronta.com"
+    expect(resolveSkillsHubOrigin("dev2-sf.redepronta.com")).toBe(
+      "https://dev2-skills.redepronta.com"
     );
-    expect(resolveSkillsHubOrigin("localhost:5173")).toBe("https://dev-skills.redepronta.com");
+    expect(resolveSkillsHubOrigin("dev-sf.redepronta.com")).toBe(
+      "https://dev2-skills.redepronta.com"
+    );
+    expect(resolveSkillsHubOrigin("localhost:5173")).toBe("https://dev2-skills.redepronta.com");
 
     expect(parsePublicSkillSlug(["skills", "super-grill-me-pt-br"])).toEqual({
       basePrefix: "",

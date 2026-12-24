@@ -577,6 +577,10 @@ async def test_cookie_domain_resolution_and_prod_dev_isolation(
         == ".redepronta.com"
     )
     assert (
+        resolve_auth_cookie_domain(make_req({"host": "dev2-sf.redepronta.com"}))
+        == ".redepronta.com"
+    )
+    assert (
         resolve_auth_cookie_domain(make_req({"host": "sf.agy1.redepronta.com"}))
         == ".agy1.redepronta.com"
     )
@@ -587,7 +591,7 @@ async def test_cookie_domain_resolution_and_prod_dev_isolation(
 
     # Em desenvolvimento no domínio compartilhado usa nomes isolados sf_dev_* sem ler access_token de prod
     dev_req = make_req(
-        {"host": "dev-docs.redepronta.com"},
+        {"host": "dev2-docs.redepronta.com"},
         cookies="access_token=prod-jwt; sf_dev_access_token=dev-jwt",
     )
     assert get_access_cookie_name(dev_req) == "sf_dev_access_token"
@@ -595,7 +599,7 @@ async def test_cookie_domain_resolution_and_prod_dev_isolation(
     assert read_access_cookie(dev_req) == "dev-jwt"
 
     dev_only_prod_cookie_req = make_req(
-        {"host": "dev-docs.redepronta.com"},
+        {"host": "dev2-docs.redepronta.com"},
         cookies="access_token=prod-jwt",
     )
     assert read_access_cookie(dev_only_prod_cookie_req) is None

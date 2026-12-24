@@ -28,16 +28,20 @@ logging.basicConfig(
 logger = logging.getLogger("sf-design-bridge")
 
 DEFAULT_SOCKET_PATH = "/home/mol/.cache/sf-design-bridge/design.sock"
-DEFAULT_DEV_REPO = "/var/www/dev-sf.redepronta.com"
+DEFAULT_DEV_REPO = "/var/www/dev2-sf.redepronta.com"
 _SAFE_SUMMARY_RE = re.compile(r"[^\w\s.,:;()\-/áàâãéêíóôõúçÁÀÂÃÉÊÍÓÔÕÚÇ]+", re.UNICODE)
 
 
 def get_dev_repo_root() -> Path:
-    raw = os.environ.get("SOFTFORGE_DESIGN_DEV_ROOT", DEFAULT_DEV_REPO).strip() or DEFAULT_DEV_REPO
+    raw = (
+        os.environ.get("SOFTFORGE_DESIGN_DEV_ROOT", "").strip()
+        or os.environ.get("SOFTFORGE_DESIGN_REPO_ROOT", "").strip()
+        or DEFAULT_DEV_REPO
+    )
     resolved = Path(raw).resolve()
-    if not resolved.name.startswith(("dev-", "dev.")):
+    if not resolved.name.startswith(("dev-", "dev.", "dev2-", "dev2.")):
         raise RuntimeError(
-            f"SEGURANÇA: sf-design-bridge recusa operar fora de um repositório dev-* ({resolved})."
+            f"SEGURANÇA: sf-design-bridge recusa operar fora de um repositório dev/dev2 ({resolved})."
         )
     return resolved
 

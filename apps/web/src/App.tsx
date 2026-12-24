@@ -64,13 +64,21 @@ const PUBLIC_DOCS_PREVIEW_SLUGS = new Set(["portal-docs"]);
 function isSkillsHostname(): boolean {
   if (typeof window === "undefined") return false;
   const host = (window.location.hostname || "").trim().toLowerCase();
-  return host.startsWith("skills.") || host.startsWith("dev-skills.");
+  return (
+    host.startsWith("skills.") ||
+    host.startsWith("dev2-skills.") ||
+    host.startsWith("dev-skills.")
+  );
 }
 
 function isDocsHostname(): boolean {
   if (typeof window === "undefined") return false;
   const host = (window.location.hostname || "").trim().toLowerCase();
-  return host.startsWith("docs.") || host.startsWith("dev-docs.");
+  return (
+    host.startsWith("docs.") ||
+    host.startsWith("dev2-docs.") ||
+    host.startsWith("dev-docs.")
+  );
 }
 
 function resolveDocsPortalOriginFromWindow(): string | null {
@@ -80,17 +88,29 @@ function resolveDocsPortalOriginFromWindow(): string | null {
   if (!host || host === "localhost" || host === "127.0.0.1") {
     return null;
   }
-  if (host.startsWith("docs.") || host.startsWith("dev-docs.")) {
+  if (
+    host.startsWith("docs.") ||
+    host.startsWith("dev2-docs.") ||
+    host.startsWith("dev-docs.")
+  ) {
     return window.location.origin;
   }
-  if (host.startsWith("dev-sf.") || host.startsWith("dev-softforge.")) {
-    return `${protocol}//${host.replace(/^dev-(?:sf|softforge)\./, "dev-docs.")}`;
+  if (
+    host.startsWith("dev2-sf.") ||
+    host.startsWith("dev2-softforge.") ||
+    host.startsWith("dev-sf.") ||
+    host.startsWith("dev-softforge.")
+  ) {
+    return `${protocol}//${host.replace(/^dev2?-(?:sf|softforge)\./, "dev2-docs.")}`;
   }
   if (host.startsWith("sf.") || host.startsWith("softforge.")) {
     return `${protocol}//${host.replace(/^(?:sf|softforge)\./, "docs.")}`;
   }
+  if (host.startsWith("dev2-")) {
+    return `${protocol}//dev2-docs.${host.slice(5)}`;
+  }
   if (host.startsWith("dev-")) {
-    return `${protocol}//dev-docs.${host.slice(4)}`;
+    return `${protocol}//dev2-docs.${host.slice(4)}`;
   }
   return `${protocol}//docs.${host}`;
 }
@@ -102,11 +122,19 @@ export function resolveCarrozOriginFromWindow(): string {
   if (!host || host === "localhost" || host === "127.0.0.1") {
     return "http://localhost:5175";
   }
-  if (host.startsWith("dev-sf.") || host.startsWith("dev-softforge.")) {
-    return `${protocol}//${host.replace(/^dev-(?:sf|softforge)\./, "dev-carroz.")}`;
+  if (
+    host.startsWith("dev2-sf.") ||
+    host.startsWith("dev2-softforge.") ||
+    host.startsWith("dev-sf.") ||
+    host.startsWith("dev-softforge.")
+  ) {
+    return `${protocol}//${host.replace(/^dev2?-(?:sf|softforge)\./, "dev-carroz.")}`;
   }
   if (host.startsWith("sf.") || host.startsWith("softforge.")) {
     return `${protocol}//${host.replace(/^(?:sf|softforge)\./, "carroz.")}`;
+  }
+  if (host.startsWith("dev2-")) {
+    return `${protocol}//dev-carroz.${host.slice(5)}`;
   }
   if (host.startsWith("dev-")) {
     return `${protocol}//dev-carroz.${host.slice(4)}`;
@@ -121,7 +149,14 @@ export function resolveLegendariosOriginFromWindow(): string {
   if (!host || host === "localhost" || host === "127.0.0.1") {
     return "http://localhost:5173/dashboard";
   }
-  if (host.startsWith("dev-sf.") || host.startsWith("dev-softforge.") || host.startsWith("dev-")) {
+  if (
+    host.startsWith("dev2-sf.") ||
+    host.startsWith("dev2-softforge.") ||
+    host.startsWith("dev2-") ||
+    host.startsWith("dev-sf.") ||
+    host.startsWith("dev-softforge.") ||
+    host.startsWith("dev-")
+  ) {
     return "https://dev2-valedasmesas.agy1.redepronta.com/dashboard";
   }
   return `${protocol}//valedasmesas.com/dashboard`;

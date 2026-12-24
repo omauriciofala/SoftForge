@@ -13,7 +13,7 @@ export function getDefaultServerRepositoryPath(): string {
       return `/var/repo/${host}/uploads`;
     }
   }
-  return "/var/repo/dev-sf.redepronta.com/uploads";
+  return "/var/repo/dev2-sf.redepronta.com/uploads";
 }
 
 const STORAGE_SLICE_PRESET_FIELDS: SliceParamPresetField[] = [

@@ -117,12 +117,14 @@ export function parseSkillsAdminRoute(segments: string[]): SkillsAdminRoute {
 export function resolveSkillsHubOrigin(hostname: string): string {
   const clean = (hostname || "").trim().toLowerCase().split(":")[0];
   if (
+    clean.startsWith("dev2-") ||
+    clean.startsWith("dev2.") ||
     clean.startsWith("dev-") ||
     clean.startsWith("dev.") ||
     clean === "localhost" ||
     clean === "127.0.0.1"
   ) {
-    return "https://dev-skills.redepronta.com";
+    return "https://dev2-skills.redepronta.com";
   }
   return "https://skills.redepronta.com";
 }
