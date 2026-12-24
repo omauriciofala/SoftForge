@@ -1457,8 +1457,161 @@ async def listar_elementos_mesa(
             "segmentos": segmentos,
         },
         "segmentos": segmentos,
+        "segmentos_disponiveis": segmentos,
         "prestadores": prestadores_lista,
         "itens": itens_filtrados,
+    }
+
+
+async def obter_detalhes_elemento_mesa(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    obra_id: uuid.UUID,
+    elemento_id: uuid.UUID,
+) -> dict[str, Any]:
+    """Retorna detalhes completos de um elemento da MESA: metadados, data de corte, evidências e histórico."""
+    await _ensure_obra(session, workspace_id, obra_id)
+    pessoas_map = await _carregar_mapa_prestadores_workspace(session, workspace_id)
+
+    el = (
+        await session.execute(
+            select(RdoProjetoElemento).where(
+                RdoProjetoElemento.id == elemento_id,
+                RdoProjetoElemento.obra_id == obra_id,
+                RdoProjetoElemento.workspace_id == workspace_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if el is None:
+        raise NotFoundException(message="Elemento não encontrado na MESA desta obra.")
+
+    c_key = normalizar_codigo_elemento_mesa_canonico(el.codigo)
+    segs = _extrair_segmentos_codigo(c_key)
+
+    ev_rows = (
+        await session.execute(
+            select(RdoEvidencia)
+            .where(
+                RdoEvidencia.workspace_id == workspace_id,
+                RdoEvidencia.obra_id == obra_id,
+                RdoEvidencia.excluida.is_(False),
+            )
+            .order_by(
+                RdoEvidencia.data_msg.desc(),
+                RdoEvidencia.hora_msg.desc(),
+                RdoEvidencia.created_at.desc(),
+            )
+        )
+    ).scalars().all()
+
+    matched_evs: list[RdoEvidencia] = []
+    for ev in ev_rows:
+        if ev.projeto_elemento_id == el.id:
+            matched_evs.append(ev)
+            continue
+        raw_c = (ev.nome_elemento or "").strip() or (ev.lote or "").strip()
+        if normalizar_codigo_elemento_mesa_canonico(raw_c) == c_key:
+            matched_evs.append(ev)
+
+    has_ativa = any(bool(ev.incluir_relatorio) for ev in matched_evs)
+    status_efetivo = _calcular_status_efetivo_elemento(has_ativa, el.status_conferencia)
+    data_corte_rep: str | None = None
+    if status_efetivo == "reprovado":
+        data_corte_rep = await obter_data_corte_reprovacao_elemento(session, el)
+
+    evidencias_payload: list[dict[str, Any]] = []
+    for ev in matched_evs:
+        dt_iso = normalizar_data_iso_curta(ev.data_msg)
+        apos_corte = bool(data_corte_rep and dt_iso and dt_iso > data_corte_rep)
+        bloqueada = bool(
+            status_efetivo == "reprovado"
+            and data_corte_rep
+            and (not dt_iso or dt_iso <= data_corte_rep)
+        )
+        p_nome = (
+            pessoas_map.get(ev.prestador_profile_id, {}).get("nome")
+            if ev.prestador_profile_id
+            else None
+        )
+        evidencias_payload.append(
+            {
+                "id": ev.id,
+                "legacy_id": ev.legacy_id,
+                "obra_id": ev.obra_id,
+                "arquivo_nome": ev.arquivo_nome,
+                "media_url": f"/api/v1/rdo/evidencias/{ev.id}/media",
+                "thumb_url": f"/api/v1/rdo/evidencias/{ev.id}/media?thumb=1",
+                "data_msg": dt_iso or ev.data_msg,
+                "data_formatada": formatar_data_iso_para_br(dt_iso),
+                "hora_msg": ev.hora_msg,
+                "remetente": ev.remetente,
+                "mensagem": ev.mensagem,
+                "secao": ev.secao or "fusao",
+                "elemento": ev.elemento,
+                "nome_elemento": ev.nome_elemento or el.codigo,
+                "lote": ev.lote,
+                "funcao_bobina": ev.funcao_bobina,
+                "metro": ev.metro,
+                "qtd_fusoes": ev.qtd_fusoes,
+                "incluir_relatorio": bool(ev.incluir_relatorio),
+                "excluida": bool(ev.excluida),
+                "prestador_profile_id": ev.prestador_profile_id,
+                "prestador_nome": p_nome,
+                "origem": ev.origem or "whatsapp",
+                "apos_data_corte": apos_corte,
+                "bloqueada_por_reprovacao": bloqueada,
+                "data_corte": data_corte_rep,
+            }
+        )
+
+    hist_rows = (
+        await session.execute(
+            select(RdoProjetoElementoHistorico)
+            .where(
+                RdoProjetoElementoHistorico.workspace_id == workspace_id,
+                RdoProjetoElementoHistorico.obra_id == obra_id,
+                RdoProjetoElementoHistorico.projeto_elemento_id == el.id,
+            )
+            .order_by(RdoProjetoElementoHistorico.created_at.desc())
+        )
+    ).scalars().all()
+
+    historico_payload: list[dict[str, Any]] = []
+    for h in hist_rows:
+        dt_fmt, _ = formatar_data_hora_br(h.created_at)
+        historico_payload.append(
+            {
+                "id": h.id,
+                "acao": h.acao,
+                "tipo_pendencia": h.tipo_pendencia,
+                "motivo": h.motivo,
+                "usuario_nome": h.usuario_nome or "Sistema",
+                "qtd_fotos_afetadas": int(h.qtd_fotos_afetadas or 0),
+                "created_at": h.created_at.isoformat() if h.created_at else None,
+                "data_formatada": dt_fmt,
+            }
+        )
+
+    return {
+        "elemento": {
+            "id": el.id,
+            "obra_id": el.obra_id,
+            "codigo": el.codigo,
+            "tipo": el.tipo,
+            "pop": segs["pop"],
+            "area": segs["area"],
+            "porta": segs["porta"],
+            "observacao": el.observacao,
+            "qtd_fusoes": el.qtd_fusoes,
+            "status": status_efetivo,
+            "status_conferencia": status_efetivo,
+            "motivo_reprovacao": el.motivo_reprovacao if status_efetivo == "reprovado" else None,
+            "status_atualizado_em": el.status_atualizado_em,
+            "data_corte_reprovacao": data_corte_rep,
+        },
+        "data_corte_reprovacao": data_corte_rep,
+        "evidencias": evidencias_payload,
+        "historico": historico_payload,
     }
 
 

@@ -686,7 +686,10 @@ DEFAULT_HOST_CWDS: list[tuple[str, str]] = [
         "/var/www/dev2-conversa.redepronta.com",
         "Conversa — DEV2 (/var/www/dev2-conversa.redepronta.com)",
     ),
-    ("/var/www/dev-rdo.redepronta.com", "RDO — DEV (/var/www/dev-rdo.redepronta.com)"),
+    (
+        "/var/www/dev2-rdo.redepronta.com",
+        "RDO — DEV2 (/var/www/dev2-rdo.redepronta.com)",
+    ),
     ("/var/www/dev-chat.redepronta.com", "Chat — DEV (/var/www/dev-chat.redepronta.com)"),
     ("/app", "Container API (/app)"),
 ]

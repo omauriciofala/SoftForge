@@ -332,7 +332,7 @@ export const ProfileGeneralSection: React.FC = () => {
                   htmlFor="profile-email"
                   className="text-xs font-normal text-muted-foreground block"
                 >
-                  Endereço de E-mail
+                  E-mail
                 </label>
                 <ClearableInput
                   id="profile-email"

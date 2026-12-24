@@ -48,7 +48,11 @@ export const PageHeader: React.FC<PageHeaderProps> = ({
   sliceSettingsSlot,
   hideSliceSettings = false,
   className,
+  ...rest
 }) => {
+  const sfAttrs = Object.fromEntries(
+    Object.entries(rest as Record<string, unknown>).filter(([k]) => k.startsWith("data-sf-"))
+  );
   const { segments } = useRouter();
 
   const parsedSegments = React.useMemo(
@@ -99,6 +103,7 @@ export const PageHeader: React.FC<PageHeaderProps> = ({
 
       {hasActions && (
         <div
+          {...sfAttrs}
           className={cn(
             "!mt-0 flex flex-wrap items-center justify-end gap-2 -mb-2",
             className
@@ -186,13 +191,18 @@ export const ListingFilters: React.FC<ListingFiltersProps> = ({
   viewMode,
   onViewModeChange,
   className,
+  ...rest
 }) => {
+  const sfAttrs = Object.fromEntries(
+    Object.entries(rest as Record<string, unknown>).filter(([k]) => k.startsWith("data-sf-"))
+  );
   const effectiveSearch = search !== undefined ? search : searchValue ?? "";
   const isCustomFullWidthChildren =
     tabs.length === 0 && !leftSlot && !onSearchChange && !rightSlot && Boolean(children);
   const effectiveRightSlot = isCustomFullWidthChildren ? null : (rightSlot ?? children);
   return (
     <div
+      {...sfAttrs}
       className={cn(
         "sf-listing-filters flex flex-col lg:flex-row lg:items-center justify-between gap-3 rounded-lg border border-border bg-card px-3.5 py-2 shadow-2xs",
         className
