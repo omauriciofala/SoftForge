@@ -290,7 +290,7 @@ async def test_pessoas_my_address_self_service_rbac_and_tenant_isolation(
     assert my_patch.status_code == 200, my_patch.text
     patched = my_patch.json()
     assert patched["addr_postcode"] == "30140-071"
-    assert patched["addr_street"] == "Av. Brasil"
+    assert patched["addr_street"] == "AV. BRASIL"
     assert patched["addr_state"] == "MG"
     assert patched["addr_ibge_code"] == "3106200"
 
@@ -300,8 +300,8 @@ async def test_pessoas_my_address_self_service_rbac_and_tenant_isolation(
         headers=owner_headers,
     )
     assert item_res.status_code == 200
-    assert item_res.json()["addr_street"] == "Av. Brasil"
-    assert item_res.json()["addr_city"] == "Belo Horizonte"
+    assert item_res.json()["addr_street"] == "AV. BRASIL"
+    assert item_res.json()["addr_city"] == "BELO HORIZONTE"
     assert item_res.json()["addr_state"] == "MG"
 
     # 2. Adiciona membro VIEWER: bloqueado em PUT /pessoas/items/{id}, liberado em /me/address
@@ -353,7 +353,7 @@ async def test_pessoas_my_address_self_service_rbac_and_tenant_isolation(
         },
     )
     assert v_patch.status_code == 200
-    assert v_patch.json()["addr_city"] == "São Paulo"
+    assert v_patch.json()["addr_city"] == "SÃO PAULO"
 
     # 3. can_open_in_pessoas reflete permissão de leitura e ativação de pessoas_todas
     disable_slice = await client.put(
@@ -718,6 +718,312 @@ def test_migration_0084_uppercase_pessoas_names_retroactive(monkeypatch: pytest.
 
         u_name = conn.execute(sa.text("SELECT full_name FROM users WHERE id = 'u1'")).scalar()
         assert u_name == "Maurício de Lima"
+
+
+@pytest.mark.asyncio
+async def test_pessoas_tw6_n2h_full_uppercase_exceptions_and_unaccent_cross_search(
+    client: AsyncClient,
+) -> None:
+    """Valida escrita de imprensa em 100% dos campos de Pessoas/Grupos/Contas, exceções e busca sem acento/cedilha."""
+    workspace_id, headers = await _setup_workspace(client)
+
+    # 1. Criação de Pessoa com todos os campos em minúscula/misto + exceções preservadas
+    p_resp = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/pessoas/items",
+        headers=headers,
+        json={
+            "name": "  joão   da conceição ",
+            "profile_name": " joão conceição ",
+            "mother_name": " maria de nazaré ",
+            "father_name": " josé antônio ",
+            "place_of_birth": " são luís ",
+            "pf_rg": " 2498332 pc-pa ",
+            "pj_cnae": " comércio varejista de peças ",
+            "pj_state_number": " isento ",
+            "pj_city_number": " im-9988 ",
+            "addr_street": " av. getúlio vargas ",
+            "addr_number": " s/n ",
+            "addr_complement": " galpão coração ",
+            "addr_neighborhood": " centro histórico ",
+            "addr_city": " açailândia ",
+            "addr_state": " ma ",
+            "ct_main_email": "  Joao.Conceicao@Exemplo.COM.br ",
+            "ct_website_url": "https://Exemplo.com/JoaoPerfil",
+            "notes": "Observação livre com Minúsculas e Acentos.",
+            "is_customer": True,
+            "is_supplier": True,
+        },
+    )
+    assert p_resp.status_code == 200, p_resp.text
+    p = p_resp.json()
+    assert p["name"] == "JOÃO DA CONCEIÇÃO"
+    assert p["profile_name"] == "JOÃO CONCEIÇÃO"
+    assert p["mother_name"] == "MARIA DE NAZARÉ"
+    assert p["father_name"] == "JOSÉ ANTÔNIO"
+    assert p["place_of_birth"] == "SÃO LUÍS"
+    assert p["pf_rg"] == "2498332 PC-PA"
+    assert p["pj_cnae"] == "COMÉRCIO VAREJISTA DE PEÇAS"
+    assert p["pj_state_number"] == "ISENTO"
+    assert p["pj_city_number"] == "IM-9988"
+    assert p["addr_street"] == "AV. GETÚLIO VARGAS"
+    assert p["addr_number"] == "S/N"
+    assert p["addr_complement"] == "GALPÃO CORAÇÃO"
+    assert p["addr_neighborhood"] == "CENTRO HISTÓRICO"
+    assert p["addr_city"] == "AÇAILÂNDIA"
+    assert p["addr_state"] == "MA"
+    # Exceções preservadas
+    assert p["ct_main_email"] == "joao.conceicao@exemplo.com.br"
+    assert p["ct_website_url"] == "https://Exemplo.com/JoaoPerfil"
+    assert p["notes"] == "Observação livre com Minúsculas e Acentos."
+    assert p["slug"] == "joao-da-conceicao"
+
+    # 2. Grupo normalizado em CAIXA ALTA (name e description) + busca sem acento/cedilha
+    g_resp = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/pessoas/groups",
+        headers=headers,
+        json={
+            "name": "  equipe de manutenção elétrica ",
+            "description": " técnicos de proteção e medição ",
+        },
+    )
+    assert g_resp.status_code == 200, g_resp.text
+    g = g_resp.json()
+    assert g["name"] == "EQUIPE DE MANUTENÇÃO ELÉTRICA"
+    assert g["description"] == "TÉCNICOS DE PROTEÇÃO E MEDIÇÃO"
+
+    g_search = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/pessoas/groups?q=manutencao",
+        headers=headers,
+    )
+    assert g_search.status_code == 200
+    assert [row["id"] for row in g_search.json()] == [g["id"]]
+
+    # 3. Conta financeira normaliza label/bank_name/holder_name e preserva pix_key e notes
+    fa_resp = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/pessoas/items/{p['id']}/financial-accounts",
+        headers=headers,
+        json={
+            "label": "  conta coração itaú ",
+            "pix_key_type": "email",
+            "pix_key": "Pix.Chave@Exemplo.Com",
+            "bank_name": " itaú unibanco ",
+            "account_number": "12345-6",
+            "holder_name": " joão da conceição ",
+            "notes": "Enviar comprovante no WhatsApp.",
+        },
+    )
+    assert fa_resp.status_code == 200, fa_resp.text
+    fa = fa_resp.json()
+    assert fa["label"] == "CONTA CORAÇÃO ITAÚ"
+    assert fa["bank_name"] == "ITAÚ UNIBANCO"
+    assert fa["holder_name"] == "JOÃO DA CONCEIÇÃO"
+    assert fa["pix_key"] == "Pix.Chave@Exemplo.Com"
+    assert fa["notes"] == "Enviar comprovante no WhatsApp."
+
+    # 4. Buscas bidirecionais sem acento/cedilha em Pessoas, Finanças e Conversa
+    pes_no_accent = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/pessoas/list?q=conceicao",
+        headers=headers,
+    )
+    assert pes_no_accent.status_code == 200
+    assert [row["id"] for row in pes_no_accent.json()] == [p["id"]]
+
+    pes_city_no_accent = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/pessoas/list?q=acailandia",
+        headers=headers,
+    )
+    assert pes_city_no_accent.status_code == 200
+    assert [row["id"] for row in pes_city_no_accent.json()] == [p["id"]]
+
+    fin_parties = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/financas/parties?q=conceicao",
+        headers=headers,
+    )
+    if fin_parties.status_code == 200:
+        assert any(pt["name"] == "JOÃO DA CONCEIÇÃO" for pt in fin_parties.json())
+
+    conv_lookup = await client.get(
+        f"/api/v1/workspaces/{workspace_id}/conversa/contacts/person-lookup?q=conceicao",
+        headers=headers,
+    )
+    if conv_lookup.status_code == 200:
+        assert [row["id"] for row in conv_lookup.json()] == [p["id"]]
+
+
+def test_migration_0117_unaccent_and_uppercase_pessoas_retroactive(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Valida que a migração 0117 normaliza Pessoas, Grupos, Contas Financeiras e espelhos preservando exceções."""
+    import importlib.util
+    from pathlib import Path
+
+    import sqlalchemy as sa
+
+    mig_path = (
+        Path(__file__).resolve().parents[4]
+        / "alembic"
+        / "versions"
+        / "0117_unaccent_and_uppercase_pessoas.py"
+    )
+    spec = importlib.util.spec_from_file_location("mig_0117", mig_path)
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    engine = sa.create_engine("sqlite:///:memory:")
+    with engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                """
+                CREATE TABLE pessoas_persons (
+                    id TEXT PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    slug TEXT NOT NULL,
+                    profile_name TEXT,
+                    mother_name TEXT,
+                    father_name TEXT,
+                    place_of_birth TEXT,
+                    pj_cnae TEXT,
+                    pf_rg TEXT,
+                    pj_state_number TEXT,
+                    pj_city_number TEXT,
+                    addr_street TEXT,
+                    addr_number TEXT,
+                    addr_complement TEXT,
+                    addr_neighborhood TEXT,
+                    addr_city TEXT,
+                    addr_state TEXT,
+                    ct_main_email TEXT,
+                    ct_website_url TEXT,
+                    notes TEXT,
+                    financas_party_id TEXT,
+                    whatsapp_contact_id TEXT,
+                    is_trashed INTEGER DEFAULT 0
+                )
+                """
+            )
+        )
+        conn.execute(
+            sa.text(
+                "CREATE TABLE pessoas_groups (id TEXT PRIMARY KEY, name TEXT NOT NULL, description TEXT)"
+            )
+        )
+        conn.execute(
+            sa.text(
+                """
+                CREATE TABLE pessoas_financial_accounts (
+                    id TEXT PRIMARY KEY,
+                    label TEXT,
+                    bank_name TEXT,
+                    holder_name TEXT,
+                    pix_key TEXT,
+                    notes TEXT
+                )
+                """
+            )
+        )
+        conn.execute(
+            sa.text(
+                "CREATE TABLE financas_parties (id TEXT PRIMARY KEY, name TEXT, trade_name TEXT, city TEXT, uf TEXT)"
+            )
+        )
+        conn.execute(
+            sa.text(
+                "CREATE TABLE conversa_contacts (id TEXT PRIMARY KEY, person_id TEXT, name TEXT)"
+            )
+        )
+
+        conn.execute(
+            sa.text(
+                """
+                INSERT INTO pessoas_persons VALUES (
+                    'p1', '  joão  conceição ', 'joao-conceicao', 'joão', 'maria nazaré', 'josé',
+                    'são luís', 'serviços de ti', '12345 ssp-ma', 'isento', 'im-1',
+                    'rua das flores', '10a', 'sala coração', 'centro', 'açailândia', 'ma',
+                    '  Joao@Exemplo.Com ', 'https://Site.com/Case', 'Nota livre',
+                    'fp1', 'c1', 0
+                )
+                """
+            )
+        )
+        conn.execute(
+            sa.text(
+                "INSERT INTO pessoas_groups VALUES ('g1', '  equipe técnica ', ' manutenção geral ')"
+            )
+        )
+        conn.execute(
+            sa.text(
+                "INSERT INTO pessoas_financial_accounts VALUES ('fa1', ' pix principal ', ' itaú ', ' joão conceição ', 'ChavePix@Exemplo.Com', 'Nota PIX livre')"
+            )
+        )
+        conn.execute(
+            sa.text(
+                "INSERT INTO financas_parties VALUES ('fp1', 'joão', 'joão', 'açailândia', 'ma'), ('fp_orphan', 'Avulso Ltda', 'Avulso', 'Curitiba', 'pr')"
+            )
+        )
+        conn.execute(
+            sa.text(
+                "INSERT INTO conversa_contacts VALUES ('c1', 'p1', 'João Zap'), ('c_orphan', NULL, 'Contato Livre')"
+            )
+        )
+
+        class _DummyCtx:
+            as_sql = False
+
+        monkeypatch.setattr(mod.op, "get_bind", lambda: conn)
+        monkeypatch.setattr(mod.op, "get_context", lambda: _DummyCtx())
+
+        mod.upgrade()
+
+        p_row = conn.execute(
+            sa.text(
+                "SELECT name, slug, addr_street, addr_city, addr_state, ct_main_email, ct_website_url, notes FROM pessoas_persons WHERE id='p1'"
+            )
+        ).fetchone()
+        assert p_row == (
+            "JOÃO CONCEIÇÃO",
+            "joao-conceicao",
+            "RUA DAS FLORES",
+            "AÇAILÂNDIA",
+            "MA",
+            "joao@exemplo.com",
+            "https://Site.com/Case",
+            "Nota livre",
+        )
+
+        g_row = conn.execute(
+            sa.text("SELECT name, description FROM pessoas_groups WHERE id='g1'")
+        ).fetchone()
+        assert g_row == ("EQUIPE TÉCNICA", "MANUTENÇÃO GERAL")
+
+        fa_row = conn.execute(
+            sa.text(
+                "SELECT label, bank_name, holder_name, pix_key, notes FROM pessoas_financial_accounts WHERE id='fa1'"
+            )
+        ).fetchone()
+        assert fa_row == (
+            "PIX PRINCIPAL",
+            "ITAÚ",
+            "JOÃO CONCEIÇÃO",
+            "ChavePix@Exemplo.Com",
+            "Nota PIX livre",
+        )
+
+        fp_rows = {
+            r[0]: r[1:]
+            for r in conn.execute(
+                sa.text("SELECT id, name, trade_name, city, uf FROM financas_parties")
+            ).fetchall()
+        }
+        assert fp_rows["fp1"] == ("JOÃO CONCEIÇÃO", "JOÃO", "AÇAILÂNDIA", "MA")
+        assert fp_rows["fp_orphan"] == ("Avulso Ltda", "Avulso", "Curitiba", "pr")
+
+        cc_rows = {
+            r[0]: r[1]
+            for r in conn.execute(sa.text("SELECT id, name FROM conversa_contacts")).fetchall()
+        }
+        assert cc_rows["c1"] == "JOÃO"
+        assert cc_rows["c_orphan"] == "Contato Livre"
 
 
 

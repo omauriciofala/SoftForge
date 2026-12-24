@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { ClearableInput } from "@/components/ui/clearable-input";
 import { useRouter } from "@/core/router";
+import { normalizeUppercaseText } from "@/lib/text";
 import { useOptionalWorkspaces } from "@/features/workspaces/WorkspaceContext";
 import {
   type MyPersonAddress,
@@ -108,10 +109,10 @@ export const ProfileAddressSection: React.FC = () => {
       setForm((prev) => ({
         ...prev,
         addr_postcode: `${digits.slice(0, 5)}-${digits.slice(5, 8)}`,
-        addr_street: d.street || prev.addr_street,
-        addr_neighborhood: d.neighborhood || prev.addr_neighborhood,
-        addr_city: d.city || prev.addr_city,
-        addr_state: (d.state || prev.addr_state).toUpperCase().slice(0, 2),
+        addr_street: normalizeUppercaseText(d.street) || prev.addr_street,
+        addr_neighborhood: normalizeUppercaseText(d.neighborhood) || prev.addr_neighborhood,
+        addr_city: normalizeUppercaseText(d.city) || prev.addr_city,
+        addr_state: normalizeUppercaseText(d.state || prev.addr_state).slice(0, 2),
       }));
     } catch {
       // Silencioso no blur se CEP não encontrado
@@ -128,12 +129,12 @@ export const ProfileAddressSection: React.FC = () => {
     try {
       const updated = await updateMyAddress(activeWorkspace.id, {
         addr_postcode: form.addr_postcode.trim() || null,
-        addr_street: form.addr_street.trim() || null,
-        addr_number: form.addr_number.trim() || null,
-        addr_complement: form.addr_complement.trim() || null,
-        addr_neighborhood: form.addr_neighborhood.trim() || null,
-        addr_city: form.addr_city.trim() || null,
-        addr_state: form.addr_state.trim().toUpperCase().slice(0, 2) || null,
+        addr_street: normalizeUppercaseText(form.addr_street) || null,
+        addr_number: normalizeUppercaseText(form.addr_number) || null,
+        addr_complement: normalizeUppercaseText(form.addr_complement) || null,
+        addr_neighborhood: normalizeUppercaseText(form.addr_neighborhood) || null,
+        addr_city: normalizeUppercaseText(form.addr_city) || null,
+        addr_state: normalizeUppercaseText(form.addr_state).slice(0, 2) || null,
         addr_ibge_code: form.addr_ibge_code.trim() || null,
       });
       setAddressData(updated);
@@ -264,6 +265,7 @@ export const ProfileAddressSection: React.FC = () => {
                     </label>
                     <ClearableInput
                       id="profile-addr-street"
+                      uppercase
                       value={form.addr_street}
                       onChange={(e) => setForm((p) => ({ ...p, addr_street: e.target.value }))}
                       onClear={() => setForm((p) => ({ ...p, addr_street: "" }))}
@@ -280,6 +282,7 @@ export const ProfileAddressSection: React.FC = () => {
                     </label>
                     <ClearableInput
                       id="profile-addr-number"
+                      uppercase
                       value={form.addr_number}
                       onChange={(e) => setForm((p) => ({ ...p, addr_number: e.target.value }))}
                       onClear={() => setForm((p) => ({ ...p, addr_number: "" }))}
@@ -296,6 +299,7 @@ export const ProfileAddressSection: React.FC = () => {
                     </label>
                     <ClearableInput
                       id="profile-addr-complement"
+                      uppercase
                       value={form.addr_complement}
                       onChange={(e) =>
                         setForm((p) => ({ ...p, addr_complement: e.target.value }))
@@ -314,6 +318,7 @@ export const ProfileAddressSection: React.FC = () => {
                     </label>
                     <ClearableInput
                       id="profile-addr-neighborhood"
+                      uppercase
                       value={form.addr_neighborhood}
                       onChange={(e) =>
                         setForm((p) => ({ ...p, addr_neighborhood: e.target.value }))
@@ -332,6 +337,7 @@ export const ProfileAddressSection: React.FC = () => {
                     </label>
                     <ClearableInput
                       id="profile-addr-city"
+                      uppercase
                       value={form.addr_city}
                       onChange={(e) => setForm((p) => ({ ...p, addr_city: e.target.value }))}
                       onClear={() => setForm((p) => ({ ...p, addr_city: "" }))}
@@ -348,6 +354,7 @@ export const ProfileAddressSection: React.FC = () => {
                     </label>
                     <ClearableInput
                       id="profile-addr-state"
+                      uppercase
                       value={form.addr_state}
                       onChange={(e) =>
                         setForm((p) => ({

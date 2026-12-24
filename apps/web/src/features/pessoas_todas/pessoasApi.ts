@@ -1,4 +1,5 @@
 import { AXIOS_INSTANCE } from "@/lib/api-client";
+import { normalizeUppercaseText } from "@/lib/text";
 
 export interface PessoasGroupSummary {
   id: string;
@@ -374,7 +375,7 @@ export function formatPhoneBr(raw: string | null | undefined): string {
 }
 
 export function normalizePersonNameUppercase(value: string | null | undefined): string {
-  return (value || "").trim().replace(/\s+/g, " ").toLocaleUpperCase("pt-BR");
+  return normalizeUppercaseText(value);
 }
 
 export type PersonCredentialsCopyVariant = "employee" | "contact";
@@ -404,7 +405,7 @@ export function formatPersonCredentialsCopyText(
   const rawDoc = (person.doc_num || "").trim();
   // formatCpfCnpj retorna "—" quando vazio; manter vazio para credenciais
   const cpfVal = rawDoc ? formatCpfCnpj(rawDoc) : "";
-  const rgVal = (person.pf_rg || "").trim();
+  const rgVal = normalizeUppercaseText(person.pf_rg);
   const motherVal = normalizePersonNameUppercase(person.mother_name);
 
   const formatLine = (label: string, val: string): string => (val ? `${label} ${val}` : label);

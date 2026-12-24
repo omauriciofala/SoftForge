@@ -1,5 +1,6 @@
 import * as React from "react";
 import { IconCheck, IconSearch, IconX } from "@tabler/icons-react";
+import { normalizeSearchText } from "@/lib/text";
 import { cn } from "@/lib/utils";
 
 export interface SearchableOption {
@@ -57,13 +58,13 @@ export const SearchableSelect: React.FC<SearchableSelectProps> = ({
     if (onSearchChange) {
       return options;
     }
-    const q = query.trim().toLowerCase();
+    const q = normalizeSearchText(query);
     if (!q) return options;
     return options.filter(
       (opt) =>
-        opt.label.toLowerCase().includes(q) ||
-        opt.value.toLowerCase().includes(q) ||
-        (opt.subtitle && opt.subtitle.toLowerCase().includes(q))
+        normalizeSearchText(opt.label).includes(q) ||
+        normalizeSearchText(opt.value).includes(q) ||
+        (opt.subtitle ? normalizeSearchText(opt.subtitle).includes(q) : false)
     );
   }, [options, query, onSearchChange]);
 

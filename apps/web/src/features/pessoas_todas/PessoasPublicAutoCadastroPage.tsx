@@ -201,23 +201,25 @@ export const PessoasPublicAutoCadastroPage: React.FC<{ token: string }> = ({ tok
         }
         if (d.cnae_fiscal_descricao) {
           setPjCnae(
-            d.cnae_fiscal
-              ? `${d.cnae_fiscal} - ${d.cnae_fiscal_descricao}`
-              : d.cnae_fiscal_descricao
+            normalizePersonNameUppercase(
+              d.cnae_fiscal
+                ? `${d.cnae_fiscal} - ${d.cnae_fiscal_descricao}`
+                : d.cnae_fiscal_descricao
+            )
           );
         }
-        if (d.email) setCtMainEmail((prev) => prev || d.email);
+        if (d.email) setCtMainEmail((prev) => prev || String(d.email).trim().toLowerCase());
         if (d.ddd_telefone_1) {
           setCtMobilePhone((prev) => prev || d.ddd_telefone_1);
           setCtWhatsappPhone((prev) => prev || d.ddd_telefone_1);
         }
         if (d.cep) setAddrPostcode((prev) => prev || d.cep);
-        if (d.logradouro) setAddrStreet((prev) => prev || d.logradouro);
-        if (d.numero) setAddrNumber((prev) => prev || d.numero);
-        if (d.complemento) setAddrComplement((prev) => prev || d.complemento);
-        if (d.bairro) setAddrNeighborhood((prev) => prev || d.bairro);
-        if (d.municipio) setAddrCity((prev) => prev || d.municipio);
-        if (d.uf) setAddrState((prev) => prev || d.uf);
+        if (d.logradouro) setAddrStreet((prev) => prev || normalizePersonNameUppercase(d.logradouro));
+        if (d.numero) setAddrNumber((prev) => prev || normalizePersonNameUppercase(d.numero));
+        if (d.complemento) setAddrComplement((prev) => prev || normalizePersonNameUppercase(d.complemento));
+        if (d.bairro) setAddrNeighborhood((prev) => prev || normalizePersonNameUppercase(d.bairro));
+        if (d.municipio) setAddrCity((prev) => prev || normalizePersonNameUppercase(d.municipio));
+        if (d.uf) setAddrState((prev) => prev || normalizePersonNameUppercase(d.uf));
         if (d.codigo_municipio_ibge) {
           setAddrIbgeCode((prev) => prev || String(d.codigo_municipio_ibge));
         }
@@ -242,10 +244,10 @@ export const PessoasPublicAutoCadastroPage: React.FC<{ token: string }> = ({ tok
         );
         if (!res.ok) return;
         const d = await res.json();
-        if (d.street) setAddrStreet(d.street);
-        if (d.neighborhood) setAddrNeighborhood(d.neighborhood);
-        if (d.city) setAddrCity(d.city);
-        if (d.state) setAddrState(d.state);
+        if (d.street) setAddrStreet(normalizePersonNameUppercase(d.street));
+        if (d.neighborhood) setAddrNeighborhood(normalizePersonNameUppercase(d.neighborhood));
+        if (d.city) setAddrCity(normalizePersonNameUppercase(d.city));
+        if (d.state) setAddrState(normalizePersonNameUppercase(d.state));
       } catch {
         // Silencioso
       } finally {
@@ -300,30 +302,30 @@ export const PessoasPublicAutoCadastroPage: React.FC<{ token: string }> = ({ tok
         profile_name: profileName.trim() ? normalizePersonNameUppercase(profileName) : null,
         doc_num: docDigits,
         person_type: detectedType,
-        ct_main_email: cleanEmail,
+        ct_main_email: cleanEmail.toLowerCase(),
         ct_whatsapp_phone: onlyDigits(ctWhatsappPhone || ctMobilePhone) || null,
         ct_mobile_phone: onlyDigits(ctMobilePhone || ctWhatsappPhone) || null,
         ct_landline_phone: onlyDigits(ctLandlinePhone) || null,
         ct_website_url: ctWebsiteUrl.trim() || null,
-        pf_rg: pfRg.trim() || null,
+        pf_rg: normalizePersonNameUppercase(pfRg) || null,
         pf_birth_date: brToIsoDate(pfBirthDateBr),
         pf_gender: pfGender || null,
         mother_name: motherName.trim() ? normalizePersonNameUppercase(motherName) : null,
         father_name: fatherName.trim() ? normalizePersonNameUppercase(fatherName) : null,
-        place_of_birth: placeOfBirth.trim() || null,
+        place_of_birth: normalizePersonNameUppercase(placeOfBirth) || null,
         education_level: educationLevel || null,
         marital_status: maritalStatus || null,
-        pj_state_number: pjStateNumber.trim() || null,
-        pj_city_number: pjCityNumber.trim() || null,
+        pj_state_number: normalizePersonNameUppercase(pjStateNumber) || null,
+        pj_city_number: normalizePersonNameUppercase(pjCityNumber) || null,
         pj_foundation_date: brToIsoDate(pjFoundationDateBr),
-        pj_cnae: pjCnae.trim() || null,
+        pj_cnae: normalizePersonNameUppercase(pjCnae) || null,
         addr_postcode: onlyDigits(addrPostcode) || null,
-        addr_street: addrStreet.trim() || null,
-        addr_number: addrNumber.trim() || null,
-        addr_complement: addrComplement.trim() || null,
-        addr_neighborhood: addrNeighborhood.trim() || null,
-        addr_city: addrCity.trim() || null,
-        addr_state: addrState.trim().toUpperCase() || null,
+        addr_street: normalizePersonNameUppercase(addrStreet) || null,
+        addr_number: normalizePersonNameUppercase(addrNumber) || null,
+        addr_complement: normalizePersonNameUppercase(addrComplement) || null,
+        addr_neighborhood: normalizePersonNameUppercase(addrNeighborhood) || null,
+        addr_city: normalizePersonNameUppercase(addrCity) || null,
+        addr_state: normalizePersonNameUppercase(addrState) || null,
         addr_ibge_code: addrIbgeCode.trim() || null,
       };
 
@@ -548,11 +550,10 @@ export const PessoasPublicAutoCadastroPage: React.FC<{ token: string }> = ({ tok
                       {detectedType === "PJ" ? "Razão Social *" : "Nome Completo *"}
                     </label>
                     <ClearableInput
-                      className="uppercase placeholder:normal-case"
+                      uppercase
                       aria-label={detectedType === "PJ" ? "Razão Social" : "Nome Completo"}
                       value={name}
                       onChange={(e) => setName(e.target.value)}
-                      onBlur={() => setName((v) => normalizePersonNameUppercase(v))}
                       onClear={() => setName("")}
                       placeholder={
                         detectedType === "PJ"
@@ -570,10 +571,9 @@ export const PessoasPublicAutoCadastroPage: React.FC<{ token: string }> = ({ tok
                         : "Nome de Perfil / Fantasia"}
                     </label>
                     <ClearableInput
-                      className="uppercase placeholder:normal-case"
+                      uppercase
                       value={profileName}
                       onChange={(e) => setProfileName(e.target.value)}
-                      onBlur={() => setProfileName((v) => normalizePersonNameUppercase(v))}
                       onClear={() => setProfileName("")}
                       placeholder="Como prefere ser chamado"
                     />
@@ -648,6 +648,7 @@ export const PessoasPublicAutoCadastroPage: React.FC<{ token: string }> = ({ tok
                   <div className="sm:col-span-7 space-y-1">
                     <label className="text-xs font-normal text-muted-foreground">Logradouro</label>
                     <ClearableInput
+                      uppercase
                       value={addrStreet}
                       onChange={(e) => setAddrStreet(e.target.value)}
                       onClear={() => setAddrStreet("")}
@@ -657,6 +658,7 @@ export const PessoasPublicAutoCadastroPage: React.FC<{ token: string }> = ({ tok
                   <div className="sm:col-span-2 space-y-1">
                     <label className="text-xs font-normal text-muted-foreground">Número</label>
                     <ClearableInput
+                      uppercase
                       value={addrNumber}
                       onChange={(e) => setAddrNumber(e.target.value)}
                       onClear={() => setAddrNumber("")}
@@ -666,6 +668,7 @@ export const PessoasPublicAutoCadastroPage: React.FC<{ token: string }> = ({ tok
                   <div className="sm:col-span-4 space-y-1">
                     <label className="text-xs font-normal text-muted-foreground">Bairro</label>
                     <ClearableInput
+                      uppercase
                       value={addrNeighborhood}
                       onChange={(e) => setAddrNeighborhood(e.target.value)}
                       onClear={() => setAddrNeighborhood("")}
@@ -675,6 +678,7 @@ export const PessoasPublicAutoCadastroPage: React.FC<{ token: string }> = ({ tok
                   <div className="sm:col-span-5 space-y-1">
                     <label className="text-xs font-normal text-muted-foreground">Cidade</label>
                     <ClearableInput
+                      uppercase
                       value={addrCity}
                       onChange={(e) => setAddrCity(e.target.value)}
                       onClear={() => setAddrCity("")}
@@ -693,6 +697,7 @@ export const PessoasPublicAutoCadastroPage: React.FC<{ token: string }> = ({ tok
                   <div className="sm:col-span-12 space-y-1">
                     <label className="text-xs font-normal text-muted-foreground">Complemento</label>
                     <ClearableInput
+                      uppercase
                       value={addrComplement}
                       onChange={(e) => setAddrComplement(e.target.value)}
                       onClear={() => setAddrComplement("")}
@@ -725,6 +730,7 @@ export const PessoasPublicAutoCadastroPage: React.FC<{ token: string }> = ({ tok
                           Inscrição Estadual
                         </label>
                         <ClearableInput
+                          uppercase
                           value={pjStateNumber}
                           onChange={(e) => setPjStateNumber(e.target.value)}
                           onClear={() => setPjStateNumber("")}
@@ -736,6 +742,7 @@ export const PessoasPublicAutoCadastroPage: React.FC<{ token: string }> = ({ tok
                           Inscrição Municipal
                         </label>
                         <ClearableInput
+                          uppercase
                           value={pjCityNumber}
                           onChange={(e) => setPjCityNumber(e.target.value)}
                           onClear={() => setPjCityNumber("")}
@@ -758,6 +765,7 @@ export const PessoasPublicAutoCadastroPage: React.FC<{ token: string }> = ({ tok
                           CNAE Principal
                         </label>
                         <ClearableInput
+                          uppercase
                           value={pjCnae}
                           onChange={(e) => setPjCnae(e.target.value)}
                           onClear={() => setPjCnae("")}
@@ -770,6 +778,7 @@ export const PessoasPublicAutoCadastroPage: React.FC<{ token: string }> = ({ tok
                       <div className="space-y-1">
                         <label className="text-xs font-normal text-muted-foreground">RG</label>
                         <ClearableInput
+                          uppercase
                           value={pfRg}
                           onChange={(e) => setPfRg(e.target.value)}
                           onClear={() => setPfRg("")}
@@ -807,6 +816,7 @@ export const PessoasPublicAutoCadastroPage: React.FC<{ token: string }> = ({ tok
                           Naturalidade
                         </label>
                         <ClearableInput
+                          uppercase
                           value={placeOfBirth}
                           onChange={(e) => setPlaceOfBirth(e.target.value)}
                           onClear={() => setPlaceOfBirth("")}
@@ -818,10 +828,9 @@ export const PessoasPublicAutoCadastroPage: React.FC<{ token: string }> = ({ tok
                           Nome da Mãe
                         </label>
                         <ClearableInput
-                          className="uppercase placeholder:normal-case"
+                          uppercase
                           value={motherName}
                           onChange={(e) => setMotherName(e.target.value)}
-                          onBlur={() => setMotherName((v) => normalizePersonNameUppercase(v))}
                           onClear={() => setMotherName("")}
                           placeholder="Nome da mãe"
                         />
@@ -831,10 +840,9 @@ export const PessoasPublicAutoCadastroPage: React.FC<{ token: string }> = ({ tok
                           Nome do Pai
                         </label>
                         <ClearableInput
-                          className="uppercase placeholder:normal-case"
+                          uppercase
                           value={fatherName}
                           onChange={(e) => setFatherName(e.target.value)}
-                          onBlur={() => setFatherName((v) => normalizePersonNameUppercase(v))}
                           onClear={() => setFatherName("")}
                           placeholder="Nome do pai"
                         />

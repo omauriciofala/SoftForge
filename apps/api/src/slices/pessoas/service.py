@@ -17,6 +17,7 @@ from src.core.phone_utils import (
     phones_are_equivalent,
 )
 from src.core.slugs import generate_unique_slug, make_unique_slug, try_parse_uuid
+from src.core.text import matches_search, normalize_search_text
 from src.slices.auth.models import User
 
 try:
@@ -807,8 +808,8 @@ class PessoasService:
         rows: list[PessoasPerson] = list((await db.scalars(stmt.order_by(PessoasPerson.name.asc()))).all())
 
         if q and q.strip():
-            term = q.strip().lower()
-            digits_term = normalize_digits(term)
+            term_norm = normalize_search_text(q)
+            digits_term = normalize_digits(q)
             filtered: list[PessoasPerson] = []
             for p in rows:
                 haystack = " ".join(
@@ -825,8 +826,10 @@ class PessoasService:
                             str(p.code),
                         ],
                     )
-                ).lower()
-                if term in haystack or (digits_term and digits_term in normalize_digits(haystack)):
+                )
+                if (term_norm and term_norm in normalize_search_text(haystack)) or (
+                    digits_term and digits_term in normalize_digits(haystack)
+                ):
                     filtered.append(p)
             rows = filtered
 
@@ -1544,8 +1547,7 @@ class PessoasService:
         )
         rows = (await db.scalars(stmt.order_by(PessoasGroup.name.asc()))).all()
         if q and q.strip():
-            term = q.strip().lower()
-            rows = [g for g in rows if term in g.name.lower() or (g.description and term in g.description.lower())]
+            rows = [g for g in rows if matches_search(q, g.name, g.description)]
 
         counts_rows = (
             await db.execute(

@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import re
 import uuid
 from datetime import date, datetime
 
@@ -22,14 +21,31 @@ from sqlalchemy.orm import Mapped, mapped_column, validates
 
 from src.core.database import Base
 from src.core.slugs import generate_fallback_slug
+from src.core.text import normalize_uppercase_text
 
 
 def normalize_person_name_upper(value: str | None) -> str | None:
-    """Normaliza nomes e filiação para CAIXA ALTA preservando acentos PT-BR."""
-    if value is None:
-        return None
-    cleaned = re.sub(r"\s+", " ", str(value).strip()).upper()
-    return cleaned or None
+    """Normaliza nomes e campos de cadastro para CAIXA ALTA preservando acentos PT-BR."""
+    return normalize_uppercase_text(value)
+
+
+_PERSON_UPPER_FIELD_MAX_LEN: dict[str, int] = {
+    "name": 255,
+    "profile_name": 255,
+    "mother_name": 255,
+    "father_name": 255,
+    "place_of_birth": 120,
+    "pj_cnae": 160,
+    "pf_rg": 30,
+    "pj_state_number": 40,
+    "pj_city_number": 40,
+    "addr_street": 255,
+    "addr_number": 40,
+    "addr_complement": 255,
+    "addr_neighborhood": 120,
+    "addr_city": 120,
+    "addr_state": 10,
+}
 
 
 class PessoasPerson(Base):
@@ -146,12 +162,20 @@ class PessoasPerson(Base):
     legacy_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     legacy_uuid: Mapped[str | None] = mapped_column(String(36), nullable=True)
 
-    @validates("name", "profile_name", "mother_name", "father_name")
+    @validates(*_PERSON_UPPER_FIELD_MAX_LEN.keys())
     def _normalize_upper_fields(self, key: str, value: str | None) -> str | None:
-        normalized = normalize_person_name_upper(value)
+        max_len = _PERSON_UPPER_FIELD_MAX_LEN[key]
+        normalized = normalize_uppercase_text(value, max_len=max_len)
         if key == "name":
-            return (normalized or "")[:255]
-        return normalized[:255] if normalized else None
+            return normalized or ""
+        return normalized
+
+    @validates("ct_main_email")
+    def _normalize_email_field(self, _key: str, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = str(value).strip().lower()[:255]
+        return cleaned or None
 
 
 class PessoasGroup(Base):
@@ -179,12 +203,13 @@ class PessoasGroup(Base):
     legacy_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     legacy_uuid: Mapped[str | None] = mapped_column(String(36), nullable=True)
 
-    @validates("name", "profile_name", "mother_name", "father_name")
+    @validates("name", "description")
     def _normalize_upper_fields(self, key: str, value: str | None) -> str | None:
-        normalized = normalize_person_name_upper(value)
+        max_len = 160 if key == "name" else 255
+        normalized = normalize_uppercase_text(value, max_len=max_len)
         if key == "name":
-            return (normalized or "")[:255]
-        return normalized[:255] if normalized else None
+            return normalized or ""
+        return normalized
 
 
 class PessoasPersonGroupLink(Base):
@@ -279,3 +304,8 @@ class PessoasFinancialAccount(Base):
     holder_document: Mapped[str | None] = mapped_column(String(30), nullable=True)
     is_default: Mapped[bool] = mapped_column(Boolean, default=False, index=True, nullable=False)
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    @validates("label", "bank_name", "holder_name")
+    def _normalize_upper_fields(self, key: str, value: str | None) -> str | None:
+        max_len = 160 if key == "holder_name" else 120
+        return normalize_uppercase_text(value, max_len=max_len)

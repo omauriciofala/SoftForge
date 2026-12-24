@@ -591,7 +591,7 @@ export const ConversaContactEditModal: React.FC<ConversaContactEditModalProps> =
           name: normalizePersonNameUppercase(quickPersonName),
           person_type: quickPersonType,
           doc_num: quickDocDigits,
-          email: quickPersonEmail.trim() || null,
+          email: quickPersonEmail.trim().toLowerCase() || null,
         },
       };
       if (selectedOrganizationId !== (contact.organization_person_id || null)) {
@@ -646,10 +646,10 @@ export const ConversaContactEditModal: React.FC<ConversaContactEditModalProps> =
 
       if (inlineCreateOpen) {
         payload.create_person = {
-          name: quickPersonName.trim(),
+          name: normalizePersonNameUppercase(quickPersonName),
           person_type: quickPersonType,
           doc_num: quickDocDigits,
-          email: quickPersonEmail.trim() || null,
+          email: quickPersonEmail.trim().toLowerCase() || null,
         };
       } else {
         payload.person_id = selectedPersonId;
@@ -868,11 +868,10 @@ export const ConversaContactEditModal: React.FC<ConversaContactEditModalProps> =
                   Nome Completo / Razão Social *
                 </label>
                 <ClearableInput
-                  className="uppercase placeholder:normal-case"
+                  uppercase
                   placeholder="Ex: Maria Aparecida Souza ou Empresa S.A."
                   value={quickPersonName}
                   onChange={(e) => setQuickPersonName(e.target.value)}
-                  onBlur={() => setQuickPersonName((v) => normalizePersonNameUppercase(v))}
                   onClear={() => setQuickPersonName("")}
                 />
               </div>

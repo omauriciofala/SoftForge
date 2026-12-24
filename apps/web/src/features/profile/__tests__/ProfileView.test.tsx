@@ -466,11 +466,11 @@ describe("App Minha Conta (/conta/*) — Perfil, Meu Feed, Endereço, Segurança
         workspace_id: "ws-1",
         can_open_in_pessoas: true,
         addr_postcode: "30140-071",
-        addr_street: "Avenida Brasil",
+        addr_street: "AVENIDA BRASIL",
         addr_number: "1000",
-        addr_complement: "Sala 12",
-        addr_neighborhood: "Funcionários",
-        addr_city: "Belo Horizonte",
+        addr_complement: "SALA 12",
+        addr_neighborhood: "FUNCIONÁRIOS",
+        addr_city: "BELO HORIZONTE",
         addr_state: "MG",
         addr_ibge_code: null,
       },
@@ -487,9 +487,9 @@ describe("App Minha Conta (/conta/*) — Perfil, Meu Feed, Endereço, Segurança
     await waitFor(() => {
       expect(getSpy).toHaveBeenCalledWith("/api/v1/brasilapi/cep/30140071");
       expect((screen.getByLabelText("Logradouro") as HTMLInputElement).value).toBe(
-        "Avenida Brasil"
+        "AVENIDA BRASIL"
       );
-      expect((screen.getByLabelText("Cidade") as HTMLInputElement).value).toBe("Belo Horizonte");
+      expect((screen.getByLabelText("Cidade") as HTMLInputElement).value).toBe("BELO HORIZONTE");
       expect((screen.getByLabelText("UF") as HTMLInputElement).value).toBe("MG");
     });
 
@@ -502,9 +502,10 @@ describe("App Minha Conta (/conta/*) — Perfil, Meu Feed, Endereço, Segurança
         "/api/v1/workspaces/ws-1/pessoas/me/address",
         expect.objectContaining({
           addr_postcode: "30140-071",
-          addr_street: "Avenida Brasil",
+          addr_street: "AVENIDA BRASIL",
           addr_number: "1000",
-          addr_city: "Belo Horizonte",
+          addr_complement: "SALA 12",
+          addr_city: "BELO HORIZONTE",
           addr_state: "MG",
         })
       );
