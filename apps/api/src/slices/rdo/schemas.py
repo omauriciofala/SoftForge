@@ -1103,3 +1103,107 @@ class RdoMovimentacaoRead(BaseModel):
     documento: str
     data_movimentacao: str | None = None
     observacao: str | None = None
+
+
+# =============================================================================
+# Onda 4 — MESA de Conferência, Fotos/Evidências, Prestador, PDFs e Overview ERP
+# =============================================================================
+
+
+class RdoMesaElementoCreate(BaseModel):
+    """Payload de criação de elemento de projeto na MESA."""
+
+    codigo: str = Field(min_length=1, max_length=160)
+    tipo: str = Field(default="CTO", min_length=1, max_length=30)
+    observacao: str | None = None
+    qtd_fusoes: int | None = Field(default=None, ge=0)
+
+
+class RdoMesaElementoUpdate(BaseModel):
+    """Payload de atualização parcial de elemento na MESA."""
+
+    codigo: str | None = Field(default=None, min_length=1, max_length=160)
+    tipo: str | None = Field(default=None, min_length=1, max_length=30)
+    observacao: str | None = None
+    qtd_fusoes: int | None = Field(default=None, ge=0)
+
+
+class RdoMesaElementosLoteRequest(BaseModel):
+    """Payload para importação em lote de elementos (`CODIGO;FUSOES` ou TAB)."""
+
+    texto: str = Field(min_length=1)
+    tipo: str = Field(default="CTO", min_length=1, max_length=30)
+    observacao: str | None = None
+    ignorar_duplicados: bool = True
+
+
+class RdoMesaElementoAprovarRequest(BaseModel):
+    """Payload opcional para aprovação (ou marcação como faturado/conciliado)."""
+
+    status: str = Field(default="aprovado", min_length=1, max_length=30)
+
+
+class RdoMesaElementoReprovarRequest(BaseModel):
+    """Payload para reprovação de elemento na MESA com motivo obrigatório."""
+
+    motivo: str = Field(min_length=1, max_length=1000)
+    tipo_pendencia: str = Field(default="RECUSADO", min_length=1, max_length=40)
+
+
+class RdoEvidenciaUpdateRequest(BaseModel):
+    """Payload de atualização parcial de evidência fotográfica (Staff)."""
+
+    secao: str | None = Field(default=None, max_length=30)
+    elemento: str | None = Field(default=None, max_length=120)
+    nome_elemento: str | None = Field(default=None, max_length=160)
+    lote: str | None = Field(default=None, max_length=120)
+    funcao_bobina: str | None = Field(default=None, max_length=60)
+    metro: float | None = None
+    qtd_fusoes: int | None = Field(default=None, ge=0)
+    mensagem: str | None = None
+    incluir_relatorio: bool | None = None
+    excluida: bool | None = None
+    data_msg: str | None = Field(default=None, max_length=20)
+    hora_msg: str | None = Field(default=None, max_length=20)
+    prestador_profile_id: uuid.UUID | None = None
+    posicao: int | None = None
+
+
+class RdoFotosLoteRequest(BaseModel):
+    """Payload de atualização em lote de evidências fotográficas."""
+
+    ids: list[uuid.UUID] = Field(min_length=1)
+    secao: str | None = Field(default=None, max_length=30)
+    elemento: str | None = Field(default=None, max_length=120)
+    nome_elemento: str | None = Field(default=None, max_length=160)
+    incluir_relatorio: bool | None = None
+    excluida: bool | None = None
+    prestador_profile_id: uuid.UUID | None = None
+
+
+class RdoFotosAutoOrganizarRequest(BaseModel):
+    """Payload para auto-organização de fotos (CEOLR -> CEOSP -> CTO preservando `/`)."""
+
+    data: str | None = Field(default=None, max_length=20)
+    rdo_mensal_id: uuid.UUID | None = None
+    secao: str | None = Field(default="fusao", max_length=30)
+
+
+class RdoSincronizarWhatsappRequest(BaseModel):
+    """Parâmetros opcionais da sincronização somente-leitura do WhatsApp local."""
+
+    data_inicio: str | None = Field(default=None, max_length=20)
+    data_fim: str | None = Field(default=None, max_length=20)
+    limit: int = Field(default=200, ge=1, le=1000)
+
+
+class RdoPrestadorEvidenciaUpdateRequest(BaseModel):
+    """Payload de atualização owner-only de evidência pelo prestador."""
+
+    elemento: str | None = Field(default=None, max_length=120)
+    nome_elemento: str | None = Field(default=None, max_length=160)
+    lote: str | None = Field(default=None, max_length=120)
+    funcao_bobina: str | None = Field(default=None, max_length=60)
+    metro: float | None = None
+    qtd_fusoes: int | None = Field(default=None, ge=0)
+    mensagem: str | None = None

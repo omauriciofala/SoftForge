@@ -3823,6 +3823,47 @@ async def handle_webhook_event(
         else:
             await session.flush()
 
+        if (
+            settings.is_production
+            and group_jid
+            and group_jid.lower().endswith("@g.us")
+            and grp_media_type == "image"
+            and resolved_grp_url
+            and resolved_grp_url.startswith("/api/v1/storage/files/")
+        ):
+            try:
+                from src.slices.rdo.whatsapp_ingest import ingest_whatsapp_media_for_rdo
+                from src.slices.storage.models import StoredFile
+                from src.slices.whatsapp.media_storage_bridge import (
+                    extract_stored_file_id_from_url,
+                )
+
+                rdo_sf_id = extract_stored_file_id_from_url(resolved_grp_url)
+                if rdo_sf_id is not None:
+                    rdo_sf = (
+                        await session.execute(
+                            select(StoredFile).where(
+                                StoredFile.id == rdo_sf_id,
+                                StoredFile.workspace_id == instance.workspace_id,
+                            )
+                        )
+                    ).scalar_one_or_none()
+                    if rdo_sf is not None:
+                        await ingest_whatsapp_media_for_rdo(
+                            session=session,
+                            workspace_id=instance.workspace_id,
+                            group_jid=group_jid,
+                            wa_message_id=ext_msg_id,
+                            sender_name=str(data.get("sender_name") or "").strip() or None,
+                            caption=grp_caption,
+                            stored_file=rdo_sf,
+                            occurred_at=_parse_iso_timestamp(data.get("timestamp")),
+                        )
+            except Exception as exc:
+                logger.warning(
+                    f"[WhatsApp->RDO] Falha não-bloqueante na ingestão de mídia de grupo: {exc}"
+                )
+
         grp_extra_sf: dict[str, Any] = {
             "group_jid": group_jid,
             "external_id": ext_msg_id,
