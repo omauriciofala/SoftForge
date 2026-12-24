@@ -683,8 +683,8 @@ DEFAULT_HOST_CWDS: list[tuple[str, str]] = [
     ("/home/mol/Dev/CoreDebian", "Governança CoreDebian (/home/mol/Dev/CoreDebian)"),
     ("/home/mol", "Home do Operador (/home/mol)"),
     (
-        "/var/www/dev-conversa.redepronta.com",
-        "Conversa — DEV (/var/www/dev-conversa.redepronta.com)",
+        "/var/www/dev2-conversa.redepronta.com",
+        "Conversa — DEV2 (/var/www/dev2-conversa.redepronta.com)",
     ),
     ("/var/www/dev-rdo.redepronta.com", "RDO — DEV (/var/www/dev-rdo.redepronta.com)"),
     ("/var/www/dev-chat.redepronta.com", "Chat — DEV (/var/www/dev-chat.redepronta.com)"),
