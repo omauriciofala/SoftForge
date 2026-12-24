@@ -2457,6 +2457,44 @@ async def main_async(payload):
 
             await conn.execute(
                 """
+                INSERT INTO projects (
+                    id, workspace_id, slug, name, description, kind, status,
+                    domain, dev_path, prod_path, git_repo_url, stack, obsidian_path,
+                    is_archived, created_at, updated_at
+                )
+                VALUES (
+                    $1, $2, 'rdo', 'RDO — Gestão de Obras',
+                    'Sistema de Gestão e Emissão de RDO (SoftForge 2ª Geração — Satélite SPA + Fatia Headless)',
+                    'product', 'active',
+                    'rdo.redepronta.com',
+                    '/var/www/dev2-rdo.redepronta.com',
+                    '/var/www/rdo.redepronta.com',
+                    'git@github.com:omauriciofala/rdo.redepronta.com.git',
+                    'React 19 + TypeScript + Vite + Tailwind CSS v4 (Design Suíço 0px) + Nginx + SoftForge API Headless',
+                    '5. Agêntico/Projetos/rdo.redepronta.com',
+                    FALSE, $3, $3
+                )
+                ON CONFLICT (workspace_id, slug) DO UPDATE SET
+                    name = EXCLUDED.name,
+                    description = EXCLUDED.description,
+                    kind = EXCLUDED.kind,
+                    status = EXCLUDED.status,
+                    domain = EXCLUDED.domain,
+                    dev_path = EXCLUDED.dev_path,
+                    prod_path = EXCLUDED.prod_path,
+                    git_repo_url = EXCLUDED.git_repo_url,
+                    stack = EXCLUDED.stack,
+                    obsidian_path = EXCLUDED.obsidian_path,
+                    is_archived = FALSE,
+                    updated_at = EXCLUDED.updated_at
+                """,
+                uuid.uuid5(uuid.NAMESPACE_DNS, f"{ws_id_str}:project:rdo"),
+                ws_id,
+                now_utc,
+            )
+
+            await conn.execute(
+                """
                 INSERT INTO rdo_sync_state (id, workspace_id, last_sqlite_seq, last_synced_at, summary_json, created_at, updated_at)
                 VALUES ($1, $2, $3, $4, $5::json, $4, $4)
                 ON CONFLICT (workspace_id) DO UPDATE SET
