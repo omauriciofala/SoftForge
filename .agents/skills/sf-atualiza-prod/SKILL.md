@@ -5,7 +5,7 @@ description: Fluxo oficial de promoção Dev-First do SoftForge (sf.redepronta.c
 
 # Skill: `/sf-atualiza-prod` — Promoção Oficial Unificada do SoftForge
 
-Comando canônico do **próprio projeto** para promover `dev` → produção de `sf.redepronta.com` **e** dos frontends satélites 2ª geração declarados em [`deploy/satellites.json`](file:///var/www/dev-sf.redepronta.com/deploy/satellites.json) (como `carroz.redepronta.com`). O script é **self-contained** (sem dependência da lógica multi-domínio do CoreDebian) e reside em `scripts/sf-atualiza-prod.sh`.
+Comando canônico do **próprio projeto** para promover `dev` → produção de `sf.redepronta.com` **e** dos frontends satélites 2ª geração declarados em [`deploy/satellites.json`](file:///var/www/dev2-sf.redepronta.com/deploy/satellites.json) (como `carroz.redepronta.com`). O script é **self-contained** (sem dependência da lógica multi-domínio do CoreDebian) e reside em `scripts/sf-atualiza-prod.sh`.
 
 > **Regra de Ouro (`Dev-First`):** todo trabalho permanece em `dev`. Produção **nunca** é
 > editada à mão. A promoção só ocorre quando o operador enviar explicitamente
@@ -19,7 +19,7 @@ Comando canônico do **próprio projeto** para promover `dev` → produção de 
 ## 2. Pré-condições obrigatórias
 
 1. **`dev` limpo (`Git Clean`):** todas as mudanças validadas commitadas em
-   `/var/www/dev-sf.redepronta.com` (branch `dev`) e nos repositórios `dev_path` de todos os satélites em `deploy/satellites.json`.
+   `/var/www/dev2-sf.redepronta.com` (branch `dev`) e nos repositórios `dev_path` de todos os satélites em `deploy/satellites.json`.
 2. **`5. Homologação` populada:** as entregas descritas na seção
    `## 🚧 [Em Homologação — DEV]` de
    `/home/mol/Obsidian/Cerebro/5. Agêntico/Projetos/<dominio>/Change-log.md`.
@@ -30,13 +30,13 @@ Comando canônico do **próprio projeto** para promover `dev` → produção de 
 
 1. **Simular (`--dry-run`):**
    ```bash
-   /var/www/dev-sf.redepronta.com/scripts/sf-atualiza-prod.sh --dry-run
+   /var/www/dev2-sf.redepronta.com/scripts/sf-atualiza-prod.sh --dry-run
    ```
    Detecta diff inteligente por produto (`sf.redepronta.com` e satélites), lista o `rsync` dev→prod e verifica drift de composição em `postgres`/`redis`.
 
 2. **Promover (incrementa apenas o patch `.x` de cada produto alterado):**
    ```bash
-   /var/www/dev-sf.redepronta.com/scripts/sf-atualiza-prod.sh
+   /var/www/dev2-sf.redepronta.com/scripts/sf-atualiza-prod.sh
    ```
 
 3. **Janela de manutenção de dados (`--allow-data-recreate`):** use **exclusivamente**
@@ -47,13 +47,13 @@ Comando canônico do **próprio projeto** para promover `dev` → produção de 
 ## 4. Comportamento (Promoção Inteligente por Diff)
 
 - **Escopo por diff:**
-  - Só `dev-sf` mudou → promove apenas `sf.redepronta.com` (`v1.1.x`).
+  - Só `dev2-sf` mudou → promove apenas `sf.redepronta.com` (patch `vX.Y.z`).
   - Só satélite mudou → roda `verify_cmd`/`build` do satélite, sincroniza `dist/` para produção, publica tag própria (`v1.0.x`), valida healthcheck HTTP, executa `promote-release` e atualiza `Change-log.md` do satélite **sem reiniciar API/Worker/Postgres/Redis**.
   - Ambos mudaram → promove `sf.redepronta.com` e os satélites alterados na mesma janela, cada um com SemVer e `Change-log.md` próprios.
 - **Proteção da camada de dados:** em promoções rotineiras, `softforge-prod-postgres` e
   `softforge-prod-redis` são preservados (`--no-recreate`); redes declaradas faltantes são
   conectadas a quente via `docker network connect`. Apenas `api`, `worker` e
-  `whatsapp-gateway` são recriados (`--no-deps`) quando `dev-sf` tem alterações.
+  `whatsapp-gateway` são recriados (`--no-deps`) quando `dev2-sf` tem alterações.
 - **Disponibilidade:** a API em produção opera em réplica única no `agy1`. **Nunca** declare
   "zero downtime". Promoções rotineiras de `sf.redepronta.com`: *sem recriação dos serviços de dados, com breve indisponibilidade apenas na troca do container da API e migrações*. Com `--allow-data-recreate`: *janela de manutenção de dados*. Promoção exclusiva de satélite SPA estático: *sem reinicialização da API*.
 

@@ -7,12 +7,12 @@
 ## 1. Princípios Inegociáveis e Governança `agy1`
 
 1. **Fluxo `Dev-First + Git Clean + /sf-atualiza-prod` (Core + Satélites 2ª Geração):**
-   - Todo desenvolvimento, refatoração ou migração ocorre exclusivamente no ambiente de desenvolvimento (`/var/www/dev-<dominio>`, branch `dev`).
+   - Todo desenvolvimento, refatoração ou migração ocorre exclusivamente no ambiente de desenvolvimento (`/var/www/dev2-<dominio>` nos projetos 2ª geração, `/var/www/dev-<dominio>` nos legados; branch `dev`).
    - **NUNCA** edite o diretório de produção (`/var/www/<dominio>`) diretamente nem incremente versão em commits de `dev`.
-   - A promoção para produção de `sf.redepronta.com` e dos frontends satélites 2ª geração declarados em `deploy/satellites.json` (como `carroz.redepronta.com`) ocorre exclusivamente quando o usuário enviar **`/sf-atualiza-prod`** (`/var/www/dev-sf.redepronta.com/scripts/sf-atualiza-prod.sh`), com detecção inteligente de diff, SemVer independente e `promote-release` por domínio.
+   - A promoção para produção de `sf.redepronta.com` e dos frontends satélites 2ª geração declarados em `deploy/satellites.json` (como `carroz.redepronta.com`) ocorre exclusivamente quando o usuário enviar **`/sf-atualiza-prod`** (`/var/www/dev2-sf.redepronta.com/scripts/sf-atualiza-prod.sh`), com detecção inteligente de diff, SemVer independente e `promote-release` por domínio.
 2. **Pipeline de 6 Estágios (`1. Aberta` / aba `Abertas` com subestado `Rascunho`), Separação em 2 Momentos e Controlador Único em Produção (`/ia/tarefas/*` — `dev_tasks.py`):**
    - `tools/scripts/dev_tasks.py` opera por padrão contra o Controlador Único em produção (`softforge-prod-api`, usando `--env dev` apenas em testes automatizados), resolve `--commit HEAD` contra o repositório da tarefa (monorepo ou satélite listado em `deploy/satellites.json`) e gera/atualiza automaticamente `Planos/` (no `plan`) e `Relatórios/` (no `submit`/`approve`) no Obsidian.
-   - **TODA demanda de código** executada por qualquer agente (`Gemini`, `Claude`, `Codex`, `Hermes`) no `dev-sf` ou nos satélites declarados segue estritamente dois momentos com trava determinística em 3 camadas (API/CLI + `safety-gate.py` + `.git/hooks/commit-msg`):
+   - **TODA demanda de código** executada por qualquer agente (`Gemini`, `Claude`, `Codex`, `Hermes`) no `dev2-sf` ou nos satélites declarados segue estritamente dois momentos com trava determinística em 3 camadas (API/CLI + `safety-gate.py` + `.git/hooks/commit-msg`):
      1. **Momento 1 (Definição):** `create` (`1. Aberta · Rascunho` / `draft` para agentes/CLI/MCP, ou `1. Aberta` / `new` quando criada pelo humano na UI) → `confirm` (`1. Aberta` / `new`) → `interview` (`2. Entrevista` / `interview`) → `plan` (`3. Plano` / `planned`, exigindo `plan_markdown`, `target_files`, `acceptance_criteria` e `verification_command`; tarefa-raiz não fecha plano sem passar por entrevista e `PATCH` não altera `status`). **Encerre o turno em `3. Plano` sem editar código.**
      2. **Momento 2 (Execução — após `executar XXX-XXX`):**
         ```bash
@@ -50,22 +50,63 @@
      - **`*Api.ts` *(opcional)*:** Cliente HTTP tipado da fatia sobre `@/lib/api-client` consumido com TanStack Query (sem código gerado Orval).
 2. **Fábrica de Projetos (Fork Independente + *Deletion Test* — `ADR-0007`):**
    - Novos projetos são gerados a partir do SoftForge via `/home/mol/Dev/CoreDebian/scripts/create-softforge-project.sh <dominio> [--keep <slices> | --keep-apps <apps> | --minimal]`.
-   - O utilitário `python3 tools/scripts/prune_slices.py` preserva as 12 fatias Core, poda os add-ons não utilizados (backend + `features/<slice>/`) e consolida uma `0001_initial_baseline.py` limpa.
+   - O utilitário `python3 tools/scripts/prune_slices.py` preserva as 13 fatias de Núcleo (`CORE_SLICES`, ver §2.1), poda os add-ons não utilizados (backend + `features/<slice>/`) e consolida uma `0001_initial_baseline.py` limpa.
 3. **OpenAPI 3.1 + Separação Rígida DTO × ORM:**
    - Schemas Pydantic v2 (`schemas.py`) definem o contrato público; modelos SQLAlchemy 2.0 (`models.py`) herdam de `src.core.database.Base`.
    - Sempre atualize o contrato com `python tools/scripts/export_openapi.py`.
 4. **Multi-Tenancy (`workspace_id`) e RBAC:**
    - Todo recurso de negócio pertence a um `workspace_id` e exige `require_workspace_role(...)` nas rotas.
 5. **Acervo Persistente em `/var/repo/`:**
-   - Arquivos binários, uploads, sessões de WhatsApp e backups residem em `/var/repo/dev-<dominio>/` (dev) e `/var/repo/<dominio>/` (prod).
+   - Arquivos binários, uploads, sessões de WhatsApp e backups residem em `/var/repo/dev2-<dominio>/` (dev; `dev-<dominio>` nos legados) e `/var/repo/<dominio>/` (prod).
 6. **Contrato de Banco (`Postgres + Alembic` em Runtime & Sandbox nos Testes):**
    - O runtime exige PostgreSQL + migrações Alembic (`create_all` é proibido fora de `TESTING=1`). O guardrail local (`verify.py`) executa a suíte de backend em PostgreSQL 16 + `pgvector` (`softforge_sandbox_test` provisionado por `deploy/local/sandbox.sh up`), mantendo `--test-db sqlite` apenas como fallback explícito rápido.
 7. **App `Design` Multi-Sistema (`/d/sf-design` e `/d/suico-design`):**
    - Enquanto `/temas` é o painel onde o operador do tenant configura White-Labeling (cores e `border-radius`), o App dedicado `Design` (`slug: "d"`) reúne os catálogos visuais oficiais:
-     - **`/d/sf-design` ([`DESIGN.md`](file:///var/www/dev-sf.redepronta.com/DESIGN.md)):** Padrão Tabler da plataforma SoftForge (`<PageHeader />` e `<ListingHeader />` com `border-b pb-4` sem Card encaixotado, `<ListingFilters />`, `<DataTableCard />`, `<ClearableInput />`, `<MaskedInput />` `DD/MM/AAAA`, `<SearchableSelect />`, `<Switch />`, `<ActionMenu />` Kebab 28x28 com ícone+label, ícones `@tabler/icons-react` e proibição de Badges decorativos, validados estaticamente por `sf audit-design`).
-     - **`/d/suico-design` ([`SWISS_DESIGN.md`](file:///var/www/dev-sf.redepronta.com/SWISS_DESIGN.md)):** Design Suíço monocromático `stone` (modos claro e escuro opcionais, `IBM Plex Sans` e `IBM Plex Mono`, grid 12 colunas e fotografia como único ponto de cor) para frontends independentes de 2ª geração.
+     - **`/d/sf-design` ([`DESIGN.md`](DESIGN.md)):** Padrão Tabler da plataforma SoftForge (`<PageHeader />` e `<ListingHeader />` com `border-b pb-4` sem Card encaixotado, `<ListingFilters />`, `<DataTableCard />`, `<ClearableInput />`, `<MaskedInput />` `DD/MM/AAAA`, `<SearchableSelect />`, `<Switch />`, `<ActionMenu />` Kebab 28x28 com ícone+label, ícones `@tabler/icons-react` e proibição de Badges decorativos, validados estaticamente por `sf audit-design`).
+     - **`/d/suico-design` ([`SWISS_DESIGN.md`](SWISS_DESIGN.md)):** Design Suíço monocromático `stone` (modos claro e escuro opcionais, `IBM Plex Sans` e `IBM Plex Mono`, grid 12 colunas e fotografia como único ponto de cor) para frontends independentes de 2ª geração.
 8. **SoftForge 2ª Geração (Backend Headless + Frontends Satélites Independentes):**
    - Produtos dedicados (como `carroz.redepronta.com` em `/var/www/dev2-carroz.redepronta.com`) possuem repositório SPA próprio servido pelo Nginx, consomem a API headless do SoftForge (`apps/api/src/slices/<produto>`) via roteamento `/api` no Traefik e são declarados em `deploy/satellites.json` para governança unificada em 3 camadas (`DevTasks`, `safety-gate.py`, `.git/hooks/commit-msg`) e promoção coordenada via `/sf-atualiza-prod`, mantendo em `apps/web` apenas os módulos internos e de moderação SaaS da equipe SoftForge em `sf-design`.
+
+### 2.1 Mapa das Fatias do Backend (`apps/api/src/slices/`)
+
+**Núcleo** = preservadas por `prune_slices.py` (`CORE_SLICES`, fonte oficial). **Opcional** = add-ons podáveis em projetos derivados.
+
+| Fatia | Tipo | Responsabilidade |
+| :--- | :--- | :--- |
+| `auth` | Núcleo | Autenticação e sessão |
+| `workspaces` | Núcleo | Tenants, membros e RBAC |
+| `pessoas` | Núcleo | Cadastro único PF/PJ (clientes, fornecedores, colaboradores, grupos) |
+| `profile` | Núcleo | Minha Conta e perfil social |
+| `brasilapi` | Núcleo | Consultas públicas brasileiras (CNPJ, CEP) |
+| `audit` | Núcleo | Trilha de auditoria |
+| `storage` | Núcleo | Hub único de arquivos (`ARQ-XXXX`) |
+| `notifications` | Núcleo | Notificações |
+| `apikeys` | Núcleo | API Keys e tokens M2M |
+| `webhooks` | Núcleo | Webhooks de saída |
+| `themes` | Núcleo | Temas e White-Labeling |
+| `feature_flags` | Núcleo | Feature flags por tenant |
+| `mcp` | Núcleo | Servidor MCP unificado |
+| `ai_assistants` | Opcional | Assistentes de IA e biblioteca de prompts |
+| `ai_chat` | Opcional | Chat de IA |
+| `ai_providers` | Opcional | Provedores de IA, roteamento e telemetria |
+| `billing` | Opcional | Cobrança |
+| `design_studio` | Opcional | Modo Design e Estúdio Visual `/d/*` |
+| `dev_tasks` | Opcional | Pipeline de tarefas dos agentes (`/ia/tarefas`) |
+| `docs` | Opcional | App Docs e Manual do Desenvolvedor |
+| `financas` | Opcional | Fluxo de caixa, contas a pagar e receber, DRE |
+| `knowledge` | Opcional | Base de conhecimento e RAG (`pgvector`) |
+| `projects` | Opcional | Projetos e tarefas (fatia de exemplo) |
+| `skills` | Opcional | Skills Hub (`/ia/skills`) |
+| `suprimentos` | Opcional | Estoque, almoxarifado e inventário |
+| `terminal` | Opcional | Terminal PTY multi-sessão |
+| `tickets` | Opcional | Chamados, backoffice e campo (inclui Obras em `/tkt/obras`) |
+| `toolbox` | Opcional | Utilitários operacionais |
+| `webmail` | Opcional | App E-mail (Stalwart JMAP) |
+| `whatsapp` | Opcional | API WhatsApp `/api/wa/*` |
+| `carroz` | Satélite | API do `carroz.redepronta.com` |
+| `conversa` | Satélite | API do `conversa.redepronta.com` (CRM) |
+| `legendarios` | Satélite | API do `valedasmesas.com` e `app.valedasmesas.com` |
+| `rdo` | Satélite | API do `rdo.redepronta.com` (obras e RDO) |
 
 ---
 

@@ -7,24 +7,15 @@
 
 ---
 
-## 0. Fluxo Obrigatório no Servidor `agy1` (`Dev-First` + `dev_tasks.py` + Obsidian)
+## 0. Fluxo Obrigatório no Servidor `agy1`
 
-1. **Dev-First Estrito:** Desenvolva e teste exclusivamente em `/var/www/dev-sf.redepronta.com` (branch `dev`). **NUNCA** edite `/var/www/sf.redepronta.com` diretamente nem incremente versões SemVer em commits de `dev`; a promoção para produção ocorre exclusivamente via `/sf-atualiza-prod` (`scripts/sf-atualiza-prod.sh`).
-2. **Pipeline de 6 Estágios, Controlador Único em Produção e Trava em 3 Camadas (`dev_tasks.py`):**
-   - `tools/scripts/dev_tasks.py` opera por padrão contra `softforge-prod-api` (`--env dev` apenas em testes automatizados) e espelha automaticamente `Planos/` e `Relatórios/` no Obsidian.
-   - **Momento 1 (até `3. Plano`):** `create` (`draft`/`new` em `1. Aberta`) → `confirm` → `interview` (`2. Entrevista`) → `plan` (`planned`, com `plan_markdown`, `target_files`, `acceptance_criteria` e `verification_command`). **Não edite código no Momento 1.**
-   - **Momento 2 (após `executar <CODIGO>`):**
-     ```bash
-     python3 tools/scripts/dev_tasks.py claim <CODIGO> --agent "claude-code"
-     # ... implementar (subagentes usam create --parent <CODIGO>), validar sf audit-design + verify.py, commitar com "(<CODIGO>)" ...
-     python3 tools/scripts/dev_tasks.py submit <CODIGO> --commit HEAD --summary "<resumo da entrega>"
-     ```
-     *(Tarefas-raiz transitam para `5. Homologação` (`review`); `/sf-atualiza-prod` promove para `6. Concluída`).*
-     - **Etapas visuais no terminal (2+ passos):** registre 3 a 7 etapas curtas em PT-BR com `TodoWrite` (ou `TaskCreate`/`TaskUpdate`), mantendo apenas 1 etapa `in_progress` por vez; sem a tool disponível na sessão, siga em fallback silencioso.
-3. **Segundo Cérebro no Obsidian (`/home/mol/Obsidian/Cerebro/5. Agêntico/Projetos/sf.redepronta.com/`):**
-   - Salve planos em `Planos/YYYY-MM-DD - <Título>.md`, relatórios pós-tarefa em `Relatórios/YYYY-MM-DD - <Título>.md`, atualize a seção `## 🚧 [Em Homologação — DEV]` do `Change-log.md` e execute `/home/mol/Dev/CoreDebian/scripts/sync-obsidian.sh`.
-   - Para demandas transversais de infraestrutura/servidor `agy1`, utilize `5. Agêntico/Claude/`.
-4. **Git Clean:** Sempre finalize com `git commit` e `git push origin dev` deixando `git status` limpo.
+O fluxo completo (Dev-First, pipeline de 6 estágios do `dev_tasks.py`, trava em 3 camadas e Obsidian) está em **[`AGENTS.md` §1](AGENTS.md)**. Leia antes de qualquer alteração. Resumo:
+
+1. **Dev-First:** trabalhe só em `/var/www/dev2-sf.redepronta.com` (branch `dev`); nunca edite produção nem incremente versão. Promoção apenas via `/sf-atualiza-prod`.
+2. **Dois momentos:** `create` → `confirm` → `interview` → `plan` sem editar código; após `executar <CODIGO>`, `claim <CODIGO> --agent "claude-code"` → implementar → commit com `(<CODIGO>)` → `submit <CODIGO> --commit HEAD`.
+3. **Etapas visuais:** 3 a 7 etapas em PT-BR com `TodoWrite` (ou `TaskCreate`/`TaskUpdate`), fallback silencioso.
+4. **Obsidian:** `5. Agêntico/Projetos/sf.redepronta.com/` (`Planos/`, `Relatórios/`, `Change-log.md`) e `/home/mol/Dev/CoreDebian/scripts/host/sync-obsidian.sh` ao finalizar.
+5. **Git Clean:** `git commit` + `git push origin dev` com `git status` limpo.
 
 ---
 
@@ -82,10 +73,6 @@ Every change in SoftForge must adhere to these 4 principles:
   ```bash
   ./tools/sf-cli/target/release/sf audit-design
   python3 tools/scripts/verify.py
-  ```
-- **Sync `/docs/*` Portal (`docs/{pt-br,en}/*.md` → `docsData.ts`):**
-  ```bash
-  python3 tools/scripts/sync_docs_portal.py
   ```
 - **Fast Native File Locking (Multi-Agent Safe Collaboration via Rust `sf`):**
   ```bash
