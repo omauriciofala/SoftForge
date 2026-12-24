@@ -1,9 +1,9 @@
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from loguru import logger
-from sqlalchemy import delete
+from sqlalchemy import delete, select
 
 from src.core.database import AsyncSessionLocal
 from src.slices.auth.models import RefreshToken
@@ -59,6 +59,61 @@ async def cleanup_revoked_tokens(ctx: dict[str, Any]) -> dict[str, Any]:
 
     logger.info(f"[Task:cleanup_revoked_tokens] Removidos {deleted_count} tokens expirados/revogados.")
     return {"deleted_count": deleted_count, "executed_at": now.isoformat()}
+
+
+# Retenção dos logs técnicos (decisão ZQW-9ZT): incidentes e entregas de webhook por 14 dias,
+# entregas com falha por 30 dias. Exclusão em lotes para não segurar locks longos em produção.
+LOG_RETENTION_DAYS = 14
+FAILED_WEBHOOK_RETENTION_DAYS = 30
+PURGE_BATCH_SIZE = 5000
+
+
+async def _purge_in_batches(session_maker: Any, model: Any, *conditions: Any) -> int:
+    total = 0
+    while True:
+        async with session_maker() as session:
+            ids = (await session.execute(select(model.id).where(*conditions).limit(PURGE_BATCH_SIZE))).scalars().all()
+            if not ids:
+                return total
+            await session.execute(delete(model).where(model.id.in_(ids)))
+            await session.commit()
+        total += len(ids)
+        if len(ids) < PURGE_BATCH_SIZE:
+            return total
+
+
+async def purge_expired_logs_task(ctx: dict[str, Any]) -> dict[str, Any]:
+    """Cron diário: expurga incidentes do Flight Recorder e entregas de webhook WhatsApp vencidos."""
+    from src.slices.audit.models import SystemIncident
+    from src.slices.whatsapp.models import WhatsAppWebhookDelivery
+
+    session_maker = ctx.get("session_maker", AsyncSessionLocal)
+    now = datetime.now(UTC)
+    log_cutoff = now - timedelta(days=LOG_RETENTION_DAYS)
+    failed_cutoff = now - timedelta(days=FAILED_WEBHOOK_RETENTION_DAYS)
+
+    incidents = await _purge_in_batches(session_maker, SystemIncident, SystemIncident.created_at < log_cutoff)
+    deliveries = await _purge_in_batches(
+        session_maker,
+        WhatsAppWebhookDelivery,
+        WhatsAppWebhookDelivery.created_at < log_cutoff,
+        WhatsAppWebhookDelivery.status != "failed",
+    )
+    failed = await _purge_in_batches(
+        session_maker,
+        WhatsAppWebhookDelivery,
+        WhatsAppWebhookDelivery.created_at < failed_cutoff,
+        WhatsAppWebhookDelivery.status == "failed",
+    )
+    logger.info(
+        f"[Task:purge_expired_logs] Removidos {incidents} incidentes, {deliveries} entregas e {failed} falhas de webhook."
+    )
+    return {
+        "incidents_deleted": incidents,
+        "deliveries_deleted": deliveries,
+        "failed_deliveries_deleted": failed,
+        "executed_at": now.isoformat(),
+    }
 
 
 async def record_audit_log_task(

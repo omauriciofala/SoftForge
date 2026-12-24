@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from src.config import settings
+from src.core.database import release_db_connection
 from src.core.errors import AppException, NotFoundException
 from src.core.logging import logger
 from src.core.slugs import generate_unique_slug
@@ -3303,6 +3304,10 @@ async def fetch_gateway_avatar(
 
     if not resolved_inst_id:
         return None
+
+    # Devolve a conexão ao pool antes de esperar o gateway (até 8 s): rajadas de avatares
+    # esgotavam o pool e atrasavam as demais rotas (ZQW-9ZT).
+    await release_db_connection(session)
 
     encoded_target = urllib.parse.quote(cleaned_target)
     full_qs = "&full=1" if full else ""

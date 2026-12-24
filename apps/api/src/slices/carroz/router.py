@@ -6,7 +6,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, File, Form, Query, Request, Response, UploadFile, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.core.database import get_db
+from src.core.database import get_db, release_db_connection
 from src.core.errors import AppException
 from src.core.ratelimit import check_rate_limit
 from src.slices.auth.dependencies import get_current_user
@@ -332,12 +332,14 @@ async def get_carroz_workspace_photo_endpoint(
         from src.slices.storage.cloud_tier import ensure_file_local_hydrated
 
         stored_file = await ensure_file_local_hydrated(session, stored_file, touch_access=True)
-    return build_efficient_file_response(
+    response = build_efficient_file_response(
         request,
         stored_file,
         thumb=thumb,
         cache_control="private, max-age=604800",
     )
+    await release_db_connection(session)
+    return response
 
 
 @router.get(

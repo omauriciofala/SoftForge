@@ -33,11 +33,17 @@ POSTGRES_NAMING_CONVENTION = {
 metadata = MetaData(naming_convention=POSTGRES_NAMING_CONVENTION)
 
 # Engine assíncrono para PostgreSQL (e SQLite durante testes)
+_pool_kwargs: dict[str, Any] = (
+    {"pool_size": settings.DB_POOL_SIZE, "max_overflow": settings.DB_MAX_OVERFLOW}
+    if settings.DATABASE_URL.startswith("postgresql")
+    else {}
+)
 engine = create_async_engine(
     settings.DATABASE_URL,
     echo=settings.DEBUG and not settings.is_production,
     future=True,
     pool_pre_ping=True,
+    **_pool_kwargs,
 )
 
 # Fábrica de sessões assíncronas
@@ -85,6 +91,16 @@ def discover_and_import_models() -> None:
 
     for _ in iter_slice_modules("models"):
         pass
+
+
+async def release_db_connection(session: AsyncSession) -> None:
+    """Encerra a transação de leitura e devolve a conexão ao pool antes de I/O lento.
+
+    Use em rotas que transmitem binários ou chamam serviços externos: sem isso a conexão
+    fica presa até o fim da resposta e rajadas esgotam o pool (ZQW-9ZT).
+    """
+    if session.in_transaction():
+        await session.commit()
 
 
 async def get_db() -> AsyncGenerator[AsyncSession, Any]:

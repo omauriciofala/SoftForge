@@ -4817,6 +4817,7 @@ async def list_group_messages(
     workspace_id: uuid.UUID,
     group_id: uuid.UUID,
     q: str | None = None,
+    limit: int | None = None,
 ) -> list[ConversaWhatsAppGroupMessage]:
     g_stmt = select(ConversaWhatsAppGroup).where(
         ConversaWhatsAppGroup.workspace_id == workspace_id,
@@ -4843,9 +4844,15 @@ async def list_group_messages(
                 ConversaWhatsAppGroupMessage.code.ilike(pattern),
             )
         )
-    stmt = stmt.order_by(ConversaWhatsAppGroupMessage.created_at.asc())
-    res = await session.execute(stmt)
-    items = list(res.scalars().all())
+    if limit:
+        # Só as N mais recentes (polling e satélite), devolvidas em ordem cronológica.
+        stmt = stmt.order_by(ConversaWhatsAppGroupMessage.created_at.desc()).limit(limit)
+        res = await session.execute(stmt)
+        items = list(reversed(res.scalars().all()))
+    else:
+        stmt = stmt.order_by(ConversaWhatsAppGroupMessage.created_at.asc())
+        res = await session.execute(stmt)
+        items = list(res.scalars().all())
 
     repaired = False
     for m in items:

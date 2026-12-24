@@ -9,6 +9,7 @@ Responsabilidades encapsuladas (Deep Module):
 
 from __future__ import annotations
 
+import asyncio
 import re
 import uuid
 from collections.abc import Sequence
@@ -1180,7 +1181,8 @@ async def ingest_or_link_module_file(
                 stored_file.offloaded_at = None
         stored_file.last_accessed_at = ts
         if needs_repair or needs_pdf_thumb:
-            w, h, thumb_p, extra_pdf_meta = process_file_thumbnail_and_metadata(
+            w, h, thumb_p, extra_pdf_meta = await asyncio.to_thread(
+                process_file_thumbnail_and_metadata,
                 data,
                 clean_ct,
                 stored_file.storage_path,
@@ -1237,7 +1239,8 @@ async def ingest_or_link_module_file(
         storage_path = build_canonical_storage_path(ws_segment, file_code, clean_name, ref_dt=ts)
 
         save_bytes(storage_path, data)
-        width, height, thumb_path, extra_meta = process_file_thumbnail_and_metadata(
+        width, height, thumb_path, extra_meta = await asyncio.to_thread(
+            process_file_thumbnail_and_metadata,
             data=data,
             content_type=clean_ct,
             storage_path=storage_path,
