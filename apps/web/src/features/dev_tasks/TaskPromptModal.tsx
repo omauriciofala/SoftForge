@@ -169,7 +169,7 @@ function renderAgentIcon(agent: InterviewTerminalAgentProfile, size = 15): React
 
 function isSafeDevCwd(path?: string | null): boolean {
   const clean = (path || "").trim();
-  return /^\/var\/www\/dev[-.][^/]+$/.test(clean);
+  return /^\/var\/www\/dev2?[-.][^/]+$/.test(clean);
 }
 
 function resolveDefaultDevCwd(defaultCwd?: string): string {
@@ -177,12 +177,12 @@ function resolveDefaultDevCwd(defaultCwd?: string): string {
   if (isSafeDevCwd(candidate)) {
     return candidate;
   }
-  const cleanDomain = resolveCurrentDomainTarget().replace(/^dev-/, "") || "sf.redepronta.com";
+  const cleanDomain = resolveCurrentDomainTarget().replace(/^dev2?[-.]/, "") || "sf.redepronta.com";
   return `/var/www/dev-${cleanDomain}`;
 }
 
 function deriveDomainTargetFromCwd(cwd: string): string {
-  const match = cwd.trim().match(/^\/var\/www\/dev-([^/]+)$/);
+  const match = cwd.trim().match(/^\/var\/www\/dev2?[-.]([^/]+)$/);
   if (match && match[1]) {
     return match[1];
   }

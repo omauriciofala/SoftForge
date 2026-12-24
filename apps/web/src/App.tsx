@@ -128,16 +128,16 @@ export function resolveCarrozOriginFromWindow(): string {
     host.startsWith("dev-sf.") ||
     host.startsWith("dev-softforge.")
   ) {
-    return `${protocol}//${host.replace(/^dev2?-(?:sf|softforge)\./, "dev-carroz.")}`;
+    return `${protocol}//${host.replace(/^dev2?-(?:sf|softforge)\./, "dev2-carroz.")}`;
   }
   if (host.startsWith("sf.") || host.startsWith("softforge.")) {
     return `${protocol}//${host.replace(/^(?:sf|softforge)\./, "carroz.")}`;
   }
   if (host.startsWith("dev2-")) {
-    return `${protocol}//dev-carroz.${host.slice(5)}`;
+    return `${protocol}//dev2-carroz.${host.slice(5)}`;
   }
   if (host.startsWith("dev-")) {
-    return `${protocol}//dev-carroz.${host.slice(4)}`;
+    return `${protocol}//dev2-carroz.${host.slice(4)}`;
   }
   return `${protocol}//carroz.${host}`;
 }

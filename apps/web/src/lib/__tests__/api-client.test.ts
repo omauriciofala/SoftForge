@@ -146,6 +146,9 @@ describe("api-client interceptors & customInstance", () => {
     expect(resolveDevelopmentEnvironmentUrl("sf.redepronta.com", "https:")).toBe(
       "https://dev2-sf.redepronta.com"
     );
+    expect(resolveDevelopmentEnvironmentUrl("carroz.redepronta.com", "https:")).toBe(
+      "https://dev2-carroz.redepronta.com"
+    );
     expect(resolveDevelopmentEnvironmentUrl("www.exemplo.com", "https:")).toBe(
       "https://dev-exemplo.com"
     );

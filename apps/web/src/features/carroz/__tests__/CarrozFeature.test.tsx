@@ -966,8 +966,11 @@ describe("Carroz — App Interno SoftForge (sf-design) e Moderação Global SaaS
   });
 
   it("resolve URL da vitrine por ambiente e exibe link para o Carroz no cabeçalho e no Drawer de configurações", async () => {
+    expect(getCarrozStorefrontUrl("dev2-sf.redepronta.com")).toBe(
+      "https://dev2-carroz.redepronta.com"
+    );
     expect(getCarrozStorefrontUrl("dev-sf.redepronta.com")).toBe(
-      "https://dev-carroz.redepronta.com"
+      "https://dev2-carroz.redepronta.com"
     );
     expect(getCarrozStorefrontUrl("sf.redepronta.com")).toBe("https://carroz.redepronta.com");
 
