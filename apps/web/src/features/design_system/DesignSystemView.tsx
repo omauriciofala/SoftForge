@@ -20,8 +20,14 @@ import { StatusBadge } from "@/components/ui/status-badge";
 import { ActionMenu, ActionMenuItem, ActionMenuSeparator } from "@/components/ui/action-menu";
 import { ChevronActionMenu } from "@/components/ui/chevron-action-menu";
 import { ColumnSelector } from "@/components/ui/column-selector";
+import { KpiCard, KpiGrid } from "@/components/ui/kpi-card";
+import { PageFullscreenMenu } from "@/components/ui/page-fullscreen-menu";
 import { ListingFilters, ListingHeader, PageHeader } from "@/components/ui/page-header";
 import { PeriodListingFilters } from "@/components/ui/period-listing-filters";
+import {
+  SecondarySidebar,
+  type SecondarySidebarItemCounter,
+} from "@/components/ui/secondary-sidebar";
 import { type ViewMode } from "@/components/ui/view-mode-toggle";
 import { DataTableCard, EmptyState } from "@/components/ui/data-table-card";
 import { MarkdownRenderer } from "@/components/ui/markdown-renderer";
@@ -30,6 +36,7 @@ import { EntityAttachments } from "@/features/storage/EntityAttachments";
 import {
   getFeatureBasePath,
   getRegisteredFeatures,
+  type SubNavGroup,
 } from "@/features/registry";
 import { useRouter } from "@/core/router";
 import { useTheme } from "@/core/theme";
@@ -74,6 +81,7 @@ import {
   IconLayout,
   IconLayoutSidebarLeftCollapse,
   IconLayoutSidebarLeftExpand,
+  IconMenu2,
   IconPalette,
   IconPaperclip,
   IconPlus,
@@ -141,6 +149,68 @@ const SAMPLE_CITIES: SearchableOption[] = [
   { value: "recife-pe", label: "Recife", subtitle: "Nordeste" },
   { value: "goiania-go", label: "Goiânia", subtitle: "Centro-Oeste" },
 ];
+
+const SAMPLE_CITY_FILTER_OPTIONS: SearchableOption[] = [
+  { value: "Belo Horizonte", label: "Belo Horizonte", subtitle: "Minas Gerais" },
+  { value: "São Paulo", label: "São Paulo", subtitle: "Sudeste" },
+  { value: "Curitiba", label: "Curitiba", subtitle: "Sul" },
+];
+
+const DEMO_SUB_NAV_GROUPS: SubNavGroup[] = [
+  {
+    id: "operacao",
+    label: "1. Operação",
+    items: [
+      {
+        id: "visao-geral",
+        title: "Visão Geral",
+        icon: IconLayout,
+        summary: "Painel consolidado da operação em campo",
+      },
+      {
+        id: "ordens-ativas",
+        title: "Ordens Ativas",
+        icon: IconFolders,
+        summary: "Execuções abertas com equipe alocada",
+      },
+      {
+        id: "pendencias",
+        title: "Pendências",
+        summary: "Itens aguardando validação do gestor",
+      },
+    ],
+  },
+  {
+    id: "governanca",
+    label: "2. Governança",
+    items: [
+      {
+        id: "relatorios",
+        title: "Relatórios",
+        icon: IconFileText,
+        summary: "Indicadores mensais e exportação",
+      },
+      {
+        id: "auditoria",
+        title: "Auditoria",
+        summary: "Trilha completa de eventos do módulo",
+      },
+    ],
+  },
+];
+
+const DEMO_SUB_NAV_COUNTERS: Record<string, SecondarySidebarItemCounter> = {
+  "ordens-ativas": {
+    count: 18,
+    testId: "demo-subsidebar-counter-active",
+    title: "18 ordens ativas",
+  },
+  pendencias: {
+    count: 4,
+    testId: "demo-subsidebar-counter-pending",
+    title: "4 pendências abertas",
+  },
+};
 
 interface SampleRow {
   id: string;
@@ -367,7 +437,10 @@ export const DesignSystemView: React.FC = () => {
   const [switchStrictRbac, setSwitchStrictRbac] = useState(true);
   const [switchCompactGrid, setSwitchCompactGrid] = useState(false);
 
-  // Estados interativos do Playground de Listagem & Tabela Canônica
+  // Estados interativos do Playground de Topos, Filtros & Tabela Canônica
+  const [demoSubNavActiveId, setDemoSubNavActiveId] = useState("visao-geral");
+  const [demoHeaderVariant, setDemoHeaderVariant] = useState<"listing" | "detail">("listing");
+  const [toposCityFilter, setToposCityFilter] = useState("");
   const [tableTab, setTableTab] = useState("all");
   const [tableSearch, setTableSearch] = useState("");
   const [demoViewMode, setDemoViewMode] = useState<ViewMode>("list");
@@ -437,6 +510,31 @@ export const DesignSystemView: React.FC = () => {
     );
   }, [iconQuery]);
 
+  const activeDemoSubNavItem = useMemo(() => {
+    for (const group of DEMO_SUB_NAV_GROUPS) {
+      const found = group.items.find((item) => item.id === demoSubNavActiveId);
+      if (found) return found;
+    }
+    return DEMO_SUB_NAV_GROUPS[0].items[0];
+  }, [demoSubNavActiveId]);
+
+  const toposFilteredRows = useMemo(() => {
+    return SAMPLE_ROWS.filter((r) => {
+      if (tableTab !== "all" && r.status !== tableTab) return false;
+      if (toposCityFilter && r.city !== toposCityFilter) return false;
+      if (tableSearch.trim()) {
+        const q = tableSearch.toLowerCase();
+        return (
+          r.title.toLowerCase().includes(q) ||
+          r.protocol.toLowerCase().includes(q) ||
+          r.city.toLowerCase().includes(q) ||
+          r.lpu.toLowerCase().includes(q)
+        );
+      }
+      return true;
+    });
+  }, [tableTab, toposCityFilter, tableSearch]);
+
   const filteredTableRows = useMemo(() => {
     if (showEmptyDemo) return [];
     return SAMPLE_ROWS.filter((r) => {
@@ -457,11 +555,17 @@ export const DesignSystemView: React.FC = () => {
   const periodShowcaseRows = useMemo(() => {
     const q = periodSearchDemo.trim().toLowerCase();
     return SAMPLE_ROWS.filter((r) => {
-      if (periodDemo !== "all" && /^\d{4}-\d{2}$/.test(periodDemo)) {
-        const [, mm, yyyy] = r.date.split("/");
+      const [dd, mm, yyyy] = r.date.split("/");
+      const rowIso = `${yyyy}-${mm}-${dd}`;
+      if (periodDemo.includes("..")) {
+        const [startIso, endIso] = periodDemo.split("..", 2);
+        if (startIso && rowIso < startIso) return false;
+        if (endIso && rowIso > endIso) return false;
+      } else if (/^\d{4}-\d{2}-\d{2}$/.test(periodDemo)) {
+        if (rowIso !== periodDemo) return false;
+      } else if (periodDemo !== "all" && /^\d{4}-\d{2}$/.test(periodDemo)) {
         if (`${yyyy}-${mm}` !== periodDemo) return false;
       } else if (/^\d{4}$/.test(periodDemo)) {
-        const [, , yyyy] = r.date.split("/");
         if (yyyy !== periodDemo) return false;
       }
       if (periodCityDemo !== "all" && r.city !== periodCityDemo) return false;
@@ -1446,16 +1550,63 @@ export const DesignSystemView: React.FC = () => {
           )}
 
           {/* 8. SEÇÃO: TOPOS DE PÁGINA & BARRA DE FILTROS */}
-          {/* Regra Pétrea (DESIGN.md §5): SecondarySidebar posicionada entre a Sidebar Principal e <main>, sem Badges. */}
           {activeSection.id === "topos-filtros" && (
             <div className="space-y-5">
-              <Card className="border-primary/30 bg-primary/5">
+              {/* 1. Sub-Sidebar Contextual */}
+              <Card className="border-border">
                 <CardHeader>
                   <CardTitle className="text-sm font-bold">
                     Sub-Sidebar (&lt;SecondarySidebar /&gt;)
                   </CardTitle>
                 </CardHeader>
-                <CardContent>
+                <CardContent className="space-y-4">
+                  <div
+                    data-testid="demo-secondary-sidebar-frame"
+                    className="flex flex-col sm:flex-row overflow-hidden rounded-lg border border-border bg-background"
+                  >
+                    <SecondarySidebar
+                      title="Operações"
+                      featureSlug="operacoes"
+                      groups={DEMO_SUB_NAV_GROUPS}
+                      activeSubId={demoSubNavActiveId}
+                      onNavigate={(href) => {
+                        const nextId = href.split("/").filter(Boolean).pop();
+                        if (nextId) setDemoSubNavActiveId(nextId);
+                      }}
+                      searchPlaceholder="Filtrar seção..."
+                      itemCounters={DEMO_SUB_NAV_COUNTERS}
+                      storageKey="softforge_demo_secondary_sidebar_width"
+                      className="!static !top-auto !h-72"
+                    />
+                    <div className="flex-1 p-4 flex flex-col justify-between gap-4 bg-card/40">
+                      <div className="space-y-1.5">
+                        <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                          <span>Operações</span>
+                          <span>›</span>
+                          <span className="font-semibold text-foreground">
+                            {activeDemoSubNavItem.title}
+                          </span>
+                        </div>
+                        <p className="text-xs text-muted-foreground">
+                          {activeDemoSubNavItem.summary}
+                        </p>
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3 text-[11px] text-muted-foreground">
+                        <span className="font-mono">
+                          ZONA 3 • 224px (180px–480px)
+                        </span>
+                        {DEMO_SUB_NAV_COUNTERS[activeDemoSubNavItem.id] ? (
+                          <span className="font-mono font-semibold text-primary tabular-nums">
+                            {DEMO_SUB_NAV_COUNTERS[activeDemoSubNavItem.id].count} registros
+                          </span>
+                        ) : (
+                          <span className="font-mono">/{activeDemoSubNavItem.id}</span>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
                   <CodeSnippetBlock
                     title="FEATURE_META.subNav"
                     code={CODE_SNIPPETS.secondarySidebarSpec}
@@ -1463,58 +1614,523 @@ export const DesignSystemView: React.FC = () => {
                 </CardContent>
               </Card>
 
+              {/* 2. Topos de Página & KPIs */}
               <Card className="border-border">
                 <CardHeader>
-                  <CardTitle className="text-sm font-bold">
-                    Topo & Filtros (&lt;ListingHeader /&gt; • &lt;ListingFilters /&gt;)
-                  </CardTitle>
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <CardTitle className="text-sm font-bold">
+                      Topos de Página & KPIs (&lt;PageHeader /&gt; • &lt;ListingHeader /&gt; • &lt;KpiGrid /&gt;)
+                    </CardTitle>
+                    <div className="inline-flex h-8 items-center gap-0.5 rounded-md border border-border/60 bg-muted/50 p-0.5">
+                      <button
+                        type="button"
+                        aria-pressed={demoHeaderVariant === "listing"}
+                        onClick={() => setDemoHeaderVariant("listing")}
+                        className={`h-full rounded px-2.5 text-xs font-semibold transition-all ${
+                          demoHeaderVariant === "listing"
+                            ? "border border-border bg-background text-primary shadow-2xs"
+                            : "text-muted-foreground hover:text-foreground"
+                        }`}
+                      >
+                        Listagem
+                      </button>
+                      <button
+                        type="button"
+                        aria-pressed={demoHeaderVariant === "detail"}
+                        onClick={() => setDemoHeaderVariant("detail")}
+                        className={`h-full rounded px-2.5 text-xs font-semibold transition-all ${
+                          demoHeaderVariant === "detail"
+                            ? "border border-border bg-background text-primary shadow-2xs"
+                            : "text-muted-foreground hover:text-foreground"
+                        }`}
+                      >
+                        Página Interna
+                      </button>
+                    </div>
+                  </div>
                 </CardHeader>
                 <CardContent className="space-y-4">
-                  <ListingHeader
-                    title="Ordens de Serviço"
-                    primaryActionLabel="Nova"
-                    hideSliceSettings
-                    onPrimaryAction={() => setLastActionFeedback("Nova")}
-                  />
+                  <div
+                    data-testid="demo-shell-header-frame"
+                    className="overflow-hidden rounded-lg border border-border bg-background"
+                  >
+                    {/* ZONA 2.1 — Topbar Global (48px) */}
+                    <div className="flex h-12 items-center justify-between gap-3 border-b border-border bg-card/95 px-4">
+                      <div className="flex items-center gap-2.5 min-w-0 text-xs sm:text-sm">
+                        <IconLayoutSidebarLeftCollapse
+                          size={16}
+                          className="shrink-0 text-muted-foreground"
+                        />
+                        <nav
+                          aria-label="Breadcrumb de exemplo"
+                          className="flex items-center gap-1.5 truncate"
+                        >
+                          <span className="text-muted-foreground">Operações</span>
+                          <span className="text-muted-foreground">/</span>
+                          {demoHeaderVariant === "listing" ? (
+                            <span className="font-semibold text-foreground truncate">
+                              Ordens de Serviço
+                            </span>
+                          ) : (
+                            <>
+                              <span className="text-muted-foreground">Ordens de Serviço</span>
+                              <span className="text-muted-foreground">/</span>
+                              <span className="font-semibold text-foreground truncate">
+                                OS #0104
+                              </span>
+                            </>
+                          )}
+                        </nav>
+                      </div>
+                      <div className="flex items-center gap-2.5 shrink-0 text-muted-foreground">
+                        <span className="hidden sm:inline font-mono text-[11px]">
+                          ZONA 2.1 • 48px
+                        </span>
+                        <IconGridDots size={16} />
+                      </div>
+                    </div>
 
-                  <ListingFilters
-                    tabs={[
-                      { id: "all", label: "Todas", count: 3 },
-                      { id: "active", label: "Ativas", count: 1 },
-                      { id: "pending", label: "Pendentes", count: 1 },
-                      { id: "critical", label: "Críticas", count: 1 },
-                    ]}
-                    activeTab={tableTab}
-                    onTabChange={setTableTab}
-                    searchValue={tableSearch}
-                    onSearchChange={setTableSearch}
-                    searchPlaceholder="Buscar..."
-                    viewMode={demoViewMode}
-                    onViewModeChange={setDemoViewMode}
-                    kebabMenu={
-                      <ActionMenu align="right" title="Ações">
-                        <ActionMenuItem icon={<IconDownload size={14} />} label="Exportar" />
-                        <ActionMenuItem icon={<IconFileText size={14} />} label="Relatório" />
-                        <ActionMenuSeparator />
-                        <ActionMenuItem icon={<IconRefresh size={14} />} label="Atualizar" />
-                      </ActionMenu>
-                    }
+                    {/* ZONA 2.2 — Barra de Abas (38px) + Hambúrguer Canônico */}
+                    <div className="flex h-[38px] items-stretch justify-between border-b border-border bg-muted/20">
+                      <div className="flex items-stretch min-w-0">
+                        <div className="flex items-center border-r border-border px-3 text-xs text-muted-foreground">
+                          Início
+                        </div>
+                        <div className="flex items-center border-r border-border border-t-2 border-t-primary bg-card px-3 text-xs font-semibold text-foreground">
+                          {demoHeaderVariant === "listing" ? "Ordens de Serviço" : "OS #0104"}
+                        </div>
+                      </div>
+                      <div
+                        title="ZONA 2.2 • Menu Hambúrguer do Drawer"
+                        className="flex h-full w-10 shrink-0 items-center justify-center border-l border-border text-muted-foreground"
+                      >
+                        <IconMenu2 size={15} />
+                      </div>
+                    </div>
+
+                    {/* ZONA 4 — Área Útil */}
+                    <div className="space-y-3.5 p-4">
+                      {demoHeaderVariant === "listing" ? (
+                        <>
+                          <ListingHeader
+                            title="Ordens de Serviço"
+                            subtitle="Controle operacional em campo"
+                            hideSliceSettings
+                            actions={
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                className="h-8 gap-1.5 text-xs"
+                                onClick={() => setLastActionFeedback("Exportar")}
+                              >
+                                <IconDownload size={14} />
+                                <span>Exportar</span>
+                              </Button>
+                            }
+                            primaryActionLabel="Nova"
+                            onPrimaryAction={() => setLastActionFeedback("Nova")}
+                          />
+                          <KpiGrid cols={4}>
+                            <KpiCard
+                              label="Total"
+                              value="42"
+                              subtitle="Ordens registradas"
+                              icon={<IconFolders size={18} />}
+                            />
+                            <KpiCard
+                              label="Ativas"
+                              value="34"
+                              subtitle="Em execução"
+                              variant="success"
+                              icon={<IconCheck size={18} />}
+                            />
+                            <KpiCard
+                              label="Pendentes"
+                              value="6"
+                              subtitle="Aguardando aceite"
+                              variant="warning"
+                              icon={<IconCalendar size={18} />}
+                            />
+                            <KpiCard
+                              label="Críticas"
+                              value="2"
+                              subtitle="SLA em atenção"
+                              variant="danger"
+                              icon={<IconAlertTriangle size={18} />}
+                            />
+                          </KpiGrid>
+                        </>
+                      ) : (
+                        <>
+                          <PageHeader
+                            title="OS #0104"
+                            subtitle="Implantação de enlace óptico"
+                            hideSliceSettings
+                          />
+                          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-card px-3.5 py-2.5 text-xs">
+                            <span className="font-medium text-foreground">
+                              SF-2026-0104 • Implantação de Enlace Óptico Subterrâneo
+                            </span>
+                            <span className="font-mono text-[11px] text-muted-foreground">
+                              ZONA 4.1 • 0px
+                            </span>
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  </div>
+
+                  <CodeSnippetBlock
+                    title="<ListingHeader />, <PageHeader /> e <KpiGrid />"
+                    code={CODE_SNIPPETS.pageHeaderAndKpis}
                   />
                 </CardContent>
               </Card>
 
-              <CodeSnippetBlock
-                title="<ListingHeader /> e <ListingFilters />"
-                code={CODE_SNIPPETS.listingTemplate}
-              />
-
+              {/* 3. Barra de Filtros Compacta (32px / h-8) */}
               <Card className="border-border">
                 <CardHeader>
                   <CardTitle className="text-sm font-bold">
-                    Tela Cheia (&lt;PageFullscreenMenu /&gt;)
+                    Barra de Filtros Compacta (&lt;ListingFilters /&gt; • 32px)
                   </CardTitle>
                 </CardHeader>
-                <CardContent>
+                <CardContent className="space-y-4">
+                  <div data-testid="demo-listing-filters-section" className="space-y-3">
+                    <ListingFilters
+                      tabs={[
+                        { id: "all", label: "Todas", count: SAMPLE_ROWS.length },
+                        { id: "active", label: "Ativas", count: 1 },
+                        { id: "pending", label: "Pendentes", count: 1 },
+                        { id: "critical", label: "Críticas", count: 1 },
+                      ]}
+                      activeTab={tableTab}
+                      onTabChange={setTableTab}
+                      searchValue={tableSearch}
+                      onSearchChange={setTableSearch}
+                      searchPlaceholder="Buscar..."
+                      rightSlot={
+                        <SearchableSelect
+                          options={SAMPLE_CITY_FILTER_OPTIONS}
+                          value={toposCityFilter}
+                          onChange={setToposCityFilter}
+                          placeholder="Cidade..."
+                          searchPlaceholder="Filtrar cidade..."
+                          triggerClassName="h-8"
+                          className="w-full sm:w-44"
+                        />
+                      }
+                      viewMode={demoViewMode}
+                      onViewModeChange={setDemoViewMode}
+                      tableKey="design-topos-listing-demo"
+                      kebabMenu={
+                        <ActionMenu align="right" title="Ações">
+                          <ActionMenuItem
+                            icon={<IconDownload size={14} />}
+                            label="Exportar"
+                            onClick={() => setLastActionFeedback("Exportar")}
+                          />
+                          <ActionMenuItem
+                            icon={<IconFileText size={14} />}
+                            label="Relatório"
+                            onClick={() => setLastActionFeedback("Relatório")}
+                          />
+                          <ActionMenuSeparator />
+                          <ActionMenuItem
+                            icon={<IconRefresh size={14} />}
+                            label="Atualizar"
+                            onClick={() => setLastActionFeedback("Atualizar")}
+                          />
+                        </ActionMenu>
+                      }
+                    />
+
+                    {toposFilteredRows.length === 0 ? (
+                      <div className="rounded-lg border border-border bg-card">
+                        <EmptyState
+                          title="Nenhum registro"
+                          actionLabel="Limpar"
+                          onAction={() => {
+                            setTableTab("all");
+                            setTableSearch("");
+                            setToposCityFilter("");
+                          }}
+                        />
+                      </div>
+                    ) : demoViewMode === "list" ? (
+                      <DataTableCard tableKey="design-topos-listing-demo">
+                        <table className="w-full text-left text-xs border-collapse">
+                          <thead>
+                            <tr className="border-b border-border bg-muted/40 text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+                              <th className="w-12 min-w-12 max-w-12 px-2 py-2 text-center">
+                                Ações
+                              </th>
+                              <th className="px-3 py-2">Protocolo</th>
+                              <th className="px-3 py-2">Descrição</th>
+                              <th className="px-3 py-2">Cidade</th>
+                              <th className="px-3 py-2">Data</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-border">
+                            {toposFilteredRows.map((row) => (
+                              <tr key={row.id}>
+                                <td className="w-12 min-w-12 max-w-12 px-2 py-2 text-center">
+                                  <ActionMenu title="Ações da linha">
+                                    <ActionMenuItem
+                                      icon={<IconEye size={14} />}
+                                      label="Visualizar"
+                                      onClick={() => setLastActionFeedback("Visualizar")}
+                                    />
+                                    <ActionMenuItem
+                                      icon={<IconEdit size={14} />}
+                                      label="Editar"
+                                      onClick={() => setLastActionFeedback("Editar")}
+                                    />
+                                  </ActionMenu>
+                                </td>
+                                <td className="px-3 py-2 font-mono font-semibold text-primary">
+                                  {row.protocol}
+                                </td>
+                                <td className="px-3 py-2 font-medium text-foreground">
+                                  {row.title}
+                                </td>
+                                <td className="px-3 py-2 text-muted-foreground">{row.city}</td>
+                                <td className="px-3 py-2 font-mono text-muted-foreground">
+                                  {row.date}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </DataTableCard>
+                    ) : (
+                      <div
+                        data-testid="demo-listing-grid-preview"
+                        className="grid grid-cols-1 gap-3 sm:grid-cols-3"
+                      >
+                        {toposFilteredRows.map((row) => (
+                          <div
+                            key={row.id}
+                            className="rounded-lg border border-border bg-card p-3.5 space-y-1.5 shadow-2xs"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-mono text-xs font-semibold text-primary">
+                                {row.protocol}
+                              </span>
+                              <span className="font-mono text-[11px] text-muted-foreground">
+                                {row.date}
+                              </span>
+                            </div>
+                            <p className="text-xs font-medium text-foreground line-clamp-2">
+                              {row.title}
+                            </p>
+                            <p className="text-[11px] text-muted-foreground">{row.city}</p>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  <CodeSnippetBlock
+                    title="<ListingFilters /> e <DataTableCard />"
+                    code={CODE_SNIPPETS.listingTemplate}
+                  />
+                </CardContent>
+              </Card>
+
+              {/* 4. Barra de Filtros por Período (36px / h-9) */}
+              <Card className="border-border">
+                <CardHeader>
+                  <CardTitle className="text-sm font-bold">
+                    Barra de Filtros por Período (&lt;PeriodListingFilters /&gt; • 36px)
+                  </CardTitle>
+                </CardHeader>
+                <CardContent className="space-y-4">
+                  <PeriodListingFilters
+                    period={periodDemo}
+                    onPeriodChange={setPeriodDemo}
+                    searchValue={periodSearchDemo}
+                    onSearchChange={setPeriodSearchDemo}
+                    searchPlaceholder="Pesquisar protocolo ou descrição..."
+                    primaryFilterSlot={
+                      <div className="flex flex-col gap-1 min-w-[190px]">
+                        <label className="text-xs font-normal text-muted-foreground">
+                          Cidade
+                        </label>
+                        <SearchableSelect
+                          options={SAMPLE_CITY_FILTER_OPTIONS}
+                          value={periodCityDemo === "all" ? "" : periodCityDemo}
+                          onChange={(val) => setPeriodCityDemo(val || "all")}
+                          placeholder="Todas as cidades"
+                          searchPlaceholder="Filtrar cidade..."
+                        />
+                      </div>
+                    }
+                    hasMoreFiltersActive={periodStatusDemo !== "all"}
+                    onClearAllFilters={() => {
+                      setPeriodCityDemo("all");
+                      setPeriodStatusDemo("all");
+                      setPeriodSearchDemo("");
+                    }}
+                    chips={periodDemoChips}
+                    tableKey="design-topos-period-demo"
+                    moreFiltersContent={
+                      <div className="space-y-1">
+                        <label className="text-xs font-normal text-muted-foreground">
+                          Status Operacional
+                        </label>
+                        <select
+                          value={periodStatusDemo}
+                          onChange={(e) => setPeriodStatusDemo(e.target.value)}
+                          className="w-full h-8 px-2.5 text-xs font-medium rounded-lg border border-input bg-background text-foreground focus:outline-none focus:border-primary"
+                        >
+                          <option value="all">Todos</option>
+                          <option value="active">Ativo</option>
+                          <option value="pending">Pendente</option>
+                          <option value="critical">Crítico</option>
+                        </select>
+                      </div>
+                    }
+                    totals={[
+                      {
+                        key: "active",
+                        label: "Ativos",
+                        value: periodShowcaseRows.filter((r) => r.status === "active").length,
+                        valueClassName: "text-emerald-600 dark:text-emerald-400",
+                        active: periodStatusDemo === "active",
+                        onClick: () =>
+                          setPeriodStatusDemo((prev) => (prev === "active" ? "all" : "active")),
+                      },
+                      {
+                        key: "pending",
+                        label: "Pendentes",
+                        value: periodShowcaseRows.filter((r) => r.status === "pending").length,
+                        valueClassName: "text-amber-600 dark:text-amber-400",
+                        active: periodStatusDemo === "pending",
+                        onClick: () =>
+                          setPeriodStatusDemo((prev) =>
+                            prev === "pending" ? "all" : "pending"
+                          ),
+                      },
+                      {
+                        key: "critical",
+                        label: "Críticos",
+                        value: periodShowcaseRows.filter((r) => r.status === "critical").length,
+                        valueClassName: "text-rose-600 dark:text-rose-400",
+                        active: periodStatusDemo === "critical",
+                        onClick: () =>
+                          setPeriodStatusDemo((prev) =>
+                            prev === "critical" ? "all" : "critical"
+                          ),
+                      },
+                      {
+                        key: "period-total",
+                        label: "Total no período",
+                        value: periodShowcaseRows.length,
+                        highlight: true,
+                        tooltip: "Total de registros filtrados no período selecionado.",
+                      },
+                    ]}
+                  />
+
+                  <DataTableCard tableKey="design-topos-period-demo">
+                    {periodShowcaseRows.length === 0 ? (
+                      <EmptyState
+                        title="Nenhum registro"
+                        actionLabel="Limpar"
+                        onAction={() => {
+                          setPeriodDemo("2026-10");
+                          setPeriodCityDemo("all");
+                          setPeriodStatusDemo("all");
+                          setPeriodSearchDemo("");
+                        }}
+                      />
+                    ) : (
+                      <table className="w-full text-left text-xs border-collapse">
+                        <thead>
+                          <tr className="border-b border-border bg-muted/40 text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+                            <th className="w-12 min-w-12 max-w-12 px-2 py-2 text-center">
+                              Ações
+                            </th>
+                            <th className="px-3 py-2">Protocolo</th>
+                            <th className="px-3 py-2">Descrição</th>
+                            <th className="px-3 py-2">Cidade</th>
+                            <th className="px-3 py-2">Data</th>
+                            <th className="px-3 py-2 text-right">Valor</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-border">
+                          {periodShowcaseRows.map((row) => (
+                            <tr key={row.id}>
+                              <td className="w-12 min-w-12 max-w-12 px-2 py-2 text-center">
+                                <ActionMenu title="Ações da linha">
+                                  <ActionMenuItem
+                                    icon={<IconEye size={14} />}
+                                    label="Visualizar"
+                                    onClick={() => setLastActionFeedback("Visualizar")}
+                                  />
+                                  <ActionMenuItem
+                                    icon={<IconEdit size={14} />}
+                                    label="Editar"
+                                    onClick={() => setLastActionFeedback("Editar")}
+                                  />
+                                </ActionMenu>
+                              </td>
+                              <td className="px-3 py-2 font-mono font-semibold text-primary">
+                                {row.protocol}
+                              </td>
+                              <td className="px-3 py-2 font-medium text-foreground">
+                                {row.title}
+                              </td>
+                              <td className="px-3 py-2 text-muted-foreground">{row.city}</td>
+                              <td className="px-3 py-2 font-mono text-muted-foreground">
+                                {row.date}
+                              </td>
+                              <td className="px-3 py-2 font-mono font-semibold text-right text-foreground">
+                                {row.amount}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    )}
+                  </DataTableCard>
+
+                  <CodeSnippetBlock
+                    title="Exemplo de Uso — <PeriodListingFilters /> (Listagens com Período & Totalizadores)"
+                    code={CODE_SNIPPETS.periodListingTemplate}
+                  />
+                </CardContent>
+              </Card>
+
+              {/* 5. Menu de Página & Tela Cheia */}
+              <Card className="border-border">
+                <CardHeader>
+                  <div className="flex items-center justify-between gap-3">
+                    <CardTitle className="text-sm font-bold">
+                      Tela Cheia (&lt;PageFullscreenMenu /&gt;)
+                    </CardTitle>
+                    <PageFullscreenMenu
+                      enableFullscreen
+                      menuItems={
+                        <ActionMenuItem
+                          icon={<IconDownload size={14} />}
+                          label="Exportar"
+                          onClick={() => setLastActionFeedback("Exportar")}
+                        />
+                      }
+                    />
+                  </div>
+                </CardHeader>
+                <CardContent className="space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-muted/20 px-3.5 py-2.5 text-xs text-muted-foreground">
+                    <span>
+                      Tela Cheia (100vw × 100vh • Esc) • Copiar link • Abrir em nova aba
+                    </span>
+                    {lastActionFeedback && (
+                      <span className="font-medium text-primary">{lastActionFeedback}</span>
+                    )}
+                  </div>
+
                   <CodeSnippetBlock
                     title="<PageFullscreenMenu enableFullscreen />"
                     code={CODE_SNIPPETS.pageFullscreenMenu}
@@ -1550,9 +2166,11 @@ export const DesignSystemView: React.FC = () => {
                 searchValue={tableSearch}
                 onSearchChange={setTableSearch}
                 searchPlaceholder="Filtrar..."
+                tableKey="design-tabelas-grids-demo"
               />
 
               <DataTableCard
+                tableKey="design-tabelas-grids-demo"
                 pagination={{
                   page: 1,
                   pageSize: 10,
@@ -1664,98 +2282,6 @@ export const DesignSystemView: React.FC = () => {
                   </table>
                 )}
               </DataTableCard>
-
-              <div className="pt-2 space-y-3 border-t border-border">
-                <div className="space-y-1">
-                  <h3 className="text-sm font-bold text-foreground">
-                    Bloco Canônico de Filtros por Período (&lt;PeriodListingFilters /&gt;)
-                  </h3>
-                  <p className="text-xs text-muted-foreground">
-                    Componente reutilizável para listagens orientadas a data com menu vertical de período estilo Conta Azul (incluindo intervalo personalizado com máscara DD/MM/AAAA e mini calendário clicável), chips removíveis, filtros avançados e faixa conectada de totalizadores.
-                  </p>
-                </div>
-
-                <PeriodListingFilters
-                  period={periodDemo}
-                  onPeriodChange={setPeriodDemo}
-                  searchValue={periodSearchDemo}
-                  onSearchChange={setPeriodSearchDemo}
-                  searchPlaceholder="Pesquisar protocolo ou descrição..."
-                  primaryFilterSlot={
-                    <div className="flex flex-col gap-1 min-w-[180px]">
-                      <label className="text-xs font-normal text-muted-foreground">
-                        Cidade
-                      </label>
-                      <select
-                        value={periodCityDemo}
-                        onChange={(e) => setPeriodCityDemo(e.target.value)}
-                        className="h-9 px-3 text-xs font-medium rounded-lg border border-input bg-background text-foreground focus:outline-none focus:border-primary"
-                      >
-                        <option value="all">Todas as cidades</option>
-                        <option value="Belo Horizonte">Belo Horizonte</option>
-                        <option value="São Paulo">São Paulo</option>
-                        <option value="Curitiba">Curitiba</option>
-                      </select>
-                    </div>
-                  }
-                  hasMoreFiltersActive={periodStatusDemo !== "all"}
-                  onClearAllFilters={() => {
-                    setPeriodCityDemo("all");
-                    setPeriodStatusDemo("all");
-                    setPeriodSearchDemo("");
-                  }}
-                  chips={periodDemoChips}
-                  moreFiltersContent={
-                    <div className="space-y-1">
-                      <label className="text-xs font-normal text-muted-foreground">
-                        Status Operacional
-                      </label>
-                      <select
-                        value={periodStatusDemo}
-                        onChange={(e) => setPeriodStatusDemo(e.target.value)}
-                        className="w-full h-8 px-2.5 text-xs font-medium rounded-lg border border-input bg-background text-foreground focus:outline-none focus:border-primary"
-                      >
-                        <option value="all">Todos</option>
-                        <option value="active">Ativo</option>
-                        <option value="pending">Pendente</option>
-                        <option value="critical">Crítico</option>
-                      </select>
-                    </div>
-                  }
-                  totals={[
-                    {
-                      key: "active",
-                      label: "Ativos",
-                      value: periodShowcaseRows.filter((r) => r.status === "active").length,
-                      valueClassName: "text-emerald-600 dark:text-emerald-400",
-                    },
-                    {
-                      key: "pending",
-                      label: "Pendentes",
-                      value: periodShowcaseRows.filter((r) => r.status === "pending").length,
-                      valueClassName: "text-amber-600 dark:text-amber-400",
-                    },
-                    {
-                      key: "critical",
-                      label: "Críticos",
-                      value: periodShowcaseRows.filter((r) => r.status === "critical").length,
-                      valueClassName: "text-rose-600 dark:text-rose-400",
-                    },
-                    {
-                      key: "period-total",
-                      label: "Total no período",
-                      value: periodShowcaseRows.length,
-                      highlight: true,
-                      tooltip: "Total de registros filtrados no período selecionado.",
-                    },
-                  ]}
-                />
-
-                <CodeSnippetBlock
-                  title="Exemplo de Uso — <PeriodListingFilters /> (Listagens com Período & Totalizadores)"
-                  code={CODE_SNIPPETS.periodListingTemplate}
-                />
-              </div>
             </div>
           )}
 

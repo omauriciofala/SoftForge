@@ -16,6 +16,7 @@ import {
   IconBrandOpenai,
   IconBuilding,
   IconBuildingBank,
+  IconBuildingFactory2,
   IconBuildingStore,
   IconBuildingWarehouse,
   IconCalendarEvent,
@@ -328,6 +329,17 @@ export const APP_CATALOG: Record<string, AppMetadata> = {
     description: "Gestão multi-tenant de revendas de veículos, Tabela FIPE, vitrine pública, leads, propostas e vendas.",
     icon: IconCar,
     order: 8.9,
+  },
+  obras: {
+    id: "obras",
+    slug: "obras",
+    aliases: ["obras", "rdo-obras", "diario-de-obra"],
+    label: "Obras & RDO",
+    subtitle: "Obras, MESA, Fusões & Governança",
+    description:
+      "Painel executivo ERP de Obras & RDO com KPIs consolidados multi-obra, governança de grupos WhatsApp (@g.us) e prestadores Zero-Member.",
+    icon: IconBuildingFactory2,
+    order: 8.92,
   },
   legendarios: {
     id: "legendarios",
@@ -1923,6 +1935,22 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     order: 1,
     showInSidebar: true,
     sidebarSection: "Revenda",
+  },
+  // =========================================================================
+  // APP: Obras & RDO (`appId: "obras"` — rotas `/obras/<slug>`)
+  // =========================================================================
+  rdo_obras: {
+    id: "rdo_obras",
+    appId: "obras",
+    slug: "painel",
+    aliases: ["obras", "rdo-obras", "diario-de-obra"],
+    label: "Obras & RDO",
+    icon: IconBuildingFactory2,
+    exportName: "RdoObrasView",
+    category: "addon",
+    order: 1,
+    showInSidebar: true,
+    sidebarSection: "Operações de Campo",
   },
   // =========================================================================
   // APP: Legendários (`appId: "legendarios"` — rotas `/legendarios/<slug>`)

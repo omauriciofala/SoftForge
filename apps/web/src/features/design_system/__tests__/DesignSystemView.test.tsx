@@ -171,16 +171,70 @@ describe("DesignSystemView — Vitrine limpa e sem poluição textual", () => {
     expect(within(blueprint).queryAllByRole("button")).toHaveLength(0);
 
     unmount();
+  });
 
+  it("renderiza /d/sf-design/topos-filtros com os 5 blocos interativos ao vivo e sem textos tutoriais", () => {
     mockSegments = ["d", "sf-design", "topos-filtros"];
     render(<DesignSystemView />);
-    expect(screen.queryByRole("button", { name: "Opções da página" })).toBeNull();
-    const listToggleBtn = screen.getByRole("button", { name: "Lista" });
-    const gridToggleBtn = screen.getByRole("button", { name: "Grade" });
+
+    expect(screen.queryByText(/Regra Pétrea/i)).toBeNull();
+
+    // 1. Sub-Sidebar interativa isolada
+    const subSidebarFrame = screen.getByTestId("demo-secondary-sidebar-frame");
+    expect(within(subSidebarFrame).getByRole("link", { name: /Visão Geral/i })).toBeInTheDocument();
+    expect(
+      within(subSidebarFrame).getByText("Painel consolidado da operação em campo")
+    ).toBeInTheDocument();
+    expect(within(subSidebarFrame).getByTestId("demo-subsidebar-counter-active")).toHaveTextContent(
+      "18"
+    );
+    fireEvent.click(within(subSidebarFrame).getByRole("link", { name: /Pendências/i }));
+    expect(within(subSidebarFrame).getByText("Itens aguardando validação do gestor")).toBeInTheDocument();
+    expect(mockNavigate).not.toHaveBeenCalled();
+
+    const subSearch = within(subSidebarFrame).getByPlaceholderText("Filtrar seção...");
+    fireEvent.change(subSearch, { target: { value: "Auditoria" } });
+    expect(within(subSidebarFrame).getByRole("link", { name: /Auditoria/i })).toBeInTheDocument();
+    expect(within(subSidebarFrame).queryByRole("link", { name: /Ordens Ativas/i })).toBeNull();
+
+    // 2. Topos de Página & KPIs (Listagem vs Página Interna)
+    const shellHeaderFrame = screen.getByTestId("demo-shell-header-frame");
+    expect(within(shellHeaderFrame).getByRole("button", { name: "Nova" })).toBeInTheDocument();
+    expect(within(shellHeaderFrame).getByText("Ordens registradas")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Página Interna" }));
+    expect(within(shellHeaderFrame).getByText("ZONA 4.1 • 0px")).toBeInTheDocument();
+    expect(within(shellHeaderFrame).queryByRole("button", { name: "Nova" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Listagem" }));
+    expect(within(shellHeaderFrame).getByRole("button", { name: "Nova" })).toBeInTheDocument();
+
+    // 3. ListingFilters 32px (Lista vs Grade ocultando ColumnSelector em Grade)
+    const listingSection = screen.getByTestId("demo-listing-filters-section");
+    const listToggleBtn = within(listingSection).getByRole("button", { name: "Lista" });
+    const gridToggleBtn = within(listingSection).getByRole("button", { name: "Grade" });
     expect(listToggleBtn).toHaveAttribute("aria-pressed", "true");
+    expect(
+      within(listingSection).getByRole("button", { name: "Selecionar colunas da grade" })
+    ).toBeInTheDocument();
     fireEvent.click(gridToggleBtn);
     expect(gridToggleBtn).toHaveAttribute("aria-pressed", "true");
     expect(listToggleBtn).toHaveAttribute("aria-pressed", "false");
+    expect(
+      within(listingSection).queryByRole("button", { name: "Selecionar colunas da grade" })
+    ).toBeNull();
+    expect(within(listingSection).getByTestId("demo-listing-grid-preview")).toBeInTheDocument();
+
+    // 4. PeriodListingFilters 36px movido para topos-filtros
+    expect(screen.getByTestId("period-listing-filters")).toBeInTheDocument();
+    expect(screen.getByTestId("period-selector-trigger")).toHaveTextContent("Outubro de 2026");
+    expect(screen.getByText("Total no período")).toBeInTheDocument();
+    expect(screen.getByText(/Exemplo de Uso — <PeriodListingFilters \/>/i)).toBeInTheDocument();
+
+    // 5. PageFullscreenMenu funcional no CardHeader
+    const fullscreenHeading = screen.getByRole("heading", {
+      name: /Tela Cheia \(<PageFullscreenMenu \/>\)/i,
+    });
+    const pageOptionsBtn = screen.getByRole("button", { name: "Opções da página" });
+    expect(fullscreenHeading.parentElement?.contains(pageOptionsBtn)).toBe(true);
   });
 
   it("renderiza /d/sf-design/botoes-acoes focado em <Button /> sem Menu Kebab e com rótulos enxutos PT-BR", () => {
@@ -267,15 +321,16 @@ describe("DesignSystemView — Vitrine limpa e sem poluição textual", () => {
     expect(screen.queryByText(/Padrão Canônico Obrigatório/i)).toBeNull();
   });
 
-  it("preserva ListingFilters + DataTableCard e exibe demo interativa de PeriodListingFilters em /d/sf-design/tabelas-grids", () => {
+  it("mantém /d/sf-design/tabelas-grids focada em ListingFilters + DataTableCard com ColumnSelector (sem PeriodListingFilters)", () => {
     mockSegments = ["d", "sf-design", "tabelas-grids"];
     render(<DesignSystemView />);
 
     expect(screen.getByPlaceholderText("Filtrar...")).toBeInTheDocument();
-    expect(screen.getByTestId("period-listing-filters")).toBeInTheDocument();
-    expect(screen.getByTestId("period-selector-trigger")).toHaveTextContent("Outubro de 2026");
-    expect(screen.getByText("Total no período")).toBeInTheDocument();
-    expect(screen.getByText(/Exemplo de Uso — <PeriodListingFilters \/>/i)).toBeInTheDocument();
+    expect(screen.getByText("SF-2026-0104")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Selecionar colunas da grade" })
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId("period-listing-filters")).toBeNull();
   });
 
   it("renderiza seção /d/sf-design/feed-chat com <ChatFeed />, <ChatComposer />, divisor diário e acessibilidade", () => {

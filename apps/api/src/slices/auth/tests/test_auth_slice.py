@@ -95,7 +95,7 @@ async def test_oauth_providers_and_authorize_urls(client: AsyncClient) -> None:
     # Google
     google_resp = await client.get(
         "/api/v1/auth/oauth/google/authorize",
-        params={"return_to": "https://dev-conversa.redepronta.com/", "response_mode": "redirect"},
+        params={"return_to": "https://dev2-conversa.redepronta.com/", "response_mode": "redirect"},
     )
     assert google_resp.status_code == 200
     google_data = google_resp.json()
@@ -137,8 +137,8 @@ async def test_oauth_callback_explicit_linking_login_conflict_and_unlink(
     auth_redir_resp = await client.get(
         "/api/v1/auth/oauth/google/authorize",
         params={
-            "return_to": "https://dev-conversa.redepronta.com/",
-            "error_return_to": "https://dev-conversa.redepronta.com/login",
+            "return_to": "https://dev2-conversa.redepronta.com/",
+            "error_return_to": "https://dev2-conversa.redepronta.com/login",
             "response_mode": "redirect",
         },
     )
@@ -153,7 +153,7 @@ async def test_oauth_callback_explicit_linking_login_conflict_and_unlink(
     assert unlinked_redir.status_code == 302
     assert (
         unlinked_redir.headers["location"]
-        == "https://dev-conversa.redepronta.com/login?oauth_error=not_linked"
+        == "https://dev2-conversa.redepronta.com/login?oauth_error=not_linked"
     )
 
     # 2. Cria usuário principal (e-mail corporativo diferente do Gmail que será vinculado)
@@ -215,7 +215,7 @@ async def test_oauth_callback_explicit_linking_login_conflict_and_unlink(
             follow_redirects=False,
         )
         assert login_google_resp.status_code == 302
-        assert login_google_resp.headers["location"] == "https://dev-conversa.redepronta.com/"
+        assert login_google_resp.headers["location"] == "https://dev2-conversa.redepronta.com/"
         set_cookies = login_google_resp.headers.get_list("set-cookie")
         assert any("sf_dev_access_token=" in c for c in set_cookies)
 
