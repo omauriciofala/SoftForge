@@ -248,32 +248,73 @@ import { IconEdit, IconEye, IconPlus, IconTrash } from "@tabler/icons-react";
   <ActionMenuItem icon={<IconTrash size={14} />} label="Excluir" variant="danger" />
 </ActionMenu>`,
 
-  listingTemplate: `import { ListingHeader, ListingFilters } from "@/components/ui/page-header";
-import { usePersistedViewMode } from "@/components/ui/view-mode-toggle";
-import { DataTableCard } from "@/components/ui/data-table-card";
+  pageHeaderAndKpis: `import { Button } from "@/components/ui/button";
+import { KpiCard, KpiGrid } from "@/components/ui/kpi-card";
+import { ListingHeader, PageHeader } from "@/components/ui/page-header";
+import { IconCheck, IconDownload, IconFolders } from "@tabler/icons-react";
 
-const [viewMode, setViewMode] = usePersistedViewMode("app_view_mode", "grid");
-
+// Tela de listagem (ZONA 4.1 h-8 + ZONA 4.2 KpiGrid)
 <ListingHeader
-  title="Projetos"
-  primaryActionLabel="Novo"
+  title="Ordens de Serviço"
+  subtitle="Controle operacional em campo"
+  actions={
+    <Button size="sm" variant="outline" className="h-8 gap-1.5 text-xs">
+      <IconDownload size={14} /> Exportar
+    </Button>
+  }
+  primaryActionLabel="Nova"
   onPrimaryAction={() => {}}
 />
 
+<KpiGrid cols={4}>
+  <KpiCard label="Total" value={42} icon={<IconFolders size={18} />} />
+  <KpiCard label="Ativas" value={34} variant="success" icon={<IconCheck size={18} />} />
+</KpiGrid>
+
+// Página interna sem ações (ZONA 4.1 = 0px, título no Breadcrumb)
+<PageHeader title="OS #0104" subtitle="Implantação de enlace óptico" />`,
+
+  listingTemplate: `import { ActionMenu, ActionMenuItem } from "@/components/ui/action-menu";
+import { DataTableCard } from "@/components/ui/data-table-card";
+import { ListingFilters } from "@/components/ui/page-header";
+import { SearchableSelect } from "@/components/ui/searchable-select";
+import { usePersistedViewMode } from "@/components/ui/view-mode-toggle";
+import { IconDownload, IconRefresh } from "@tabler/icons-react";
+
+const [viewMode, setViewMode] = usePersistedViewMode("app_view_mode", "list");
+
 <ListingFilters
   tabs={[
-    { id: "all", label: "Todos", count: 24 },
-    { id: "active", label: "Ativos", count: 21 },
+    { id: "all", label: "Todas", count: 24 },
+    { id: "active", label: "Ativas", count: 21 },
   ]}
   activeTab={tab}
   onTabChange={setTab}
   searchValue={q}
   onSearchChange={setQ}
+  rightSlot={
+    <SearchableSelect
+      options={cities}
+      value={city}
+      onChange={setCity}
+      placeholder="Cidade..."
+      triggerClassName="h-8"
+      className="w-44"
+    />
+  }
   viewMode={viewMode}
   onViewModeChange={setViewMode}
+  tableKey="projetos-list"
+  kebabMenu={
+    <ActionMenu align="right" title="Ações">
+      <ActionMenuItem icon={<IconDownload size={14} />} label="Exportar" />
+      <ActionMenuItem icon={<IconRefresh size={14} />} label="Atualizar" />
+    </ActionMenu>
+  }
 />
 
 <DataTableCard
+  tableKey="projetos-list"
   pagination={{ page: 1, pageSize: 10, totalItems: 24, onPageChange: setPage }}
 >
   <table className="w-full text-left text-xs">
@@ -281,6 +322,7 @@ const [viewMode, setViewMode] = usePersistedViewMode("app_view_mode", "grid");
   </table>
 </DataTableCard>`,
   periodListingTemplate: `import { PeriodListingFilters } from "@/components/ui/period-listing-filters";
+import { SearchableSelect } from "@/components/ui/searchable-select";
 
 <PeriodListingFilters
   period={period}
@@ -288,13 +330,24 @@ const [viewMode, setViewMode] = usePersistedViewMode("app_view_mode", "grid");
   searchValue={search}
   onSearchChange={setSearch}
   onSearchSubmit={() => setAppliedSearch(search)}
-  primaryFilterSlot={/* Select principal */}
+  primaryFilterSlot={
+    <div className="flex flex-col gap-1 min-w-[190px]">
+      <label className="text-xs font-normal text-muted-foreground">Cidade</label>
+      <SearchableSelect
+        options={cities}
+        value={city}
+        onChange={setCity}
+        placeholder="Todas as cidades"
+      />
+    </div>
+  }
   moreFiltersContent={/* Filtros avançados no popover */}
   hasMoreFiltersActive={hasMoreFilters}
   onClearAllFilters={handleClearAll}
   chips={activeChips}
+  tableKey="lancamentos-periodo"
   totals={[
-    { key: "open", label: "Em aberto", value: 12 },
+    { key: "open", label: "Em aberto", value: 12, onClick: () => toggle("open") },
     { key: "done", label: "Realizados", value: 34, valueClassName: "text-emerald-600" },
     { key: "total", label: "Total no período", value: 46, highlight: true },
   ]}
