@@ -3,7 +3,7 @@ from __future__ import annotations
 import uuid
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, Query, Request, Response, status
+from fastapi import APIRouter, Depends, File, Query, Request, Response, UploadFile, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.database import get_db
@@ -61,15 +61,39 @@ from src.slices.rdo.cadastros_service import (
     update_tipo_cabo,
     update_usuario,
 )
+from src.slices.rdo.cgm_service import (
+    create_cgm_painel_item,
+    create_documento_fiscal,
+    delete_documento_fiscal,
+    list_cgm_painel,
+    list_documentos_fiscais,
+    list_movimentacoes,
+    parse_documento_cgm,
+    update_cgm_painel_item,
+)
 from src.slices.rdo.deps import (
     RdoActorContext,
     require_rdo_admin,
     require_rdo_prestador_or_staff,
     require_rdo_staff,
 )
+from src.slices.rdo.diario_service import (
+    create_mensal,
+    get_diario,
+    list_diarios,
+    list_mensais,
+    recalcular_diario,
+    upsert_diario,
+)
+from src.slices.rdo.excel_exporter import exportar_diario_excel
 from src.slices.rdo.schemas import (
     RdoAuthResponse,
     RdoDeleteResponse,
+    RdoDiarioDetailRead,
+    RdoDiarioListItem,
+    RdoDiarioUpsertRequest,
+    RdoDocumentoFiscalCreate,
+    RdoDocumentoFiscalRead,
     RdoKitFusaoCreate,
     RdoKitFusaoRead,
     RdoKitFusaoUpdate,
@@ -86,10 +110,17 @@ from src.slices.rdo.schemas import (
     RdoMaterialMestreCreate,
     RdoMaterialMestreRead,
     RdoMaterialMestreUpdate,
+    RdoMensalCreate,
+    RdoMensalRead,
     RdoMeResponse,
+    RdoMovimentacaoRead,
     RdoObraCreate,
     RdoObraRead,
     RdoObraUpdate,
+    RdoPainelItemCreate,
+    RdoPainelItemRead,
+    RdoPainelItemUpdate,
+    RdoParseDocumentoResponse,
     RdoPessoaCreate,
     RdoPessoaGrupoCreate,
     RdoPessoaGrupoItem,
@@ -930,3 +961,284 @@ async def rdo_update_usuario(
     result = await update_usuario(session, ctx.workspace.id, profile_id, body)
     await session.commit()
     return result
+
+
+# =============================================================================
+# ONDA 3 — RDO MENSAL, DIÁRIO E EXPORTAÇÃO EXCEL
+# =============================================================================
+
+
+@router.get(
+    "/obras/{obra_id}/mensais",
+    response_model=list[RdoMensalRead],
+    summary="Lista competências mensais de RDO da obra",
+)
+async def rdo_list_mensais(
+    obra_id: uuid.UUID,
+    ctx: Annotated[RdoActorContext, Depends(require_rdo_staff)],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> list[RdoMensalRead]:
+    return await list_mensais(session, ctx.workspace.id, obra_id)
+
+
+@router.post(
+    "/obras/{obra_id}/mensais",
+    response_model=RdoMensalRead,
+    status_code=status.HTTP_201_CREATED,
+    summary="Cria competência mensal de RDO da obra",
+)
+async def rdo_create_mensal(
+    obra_id: uuid.UUID,
+    body: RdoMensalCreate,
+    ctx: Annotated[RdoActorContext, Depends(require_rdo_staff)],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> RdoMensalRead:
+    result = await create_mensal(session, ctx.workspace.id, obra_id, body)
+    await session.commit()
+    return result
+
+
+@router.get(
+    "/obras/{obra_id}/diarios",
+    response_model=list[RdoDiarioListItem],
+    summary="Lista RDOs diários da obra com resumos operacionais",
+)
+async def rdo_list_diarios(
+    obra_id: uuid.UUID,
+    ctx: Annotated[RdoActorContext, Depends(require_rdo_staff)],
+    session: Annotated[AsyncSession, Depends(get_db)],
+    ano: int | None = Query(default=None, ge=1990, le=2100),
+    mes: int | None = Query(default=None, ge=1, le=12),
+) -> list[RdoDiarioListItem]:
+    return await list_diarios(session, ctx.workspace.id, obra_id, ano=ano, mes=mes)
+
+
+@router.get(
+    "/obras/{obra_id}/diarios/{data_iso}",
+    response_model=RdoDiarioDetailRead,
+    summary="Obtém payload completo do RDO diário (grades, materiais com saldo CGM, trechos e evidências)",
+)
+async def rdo_get_diario(
+    obra_id: uuid.UUID,
+    data_iso: str,
+    ctx: Annotated[RdoActorContext, Depends(require_rdo_staff)],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> RdoDiarioDetailRead:
+    return await get_diario(session, ctx.workspace.id, obra_id, data_iso)
+
+
+@router.put(
+    "/obras/{obra_id}/diarios/{data_iso}",
+    response_model=RdoDiarioDetailRead,
+    summary="Salva cabeçalho, reconcilia trechos/valores in-place e opcionalmente recalcula kits",
+)
+async def rdo_upsert_diario(
+    obra_id: uuid.UUID,
+    data_iso: str,
+    body: RdoDiarioUpsertRequest,
+    ctx: Annotated[RdoActorContext, Depends(require_rdo_staff)],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> RdoDiarioDetailRead:
+    result = await upsert_diario(
+        session,
+        ctx.workspace.id,
+        obra_id,
+        data_iso,
+        body,
+        user_id=ctx.user.id,
+    )
+    await session.commit()
+    return result
+
+
+@router.post(
+    "/obras/{obra_id}/diarios/{data_iso}/recalcular",
+    response_model=RdoDiarioDetailRead,
+    summary="Força recálculo completo de kits, serviços (3.1, 1.1) e materiais do dia",
+)
+async def rdo_recalcular_diario(
+    obra_id: uuid.UUID,
+    data_iso: str,
+    ctx: Annotated[RdoActorContext, Depends(require_rdo_staff)],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> RdoDiarioDetailRead:
+    result = await recalcular_diario(
+        session,
+        ctx.workspace.id,
+        obra_id,
+        data_iso,
+        user_id=ctx.user.id,
+    )
+    await session.commit()
+    return result
+
+
+@router.get(
+    "/obras/{obra_id}/diarios/{data_iso}/exportar-excel",
+    summary="Exporta planilha Excel oficial (.xlsx) do RDO diário preservando template",
+)
+async def rdo_exportar_diario_excel(
+    obra_id: uuid.UUID,
+    data_iso: str,
+    ctx: Annotated[RdoActorContext, Depends(require_rdo_staff)],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> Response:
+    content_bytes, filename = await exportar_diario_excel(
+        session,
+        ctx.workspace.id,
+        obra_id,
+        data_iso,
+    )
+    return Response(
+        content=content_bytes,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+# =============================================================================
+# ONDA 3 — CGM (PAINEL DE MATERIAIS, PARSE NF-e/DANFE, DOCUMENTOS E MOVIMENTAÇÕES)
+# =============================================================================
+
+
+@router.get(
+    "/obras/{obra_id}/cgm/painel",
+    response_model=list[RdoPainelItemRead],
+    summary="Lista painel CGM da obra com saldo atual e alerta de déficit",
+)
+async def rdo_list_cgm_painel(
+    obra_id: uuid.UUID,
+    ctx: Annotated[RdoActorContext, Depends(require_rdo_staff)],
+    session: Annotated[AsyncSession, Depends(get_db)],
+    q: str | None = Query(default=None),
+    somente_deficitarios: bool = Query(default=False),
+) -> list[RdoPainelItemRead]:
+    return await list_cgm_painel(
+        session,
+        ctx.workspace.id,
+        obra_id,
+        q=q,
+        somente_deficitarios=somente_deficitarios,
+    )
+
+
+@router.post(
+    "/obras/{obra_id}/cgm/painel",
+    response_model=RdoPainelItemRead,
+    status_code=status.HTTP_201_CREATED,
+    summary="Adiciona material ao painel CGM da obra",
+)
+async def rdo_create_cgm_painel_item(
+    obra_id: uuid.UUID,
+    body: RdoPainelItemCreate,
+    ctx: Annotated[RdoActorContext, Depends(require_rdo_staff)],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> RdoPainelItemRead:
+    result = await create_cgm_painel_item(session, ctx.workspace.id, obra_id, body)
+    await session.commit()
+    return result
+
+
+@router.put(
+    "/obras/{obra_id}/cgm/painel/{item_id}",
+    response_model=RdoPainelItemRead,
+    summary="Atualiza item do painel CGM da obra",
+)
+async def rdo_update_cgm_painel_item(
+    obra_id: uuid.UUID,
+    item_id: uuid.UUID,
+    body: RdoPainelItemUpdate,
+    ctx: Annotated[RdoActorContext, Depends(require_rdo_staff)],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> RdoPainelItemRead:
+    result = await update_cgm_painel_item(session, ctx.workspace.id, obra_id, item_id, body)
+    await session.commit()
+    return result
+
+
+@router.post(
+    "/obras/{obra_id}/cgm/parse-documento",
+    response_model=RdoParseDocumentoResponse,
+    summary="Faz parse de NF-e XML ou DANFE PDF e concilia itens com o catálogo/painel da obra",
+)
+async def rdo_parse_documento_cgm(
+    obra_id: uuid.UUID,
+    ctx: Annotated[RdoActorContext, Depends(require_rdo_staff)],
+    session: Annotated[AsyncSession, Depends(get_db)],
+    file: UploadFile = File(...),
+) -> RdoParseDocumentoResponse:
+    content = await file.read()
+    return await parse_documento_cgm(
+        session,
+        ctx.workspace.id,
+        obra_id,
+        filename=file.filename or "",
+        content=content,
+    )
+
+
+@router.get(
+    "/obras/{obra_id}/cgm/documentos",
+    response_model=list[RdoDocumentoFiscalRead],
+    summary="Lista documentos fiscais registrados no CGM da obra",
+)
+async def rdo_list_cgm_documentos(
+    obra_id: uuid.UUID,
+    ctx: Annotated[RdoActorContext, Depends(require_rdo_staff)],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> list[RdoDocumentoFiscalRead]:
+    return await list_documentos_fiscais(session, ctx.workspace.id, obra_id)
+
+
+@router.post(
+    "/obras/{obra_id}/cgm/documentos",
+    response_model=RdoDocumentoFiscalRead,
+    status_code=status.HTTP_201_CREATED,
+    summary="Registra documento fiscal no CGM, cria movimentações e recalcula colunas do painel",
+)
+async def rdo_create_cgm_documento(
+    obra_id: uuid.UUID,
+    body: RdoDocumentoFiscalCreate,
+    ctx: Annotated[RdoActorContext, Depends(require_rdo_staff)],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> RdoDocumentoFiscalRead:
+    result = await create_documento_fiscal(session, ctx.workspace.id, obra_id, body)
+    await session.commit()
+    return result
+
+
+@router.delete(
+    "/obras/{obra_id}/cgm/documentos/{doc_id}",
+    response_model=RdoDeleteResponse,
+    summary="Estorna documento fiscal e suas movimentações, recalculando colunas do painel",
+)
+async def rdo_delete_cgm_documento(
+    obra_id: uuid.UUID,
+    doc_id: uuid.UUID,
+    ctx: Annotated[RdoActorContext, Depends(require_rdo_staff)],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> RdoDeleteResponse:
+    result = await delete_documento_fiscal(session, ctx.workspace.id, obra_id, doc_id)
+    await session.commit()
+    return result
+
+
+@router.get(
+    "/obras/{obra_id}/cgm/movimentacoes",
+    response_model=list[RdoMovimentacaoRead],
+    summary="Lista movimentações de materiais do CGM da obra",
+)
+async def rdo_list_cgm_movimentacoes(
+    obra_id: uuid.UUID,
+    ctx: Annotated[RdoActorContext, Depends(require_rdo_staff)],
+    session: Annotated[AsyncSession, Depends(get_db)],
+    painel_item_id: uuid.UUID | None = Query(default=None),
+    documento_fiscal_id: uuid.UUID | None = Query(default=None),
+) -> list[RdoMovimentacaoRead]:
+    return await list_movimentacoes(
+        session,
+        ctx.workspace.id,
+        obra_id,
+        painel_item_id=painel_item_id,
+        documento_fiscal_id=documento_fiscal_id,
+    )

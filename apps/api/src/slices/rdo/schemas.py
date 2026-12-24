@@ -748,3 +748,358 @@ class RdoUsuarioUpdate(BaseModel):
     login_alias: str | None = Field(default=None, max_length=160)
     apelido_rdo: str | None = Field(default=None, max_length=180)
     ativo: bool | None = None
+
+
+# =============================================================================
+# Onda 3 — RDO Mensal, Diário, Exportação Excel e CGM (Painel + Documentos Fiscais)
+# =============================================================================
+
+
+class RdoMensalCreate(BaseModel):
+    """Payload de criação de competência mensal (ano/mês) para uma obra."""
+
+    ano: int = Field(ge=1990, le=2100)
+    mes: int = Field(ge=1, le=12)
+    ticket: str | None = Field(default=None, max_length=120)
+
+
+class RdoMensalRead(BaseModel):
+    """Leitura de competência mensal de RDO."""
+
+    id: uuid.UUID
+    obra_id: uuid.UUID
+    ano: int
+    mes: int
+    ticket: str | None = None
+    total_diarios: int = 0
+
+
+class RdoDiarioListItem(BaseModel):
+    """Resumo operacional de um RDO diário para listagem por obra/mês."""
+
+    id: uuid.UUID
+    obra_id: uuid.UUID
+    rdo_mensal_id: uuid.UUID | None = None
+    data: str
+    dia: int | None = None
+    sem_producao: bool = False
+    motivo_sem_producao: str | None = None
+    observacoes: str | None = None
+    total_trechos_lancamento: int = 0
+    total_trechos_fusao: int = 0
+    total_fusoes: float = 0.0
+    total_metros_lancamento: float = 0.0
+    total_evidencias: int = 0
+
+
+class RdoValorItemRead(BaseModel):
+    """Item de serviço ou material em um RDO diário."""
+
+    id: uuid.UUID | None = None
+    secao: str
+    codigo: str
+    descricao: str
+    unidade: str
+    quantidade: float = 0.0
+    excel_row: int = 0
+    col_qtd: str = ""
+    servico_mestre_id: uuid.UUID | None = None
+    material_mestre_id: uuid.UUID | None = None
+
+
+class RdoMaterialValorItemRead(RdoValorItemRead):
+    """Item de material no RDO diário enriquecido com saldo CGM e alerta de déficit."""
+
+    saldo_cgm: float = 0.0
+    deficitario: bool = False
+
+
+class RdoTrechoItemRead(BaseModel):
+    """Trecho de lançamento de cabo ou caixa de fusão em um RDO diário."""
+
+    id: uuid.UUID
+    secao: str
+    ordem_item: int
+    excel_row: int
+    col_lado: str
+    prestador_profile_id: uuid.UUID | None = None
+    lote_cabo_id: uuid.UUID | None = None
+    projeto_elemento_id: uuid.UUID | None = None
+    lote: str | None = None
+    bobina: str | None = None
+    metro_inicio: float = 0.0
+    metro_fim: float = 0.0
+    cx_de: str | None = None
+    cx_de_num: str | None = None
+    cx_ate: str | None = None
+    cx_ate_num: str | None = None
+    quantidade: float = 0.0
+    caixa: str | None = None
+
+
+class RdoEvidenciaResumoRead(BaseModel):
+    """Resumo de evidência fotográfica associada ao RDO diário."""
+
+    id: uuid.UUID
+    secao: str
+    arquivo_nome: str
+    stored_file_id: uuid.UUID | None = None
+    elemento: str | None = None
+    nome_elemento: str | None = None
+    lote: str | None = None
+    funcao_bobina: str | None = None
+    metro: float | None = None
+    qtd_fusoes: int | None = None
+    mensagem: str | None = None
+    legenda: str | None = None
+    data_msg: str | None = None
+    hora_msg: str | None = None
+    remetente: str | None = None
+    incluir_relatorio: bool = True
+    posicao: int | None = None
+    origem: str | None = None
+    prestador_profile_id: uuid.UUID | None = None
+
+
+class RdoDiarioResumo(BaseModel):
+    """Totais consolidados do RDO diário."""
+
+    total_trechos_lancamento: int = 0
+    total_trechos_fusao: int = 0
+    total_metros_lancamento: float = 0.0
+    total_fusoes: float = 0.0
+    total_evidencias_lancamento: int = 0
+    total_evidencias_fusao: int = 0
+    total_evidencias: int = 0
+    materiais_deficitarios: int = 0
+
+
+class RdoDiarioDetailRead(BaseModel):
+    """Payload completo do RDO diário (cabeçalho, grades, materiais com saldo CGM, trechos, evidências e resumo)."""
+
+    id: uuid.UUID | None = None
+    obra_id: uuid.UUID
+    rdo_mensal_id: uuid.UUID | None = None
+    data: str
+    dia: int
+    sem_producao: bool = False
+    motivo_sem_producao: str | None = None
+    observacoes: str | None = None
+    valores_lancamento: list[RdoValorItemRead] = Field(default_factory=list)
+    valores_fusao: list[RdoValorItemRead] = Field(default_factory=list)
+    materiais_lancamento: list[RdoMaterialValorItemRead] = Field(default_factory=list)
+    materiais_fusao: list[RdoMaterialValorItemRead] = Field(default_factory=list)
+    trechos_lancamento: list[RdoTrechoItemRead] = Field(default_factory=list)
+    trechos_fusao: list[RdoTrechoItemRead] = Field(default_factory=list)
+    evidencias_lancamento: list[RdoEvidenciaResumoRead] = Field(default_factory=list)
+    evidencias_fusao: list[RdoEvidenciaResumoRead] = Field(default_factory=list)
+    resumo: RdoDiarioResumo
+
+
+class RdoValorInput(BaseModel):
+    """Linha de serviço ou material enviada ao salvar um RDO diário."""
+
+    secao: str = Field(min_length=1, max_length=60)
+    codigo: str | None = Field(default=None, max_length=80)
+    descricao: str | None = Field(default=None, max_length=500)
+    unidade: str | None = Field(default=None, max_length=30)
+    quantidade: float = 0.0
+    excel_row: int = 0
+    col_qtd: str = Field(default="", max_length=20)
+    servico_mestre_id: uuid.UUID | None = None
+    material_mestre_id: uuid.UUID | None = None
+
+
+class RdoTrechoInput(BaseModel):
+    """Linha de trecho de lançamento ou fusão enviada ao salvar um RDO diário."""
+
+    secao: str = Field(min_length=1, max_length=60)
+    ordem_item: int | None = None
+    excel_row: int | None = None
+    col_lado: str | None = Field(default=None, max_length=20)
+    prestador_profile_id: uuid.UUID | None = None
+    lote_cabo_id: uuid.UUID | None = None
+    projeto_elemento_id: uuid.UUID | None = None
+    lote: str | None = Field(default=None, max_length=120)
+    bobina: str | None = Field(default=None, max_length=120)
+    metro_inicio: float = 0.0
+    metro_fim: float = 0.0
+    cx_de: str | None = Field(default=None, max_length=120)
+    cx_de_num: str | None = Field(default=None, max_length=60)
+    cx_ate: str | None = Field(default=None, max_length=120)
+    cx_ate_num: str | None = Field(default=None, max_length=60)
+    quantidade: float | None = None
+    caixa: str | None = Field(default=None, max_length=160)
+
+
+class RdoDiarioUpsertRequest(BaseModel):
+    """Payload de gravação completa/parcial do RDO diário com reconciliação in-place."""
+
+    sem_producao: bool = False
+    motivo_sem_producao: str | None = None
+    observacoes: str | None = None
+    valores: list[RdoValorInput] | None = None
+    trechos: list[RdoTrechoInput] | None = None
+    recalcular_kits: bool = False
+
+
+# --- CGM (Painel de Materiais, Parse NF-e/DANFE, Documentos Fiscais e Movimentações) ---
+
+
+class RdoPainelItemRead(BaseModel):
+    """Item do painel CGM com entradas, transferências, devoluções, aplicado e saldo atual."""
+
+    id: uuid.UUID
+    obra_id: uuid.UUID
+    excel_row: int
+    codigo_sap: str
+    descricao: str
+    unidade: str = "UND"
+    orcado: float = 0.0
+    e1: float = 0.0
+    e2: float = 0.0
+    e3: float = 0.0
+    e4: float = 0.0
+    e_total: float = 0.0
+    t_sai1: float = 0.0
+    t_sai2: float = 0.0
+    t_ent1: float = 0.0
+    t_ent2: float = 0.0
+    dev: float = 0.0
+    aplicado: float = 0.0
+    saldo_atual: float = 0.0
+    deficitario: bool = False
+    observacao: str | None = None
+    material_mestre_id: uuid.UUID | None = None
+
+
+class RdoPainelItemCreate(BaseModel):
+    """Payload de criação de material no painel CGM da obra."""
+
+    codigo_sap: str = Field(min_length=1, max_length=80)
+    descricao: str = Field(min_length=1, max_length=500)
+    unidade: str = Field(default="UND", max_length=30)
+    orcado: float = 0.0
+    e1: float = 0.0
+    e2: float = 0.0
+    e3: float = 0.0
+    e4: float = 0.0
+    t_sai1: float = 0.0
+    t_sai2: float = 0.0
+    t_ent1: float = 0.0
+    t_ent2: float = 0.0
+    dev: float = 0.0
+    observacao: str | None = None
+    excel_row: int | None = None
+
+
+class RdoPainelItemUpdate(BaseModel):
+    """Payload de atualização parcial de material no painel CGM da obra."""
+
+    codigo_sap: str | None = Field(default=None, min_length=1, max_length=80)
+    descricao: str | None = Field(default=None, min_length=1, max_length=500)
+    orcado: float | None = None
+    e1: float | None = None
+    e2: float | None = None
+    e3: float | None = None
+    e4: float | None = None
+    t_sai1: float | None = None
+    t_sai2: float | None = None
+    t_ent1: float | None = None
+    t_ent2: float | None = None
+    dev: float | None = None
+    observacao: str | None = None
+
+
+class RdoParsedDocumentoItem(BaseModel):
+    """Item extraído de NF-e XML ou DANFE PDF conciliado com o catálogo/painel da obra."""
+
+    item_nf_codigo: str
+    item_nf_descricao: str
+    item_nf_unidade: str = ""
+    item_nf_quantidade: float
+    quantidade_lancamento: float
+    painel_item_id: uuid.UUID | None = None
+    material_mestre_id: uuid.UUID | None = None
+    material_sugerido_codigo: str
+    material_sugerido_descricao: str
+    match_source: str = "novo"
+    cadastrar_novo: bool = True
+    incluir: bool = True
+
+
+class RdoParseDocumentoResponse(BaseModel):
+    """Resposta do parse de NF-e XML ou DANFE PDF."""
+
+    sucesso: bool = True
+    filename: str
+    formato: str
+    numero_documento: str
+    data_documento: str
+    emitente: str
+    total_itens: int
+    itens: list[RdoParsedDocumentoItem] = Field(default_factory=list)
+
+
+class RdoDocumentoFiscalItemInput(BaseModel):
+    """Item de material lançado em um documento fiscal no CGM."""
+
+    painel_item_id: uuid.UUID | None = None
+    codigo_sap: str | None = Field(default=None, max_length=80)
+    descricao: str | None = Field(default=None, max_length=500)
+    unidade: str | None = Field(default=None, max_length=30)
+    quantidade: float = Field(gt=0)
+
+
+class RdoDocumentoFiscalCreate(BaseModel):
+    """Payload de registro de documento fiscal (NF-e/guia) no CGM da obra."""
+
+    numero_documento: str = Field(min_length=1, max_length=160)
+    tipo: str = Field(default="E1", min_length=1, max_length=30)
+    data_documento: str = Field(min_length=1, max_length=40)
+    fornecedor: str | None = Field(default=None, max_length=255)
+    observacao: str | None = None
+    stored_file_id: uuid.UUID | None = None
+    itens: list[RdoDocumentoFiscalItemInput] = Field(min_length=1)
+
+
+class RdoDocumentoFiscalItemRead(BaseModel):
+    """Item movimentado em um documento fiscal do CGM."""
+
+    movimentacao_id: uuid.UUID
+    painel_item_id: uuid.UUID
+    codigo_sap: str
+    material_descricao: str
+    quantidade: float
+
+
+class RdoDocumentoFiscalRead(BaseModel):
+    """Documento fiscal registrado no CGM com seus itens movimentados."""
+
+    id: uuid.UUID
+    obra_id: uuid.UUID
+    numero_documento: str
+    tipo: str
+    data_documento: str | None = None
+    fornecedor: str | None = None
+    observacao: str | None = None
+    stored_file_id: uuid.UUID | None = None
+    total_itens: int = 0
+    total_quantidade: float = 0.0
+    itens: list[RdoDocumentoFiscalItemRead] = Field(default_factory=list)
+
+
+class RdoMovimentacaoRead(BaseModel):
+    """Leitura de movimentação individual de material no CGM."""
+
+    id: uuid.UUID
+    obra_id: uuid.UUID | None = None
+    painel_item_id: uuid.UUID
+    documento_fiscal_id: uuid.UUID | None = None
+    codigo_sap: str
+    material_descricao: str
+    tipo: str
+    quantidade: float
+    documento: str
+    data_movimentacao: str | None = None
+    observacao: str | None = None
