@@ -1,18 +1,18 @@
 # SoftForge — Design System & UI/UX Specification (`DESIGN.md`)
 
 > **Fonte Única de Verdade Visual para Desenvolvedores e Agentes de IA (`Antigravity` & `Hermes`)**  
-> **Vitrine Interativa ao Vivo:** `/design-system` (`apps/web/src/features/design_system/DesignSystemView.tsx`)  
+> **Vitrine Interativa ao Vivo:** `/d/sf-design` (`apps/web/src/features/design_system/DesignSystemView.tsx`)  
 > **Painel do Operador (White-Labeling por Tenant):** `/temas` (`apps/web/src/features/themes/ThemesView.tsx`)
 
 ---
 
-## 1. Separação Arquitetural: `/temas` (Operador) vs. `/design-system` (Engenharia & Agentes)
+## 1. Separação Arquitetural: `/temas` (Operador) vs. `/d/sf-design` (Engenharia & Agentes)
 
 1. **`/temas` (Opções do Tema — Operador do Workspace) & `/conta/perfil` (Preferência Individual da Sessão):**
    - `/temas` é destinado ao administrador do tenant para configurar globalmente **Cor Primária**, **Intensidade do Arredondamento (`border-radius` de `0px` a `24px`)**, **Escala Global de Tipografia (`font_scale` de `85%` a `125%`)**, **Famílias de Fonte por Região**, **Logotipo** e **CSS Customizado**.
    - `/conta/perfil` permite que cada usuário ajuste sua própria **Escala Individual de Fontes (`preferred_font_scale` de `85%` a `125%`)** exclusivamente para a sua conta/sessão, sobrescrevendo o valor global de `/temas` (ou voltando a herdar com 1 clique).
    - Propaga instantaneamente as variáveis CSS universais (`--sf-color-primary`, `--sf-radius`, `--sf-font-scale`, `--primary`, `--radius`) em todo o DOM.
-2. **`/design-system` (`DESIGN.md` — Engenharia, Templates e UX/UI):**
+2. **`/d/sf-design` (`DESIGN.md` — Engenharia, Templates e UX/UI):**
    - Destinado aos desenvolvedores e agentes autônomos de IA para governar **componentes canônicos**, **contratos de formulários e inputs**, **templates de listagem/tabelas** e **regras de acessibilidade**.
    - Todo componente de `@/components/ui/` obedece automaticamente aos tokens definidos em `/temas` (ex.: se o operador escolher `0px` em `/temas`, todos os botões, inputs, cards e modais ficam 100% retos sem alterar uma linha de código).
 
@@ -124,7 +124,7 @@ O operador do workspace escolhe a família de fonte de **4 regiões independente
      - **Lado Direito:** Slot de ações e botões contextuais exclusivos da página (`actions` / `primaryActionLabel`), sem botões de navegação redundantes para outras rotas da Sidebar.
      - **Botão Hambúrguer Canônico do Drawer na Barra de Abas (`ZONA 2.2` — `IconMenu2`) e `<SliceSettingsDrawer />`:** É **proibido** renderizar botão de engrenagem ou montar `<SliceSettingsDrawer />` dentro das páginas (`PageHeader`, `ListingHeader` ou views imersivas). O gatilho do Drawer lateral direito (`ZONA 5`) é o **botão hambúrguer (`IconMenu2`) integrado à extremidade direita da Barra de Abas (`ZONA 2.2`, sempre visível, `h-full w-10 border-l`, fora do scroll horizontal das abas)** no desktop e no canto direito do header do `MobileShell` no mobile, visível de forma contextual conforme o papel do usuário e a página ativa (`owner` nas telas padrão respeitando `hideSliceSettings`; todos os papéis em Home/Conversa/Grupos/IA; `owner` e `admin` em E-mail; `owner` em Terminal). O shell (`DashboardLayout`) centraliza o registro via `ShellDrawerProvider`/`ShellDrawerHost` (`@/components/ui/shell-drawer-context`).
      - **Modo Tela Cheia & Menu Kebab de Página (`<PageFullscreenMenu />` — Opt-In Interno à Página):** Desabilitado por padrão (`enableFullscreen = false`; retorna `null` se não habilitado explicitamente). Como elemento acessório da própria página, deve ser posicionado **dentro da área da página** (no canto superior direito do `<CardHeader />` ou cabeçalho interno da seção, nunca fora dos cards em `ZONA 4.1`). Exibe Menu Kebab `28x28` (`<ActionMenu align="right" />`) com **`Tela Cheia`** / **`Restaurar`** (`IconArrowsMaximize` / `IconArrowsMinimize`), **`Copiar link`**, **`Abrir em nova aba`** e slot opcional `menuItems`. Como a `ZONA 4` já opera em `w-full max-w-none`, quando o Modo Tela Cheia é ativado o shell oculta `ZONA 1`, `ZONA 2` (`ZONA 2.1` e `ZONA 2.2`) e `ZONA 3`, expandindo `<main>` *in-place* para `100vw × 100vh` (`fixed inset-0 m-0 z-[45]`, mantendo `px-6` e `w-full max-w-none`), exibindo botão rápido `Restaurar` ao lado do Kebab e permitindo saída com **`Esc`**. (Atualmente habilitado apenas em `/design/wireframe`.)
-   - Em módulos com Sub-Sidebar (`<SecondarySidebar />`, como `/design-system` e `/equipe`), renderize um **único `<PageHeader />`** exibindo a seção ativa, sem empilhar cards de título duplicados abaixo.
+   - Em módulos com Sub-Sidebar (`<SecondarySidebar />`, como `/d/sf-design` e `/equipe`), renderize um **único `<PageHeader />`** exibindo a seção ativa, sem empilhar cards de título duplicados abaixo.
 3. **Barra de Filtros de Listagem (`<ListingFilters />` & `<PeriodListingFilters />`):**
    - Posicionada **imediatamente abaixo** do `<ListingHeader />` e **acima** do `<DataTableCard />` ou da grade de cards (nunca aninhada dentro do card da tabela).
    - **Uniformidade estrita de altura:** Todos os controles dentro de `<ListingFilters />` (`ClearableInput`, `SearchableSelect`, `<select>` nativo, abas segmentadas, `<ViewModeToggle />`, `<ColumnSelector />` e `kebabMenu`) possuem altura uniforme de **`32px` (`h-8`)** alinhada aos botões do `<ListingHeader />`. Já em `<PeriodListingFilters />`, todos os controles da linha principal (Período, Pesquisa, `SearchableSelect`, `Mais filtros` e `<ColumnSelector className="h-9 w-9" />`) possuem altura uniforme de **`36px` (`h-9`)**.
@@ -133,7 +133,7 @@ O operador do workspace escolhe a família de fonte de **4 regiões independente
 4. **Cabeçalho de Card Operacional (`<CardHeader />`):**
    - Em painéis de detalhes e widgets lado a lado, mantenha cabeçalhos compactos e alinhados horizontalmente, posicionando barras de progresso ou textos longos dentro do `<CardContent />`.
 
-### 5.1 Wireframe Estrutural, Zonas e Cotas de Layout (Blueprint — `/design-system/wireframe`)
+### 5.1 Wireframe Estrutural, Zonas e Cotas de Layout (Blueprint — `/d/sf-design/wireframe`)
 
 | Zona | Componente / Área do Esqueleto | Altura (`H`) | Largura (`W`) | Margens, Paddings e Gaps | Classes Tailwind Oficiais |
 | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -196,4 +196,4 @@ Antes de concluir qualquer nova fatia vertical ou tela em `apps/web/src/features
 - [ ] Caixas de texto, especificações (`DESIGN.md`) e blocos `<pre>` quebram linha normalmente (`whitespace-pre-wrap break-words`) e não usam scroll vertical/horizontal interno?
 - [ ] Sidebars, Sub-Sidebars, Topbar, Menus, Selects, PageHeaders e CardHeaders estão **100% livres de Badges**, e qualquer `<StatusBadge />` foi usado apenas sob pedido explícito do usuário?
 - [ ] Rótulos, botões, abas, colunas, KPIs e descrições são **curtos e diretos**, sem prolixidade e sem empilhar sinônimos com barra (ex.: usar `"P1 - Solicitante"`, `"P2 - Regional"`, `"P3 - Local Físico"`, nunca `"Central / Matriz"` ou `"Depósito Físico / Viatura"`), e todo botão de salvar utiliza exclusivamente **`Salvar`** (nunca `"Salvar Alterações"` ou `"Salvar <Substantivo>"`) com suporte automático a `Ctrl + S`?
-- [ ] Se um novo componente universal foi criado em `@/components/ui/`, ele foi adicionado à vitrine interativa de `/design-system`?
+- [ ] Se um novo componente universal foi criado em `@/components/ui/`, ele foi adicionado à vitrine interativa de `/d/sf-design`?

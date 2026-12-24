@@ -5,11 +5,13 @@
 
 Ao gerar código ou sugerir alterações neste repositório, o GitHub Copilot deve seguir estritamente:
 
+0. **Fluxo Dev-First e `dev_tasks.py`:** siga [`AGENTS.md` §1](../AGENTS.md) (desenvolvimento só em `/var/www/dev2-sf.redepronta.com`, branch `dev`; promoção apenas via `/sf-atualiza-prod`).
+
 1. **Princípios de Andrej Karpathy:**
    - **Think Before Coding:** Entenda os modelos de dados e schemas antes de sugerir código. Exponha trade-offs e pergunte em caso de ambiguidade.
    - **Simplicity First:** Sugira o código mínimo viável. Não adicione bibliotecas externas, camadas de abstração ou configurabilidade desnecessária.
    - **Surgical Changes:** Altere apenas as linhas e arquivos solicitados. Mantenha formatação, docstrings e comentários existentes.
-   - **Goal-Driven Execution:** Sempre inclua testes de integração com SQLite in-memory em `tests/test_<feature>_slice.py` e certifique-se de que `python tools/scripts/verify.py` passe sem falhas.
+   - **Goal-Driven Execution:** Sempre inclua testes de integração em `tests/test_<feature>_slice.py` (PostgreSQL sandbox por padrão; `--test-db sqlite` como loop rápido) e certifique-se de que `python tools/scripts/verify.py` passe sem falhas.
 
 2. **Arquitetura Vertical Slice:**
    - Todo endpoint e lógica de negócio fica em `apps/api/src/slices/<feature>/`.

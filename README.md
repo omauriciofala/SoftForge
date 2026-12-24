@@ -9,13 +9,29 @@
 
 O **SoftForge** é um framework SaaS multi-tenant e fábrica de software concebido para que desenvolvedores e **Agentes Autônomos de IA (`Antigravity` & `Hermes`)** construam, evoluam e operem aplicações fullstack de missão crítica com máxima velocidade, tipagem estrita e zero acoplamento acidental.
 
-### Pilares Arquiteturais (`v1.1.0`)
+### Pilares Arquiteturais (série `v2.x`)
 - **Vertical Slice Architecture & Autodiscovery Total (*Deletion Test*):** Cada domínio agrupa contratos (`schemas.py`), modelos (`models.py`), regras (`service.py`), rotas (`router.py`), tools MCP (`mcp.py`), testes (`tests/`) no backend e módulos `meta.ts` + `*Api.ts` + `*View.tsx` (`React.lazy`) + `settings.tsx` opcional no frontend, descobertos automaticamente sem editar layouts globais.
 - **Design System Canônico Tabler (`DESIGN.md` + `sf audit-design`):** Fonte única da verdade visual validada em `< 100ms` pelo CLI nativo em Rust (`tools/sf-cli`), garantindo cabeçalhos `<PageHeader />` / `<ListingHeader />`, `<ListingFilters />`, `<DataTableCard />`, `<ActionMenu />`, ícones `@tabler/icons-react` e White-Labeling por tenant.
 - **Hub Único de Arquivos (`ADR-0008` — `ARQ-XXXX`):** Consolidação transversal de anexos de todos os módulos (`/arq/modulos`) com deduplicação binária `SHA-256`, miniaturas WebP e controle de privacidade (`Meus Arquivos` vs. `Compartilhados`).
 - **SoftForge WhatsApp API (`ADR-0009` — `/api/wa/*`):** Motor nativo `whatsmeow` em Go (`CGO_ENABLED=0`) com persistência criptográfica Signal E2E em PostgreSQL (`schema whatsmeow`), Fan-Out Multi-Webhook assíncrono (`Arq`) e API M2M completa para múltiplos sistemas consumidores.
 - **Fábrica de Projetos (`ADR-0007`):** Provisionamento de forks independentes via `create-softforge-project.sh` e poda cirúrgica de fatias + baseline de migração via `tools/scripts/prune_slices.py`.
-- **Guardrails Determinísticos (`verify.py`):** Pipeline unificado validando `sf audit-design`, portal `/docs` bilíngue (`PT-BR`/`EN`), contrato OpenAPI 3.1, `pytest` assíncrono, migrações SQL offline, `ruff`, `mypy`, `tsc --noEmit`, `eslint --max-warnings 0` e `vitest`.
+- **Guardrails Determinísticos (`verify.py`):** Pipeline unificado validando `sf audit-design`, contrato OpenAPI 3.1, `pytest` assíncrono, migrações SQL offline, `ruff`, `mypy`, `tsc --noEmit`, `eslint --max-warnings 0` e `vitest`.
+
+---
+
+## 🛰️ SoftForge 2ª Geração (API Headless + Satélites)
+
+O SoftForge atua como **backend headless** para produtos com frontend próprio. Cada satélite é uma SPA independente (repositório próprio, servida pelo Nginx) que consome a fatia correspondente em `apps/api/src/slices/<produto>` via `/api` no Traefik.
+
+| Satélite | Fatia da API | Repositório `dev` |
+| :--- | :--- | :--- |
+| `carroz.redepronta.com` | `carroz` | `/var/www/dev2-carroz.redepronta.com` |
+| `conversa.redepronta.com` | `conversa` | `/var/www/dev2-conversa.redepronta.com` |
+| `rdo.redepronta.com` | `rdo` | `/var/www/dev2-rdo.redepronta.com` |
+| `valedasmesas.com` | `legendarios` | `/var/www/dev2.valedasmesas.com` |
+| `app.valedasmesas.com` | `legendarios` | `/var/www/dev2.app.valedasmesas.com` |
+
+A fonte oficial é [`deploy/satellites.json`](deploy/satellites.json), usada pela governança de tarefas e pela promoção `/sf-atualiza-prod`. O `apps/web` mantém apenas os módulos internos da equipe SoftForge.
 
 ---
 
@@ -30,7 +46,8 @@ O **SoftForge** é um framework SaaS multi-tenant e fábrica de software concebi
 │   └── web/                    # Frontend React 18 + TypeScript + Vite + TanStack Query v5 + Radix UI
 ├── services/
 │   └── whatsapp-gateway/       # Microsserviço WhatsApp em Go 1.26 (whatsmeow + PostgreSQL schema)
-├── docs/                       # Capítulos PT-BR / EN sincronizados com o portal in-app (/docs)
+├── deploy/                     # Compose do agy1, sandbox local e satellites.json
+├── scripts/                    # Scripts nativos sf-* (sf-atualiza-prod.sh, sf-docs-release.py)
 ├── staging/                    # Quarentena de engenharia reversa (EXTRACTION_SPEC.md + etl_migrate.py)
 ├── tools/
 │   ├── scripts/                # Automação (verify.py, slice_scaffold.py, prune_slices.py, dev_tasks.py)
@@ -47,7 +64,8 @@ O **SoftForge** é um framework SaaS multi-tenant e fábrica de software concebi
 cp .env.example .env
 docker compose up -d --build
 ```
-- **Aplicação Web & Portal `/docs`:** `http://localhost:5173` (`/docs` integrado)
+- **Aplicação Web:** `http://localhost:5173`
+- **Manual do Desenvolvedor:** App `Docs` em `/developers` (produção: `https://docs.redepronta.com/developers`)
 - **Especificação OpenAPI 3.1:** `http://localhost:8000/api/v1/openapi.json`
 - **SoftForge WhatsApp API:** `http://localhost:8000/api/wa/instance/status`
 

@@ -49,7 +49,8 @@ typecheck-web: ## Validação estática de tipos com tsc no frontend
 
 typecheck: typecheck-api typecheck-web ## Executa todas as checagens de tipos
 
-verify: lint typecheck test ## Pipeline unificado de guardrails para Agentes de IA
+verify: ## Pipeline unificado de guardrails (tools/scripts/verify.py)
+	python3 tools/scripts/verify.py
 
 scaffold: ## Cria uma nova fatia vertical (ex: make scaffold name=invoices)
 	python tools/scripts/slice_scaffold.py --name $(name)
