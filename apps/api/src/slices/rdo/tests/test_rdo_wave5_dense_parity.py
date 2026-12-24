@@ -205,3 +205,97 @@ async def test_reordenar_fotos_previa_2_niveis_e_pdf_2_4_6(
         assert r_pdf.status_code == 200, r_pdf.text
         assert r_pdf.headers["content-type"].startswith("application/pdf")
         assert r_pdf.content.startswith(b"%PDF")
+
+
+@pytest.mark.asyncio
+async def test_mesa_segmentos_detalhes_e_pdf_recusados_parametrizado(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Valida filtros POP/ÁREA/PORTA + segmentos_disponiveis, /detalhes e PDF recusados parametrizado."""
+    _ws, _admin, obra = await _seed_wave5_env(db_session, tmp_path, monkeypatch)
+    headers = await _auth_headers(client)
+
+    # Cadastra 2 elementos com códigos hierárquicos distintos
+    r_el1 = await client.post(
+        f"/api/v1/rdo/obras/{obra.id}/mesa/elementos",
+        headers=headers,
+        json={"codigo": "POP01-FH01-P01-CTO01", "tipo": "CTO", "qtd_fusoes": 12},
+    )
+    assert r_el1.status_code == 201, r_el1.text
+    el1_id = r_el1.json()["id"]
+
+    r_el2 = await client.post(
+        f"/api/v1/rdo/obras/{obra.id}/mesa/elementos",
+        headers=headers,
+        json={"codigo": "POP02-FH03-P04-CTO05", "tipo": "CTO", "qtd_fusoes": 6},
+    )
+    assert r_el2.status_code == 201, r_el2.text
+
+    # Anexa 1 foto para el1
+    r_up = await client.post(
+        f"/api/v1/rdo/obras/{obra.id}/fotos/upload",
+        headers=headers,
+        files={"file": ("el1.jpg", _jpeg_bytes((10, 120, 90)), "image/jpeg")},
+        data={
+            "secao": "fusao",
+            "data_msg": "2026-12-20",
+            "elemento": "CTO",
+            "nome_elemento": "POP01-FH01-P01-CTO01",
+            "incluir_relatorio": "true",
+        },
+    )
+    assert r_up.status_code == 201, r_up.text
+
+    # 1. GET /mesa/elementos retorna segmentos_disponiveis e filtra por pop
+    r_list = await client.get(
+        f"/api/v1/rdo/obras/{obra.id}/mesa/elementos",
+        headers=headers,
+        params={"pop": "POP01"},
+    )
+    assert r_list.status_code == 200, r_list.text
+    list_data = r_list.json()
+    assert "segmentos_disponiveis" in list_data
+    assert "POP01" in list_data["segmentos_disponiveis"]["pops"]
+    assert "POP02" in list_data["segmentos_disponiveis"]["pops"]
+    assert len(list_data["itens"]) == 1
+    assert list_data["itens"][0]["codigo"] == "POP01-FH01-P01-CTO01"
+
+    # 2. Reprova el1 com tipo_pendencia SEM_EVIDENCIA
+    r_rep = await client.post(
+        f"/api/v1/rdo/obras/{obra.id}/mesa/elementos/{el1_id}/reprovar",
+        headers=headers,
+        json={"motivo": "Falta foto da medição óptica", "tipo_pendencia": "SEM_EVIDENCIA"},
+    )
+    assert r_rep.status_code == 200, r_rep.text
+
+    # 3. GET /mesa/elementos/{id}/detalhes retorna elemento, data_corte_reprovacao, evidencias e historico
+    r_det = await client.get(
+        f"/api/v1/rdo/obras/{obra.id}/mesa/elementos/{el1_id}/detalhes",
+        headers=headers,
+    )
+    assert r_det.status_code == 200, r_det.text
+    det = r_det.json()
+    assert det["elemento"]["id"] == el1_id
+    assert det["elemento"]["status"] == "reprovado"
+    assert det["data_corte_reprovacao"] is not None
+    assert len(det["evidencias"]) == 1
+    assert len(det["historico"]) >= 1
+    assert det["historico"][0]["tipo_pendencia"] == "SEM_EVIDENCIA"
+
+    # 4. GET /mesa/recusados/pdf parametrizado com tipo_pendencia e incluir_fotos=false
+    r_pdf = await client.get(
+        f"/api/v1/rdo/obras/{obra.id}/mesa/recusados/pdf",
+        headers=headers,
+        params={
+            "tipo_pendencia": "SEM_EVIDENCIA",
+            "somente_abertas": "true",
+            "incluir_fotos": "false",
+        },
+    )
+    assert r_pdf.status_code == 200, r_pdf.text
+    assert r_pdf.headers["content-type"].startswith("application/pdf")
+    assert r_pdf.content.startswith(b"%PDF")
+
