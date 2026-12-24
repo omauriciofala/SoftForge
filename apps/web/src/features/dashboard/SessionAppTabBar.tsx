@@ -434,7 +434,7 @@ export const SessionAppTabBar: React.FC<SessionAppTabBarProps> = ({
           }
         }}
         tabIndex={0}
-        title="Home (/home/inicio)"
+        title="Home "
         className={`group relative inline-flex h-full items-center justify-start gap-1.5 px-2.5 text-left text-[13px] border-r border-border/50 transition-colors cursor-pointer select-none shrink-0 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring ${
           activeAppId === "home"
             ? "bg-card text-foreground font-semibold after:pointer-events-none after:absolute after:inset-x-0 after:bottom-0 after:h-[2px] after:bg-primary"
