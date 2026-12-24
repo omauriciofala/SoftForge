@@ -129,6 +129,9 @@ async def login(
     response_model=TokenResponse,
     summary="Renovar token de acesso",
     description="Emite um novo par de tokens a partir de um refresh token válido (body ou cookie HttpOnly) ou keep-alive de sessão ativa.",
+    dependencies=[
+        Depends(check_rate_limit(requests=60, window_seconds=60, by="ip", action="auth_refresh"))
+    ],
 )
 async def refresh(
     request: Request,
@@ -724,6 +727,9 @@ async def oauth_callback(
     response_model=OAuthCallbackResponse,
     summary="Trocar ticket OAuth one-time por tokens e cookies first-party",
     description="Consome um ticket de uso único emitido pelo callback central OAuth e grava cookies no domínio chamador.",
+    dependencies=[
+        Depends(check_rate_limit(requests=30, window_seconds=60, by="ip", action="auth_oauth_exchange"))
+    ],
 )
 async def oauth_exchange_ticket(
     body: OAuthExchangeRequest,

@@ -391,7 +391,7 @@ async def login_with_cpf(
             authenticated = True
         elif not user.hashed_password and req.birth_date and person.pf_birth_date == req.birth_date:
             authenticated = True
-    elif req.birth_date:
+    elif not user.hashed_password and req.birth_date:
         if person.pf_birth_date is not None and person.pf_birth_date == req.birth_date:
             authenticated = True
 
@@ -516,122 +516,12 @@ async def link_or_login_google_by_cpf(
     *,
     request: Request | None = None,
 ) -> LegendarioAuthResponse:
-    """Autentica ou vincula conta Google a uma pessoa/usuário evitando duplicidade por CPF."""
-    base, ws = await resolve_legendario_base(
-        session,
-        request=request,
-        base_id=req.base_id,
-        base_slug=req.base_slug,
-        workspace_slug=req.workspace_slug,
-    )
-    email = str(req.email).strip().lower()
-
-    oauth_acc = (
-        await session.execute(
-            select(OAuthAccount).where(
-                OAuthAccount.provider == "google",
-                OAuthAccount.provider_user_id == req.provider_user_id,
-            )
-        )
-    ).scalar_one_or_none()
-
-    user: User | None = None
-    person: PessoasPerson | None = None
-
-    if oauth_acc:
-        user = (await session.execute(select(User).where(User.id == oauth_acc.user_id))).scalar_one_or_none()
-
-    if user is None and req.cpf:
-        cpf = normalize_cpf(req.cpf)
-        person = await _find_person_by_cpf(session, ws.id, cpf)
-        if person:
-            user = await _provision_user_for_person(session, person)
-
-    if user is None:
-        user = (await session.execute(select(User).where(User.email == email))).scalar_one_or_none()
-
-    if user is None:
-        new_user_id = uuid.uuid4()
-        user = User(
-            id=new_user_id,
-            email=email,
-            full_name=req.full_name.strip(),
-            avatar_url=req.avatar_url,
-            is_active=True,
-            is_superuser=False,
-        )
-        session.add(user)
-        await session.flush()
-
-    if person is None:
-        person = (
-            await session.execute(
-                select(PessoasPerson)
-                .where(
-                    PessoasPerson.workspace_id == ws.id,
-                    PessoasPerson.user_id == user.id,
-                    PessoasPerson.is_trashed.is_(False),
-                )
-                .limit(1)
-            )
-        ).scalar_one_or_none()
-
-    if person is None:
-        code = await _next_person_code(session, ws.id)
-        person = PessoasPerson(
-            id=uuid.uuid4(),
-            workspace_id=ws.id,
-            user_id=user.id,
-            code=code,
-            name=req.full_name.strip(),
-            slug=f"legendario-{uuid.uuid4().hex[:8]}",
-            doc_num=normalize_cpf(req.cpf) if req.cpf else None,
-            person_type="PF",
-            status="active",
-            register_date=date.today(),
-            ct_main_email=email,
-            is_user=True,
-            is_contact=True,
-        )
-        session.add(person)
-        await session.flush()
-
-    if not oauth_acc:
-        session.add(
-            OAuthAccount(
-                user_id=user.id,
-                provider="google",
-                provider_user_id=req.provider_user_id,
-                provider_email=email,
-            )
-        )
-        await session.flush()
-
-    if is_placeholder_email(user.email):
-        conflict_email = (
-            await session.execute(select(User).where(User.email == email, User.id != user.id))
-        ).scalar_one_or_none()
-        if not conflict_email:
-            user.email = email
-            if not person.ct_main_email:
-                person.ct_main_email = email
-            await session.flush()
-
-    profile = await _get_or_create_profile(session, ws.id, person.id, base_id=base.id)
-    await ensure_person_in_legendarios_group(session, ws.id, person.id)
-    tokens = await create_tokens_for_user(session, user)
-    summary, needs_birth = await _build_user_summary(session, ws.id, user, person, profile)
-
-    return LegendarioAuthResponse(
-        access_token=tokens.access_token,
-        refresh_token=tokens.refresh_token,
-        token_type=tokens.token_type,
-        workspace_id=ws.id,
-        base_id=base.id,
-        base_slug=base.slug,
-        base_name=base.nome,
-        user=summary,
-        needs_birthdate_completion=needs_birth,
+    """Endpoint legado desativado por segurança (utilize o broker OAuth centralizado)."""
+    _ = session, req, request
+    raise AppException(
+        message="Vínculo direto Google desativado por segurança. Utilize o login OAuth oficial.",
+        status_code=410,
+        code="LEGACY_UNVERIFIED_OAUTH_LINK_DISABLED",
     )
 
 

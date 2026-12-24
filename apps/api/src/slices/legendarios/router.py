@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.core.database import get_db
 from src.core.errors import AppException
 from src.core.phone_utils import digits_only
+from src.core.ratelimit import check_rate_limit
 from src.slices.auth.cookies import clear_auth_cookies, set_auth_cookies
 from src.slices.auth.dependencies import get_current_user
 from src.slices.auth.models import User
@@ -34,7 +35,6 @@ from src.slices.legendarios.auth_schemas import (
 from src.slices.legendarios.auth_service import (
     check_cpf,
     get_authenticated_legendario_me,
-    link_or_login_google_by_cpf,
     login_with_cpf,
     register_with_cpf,
 )
@@ -314,7 +314,14 @@ async def update_base_endpoint(
     return {"message": "Base atualizada com sucesso!", "base": base}
 
 
-@router.post("/auth/cpf/check", response_model=CpfCheckResponse, summary="Verifica cadastro por CPF")
+@router.post(
+    "/auth/cpf/check",
+    response_model=CpfCheckResponse,
+    summary="Verifica cadastro por CPF",
+    dependencies=[
+        Depends(check_rate_limit(requests=20, window_seconds=60, by="ip", action="legendarios_cpf_check"))
+    ],
+)
 async def auth_cpf_check(
     body: CpfCheckRequest,
     request: Request,
@@ -330,7 +337,14 @@ async def auth_cpf_check(
     )
 
 
-@router.post("/auth/cpf/login", response_model=LegendarioAuthResponse, summary="Login CPF + senha/nascimento")
+@router.post(
+    "/auth/cpf/login",
+    response_model=LegendarioAuthResponse,
+    summary="Login CPF + senha/nascimento",
+    dependencies=[
+        Depends(check_rate_limit(requests=20, window_seconds=60, by="ip", action="legendarios_cpf_login"))
+    ],
+)
 async def auth_cpf_login(
     body: CpfLoginRequest,
     request: Request,
@@ -356,6 +370,9 @@ async def auth_cpf_login(
     response_model=LegendarioAuthResponse,
     status_code=status.HTTP_201_CREATED,
     summary="Cadastro rápido por CPF",
+    dependencies=[
+        Depends(check_rate_limit(requests=15, window_seconds=60, by="ip", action="legendarios_cpf_register"))
+    ],
 )
 async def auth_cpf_register(
     body: CpfRegisterRequest,
@@ -442,25 +459,16 @@ async def legendarios_oauth_authorize(
     )
 
 
-@router.post("/auth/google/link", response_model=LegendarioAuthResponse, summary="Login/vínculo Google por CPF")
+@router.post("/auth/google/link", response_model=LegendarioAuthResponse, summary="Login/vínculo Google por CPF (desativado)")
 async def auth_google_link(
     body: LegendarioGoogleLinkRequest,
-    request: Request,
-    response: Response,
-    session: Annotated[AsyncSession, Depends(get_db)],
 ) -> LegendarioAuthResponse:
-    result = await link_or_login_google_by_cpf(session, body, request=request)
-    await session.commit()
-    set_auth_cookies(
-        response,
-        request,
-        TokenResponse(
-            access_token=result.access_token,
-            refresh_token=result.refresh_token,
-            token_type=result.token_type,
-        ),
+    _ = body
+    raise AppException(
+        message="Vínculo direto Google desativado por segurança. Utilize o login OAuth oficial (/api/v1/legendarios/auth/oauth/google/authorize).",
+        status_code=status.HTTP_410_GONE,
+        code="LEGACY_UNVERIFIED_OAUTH_LINK_DISABLED",
     )
-    return result
 
 
 @router.get("/auth/me", response_model=LegendarioMeResponse, summary="Dados do Legendário autenticado")

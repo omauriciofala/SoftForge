@@ -2,11 +2,15 @@ import uuid
 
 import pytest
 from httpx import AsyncClient
+from sqlalchemy import update
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from src.slices.auth.models import User
 
 
 @pytest.mark.asyncio
-async def test_feature_flags_global_crud(client: AsyncClient) -> None:
-    """Valida o ciclo de vida CRUD de feature flags globais e rejeição de chaves duplicadas."""
+async def test_feature_flags_global_crud(client: AsyncClient, db_session: AsyncSession) -> None:
+    """Valida o ciclo de vida CRUD de feature flags globais, restrição superuser e rejeição de chaves duplicadas."""
     # 1. Registro e autenticação
     email = f"ff_admin_{uuid.uuid4().hex[:6]}@softforge.com"
     await client.post(
@@ -19,8 +23,24 @@ async def test_feature_flags_global_crud(client: AsyncClient) -> None:
     )
     headers = {"Authorization": f"Bearer {login_resp.json()['access_token']}"}
 
-    # 2. Cadastro de nova Feature Flag
+    # 1b. Usuário comum NÃO pode criar/alterar/excluir feature flags globais (403 Forbidden)
     flag_key = f"beta_search_{uuid.uuid4().hex[:6]}"
+    denied_create = await client.post(
+        "/api/v1/system/features",
+        json={
+            "key": flag_key,
+            "name": "Tentativa Não Superuser",
+            "is_enabled": True,
+        },
+        headers=headers,
+    )
+    assert denied_create.status_code == 403
+
+    # Promove a superuser para validar CRUD global completo
+    await db_session.execute(update(User).where(User.email == email).values(is_superuser=True))
+    await db_session.commit()
+
+    # 2. Cadastro de nova Feature Flag
     create_resp = await client.post(
         "/api/v1/system/features",
         json={
@@ -78,7 +98,9 @@ async def test_feature_flags_global_crud(client: AsyncClient) -> None:
 
 
 @pytest.mark.asyncio
-async def test_workspace_feature_flags_evaluation_and_overrides(client: AsyncClient) -> None:
+async def test_workspace_feature_flags_evaluation_and_overrides(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
     """Valida a consolidação de flags e prioridade hierárquica (Workspace Override > Global Default)."""
     # 1. Usuário e Workspace
     email = f"ws_ff_{uuid.uuid4().hex[:6]}@softforge.com"
@@ -86,6 +108,8 @@ async def test_workspace_feature_flags_evaluation_and_overrides(client: AsyncCli
         "/api/v1/auth/register",
         json={"email": email, "password": "Password123!", "full_name": "Workspace Flags User"},
     )
+    await db_session.execute(update(User).where(User.email == email).values(is_superuser=True))
+    await db_session.commit()
     login_resp = await client.post(
         "/api/v1/auth/login",
         json={"email": email, "password": "Password123!"},
@@ -171,7 +195,9 @@ async def test_workspace_feature_flags_evaluation_and_overrides(client: AsyncCli
 
 
 @pytest.mark.asyncio
-async def test_require_feature_flag_dependency_guard(client: AsyncClient) -> None:
+async def test_require_feature_flag_dependency_guard(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
     """Valida o bloqueio declarativo HTTP 403 de rotas protegidas por dependência require_feature_flag."""
     # 1. Usuário e Workspace
     email = f"guard_ff_{uuid.uuid4().hex[:6]}@softforge.com"
@@ -179,6 +205,8 @@ async def test_require_feature_flag_dependency_guard(client: AsyncClient) -> Non
         "/api/v1/auth/register",
         json={"email": email, "password": "Password123!", "full_name": "Guard User"},
     )
+    await db_session.execute(update(User).where(User.email == email).values(is_superuser=True))
+    await db_session.commit()
     login_resp = await client.post(
         "/api/v1/auth/login",
         json={"email": email, "password": "Password123!"},

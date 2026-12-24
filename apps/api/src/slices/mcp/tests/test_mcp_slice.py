@@ -2,6 +2,7 @@
 
 import pytest
 from httpx import AsyncClient
+from sqlalchemy.ext.asyncio import AsyncSession
 
 
 @pytest.mark.asyncio
@@ -786,4 +787,102 @@ async def test_mcp_xara_granular_dev_tasks_write_without_global_write(
         assert blk.status_code == 200
         assert blk.json()["result"]["isError"] is True
         assert "escopo" in blk.json()["result"]["content"][0]["text"].lower()
+
+
+@pytest.mark.asyncio
+async def test_mcp_enforces_allowed_modules_and_suspended_person(
+    client: AsyncClient,
+    db_session: AsyncSession,
+) -> None:
+    """Valida que o servidor MCP respeita member.allowed_modules e bloqueia PessoasPerson suspensa."""
+    import uuid
+    from datetime import date
+
+    from sqlalchemy import select
+
+    from src.slices.auth.models import User
+    from src.slices.pessoas.models import PessoasPerson
+    from src.slices.workspaces.models import WorkspaceMember, WorkspaceRole
+
+    owner_email = f"mcp_owner_{uuid.uuid4().hex[:6]}@softforge.dev"
+    member_email = f"mcp_mod_{uuid.uuid4().hex[:6]}@softforge.dev"
+    for em in (owner_email, member_email):
+        await client.post(
+            "/api/v1/auth/register",
+            json={"email": em, "password": "Password123!", "full_name": em},
+        )
+    owner_tok = (
+        await client.post(
+            "/api/v1/auth/login", json={"email": owner_email, "password": "Password123!"}
+        )
+    ).json()["access_token"]
+    member_tok = (
+        await client.post(
+            "/api/v1/auth/login", json={"email": member_email, "password": "Password123!"}
+        )
+    ).json()["access_token"]
+    owner_headers = {"Authorization": f"Bearer {owner_tok}"}
+    member_headers = {"Authorization": f"Bearer {member_tok}"}
+
+    ws_id = (
+        await client.post(
+            "/api/v1/workspaces",
+            json={"name": "MCP Security WS", "slug": f"mcp-sec-{uuid.uuid4().hex[:6]}"},
+            headers=owner_headers,
+        )
+    ).json()["id"]
+
+    member_user = (
+        await db_session.execute(select(User).where(User.email == member_email))
+    ).scalar_one()
+    ws_uuid = uuid.UUID(ws_id)
+    db_session.add(
+        WorkspaceMember(
+            workspace_id=ws_uuid,
+            user_id=member_user.id,
+            role=WorkspaceRole.MEMBER,
+            allowed_modules=["legendarios"],
+        )
+    )
+    await db_session.commit()
+
+    # Membro restrito a ["legendarios"] não pode executar tools de "projects" via MCP
+    restricted_resp = await client.post(
+        f"/api/v1/workspaces/{ws_id}/mcp/execute",
+        json={"tool_name": "list_projects", "arguments": {}},
+        headers=member_headers,
+    )
+    assert restricted_resp.status_code == 403
+
+    # Libera "projects", mas suspende o cadastro em Pessoas -> continua bloqueado (403)
+    mem_row = (
+        await db_session.execute(
+            select(WorkspaceMember).where(
+                WorkspaceMember.workspace_id == ws_uuid,
+                WorkspaceMember.user_id == member_user.id,
+            )
+        )
+    ).scalar_one()
+    mem_row.allowed_modules = None
+    db_session.add(
+        PessoasPerson(
+            workspace_id=ws_uuid,
+            user_id=member_user.id,
+            code=901,
+            name="MEMBRO BLOQUEADO",
+            slug=f"membro-blq-{uuid.uuid4().hex[:6]}",
+            person_type="PF",
+            status="blocked",
+            register_date=date.today(),
+            is_user=True,
+        )
+    )
+    await db_session.commit()
+
+    suspended_resp = await client.post(
+        f"/api/v1/workspaces/{ws_id}/mcp/execute",
+        json={"tool_name": "list_projects", "arguments": {}},
+        headers=member_headers,
+    )
+    assert suspended_resp.status_code == 403
 

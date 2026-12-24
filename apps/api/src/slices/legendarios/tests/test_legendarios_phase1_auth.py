@@ -293,26 +293,32 @@ async def test_legendarios_cpf_auth_legacy_bcrypt_google_link_and_module_isolati
     assert login_bcrypt.status_code == 200, login_bcrypt.text
     assert login_bcrypt.json()["user"]["email"] == "miguel.laravel@example.com"
 
-    # 4. Vínculo Google sem duplicar pessoa existente por CPF
+    # 3b. Usuário que já possui senha NÃO pode fazer bypass enviando apenas data de nascimento
+    bypass_birth = await client.post(
+        "/api/v1/legendarios/auth/cpf/login",
+        json={"cpf": cpf_bcrypt, "birth_date": "1985-03-12"},
+    )
+    assert bypass_birth.status_code == 401
+
+    # 4. Endpoint legado não autenticado /auth/google/link desativado (410 Gone) sem criar vínculo
     google_res = await client.post(
         "/api/v1/legendarios/auth/google/link",
         json={
             "provider_user_id": "google-sub-999111",
-            "email": "carlos.google@example.com",
-            "full_name": "Carlos Eduardo",
+            "email": "miguel.laravel@example.com",
+            "full_name": "Atacante",
             "cpf": cpf_sem_user,
         },
     )
-    assert google_res.status_code == 200, google_res.text
-    assert google_res.json()["user"]["email"] == "carlos.google@example.com"
-    assert google_res.json()["user"]["person_id"] == str(person_sem_user.id)
+    assert google_res.status_code == 410, google_res.text
+    assert google_res.json()["error"] == "LEGACY_UNVERIFIED_OAUTH_LINK_DISABLED"
 
     oauth_count = (
         await db_session.execute(
             select(OAuthAccount).where(OAuthAccount.provider_user_id == "google-sub-999111")
         )
     ).scalars().all()
-    assert len(oauth_count) == 1
+    assert len(oauth_count) == 0
 
 
 @pytest.mark.asyncio

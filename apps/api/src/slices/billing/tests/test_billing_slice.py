@@ -154,3 +154,93 @@ async def test_quota_blocks_excess_projects(client: AsyncClient) -> None:
     )
     assert allowed_resp.status_code == 201
 
+
+@pytest.mark.asyncio
+async def test_billing_cross_workspace_bola_and_production_guards(
+    client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Valida isolamento RBAC cross-tenant em /billing e bloqueio de mock/webhook sem assinatura em produção."""
+    from src.config import settings
+
+    email_a = f"bill_a_{uuid.uuid4().hex[:6]}@example.com"
+    email_b = f"bill_b_{uuid.uuid4().hex[:6]}@example.com"
+    for em in (email_a, email_b):
+        await client.post(
+            "/api/v1/auth/register",
+            json={"email": em, "password": "SecurePassword123!", "full_name": em},
+        )
+    tok_a = (
+        await client.post(
+            "/api/v1/auth/login", json={"email": email_a, "password": "SecurePassword123!"}
+        )
+    ).json()["access_token"]
+    tok_b = (
+        await client.post(
+            "/api/v1/auth/login", json={"email": email_b, "password": "SecurePassword123!"}
+        )
+    ).json()["access_token"]
+    headers_a = {"Authorization": f"Bearer {tok_a}"}
+    headers_b = {"Authorization": f"Bearer {tok_b}"}
+
+    ws_a = (
+        await client.post(
+            "/api/v1/workspaces",
+            json={"name": "WS A", "slug": f"ws-a-{uuid.uuid4().hex[:6]}"},
+            headers=headers_a,
+        )
+    ).json()["id"]
+
+    # Usuário B não pode consultar assinatura nem disparar checkout para o Workspace de A
+    bola_sub = await client.get(
+        f"/api/v1/billing/subscription?workspace_id={ws_a}",
+        headers=headers_b,
+    )
+    assert bola_sub.status_code == 403
+
+    bola_checkout = await client.post(
+        "/api/v1/billing/checkout",
+        json={
+            "target_type": "workspace",
+            "workspace_id": ws_a,
+            "plan_tier": "enterprise",
+            "payment_method": "credit_card",
+            "payer_email": email_b,
+        },
+        headers=headers_b,
+    )
+    assert bola_checkout.status_code == 403
+
+    # Em produção sem credenciais/segredo HMAC, checkout mock e webhook são bloqueados
+    monkeypatch.setattr(settings, "ENVIRONMENT", "production")
+    monkeypatch.delenv("MERCADOPAGO_ACCESS_TOKEN", raising=False)
+    monkeypatch.delenv("MERCADOPAGO_WEBHOOK_SECRET", raising=False)
+
+    prod_checkout = await client.post(
+        "/api/v1/billing/checkout",
+        json={
+            "target_type": "workspace",
+            "workspace_id": ws_a,
+            "plan_tier": "enterprise",
+            "payment_method": "credit_card",
+            "payer_email": email_a,
+        },
+        headers=headers_a,
+    )
+    assert prod_checkout.status_code == 503
+
+    prod_wh = await client.post(
+        "/api/v1/billing/webhooks/mercadopago",
+        json={"action": "payment.created", "data": {"id": "mp_fake_1"}},
+    )
+    assert prod_wh.status_code == 503
+
+    # Com segredo HMAC configurado, webhook sem assinatura válida retorna 401
+    monkeypatch.setenv("MERCADOPAGO_WEBHOOK_SECRET", "super-secret-mp-webhook-key")
+    bad_sig_wh = await client.post(
+        "/api/v1/billing/webhooks/mercadopago",
+        json={"action": "payment.created", "data": {"id": "mp_fake_1"}},
+        headers={"x-signature": "ts=1700000000,v1=invalidhash"},
+    )
+    assert bad_sig_wh.status_code == 401
+
