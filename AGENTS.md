@@ -7,7 +7,7 @@
 ## 1. Princípios Inegociáveis e Governança `agy1`
 
 1. **Fluxo `Dev-First + Git Clean + /sf-atualiza-prod` (Core + Satélites 2ª Geração):**
-   - Todo desenvolvimento, refatoração ou migração ocorre exclusivamente no ambiente de desenvolvimento (`/var/www/dev2-<dominio>` nos projetos 2ª geração, `/var/www/dev-<dominio>` nos legados; branch `dev`).
+   - Todo desenvolvimento, refatoração ou migração ocorre exclusivamente no ambiente de desenvolvimento (`/var/www/dev2-<dominio>`; projetos legados usam o prefixo `dev-`; branch `dev`).
    - **NUNCA** edite o diretório de produção (`/var/www/<dominio>`) diretamente nem incremente versão em commits de `dev`.
    - A promoção para produção de `sf.redepronta.com` e dos frontends satélites 2ª geração declarados em `deploy/satellites.json` (como `carroz.redepronta.com`) ocorre exclusivamente quando o usuário enviar **`/sf-atualiza-prod`** (`/var/www/dev2-sf.redepronta.com/scripts/sf-atualiza-prod.sh`), com detecção inteligente de diff, SemVer independente e `promote-release` por domínio.
 2. **Pipeline de 6 Estágios (`1. Aberta` / aba `Abertas` com subestado `Rascunho`), Separação em 2 Momentos e Controlador Único em Produção (`/ia/tarefas/*` — `dev_tasks.py`):**
@@ -34,7 +34,7 @@
 
 ### 1.1 Skills Locais da Stack (`.agents/skills/`) + Skills Hub Sob Demanda (`/skill`)
 - **Locais deste repositório (`10 sf-*`):** `sf-seguranca-api`, `sf-dev-tasks`, `sf-observa`, `sf-postgres`, `sf-pytest`, `sf-design-system`, `sf-react-vite`, `sf-tanstack-query`, `sf-atualiza-prod`, `sf-docs-release`.
-- **Skills Hub (`8 sf-*` privadas + `2` públicas) & Globais (`agy1`):** Hub sob demanda (`sf-ops`, `sf-entrevista`, `sf-executa-planos`, `sf-ponytail`, `sf-diagnostico-bugs`, `sf-modelagem-dominio`, `sf-tdd`, `sf-redacao-agentes`; públicas `super-grill-me-pt-br`, `swiss-design-pt-br`); globais do host (`atualizar-producao`, `obsidian-second-brain`, `container-ops`, etc.).
+- **Skills Hub (`6 sf-*` privadas + `1` pública) & Globais (`agy1`):** Hub sob demanda (`sf-ops`, `sf-entrevista`, `sf-executa-planos`, `sf-ponytail`, `sf-diagnostico-bugs`, `sf-redacao-agentes`; pública `swiss-design-pt-br`), com atalho `/<slug>` em `CoreDebian/.agents/skills/`; globais do host (`atualizar-producao`, `obsidian-second-brain`, `container-ops`, etc.).
 
 ---
 
@@ -49,7 +49,7 @@
      - **`settings.tsx` *(opcional)*:** Exporta `SLICE_SETTINGS` (`SliceSettingsContribution`), descoberto automaticamente por `features/settings-registry.ts` para o `<SliceSettingsDrawer />`.
      - **`*Api.ts` *(opcional)*:** Cliente HTTP tipado da fatia sobre `@/lib/api-client` consumido com TanStack Query (sem código gerado Orval).
 2. **Fábrica de Projetos (Fork Independente + *Deletion Test* — `ADR-0007`):**
-   - Novos projetos são gerados a partir do SoftForge via `/home/mol/Dev/CoreDebian/scripts/create-softforge-project.sh <dominio> [--keep <slices> | --keep-apps <apps> | --minimal]`.
+   - Novos projetos são gerados a partir do SoftForge via `tools/scripts/create-softforge-project.sh <dominio> [--keep <slices> | --keep-apps <apps> | --minimal]`.
    - O utilitário `python3 tools/scripts/prune_slices.py` preserva as 13 fatias de Núcleo (`CORE_SLICES`, ver §2.1), poda os add-ons não utilizados (backend + `features/<slice>/`) e consolida uma `0001_initial_baseline.py` limpa.
 3. **OpenAPI 3.1 + Separação Rígida DTO × ORM:**
    - Schemas Pydantic v2 (`schemas.py`) definem o contrato público; modelos SQLAlchemy 2.0 (`models.py`) herdam de `src.core.database.Base`.
