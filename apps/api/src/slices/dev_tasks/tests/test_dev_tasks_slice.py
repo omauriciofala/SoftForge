@@ -2139,13 +2139,13 @@ async def test_dev_task_interview_terminal_persistent_and_clean_tui(
             "agent_profile": "claude",
             "persistent": True,
             "send_initial_prompt": False,
-            "cwd": "/var/www/dev-carroz.redepronta.com",
+            "cwd": "/var/www/dev2-carroz.redepronta.com",
         },
     )
     assert res_clean.status_code == 200, res_clean.text
     body_clean = res_clean.json()
     assert body_clean["session_id"] == "iv-pers-sess-01"
-    assert body_clean["cwd"] == "/var/www/dev-carroz.redepronta.com"
+    assert body_clean["cwd"] == "/var/www/dev2-carroz.redepronta.com"
     assert body_clean["prompt_preview"] == ""
     assert body_clean["task"]["terminal_session_id"] == "iv-pers-sess-01"
     assert body_clean["task"]["agent_profile"] == "claude"
@@ -2155,7 +2155,7 @@ async def test_dev_task_interview_terminal_persistent_and_clean_tui(
     assert captured_calls[0]["ephemeral"] is False
     assert captured_calls[0]["active_task_marker"] is None
     assert captured_calls[0]["initial_prompt"] is None
-    assert captured_calls[0]["cwd"] == "/var/www/dev-carroz.redepronta.com"
+    assert captured_calls[0]["cwd"] == "/var/www/dev2-carroz.redepronta.com"
 
     # 2) persistent=True + send_initial_prompt=True -> envia bootstrap /grill-me
     res_bootstrap = await client.post(

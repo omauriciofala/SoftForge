@@ -27,7 +27,11 @@ import type {
 
 export function isPublicSkillsHost(hostname: string): boolean {
   const clean = (hostname || "").trim().toLowerCase().split(":")[0];
-  return clean.startsWith("skills.") || clean.startsWith("dev-skills.");
+  return (
+    clean.startsWith("skills.") ||
+    clean.startsWith("dev2-skills.") ||
+    clean.startsWith("dev-skills.")
+  );
 }
 
 export type PublicHubRoute =

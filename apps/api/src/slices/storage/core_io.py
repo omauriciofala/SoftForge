@@ -760,9 +760,10 @@ async def ensure_pdf_thumbnail_on_demand(
 
 def resolve_host_repository_path() -> str:
     """Retorna o caminho físico base no servidor host (/var/repo/...) para os arquivos de storage."""
+    frontend_url = settings.FRONTEND_URL or ""
     default_host_repo = (
-        "/var/repo/dev-sf.redepronta.com/uploads"
-        if "dev-" in (settings.FRONTEND_URL or "")
+        "/var/repo/dev2-sf.redepronta.com/uploads"
+        if ("dev2-" in frontend_url or "dev-" in frontend_url)
         else "/var/repo/sf.redepronta.com/uploads"
     )
     return (settings.STORAGE_HOST_PATH or default_host_repo).rstrip("/")

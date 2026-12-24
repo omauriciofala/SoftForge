@@ -16,7 +16,7 @@ http:
         certResolver: le
 
     softforge-dev:
-      rule: "Host(`dev-sf.redepronta.com`) || Host(`dev-sf.agy1.redepronta.com`)"
+      rule: "Host(`dev2-sf.redepronta.com`) || Host(`dev2-sf.agy1.redepronta.com`)"
       entryPoints:
         - websecure
       service: softforge-dev-api
@@ -40,7 +40,7 @@ http:
         certResolver: le
 
     skills-dev:
-      rule: "Host(`dev-skills.redepronta.com`)"
+      rule: "Host(`dev2-skills.redepronta.com`)"
       entryPoints:
         - websecure
       service: softforge-dev-api
@@ -48,7 +48,7 @@ http:
         certResolver: le
 
     skills-agy1-dev:
-      rule: "Host(`dev-skills.agy1.redepronta.com`)"
+      rule: "Host(`dev2-skills.agy1.redepronta.com`)"
       entryPoints:
         - websecure
       service: softforge-dev-api
@@ -72,7 +72,7 @@ http:
         certResolver: le
 
     docs-dev:
-      rule: "Host(`dev-docs.redepronta.com`)"
+      rule: "Host(`dev2-docs.redepronta.com`)"
       entryPoints:
         - websecure
       service: softforge-dev-api
@@ -80,7 +80,7 @@ http:
         certResolver: le
 
     docs-agy1-dev:
-      rule: "Host(`dev-docs.agy1.redepronta.com`)"
+      rule: "Host(`dev2-docs.agy1.redepronta.com`)"
       entryPoints:
         - websecure
       service: softforge-dev-api

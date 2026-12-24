@@ -886,10 +886,10 @@ def build_interview_bootstrap_prompt(
 ) -> str:
     """Gera prompt bootstrap estilo /grill-me (Momento 1 somente leitura, sem safety-gate)."""
     code = (task.code or task.formatted_number or str(task.id)).strip().upper()
-    domain_clean = (
-        (task.domain_target or "sf.redepronta.com")
-        .strip()
-        .removeprefix("dev-")
+    domain_clean = re.sub(
+        r"^dev2?[-.]",
+        "",
+        (task.domain_target or "sf.redepronta.com").strip(),
     )
     raw_instr = (getattr(task, "instruction", None) or task.description or "").strip()
     prev_summary = (task.interview_summary or "").strip()

@@ -18,6 +18,7 @@ from src.slices.workspaces.dependencies import normalize_allowed_modules
 from src.slices.workspaces.models import Workspace, WorkspaceMember, WorkspaceRole
 
 RDO_ALLOWED_MODULE = "rdo"
+RDO_ACCEPTED_ALLOWED_MODULES = frozenset({RDO_ALLOWED_MODULE, "tickets"})
 DEFAULT_RDO_WORKSPACE_SLUG = "rdp"
 
 STAFF_PERFIS = frozenset({"admin", "encarregado", "operador"})
@@ -154,7 +155,7 @@ async def resolve_rdo_actor_context(
 
     if member is not None and member.role != WorkspaceRole.OWNER:
         allowed = normalize_allowed_modules(member.allowed_modules)
-        if allowed is not None and RDO_ALLOWED_MODULE not in allowed:
+        if allowed is not None and not (RDO_ACCEPTED_ALLOWED_MODULES & set(allowed)):
             raise AppException(
                 message="Acesso restrito ao módulo RDO neste workspace.",
                 status_code=403,

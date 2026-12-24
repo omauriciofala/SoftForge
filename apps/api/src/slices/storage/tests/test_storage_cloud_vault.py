@@ -179,7 +179,11 @@ async def test_vault_m2m_api_dedup_links_and_unlink_protection(
     assert body2["deduplicated"] is True
     assert body2["file"]["id"] == file_id
     assert len(body2["file"]["module_links"]) == 2
-    assert {lk["module_key"] for lk in body2["file"]["module_links"]} == {"conversa", "rdo"}
+    assert {lk["module_key"] for lk in body2["file"]["module_links"]} == {"conversa", "tickets"}
+    rdo_normalized_link = next(lk for lk in body2["file"]["module_links"] if lk["module_key"] == "tickets")
+    assert rdo_normalized_link["context_group"] == "obras"
+    assert rdo_normalized_link["context_group_label"] == "Obras & RDO"
+    assert rdo_normalized_link["target_route"] == "/tkt/obras"
 
     # 3. Pre-flight SHA-256 e URL assinada /api/arq/s/{token}
     sha_resp = await client.get(
@@ -203,8 +207,8 @@ async def test_vault_m2m_api_dedup_links_and_unlink_protection(
     )
     assert del_blocked.status_code == 409
 
-    # 5. Desvincular RDO via M2M preserva o arquivo e o vínculo do Conversa
-    rdo_link = next(lk for lk in body2["file"]["module_links"] if lk["module_key"] == "rdo")
+    # 5. Desvincular RDO (normalizado em Tickets) via M2M preserva o arquivo e o vínculo do Conversa
+    rdo_link = next(lk for lk in body2["file"]["module_links"] if lk["module_key"] == "tickets")
     unlink_rdo = await client.delete(
         f"/api/arq/files/{arq_code}/links/{rdo_link['id']}",
         headers=m2m_headers,

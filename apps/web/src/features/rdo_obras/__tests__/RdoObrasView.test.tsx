@@ -2,9 +2,11 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Workspace } from "@/features/workspaces/WorkspaceContext";
 import {
+  getFeatureBasePath,
   getRegisteredApps,
   parseAppRouteSegments,
 } from "@/features/registry";
+import { writeSessionAppTabs } from "@/core/router";
 import {
   getRdoSatelliteUrl,
   rdoObrasApi,
@@ -158,7 +160,7 @@ const MOCK_WHATSAPP_GRUPOS: RdoWhatsappGrupoOption[] = [
   },
 ];
 
-describe("RdoObrasView — App Interno ERP Obras & RDO (/obras)", () => {
+describe("RdoObrasView — Slice Obras & RDO no App Tickets (/tkt/obras)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.spyOn(rdoObrasApi, "getOverview").mockResolvedValue(MOCK_OVERVIEW);
@@ -172,23 +174,50 @@ describe("RdoObrasView — App Interno ERP Obras & RDO (/obras)", () => {
     vi.restoreAllMocks();
   });
 
-  it("registra App obras na rota /obras sem colidir com a rota pública /rdo/:accessCode", () => {
+  it("remove o App obras do catálogo, registra rdo_obras em /tkt/obras no App Tickets e preserva /rdo/:accessCode", () => {
     const apps = getRegisteredApps();
     const obrasApp = apps.find((a) => a.id === "obras");
-    expect(obrasApp).toBeDefined();
-    expect(obrasApp?.slug).toBe("obras");
-    expect(obrasApp?.defaultPath).toBe("/obras/painel");
+    expect(obrasApp).toBeUndefined();
 
-    const parsedObras = parseAppRouteSegments(["obras"], apps);
-    expect(parsedObras.isAppRoute).toBe(true);
-    expect(parsedObras.matchedApp?.id).toBe("obras");
+    const ticketsApp = apps.find((a) => a.id === "tickets");
+    expect(ticketsApp).toBeDefined();
+    expect(ticketsApp?.slug).toBe("tkt");
+    expect(ticketsApp?.defaultPath).toBe("/tkt/chamados");
+
+    const rdoFeature = ticketsApp?.features.find((f) => f.id === "rdo_obras");
+    expect(rdoFeature).toBeDefined();
+    expect(rdoFeature?.appId).toBe("tickets");
+    expect(rdoFeature?.slug).toBe("obras");
+    expect(rdoFeature?.label).toBe("Obras & RDO");
+    expect(rdoFeature?.order).toBe(40);
+    expect(rdoFeature?.showInSidebar).toBe(true);
+    expect(rdoFeature?.sidebarSection).toBeUndefined();
+    expect(getFeatureBasePath(rdoFeature!)).toBe("/tkt/obras");
+
+    const parsedTktObras = parseAppRouteSegments(["tkt", "obras"], apps);
+    expect(parsedTktObras.isAppRoute).toBe(true);
+    expect(parsedTktObras.matchedApp?.id).toBe("tickets");
+    expect(parsedTktObras.sliceSegment).toBe("obras");
+
+    const parsedLegacyObras = parseAppRouteSegments(["obras"], apps);
+    expect(parsedLegacyObras.isAppRoute).toBe(false);
+    expect(parsedLegacyObras.matchedApp).toBeUndefined();
 
     const parsedPublicRdo = parseAppRouteSegments(["rdo", "ABC-123"], apps);
     expect(parsedPublicRdo.isAppRoute).toBe(false);
     expect(parsedPublicRdo.matchedApp).toBeUndefined();
+
+    const sanitizedTabs = writeSessionAppTabs(
+      [
+        { app_id: "obras", last_path: "/obras/painel" },
+        { app_id: "tickets", last_path: "/tkt/obras" },
+      ],
+      false
+    );
+    expect(sanitizedTabs).toEqual([{ app_id: "tickets", last_path: "/tkt/obras" }]);
   });
 
-  it("resolve URL do satélite operacional para dev2-rdo em dev/localhost e rdo.redepronta.com em produção", () => {
+  it("resolve URL do satélite operacional para dev2-rdo em dev/dev2/localhost e rdo.redepronta.com em produção", () => {
     const originalLocation = window.location;
     const setHost = (hostname: string) => {
       Object.defineProperty(window, "location", {
@@ -199,6 +228,9 @@ describe("RdoObrasView — App Interno ERP Obras & RDO (/obras)", () => {
 
     try {
       setHost("dev-sf.redepronta.com");
+      expect(getRdoSatelliteUrl()).toBe("https://dev2-rdo.redepronta.com");
+
+      setHost("dev2-sf.redepronta.com");
       expect(getRdoSatelliteUrl()).toBe("https://dev2-rdo.redepronta.com");
 
       setHost("localhost");

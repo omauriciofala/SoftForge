@@ -2,7 +2,6 @@ import React from "react";
 import {
   IconBoxMultiple,
   IconBrain,
-  IconBuilding,
   IconCar,
   IconChevronDown,
   IconChevronRight,
@@ -102,8 +101,6 @@ function getModuleSidebarIcon(moduleKey: string): React.ReactNode {
       return <IconBrain size={15} className="shrink-0 text-fuchsia-500" />;
     case "carroz":
       return <IconCar size={15} className="shrink-0 text-cyan-500" />;
-    case "rdo":
-      return <IconBuilding size={15} className="shrink-0 text-orange-500" />;
     default:
       return <IconBoxMultiple size={15} className="shrink-0 text-violet-500" />;
   }

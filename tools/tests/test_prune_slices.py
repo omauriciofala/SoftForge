@@ -102,6 +102,7 @@ def test_prune_minimal_keeps_only_core_and_consolidates_clean_baseline(tmp_path:
         "suprimentos_materials",
         "suprimentos_justification_types",
         "tickets_items",
+        "rdo_obras",
         "knowledge_documents",
         "chat_sessions",
         "ai_provider_connections",
@@ -127,7 +128,7 @@ def test_prune_selective_resolves_dependencies_and_keeps_addons(tmp_path: Path) 
     # Ao manter tickets, suprimentos deve ser incluído automaticamente por dependência de FK
     prune_slices.prune_slices(
         repo,
-        keep_optional={"whatsapp", "knowledge", "tickets"},
+        keep_optional={"whatsapp", "knowledge", "tickets", "rdo"},
         consolidate_migrations=True,
     )
 
@@ -136,6 +137,8 @@ def test_prune_selective_resolves_dependencies_and_keeps_addons(tmp_path: Path) 
     assert (repo / "tools" / "scripts" / "backfill_whatsapp_media_to_storage.py").exists()
     assert (repo / "apps" / "api" / "src" / "slices" / "knowledge").exists()
     assert (repo / "apps" / "api" / "src" / "slices" / "tickets").exists()
+    assert (repo / "apps" / "api" / "src" / "slices" / "rdo").exists()
+    assert (repo / "apps" / "web" / "src" / "features" / "rdo_obras").exists()
     assert (repo / "apps" / "api" / "src" / "slices" / "suprimentos").exists()
     assert (repo / "apps" / "web" / "src" / "features" / "suprimentos_inventario").exists()
     assert not (repo / "apps" / "api" / "src" / "slices" / "billing").exists()
@@ -150,4 +153,5 @@ def test_prune_selective_resolves_dependencies_and_keeps_addons(tmp_path: Path) 
     assert "suprimentos_justification_types" in baseline_code
     assert "DEFAULT_SEED_TYPES" in baseline_code
     assert "tickets_items" in baseline_code
+    assert "rdo_obras" in baseline_code
     assert "billing_subscriptions" not in baseline_code

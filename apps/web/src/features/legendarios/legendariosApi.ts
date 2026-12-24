@@ -55,7 +55,13 @@ export function getLegendariosPortalUrl(): string {
   if (!host || host === "localhost" || host === "127.0.0.1") {
     return "http://localhost:5173/dashboard";
   }
-  if (host.startsWith("dev-sf.") || host.startsWith("dev-softforge.") || host.startsWith("dev-")) {
+  if (
+    host.startsWith("dev2-sf.") ||
+    host.startsWith("dev2-") ||
+    host.startsWith("dev-sf.") ||
+    host.startsWith("dev-softforge.") ||
+    host.startsWith("dev-")
+  ) {
     return "https://dev2-valedasmesas.agy1.redepronta.com/dashboard";
   }
   return `${protocol}//valedasmesas.com/dashboard`;

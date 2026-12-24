@@ -147,6 +147,16 @@ function normalizeLegacySessionTab(rawAppId: string, rawLastPath: string): Sessi
   let lastPath = rawLastPath.trim();
   if (!appId || !lastPath || appId === "home") return null;
 
+  if (
+    appId === "obras" ||
+    lastPath === "/obras" ||
+    lastPath.startsWith("/obras/") ||
+    lastPath === "/app/obras" ||
+    lastPath.startsWith("/app/obras/")
+  ) {
+    return null;
+  }
+
   if (appId === "terminal") {
     appId = "agentico";
   }

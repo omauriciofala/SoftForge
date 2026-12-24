@@ -58,7 +58,7 @@ export function normalizeDomainTarget(domainTarget?: string | null): string {
   const clean = (domainTarget || "sf.redepronta.com")
     .trim()
     .replace(/^\/+|\/+$/g, "")
-    .replace(/^dev-/, "");
+    .replace(/^dev2?[-.]/, "");
   return clean || "sf.redepronta.com";
 }
 
@@ -67,7 +67,7 @@ export function deriveDevCwdFromDomain(domainTarget?: string | null): string {
 }
 
 export function isDevWorkspaceCwd(path: string): boolean {
-  return /^\/var\/www\/dev-[^/]+$/.test(path.trim());
+  return /^\/var\/www\/dev2?[-.][^/]+$/.test(path.trim());
 }
 
 export function isSafeProjectDevPath(path?: string | null): boolean {

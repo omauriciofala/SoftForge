@@ -36,6 +36,7 @@ from src.slices.storage.models import (
 from src.slices.storage.module_hub import (
     build_legacy_module_key_condition,
     build_module_buckets_sql,
+    expand_context_group_aliases,
     expand_module_key_aliases,
     normalize_module_key,
 )
@@ -798,7 +799,11 @@ async def get_storage_explorer(
                 StorageFileModuleLink.module_key.in_(expand_module_key_aliases(clean_mod))
             )
         if cg:
-            link_filter_conds.append(func.lower(StorageFileModuleLink.context_group) == cg)
+            link_filter_conds.append(
+                func.lower(StorageFileModuleLink.context_group).in_(
+                    expand_context_group_aliases(clean_mod, cg)
+                )
+            )
         if cid:
             link_filter_conds.append(StorageFileModuleLink.context_id == cid)
 
@@ -937,9 +942,10 @@ async def get_storage_explorer(
     )
     out_files = [map_file_to_response(fi) for fi in selected_files_res.scalars().all()]
 
+    frontend_url = settings.FRONTEND_URL or ""
     default_host_repo = (
-        "/var/repo/dev-sf.redepronta.com/uploads"
-        if "dev-" in (settings.FRONTEND_URL or "")
+        "/var/repo/dev2-sf.redepronta.com/uploads"
+        if ("dev2-" in frontend_url or "dev-" in frontend_url)
         else "/var/repo/sf.redepronta.com/uploads"
     )
     host_repo_path = (settings.STORAGE_HOST_PATH or default_host_repo).rstrip("/")

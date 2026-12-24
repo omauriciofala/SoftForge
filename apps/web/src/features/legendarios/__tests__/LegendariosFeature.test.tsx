@@ -159,6 +159,10 @@ describe("Legendários — App Interno e Guarda de Acesso", () => {
     };
 
     try {
+      setHost("dev2-sf.redepronta.com", "https:");
+      expect(resolveLegendariosOriginFromWindow()).toBe(
+        "https://dev2-valedasmesas.agy1.redepronta.com/dashboard"
+      );
       setHost("dev-sf.redepronta.com", "https:");
       expect(resolveLegendariosOriginFromWindow()).toBe(
         "https://dev2-valedasmesas.agy1.redepronta.com/dashboard"

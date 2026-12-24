@@ -1,5 +1,5 @@
 # Override sanitizado de STAGING / HOMOLOGAÇÃO do SoftForge para o servidor agy1 (template versionado).
-# Uso no workspace staging (/var/www/dev-sf.redepronta.com):
+# Uso no workspace staging (/var/www/dev2-sf.redepronta.com):
 #   cp deploy/agy1/docker-compose.agy1.staging.example.yml docker-compose.agy1.yml
 #   cp .env.prod.example .env.prod && chmod 600 .env.prod  # preencher POSTGRES_HOST=softforge-prod-postgres, POSTGRES_DB=softforge_dev
 #   bash deploy/agy1/staging-env.sh up
@@ -9,9 +9,9 @@
 #   - Apenas Postgres local fica em `profiles: ["local-data"]` (rollback imediato preservando `softforge-dev_pgdata`)
 #   - `softforge-dev-redis` dedicado sobe sob demanda em `softforge-dev_default` (volume `softforge-dev_redisdata`, 0 MiB parado)
 #   - Conecta em `softforge-prod-postgres` (banco `softforge_dev`, role `softforge_dev` com guardrails) pela rede interna `softforge-data`
-#   - Borda única via Traefik (rede overlay externa `traefik`) -> http://softforge-dev-api:8000 (`dev-sf.redepronta.com`)
+#   - Borda única via Traefik (rede overlay externa `traefik`) -> http://softforge-dev-api:8000 (`dev2-sf.redepronta.com`)
 #   - Artefato real de homologação: API usa `target: prod-spa` (SPA embutida em `/app/web_dist`, sem bind mount `./apps/api`) e Worker usa `target: prod`
-#   - `/var/repo` escopado exclusivamente para `/var/repo/dev-sf.redepronta.com` (`REPO_ROOT=/var/repo/dev-sf.redepronta.com`)
+#   - `/var/repo` escopado exclusivamente para `/var/repo/dev2-sf.redepronta.com` (`REPO_ROOT=/var/repo/dev2-sf.redepronta.com`)
 #   - Container Caddy (`web`) desativado por padrão via `profiles: ["web"]`
 #   - Este template NÃO contém senhas, tokens ou segredos (.env.prod e docker-compose.agy1.yml ficam fora do Git)
 
@@ -46,8 +46,8 @@ services:
     ports: !override
       - "${WEBRTC_UDP_PORT:-34790}:${WEBRTC_UDP_PORT:-34790}/udp"
     volumes: !override
-      - /var/repo/dev-sf.redepronta.com/whatsapp:/app/data
-      - /var/repo/dev-sf.redepronta.com/whatsapp-media:/app/media
+      - /var/repo/dev2-sf.redepronta.com/whatsapp:/app/data
+      - /var/repo/dev2-sf.redepronta.com/whatsapp-media:/app/media
     networks:
       - default
       - softforge-data
@@ -69,7 +69,7 @@ services:
     environment:
       SERVE_SPA: "true"
       WEB_DIST_DIR: "/app/web_dist"
-      REPO_ROOT: "/var/repo/dev-sf.redepronta.com"
+      REPO_ROOT: "/var/repo/dev2-sf.redepronta.com"
       SOFTFORGE_DESIGN_BRIDGE_SOCKET: "/run/sf-design-bridge/design.sock"
     ports: !override
       - "127.0.0.1:3011:8000"
@@ -77,8 +77,8 @@ services:
       - ./apps/web/dist:/app/web_dist:ro
       - ./themes:/app/themes:ro
       - /home/mol/.cache/sf-design-bridge:/run/sf-design-bridge
-      - /var/repo/dev-sf.redepronta.com/uploads:/app/uploads
-      - /var/repo/dev-sf.redepronta.com:/var/repo/dev-sf.redepronta.com
+      - /var/repo/dev2-sf.redepronta.com/uploads:/app/uploads
+      - /var/repo/dev2-sf.redepronta.com:/var/repo/dev2-sf.redepronta.com
     networks:
       - default
       - traefik
@@ -99,11 +99,11 @@ services:
       - path: ${ENV_FILE:-.env.prod}
         required: false
     environment:
-      REPO_ROOT: "/var/repo/dev-sf.redepronta.com"
+      REPO_ROOT: "/var/repo/dev2-sf.redepronta.com"
     volumes: !override
       - ./themes:/app/themes:ro
-      - /var/repo/dev-sf.redepronta.com/uploads:/app/uploads
-      - /var/repo/dev-sf.redepronta.com:/var/repo/dev-sf.redepronta.com
+      - /var/repo/dev2-sf.redepronta.com/uploads:/app/uploads
+      - /var/repo/dev2-sf.redepronta.com:/var/repo/dev2-sf.redepronta.com
     networks:
       - default
       - softforge-data

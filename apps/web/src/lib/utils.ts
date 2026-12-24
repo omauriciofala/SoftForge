@@ -6,8 +6,8 @@ export function cn(...inputs: ClassValue[]): string {
 }
 
 /**
- * Identifica se a aplicação está rodando em ambiente de desenvolvimento (`dev-*`, `dev.*` ou `localhost`).
- * Quando promovido para produção (`sf.redepronta.com` via `/atualizar-produção`), retorna `false`.
+ * Identifica se a aplicação está rodando em ambiente de desenvolvimento (`dev-*`, `dev2-*`, `dev.*`, `dev2.*` ou `localhost`).
+ * Quando promovido para produção (`sf.redepronta.com` via `/sf-atualiza-prod`), retorna `false`.
  */
 export function isDevelopmentEnvironment(hostname?: string): boolean {
   const rawHost =
@@ -25,15 +25,34 @@ export function isDevelopmentEnvironment(hostname?: string): boolean {
     host === "127.0.0.1" ||
     host === "0.0.0.0" ||
     host.startsWith("dev-") ||
+    host.startsWith("dev2-") ||
     host.startsWith("dev.") ||
+    host.startsWith("dev2.") ||
     host.includes(".dev-") ||
-    host.includes("-dev.")
+    host.includes(".dev2-") ||
+    host.includes("-dev.") ||
+    host.includes("-dev2.")
   );
 }
 
+const DEV2_HYPHEN_HOSTS = new Set([
+  "sf.redepronta.com",
+  "sf.agy1.redepronta.com",
+  "skills.redepronta.com",
+  "skills.agy1.redepronta.com",
+  "docs.redepronta.com",
+  "docs.agy1.redepronta.com",
+  "conversa.redepronta.com",
+  "conversa.agy1.redepronta.com",
+  "rdo.redepronta.com",
+  "rdo.agy1.redepronta.com",
+  "carroz.redepronta.com",
+  "carroz.agy1.redepronta.com",
+]);
+
 /**
- * Resolve a URL da versão de desenvolvimento (`https://dev-<host>`) quando rodando em produção.
- * Retorna `null` quando já estiver em ambiente de desenvolvimento (`dev-*`, `dev.*`, `localhost`, etc.).
+ * Resolve a URL da versão de desenvolvimento (`https://dev2-<host>` na 2ª Geração ou `https://dev-<host>`)
+ * quando rodando em produção. Retorna `null` quando já estiver em ambiente de desenvolvimento (`dev-*`, `dev2-*`, `localhost`, etc.).
  * Aceita override opcional via `overrideUrl` ou variável de build `VITE_DEV_URL`.
  */
 export function resolveDevelopmentEnvironmentUrl(
@@ -74,6 +93,12 @@ export function resolveDevelopmentEnvironmentUrl(
         ? window.location.protocol
         : "https:";
   const safeProtocol = rawProtocol === "http:" ? "http:" : "https:";
+  if (DEV2_HYPHEN_HOSTS.has(host)) {
+    return `${safeProtocol}//dev2-${host}`;
+  }
+  if (host === "valedasmesas.com" || host === "app.valedasmesas.com") {
+    return `${safeProtocol}//dev2.${host}`;
+  }
   return `${safeProtocol}//dev-${host}`;
 }
 
