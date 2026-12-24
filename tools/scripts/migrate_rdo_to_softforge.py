@@ -34,12 +34,14 @@ import uuid
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote_plus, urlsplit
 
 import bcrypt
 
 DEFAULT_SQLITE_PATH = "/var/www/rdo.redepronta.com/data/rdo.db"
 DEFAULT_MEDIA_ROOT = "/var/repo/rdo.redepronta.com"
 DEFAULT_WORKSPACE_SLUG = "rdp"
+DEFAULT_PROD_ENV_FILE = "/var/www/sf.redepronta.com/.env.prod"
 
 CONTAINER_BY_ENV: dict[str, str] = {
     "dev": "softforge-dev-api",
@@ -50,6 +52,39 @@ UPLOADS_ROOT_BY_ENV: dict[str, str] = {
     "dev": "/var/repo/dev-sf.redepronta.com/uploads",
     "prod": "/var/repo/sf.redepronta.com/uploads",
 }
+
+EXPECTED_RDO_TABLES: tuple[str, ...] = (
+    "rdo_user_profiles",
+    "rdo_obras",
+    "rdo_pessoa_obras",
+    "rdo_pessoa_obra_grupos",
+    "rdo_materiais_mestre",
+    "rdo_materiais_grade",
+    "rdo_servicos_mestre",
+    "rdo_servicos_grade",
+    "rdo_servicos_grade_materiais",
+    "rdo_tipos_cabo",
+    "rdo_tipos_cabo_materiais",
+    "rdo_lotes_cabo",
+    "rdo_kits_fusao",
+    "rdo_kits_fusao_materiais",
+    "rdo_kits_fusao_servicos",
+    "rdo_kits_lancamento",
+    "rdo_kits_lancamento_materiais",
+    "rdo_kits_lancamento_servicos",
+    "rdo_projeto_elementos",
+    "rdo_projeto_elementos_historico",
+    "rdo_mensais",
+    "rdo_diarios",
+    "rdo_valores",
+    "rdo_trechos",
+    "rdo_painel_itens",
+    "rdo_documentos_fiscais",
+    "rdo_movimentacoes_materiais",
+    "rdo_whatsapp_importacoes",
+    "rdo_evidencias",
+    "rdo_sync_state",
+)
 
 NON_ALNUM_RE = re.compile(r"[^a-z0-9]+")
 MULTI_DASH_RE = re.compile(r"-{2,}")
@@ -256,60 +291,101 @@ def extract_rdo_sqlite_readonly(
 # =============================================================================
 # 2. Comunicação com PostgreSQL (via container softforge-{env}-api ou asyncpg local)
 # =============================================================================
+def resolve_prod_database_url_from_env_file(
+    env_file: Path = Path(DEFAULT_PROD_ENV_FILE),
+) -> str:
+    """Lê credenciais de `.env.prod` sem logar segredos e monta URL para `softforge-prod-postgres`."""
+    if not env_file.is_file():
+        raise FileNotFoundError(f"Arquivo de ambiente de produção não encontrado: {env_file}")
+
+    env_vals: dict[str, str] = {}
+    for raw_line in env_file.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        k, v = line.split("=", 1)
+        key = k.strip()
+        val = v.strip()
+        if len(val) >= 2 and val[0] == val[-1] and val[0] in {"'", '"'}:
+            val = val[1:-1]
+        env_vals[key] = val
+
+    explicit_url = env_vals.get("DATABASE_URL", "").strip()
+    if explicit_url:
+        return explicit_url.replace("@postgres:", "@softforge-prod-postgres:")
+
+    pg_user = env_vals.get("POSTGRES_USER", "").strip() or "softforge"
+    pg_pass = env_vals.get("POSTGRES_PASSWORD", "").strip()
+    pg_db = env_vals.get("POSTGRES_DB", "").strip() or "softforge_db"
+    pg_port = env_vals.get("POSTGRES_PORT", "").strip() or "5432"
+    if not pg_pass:
+        raise RuntimeError("POSTGRES_PASSWORD ausente no arquivo de ambiente de produção.")
+    return (
+        f"postgresql+asyncpg://{quote_plus(pg_user)}:{quote_plus(pg_pass)}"
+        f"@softforge-prod-postgres:{pg_port}/{quote_plus(pg_db)}"
+    )
+
+
+def _redact_db_secret(text: str, database_url: str | None) -> str:
+    if not text or not database_url:
+        return text
+    cleaned = text.replace(database_url, "<REDACTED_DATABASE_URL>")
+    try:
+        parsed = urlsplit(database_url)
+        if parsed.password:
+            cleaned = cleaned.replace(parsed.password, "***")
+            cleaned = cleaned.replace(quote_plus(parsed.password), "***")
+    except Exception:
+        pass
+    return cleaned
+
+
 def _run_remote_async_script(
     *,
     env_name: str,
     database_url: str | None,
     code: str,
     payload_obj: dict[str, Any],
+    exec_container: str | None = None,
 ) -> dict[str, Any]:
     """Executa um script Python/asyncpg no container da API (ou localmente se `--database-url` e asyncpg)."""
-    raw_bytes = gzip.compress(json.dumps(payload_obj, ensure_ascii=False).encode("utf-8"))
+    wire_payload = dict(payload_obj)
+    if database_url:
+        wire_payload["_database_url_override"] = database_url
+
+    raw_bytes = gzip.compress(json.dumps(wire_payload, ensure_ascii=False).encode("utf-8"))
     b64_payload = base64.b64encode(raw_bytes).decode("ascii")
 
     wrapper = (
-        "import asyncio, base64, gzip, json, sys\n"
+        "import asyncio, base64, gzip, json, os, sys\n"
         "PAYLOAD = json.loads(gzip.decompress(base64.b64decode(sys.stdin.read().strip())).decode('utf-8'))\n"
+        "_db_override = PAYLOAD.pop('_database_url_override', None)\n"
+        "if _db_override:\n"
+        "    os.environ['DATABASE_URL'] = _db_override\n"
         + code
         + "\nres = asyncio.run(main_async(PAYLOAD))\n"
         + "print(json.dumps(res, ensure_ascii=False))\n"
     )
 
-    if database_url:
+    container = exec_container or CONTAINER_BY_ENV[env_name]
+    use_local = False
+    if database_url and exec_container is None:
         try:
             import asyncpg  # noqa: F401
 
-            env_copy = dict(os.environ)
-            env_copy["DATABASE_URL"] = database_url
-            proc = subprocess.run(
-                [sys.executable, "-c", wrapper],
-                input=b64_payload,
-                capture_output=True,
-                text=True,
-                env=env_copy,
-                check=False,
-            )
+            use_local = True
         except ImportError:
-            container = CONTAINER_BY_ENV[env_name]
-            proc = subprocess.run(
-                [
-                    "docker",
-                    "exec",
-                    "-i",
-                    "-e",
-                    f"DATABASE_URL={database_url}",
-                    container,
-                    "python3",
-                    "-c",
-                    wrapper,
-                ],
-                input=b64_payload,
-                capture_output=True,
-                text=True,
-                check=False,
-            )
+            use_local = False
+
+    if use_local:
+        proc = subprocess.run(
+            [sys.executable, "-c", wrapper],
+            input=b64_payload,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
     else:
-        container = CONTAINER_BY_ENV[env_name]
         proc = subprocess.run(
             ["docker", "exec", "-i", container, "python3", "-c", wrapper],
             input=b64_payload,
@@ -319,7 +395,7 @@ def _run_remote_async_script(
         )
 
     if proc.returncode != 0:
-        err = proc.stderr.strip() or proc.stdout.strip()
+        err = _redact_db_secret(proc.stderr.strip() or proc.stdout.strip(), database_url)
         raise RuntimeError(f"Falha ao executar operação no PostgreSQL ({env_name}):\n{err}")
 
     lines = [ln for ln in proc.stdout.splitlines() if ln.strip()]
@@ -337,37 +413,58 @@ async def main_async(payload):
     db_url = os.environ["DATABASE_URL"].replace("postgresql+asyncpg://", "postgresql://")
     conn = await asyncpg.connect(db_url)
     try:
-        ws = await conn.fetchrow(
-            "SELECT id, slug, name FROM workspaces WHERE slug = $1",
-            payload["workspace_slug"],
-        )
-        if ws is None:
-            raise RuntimeError(f"Workspace '{payload['workspace_slug']}' não encontrado.")
-        ws_id = ws["id"]
+        tx = conn.transaction(readonly=True)
+        await tx.start()
+        try:
+            ws = await conn.fetchrow(
+                "SELECT id, slug, name FROM workspaces WHERE slug = $1",
+                payload["workspace_slug"],
+            )
+            if ws is None:
+                raise RuntimeError(f"Workspace '{payload['workspace_slug']}' não encontrado.")
+            ws_id = ws["id"]
 
-        sf_rows = await conn.fetch(
-            "SELECT id, checksum_sha256, code FROM stored_files WHERE workspace_id = $1",
-            ws_id,
-        )
-        sha_map = {}
-        max_code_num = 0
-        for r in sf_rows:
-            sha = (r["checksum_sha256"] or "").strip().lower()
-            if sha and sha not in sha_map:
-                sha_map[sha] = str(r["id"])
-            code = str(r["code"] or "")
-            m = re.match(r"^ARQ-(\d+)$", code.strip().upper())
-            if m:
-                num = int(m.group(1))
-                if num > max_code_num:
-                    max_code_num = num
+            expected_rdo_tables = list(payload.get("expected_rdo_tables") or [])
+            present_tables_rows = await conn.fetch(
+                """
+                SELECT table_name
+                FROM information_schema.tables
+                WHERE table_schema = 'public' AND table_name = ANY($1::text[])
+                """,
+                expected_rdo_tables,
+            )
+            present_tables = {str(r["table_name"]) for r in present_tables_rows}
+            missing_rdo_tables = [t for t in expected_rdo_tables if t not in present_tables]
+            schema_0118_applied = len(missing_rdo_tables) == 0 and len(expected_rdo_tables) > 0
 
-        return {
-            "workspace_id": str(ws_id),
-            "workspace_slug": ws["slug"],
-            "existing_sha_to_file_id": sha_map,
-            "max_arq_code": max_code_num,
-        }
+            sf_rows = await conn.fetch(
+                "SELECT id, checksum_sha256, code FROM stored_files WHERE workspace_id = $1",
+                ws_id,
+            )
+            sha_map = {}
+            max_code_num = 0
+            for r in sf_rows:
+                sha = (r["checksum_sha256"] or "").strip().lower()
+                if sha and sha not in sha_map:
+                    sha_map[sha] = str(r["id"])
+                code = str(r["code"] or "")
+                m = re.match(r"^ARQ-(\d+)$", code.strip().upper())
+                if m:
+                    num = int(m.group(1))
+                    if num > max_code_num:
+                        max_code_num = num
+
+            return {
+                "workspace_id": str(ws_id),
+                "workspace_slug": ws["slug"],
+                "existing_sha_to_file_id": sha_map,
+                "existing_stored_files_count": len(sf_rows),
+                "max_arq_code": max_code_num,
+                "schema_0118_applied": schema_0118_applied,
+                "missing_rdo_tables_count": len(missing_rdo_tables),
+            }
+        finally:
+            await tx.rollback()
     finally:
         await conn.close()
 '''
@@ -762,8 +859,9 @@ async def main_async(payload):
                 usuario_id_to_user_uuid[leg_uid] = sf_uid
 
                 # Garante WorkspaceMember em rdp (allowed_modules=["rdo"] para novos não-owners)
+                # NOTA: SQLAlchemy Enum(WorkspaceRole) armazena nomes em MAIÚSCULAS (OWNER/ADMIN/MEMBER/VIEWER).
                 wm = members_by_uid.get(sf_uid)
-                desired_ws_role = "admin" if perfil == "admin" else "member"
+                desired_ws_role = "ADMIN" if perfil == "admin" else "MEMBER"
                 if wm is None:
                     await conn.execute(
                         """
@@ -781,7 +879,15 @@ async def main_async(payload):
                         now_utc,
                     )
                 else:
-                    if str(wm["role"]).lower() != "owner":
+                    cur_role_raw = str(wm["role"] or "")
+                    if cur_role_raw != cur_role_raw.upper() and cur_role_raw.upper() in {"OWNER", "ADMIN", "MEMBER", "VIEWER"}:
+                        await conn.execute(
+                            "UPDATE workspace_members SET role = $1, updated_at = $2 WHERE id = $3",
+                            cur_role_raw.upper(),
+                            now_utc,
+                            wm["id"],
+                        )
+                    if cur_role_raw.upper() != "OWNER":
                         cur_mods = wm.get("allowed_modules")
                         if isinstance(cur_mods, str):
                             try:
@@ -2399,6 +2505,620 @@ async def main_async(payload):
 '''
 
 
+POSTGRES_READONLY_DRYRUN_CODE = r'''
+import os
+import re
+import unicodedata
+import uuid
+
+import asyncpg
+
+NON_ALNUM_RE = re.compile(r"[^a-z0-9]+")
+MULTI_DASH_RE = re.compile(r"-{2,}")
+
+
+def norm_phone_key(raw):
+    d = re.sub(r"\D+", "", str(raw or ""))
+    if d.startswith("55") and len(d) >= 12:
+        d = d[2:]
+    if len(d) < 10:
+        return ""
+    return f"{d[:2]}{d[-8:]}"
+
+
+def slugify(val, max_len=120, fallback="item"):
+    raw = str(val or "").strip() or fallback
+    norm = unicodedata.normalize("NFKD", raw).encode("ascii", "ignore").decode("ascii").lower()
+    cleaned = NON_ALNUM_RE.sub("-", norm).strip("-")
+    cleaned = MULTI_DASH_RE.sub("-", cleaned)
+    if max_len > 0 and len(cleaned) > max_len:
+        cleaned = cleaned[:max_len].rstrip("-")
+    return cleaned or fallback[:max_len]
+
+
+def stable_uuid(existing, ws_id_str, table, legacy_id):
+    if existing:
+        try:
+            return uuid.UUID(str(existing).strip())
+        except ValueError:
+            pass
+    return uuid.uuid5(uuid.NAMESPACE_URL, f"rdo:{ws_id_str}:{table}:{legacy_id}")
+
+
+def as_opt_int(val):
+    if val is None or val == "":
+        return None
+    return int(val)
+
+
+async def main_async(payload):
+    db_url = os.environ["DATABASE_URL"].replace("postgresql+asyncpg://", "postgresql://")
+    conn = await asyncpg.connect(db_url)
+    ws_slug = payload["workspace_slug"]
+    data = payload["data"]
+    ev_media_map = {int(k): v for k, v in payload["evidencia_media_map"].items()}
+    media_stats = payload["media_stats"]
+    last_sqlite_seq = int(payload["last_sqlite_seq"])
+    delta_since_seq = payload.get("delta_since_seq")
+    expected_rdo_tables = list(payload.get("expected_rdo_tables") or [])
+
+    try:
+        tx = conn.transaction(readonly=True)
+        await tx.start()
+        try:
+            ws_row = await conn.fetchrow(
+                "SELECT id, slug, name, owner_id FROM workspaces WHERE slug = $1",
+                ws_slug,
+            )
+            if ws_row is None:
+                raise RuntimeError(f"Workspace '{ws_slug}' não encontrado.")
+            ws_id = ws_row["id"]
+            ws_id_str = str(ws_id)
+
+            present_tables_rows = await conn.fetch(
+                """
+                SELECT table_name
+                FROM information_schema.tables
+                WHERE table_schema = 'public' AND table_name = ANY($1::text[])
+                """,
+                expected_rdo_tables,
+            )
+            present_tables = {str(r["table_name"]) for r in present_tables_rows}
+            missing_rdo_tables = [t for t in expected_rdo_tables if t not in present_tables]
+            schema_0118_applied = len(missing_rdo_tables) == 0 and len(expected_rdo_tables) > 0
+
+            # 1. Staff (usuarios -> users + workspace_members + rdo_user_profiles)
+            existing_users_rows = await conn.fetch(
+                "SELECT id, email, hashed_password, full_name, is_active, is_superuser FROM users"
+            )
+            users_by_email = {
+                str(r["email"]).strip().lower(): dict(r)
+                for r in existing_users_rows
+                if r["email"]
+            }
+            users_by_id = {r["id"]: dict(r) for r in existing_users_rows}
+
+            existing_members_rows = await conn.fetch(
+                "SELECT id, user_id, role, allowed_modules, custom_role_key FROM workspace_members WHERE workspace_id = $1",
+                ws_id,
+            )
+            members_by_uid = {r["user_id"]: dict(r) for r in existing_members_rows}
+
+            existing_profiles_rows = []
+            if "rdo_user_profiles" in present_tables:
+                existing_profiles_rows = [
+                    dict(r)
+                    for r in await conn.fetch(
+                        "SELECT id, user_id, person_id, legacy_usuario_id, legacy_pessoa_id, login_alias FROM rdo_user_profiles WHERE workspace_id = $1",
+                        ws_id,
+                    )
+                ]
+            profiles_by_uid = {r["user_id"]: r for r in existing_profiles_rows}
+
+            usuario_id_to_user_uuid = {}
+            projected_profile_uids = set(profiles_by_uid.keys())
+            users_reconciled = 0
+            users_created = 0
+
+            for u in data["usuarios"]:
+                leg_uid = int(u["id"])
+                email = str(u.get("email") or "").strip().lower()
+                if not email:
+                    login_raw = str(u.get("login") or f"usuario-{leg_uid}").strip().lower()
+                    email = login_raw if "@" in login_raw else f"{slugify(login_raw)}@rdo.redepronta.com"
+
+                existing_u = users_by_email.get(email)
+                if existing_u is not None:
+                    sf_uid = existing_u["id"]
+                    users_reconciled += 1
+                else:
+                    sf_uid = stable_uuid(u.get("uuid"), ws_id_str, "usuarios", leg_uid)
+                    if sf_uid in users_by_id:
+                        sf_uid = uuid.uuid4()
+                    users_created += 1
+                    users_by_email[email] = {"id": sf_uid, "email": email}
+                    users_by_id[sf_uid] = users_by_email[email]
+
+                usuario_id_to_user_uuid[leg_uid] = sf_uid
+                projected_profile_uids.add(sf_uid)
+
+            # 2. Grupo PRESTADORES RDO
+            grp_row = await conn.fetchrow(
+                "SELECT id FROM pessoas_groups WHERE workspace_id = $1 AND UPPER(name) = 'PRESTADORES RDO' AND is_trashed = FALSE LIMIT 1",
+                ws_id,
+            )
+            prestadores_group_exists = grp_row is not None
+
+            # 3. Prestadores (pessoas -> pessoas_persons + users + rdo_user_profiles, ZERO-MEMBER!)
+            existing_persons_rows = await conn.fetch(
+                """
+                SELECT id, user_id, code, slug, name, profile_name, doc_num,
+                       ct_main_email, ct_whatsapp_phone, ct_mobile_phone, legacy_uuid, is_trashed
+                FROM pessoas_persons
+                WHERE workspace_id = $1
+                """,
+                ws_id,
+            )
+            existing_persons = [dict(r) for r in existing_persons_rows]
+            persons_by_id = {r["id"]: r for r in existing_persons}
+            persons_by_leg_uuid = {
+                str(r["legacy_uuid"]).strip().lower(): r
+                for r in existing_persons
+                if r.get("legacy_uuid") and not r.get("is_trashed")
+            }
+            persons_by_email = {}
+            persons_by_phone = {}
+            for r in existing_persons:
+                if r.get("is_trashed"):
+                    continue
+                em = str(r.get("ct_main_email") or "").strip().lower()
+                if em and "@" in em:
+                    persons_by_email.setdefault(em, []).append(r)
+                for ph in (r.get("ct_whatsapp_phone"), r.get("ct_mobile_phone")):
+                    k = norm_phone_key(ph)
+                    if k:
+                        persons_by_phone.setdefault(k, []).append(r)
+
+            def pick_best_person_candidate(cands):
+                unique_map = {c["id"]: c for c in cands}
+                ranked = sorted(
+                    unique_map.values(),
+                    key=lambda c: (
+                        1 if (c.get("ct_main_email") and "@" in str(c["ct_main_email"])) else 0,
+                        1 if c.get("doc_num") else 0,
+                        1 if c.get("user_id") else 0,
+                        len(str(c.get("name") or "")),
+                    ),
+                    reverse=True,
+                )
+                return ranked[0] if ranked else None
+
+            pessoa_id_to_profile_uuid = {}
+            prestador_user_uuids = []
+            prestadores_reconciled = 0
+            prestadores_created = 0
+            prestadores_reconciled_by_phone = 0
+            prestadores_reconciled_by_uuid = 0
+            prestadores_reconciled_by_email = 0
+            prestadores_users_reconciled = 0
+            prestadores_users_created = 0
+
+            for p in data["pessoas"]:
+                leg_pid = int(p["id"])
+                apelido_raw = str(p.get("nome") or f"PRESTADOR {leg_pid}").strip()
+                wa_raw = str(p.get("whatsapp_e164") or p.get("whatsapp") or "").strip() or None
+                wa_key = norm_phone_key(wa_raw)
+                p_email_src = str(p.get("email") or "").strip().lower()
+                p_uuid_str = str(p.get("uuid") or "").strip().lower()
+
+                matched_person = None
+                match_via = None
+                if p_uuid_str:
+                    try:
+                        cand_uid = uuid.UUID(p_uuid_str)
+                        if cand_uid in persons_by_id and not persons_by_id[cand_uid].get("is_trashed"):
+                            matched_person = persons_by_id[cand_uid]
+                            match_via = "uuid"
+                    except ValueError:
+                        pass
+                if matched_person is None and p_uuid_str and p_uuid_str in persons_by_leg_uuid:
+                    matched_person = persons_by_leg_uuid[p_uuid_str]
+                    match_via = "uuid"
+                if matched_person is None and p_email_src and p_email_src in persons_by_email:
+                    matched_person = pick_best_person_candidate(persons_by_email[p_email_src])
+                    match_via = "email"
+                if matched_person is None and wa_key and wa_key in persons_by_phone:
+                    matched_person = pick_best_person_candidate(persons_by_phone[wa_key])
+                    match_via = "phone"
+
+                existing_prof_by_leg = next(
+                    (r for r in existing_profiles_rows if r.get("legacy_pessoa_id") == leg_pid),
+                    None,
+                )
+                if matched_person is None and existing_prof_by_leg and existing_prof_by_leg.get("person_id"):
+                    matched_person = persons_by_id.get(existing_prof_by_leg["person_id"])
+                    match_via = "profile"
+
+                slug_base = slugify(apelido_raw, max_len=120, fallback=f"prestador-{leg_pid}")
+
+                if matched_person is not None:
+                    person_uuid = matched_person["id"]
+                    prestadores_reconciled += 1
+                    if match_via == "phone":
+                        prestadores_reconciled_by_phone += 1
+                    elif match_via == "email":
+                        prestadores_reconciled_by_email += 1
+                    elif match_via == "uuid":
+                        prestadores_reconciled_by_uuid += 1
+                    person_email = str(matched_person.get("ct_main_email") or "").strip().lower() or None
+                    person_existing_uid = matched_person.get("user_id")
+                else:
+                    person_uuid = stable_uuid(p.get("uuid"), ws_id_str, "pessoas", leg_pid)
+                    if person_uuid in persons_by_id:
+                        person_uuid = uuid.uuid4()
+                    prestadores_created += 1
+                    person_email = p_email_src or None
+                    person_existing_uid = None
+                    persons_by_id[person_uuid] = {
+                        "id": person_uuid,
+                        "ct_main_email": person_email,
+                        "user_id": None,
+                    }
+
+                user_uuid = None
+                if existing_prof_by_leg is not None:
+                    user_uuid = existing_prof_by_leg["user_id"]
+                elif person_existing_uid is not None and person_existing_uid in users_by_id:
+                    user_uuid = person_existing_uid
+                elif person_email and person_email in users_by_email:
+                    user_uuid = users_by_email[person_email]["id"]
+
+                if user_uuid is not None:
+                    prestadores_users_reconciled += 1
+                else:
+                    if person_email and person_email not in users_by_email:
+                        final_email = person_email
+                    else:
+                        cand_email = f"{slug_base}@prestador.redepronta.com"
+                        suffix = 2
+                        while cand_email in users_by_email:
+                            cand_email = f"{slug_base}-{suffix}@prestador.redepronta.com"
+                            suffix += 1
+                        final_email = cand_email
+                    user_uuid = stable_uuid(None, ws_id_str, "prestador_user", leg_pid)
+                    if user_uuid in users_by_id:
+                        user_uuid = uuid.uuid4()
+                    users_by_email[final_email] = {"id": user_uuid, "email": final_email}
+                    users_by_id[user_uuid] = users_by_email[final_email]
+                    prestadores_users_created += 1
+
+                prestador_user_uuids.append(user_uuid)
+                projected_profile_uids.add(user_uuid)
+                existing_prof = profiles_by_uid.get(user_uuid)
+                prof_id = (
+                    existing_prof["id"]
+                    if existing_prof
+                    else stable_uuid(None, ws_id_str, "rdo_profile_pessoa", leg_pid)
+                )
+                pessoa_id_to_profile_uuid[leg_pid] = prof_id
+
+            prestadores_in_wm = sum(1 for uid in prestador_user_uuids if uid in members_by_uid)
+
+            # 4. Lookup opcional em suprimentos_materials e suprimentos_services
+            sup_mat_rows = await conn.fetch(
+                "SELECT id, code, code_own FROM suprimentos_materials WHERE workspace_id = $1",
+                ws_id,
+            )
+            sup_mat_by_code = {}
+            for sm in sup_mat_rows:
+                if sm["code"]:
+                    sup_mat_by_code[str(sm["code"]).strip().upper()] = sm["id"]
+                if sm["code_own"]:
+                    sup_mat_by_code.setdefault(str(sm["code_own"]).strip().upper(), sm["id"])
+
+            sup_svc_rows = await conn.fetch(
+                "SELECT id, code FROM suprimentos_services WHERE workspace_id = $1",
+                ws_id,
+            )
+            sup_svc_by_code = {
+                str(ss["code"]).strip().upper(): ss["id"]
+                for ss in sup_svc_rows
+                if ss["code"]
+            }
+
+            # 5. Projeção 1:1 das 28 tabelas de domínio com validação de integridade referencial
+            obra_map = {
+                int(r["id"]): stable_uuid(r.get("uuid"), ws_id_str, "obras", int(r["id"]))
+                for r in data["obras"]
+            }
+            po_keys = {
+                (obra_map[as_opt_int(r.get("obra_id"))], pessoa_id_to_profile_uuid[as_opt_int(r.get("pessoa_id"))])
+                for r in data["pessoa_obras"]
+                if as_opt_int(r.get("obra_id")) in obra_map
+                and as_opt_int(r.get("pessoa_id")) in pessoa_id_to_profile_uuid
+            }
+            pog_keys = {
+                (
+                    pessoa_id_to_profile_uuid[as_opt_int(r.get("pessoa_id"))],
+                    obra_map[as_opt_int(r.get("obra_id"))],
+                    str(r.get("secao") or "fusao")[:30],
+                    str(r.get("group_jid") or "")[:180],
+                )
+                for r in data["pessoa_obra_grupos"]
+                if as_opt_int(r.get("obra_id")) in obra_map
+                and as_opt_int(r.get("pessoa_id")) in pessoa_id_to_profile_uuid
+            }
+
+            mat_mestre_map = {}
+            mat_mestre_saps = set()
+            sup_mat_autolinked = 0
+            for r in data["materiais_catalogo_mestre"]:
+                lid = int(r["id"])
+                sap = str(r.get("codigo_sap") or "").strip()[:80]
+                mat_mestre_map[lid] = stable_uuid(r.get("uuid"), ws_id_str, "materiais_catalogo_mestre", lid)
+                mat_mestre_saps.add(sap)
+                if sap and sap.upper() in sup_mat_by_code:
+                    sup_mat_autolinked += 1
+
+            svc_mestre_map = {}
+            svc_mestre_lpus = set()
+            sup_svc_autolinked = 0
+            for r in data["servicos_catalogo_mestre"]:
+                lid = int(r["id"])
+                lpu = str(r.get("codigo_lpu") or "").strip()[:80]
+                svc_mestre_map[lid] = stable_uuid(r.get("uuid"), ws_id_str, "servicos_catalogo_mestre", lid)
+                svc_mestre_lpus.add(lpu)
+                if lpu and lpu.upper() in sup_svc_by_code:
+                    sup_svc_autolinked += 1
+
+            svc_grade_map = {
+                int(r["id"]): stable_uuid(r.get("uuid"), ws_id_str, "servicos_catalogo", int(r["id"]))
+                for r in data["servicos_catalogo"]
+            }
+            sgm_keys = {
+                (svc_grade_map[as_opt_int(r.get("servico_id"))], str(r.get("codigo_sap") or "")[:80])
+                for r in data["servicos_catalogo_materiais"]
+                if as_opt_int(r.get("servico_id")) in svc_grade_map
+            }
+            tc_map = {
+                int(r["id"]): stable_uuid(r.get("uuid"), ws_id_str, "tipos_cabo", int(r["id"]))
+                for r in data["tipos_cabo"]
+            }
+            tcm_keys = {
+                (tc_map[as_opt_int(r.get("tipo_cabo_id"))], str(r.get("codigo_sap") or "")[:80])
+                for r in data["tipos_cabo_materiais"]
+                if as_opt_int(r.get("tipo_cabo_id")) in tc_map
+            }
+            lote_map = {
+                int(r["id"]): stable_uuid(r.get("uuid"), ws_id_str, "lotes_cabo", int(r["id"]))
+                for r in data["lotes_cabo"]
+            }
+            kf_map = {
+                int(r["id"]): stable_uuid(r.get("uuid"), ws_id_str, "kits_elementos_fusao", int(r["id"]))
+                for r in data["kits_elementos_fusao"]
+            }
+            kfm_keys = {
+                (kf_map[as_opt_int(r.get("kit_id"))], str(r.get("codigo_sap") or "")[:80])
+                for r in data["kits_elementos_fusao_materiais"]
+                if as_opt_int(r.get("kit_id")) in kf_map
+            }
+            kfs_keys = {
+                (kf_map[as_opt_int(r.get("kit_id"))], str(r.get("servico_lpu") or "")[:80])
+                for r in data["kits_elementos_fusao_servicos"]
+                if as_opt_int(r.get("kit_id")) in kf_map
+            }
+            kl_map = {
+                int(r["id"]): stable_uuid(r.get("uuid"), ws_id_str, "kits_lancamento", int(r["id"]))
+                for r in data["kits_lancamento"]
+            }
+            klm_keys = {
+                (kl_map[as_opt_int(r.get("kit_id"))], str(r.get("codigo_sap") or "")[:80])
+                for r in data["kits_lancamento_materiais"]
+                if as_opt_int(r.get("kit_id")) in kl_map
+            }
+            kls_keys = {
+                (kl_map[as_opt_int(r.get("kit_id"))], str(r.get("servico_lpu") or "")[:80])
+                for r in data["kits_lancamento_servicos"]
+                if as_opt_int(r.get("kit_id")) in kl_map
+            }
+            pe_map = {}
+            pe_keys = set()
+            for r in data["projeto_elementos"]:
+                oid = obra_map.get(as_opt_int(r.get("obra_id")))
+                if not oid:
+                    continue
+                lid = int(r["id"])
+                pe_map[lid] = stable_uuid(r.get("uuid"), ws_id_str, "projeto_elementos", lid)
+                pe_keys.add((oid, str(r.get("codigo") or "")[:160]))
+            peh_count = sum(
+                1
+                for r in data["projeto_elementos_historico"]
+                if as_opt_int(r.get("obra_id")) in obra_map
+                and as_opt_int(r.get("projeto_elemento_id")) in pe_map
+            )
+            mensal_map = {}
+            mensal_keys = set()
+            for r in data["rdo_mensais"]:
+                oid = obra_map.get(as_opt_int(r.get("obra_id")))
+                if not oid:
+                    continue
+                lid = int(r["id"])
+                mensal_map[lid] = stable_uuid(r.get("uuid"), ws_id_str, "rdo_mensais", lid)
+                mensal_keys.add((oid, int(r.get("ano") or 0), int(r.get("mes") or 0)))
+            diario_map = {}
+            for r in data["rdo_diarios"]:
+                oid = obra_map.get(as_opt_int(r.get("obra_id")))
+                if not oid:
+                    continue
+                lid = int(r["id"])
+                diario_map[lid] = stable_uuid(r.get("uuid"), ws_id_str, "rdo_diarios", lid)
+            rv_count = sum(1 for r in data["rdo_valores"] if as_opt_int(r.get("rdo_diario_id")) in diario_map)
+            rt_count = sum(1 for r in data["rdo_trechos"] if as_opt_int(r.get("rdo_diario_id")) in diario_map)
+            pi_map = {
+                int(r["id"]): stable_uuid(r.get("uuid"), ws_id_str, "painel_itens", int(r["id"]))
+                for r in data["painel_itens"]
+                if as_opt_int(r.get("obra_id")) in obra_map
+            }
+            df_count = len(data["documentos_fiscais"])
+            mmov_count = sum(
+                1
+                for r in data["movimentacoes_materiais"]
+                if as_opt_int(r.get("painel_item_id")) in pi_map
+            )
+            imp_map = {
+                int(r["id"]): stable_uuid(r.get("uuid"), ws_id_str, "whatsapp_importacoes", int(r["id"]))
+                for r in data["whatsapp_importacoes"]
+                if as_opt_int(r.get("obra_id")) in obra_map
+            }
+
+            existing_links = await conn.fetch(
+                """
+                SELECT file_id, context_id
+                FROM storage_file_module_links
+                WHERE workspace_id = $1 AND module_key = 'rdo' AND context_group = 'evidencias'
+                """,
+                ws_id,
+            )
+            existing_link_keys = {(str(r["file_id"]), str(r["context_id"] or "")) for r in existing_links}
+            ev_count = 0
+            new_links_count = 0
+            for r in data["whatsapp_evidencias"]:
+                oid = obra_map.get(as_opt_int(r.get("obra_id")))
+                if not oid:
+                    continue
+                ev_count += 1
+                lid = int(r["id"])
+                sf_id_str, _ = ev_media_map.get(lid, (None, None))
+                if sf_id_str:
+                    lk = (sf_id_str, str(oid))
+                    if lk not in existing_link_keys:
+                        existing_link_keys.add(lk)
+                        new_links_count += 1
+
+            projected_target_counts = {
+                "rdo_user_profiles": len(projected_profile_uids),
+                "rdo_obras": len(obra_map),
+                "rdo_pessoa_obras": len(po_keys),
+                "rdo_pessoa_obra_grupos": len(pog_keys),
+                "rdo_materiais_mestre": len(mat_mestre_saps),
+                "rdo_materiais_grade": len(data["materiais_catalogo"]),
+                "rdo_servicos_mestre": len(svc_mestre_lpus),
+                "rdo_servicos_grade": len(svc_grade_map),
+                "rdo_servicos_grade_materiais": len(sgm_keys),
+                "rdo_tipos_cabo": len(tc_map),
+                "rdo_tipos_cabo_materiais": len(tcm_keys),
+                "rdo_lotes_cabo": len(lote_map),
+                "rdo_kits_fusao": len(kf_map),
+                "rdo_kits_fusao_materiais": len(kfm_keys),
+                "rdo_kits_fusao_servicos": len(kfs_keys),
+                "rdo_kits_lancamento": len(kl_map),
+                "rdo_kits_lancamento_materiais": len(klm_keys),
+                "rdo_kits_lancamento_servicos": len(kls_keys),
+                "rdo_projeto_elementos": len(pe_keys),
+                "rdo_projeto_elementos_historico": peh_count,
+                "rdo_mensais": len(mensal_keys),
+                "rdo_diarios": len(diario_map),
+                "rdo_valores": rv_count,
+                "rdo_trechos": rt_count,
+                "rdo_painel_itens": len(pi_map),
+                "rdo_documentos_fiscais": df_count,
+                "rdo_movimentacoes_materiais": mmov_count,
+                "rdo_whatsapp_importacoes": len(imp_map),
+                "rdo_evidencias": ev_count,
+            }
+
+            table_check_pairs = [
+                ("obras", "rdo_obras"),
+                ("pessoa_obras", "rdo_pessoa_obras"),
+                ("pessoa_obra_grupos", "rdo_pessoa_obra_grupos"),
+                ("materiais_catalogo_mestre", "rdo_materiais_mestre"),
+                ("materiais_catalogo", "rdo_materiais_grade"),
+                ("servicos_catalogo_mestre", "rdo_servicos_mestre"),
+                ("servicos_catalogo", "rdo_servicos_grade"),
+                ("servicos_catalogo_materiais", "rdo_servicos_grade_materiais"),
+                ("tipos_cabo", "rdo_tipos_cabo"),
+                ("tipos_cabo_materiais", "rdo_tipos_cabo_materiais"),
+                ("lotes_cabo", "rdo_lotes_cabo"),
+                ("kits_elementos_fusao", "rdo_kits_fusao"),
+                ("kits_elementos_fusao_materiais", "rdo_kits_fusao_materiais"),
+                ("kits_elementos_fusao_servicos", "rdo_kits_fusao_servicos"),
+                ("kits_lancamento", "rdo_kits_lancamento"),
+                ("kits_lancamento_materiais", "rdo_kits_lancamento_materiais"),
+                ("kits_lancamento_servicos", "rdo_kits_lancamento_servicos"),
+                ("projeto_elementos", "rdo_projeto_elementos"),
+                ("projeto_elementos_historico", "rdo_projeto_elementos_historico"),
+                ("rdo_mensais", "rdo_mensais"),
+                ("rdo_diarios", "rdo_diarios"),
+                ("rdo_valores", "rdo_valores"),
+                ("rdo_trechos", "rdo_trechos"),
+                ("painel_itens", "rdo_painel_itens"),
+                ("documentos_fiscais", "rdo_documentos_fiscais"),
+                ("movimentacoes_materiais", "rdo_movimentacoes_materiais"),
+                ("whatsapp_importacoes", "rdo_whatsapp_importacoes"),
+                ("whatsapp_evidencias", "rdo_evidencias"),
+            ]
+
+            source_counts = {
+                "usuarios": len(data["usuarios"]),
+                "pessoas": len(data["pessoas"]),
+            }
+            mismatches = []
+            for src_tbl, tgt_tbl in table_check_pairs:
+                src_cnt = len(data[src_tbl])
+                tgt_cnt = projected_target_counts[tgt_tbl]
+                source_counts[src_tbl] = src_cnt
+                if delta_since_seq is None and tgt_cnt < src_cnt:
+                    mismatches.append(f"{src_tbl}->{tgt_tbl}: source={src_cnt}, projected={tgt_cnt}")
+
+            expected_profiles = len(data["usuarios"]) + len(data["pessoas"])
+            if projected_target_counts["rdo_user_profiles"] < expected_profiles:
+                mismatches.append(
+                    f"usuarios+pessoas->rdo_user_profiles: source={expected_profiles}, projected={projected_target_counts['rdo_user_profiles']}"
+                )
+
+            if prestadores_in_wm > 0:
+                mismatches.append(
+                    f"zero_member_violation: {prestadores_in_wm} prestadores já presentes em workspace_members"
+                )
+
+            return {
+                "dry_run": True,
+                "readonly_transaction": True,
+                "schema_0118_applied": schema_0118_applied,
+                "missing_rdo_tables_count": len(missing_rdo_tables),
+                "workspace_id": ws_id_str,
+                "workspace_slug": ws_slug,
+                "prestadores_group_exists": prestadores_group_exists,
+                "users_reconciled": users_reconciled,
+                "users_created": users_created,
+                "prestadores_reconciled": prestadores_reconciled,
+                "prestadores_created": prestadores_created,
+                "prestadores_reconciled_by_uuid": prestadores_reconciled_by_uuid,
+                "prestadores_reconciled_by_email": prestadores_reconciled_by_email,
+                "prestadores_reconciled_by_phone": prestadores_reconciled_by_phone,
+                "prestadores_users_reconciled": prestadores_users_reconciled,
+                "prestadores_users_created": prestadores_users_created,
+                "prestadores_in_workspace_members": prestadores_in_wm,
+                "suprimentos_materials_autolinked": sup_mat_autolinked,
+                "suprimentos_services_autolinked": sup_svc_autolinked,
+                "source_counts": source_counts,
+                "target_counts": projected_target_counts,
+                "mismatches": mismatches,
+                "media_reused": media_stats["media_reused"],
+                "media_hardlinked": media_stats["media_hardlinked"],
+                "media_copied": media_stats["media_copied"],
+                "media_missing": media_stats["media_missing"],
+                "module_links_created": new_links_count,
+                "last_sqlite_seq": last_sqlite_seq,
+                "delta_since_seq": delta_since_seq,
+            }
+        finally:
+            await tx.rollback()
+    finally:
+        await conn.close()
+'''
+
+
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="ETL idempotente RDO (SQLite produção) -> SoftForge (PostgreSQL + Storage)."
@@ -2461,16 +3181,30 @@ def main(argv: list[str] | None = None) -> int:
     media_root = Path(args.media_root)
     uploads_root = Path(args.uploads_root or UPLOADS_ROOT_BY_ENV[args.env])
 
-    # 1. Pré-leitura no Postgres destino (workspace_id + checksums existentes em stored_files)
+    # Em `--env prod --dry-run` (pré-cutover), executa estritamente READ ONLY via `softforge-dev-api`
+    # apontando para `softforge_db` lido de `/var/www/sf.redepronta.com/.env.prod` (sem logar credenciais).
+    effective_database_url = args.database_url
+    exec_container: str | None = None
+    if args.env == "prod" and not apply_mode:
+        if not effective_database_url:
+            effective_database_url = resolve_prod_database_url_from_env_file()
+        exec_container = CONTAINER_BY_ENV["dev"]
+
+    # 1. Pré-leitura READ ONLY no Postgres destino (workspace_id + checksums em stored_files + schema 0118)
     prescan = _run_remote_async_script(
         env_name=args.env,
-        database_url=args.database_url,
+        database_url=effective_database_url,
         code=PRESCAN_CODE,
-        payload_obj={"workspace_slug": args.workspace_slug},
+        payload_obj={
+            "workspace_slug": args.workspace_slug,
+            "expected_rdo_tables": list(EXPECTED_RDO_TABLES),
+        },
+        exec_container=exec_container,
     )
     workspace_id = prescan["workspace_id"]
     existing_sha_map = prescan["existing_sha_to_file_id"]
     max_arq_code = int(prescan["max_arq_code"])
+    schema_0118_applied = bool(prescan.get("schema_0118_applied", True))
 
     # 2. Extração READ-ONLY do SQLite
     data, sf_files_index, last_sqlite_seq = extract_rdo_sqlite_readonly(
@@ -2480,12 +3214,13 @@ def main(argv: list[str] | None = None) -> int:
 
     # 3. Deriva hashes bcrypt iniciais determinísticos para prestadores (sem logar segredos)
     prestador_hashes: dict[str, str] = {}
-    for p in data["pessoas"]:
-        leg_pid = int(p["id"])
-        p_uuid = stable_uuid(p.get("uuid"), workspace_id, "pessoas", leg_pid)
-        prestador_hashes[str(leg_pid)] = derive_prestador_bcrypt_hash(workspace_id, leg_pid, p_uuid)
+    if apply_mode or (args.env != "prod" and schema_0118_applied):
+        for p in data["pessoas"]:
+            leg_pid = int(p["id"])
+            p_uuid = stable_uuid(p.get("uuid"), workspace_id, "pessoas", leg_pid)
+            prestador_hashes[str(leg_pid)] = derive_prestador_bcrypt_hash(workspace_id, leg_pid, p_uuid)
 
-    # 4. Deduplicação SHA-256 + hardlinks no host (0 bytes extras no SSD)
+    # 4. Deduplicação SHA-256 + hardlinks no host (0 bytes extras no SSD; no-op em disco se dry-run)
     new_stored_files, ev_media_map, media_stats = prepare_media_hardlinks(
         data["whatsapp_evidencias"],
         sf_files_index,
@@ -2497,24 +3232,53 @@ def main(argv: list[str] | None = None) -> int:
         apply_mode=apply_mode,
     )
 
-    # 5. Carga transacional no PostgreSQL
-    report = _run_remote_async_script(
-        env_name=args.env,
-        database_url=args.database_url,
-        code=POSTGRES_APPLY_CODE,
-        payload_obj={
-            "apply": apply_mode,
-            "workspace_slug": args.workspace_slug,
-            "data": data,
-            "prestador_hashes": prestador_hashes,
-            "new_stored_files": new_stored_files,
-            "evidencia_media_map": {str(k): list(v) for k, v in ev_media_map.items()},
-            "media_stats": media_stats,
-            "last_sqlite_seq": last_sqlite_seq,
-            "delta_since_seq": args.delta_since_seq,
-        },
-    )
+    # 5. Carga transacional ou simulação estritamente READ ONLY no PostgreSQL
+    use_readonly_dryrun = (not apply_mode) and (args.env == "prod" or not schema_0118_applied)
+    if use_readonly_dryrun:
+        report = _run_remote_async_script(
+            env_name=args.env,
+            database_url=effective_database_url,
+            code=POSTGRES_READONLY_DRYRUN_CODE,
+            payload_obj={
+                "workspace_slug": args.workspace_slug,
+                "data": data,
+                "evidencia_media_map": {str(k): list(v) for k, v in ev_media_map.items()},
+                "media_stats": media_stats,
+                "last_sqlite_seq": last_sqlite_seq,
+                "delta_since_seq": args.delta_since_seq,
+                "expected_rdo_tables": list(EXPECTED_RDO_TABLES),
+            },
+            exec_container=exec_container,
+        )
+        report["existing_stored_files_in_workspace"] = int(prescan.get("existing_stored_files_count", 0))
+    else:
+        if not schema_0118_applied:
+            raise RuntimeError(
+                "Migração Alembic 0118 (tabelas rdo_*) ainda não foi aplicada no banco destino. "
+                "Execute `alembic upgrade heads` antes de rodar `--apply`."
+            )
+        report = _run_remote_async_script(
+            env_name=args.env,
+            database_url=effective_database_url,
+            code=POSTGRES_APPLY_CODE,
+            payload_obj={
+                "apply": apply_mode,
+                "workspace_slug": args.workspace_slug,
+                "data": data,
+                "prestador_hashes": prestador_hashes,
+                "new_stored_files": new_stored_files,
+                "evidencia_media_map": {str(k): list(v) for k, v in ev_media_map.items()},
+                "media_stats": media_stats,
+                "last_sqlite_seq": last_sqlite_seq,
+                "delta_since_seq": args.delta_since_seq,
+            },
+            exec_container=exec_container,
+        )
+        report["schema_0118_applied"] = True
+        report["readonly_transaction"] = False
+
     report["env"] = args.env
+    report["execution_container"] = exec_container or CONTAINER_BY_ENV[args.env]
     print(json.dumps(report, ensure_ascii=False, indent=2))
     return 0 if not report.get("mismatches") else 1
 
