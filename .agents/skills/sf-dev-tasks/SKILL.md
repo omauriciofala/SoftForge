@@ -44,7 +44,7 @@ ficam registrados no relatório automático em `Relatórios/` no Obsidian):
 
 ## 1. Controlador Único & Travas em 3 Camadas
 
-- **Controlador Único (`softforge-prod-api` & `https://sf.redepronta.com/api/v1/mcp`):** `python3 tools/scripts/dev_tasks.py`, o barramento global `/home/mol/Dev/CoreDebian/scripts/sf-mcp.py` e a ponte PTY (`sf-pty-bridge.py`) operam exclusivamente contra **Produção** (`softforge-prod-api` / `https://sf.redepronta.com/api/v1/mcp`), sem fallback silencioso para `softforge-dev-api` (`ADR-0012`).
+- **Controlador Único (`softforge-prod-api` & `https://sf.redepronta.com/api/v1/mcp`):** `python3 tools/scripts/dev_tasks.py`, o barramento global `tools/bridges/sf-mcp.py` e a ponte PTY (`tools/bridges/sf-pty-bridge.py`) operam exclusivamente contra **Produção** (`softforge-prod-api` / `https://sf.redepronta.com/api/v1/mcp`), sem fallback silencioso para `softforge-dev-api` (`ADR-0012`).
 - **Bloqueio Técnico em Desenvolvimento (`HTTP 403`):** `create_dev_task` rejeita com `HTTP 403` qualquer criação fora de `ENVIRONMENT=production` e `TESTING=1` (`pytest`). Use `--env dev` apenas em testes automatizados.
 - **Camada 1 (API/CLI):** Raiz cria apenas em `draft`/`new`; `start_interview` exige `new`; `plan` exige `interview` (sem atalho direto de `draft`/`new`); `claim` rejeita `draft`/`new`/`interview`; `PATCH` bloqueia mutação livre de `status`; `submit` exige guardrail `0` + 100% das subtarefas concluídas + `dev_commit_sha`.
 - **Camada 2 (`PreToolUse` `safety-gate.py`):** Bloqueia edição/escrita em `/var/www/dev2-sf.redepronta.com/` sem marcador ativo `XXX-XXX.json` em `/run/user/1001/softforge-active-tasks/` (gerenciado por `dev_tasks.py` e `sf-mcp.py`).

@@ -108,7 +108,7 @@ script) e agrupe em **um subbloco por produto/domínio promovido**:
 
 ## 6. Relação com o CoreDebian
 
-- O branch `softforge` do `/home/mol/Dev/CoreDebian/scripts/atualizar-producao.sh` permanece
+- O branch `softforge` do `/home/mol/Dev/CoreDebian/scripts/host/atualizar-producao.sh` permanece
   **intocado** como rollback, mas não é mais o caminho oficial do projeto.
 - Utilitários compartilhados (`db-backup.sh`, `sync-obsidian.sh`,
   `apply-container-limits.sh`) são chamados por caminho absoluto, sem modificação.
