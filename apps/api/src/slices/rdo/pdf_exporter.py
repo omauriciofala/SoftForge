@@ -29,6 +29,7 @@ from src.slices.rdo.calc_service import (
     normalizar_codigo_elemento_mesa_canonico,
     normalizar_data_iso_estrita,
 )
+from src.slices.rdo.fotos_service import evidencia_corresponde_filtros_tipo
 from src.slices.rdo.mesa_service import (
     MESES_ABREV,
     _carregar_mapa_prestadores_workspace,
@@ -375,7 +376,12 @@ async def gerar_pdf_relatorio_fotografico(
     *,
     secao: str | None = None,
     elementos: Sequence[str] | None = None,
+    grupos_tipo: Sequence[str] | None = None,
+    subtipos: Sequence[str] | None = None,
     prestador_id: str | None = None,
+    modo_periodo: str = "mes",
+    ano: int | None = None,
+    mes: int | None = None,
     rdo_mensal_id: uuid.UUID | None = None,
     data_inicio: str | None = None,
     data_fim: str | None = None,
@@ -385,7 +391,7 @@ async def gerar_pdf_relatorio_fotografico(
     mostrar_prestador: bool = True,
     mostrar_legenda: bool = True,
 ) -> tuple[bytes, str]:
-    """Gera Relatório Fotográfico de Evidências em PDF A4 Retrato (2x2 ou 2x3) com ReportLab puro."""
+    """Gera Relatório Fotográfico de Evidências em PDF A4 Retrato (1x2, 2x2 ou 2x3) com ReportLab puro."""
     obra = await _ensure_obra(session, workspace_id, obra_id)
     pessoas_map = await _carregar_mapa_prestadores_workspace(session, workspace_id)
     modo_prest, pid_sel = interpretar_filtro_prestador(prestador_id)
@@ -394,6 +400,8 @@ async def gerar_pdf_relatorio_fotografico(
     if d_ini and d_fim and d_ini > d_fim:
         raise AppException(message="A data final não pode ser anterior à data inicial.", status_code=400)
 
+    modo_norm = (modo_periodo or "mes").strip().lower()
+    mes_prefix: str | None = None
     mes_label: str | None = None
     if rdo_mensal_id is not None:
         rm = (
@@ -404,6 +412,9 @@ async def gerar_pdf_relatorio_fotografico(
         if rm is None:
             raise NotFoundException(message="Competência mensal não encontrada nesta obra.")
         mes_label = f"{MESES_ABREV.get(int(rm.mes), str(rm.mes))}/{int(rm.ano)}"
+    elif modo_norm == "mes" and not (d_ini or d_fim) and ano and mes:
+        mes_prefix = f"{int(ano):04d}-{int(mes):02d}"
+        mes_label = f"{MESES_ABREV.get(int(mes), str(mes))}/{int(ano)}"
 
     stmt = (
         select(RdoEvidencia, StoredFile.storage_path)
@@ -415,7 +426,7 @@ async def gerar_pdf_relatorio_fotografico(
     )
     if not incluir_ocultas:
         stmt = stmt.where(RdoEvidencia.incluir_relatorio.is_(True))
-    if rdo_mensal_id is not None and not (d_ini or d_fim):
+    if modo_norm == "mes" and rdo_mensal_id is not None and not (d_ini or d_fim):
         stmt = stmt.where(RdoEvidencia.rdo_mensal_id == rdo_mensal_id)
     if modo_prest == "sem_prestador":
         stmt = stmt.where(RdoEvidencia.prestador_profile_id.is_(None))
@@ -428,34 +439,23 @@ async def gerar_pdf_relatorio_fotografico(
 
     rows = (await session.execute(stmt)).all()
 
-    elems_flt: list[str] = []
-    if elementos:
-        for item in elementos:
-            for p in str(item).split(","):
-                if p.strip():
-                    elems_flt.append(p.strip())
-
     filtradas: list[tuple[RdoEvidencia, str | None]] = []
     for ev, st_path in rows:
         dt_ev = normalizar_data_iso_curta(ev.data_msg)
-        if d_ini and (not dt_ev or dt_ev < d_ini):
+        if mes_prefix and (not dt_ev or not dt_ev.startswith(mes_prefix)):
             continue
-        if d_fim and (not dt_ev or dt_ev > d_fim):
-            continue
-        if elems_flt:
-            el_ev = (ev.elemento or "").strip()
-            matched = False
-            for ef in elems_flt:
-                if ef == "__bobinas__" and el_ev.startswith("Bobina "):
-                    matched = True
-                elif ef == "__sem_classificacao__" and not el_ev:
-                    matched = True
-                elif ef in ("CTO", "CEOLR", "CEOSP", "DIO", "Cordoalha") and el_ev.startswith(ef):
-                    matched = True
-                elif el_ev == ef:
-                    matched = True
-            if not matched:
+        if modo_norm in ("intervalo", "personalizado") or d_ini or d_fim:
+            if d_ini and (not dt_ev or dt_ev < d_ini):
                 continue
+            if d_fim and (not dt_ev or dt_ev > d_fim):
+                continue
+        if not evidencia_corresponde_filtros_tipo(
+            ev.elemento,
+            grupos_tipo=list(grupos_tipo) if grupos_tipo else None,
+            subtipos=list(subtipos) if subtipos else None,
+            elementos_legado=list(elementos) if elementos else None,
+        ):
+            continue
         filtradas.append((ev, st_path))
 
     if not filtradas:
@@ -472,6 +472,15 @@ async def gerar_pdf_relatorio_fotografico(
             key=lambda pair: (pair[0].data_msg or "", pair[0].hora_msg or "", str(pair[0].id)),
             reverse=True,
         )
+    elif ord_norm == "posicao":
+        filtradas.sort(
+            key=lambda pair: (
+                pair[0].posicao if pair[0].posicao is not None else 999999,
+                pair[0].data_msg or "",
+                pair[0].hora_msg or "",
+                str(pair[0].id),
+            )
+        )
     elif ord_norm == "elemento":
         filtradas.sort(
             key=lambda pair: (
@@ -486,9 +495,13 @@ async def gerar_pdf_relatorio_fotografico(
             key=lambda pair: (pair[0].data_msg or "", pair[0].hora_msg or "", str(pair[0].id))
         )
 
-    per_page = 6 if int(fotos_por_pagina or 4) == 6 else 4
-    rows_per_page = 3 if per_page == 6 else 2
-    cols = 2
+    fpp_int = int(fotos_por_pagina or 4)
+    if fpp_int == 2:
+        per_page, cols, rows_per_page = 2, 1, 2
+    elif fpp_int == 6:
+        per_page, cols, rows_per_page = 6, 2, 3
+    else:
+        per_page, cols, rows_per_page = 4, 2, 2
     margin_x = 28.0
     content_w = PAGE_W - 2 * margin_x
     footer_y_top = PAGE_H - 32.0

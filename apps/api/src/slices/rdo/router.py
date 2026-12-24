@@ -92,6 +92,8 @@ from src.slices.rdo.fotos_service import (
     auto_organizar_fotos_obra,
     listar_fotos_obra,
     obter_midia_evidencia,
+    previa_relatorio_fotografico,
+    reordenar_fotos_obra,
     upload_foto_obra,
 )
 from src.slices.rdo.mesa_service import (
@@ -130,6 +132,7 @@ from src.slices.rdo.schemas import (
     RdoEvidenciaUpdateRequest,
     RdoFotosAutoOrganizarRequest,
     RdoFotosLoteRequest,
+    RdoFotosReordenarRequest,
     RdoKitFusaoCreate,
     RdoKitFusaoRead,
     RdoKitFusaoUpdate,
@@ -169,6 +172,8 @@ from src.slices.rdo.schemas import (
     RdoPessoaUpdate,
     RdoPrestadorEvidenciaUpdateRequest,
     RdoPrestadorMeResponse,
+    RdoRelatorioFotograficoPdfRequest,
+    RdoRelatorioFotograficoPreviaRequest,
     RdoServicoGradeCreate,
     RdoServicoGradeMateriaisUpdate,
     RdoServicoGradeRead,
@@ -1572,6 +1577,73 @@ async def rdo_mesa_relatorio_financeiro_json(
 # =============================================================================
 
 
+@router.post(
+    "/obras/{obra_id}/relatorio-fotografico/previa",
+    summary="Calcula prévia ao vivo em 2 níveis do Relatório Fotográfico",
+)
+async def rdo_previa_relatorio_fotografico(
+    obra_id: uuid.UUID,
+    body: RdoRelatorioFotograficoPreviaRequest,
+    ctx: Annotated[RdoActorContext, Depends(require_rdo_staff)],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> dict[str, Any]:
+    return await previa_relatorio_fotografico(
+        session,
+        ctx.workspace.id,
+        obra_id,
+        modo_periodo=body.modo_periodo,
+        ano=body.ano,
+        mes=body.mes,
+        rdo_mensal_id=body.rdo_mensal_id,
+        data_inicio=body.data_inicio,
+        data_fim=body.data_fim,
+        prestador_id=body.prestador_id,
+        secao=body.secao,
+        grupos_tipo=body.grupos_tipo,
+        subtipos=body.subtipos,
+        elementos=body.elementos,
+        incluir_ocultas=body.incluir_ocultas,
+    )
+
+
+@router.post(
+    "/obras/{obra_id}/relatorio-fotografico/pdf",
+    summary="Gera PDF A4 Retrato do Relatório Fotográfico via payload JSON 2 níveis (2/4/6 fotos por página)",
+)
+async def rdo_exportar_relatorio_fotografico_pdf_post(
+    obra_id: uuid.UUID,
+    body: RdoRelatorioFotograficoPdfRequest,
+    ctx: Annotated[RdoActorContext, Depends(require_rdo_staff)],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> Response:
+    pdf_bytes, filename = await gerar_pdf_relatorio_fotografico(
+        session,
+        ctx.workspace.id,
+        obra_id,
+        secao=body.secao,
+        elementos=body.elementos,
+        grupos_tipo=body.grupos_tipo,
+        subtipos=body.subtipos,
+        prestador_id=body.prestador_id,
+        modo_periodo=body.modo_periodo,
+        ano=body.ano,
+        mes=body.mes,
+        rdo_mensal_id=body.rdo_mensal_id,
+        data_inicio=body.data_inicio,
+        data_fim=body.data_fim,
+        incluir_ocultas=body.incluir_ocultas,
+        fotos_por_pagina=body.fotos_por_pagina,
+        ordenacao=body.ordenacao,
+        mostrar_prestador=body.mostrar_prestador,
+        mostrar_legenda=body.mostrar_legenda,
+    )
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
 @router.get(
     "/obras/{obra_id}/relatorio-fotografico/pdf",
     summary="Gera PDF A4 Retrato do Relatório Fotográfico de Evidências (ReportLab)",
@@ -1814,6 +1886,26 @@ async def rdo_fotos_lote(
         ids=body.ids,
         payload=body.model_dump(),
         fields_set=set(body.model_fields_set),
+    )
+    await session.commit()
+    return result
+
+
+@router.put(
+    "/obras/{obra_id}/fotos/reordenar",
+    summary="Reordena manualmente fotos da obra (posicao 1..N in-place)",
+)
+async def rdo_fotos_reordenar(
+    obra_id: uuid.UUID,
+    body: RdoFotosReordenarRequest,
+    ctx: Annotated[RdoActorContext, Depends(require_rdo_staff)],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> dict[str, Any]:
+    result = await reordenar_fotos_obra(
+        session,
+        ctx.workspace.id,
+        obra_id,
+        evidencia_ids=body.evidencia_ids,
     )
     await session.commit()
     return result

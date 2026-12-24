@@ -1189,6 +1189,38 @@ class RdoFotosAutoOrganizarRequest(BaseModel):
     secao: str | None = Field(default="fusao", max_length=30)
 
 
+class RdoFotosReordenarRequest(BaseModel):
+    """Payload de reordenação manual in-place de evidências fotográficas (posicao 1..N)."""
+
+    evidencia_ids: list[uuid.UUID] = Field(min_length=1)
+
+
+class RdoRelatorioFotograficoPreviaRequest(BaseModel):
+    """Filtros em 2 níveis para cálculo ao vivo de prévia do Relatório Fotográfico."""
+
+    modo_periodo: str = Field(default="mes", max_length=30)
+    ano: int | None = Field(default=None, ge=2000, le=2100)
+    mes: int | None = Field(default=None, ge=1, le=12)
+    rdo_mensal_id: uuid.UUID | None = None
+    data_inicio: str | None = Field(default=None, max_length=20)
+    data_fim: str | None = Field(default=None, max_length=20)
+    prestador_id: str | None = Field(default=None, max_length=80)
+    secao: str | None = Field(default=None, max_length=30)
+    grupos_tipo: list[str] = Field(default_factory=list)
+    subtipos: list[str] = Field(default_factory=list)
+    elementos: list[str] = Field(default_factory=list)
+    incluir_ocultas: bool = False
+
+
+class RdoRelatorioFotograficoPdfRequest(RdoRelatorioFotograficoPreviaRequest):
+    """Parâmetros completos de filtros e layout para geração do PDF Fotográfico."""
+
+    fotos_por_pagina: int = Field(default=4)
+    ordenacao: str = Field(default="data_asc", max_length=30)
+    mostrar_prestador: bool = True
+    mostrar_legenda: bool = True
+
+
 class RdoSincronizarWhatsappRequest(BaseModel):
     """Parâmetros opcionais da sincronização somente-leitura do WhatsApp local."""
 
