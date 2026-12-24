@@ -77,6 +77,7 @@ OPTIONAL_SLICES: tuple[str, ...] = (
     "financas",
     "suprimentos",
     "tickets",
+    "rdo",
     "carroz",
     "design_studio",
 )
@@ -127,6 +128,7 @@ APP_OPTIONAL_SLICES: dict[str, tuple[str, ...]] = {
     "tickets": (
         "tickets",
         "suprimentos",
+        "rdo",
     ),
     "docs": (
         "docs",
@@ -198,11 +200,13 @@ SLICE_WEB_FEATURES: dict[str, tuple[str, ...]] = {
         "tickets_canais_sla",
         "tickets_categorias",
         "tickets_chamados",
+        "tickets_pops",
         "tickets_segmentos",
         "tickets_status",
         "tickets_tarefas",
         "tickets_templates",
     ),
+    "rdo": ("rdo_obras",),
 }
 
 # Mapeamento das migrações do SoftForge pertencentes a fatias opcionais
@@ -249,6 +253,7 @@ MIGRATION_SLICE_MAP: dict[str, str] = {
     "0080_add_toolbox_mail_importer": "toolbox",
     "0094_add_carroz_slice": "carroz",
     "0096_add_carroz_external_sources": "carroz",
+    "0118_create_rdo_slice_tables": "rdo",
 }
 
 # Skills exclusivas da instância-mãe sf.redepronta.com (removidas ao gerar fork derivado)

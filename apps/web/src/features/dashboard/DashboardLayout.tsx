@@ -257,6 +257,16 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
     const parsed = parseAppRouteSegments(segments, registeredApps);
 
     if (parsed.isAppRoute) {
+      if (parsed.isLegacyAppPrefix && parsed.appSegment?.toLowerCase() === "obras") {
+        return {
+          appId: registeredApps[0]?.id || "core",
+          matchedFeature: undefined,
+          subSegment: undefined,
+          restSegments: [],
+          isExplicitAppRoute: false,
+        };
+      }
+
       const matchedApp = parsed.matchedApp || registeredApps[0];
       const targetAppId = matchedApp?.id || "core";
       let matchedFeature = parsed.sliceSegment
@@ -291,7 +301,10 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
       };
     }
 
-    const matchedFeature = resolveFeatureBySlug(first, accessibleFeatures);
+    const isRetiredObrasAppRoute = first === "obras";
+    const matchedFeature = isRetiredObrasAppRoute
+      ? undefined
+      : resolveFeatureBySlug(first, accessibleFeatures);
     const defaultRootAppId = registeredApps.some((a) => a.id === "home")
       ? "home"
       : "core";
@@ -303,12 +316,16 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
         first === "pagamentos");
     const resolvedAppId =
       matchedFeature?.appId ||
-      (isContaBillingFallback ? "conta" : first ? "core" : defaultRootAppId);
+      (isContaBillingFallback
+        ? "conta"
+        : first && !isRetiredObrasAppRoute
+          ? "core"
+          : defaultRootAppId);
     return {
       appId: resolvedAppId,
       matchedFeature,
-      subSegment: segments[1],
-      restSegments: segments.slice(1),
+      subSegment: isRetiredObrasAppRoute ? undefined : segments[1],
+      restSegments: isRetiredObrasAppRoute ? [] : segments.slice(1),
       isExplicitAppRoute: false,
     };
   }, [segments, registeredApps, accessibleFeatures]);

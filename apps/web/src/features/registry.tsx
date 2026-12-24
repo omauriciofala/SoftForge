@@ -261,8 +261,9 @@ export const APP_CATALOG: Record<string, AppMetadata> = {
     slug: "tkt",
     aliases: ["tickets", "om", "fss", "operacao"],
     label: "Tickets",
-    subtitle: "Chamados, Tarefas & Acionamentos",
-    description: "Central de Operação & Manutenção: Chamados (OM), Tarefas de BackOffice e Acionamentos de Campo (FSM).",
+    subtitle: "Chamados, Tarefas, Campo & Obras",
+    description:
+      "Central de Operação & Manutenção: Chamados (OM), Tarefas de BackOffice, Acionamentos de Campo (FSM), POPs e Obras & RDO.",
     icon: IconTicket,
     order: 7,
   },
@@ -329,17 +330,6 @@ export const APP_CATALOG: Record<string, AppMetadata> = {
     description: "Gestão multi-tenant de revendas de veículos, Tabela FIPE, vitrine pública, leads, propostas e vendas.",
     icon: IconCar,
     order: 8.9,
-  },
-  obras: {
-    id: "obras",
-    slug: "obras",
-    aliases: ["obras", "rdo-obras", "diario-de-obra"],
-    label: "Obras & RDO",
-    subtitle: "Obras, MESA, Fusões & Governança",
-    description:
-      "Painel executivo ERP de Obras & RDO com KPIs consolidados multi-obra, governança de grupos WhatsApp (@g.us) e prestadores Zero-Member.",
-    icon: IconBuildingFactory2,
-    order: 8.92,
   },
   legendarios: {
     id: "legendarios",
@@ -1722,6 +1712,18 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     order: 35,
     showInSidebar: true,
   },
+  rdo_obras: {
+    id: "rdo_obras",
+    appId: "tickets",
+    slug: "obras",
+    aliases: ["rdo-obras", "diario-de-obra"],
+    label: "Obras & RDO",
+    icon: IconBuildingFactory2,
+    exportName: "RdoObrasView",
+    category: "addon",
+    order: 40,
+    showInSidebar: true,
+  },
   tickets_segmentos: {
     id: "tickets_segmentos",
     appId: "tickets",
@@ -1935,22 +1937,6 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     order: 1,
     showInSidebar: true,
     sidebarSection: "Revenda",
-  },
-  // =========================================================================
-  // APP: Obras & RDO (`appId: "obras"` — rotas `/obras/<slug>`)
-  // =========================================================================
-  rdo_obras: {
-    id: "rdo_obras",
-    appId: "obras",
-    slug: "painel",
-    aliases: ["obras", "rdo-obras", "diario-de-obra"],
-    label: "Obras & RDO",
-    icon: IconBuildingFactory2,
-    exportName: "RdoObrasView",
-    category: "addon",
-    order: 1,
-    showInSidebar: true,
-    sidebarSection: "Operações de Campo",
   },
   // =========================================================================
   // APP: Legendários (`appId: "legendarios"` — rotas `/legendarios/<slug>`)

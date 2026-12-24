@@ -3,11 +3,19 @@
 from __future__ import annotations
 
 import json
+import shutil
 import subprocess
 from pathlib import Path
 
+import pytest
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 MUTATOR_SCRIPT = REPO_ROOT / "tools" / "scripts" / "design_ast_mutator.mjs"
+
+pytestmark = pytest.mark.skipif(
+    shutil.which("node") is None,
+    reason="Binário node ausente no container Python efêmero; validado no host.",
+)
 
 
 def _run_mutator(payload: dict) -> tuple[int, dict]:

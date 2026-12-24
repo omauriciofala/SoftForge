@@ -3,7 +3,6 @@ import {
   IconArrowUpRight,
   IconBoxMultiple,
   IconBrain,
-  IconBuilding,
   IconCar,
   IconCheck,
   IconChevronRight,
@@ -120,8 +119,6 @@ function renderModuleCardIcon(moduleKey: string): React.ReactNode {
       return <IconBrain size={20} />;
     case "carroz":
       return <IconCar size={20} />;
-    case "rdo":
-      return <IconBuilding size={20} />;
     default:
       return <IconBoxMultiple size={20} />;
   }

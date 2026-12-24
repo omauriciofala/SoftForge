@@ -320,16 +320,17 @@ async def test_wave4_mesa_data_corte_reprovacao_v1_0_59_e_lote(
     assert foto1_data["stored_file_code"].startswith("ARQ-")
     assert foto1_data["qtd_fusoes"] == 12
 
-    # Conferir StorageFileModuleLink(module_key="rdo", context_group="evidencias")
+    # Conferir StorageFileModuleLink unificado em Tickets > Obras & RDO (/tkt/obras)
     links = (
         await db_session.execute(
             select(StorageFileModuleLink).where(
-                StorageFileModuleLink.module_key == "rdo",
-                StorageFileModuleLink.context_group == "evidencias",
+                StorageFileModuleLink.module_key == "tickets",
+                StorageFileModuleLink.context_group == "obras",
             )
         )
     ).scalars().all()
     assert len(links) >= 1
+    assert any(lk.target_route == "/tkt/obras" for lk in links)
 
     # Verificar que a CTO entrou no KPI total_fusoes == 12 e no RDO 2026-04-10 (serviço 1.1 == 12)
     mesa_antes = (
