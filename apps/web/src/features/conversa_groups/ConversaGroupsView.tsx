@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
+  IconAddressBook,
   IconBrandWhatsapp,
   IconCheck,
   IconChevronLeft,
@@ -22,6 +23,11 @@ import {
   normalizeBrWhatsAppDigits,
   type VerifiedGroupParticipant,
 } from "./components/GroupParticipantPicker";
+import {
+  GroupContactDataModal,
+  GroupQuickActionsPlusMenu,
+  type GroupQuickSendActionItem,
+} from "./components/GroupContactDataModal";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
 import { ActionMenu, ActionMenuItem } from "@/components/ui/action-menu";
 import { FichaAvatarHero } from "@/components/ui/avatar-lightbox-modal";
@@ -1463,6 +1469,7 @@ export const ConversaGroupsView: React.FC<ConversaGroupsViewProps> = ({
   const [addParticipantsError, setAddParticipantsError] = useState<string | null>(null);
   const [addParticipantsNotice, setAddParticipantsNotice] = useState<string | null>(null);
   const [isDraggingOverChat, setIsDraggingOverChat] = useState<boolean>(false);
+  const [isContactDataModalOpen, setIsContactDataModalOpen] = useState(false);
   const composerRef = useRef<ChatConversationComposerHandle>(null);
 
   // Group Gallery Modal + Media Lightbox + Jump-to-Message highlight
@@ -1955,8 +1962,25 @@ export const ConversaGroupsView: React.FC<ConversaGroupsViewProps> = ({
     if (!activeGroupPermission.canSend) {
       setReplyTarget(null);
       setIsDraggingOverChat(false);
+      setIsContactDataModalOpen(false);
     }
   }, [activeGroupPermission.canSend]);
+
+  useEffect(() => {
+    setIsContactDataModalOpen(false);
+  }, [selectedGroupId]);
+
+  const groupQuickSendActions = useMemo<GroupQuickSendActionItem[]>(
+    () => [
+      {
+        id: "contact_data",
+        label: "Dados de Contato",
+        icon: <IconAddressBook className="h-4 w-4" />,
+        onSelect: () => setIsContactDataModalOpen(true),
+      },
+    ],
+    []
+  );
 
   useEffect(() => {
     setMobileFullscreen(Boolean(isMobile && activeGroup));
@@ -2984,6 +3008,10 @@ export const ConversaGroupsView: React.FC<ConversaGroupsViewProps> = ({
               </div>
 
               <div className="hidden md:flex items-center gap-2 shrink-0">
+                {activeGroupPermission.canSend && (
+                  <GroupQuickActionsPlusMenu actions={groupQuickSendActions} />
+                )}
+
                 {!isFavoriteMode && !activeGroup.favorite_folder_id && (
                   <Button
                     variant="outline"
@@ -3033,6 +3061,16 @@ export const ConversaGroupsView: React.FC<ConversaGroupsViewProps> = ({
                 className="flex md:hidden items-center shrink-0"
               >
                 <ActionMenu align="right" title="Ações do grupo">
+                  {activeGroupPermission.canSend &&
+                    groupQuickSendActions.map((action) => (
+                      <ActionMenuItem
+                        key={action.id}
+                        icon={action.icon}
+                        onClick={action.onSelect}
+                      >
+                        {action.label}
+                      </ActionMenuItem>
+                    ))}
                   <ActionMenuItem
                     icon={
                       isFichaOpen ? (
@@ -3820,6 +3858,22 @@ export const ConversaGroupsView: React.FC<ConversaGroupsViewProps> = ({
           void handleAfterGroupMessageSent();
         }}
       />
+
+      {activeGroup && (
+        <GroupContactDataModal
+          open={isContactDataModalOpen && activeGroupPermission.canSend}
+          onClose={() => setIsContactDataModalOpen(false)}
+          workspaceId={activeWorkspace.id}
+          groupId={activeGroup.id}
+          groupName={activeGroup.subject}
+          operatorName={operatorName}
+          onInsertDraft={(text) => {
+            composerRef.current?.insertText(text);
+            composerRef.current?.focusInput();
+          }}
+          onSentMessage={handleAfterGroupMessageSent}
+        />
+      )}
 
       {pdfViewerTarget && (() => {
         const viewerMeta = resolveChatDocumentMeta(
