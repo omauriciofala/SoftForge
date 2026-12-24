@@ -34,7 +34,7 @@
 
 ### 1.1 Skills Locais da Stack (`.agents/skills/`) + Skills Hub Sob Demanda (`/skill`)
 - **Locais deste repositório (`10 sf-*`):** `sf-seguranca-api`, `sf-dev-tasks`, `sf-observa`, `sf-postgres`, `sf-pytest`, `sf-design-system`, `sf-react-vite`, `sf-tanstack-query`, `sf-atualiza-prod`, `sf-docs-release`.
-- **Skills Hub (`6 sf-*` privadas + `1` pública) & Globais (`agy1`):** Hub sob demanda (`sf-ops`, `sf-entrevista`, `sf-executa-planos`, `sf-ponytail`, `sf-diagnostico-bugs`, `sf-redacao-agentes`; pública `swiss-design-pt-br`), com atalho `/<slug>` em `CoreDebian/.agents/skills/`; globais do host (`atualizar-producao`, `obsidian-second-brain`, `container-ops`, etc.).
+- **Skills Hub (`6 sf-*` privadas + `2` públicas) & Globais (`agy1`):** Hub sob demanda (`sf-ops`, `sf-entrevista`, `sf-executa-planos`, `sf-ponytail`, `sf-diagnostico-bugs`, `sf-redacao-agentes`; públicas `super-grill-me-pt-br`, `swiss-design-pt-br`), com atalho `/<slug>` em `CoreDebian/.agents/skills/`; globais do host (`atualizar-producao`, `obsidian-second-brain`, `container-ops`, etc.).
 
 ---
 
