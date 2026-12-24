@@ -17,6 +17,7 @@ import {
   IconX,
 } from "@tabler/icons-react";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
+import { normalizeSearchText } from "@/lib/text";
 import { ActionMenu, ActionMenuItem, ActionMenuSeparator } from "@/components/ui/action-menu";
 import { Button } from "@/components/ui/button";
 import { DataTableCard, EmptyState } from "@/components/ui/data-table-card";
@@ -195,9 +196,9 @@ export const PessoasDirectoryEngine: React.FC<PessoasDirectoryEngineProps> = ({
       }
 
       if (search.trim()) {
-        const q = search.trim().toLowerCase();
-        const qDigits = onlyDigits(q);
-        const hay = [
+        const qNorm = normalizeSearchText(search);
+        const qDigits = onlyDigits(search);
+        const hayRaw = [
           p.name,
           p.profile_name,
           p.doc_num,
@@ -208,11 +209,10 @@ export const PessoasDirectoryEngine: React.FC<PessoasDirectoryEngineProps> = ({
           `#${p.code}`,
         ]
           .filter(Boolean)
-          .join(" ")
-          .toLowerCase();
+          .join(" ");
 
-        const matchesText = hay.includes(q);
-        const matchesDigits = qDigits.length >= 3 && onlyDigits(hay).includes(qDigits);
+        const matchesText = Boolean(qNorm) && normalizeSearchText(hayRaw).includes(qNorm);
+        const matchesDigits = qDigits.length >= 3 && onlyDigits(hayRaw).includes(qDigits);
         if (!matchesText && !matchesDigits) return false;
       }
 

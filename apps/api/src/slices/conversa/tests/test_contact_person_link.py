@@ -405,13 +405,13 @@ async def test_ficha_city_safe_sync_and_contacts_search(client: AsyncClient) -> 
     pf_empty_after = (
         await client.get(f"/api/v1/workspaces/{ws_id}/pessoas/items/{pf_empty_id}", headers=headers)
     ).json()
-    assert pf_empty_after["addr_city"] == "Imperatriz"
+    assert pf_empty_after["addr_city"] == "IMPERATRIZ"
     assert pf_empty_after["addr_state"] == "MA"
 
     org_after = (
         await client.get(f"/api/v1/workspaces/{ws_id}/pessoas/items/{org_id}", headers=headers)
     ).json()
-    assert org_after["addr_city"] == "Parauapebas"
+    assert org_after["addr_city"] == "PARAUAPEBAS"
     assert org_after["addr_state"] == "PA"
 
     # 4. Contato B sem cidade na ficha vincula à PF que já tem São Luís -> herda para ficha.cidade;
@@ -434,7 +434,7 @@ async def test_ficha_city_safe_sync_and_contacts_search(client: AsyncClient) -> 
         headers=headers,
     )
     assert link_b.status_code == 200
-    assert link_b.json()["ficha"]["cidade"] == "São Luís"
+    assert link_b.json()["ficha"]["cidade"] == "SÃO LUÍS"
     assert link_b.json()["ficha"]["uf"] == "MA"
 
     upd_b = await client.patch(
@@ -450,7 +450,7 @@ async def test_ficha_city_safe_sync_and_contacts_search(client: AsyncClient) -> 
             f"/api/v1/workspaces/{ws_id}/pessoas/items/{pf_with_city_id}", headers=headers
         )
     ).json()
-    assert pf_with_city_after["addr_city"] == "São Luís"
+    assert pf_with_city_after["addr_city"] == "SÃO LUÍS"
 
     # 5. Busca de contatos por ?q=Imperatriz retorna Contato A
     search_resp = await client.get(

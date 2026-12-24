@@ -15,6 +15,7 @@ import { Button } from "@/components/ui/button";
 import { ClearableInput } from "@/components/ui/clearable-input";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { Switch } from "@/components/ui/switch";
+import { normalizeUppercaseText } from "@/lib/text";
 import {
   BANK_ACCOUNT_TYPE_OPTIONS,
   type BankAccountType,
@@ -193,15 +194,15 @@ export const PersonFinancialAccountsSection: React.FC<
     }
 
     const payload: PessoasFinancialAccountPayload = {
-      label: form.label.trim() || null,
+      label: normalizeUppercaseText(form.label) || null,
       pix_key_type: hasPix ? (form.pix_key_type as PixKeyType) : null,
       pix_key: form.pix_key.trim() || null,
       bank_code: form.bank_code.trim() || null,
-      bank_name: form.bank_name.trim() || null,
+      bank_name: normalizeUppercaseText(form.bank_name) || null,
       agency: form.agency.trim() || null,
       account_number: form.account_number.trim() || null,
       account_type: hasBank ? (form.account_type as BankAccountType) : null,
-      holder_name: form.holder_name.trim() || null,
+      holder_name: normalizeUppercaseText(form.holder_name) || null,
       holder_document: form.holder_document.trim() || null,
       is_default: form.is_default,
       notes: form.notes.trim() || null,
@@ -307,6 +308,7 @@ export const PersonFinancialAccountsSection: React.FC<
                 Apelido / Rótulo
               </label>
               <ClearableInput
+                uppercase
                 value={form.label}
                 onChange={(e) => setForm((p) => ({ ...p, label: e.target.value }))}
                 onClear={() => setForm((p) => ({ ...p, label: "" }))}
@@ -363,6 +365,7 @@ export const PersonFinancialAccountsSection: React.FC<
                 Nome do Banco
               </label>
               <ClearableInput
+                uppercase
                 value={form.bank_name}
                 onChange={(e) => setForm((p) => ({ ...p, bank_name: e.target.value }))}
                 onClear={() => setForm((p) => ({ ...p, bank_name: "" }))}
@@ -411,6 +414,7 @@ export const PersonFinancialAccountsSection: React.FC<
                 Titular
               </label>
               <ClearableInput
+                uppercase
                 value={form.holder_name}
                 onChange={(e) => setForm((p) => ({ ...p, holder_name: e.target.value }))}
                 onClear={() => setForm((p) => ({ ...p, holder_name: "" }))}

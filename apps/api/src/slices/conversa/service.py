@@ -31,6 +31,7 @@ from src.core.phone_utils import (
     phones_are_equivalent,
 )
 from src.core.slugs import generate_unique_slug, slugify_kebab, try_parse_uuid
+from src.core.text import normalize_search_text, unaccent_ilike
 from src.slices.conversa.events_bus import publish_conversa_event
 from src.slices.conversa.models import (
     ConversaAgentConfig,
@@ -1057,8 +1058,8 @@ async def search_persons_for_contact_link(
     like_pattern = f"%{term}%"
     term_digits = re.sub(r"\D+", "", term)
     search_conds: list[Any] = [
-        PessoasPerson.name.ilike(like_pattern),
-        PessoasPerson.profile_name.ilike(like_pattern),
+        unaccent_ilike(PessoasPerson.name, term),
+        unaccent_ilike(PessoasPerson.profile_name, term),
         PessoasPerson.ct_main_email.ilike(like_pattern),
         PessoasPerson.ct_mobile_phone.ilike(like_pattern),
     ]
@@ -1102,25 +1103,25 @@ async def list_contacts(
     await _attach_person_metadata_to_contacts(session, workspace_id, items)
     await _attach_favorite_folder_names(session, workspace_id, items)
     if q and q.strip():
-        needle = q.strip().lower()
-        needle_digits = re.sub(r"\D+", "", needle)
+        needle = normalize_search_text(q)
+        needle_digits = re.sub(r"\D+", "", q)
         filtered: list[ConversaContact] = []
         for c in items:
-            p_name = (c.person_name or "").lower()
+            p_name = normalize_search_text(c.person_name)
             p_doc = c.person_doc_num or ""
-            org_name = (c.organization_person_name or "").lower()
+            org_name = normalize_search_text(c.organization_person_name)
             org_doc = c.organization_person_doc_num or ""
             ficha_map = c.ficha or {}
-            f_city = str(ficha_map.get("cidade") or "").lower()
-            f_uf = str(ficha_map.get("uf") or "").lower()
+            f_city = normalize_search_text(str(ficha_map.get("cidade") or ""))
+            f_uf = normalize_search_text(str(ficha_map.get("uf") or ""))
             f_city_uf = f"{f_city} - {f_uf}" if f_city and f_uf else f_city
             if (
-                needle in c.name.lower()
-                or needle in c.wa_identity.lower()
-                or (c.phone and needle in c.phone.lower())
-                or (p_name and needle in p_name)
-                or (org_name and needle in org_name)
-                or (f_city and (needle in f_city or needle in f_city_uf))
+                (needle and needle in normalize_search_text(c.name))
+                or (needle and needle in normalize_search_text(c.wa_identity))
+                or (c.phone and needle and needle in normalize_search_text(c.phone))
+                or (p_name and needle and needle in p_name)
+                or (org_name and needle and needle in org_name)
+                or (f_city and needle and (needle in f_city or needle in f_city_uf))
                 or (needle_digits and p_doc and needle_digits in p_doc)
                 or (needle_digits and org_doc and needle_digits in org_doc)
             ):
