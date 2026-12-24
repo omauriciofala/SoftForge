@@ -15,6 +15,17 @@ from src.core.flight_recorder import (
 from src.core.i18n.translator import parse_accept_language, set_current_locale
 from src.core.logging import logger
 
+SLOW_REQUEST_MS = 1000
+# Rotas que transferem binários (download, miniatura, avatar e fotos) demoram naturalmente mais;
+# usam limite próprio para que o Flight Recorder registre só lentidão real (decisão ZQW-9ZT).
+SLOW_BINARY_REQUEST_MS = 5000
+_BINARY_PATH_RE = re.compile(r"/(download|thumbnail|avatars?|photos?|fotos)(/|$)")
+
+
+def slow_request_threshold_ms(path: str) -> int:
+    """Limite de latência (ms) que dispara um incidente SLOW_REQUEST para a rota informada."""
+    return SLOW_BINARY_REQUEST_MS if _BINARY_PATH_RE.search(path) else SLOW_REQUEST_MS
+
 
 class RequestContextMiddleware(BaseHTTPMiddleware):
     """
@@ -154,10 +165,14 @@ class RequestContextMiddleware(BaseHTTPMiddleware):
                 except Exception as e:
                     logger.error(f"[FlightRecorder] Falha ao gravar incidente 500: {e}")
 
-            # Trigger 2: Requisição lenta (>1000ms)
+            # Trigger 2: Requisição lenta (>1000ms; >5000ms em rotas de binários)
             # Probes sintéticos de healthcheck (/health) são excluídos do gatilho SLOW_REQUEST
             # para evitar falsos alertas em cold-start pós-deploy (erros >= 500 continuam no Trigger 1).
-            elif duration_ms > 1000 and not incident_id and request.url.path != "/health":
+            elif (
+                duration_ms > (threshold_ms := slow_request_threshold_ms(request.url.path))
+                and not incident_id
+                and request.url.path != "/health"
+            ):
                 incident_id = generate_incident_id()
                 request.state.incident_id = incident_id
                 incident_data = {
@@ -169,7 +184,7 @@ class RequestContextMiddleware(BaseHTTPMiddleware):
                     "method": request.method,
                     "path": request.url.path,
                     "error_type": "SlowRequestWarning",
-                    "error_message": f"Latência de {duration_ms:.2f}ms ultrapassou limite operacional de 1000ms",
+                    "error_message": f"Latência de {duration_ms:.2f}ms ultrapassou limite operacional de {threshold_ms}ms",
                     "traceback": None,
                     "flight_logs": recorder.get_records(),
                     "workspace_id": getattr(request.state, "workspace_id", None),

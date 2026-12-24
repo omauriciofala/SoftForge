@@ -1,3 +1,4 @@
+import asyncio
 import io
 import mimetypes
 import os
@@ -737,7 +738,8 @@ async def ensure_pdf_thumbnail_on_demand(
     except Exception:
         return False
 
-    w, h, thumb_path, page_count = process_pdf_thumbnail_and_metadata(
+    w, h, thumb_path, page_count = await asyncio.to_thread(
+        process_pdf_thumbnail_and_metadata,
         data,
         file.storage_path,
         file_code=format_file_code(file),
@@ -1081,7 +1083,8 @@ async def upload_workspace_file(
             if not stored_file.thumbnail_path and is_pdf_file(
                 stored_file.filename, stored_file.content_type, data
             ):
-                w, h, thumb_p, extra_pdf_meta = process_file_thumbnail_and_metadata(
+                w, h, thumb_p, extra_pdf_meta = await asyncio.to_thread(
+                    process_file_thumbnail_and_metadata,
                     data=data,
                     content_type=stored_file.content_type or content_type or "application/pdf",
                     storage_path=stored_file.storage_path,
@@ -1109,7 +1112,8 @@ async def upload_workspace_file(
         storage_path = build_canonical_storage_path(ws_segment, file_code, clean_name, ref_dt=now_utc)
 
         save_bytes(storage_path, data)
-        width, height, thumb_path, extra_meta = process_file_thumbnail_and_metadata(
+        width, height, thumb_path, extra_meta = await asyncio.to_thread(
+            process_file_thumbnail_and_metadata,
             data=data,
             content_type=content_type or "application/octet-stream",
             storage_path=storage_path,
@@ -1215,7 +1219,8 @@ async def upload_user_avatar(
 
     save_bytes(storage_path, data)
     checksum = compute_sha256(data)
-    width, height, thumb_path = process_image_and_thumbnail(
+    width, height, thumb_path = await asyncio.to_thread(
+        process_image_and_thumbnail,
         data=data,
         content_type=content_type or "image/png",
         storage_path=storage_path,
@@ -1615,7 +1620,8 @@ async def replace_workspace_file_content(
 
     save_bytes(file.storage_path, data)
     checksum = compute_sha256(data)
-    width, height, thumb_path, extra_meta = process_file_thumbnail_and_metadata(
+    width, height, thumb_path, extra_meta = await asyncio.to_thread(
+        process_file_thumbnail_and_metadata,
         data=data,
         content_type=effective_content_type,
         storage_path=file.storage_path,

@@ -13,6 +13,7 @@ from src.core.queue.tasks import (
     dispatch_whatsapp_instance_webhook_task,
     process_agentic_whatsapp_group_message_task,
     process_subscription_renewal,
+    purge_expired_logs_task,
     record_audit_log_task,
     record_system_incident_task,
     rescue_pending_whatsapp_media_sweep,
@@ -47,6 +48,7 @@ class WorkerSettings:
         send_transactional_email,
         process_subscription_renewal,
         cleanup_revoked_tokens,
+        purge_expired_logs_task,
         record_audit_log_task,
         record_system_incident_task,
         dispatch_webhook_task,
@@ -70,6 +72,7 @@ class WorkerSettings:
     # Tarefa cron diária às 03:00 UTC + sweeps periódicos (mídias, conversas, toolbox, nuvem e DevTasks watchdog)
     cron_jobs = [
         cron(cleanup_revoked_tokens, hour=3, minute=0),
+        cron(purge_expired_logs_task, hour=3, minute=30),
         cron(sweep_storage_cloud_offload_task, hour=4, minute=15),
         cron(sweep_carroz_daily_external_syncs_task, hour=6, minute=0),
         cron(rescue_pending_whatsapp_media_sweep, minute={0, 15, 30, 45}),

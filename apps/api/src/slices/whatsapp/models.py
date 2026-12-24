@@ -2,7 +2,7 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint, Uuid
+from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint, Uuid
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from src.core.database import Base
@@ -121,6 +121,8 @@ class WhatsAppWebhookDelivery(Base):
     """Histórico auditável de entregas HTTP dos webhooks assinantes de uma instância WhatsApp."""
 
     __tablename__ = "whatsapp_webhook_deliveries"
+    # Índice de data para o expurgo diário de retenção (purge_expired_logs_task).
+    __table_args__ = (Index("ix_whatsapp_webhook_deliveries_created_at", "created_at"),)
 
     workspace_id: Mapped[uuid.UUID] = mapped_column(
         Uuid(as_uuid=True),

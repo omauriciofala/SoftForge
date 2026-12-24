@@ -2,7 +2,7 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Integer, String, Text, Uuid
+from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Index, Integer, String, Text, Uuid
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.core.database import Base
@@ -44,6 +44,8 @@ class SystemIncident(Base):
     """Registro de incidente técnico capturado pelo Flight Recorder (erros 500 ou requisições lentas >1s)."""
 
     __tablename__ = "system_incidents"
+    # Índice de data para o expurgo diário de retenção (purge_expired_logs_task).
+    __table_args__ = (Index("ix_system_incidents_created_at", "created_at"),)
 
     incident_id: Mapped[str] = mapped_column(String(32), unique=True, index=True, nullable=False)
     request_id: Mapped[str | None] = mapped_column(String(64), index=True, nullable=True)

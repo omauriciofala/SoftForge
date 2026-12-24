@@ -38,6 +38,11 @@ Every change in SoftForge must adhere to these 4 principles:
   ```bash
   python tools/scripts/verify.py
   ```
+- **Intermediate checks while iterating (only affected scopes from the Git diff, auto-fallback to full):**
+  ```bash
+  python3 tools/scripts/verify.py --mode smart
+  ```
+  The full run remains mandatory before `submit`.
 - **Backend Tests (Pytest with in-memory SQLite):**
   ```bash
   cd apps/api && python -m pytest -v

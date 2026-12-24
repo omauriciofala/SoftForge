@@ -155,6 +155,7 @@ import {
 } from "@/features/conversa_favorites/conversaFavoritesApi";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
 import { cn } from "@/lib/utils";
+import { GROUP_POLL_TAIL_LIMIT, mergeGroupMessagesTail } from "./groupMessagesTail";
 
 // customShellLayout: true (definido em ./meta.ts)
 export { FEATURE_META } from "./meta";
@@ -1368,6 +1369,8 @@ export const ConversaGroupsView: React.FC<ConversaGroupsViewProps> = ({
   );
 
   const [messages, setMessages] = useState<ConversaGroupMessageItem[]>([]);
+  const messagesRef = useRef<ConversaGroupMessageItem[]>(messages);
+  messagesRef.current = messages;
   const [pendingMessages, setPendingMessages] = useState<ConversaGroupMessageItem[]>([]);
   const [messageInfoTarget, setMessageInfoTarget] = useState<ConversaGroupMessageItem | null>(null);
   const [participants, setParticipants] = useState<GroupMentionParticipant[]>([]);
@@ -1645,14 +1648,18 @@ export const ConversaGroupsView: React.FC<ConversaGroupsViewProps> = ({
       if (!activeWorkspace) return;
       if (!opts?.silent) setLoadingMessages(true);
       try {
+        // Polling silencioso busca só a cauda recente; carga inicial e forçada trazem o histórico todo.
+        const tailOnly = Boolean(opts?.silent && !opts?.force && messagesRef.current.length > 0);
         const res = await AXIOS_INSTANCE.get<ConversaGroupMessageItem[]>(
-          `/api/v1/workspaces/${activeWorkspace.id}/conversa/groups/${groupId}/messages`
+          `/api/v1/workspaces/${activeWorkspace.id}/conversa/groups/${groupId}/messages`,
+          tailOnly ? { params: { limit: GROUP_POLL_TAIL_LIMIT } } : undefined
         );
         if (selectedGroupIdRef.current !== groupId) return;
-        const nextSig = buildGroupMessagesSignature(res.data);
+        const nextItems = tailOnly ? mergeGroupMessagesTail(messagesRef.current, res.data) : res.data;
+        const nextSig = buildGroupMessagesSignature(nextItems);
         if (opts?.force || nextSig !== messagesSigRef.current) {
           messagesSigRef.current = nextSig;
-          setMessages(res.data);
+          setMessages(nextItems);
         }
       } catch (err) {
         console.error("Erro ao carregar mensagens do grupo:", err);

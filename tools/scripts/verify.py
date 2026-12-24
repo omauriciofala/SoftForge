@@ -1154,24 +1154,30 @@ def main(argv: list[str] | None = None) -> None:
 
         return branch_ok
 
+    def _run_frontend_checks() -> bool:
+        checks_ok = True
+        if not run_step(
+            "Frontend Typecheck",
+            ["npx", "tsc", "--noEmit", "--incremental", "--tsBuildInfoFile", str(_TSC_BUILDINFO_FILE)],
+            cwd=web_dir,
+        ):
+            checks_ok = False
+        if not run_step(
+            "Frontend Linter (ESLint)",
+            ["npm", "run", "lint", "--", "--cache", "--cache-location", str(_ESLINT_CACHE_FILE)],
+            cwd=web_dir,
+        ):
+            checks_ok = False
+        return checks_ok
+
     def _run_frontend_branch() -> bool:
         branch_ok = True
         if not (web_dir / "node_modules" / ".bin").exists():
             return True
 
-        if scope["run_frontend_checks"]:
-            if not run_step(
-                "Frontend Typecheck",
-                ["npx", "tsc", "--noEmit", "--incremental", "--tsBuildInfoFile", str(_TSC_BUILDINFO_FILE)],
-                cwd=web_dir,
-            ):
-                branch_ok = False
-            if not run_step(
-                "Frontend Linter (ESLint)",
-                ["npm", "run", "lint", "--", "--cache", "--cache-location", str(_ESLINT_CACHE_FILE)],
-                cwd=web_dir,
-            ):
-                branch_ok = False
+        # Typecheck + ESLint rodam em paralelo ao Vitest (caminho crítico do verify — ZQW-9ZT).
+        checks_pool = ThreadPoolExecutor(max_workers=1)
+        fut_checks = checks_pool.submit(_run_frontend_checks) if scope["run_frontend_checks"] else None
 
         run_vitest = scope["run_frontend_full"] or bool(scope["frontend_targets"])
         vitest_targets: list[str] = []
@@ -1189,6 +1195,9 @@ def main(argv: list[str] | None = None) -> None:
             if not run_step("Frontend Tests (Vitest)", vitest_cmd, cwd=web_dir):
                 branch_ok = False
 
+        if fut_checks is not None and not fut_checks.result():
+            branch_ok = False
+        checks_pool.shutdown(wait=True)
         return branch_ok
 
     if parallel_branches:

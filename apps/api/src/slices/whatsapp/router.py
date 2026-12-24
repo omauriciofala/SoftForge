@@ -519,7 +519,8 @@ async def get_whatsapp_avatar(
         full=full,
     )
     if not avatar:
-        return Response(status_code=status.HTTP_204_NO_CONTENT)
+        # Cache curto para "sem avatar": evita que o navegador consulte o gateway a cada render.
+        return Response(status_code=status.HTTP_204_NO_CONTENT, headers={"Cache-Control": "public, max-age=600"})
     media_bytes, content_type = avatar
     return Response(
         content=media_bytes,
