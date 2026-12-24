@@ -127,7 +127,7 @@ export function resolveCurrentDomainTarget(): string {
   if (typeof window !== "undefined" && window.location?.hostname) {
     const host = window.location.hostname.trim().toLowerCase();
     if (host && host !== "localhost" && host !== "127.0.0.1") {
-      return host.replace(/^dev-/, "");
+      return host.replace(/^dev2?[-.]/, "");
     }
   }
   return "sf.redepronta.com";

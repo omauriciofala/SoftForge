@@ -2248,7 +2248,8 @@ def _is_safe_dev_directory(
         if len(parts) != 4:
             return None
         dir_name = Path(norm).name
-        if not (dir_name.startswith("dev-") or dir_name.startswith("dev.")) or len(dir_name) <= 4:
+        min_len = 5 if dir_name.startswith(("dev2-", "dev2.")) else 4
+        if not dir_name.startswith(("dev-", "dev.", "dev2-", "dev2.")) or len(dir_name) <= min_len:
             return None
         return norm
 
@@ -2267,7 +2268,7 @@ def resolve_dev_cwd_for_task(
 ) -> str:
     """Resolve e valida o diretório DEV bloqueando caminhos de produção."""
     clean_domain = (domain_target or "sf.redepronta.com").strip().strip("/")
-    clean_domain = clean_domain.removeprefix("dev-") or "sf.redepronta.com"
+    clean_domain = re.sub(r"^dev2?[-.]", "", clean_domain) or "sf.redepronta.com"
     derived_cwd = f"/var/www/dev-{clean_domain}"
 
     safe_proj_dev = (
@@ -2341,8 +2342,8 @@ def _is_softforge_project_context(
             len(parts) == 4
             and parts[1] == "var"
             and parts[2] == "www"
-            and (Path(norm).name.startswith("dev-") or Path(norm).name.startswith("dev."))
-            and len(Path(norm).name) > 4
+            and Path(norm).name.startswith(("dev-", "dev.", "dev2-", "dev2."))
+            and len(Path(norm).name) > (5 if Path(norm).name.startswith(("dev2-", "dev2.")) else 4)
         )
     if is_dev_www and kind_norm in {"", "product", "project"}:
         return True
@@ -2431,7 +2432,7 @@ def build_execution_bootstrap_prompt(
 ) -> str:
     """Gera prompt enxuto de bootstrap para os CLIs agênticos no Momento 2."""
     code = (task.code or task.formatted_number or str(task.id)).strip().upper()
-    domain_clean = (task.domain_target or "sf.redepronta.com").strip().removeprefix("dev-")
+    domain_clean = re.sub(r"^dev2?[-.]", "", (task.domain_target or "sf.redepronta.com").strip())
 
     resolved_kind = project_kind if project_kind is not None else getattr(task, "project_kind", None)
     resolved_slug = project_slug if project_slug is not None else getattr(task, "project_slug", None)

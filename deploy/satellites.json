@@ -3,7 +3,7 @@
     {
       "slug": "carroz",
       "domain": "carroz.redepronta.com",
-      "dev_path": "/var/www/dev-carroz.redepronta.com",
+      "dev_path": "/var/www/dev2-carroz.redepronta.com",
       "prod_path": "/var/www/carroz.redepronta.com",
       "verify_cmd": "npm run typecheck && npm run lint && npm test && npm run build",
       "health_url": "https://carroz.redepronta.com/",

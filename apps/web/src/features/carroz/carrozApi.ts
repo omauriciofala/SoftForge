@@ -890,14 +890,15 @@ export function formatVehicleTitle(vehicle: {
 }
 
 export function getCarrozStorefrontUrl(hostname?: string): string {
-  const host =
+  const host = (
     typeof hostname === "string"
       ? hostname
       : typeof window !== "undefined"
         ? window.location.hostname
-        : "";
-  return host.toLowerCase().startsWith("dev-")
-    ? "https://dev-carroz.redepronta.com"
+        : ""
+  ).toLowerCase();
+  return host.startsWith("dev2-") || host.startsWith("dev-")
+    ? "https://dev2-carroz.redepronta.com"
     : "https://carroz.redepronta.com";
 }
 

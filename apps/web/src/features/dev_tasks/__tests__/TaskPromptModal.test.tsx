@@ -434,7 +434,7 @@ describe("<TaskPromptModal /> — Abas Prompt | Terminal (Nova Tarefa vs Ediçã
             ],
             allowed_cwds: [
               { path: "/var/www/dev-sf.redepronta.com", label: "SoftForge DEV" },
-              { path: "/var/www/dev-carroz.redepronta.com", label: "Carroz DEV" },
+              { path: "/var/www/dev2-carroz.redepronta.com", label: "Carroz DEV" },
             ],
           },
         } as never;
@@ -558,7 +558,7 @@ describe("<TaskPromptModal /> — Abas Prompt | Terminal (Nova Tarefa vs Ediçã
             },
             session_id: "sess-pers-99",
             agent_profile: "codex",
-            cwd: "/var/www/dev-carroz.redepronta.com",
+            cwd: "/var/www/dev2-carroz.redepronta.com",
             prompt_preview: "",
           },
         } as never;
@@ -627,7 +627,7 @@ describe("<TaskPromptModal /> — Abas Prompt | Terminal (Nova Tarefa vs Ediçã
         expect.objectContaining({
           agent_profile: "codex",
           persistent: true,
-          cwd: "/var/www/dev-carroz.redepronta.com",
+          cwd: "/var/www/dev2-carroz.redepronta.com",
           send_initial_prompt: false,
         })
       );

@@ -46,6 +46,8 @@ const DEV2_HYPHEN_HOSTS = new Set([
   "conversa.agy1.redepronta.com",
   "rdo.redepronta.com",
   "rdo.agy1.redepronta.com",
+  "carroz.redepronta.com",
+  "carroz.agy1.redepronta.com",
 ]);
 
 /**
