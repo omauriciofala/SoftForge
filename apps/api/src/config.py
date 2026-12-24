@@ -86,6 +86,9 @@ class Settings(BaseSettings):
     DATABASE_URL: str = (
         "postgresql+asyncpg://softforge:softforge_secret@localhost:5432/softforge_db"
     )
+    # Pool por processo (API e Worker). Rajadas de mídia esgotavam o padrão 5+10 (ZQW-9ZT).
+    DB_POOL_SIZE: int = 10
+    DB_MAX_OVERFLOW: int = 20
 
     # CORS & Frontend
     FRONTEND_URL: str = "http://localhost:5173"

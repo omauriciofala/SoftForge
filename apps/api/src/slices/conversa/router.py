@@ -905,9 +905,10 @@ async def get_group_messages_endpoint(
     membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.VIEWER))],
     session: Annotated[AsyncSession, Depends(get_db)],
     q: str | None = Query(default=None),
+    limit: int | None = Query(default=None, ge=1, le=1000, description="Retorna só as N mensagens mais recentes"),
 ) -> list[ConversaGroupMessageResponse]:
     _ = membership
-    items = await list_group_messages(session, workspace_id, group_id, q=q)
+    items = await list_group_messages(session, workspace_id, group_id, q=q, limit=limit)
     return [ConversaGroupMessageResponse.model_validate(m) for m in items]
 
 

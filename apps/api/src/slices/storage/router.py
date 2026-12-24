@@ -8,7 +8,7 @@ from fastapi.responses import FileResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.core.database import get_db
+from src.core.database import get_db, release_db_connection
 from src.core.errors import ForbiddenException, NotFoundException
 from src.core.ratelimit import check_rate_limit
 from src.slices.audit.service import log_audit_event
@@ -1318,7 +1318,9 @@ async def download_file(
     await _authorize_file_read(session, file, current_user)
     if not thumb:
         file = await ensure_file_local_hydrated(session, file, touch_access=True)
-    return build_efficient_file_response(request, file, thumb=thumb)
+    response = build_efficient_file_response(request, file, thumb=thumb)
+    await release_db_connection(session)
+    return response
 
 
 @router.get(
@@ -1343,7 +1345,9 @@ async def download_thumbnail(
             raise NotFoundException(message="Miniatura indisponível para este PDF.")
     elif not file.thumbnail_path and not (file.content_type or "").lower().startswith("image/"):
         raise NotFoundException(message="Miniatura indisponível para este arquivo.")
-    return build_efficient_file_response(request, file, thumb=True)
+    response = build_efficient_file_response(request, file, thumb=True)
+    await release_db_connection(session)
+    return response
 
 
 @router.post(

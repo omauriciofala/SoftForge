@@ -5180,3 +5180,41 @@ async def test_message_short_code_and_by_ref_resolution(client: AsyncClient):
 
 
 
+
+
+@pytest.mark.asyncio
+async def test_group_messages_limit_returns_latest_in_chronological_order(
+    client: AsyncClient,
+    db_session: AsyncSession,
+) -> None:
+    """`?limit=N` devolve só as N mensagens mais recentes, em ordem cronológica (polling e satélite — ZQW-9ZT)."""
+    from datetime import UTC, datetime, timedelta
+
+    from src.slices.conversa.models import ConversaWhatsAppGroup, ConversaWhatsAppGroupMessage
+
+    ws_id, headers = await _setup_workspace(client, prefix="grp-limit")
+    ws_uuid = uuid.UUID(ws_id)
+    grp = ConversaWhatsAppGroup(workspace_id=ws_uuid, group_jid="120363000111222@g.us", instance_name="i", subject="G")
+    db_session.add(grp)
+    await db_session.flush()
+    base = datetime.now(UTC) - timedelta(hours=1)
+    for i in range(5):
+        db_session.add(
+            ConversaWhatsAppGroupMessage(
+                workspace_id=ws_uuid,
+                group_id=grp.id,
+                sender_jid="1@s.whatsapp.net",
+                sender_name="A",
+                body=f"m{i}",
+                created_at=base + timedelta(minutes=i),
+            )
+        )
+    await db_session.commit()
+
+    url = f"/api/v1/workspaces/{ws_id}/conversa/groups/{grp.id}/messages"
+    full = await client.get(url, headers=headers)
+    assert [m["body"] for m in full.json()] == ["m0", "m1", "m2", "m3", "m4"]
+    tail = await client.get(url, params={"limit": 2}, headers=headers)
+    assert tail.status_code == 200
+    assert [m["body"] for m in tail.json()] == ["m3", "m4"]
+    assert (await client.get(url, params={"limit": 0}, headers=headers)).status_code == 422

@@ -338,15 +338,14 @@ async def listar_fotos_obra(
 
     orig_rows = (
         await session.execute(
-            select(
-                func.coalesce(RdoEvidencia.origem, "whatsapp"),
-                func.count(RdoEvidencia.id),
-            )
+            # Agrupa pela coluna pura: coalesce com literal vira dois parâmetros ($1/$3) e o
+            # Postgres rejeita o GROUP BY (ProgrammingError). O nulo vira "whatsapp" abaixo.
+            select(RdoEvidencia.origem, func.count(RdoEvidencia.id))
             .where(
                 RdoEvidencia.obra_id == obra_id,
                 RdoEvidencia.excluida.is_(bool(lixeira)),
             )
-            .group_by(func.coalesce(RdoEvidencia.origem, "whatsapp"))
+            .group_by(RdoEvidencia.origem)
         )
     ).all()
     contagem_origens: dict[str, int] = {"upload": 0, "whatsapp": 0, "evolution_go": 0}
