@@ -127,8 +127,13 @@ describe("api-client interceptors & customInstance", () => {
     expect(result).toEqual({ status: "healthy" });
   });
 
-  it("isDevelopmentEnvironment detecta ambientes dev-* e localhost e desativa em produção", () => {
+  it("isDevelopmentEnvironment detecta ambientes dev-*, dev2-* e localhost e desativa em produção", () => {
     expect(isDevelopmentEnvironment("dev-sf.redepronta.com")).toBe(true);
+    expect(isDevelopmentEnvironment("dev2-sf.redepronta.com")).toBe(true);
+    expect(isDevelopmentEnvironment("dev2-sf.agy1.redepronta.com")).toBe(true);
+    expect(isDevelopmentEnvironment("dev2-skills.redepronta.com")).toBe(true);
+    expect(isDevelopmentEnvironment("dev2-docs.redepronta.com")).toBe(true);
+    expect(isDevelopmentEnvironment("dev2.valedasmesas.com")).toBe(true);
     expect(isDevelopmentEnvironment("dev-sf.agy1.redepronta.com")).toBe(true);
     expect(isDevelopmentEnvironment("dev.redepronta.com")).toBe(true);
     expect(isDevelopmentEnvironment("localhost")).toBe(true);
@@ -137,15 +142,15 @@ describe("api-client interceptors & customInstance", () => {
     expect(isDevelopmentEnvironment("sf.agy1.redepronta.com")).toBe(false);
   });
 
-  it("resolveDevelopmentEnvironmentUrl gera https://dev-<host> em produção, aceita override e retorna null em dev/localhost", () => {
+  it("resolveDevelopmentEnvironmentUrl gera https://dev2-<host> para 2ª Geração e https://dev-<host> genérico, aceita override e retorna null em dev/dev2/localhost", () => {
     expect(resolveDevelopmentEnvironmentUrl("sf.redepronta.com", "https:")).toBe(
-      "https://dev-sf.redepronta.com"
+      "https://dev2-sf.redepronta.com"
     );
     expect(resolveDevelopmentEnvironmentUrl("www.exemplo.com", "https:")).toBe(
       "https://dev-exemplo.com"
     );
     expect(resolveDevelopmentEnvironmentUrl("sf.redepronta.com", "http:")).toBe(
-      "http://dev-sf.redepronta.com"
+      "http://dev2-sf.redepronta.com"
     );
     expect(
       resolveDevelopmentEnvironmentUrl(
@@ -154,6 +159,9 @@ describe("api-client interceptors & customInstance", () => {
         "https://staging.exemplo.com/"
       )
     ).toBe("https://staging.exemplo.com");
+    expect(
+      resolveDevelopmentEnvironmentUrl("dev2-sf.redepronta.com", "https:")
+    ).toBeNull();
     expect(
       resolveDevelopmentEnvironmentUrl("dev-sf.redepronta.com", "https:")
     ).toBeNull();

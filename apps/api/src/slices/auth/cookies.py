@@ -84,12 +84,13 @@ def is_secure_request(request: Request) -> bool:
 
 
 def use_dev_cookie_names(request: Request) -> bool:
-    """Isola nomes de cookies fora de produção quando em subdomínio compartilhado ou host dev-*."""
+    """Isola nomes de cookies fora de produção quando em subdomínio compartilhado ou host dev/dev2."""
     if settings.is_production:
         return False
+    host = extract_request_host(request)
     return (
         resolve_auth_cookie_domain(request) is not None
-        or extract_request_host(request).startswith("dev-")
+        or host.startswith(("dev-", "dev2-", "dev.", "dev2."))
     )
 
 

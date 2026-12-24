@@ -371,7 +371,11 @@ if [[ "${DOMAIN}" != "${SOFTFORGE_DOMAIN}" ]]; then
   exit 1
 fi
 
-DEV_DIR="${WWW_ROOT}/dev-${DOMAIN}"
+if [[ -d "${WWW_ROOT}/dev2-${DOMAIN}" && ! -L "${WWW_ROOT}/dev2-${DOMAIN}" ]]; then
+  DEV_DIR="${WWW_ROOT}/dev2-${DOMAIN}"
+else
+  DEV_DIR="${WWW_ROOT}/dev-${DOMAIN}"
+fi
 PROD_DIR="${WWW_ROOT}/${DOMAIN}"
 SATELLITES_MANIFEST="${SATELLITES_MANIFEST:-${DEV_DIR}/deploy/satellites.json}"
 

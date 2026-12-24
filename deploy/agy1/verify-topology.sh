@@ -232,21 +232,21 @@ else:
     if (services.get("worker") or {}).get("build", {}).get("target") != "prod":
         print("worker em staging deve usar target prod", file=sys.stderr)
         sys.exit(1)
-    if "/app/web_dist" in vol_targets:
-        print("Staging prod-spa NÃO deve montar /app/web_dist do host", file=sys.stderr)
+    if "/app/web_dist" not in vol_targets:
+        print("Staging prod-spa deve montar ./apps/web/dist:/app/web_dist:ro (ADR-0024)", file=sys.stderr)
         sys.exit(1)
     if "/app" in vol_targets:
         print("Staging prod-spa NÃO deve fazer bind mount de código em /app", file=sys.stderr)
         sys.exit(1)
     actual_repo_root = api_env.get("REPO_ROOT")
-    if str(actual_repo_root or "") != "/var/repo/dev-sf.redepronta.com":
+    if str(actual_repo_root or "") != "/var/repo/dev2-sf.redepronta.com":
         print(f"REPO_ROOT inesperado em staging: {actual_repo_root!r}", file=sys.stderr)
         sys.exit(1)
     if "/var/repo" in vol_sources:
         print("Staging NÃO deve montar /var/repo raiz inteiro", file=sys.stderr)
         sys.exit(1)
-    if "/var/repo/dev-sf.redepronta.com" not in vol_sources:
-        print("Staging deve montar apenas /var/repo/dev-sf.redepronta.com escopado", file=sys.stderr)
+    if "/var/repo/dev2-sf.redepronta.com" not in vol_sources:
+        print("Staging deve montar apenas /var/repo/dev2-sf.redepronta.com escopado", file=sys.stderr)
         sys.exit(1)
     if "postgres" in services:
         print("softforge-dev-postgres vazou para o perfil padrão de staging", file=sys.stderr)
@@ -298,7 +298,7 @@ validate_compose_template \
   ".env.prod.example" \
   "3011" \
   "prod-spa" \
-  "/var/repo/dev-sf.redepronta.com/uploads"
+  "/var/repo/dev2-sf.redepronta.com/uploads"
 
 # 2. Garantir que arquivos reais com segredos ficam ignorados e fora do índice Git
 for secret_file in ".env" ".env.prod" ".env.sandbox" "docker-compose.agy1.yml"; do

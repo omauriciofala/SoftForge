@@ -111,7 +111,7 @@ describe("HomeDevEnvironmentLink — Atalho 'Desenvolvimento' na sidebar do App 
 
     const devLink = within(sidebarAside).getByTestId("sidebar-dev-environment-link");
     expect(devLink).toHaveTextContent("Desenvolvimento");
-    expect(devLink.getAttribute("href")).toBe("https://dev-sf.redepronta.com");
+    expect(devLink.getAttribute("href")).toBe("https://dev2-sf.redepronta.com");
     expect(devLink.getAttribute("target")).toBe("_blank");
     expect(devLink.getAttribute("rel")).toBe("noopener noreferrer");
 
@@ -124,7 +124,7 @@ describe("HomeDevEnvironmentLink — Atalho 'Desenvolvimento' na sidebar do App 
       within(sidebarAside).queryAllByTestId("primary-sidebar-section-label")
     ).toHaveLength(0);
     const collapsedLink = within(sidebarAside).getByTestId("sidebar-dev-environment-link");
-    expect(collapsedLink.getAttribute("href")).toBe("https://dev-sf.redepronta.com");
+    expect(collapsedLink.getAttribute("href")).toBe("https://dev2-sf.redepronta.com");
     expect(collapsedLink.getAttribute("target")).toBe("_blank");
     expect(collapsedLink.getAttribute("rel")).toBe("noopener noreferrer");
     expect(collapsedLink.getAttribute("aria-label")).toBe("Desenvolvimento");
@@ -172,7 +172,7 @@ describe("HomeDevEnvironmentLink — Atalho 'Desenvolvimento' na sidebar do App 
   it("oculta o atalho 'Desenvolvimento' quando já está em dev-* ou localhost", () => {
     window.history.replaceState(null, "", "/home/inicio");
 
-    mockHostname = "dev-sf.redepronta.com";
+    mockHostname = "dev2-sf.redepronta.com";
     const { unmount } = render(
       <RouterProvider>
         <DashboardLayout />

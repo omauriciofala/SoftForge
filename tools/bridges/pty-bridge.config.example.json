@@ -2,7 +2,7 @@
   "host": "127.0.0.1",
   "hosts": ["127.0.0.1", "172.18.0.1"],
   "port": 9129,
-  "default_cwd": "/var/www/dev-sf.redepronta.com",
+  "default_cwd": "/var/www/dev2-sf.redepronta.com",
   "api_container": "softforge-prod-api",
   "dev_api_container": "softforge-dev-api",
   "prod_postgres_container": "softforge-prod-postgres",
@@ -11,7 +11,7 @@
   "mcp_url": "https://sf.redepronta.com/api/v1/mcp",
   "extra_path": "/usr/local/bin",
   "allowed_cwds": {
-    "/var/www/dev-sf.redepronta.com": "SoftForge — DEV (/var/www/dev-sf.redepronta.com)",
+    "/var/www/dev2-sf.redepronta.com": "SoftForge — DEV2 (/var/www/dev2-sf.redepronta.com)",
     "/var/www/sf.redepronta.com": "SoftForge — PROD (/var/www/sf.redepronta.com)"
   },
   "allowed_autonomous_cwds": [],

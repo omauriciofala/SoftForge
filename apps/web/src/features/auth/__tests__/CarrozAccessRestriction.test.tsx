@@ -170,6 +170,9 @@ describe("AuthenticatedShell — Bloqueio de acesso ao SoftForge para contas exc
     };
 
     try {
+      setHost("dev2-sf.redepronta.com", "https:");
+      expect(resolveCarrozOriginFromWindow()).toBe("https://dev-carroz.redepronta.com");
+
       setHost("dev-sf.redepronta.com", "https:");
       expect(resolveCarrozOriginFromWindow()).toBe("https://dev-carroz.redepronta.com");
 

@@ -108,15 +108,14 @@ fi
 
 if [[ "${WITH_DEV}" -eq 1 ]]; then
   DEV_HOSTS=(
-    "dev-sf.redepronta.com"
-    "dev-sf.agy1.redepronta.com"
-    "dev-skills.redepronta.com"
-    "dev-skills.agy1.redepronta.com"
-    "dev-docs.agy1.redepronta.com"
+    "dev2-sf.redepronta.com"
+    "dev2-sf.agy1.redepronta.com"
+    "dev2-skills.redepronta.com"
+    "dev2-skills.agy1.redepronta.com"
+    "dev2-docs.redepronta.com"
+    "dev2-docs.agy1.redepronta.com"
   )
-  OPTIONAL_DEV_DNS_HOSTS=(
-    "dev-docs.redepronta.com"
-  )
+  OPTIONAL_DEV_DNS_HOSTS=()
   for host in "${DEV_HOSTS[@]}"; do
     check_https_no_proxy "https://${host}/"
   done
@@ -127,7 +126,7 @@ if [[ "${WITH_DEV}" -eq 1 ]]; then
       echo "[AVISO] DNS ainda não propagado para ${host} (criar registro A -> 212.56.43.46 na Cloudflare)"
     fi
   done
-  check_health_no_proxy "https://dev-sf.redepronta.com/health"
+  check_health_no_proxy "https://dev2-sf.redepronta.com/health"
 else
   running_dev="$(docker ps --filter 'name=^/softforge-dev-' --format '{{.Names}}' || true)"
   if [[ -z "${running_dev}" ]]; then

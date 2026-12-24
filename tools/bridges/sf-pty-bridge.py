@@ -436,7 +436,7 @@ def _resolve_safe_cwd(
         len(parts) == 4
         and parts[1] == "var"
         and parts[2] == "www"
-        and (norm_path.name.startswith("dev-") or norm_path.name.startswith("dev."))
+        and norm_path.name.startswith(("dev-", "dev.", "dev2-", "dev2."))
         and len(norm_path.name) > 4
     )
     is_allowed_autonomous = is_dev_www or (norm in ALLOWED_AUTONOMOUS_CWDS)
