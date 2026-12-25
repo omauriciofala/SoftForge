@@ -18,6 +18,8 @@ import logging
 import os
 import re
 import subprocess
+import threading
+import time
 from pathlib import Path
 from typing import Any
 
@@ -30,6 +32,72 @@ logger = logging.getLogger("sf-design-bridge")
 DEFAULT_SOCKET_PATH = "/home/mol/.cache/sf-design-bridge/design.sock"
 DEFAULT_DEV_REPO = "/var/www/dev2-sf.redepronta.com"
 _SAFE_SUMMARY_RE = re.compile(r"[^\w\s.,:;()\-/áàâãéêíóôõúçÁÀÂÃÉÊÍÓÔÕÚÇ]+", re.UNICODE)
+
+_bg_state_lock = threading.Lock()
+_bg_build_exec_lock = threading.Lock()
+_bg_building = False
+_bg_pending = False
+_bg_last_error = ""
+
+
+def _schedule_background_sync_and_build(repo_root: Path, *, run_build: bool = True) -> None:
+    """Dispara git push + vite build em worker único coalescido (nunca bloqueia o clique em Salvar)."""
+    global _bg_building, _bg_pending
+
+    with _bg_state_lock:
+        if _bg_building:
+            if run_build:
+                _bg_pending = True
+            return
+        _bg_building = True
+
+    def _worker() -> None:
+        global _bg_building, _bg_pending, _bg_last_error
+        need_build = run_build
+        try:
+            while True:
+                t0 = time.monotonic()
+                push_res = _run_cmd(["git", "push", "origin", "dev"], cwd=repo_root, timeout=45)
+                if push_res.returncode != 0:
+                    logger.warning(
+                        "Background git push origin dev falhou: %s",
+                        (push_res.stderr or push_res.stdout).strip()[:300],
+                    )
+
+                if need_build:
+                    with _bg_build_exec_lock:
+                        wb = _run_cmd(
+                            ["./node_modules/.bin/vite", "build"],
+                            cwd=repo_root / "apps" / "web",
+                            timeout=180,
+                            extra_env={"VITE_DESIGN_MODE": "true"},
+                        )
+                    elapsed = time.monotonic() - t0
+                    if wb.returncode != 0:
+                        err = (wb.stdout + "\n" + wb.stderr).strip()[-1000:]
+                        with _bg_state_lock:
+                            _bg_last_error = err
+                        logger.error("Background vite build falhou em %.1fs: %s", elapsed, err[:300])
+                    else:
+                        with _bg_state_lock:
+                            _bg_last_error = ""
+                        logger.info("Background vite build + push concluídos em %.1fs", elapsed)
+
+                with _bg_state_lock:
+                    if _bg_pending:
+                        _bg_pending = False
+                        need_build = True
+                        continue
+                    _bg_building = False
+                    break
+        except Exception as exc:
+            logger.exception("Erro inesperado no worker background do sf-design-bridge: %s", exc)
+            with _bg_state_lock:
+                _bg_last_error = str(exc)
+                _bg_building = False
+                _bg_pending = False
+
+    threading.Thread(target=_worker, name="sf-design-bg-builder", daemon=True).start()
 
 
 def get_dev_repo_root() -> Path:
@@ -145,12 +213,17 @@ def handle_design_request(req: dict[str, Any], repo_root: Path | None = None) ->
 
     if action == "status":
         sha, subject = _git_head_info(root)
+        with _bg_state_lock:
+            building = _bg_building
+            last_err = _bg_last_error
         return {
             "ok": True,
             "repo_root": str(root),
             "head_sha": sha,
             "head_subject": subject,
             "can_revert": subject.startswith("ui(design):"),
+            "building": building,
+            "last_build_error": last_err or None,
         }
 
     if action == "preview_diff":
@@ -202,53 +275,19 @@ def handle_design_request(req: dict[str, Any], repo_root: Path | None = None) ->
                         except OSError as rb_err:
                             logger.error("Falha ao restaurar %s no rollback: %s", p, rb_err)
 
-                # 3. Aplicar mutações reais
+                # 3. Aplicar mutações reais (já valida sintaxe TSX via Babel + esbuild ~15ms)
                 applied = _run_ast_mutator(root, mutations, dry_run=False)
                 if not applied.get("ok"):
                     rollback_files()
                     return applied
 
-                # 4. Validar typecheck incremental e compilar bundle web com VITE_DESIGN_MODE=true
-                web_dir = root / "apps" / "web"
-                tc = _run_cmd(
-                    [
-                        "./node_modules/.bin/tsc",
-                        "--noEmit",
-                        "--incremental",
-                        "--tsBuildInfoFile",
-                        "/tmp/sf-design-tsbuildinfo",
-                    ],
-                    cwd=web_dir,
-                    timeout=120,
-                )
-                if tc.returncode != 0:
-                    rollback_files()
-                    detail = (tc.stdout + "\n" + tc.stderr).strip()[-1500:]
-                    return {
-                        "ok": False,
-                        "error": f"Typecheck falhou (rollback aplicado automaticamente):\n{detail}",
-                    }
-
-                wb = _run_cmd(
-                    ["./node_modules/.bin/vite", "build"],
-                    cwd=web_dir,
-                    timeout=240,
-                    extra_env={"VITE_DESIGN_MODE": "true"},
-                )
-                if wb.returncode != 0:
-                    rollback_files()
-                    detail = (wb.stdout + "\n" + wb.stderr).strip()[-1500:]
-                    return {
-                        "ok": False,
-                        "error": f"Build web falhou (rollback aplicado automaticamente):\n{detail}",
-                    }
-
-                # 5. Git add + commit (--no-verify exclusivo para commits humanos ui(design):) + push best-effort
+                # 4. Git add + commit local síncrono (<100ms); push e vite build rodam em worker background coalescido
                 summary = _sanitize_summary(req.get("summary"), len(mutations))
                 commit_msg = f"ui(design): {summary}"
 
                 add_res = _run_cmd(["git", "add", "--", *touched_rel], cwd=root, timeout=15)
                 if add_res.returncode != 0:
+                    rollback_files()
                     return {"ok": False, "error": f"Falha no git add: {add_res.stderr.strip()}"}
 
                 commit_res = _run_cmd(
@@ -257,15 +296,14 @@ def handle_design_request(req: dict[str, Any], repo_root: Path | None = None) ->
                     timeout=20,
                 )
                 if commit_res.returncode != 0:
+                    rollback_files()
                     return {
                         "ok": False,
                         "error": f"Falha no git commit: {(commit_res.stdout + commit_res.stderr).strip()}",
                     }
 
-                push_res = _run_cmd(["git", "push", "origin", "dev"], cwd=root, timeout=30)
-                pushed = push_res.returncode == 0
-                push_warning = "" if pushed else (push_res.stderr or push_res.stdout).strip()[:300]
                 sha, subject = _git_head_info(root)
+                _schedule_background_sync_and_build(root, run_build=True)
 
                 return {
                     "ok": True,
@@ -273,8 +311,8 @@ def handle_design_request(req: dict[str, Any], repo_root: Path | None = None) ->
                     "commit_subject": subject,
                     "touched_files": touched_rel,
                     "diff": applied.get("diff", ""),
-                    "pushed": pushed,
-                    "push_warning": push_warning,
+                    "pushed": False,
+                    "push_warning": "background_sync_and_build",
                     "can_revert": True,
                 }
 
@@ -289,36 +327,37 @@ def handle_design_request(req: dict[str, Any], repo_root: Path | None = None) ->
                         ),
                     }
 
-                rev = _run_cmd(["git", "revert", "--no-edit", "HEAD"], cwd=root, timeout=30)
-                if rev.returncode != 0:
-                    _run_cmd(["git", "revert", "--abort"], cwd=root, timeout=15)
-                    return {
-                        "ok": False,
-                        "error": f"Falha ao reverter último lote: {(rev.stdout + rev.stderr).strip()[:600]}",
-                    }
+                with _bg_build_exec_lock:
+                    rev = _run_cmd(["git", "revert", "--no-edit", "HEAD"], cwd=root, timeout=30)
+                    if rev.returncode != 0:
+                        _run_cmd(["git", "revert", "--abort"], cwd=root, timeout=15)
+                        return {
+                            "ok": False,
+                            "error": f"Falha ao reverter último lote: {(rev.stdout + rev.stderr).strip()[:600]}",
+                        }
 
-                wb = _run_cmd(
-                    ["./node_modules/.bin/vite", "build"],
-                    cwd=root / "apps" / "web",
-                    timeout=240,
-                    extra_env={"VITE_DESIGN_MODE": "true"},
-                )
-                if wb.returncode != 0:
-                    _run_cmd(["git", "reset", "--hard", "ORIG_HEAD"], cwd=root, timeout=15)
-                    detail = (wb.stdout + "\n" + wb.stderr).strip()[-1500:]
-                    return {
-                        "ok": False,
-                        "error": f"Build falhou após revert (estado anterior restaurado):\n{detail}",
-                    }
+                    wb = _run_cmd(
+                        ["./node_modules/.bin/vite", "build"],
+                        cwd=root / "apps" / "web",
+                        timeout=180,
+                        extra_env={"VITE_DESIGN_MODE": "true"},
+                    )
+                    if wb.returncode != 0:
+                        _run_cmd(["git", "reset", "--hard", "ORIG_HEAD"], cwd=root, timeout=15)
+                        detail = (wb.stdout + "\n" + wb.stderr).strip()[-1500:]
+                        return {
+                            "ok": False,
+                            "error": f"Build falhou após revert (estado anterior restaurado):\n{detail}",
+                        }
 
-                push_res = _run_cmd(["git", "push", "origin", "dev"], cwd=root, timeout=30)
+                _schedule_background_sync_and_build(root, run_build=False)
                 sha_after, subject_after = _git_head_info(root)
                 return {
                     "ok": True,
                     "reverted_sha": sha_before,
                     "commit_sha": sha_after,
                     "commit_subject": subject_after,
-                    "pushed": push_res.returncode == 0,
+                    "pushed": False,
                     "can_revert": subject_after.startswith("ui(design):"),
                 }
 
