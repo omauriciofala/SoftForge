@@ -17,6 +17,7 @@ from src.core.security import get_password_hash
 from src.slices.auth.models import User
 from src.slices.rdo.calc_service import evidencia_media_urls
 from src.slices.rdo.deps import RdoActorContext
+from src.slices.rdo.diario_service import get_diario
 from src.slices.rdo.fotos_service import obter_midia_evidencia
 from src.slices.rdo.midia_nuvem import carregar_tiers_evidencias
 from src.slices.rdo.models import RdoEvidencia, RdoObra
@@ -113,6 +114,12 @@ async def test_rdo_cloud_only_miniatura_local_e_original_reidratado(
         # Selo de nuvem: o payload da evidência informa que o original está só no Drive
         tiers = await carregar_tiers_evidencias(db_session, [ev])
         assert evidencia_media_urls(ev, tiers)["storage_tier"] == "cloud_only"
+        # Diário (seções Lançamento e Fusão): miniatura pela rota da evidência e selo de nuvem
+        diario = await get_diario(db_session, ws.id, obra.id, "2026-10-06")
+        ev_dia = next(e for e in diario.evidencias_lancamento + diario.evidencias_fusao if e.id == ev.id)
+        assert ev_dia.thumb_url == f"/api/v1/rdo/evidencias/{ev.id}/media?thumb=1"
+        assert ev_dia.media_url == f"/api/v1/rdo/evidencias/{ev.id}/media"
+        assert ev_dia.storage_tier == "cloud_only"
 
         # 2. Original: traz do Drive e renova a contagem
         res_o = await obter_midia_evidencia(db_session, ctx, ev.id, thumb=False)
