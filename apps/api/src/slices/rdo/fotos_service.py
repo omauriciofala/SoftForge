@@ -43,6 +43,7 @@ from src.slices.rdo.mesa_service import (
     verificar_foto_bloqueada_por_reprovacao,
 )
 from src.slices.rdo.models import RdoEvidencia, RdoProjetoElemento
+from src.slices.storage.cloud_tier import ensure_file_local_hydrated
 from src.slices.storage.core_io import get_local_storage_root
 from src.slices.storage.models import StoredFile
 from src.slices.storage.module_hub import ingest_or_link_module_file
@@ -446,7 +447,20 @@ async def obter_midia_evidencia(
 
     root = get_local_storage_root()
     target = (root / stored.storage_path.lstrip("/")).resolve()
-    if not target.is_relative_to(root) or not target.is_file():
+    if not target.is_relative_to(root):
+        raise NotFoundException(message="Arquivo físico da evidência não encontrado no disco.")
+    thumb_local: Path | None = None
+    if thumb and stored.thumbnail_path:
+        cand_t = (root / stored.thumbnail_path.lstrip("/")).resolve()
+        if cand_t.is_relative_to(root) and cand_t.is_file():
+            thumb_local = cand_t
+    if not thumb:
+        # Original é uso (ADR-0022): traz do Drive se `cloud_only` e renova a contagem dos 60 dias
+        stored = await ensure_file_local_hydrated(session, stored, touch_access=True)
+    elif thumb_local is None and not target.is_file():
+        # Miniatura nunca dispara download do Drive
+        raise NotFoundException(message="Miniatura da evidência indisponível.")
+    if (not thumb or thumb_local is None) and not target.is_file():
         raise NotFoundException(message="Arquivo físico da evidência não encontrado no disco.")
 
     sha_key = stored.checksum_sha256 or ev.checksum_sha256 or ev.hash_md5 or str(ev.id)
@@ -477,18 +491,16 @@ async def obter_midia_evidencia(
         }
 
     # Miniatura sob demanda (ou do thumbnail_path se já gerado) via Pillow
-    if stored.thumbnail_path:
-        thumb_path = (root / stored.thumbnail_path.lstrip("/")).resolve()
-        if thumb_path.is_relative_to(root) and thumb_path.is_file():
-            ct_t = "image/webp" if thumb_path.suffix.lower() == ".webp" else "image/jpeg"
-            return {
-                "not_modified": False,
-                "etag": etag,
-                "cache_control": cache_control,
-                "content": thumb_path.read_bytes(),
-                "media_type": ct_t,
-                "filename": thumb_path.name,
-            }
+    if thumb_local is not None:
+        ct_t = "image/webp" if thumb_local.suffix.lower() == ".webp" else "image/jpeg"
+        return {
+            "not_modified": False,
+            "etag": etag,
+            "cache_control": cache_control,
+            "content": thumb_local.read_bytes(),
+            "media_type": ct_t,
+            "filename": thumb_local.name,
+        }
 
     try:
         with PILImage.open(target) as raw_img:
