@@ -92,6 +92,7 @@ from src.slices.rdo.schemas import (
     RdoUsuarioUpdate,
     RdoWhatsappGrupoOption,
 )
+from src.slices.rdo.trecho_sync import propagar_bobina
 from src.slices.whatsapp.models import WhatsAppConversation, WhatsAppInstance
 from src.slices.workspaces.models import WorkspaceMember, WorkspaceRole
 
@@ -2360,6 +2361,7 @@ async def update_lote_cabo(
     if item is None:
         raise NotFoundException(message="Lote/bobina de cabo não encontrado.")
 
+    lote_antigo = item.lote
     fields = body.model_fields_set
     if "lote" in fields and body.lote is not None:
         novo_lote = _clean_req_str(body.lote, "lote")
@@ -2399,6 +2401,8 @@ async def update_lote_cabo(
         item.ativo = body.ativo
 
     await session.flush()
+    if fields & {"lote", "tipo_cabo_id"}:
+        await propagar_bobina(session, item, lote_antigo=lote_antigo)
 
     tipo_nome: str | None = None
     if item.tipo_cabo_id is not None:

@@ -575,4 +575,5 @@ async def upload_evidencia_prestador(
         prestador_profile_id=profile_id,
         incluir_relatorio=True,
         origem="upload",
+        atualizar_trecho=False,
     )
