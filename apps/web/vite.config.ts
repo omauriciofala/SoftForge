@@ -6,10 +6,18 @@ export default defineConfig(({ mode }) => {
   const envDir = path.resolve(__dirname, "../../");
   const env = loadEnv(mode, envDir, "");
   const targetApi = env.VITE_API_BASE_URL || "http://127.0.0.1:8002";
+  const rawDesignFlag = String(
+    process.env.VITE_DESIGN_MODE ?? env.VITE_DESIGN_MODE ?? ""
+  )
+    .trim()
+    .toLowerCase();
+  const isDevWorkspaceDir = /^dev2?[-.]/i.test(path.basename(envDir));
   const isDesignMode =
-    String(process.env.VITE_DESIGN_MODE ?? env.VITE_DESIGN_MODE ?? "")
-      .trim()
-      .toLowerCase() === "true";
+    rawDesignFlag === "true"
+      ? true
+      : rawDesignFlag === "false"
+        ? false
+        : isDevWorkspaceDir;
 
   return {
     plugins: [
