@@ -53,6 +53,8 @@ import {
 } from "./meta";
 import { SwissDesignShowcase } from "./SwissDesignShowcase";
 import { WireframeBlueprintSection } from "./WireframeBlueprintSection";
+import { ComponentPlaygroundPanel } from "./ComponentPlaygroundPanel";
+import { DesignXrayPanel } from "./DesignXrayPanel";
 import {
   IconAlertTriangle,
   IconArrowBackUp,
@@ -2510,6 +2512,12 @@ export const DesignSystemView: React.FC = () => {
               />
             </div>
           )}
+
+          {/* PLAYGROUND E REGISTRO CENTRAL (ADR-0024 FASE 2) */}
+          {activeSection.id === "playground" && <ComponentPlaygroundPanel />}
+
+          {/* RAIO-X AST E PADRONIZAÇÃO (ADR-0024 FASE 2) */}
+          {activeSection.id === "raio-x" && <DesignXrayPanel />}
 
           {/* 11. SEÇÃO: INVENTÁRIO DE FATIAS & ROTAS */}
           {activeSection.id === "inventario-telas" && (

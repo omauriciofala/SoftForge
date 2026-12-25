@@ -1,7 +1,10 @@
 import React, { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { ComponentPropsPopover } from "./ComponentPropsPopover";
+import { SwapComponentAction } from "./SwapComponentAction";
 import { buildMutationKey, parseDesignLoc, type DesignMutationItem } from "./types";
+
+const LEGACY_SWAP_TAGS = new Set(["button", "input", "select", "table"]);
 
 interface InlineTextEditState {
   el: HTMLElement;
@@ -39,6 +42,7 @@ export const DesignModeOverlay: React.FC<DesignModeOverlayProps> = ({
   const [hoveredEl, setHoveredEl] = useState<HTMLElement | null>(null);
   const [hoverRect, setHoverRect] = useState<DOMRect | null>(null);
   const [selectedCompEl, setSelectedCompEl] = useState<HTMLElement | null>(null);
+  const [selectedLegacyEl, setSelectedLegacyEl] = useState<HTMLElement | null>(null);
   const [inlineEdit, setInlineEdit] = useState<InlineTextEditState | null>(null);
 
   useEffect(() => {
@@ -46,6 +50,7 @@ export const DesignModeOverlay: React.FC<DesignModeOverlayProps> = ({
       setHoveredEl(null);
       setHoverRect(null);
       setSelectedCompEl(null);
+      setSelectedLegacyEl(null);
       setInlineEdit(null);
       return;
     }
@@ -75,10 +80,20 @@ export const DesignModeOverlay: React.FC<DesignModeOverlayProps> = ({
         locEl.getAttribute("data-sf-comp") !== null
           ? locEl
           : locEl.closest<HTMLElement>("[data-sf-comp]");
-      if (compEl && compEl.closest("main")) {
+      const tagLower = locEl.tagName.toLowerCase();
+      if (
+        locEl.getAttribute("data-sf-comp") === null &&
+        LEGACY_SWAP_TAGS.has(tagLower) &&
+        (!compEl || !compEl.contains(locEl))
+      ) {
+        setSelectedCompEl(null);
+        setSelectedLegacyEl(locEl);
+      } else if (compEl && compEl.closest("main")) {
+        setSelectedLegacyEl(null);
         setSelectedCompEl(compEl);
       } else {
         setSelectedCompEl(null);
+        setSelectedLegacyEl(null);
       }
     };
 
@@ -234,6 +249,14 @@ export const DesignModeOverlay: React.FC<DesignModeOverlayProps> = ({
           mutations={mutations}
           onQueueMutation={onQueueMutation}
           onClose={() => setSelectedCompEl(null)}
+        />
+      )}
+
+      {selectedLegacyEl && !inlineEdit && (
+        <SwapComponentAction
+          targetEl={selectedLegacyEl}
+          onClose={() => setSelectedLegacyEl(null)}
+          onNotify={onNotify}
         />
       )}
     </>
