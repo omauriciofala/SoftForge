@@ -6976,6 +6976,9 @@ async def _load_conversa_audio_bytes(
             )
         ).scalar_one_or_none()
         if stored is not None and stored.storage_path:
+            from src.slices.storage.cloud_tier import ensure_file_local_hydrated
+
+            stored = await ensure_file_local_hydrated(session, stored, touch_access=True)
             raw_bytes = read_bytes(stored.storage_path)
             if raw_bytes:
                 fname = stored.filename or "audio.ogg"
