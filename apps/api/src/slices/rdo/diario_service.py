@@ -17,11 +17,13 @@ from src.slices.rdo.calc_service import (
     aplicar_kits_e_recalcular_dia,
     calcular_aplicados_painel_obra,
     eh_evidencia_fusao,
+    evidencia_media_urls,
     normalizar_codigo_elemento_pop,
     normalizar_data_iso_estrita,
     reconciliar_rdo_trechos_in_place,
     reconciliar_rdo_valores_in_place,
 )
+from src.slices.rdo.midia_nuvem import carregar_tiers_evidencias
 from src.slices.rdo.models import (
     RdoDiario,
     RdoEvidencia,
@@ -578,6 +580,7 @@ async def get_diario(
     )
     evidencias_lancamento: list[RdoEvidenciaResumoRead] = []
     evidencias_fusao: list[RdoEvidenciaResumoRead] = []
+    tier_map = await carregar_tiers_evidencias(session, evs_db)
     for ev in evs_db:
         sec_ev = "fusao" if eh_evidencia_fusao(ev.secao, ev.elemento) else "lancamento"
         nome_elem = (ev.nome_elemento or "").strip()
@@ -588,7 +591,7 @@ async def get_diario(
             id=ev.id,
             secao=sec_ev,
             arquivo_nome=ev.arquivo_nome,
-            stored_file_id=ev.stored_file_id,
+            **evidencia_media_urls(ev, tier_map),
             elemento=ev.elemento,
             nome_elemento=nome_elem or None,
             lote=ev.lote,

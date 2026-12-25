@@ -847,6 +847,9 @@ class RdoEvidenciaResumoRead(BaseModel):
     secao: str
     arquivo_nome: str
     stored_file_id: uuid.UUID | None = None
+    media_url: str | None = None
+    thumb_url: str | None = None
+    storage_tier: str | None = None
     elemento: str | None = None
     nome_elemento: str | None = None
     lote: str | None = None
