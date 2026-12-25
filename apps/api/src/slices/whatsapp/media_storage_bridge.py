@@ -1028,6 +1028,7 @@ async def enrich_messages_with_storage_state(
                     }
                     m._stored_description = st_file.description
                     m.media_file_size_bytes = st_file.file_size_bytes
+                    m.media_storage_tier = st_file.storage_tier
                     m.media_thumbnail_url = build_thumbnail_url(st_file)
                     m.media_page_count = page_count
                     if hasattr(m, "media_mime_type") and not getattr(m, "media_mime_type", None) and st_file.content_type:

@@ -111,6 +111,7 @@ export interface TicketsTimelineAttachment {
   file_size_bytes?: number | null;
   url?: string | null;
   caption?: string | null;
+  storage_tier?: string | null;
 }
 
 export interface TicketsTimelineEvent {
@@ -343,6 +344,7 @@ export interface TicketsRdoAttachmentItem {
   file_size_bytes: number | null;
   url: string | null;
   source: string;
+  storage_tier?: string | null;
   caption: string | null;
   sender_name: string | null;
   occurred_at: string | null;

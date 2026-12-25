@@ -38,6 +38,9 @@ export interface GalleryMediaItem {
   messageId: string;
   kind: "image" | "video";
   url: string;
+  /** Miniatura local: a grade nunca traz o original do Drive (ADR-0022). */
+  thumbnailUrl?: string | null;
+  storageTier?: string | null;
   fileName: string;
   caption: string | null;
   senderName: string;
@@ -96,6 +99,7 @@ export interface ChatGallerySourceMessage {
   media_mime_type?: string | null;
   media_filename?: string | null;
   media_thumbnail_url?: string | null;
+  media_storage_tier?: string | null;
   media_page_count?: number | null;
   media_file_size_bytes?: number | null;
   media_deleted?: boolean;
@@ -352,6 +356,8 @@ export function buildConversationGallery(
         messageId: m.id,
         kind: m.message_type === "video" ? "video" : "image",
         url: authUrl,
+        thumbnailUrl: authenticateStorageUrlIfNeeded(m.media_thumbnail_url),
+        storageTier: m.media_storage_tier ?? null,
         fileName:
           preferredFileName ||
           `${m.message_type === "video" ? "video" : "foto"}-${m.id.slice(0, 8)}.${
@@ -654,7 +660,8 @@ export const ChatGalleryModal: React.FC<{
                                 <>
                                   <video
                                     src={item.url}
-                                    preload="metadata"
+                                    poster={item.thumbnailUrl || undefined}
+                                    preload={item.storageTier === "cloud_only" ? "none" : "metadata"}
                                     muted
                                     className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-105"
                                   />
@@ -665,7 +672,7 @@ export const ChatGalleryModal: React.FC<{
                                 </>
                               ) : (
                                 <img
-                                  src={item.url}
+                                  src={item.thumbnailUrl || item.url}
                                   alt={item.caption || item.fileName}
                                   loading="lazy"
                                   className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-105"
