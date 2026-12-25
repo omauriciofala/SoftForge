@@ -15,6 +15,8 @@ from typing import Any
 from src.config import settings
 from src.core.database import AsyncSessionLocal, Base, discover_and_import_models, engine
 from src.slices.dev_tasks.models import (
+    DevSolicitationAuthorType,
+    DevTaskExecutionMode,
     DevTaskNoteType,
     DevTaskPriority,
     DevTaskType,
@@ -39,6 +41,7 @@ from src.slices.dev_tasks.service import (
     consolidate_dev_tasks,
     create_dev_task,
     ensure_default_workspace,
+    escalate_dev_task,
     fail_dev_task,
     list_dev_tasks,
     plan_dev_task,
@@ -49,6 +52,18 @@ from src.slices.dev_tasks.service import (
     return_dev_task,
     start_interview_dev_task,
     submit_dev_task,
+)
+from src.slices.dev_tasks.solicitations_schemas import (
+    SolicitationConvertToTaskRequest,
+    SolicitationCreate,
+    SolicitationMessageCreate,
+)
+from src.slices.dev_tasks.solicitations_service import (
+    add_solicitation_message,
+    convert_solicitation_to_task,
+    create_solicitation,
+    get_solicitation_detail,
+    list_solicitations,
 )
 
 # Silencia logs de SQLAlchemy no stdout para não corromper o protocolo JSON-RPC do MCP
@@ -469,6 +484,104 @@ TOOLS_DEFINITIONS = [
                 "workspace_id": {"type": "string"},
             },
             "required": ["task_id", "reason"],
+        },
+    },
+    {
+        "name": "escalate_dev_task",
+        "description": "Promove uma Tarefa Expressa (express) para Via Completa (full) e a move para '2. Entrevista'.",
+        "required_scope": "write",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "task_id": {"type": "string"},
+                "reason": {"type": "string"},
+                "author": {"type": "string", "default": "antigravity"},
+                "workspace_id": {"type": "string"},
+            },
+            "required": ["task_id", "reason"],
+        },
+    },
+    {
+        "name": "list_solicitations",
+        "description": "Lista Solicitações (Issues SOL-XXXX) do App Agêntico filtráveis por status, projeto, etiqueta ou busca.",
+        "required_scope": "read",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "status": {"type": "string", "enum": ["aberta", "em_discussao", "convertida", "fechada", "todas"]},
+                "project": {"type": "string", "description": "UUID, slug ou domínio do projeto"},
+                "label": {"type": "string", "description": "Slug da etiqueta"},
+                "search": {"type": "string"},
+                "limit": {"type": "integer", "default": 30},
+                "workspace_id": {"type": "string"},
+            },
+        },
+    },
+    {
+        "name": "get_solicitation",
+        "description": "Obtém detalhes completos, thread de mensagens e tarefas vinculadas de uma Solicitação (SOL-XXXX ou UUID).",
+        "required_scope": "read",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "ref": {"type": "string", "description": "Código SOL-0001 ou UUID"},
+                "workspace_id": {"type": "string"},
+            },
+            "required": ["ref"],
+        },
+    },
+    {
+        "name": "create_solicitation",
+        "description": "Cria uma nova Solicitação (SOL-XXXX) vinculada a um Projeto.",
+        "required_scope": "write",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "title": {"type": "string"},
+                "body": {"type": "string"},
+                "project": {"type": "string", "description": "UUID, slug ou domínio do projeto"},
+                "label_slugs": {"type": "array", "items": {"type": "string"}},
+                "author_name": {"type": "string"},
+                "workspace_id": {"type": "string"},
+            },
+            "required": ["title", "project"],
+        },
+    },
+    {
+        "name": "comment_solicitation",
+        "description": "Publica um comentário na thread da Solicitação (SOL-XXXX) como agente ou humano.",
+        "required_scope": "write",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "ref": {"type": "string", "description": "Código SOL-0001 ou UUID"},
+                "content": {"type": "string"},
+                "author_type": {"type": "string", "enum": ["agent", "human"], "default": "agent"},
+                "author_name": {"type": "string", "default": "antigravity"},
+                "workspace_id": {"type": "string"},
+            },
+            "required": ["ref", "content"],
+        },
+    },
+    {
+        "name": "convert_solicitation_to_task",
+        "description": "Converte uma Solicitação (SOL-XXXX) em Tarefa (Via Expressa ou Via Completa) herdando o Projeto.",
+        "required_scope": "write",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "ref": {"type": "string", "description": "Código SOL-0001 ou UUID"},
+                "execution_mode": {"type": "string", "enum": ["express", "full"], "default": "express"},
+                "title": {"type": "string"},
+                "instruction": {"type": "string"},
+                "slice_name": {"type": "string", "default": "core"},
+                "task_type": {"type": "string", "enum": ["feature", "bugfix", "refactor", "test", "doc", "chore"], "default": "feature"},
+                "priority": {"type": "string", "enum": ["low", "medium", "high", "urgent"], "default": "medium"},
+                "verification_command": {"type": "string"},
+                "author_name": {"type": "string", "default": "antigravity"},
+                "workspace_id": {"type": "string"},
+            },
+            "required": ["ref"],
         },
     },
 ]
@@ -913,6 +1026,112 @@ async def execute_slice_tool(
                 "content": [{"type": "text", "text": f"Erro ao reabrir entrevista: {exc}"}],
                 "isError": True,
             }
+
+    elif tool_name == "escalate_dev_task":
+        try:
+            task = await escalate_dev_task(
+                session,
+                ws_id,
+                str(arguments["task_id"]),
+                reason=str(arguments["reason"]),
+                author=str(arguments.get("author") or "antigravity"),
+            )
+            await session.commit()
+            task_dict = DevTaskResponse.model_validate(task).model_dump(mode="json")
+            return {"content": [{"type": "text", "text": json.dumps(task_dict, indent=2)}]}
+        except Exception as exc:
+            await session.rollback()
+            return {
+                "content": [{"type": "text", "text": f"Erro ao promover tarefa para Via Completa: {exc}"}],
+                "isError": True,
+            }
+
+    elif tool_name == "list_solicitations":
+        proj_ref = arguments.get("project")
+        resolved_pid = await resolve_project_ref_for_dev_task(session, ws_id, str(proj_ref)) if proj_ref else None
+        sol_list_res = await list_solicitations(
+            session=session,
+            workspace_id=ws_id,
+            status_filter=arguments.get("status"),
+            project_id=resolved_pid,
+            label_slug=arguments.get("label"),
+            search=arguments.get("search"),
+            limit=int(arguments.get("limit") or 30),
+        )
+        await session.commit()
+        sol_list_data = sol_list_res.model_dump(mode="json")
+        return {"content": [{"type": "text", "text": json.dumps(sol_list_data, indent=2)}], "structuredContent": sol_list_data}
+
+    elif tool_name == "get_solicitation":
+        try:
+            detail = await get_solicitation_detail(session, ws_id, str(arguments["ref"]))
+            await session.commit()
+            sol_detail_data = detail.model_dump(mode="json")
+            return {"content": [{"type": "text", "text": json.dumps(sol_detail_data, indent=2)}], "structuredContent": sol_detail_data}
+        except Exception as exc:
+            await session.rollback()
+            return {"content": [{"type": "text", "text": f"Erro ao consultar solicitação: {exc}"}], "isError": True}
+
+    elif tool_name == "create_solicitation":
+        try:
+            resolved_pid = await resolve_project_ref_for_dev_task(session, ws_id, str(arguments["project"]))
+            if resolved_pid is None:
+                raise ValueError(f"Projeto '{arguments['project']}' não encontrado.")
+            sol_create_req = SolicitationCreate(
+                title=str(arguments["title"]),
+                body=arguments.get("body"),
+                project_id=resolved_pid,
+                label_slugs=list(arguments.get("label_slugs") or []),
+                created_by_name=arguments.get("author_name"),
+            )
+            sol = await create_solicitation(session, ws_id, sol_create_req, created_by_id=user_id)
+            await session.commit()
+            sol_created_data = sol.model_dump(mode="json")
+            return {"content": [{"type": "text", "text": json.dumps(sol_created_data, indent=2)}], "structuredContent": sol_created_data}
+        except Exception as exc:
+            await session.rollback()
+            return {"content": [{"type": "text", "text": f"Erro ao criar solicitação: {exc}"}], "isError": True}
+
+    elif tool_name == "comment_solicitation":
+        try:
+            msg_req = SolicitationMessageCreate(
+                content=str(arguments["content"]),
+                author_type=DevSolicitationAuthorType(str(arguments.get("author_type") or "agent")),
+                author_name=str(arguments.get("author_name") or "antigravity"),
+            )
+            msg = await add_solicitation_message(session, ws_id, str(arguments["ref"]), msg_req, user_id=user_id)
+            await session.commit()
+            sol_msg_data = msg.model_dump(mode="json")
+            return {"content": [{"type": "text", "text": json.dumps(sol_msg_data, indent=2)}], "structuredContent": sol_msg_data}
+        except Exception as exc:
+            await session.rollback()
+            return {"content": [{"type": "text", "text": f"Erro ao comentar solicitação: {exc}"}], "isError": True}
+
+    elif tool_name == "convert_solicitation_to_task":
+        try:
+            conv_req = SolicitationConvertToTaskRequest(
+                execution_mode=DevTaskExecutionMode(str(arguments.get("execution_mode") or "express")),
+                title=arguments.get("title"),
+                instruction=arguments.get("instruction"),
+                slice_name=str(arguments.get("slice_name") or "core"),
+                task_type=DevTaskType(str(arguments.get("task_type") or "feature")),
+                priority=DevTaskPriority(str(arguments.get("priority") or "medium")),
+                verification_command=arguments.get("verification_command"),
+            )
+            task = await convert_solicitation_to_task(
+                session,
+                ws_id,
+                str(arguments["ref"]),
+                conv_req,
+                created_by_id=user_id,
+                actor_name=str(arguments.get("author_name") or "antigravity"),
+            )
+            await session.commit()
+            task_dict = DevTaskResponse.model_validate(task).model_dump(mode="json")
+            return {"content": [{"type": "text", "text": json.dumps(task_dict, indent=2)}], "structuredContent": task_dict}
+        except Exception as exc:
+            await session.rollback()
+            return {"content": [{"type": "text", "text": f"Erro ao converter solicitação: {exc}"}], "isError": True}
 
     else:
         return {

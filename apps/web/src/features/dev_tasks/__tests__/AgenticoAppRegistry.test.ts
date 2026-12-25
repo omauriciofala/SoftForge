@@ -33,13 +33,14 @@ describe("App Agêntico — Catálogo, Slugs Curtos e Compatibilidade de Rotas L
     expect(agenticoByShortSlug).toBeDefined();
     expect(agenticoByLegacySlug?.id).toBe("agentico");
     expect(agenticoByLegacyAlias?.id).toBe("agentico");
-    expect(agenticoByShortSlug?.defaultPath).toBe("/ia/tarefas/todas");
+    expect(agenticoByShortSlug?.defaultPath).toBe("/ia/solicitacoes/todas");
 
     const sidebarIds = (agenticoByShortSlug?.features || [])
       .filter((f) => f.showInSidebar !== false)
       .map((f) => f.id);
 
     expect(sidebarIds).toEqual([
+      "solicitacoes",
       "dev_tasks",
       "projects",
       "ai_providers",

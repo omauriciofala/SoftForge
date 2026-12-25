@@ -26,7 +26,10 @@ from src.slices.dev_tasks.interview import (
 )
 from src.slices.dev_tasks.models import (
     TASK_CODE_ALPHABET,
+    DevSolicitation,
+    DevSolicitationTaskLink,
     DevTask,
+    DevTaskExecutionMode,
     DevTaskNote,
     DevTaskNoteType,
     DevTaskStatus,
@@ -309,6 +312,24 @@ async def hydrate_dev_tasks_subtasks(
         except ImportError:
             pass
 
+    sol_codes_by_task: dict[uuid.UUID, list[str]] = {t.id: [] for t in tasks}
+    task_ids = [t.id for t in tasks]
+    if task_ids:
+        sol_rows = (
+            await session.execute(
+                select(DevSolicitationTaskLink.dev_task_id, DevSolicitation.code)
+                .join(DevSolicitation, DevSolicitation.id == DevSolicitationTaskLink.solicitation_id)
+                .where(
+                    DevSolicitationTaskLink.workspace_id == workspace_id,
+                    DevSolicitationTaskLink.dev_task_id.in_(task_ids),
+                )
+                .order_by(DevSolicitation.sequence_number.asc())
+            )
+        ).all()
+        for tid, scode in sol_rows:
+            if tid in sol_codes_by_task:
+                sol_codes_by_task[tid].append(str(scode))
+
     for t in tasks:
         info = project_info_by_id.get(t.project_id) if t.project_id is not None else None
         t.__dict__["_project_name"] = info[0] if info else None
@@ -320,6 +341,7 @@ async def hydrate_dev_tasks_subtasks(
         t.__dict__["_assistant_name"] = (
             assistant_name_by_id.get(t.assistant_id) if t.assistant_id is not None else None
         )
+        t.__dict__["_solicitation_codes"] = sol_codes_by_task.get(t.id, [])
 
 
 async def resolve_project_ref_for_dev_task(
@@ -746,6 +768,7 @@ async def create_dev_task(
         domain_target=domain_target,
         task_type=req.task_type.value,
         priority=req.priority.value,
+        execution_mode=req.execution_mode.value,
         status=resolved_status,
         target_files=target_files_clean,
         acceptance_criteria=criteria_clean,
@@ -759,6 +782,17 @@ async def create_dev_task(
     )
     session.add(task)
     await session.flush()
+
+    if req.solicitation_refs:
+        from src.slices.dev_tasks.solicitations_service import link_task_to_solicitations
+
+        await link_task_to_solicitations(
+            session=session,
+            workspace_id=workspace_id,
+            task=task,
+            solicitation_refs=req.solicitation_refs,
+            actor_name=actor_label,
+        )
 
     if parent_task is not None:
         parent_note = DevTaskNote(
@@ -1615,30 +1649,32 @@ async def claim_dev_task(
 ) -> DevTask:
     task = await resolve_dev_task_by_ref(session, workspace_id, task_id)
 
-    if task.status == DevTaskStatus.DRAFT.value:
-        raise AppException(
-            message=(
-                f"A tarefa {task.formatted_number} ainda está em '1. Aberta · Rascunho' (draft). "
-                "Confirme em '1. Aberta', conclua '2. Entrevista' e feche o contrato em '3. Plano' antes de assumir a execução."
-            ),
-            status_code=400,
-        )
-    if task.status == DevTaskStatus.NEW.value:
-        raise AppException(
-            message=(
-                f"A tarefa {task.formatted_number} ainda está em '1. Aberta' (new). "
-                "Inicie '2. Entrevista' e feche o contrato em '3. Plano' antes de assumir a execução."
-            ),
-            status_code=400,
-        )
-    if task.status == DevTaskStatus.INTERVIEW.value:
-        raise AppException(
-            message=(
-                f"A tarefa {task.formatted_number} ainda está em '2. Entrevista' (interview). "
-                "Feche o contrato em '3. Plano' antes de assumir a execução."
-            ),
-            status_code=400,
-        )
+    is_express = task.execution_mode == DevTaskExecutionMode.EXPRESS.value
+    if not is_express:
+        if task.status == DevTaskStatus.DRAFT.value:
+            raise AppException(
+                message=(
+                    f"A tarefa {task.formatted_number} ainda está em '1. Aberta · Rascunho' (draft). "
+                    "Confirme em '1. Aberta', conclua '2. Entrevista' e feche o contrato em '3. Plano' antes de assumir a execução."
+                ),
+                status_code=400,
+            )
+        if task.status == DevTaskStatus.NEW.value:
+            raise AppException(
+                message=(
+                    f"A tarefa {task.formatted_number} ainda está em '1. Aberta' (new). "
+                    "Inicie '2. Entrevista' e feche o contrato em '3. Plano' antes de assumir a execução."
+                ),
+                status_code=400,
+            )
+        if task.status == DevTaskStatus.INTERVIEW.value:
+            raise AppException(
+                message=(
+                    f"A tarefa {task.formatted_number} ainda está em '2. Entrevista' (interview). "
+                    "Feche o contrato em '3. Plano' antes de assumir a execução."
+                ),
+                status_code=400,
+            )
 
     is_same_agent_reclaim = task.status == DevTaskStatus.IN_PROGRESS.value and (
         (task.assigned_agent or "").strip().lower() == agent_name.strip().lower()
@@ -1650,16 +1686,19 @@ async def claim_dev_task(
             and task.agent_profile.strip().lower() == agent_profile.strip().lower()
         )
     )
-    if task.status not in (
+    allowed_claim_statuses = [
         DevTaskStatus.PLANNED.value,
         DevTaskStatus.BLOCKED.value,
         DevTaskStatus.FAILED.value,
         "todo",
-    ) and not is_same_agent_reclaim:
+    ]
+    if is_express:
+        allowed_claim_statuses.extend([DevTaskStatus.DRAFT.value, DevTaskStatus.NEW.value])
+    if task.status not in allowed_claim_statuses and not is_same_agent_reclaim:
         raise AppException(
             message=(
                 f"Não é possível assumir a tarefa {task.formatted_number} no status '{task.status}'. "
-                "Ela precisa estar em '3. Plano' (planned), 'blocked' ou 'failed'."
+                "Ela precisa estar em '3. Plano' (planned), 'blocked' ou 'failed' (ou 'draft'/'new' na Via Expressa)."
             ),
             status_code=400,
         )
@@ -1698,6 +1737,48 @@ async def claim_dev_task(
     await hydrate_dev_tasks_subtasks(session, workspace_id, [task])
     if task.parent_task_id is None:
         await _notify_whatsapp(session, workspace_id, "in_progress", task)
+    return task
+
+
+async def escalate_dev_task(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    task_id: uuid.UUID | str | int,
+    reason: str,
+    author: str = "antigravity",
+) -> DevTask:
+    """Promove uma Tarefa Expressa para Via Completa e a envia para '2. Entrevista'."""
+    task = await resolve_dev_task_by_ref(session, workspace_id, task_id)
+    if task.execution_mode != DevTaskExecutionMode.EXPRESS.value:
+        raise AppException(
+            message=f"A tarefa {task.formatted_number} já está em Via Completa (full).",
+            status_code=400,
+        )
+    if task.status in (DevTaskStatus.COMPLETED.value, DevTaskStatus.CANCELLED.value):
+        raise AppException(
+            message=f"Não é possível promover a tarefa {task.formatted_number} no status '{task.status}'.",
+            status_code=400,
+        )
+
+    reason_clean = reason.strip()
+    if len(reason_clean) < 2:
+        raise AppException(message="Informe o motivo da promoção para Via Completa.", status_code=400)
+
+    task.execution_mode = DevTaskExecutionMode.FULL.value
+    task.status = DevTaskStatus.INTERVIEW.value
+    task.updated_at = datetime.now(UTC)
+
+    session.add(
+        DevTaskNote(
+            task_id=task.id,
+            author=author or "antigravity",
+            note_type=DevTaskNoteType.DECISION.value,
+            content=f"Promovida de Via Expressa para Via Completa (2. Entrevista): {reason_clean}",
+        )
+    )
+    await session.flush()
+    await session.refresh(task)
+    await hydrate_dev_tasks_subtasks(session, workspace_id, [task])
     return task
 
 
@@ -1994,6 +2075,14 @@ async def approve_dev_task(
     )
     session.add(note)
     await session.flush()
+    from src.slices.dev_tasks.solicitations_service import sync_solicitations_on_task_completed
+
+    await sync_solicitations_on_task_completed(
+        session=session,
+        workspace_id=workspace_id,
+        task=task,
+        actor_name=req.author or "Operador",
+    )
     await _safe_audit_event(
         action="dev_task.approved",
         resource_id=str(task.id),
@@ -2101,7 +2190,15 @@ async def promote_release_tasks(
         promoted.append(task)
 
     await session.flush()
+    from src.slices.dev_tasks.solicitations_service import sync_solicitations_on_task_completed
+
     for t in promoted:
+        await sync_solicitations_on_task_completed(
+            session=session,
+            workspace_id=workspace_id,
+            task=t,
+            actor_name=req.author or "atualizar-producao",
+        )
         await session.refresh(t)
     await hydrate_dev_tasks_subtasks(session, workspace_id, promoted)
     for t in promoted:

@@ -10,17 +10,20 @@
    - Todo desenvolvimento, refatoração ou migração ocorre exclusivamente no ambiente de desenvolvimento (`/var/www/dev2-<dominio>`; projetos legados usam o prefixo `dev-`; branch `dev`).
    - **NUNCA** edite o diretório de produção (`/var/www/<dominio>`) diretamente nem incremente versão em commits de `dev`.
    - A promoção para produção de `sf.redepronta.com` e dos frontends satélites 2ª geração declarados em `deploy/satellites.json` (como `carroz.redepronta.com`) ocorre exclusivamente quando o usuário enviar **`/sf-atualiza-prod`** (`/var/www/dev2-sf.redepronta.com/scripts/sf-atualiza-prod.sh`), com detecção inteligente de diff, SemVer independente e `promote-release` por domínio.
-2. **Pipeline de 6 Estágios (`1. Aberta` / aba `Abertas` com subestado `Rascunho`), Separação em 2 Momentos e Controlador Único em Produção (`/ia/tarefas/*` — `dev_tasks.py`):**
+2. **Metodologia `Solicitação (Issue) → Tarefa (PR)`, Via Expressa vs. Via Completa e Controlador Único (`ADR-0025` + `ADR-0011`):**
    - `tools/scripts/dev_tasks.py` opera por padrão contra o Controlador Único em produção (`softforge-prod-api`, usando `--env dev` apenas em testes automatizados), resolve `--commit HEAD` contra o repositório da tarefa (monorepo ou satélite listado em `deploy/satellites.json`) e gera/atualiza automaticamente `Planos/` (no `plan`) e `Relatórios/` (no `submit`/`approve`) no Obsidian.
-   - **TODA demanda de código** executada por qualquer agente (`Gemini`, `Claude`, `Codex`, `Hermes`) no `dev2-sf` ou nos satélites declarados segue estritamente dois momentos com trava determinística em 3 camadas (API/CLI + `safety-gate.py` + `.git/hooks/commit-msg`):
-     1. **Momento 1 (Definição):** `create` (`1. Aberta · Rascunho` / `draft` para agentes/CLI/MCP, ou `1. Aberta` / `new` quando criada pelo humano na UI) → `confirm` (`1. Aberta` / `new`) → `interview` (`2. Entrevista` / `interview`) → `plan` (`3. Plano` / `planned`, exigindo `plan_markdown`, `target_files`, `acceptance_criteria` e `verification_command`; tarefa-raiz não fecha plano sem passar por entrevista e `PATCH` não altera `status`). **Encerre o turno em `3. Plano` sem editar código.**
-     2. **Momento 2 (Execução — após `executar XXX-XXX`):**
-        ```bash
-        python3 tools/scripts/dev_tasks.py claim <codigo> --agent "<agente>"
-        # ... implementar (ou delegar com --parent <codigo>) + verificar guardrails + git commit "(<codigo>)" ...
-        python3 tools/scripts/dev_tasks.py submit <codigo> --commit HEAD --summary "<resumo da entrega>"
-        ```
-        *(Tarefas-raiz vão sempre para `5. Homologação` (`review`); apenas subtarefas encerram direto em `6. Concluída` via guardrail).*
+   - **Porta de entrada (`/ia/solicitacoes` — `SOL-XXXX`):** demandas nascem como **Solicitações** estilo GitHub Issues vinculadas obrigatoriamente a um **Projeto** (`projects`), com etiquetas leves e thread/chat dedicada (`human`/`agent`/`system`) para construir contexto e objetivo antes de gerar código. Uma Solicitação pode originar `1:N` Tarefas (e fecha automaticamente quando 100% das Tarefas vinculadas forem concluídas em produção).
+   - **Proporcionalidade nas Tarefas (`/ia/tarefas` — `XXX-XXX`) com trava determinística em 3 camadas (API/CLI + `safety-gate.py` + `.git/hooks/commit-msg`):**
+     - **Via Expressa (`--mode express`):** para escopos pequenos, óbvios e sem migração de banco ou quebra de contrato; pula `2. Entrevista` e a pausa em `3. Plano` (permite `create --mode express` → `claim` → implementar → `verify` → commit `(XXX-XXX)` → `submit` em `5. Homologação` no mesmo fluxo). Se surgir complexidade inesperada, promova com `dev_tasks.py escalate <codigo> --reason "..."` para **Via Completa** (`2. Entrevista`).
+     - **Via Completa (`--mode full`, padrão):** segue estritamente os dois momentos:
+       1. **Momento 1 (Definição):** `create` (`1. Aberta · Rascunho` / `draft` para agentes/CLI/MCP, ou `1. Aberta` / `new` quando criada pelo humano na UI) → `confirm` (`1. Aberta` / `new`) → `interview` (`2. Entrevista` / `interview`) → `plan` (`3. Plano` / `planned`, exigindo `plan_markdown`, `target_files`, `acceptance_criteria` e `verification_command`; tarefa-raiz não fecha plano sem passar por entrevista e `PATCH` não altera `status`). **Encerre o turno em `3. Plano` sem editar código.**
+       2. **Momento 2 (Execução — após `executar XXX-XXX`):**
+          ```bash
+          python3 tools/scripts/dev_tasks.py claim <codigo> --agent "<agente>"
+          # ... implementar (ou delegar com --parent <codigo>) + verificar guardrails + git commit "(<codigo>)" ...
+          python3 tools/scripts/dev_tasks.py submit <codigo> --commit HEAD --summary "<resumo da entrega>"
+          ```
+          *(Tarefas-raiz vão sempre para `5. Homologação` (`review`); apenas subtarefas encerram direto em `6. Concluída` via guardrail).*
         - **Etapas visuais no terminal (tarefas 2+ passos):** organize 3 a 7 etapas curtas em PT-BR no rastreador nativo do agente (`agy`→`update_steps`, `claude`→`TodoWrite`/`TaskCreate`+`TaskUpdate`, `codex`→`update_plan`, `opencode`→`todowrite`, `hermes`→`todo`), mantendo apenas 1 etapa `in_progress` por vez e usando fallback silencioso caso a tool não esteja exposta na sessão.
         - **Resumo funcional no chat (`### O que foi implementado`):** tanto ao concluir entregas em `dev` (`submit`, template em `.agents/skills/sf-dev-tasks/SKILL.md`) quanto ao promover para produção (`/sf-atualiza-prod`, template em `.agents/skills/sf-atualiza-prod/SKILL.md`), responda com metadados enxutos e **2 a 5 bullets curtos em linguagem funcional/de negócio** — sem lista de arquivos, símbolos ou detalhes internos de código (que permanecem em `Relatórios/` e `Change-log.md` no Obsidian).
 3. **Segundo Cérebro no Obsidian (`5. Agêntico/Projetos/<dominio>/`):**

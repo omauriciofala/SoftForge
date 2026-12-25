@@ -12,7 +12,7 @@
 O fluxo completo (Dev-First, pipeline de 6 estágios do `dev_tasks.py`, trava em 3 camadas e Obsidian) está em **[`AGENTS.md` §1](AGENTS.md)**. Leia antes de qualquer alteração. Resumo:
 
 1. **Dev-First:** trabalhe só em `/var/www/dev2-sf.redepronta.com` (branch `dev`); nunca edite produção nem incremente versão. Promoção apenas via `/sf-atualiza-prod`.
-2. **Dois momentos:** `create` → `confirm` → `interview` → `plan` sem editar código; após `executar <CODIGO>`, `claim <CODIGO> --agent "claude-code"` → implementar → commit com `(<CODIGO>)` → `submit <CODIGO> --commit HEAD`.
+2. **Solicitações & Duas Vias (`ADR-0025`):** demandas entram como **Solicitações** (`/ia/solicitacoes`, `SOL-XXXX`) vinculadas a um **Projeto**. Ao virar Tarefa (`/ia/tarefas`): **Via Expressa** (`--mode express`, escopo pequeno/óbvio: `create` → `claim` → implementar → commit `(<CODIGO>)` → `submit`, com `escalate` se crescer) ou **Via Completa** (`--mode full`: `create` → `confirm` → `interview` → `plan` sem editar código; após `executar <CODIGO>`, `claim` → implementar → commit `(<CODIGO>)` → `submit`).
 3. **Etapas visuais:** 3 a 7 etapas em PT-BR com `TodoWrite` (ou `TaskCreate`/`TaskUpdate`), fallback silencioso.
 4. **Obsidian:** `5. Agêntico/Projetos/sf.redepronta.com/` (`Planos/`, `Relatórios/`, `Change-log.md`) e `/home/mol/Dev/CoreDebian/scripts/host/sync-obsidian.sh` ao finalizar.
 5. **Git Clean:** `git commit` + `git push origin dev` com `git status` limpo.
