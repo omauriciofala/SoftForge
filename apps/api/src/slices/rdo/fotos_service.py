@@ -42,7 +42,9 @@ from src.slices.rdo.mesa_service import (
     recalcular_fusoes_dias_do_elemento,
     verificar_foto_bloqueada_por_reprovacao,
 )
+from src.slices.rdo.midia_nuvem import carregar_tiers_evidencias
 from src.slices.rdo.models import RdoEvidencia, RdoProjetoElemento
+from src.slices.storage.cloud_tier import ensure_file_local_hydrated
 from src.slices.storage.core_io import get_local_storage_root
 from src.slices.storage.models import StoredFile
 from src.slices.storage.module_hub import ingest_or_link_module_file
@@ -113,6 +115,7 @@ def serialize_evidencia_item(
     pessoas_map: dict[uuid.UUID, dict[str, Any]],
     mesa_qtd_fusoes_map: dict[str, int] | None = None,
     stored_code: str | None = None,
+    tier_map: dict[Any, str] | None = None,
 ) -> dict[str, Any]:
     """Serializa uma evidência para payloads JSON de listagem e edição."""
     dt_iso = normalizar_data_iso_curta(ev.data_msg)
@@ -140,7 +143,7 @@ def serialize_evidencia_item(
         "prestador_nome": p_nome,
         "projeto_elemento_id": ev.projeto_elemento_id,
         "arquivo_nome": ev.arquivo_nome,
-        **evidencia_media_urls(ev),
+        **evidencia_media_urls(ev, tier_map),
         "checksum_sha256": ev.checksum_sha256,
         "data_msg": dt_iso or ev.data_msg,
         "data_formatada": formatar_data_iso_para_br(dt_iso),
@@ -379,12 +382,14 @@ async def listar_fotos_obra(
         )
     ).one()
 
+    tier_map = await carregar_tiers_evidencias(session, (ev for ev, _ in page_rows))
     itens = [
         serialize_evidencia_item(
             ev,
             pessoas_map=pessoas_map,
             mesa_qtd_fusoes_map=mesa_qtd_fusoes_map,
             stored_code=st_code,
+            tier_map=tier_map,
         )
         for ev, st_code in page_rows
     ]
@@ -446,7 +451,20 @@ async def obter_midia_evidencia(
 
     root = get_local_storage_root()
     target = (root / stored.storage_path.lstrip("/")).resolve()
-    if not target.is_relative_to(root) or not target.is_file():
+    if not target.is_relative_to(root):
+        raise NotFoundException(message="Arquivo físico da evidência não encontrado no disco.")
+    thumb_local: Path | None = None
+    if thumb and stored.thumbnail_path:
+        cand_t = (root / stored.thumbnail_path.lstrip("/")).resolve()
+        if cand_t.is_relative_to(root) and cand_t.is_file():
+            thumb_local = cand_t
+    if not thumb:
+        # Original é uso (ADR-0022): traz do Drive se `cloud_only` e renova a contagem dos 60 dias
+        stored = await ensure_file_local_hydrated(session, stored, touch_access=True)
+    elif thumb_local is None and not target.is_file():
+        # Miniatura nunca dispara download do Drive
+        raise NotFoundException(message="Miniatura da evidência indisponível.")
+    if (not thumb or thumb_local is None) and not target.is_file():
         raise NotFoundException(message="Arquivo físico da evidência não encontrado no disco.")
 
     sha_key = stored.checksum_sha256 or ev.checksum_sha256 or ev.hash_md5 or str(ev.id)
@@ -477,18 +495,16 @@ async def obter_midia_evidencia(
         }
 
     # Miniatura sob demanda (ou do thumbnail_path se já gerado) via Pillow
-    if stored.thumbnail_path:
-        thumb_path = (root / stored.thumbnail_path.lstrip("/")).resolve()
-        if thumb_path.is_relative_to(root) and thumb_path.is_file():
-            ct_t = "image/webp" if thumb_path.suffix.lower() == ".webp" else "image/jpeg"
-            return {
-                "not_modified": False,
-                "etag": etag,
-                "cache_control": cache_control,
-                "content": thumb_path.read_bytes(),
-                "media_type": ct_t,
-                "filename": thumb_path.name,
-            }
+    if thumb_local is not None:
+        ct_t = "image/webp" if thumb_local.suffix.lower() == ".webp" else "image/jpeg"
+        return {
+            "not_modified": False,
+            "etag": etag,
+            "cache_control": cache_control,
+            "content": thumb_local.read_bytes(),
+            "media_type": ct_t,
+            "filename": thumb_local.name,
+        }
 
     try:
         with PILImage.open(target) as raw_img:

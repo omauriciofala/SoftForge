@@ -32,7 +32,7 @@ from src.slices.tickets.models import (
     TicketsTaskTemplate,
     TicketsTimelineEvent,
 )
-from src.slices.tickets.rdo_service import serialize_timeline_event
+from src.slices.tickets.rdo_service import load_timeline_attachment_tiers, serialize_timeline_event
 from src.slices.tickets.schemas import (
     TicketsBackofficeTaskCreate,
     TicketsBackofficeTaskRead,
@@ -426,8 +426,9 @@ async def get_tickets_bootstrap(
     timeline_by_ticket: dict[uuid.UUID, list[TicketsTimelineEventRead]] = {}
     timeline_by_occur: dict[uuid.UUID, list[TicketsTimelineEventRead]] = {}
     timeline_by_task: dict[uuid.UUID, list[TicketsTimelineEventRead]] = {}
+    tier_map = await load_timeline_attachment_tiers(db, workspace_id, timeline_rows)
     for ev in timeline_rows:
-        ev_read = serialize_timeline_event(ev, ec_map)
+        ev_read = serialize_timeline_event(ev, ec_map, tier_map=tier_map)
         if ev.ticket_id is not None:
             timeline_by_ticket.setdefault(ev.ticket_id, []).append(ev_read)
         if ev.field_occur_id is not None:

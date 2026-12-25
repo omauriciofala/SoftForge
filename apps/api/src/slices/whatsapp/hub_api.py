@@ -1064,6 +1064,9 @@ async def hub_download_media(
     if explicit_code:
         stored = await get_workspace_file_by_code(session, instance.workspace_id, explicit_code)
         await _assert_hub_media_access(session, stored)
+        from src.slices.storage.cloud_tier import ensure_file_local_hydrated
+
+        stored = await ensure_file_local_hydrated(session, stored, touch_access=True)
         raw_bytes = read_bytes(stored.storage_path)
         b64_data = base64.b64encode(raw_bytes).decode("ascii")
         code_fmt = format_file_code(stored)
@@ -1096,6 +1099,9 @@ async def hub_download_media(
     if fid_from_url is not None:
         stored = await get_workspace_file_by_code(session, instance.workspace_id, str(fid_from_url))
         await _assert_hub_media_access(session, stored)
+        from src.slices.storage.cloud_tier import ensure_file_local_hydrated
+
+        stored = await ensure_file_local_hydrated(session, stored, touch_access=True)
         raw_bytes = read_bytes(stored.storage_path)
         b64_data = base64.b64encode(raw_bytes).decode("ascii")
         code_fmt = format_file_code(stored)

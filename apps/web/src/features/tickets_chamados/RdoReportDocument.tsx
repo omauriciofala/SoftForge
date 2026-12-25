@@ -17,6 +17,7 @@ import {
   TICKETS_STATUS_LABELS,
   TicketsRdoReportResponse,
 } from "./ticketsApi";
+import { CloudTierIcon, storageThumbUrl } from "@/features/storage/CloudTierIcon";
 
 export function isImageAttachment(filename?: string | null, contentType?: string | null): boolean {
   if (isImageContentType(contentType)) return true;
@@ -474,8 +475,9 @@ export const RdoReportDocument: React.FC<RdoReportDocumentProps> = ({ rdo }) => 
                         className="h-full w-full block"
                       >
                         <img
-                          src={resolvedUrl}
+                          src={storageThumbUrl(resolvedUrl) ?? resolvedUrl}
                           alt={att.filename}
+                          loading="lazy"
                           className="h-full w-full object-cover hover:scale-105 transition-transform"
                         />
                       </a>
@@ -487,8 +489,9 @@ export const RdoReportDocument: React.FC<RdoReportDocumentProps> = ({ rdo }) => 
                   </div>
                   <div className="p-3 space-y-1.5 flex-1 flex flex-col justify-between">
                     <div className="space-y-1">
-                      <div className="font-semibold text-foreground truncate" title={att.filename}>
-                        {att.filename}
+                      <div className="flex items-center gap-1 font-semibold text-foreground" title={att.filename}>
+                        <span className="truncate">{att.filename}</span>
+                        <CloudTierIcon tier={att.storage_tier} />
                       </div>
                       {att.evidence_classification_name && (
                         <div>

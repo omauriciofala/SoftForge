@@ -42,6 +42,7 @@ from src.slices.rdo.mesa_service import (
     montar_periodo_label,
     normalizar_data_iso_curta,
 )
+from src.slices.rdo.midia_nuvem import hidratar_originais_evidencias
 from src.slices.rdo.models import (
     RdoEvidencia,
     RdoMensal,
@@ -472,6 +473,7 @@ async def gerar_pdf_relatorio_fotografico(
             message=f"O filtro retornou {len(filtradas)} fotos (máximo permitido: {MAX_FOTOS_RELATORIO_PDF}).",
             status_code=400,
         )
+    await hidratar_originais_evidencias(session, (ev.stored_file_id for ev, _ in filtradas))
 
     ord_norm = (ordenacao or "data_asc").strip().lower()
     if ord_norm == "data_desc":
@@ -1120,6 +1122,9 @@ async def gerar_pdf_mesa_recusados(
         raise NotFoundException(
             message="Nenhum elemento recusado encontrado para os filtros selecionados."
         )
+    await hidratar_originais_evidencias(
+        session, (ev_f.stored_file_id for item in itens_rel for ev_f, _ in item["fotos"][:4])
+    )
 
     prestador_label = (
         "Sem Prestador"
