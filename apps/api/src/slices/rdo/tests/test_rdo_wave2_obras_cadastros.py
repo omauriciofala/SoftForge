@@ -253,6 +253,40 @@ async def test_wave2_obras_crud_and_real_counters(
 
 
 @pytest.mark.asyncio
+async def test_wave2_obras_slug_unico_e_validado(
+    client: AsyncClient,
+    db_session: AsyncSession,
+) -> None:
+    await _seed_wave2_actors(db_session)
+    admin_headers = await _login_headers(client, "admin-w2@redepronta.com", "AdminW2!123")
+
+    res_ok = await client.post(
+        "/api/v1/rdo/obras", headers=admin_headers, json={"nome": "Rondon do Pará", "slug": " RNP "}
+    )
+    assert res_ok.status_code == 201, res_ok.text
+    assert res_ok.json()["slug"] == "rnp"
+
+    res_dup = await client.post(
+        "/api/v1/rdo/obras", headers=admin_headers, json={"nome": "Outra", "slug": "rnp"}
+    )
+    assert res_dup.status_code == 409
+    assert res_dup.json()["error"] == "RDO_DUPLICATE_OBRA_SLUG"
+
+    res_bad = await client.post(
+        "/api/v1/rdo/obras", headers=admin_headers, json={"nome": "Outra", "slug": "a-b"}
+    )
+    assert res_bad.status_code == 400
+    assert res_bad.json()["error"] == "RDO_INVALID_OBRA_SLUG"
+
+    # Atualizar a própria obra mantendo o mesmo slug não conflita consigo mesma.
+    obra_id = res_ok.json()["id"]
+    res_upd = await client.put(
+        f"/api/v1/rdo/obras/{obra_id}", headers=admin_headers, json={"slug": "rnp", "nome": "Rondon"}
+    )
+    assert res_upd.status_code == 200, res_upd.text
+
+
+@pytest.mark.asyncio
 async def test_wave2_catalogos_grades_cabos_lotes_e_kits(
     client: AsyncClient,
     db_session: AsyncSession,
