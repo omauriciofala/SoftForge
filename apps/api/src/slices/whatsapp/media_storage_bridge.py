@@ -500,6 +500,9 @@ async def bridge_whatsapp_media_to_storage(
                 raise ForbiddenException(message="Este arquivo pertence a uma pasta pessoal privada.")
             # Se o próprio dono enviou um arquivo de Meus Arquivos na conversa, cria cópia de escopo `module`
             # para preservar a privacidade do original e permitir que os demais operadores vejam a mídia no chat.
+            from src.slices.storage.cloud_tier import ensure_file_local_hydrated
+
+            stored = await ensure_file_local_hydrated(session, stored, touch_access=True)
             personal_bytes = read_bytes(stored.storage_path)
             personal_mime = guess_media_mime(
                 media_filename or stored.filename,
@@ -561,6 +564,9 @@ async def bridge_whatsapp_media_to_storage(
         raw_bytes: bytes | None = None
         if load_raw_bytes or is_generic_mime(stored.content_type) or not Path(stored.filename or "").suffix:
             try:
+                from src.slices.storage.cloud_tier import ensure_file_local_hydrated
+
+                stored = await ensure_file_local_hydrated(session, stored, touch_access=True)
                 raw_bytes = read_bytes(stored.storage_path)
             except Exception:
                 raw_bytes = None
@@ -819,6 +825,9 @@ async def resolve_legacy_whatsapp_media_from_storage(
     candidates = list((await session.execute(stmt)).scalars().all())
     for cand in candidates:
         try:
+            from src.slices.storage.cloud_tier import ensure_file_local_hydrated
+
+            cand = await ensure_file_local_hydrated(session, cand, touch_access=True)
             return read_bytes(cand.storage_path), cand.content_type
         except Exception:
             continue
@@ -841,6 +850,9 @@ async def resolve_legacy_whatsapp_media_from_storage(
         single_gw = meta.get("gateway_filename")
         if safe_name in gw_names or sanitized in gw_names or single_gw in (safe_name, sanitized):
             try:
+                from src.slices.storage.cloud_tier import ensure_file_local_hydrated
+
+                cand = await ensure_file_local_hydrated(session, cand, touch_access=True)
                 return read_bytes(cand.storage_path), cand.content_type
             except Exception:
                 continue

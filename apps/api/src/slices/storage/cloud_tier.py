@@ -9,6 +9,7 @@ Regras pétreas:
 
 from __future__ import annotations
 
+import asyncio
 import re
 import shutil
 import time
@@ -31,6 +32,8 @@ from src.slices.storage.core_io import (
     format_file_code,
     get_local_storage_root,
     get_stored_file,
+    is_pdf_file,
+    process_file_thumbnail_and_metadata,
     resolve_host_repository_path,
     sanitize_filename,
 )
@@ -44,6 +47,8 @@ from src.slices.storage.schemas import (
 
 _CANONICAL_PATH_RE = re.compile(r"^ws/[a-z0-9_-]+/\d{4}/\d{2}/ARQ-[A-Z0-9]+_")
 _ACCESS_TOUCH_THROTTLE = timedelta(hours=6)
+# Aviso que tira o arquivo da fila de retirada: imagem/PDF sem miniatura possível fica sempre local
+OFFLOAD_THUMBNAIL_ERROR = "Miniatura não pôde ser gerada; original mantido localmente."
 
 
 class CloudTierDriver(Protocol):
@@ -528,6 +533,114 @@ async def sync_pending_workspace_files(
     )
 
 
+def _is_thumbnailable(fi: StoredFile) -> bool:
+    return (fi.content_type or "").lower().startswith("image/") or is_pdf_file(fi.filename, fi.content_type)
+
+
+def _local_file_exists(rel_path: str | None) -> bool:
+    raw = (rel_path or "").strip().lstrip("/")
+    if not raw:
+        return False
+    root = get_local_storage_root()
+    target = (root / raw).resolve()
+    return target.is_relative_to(root) and target.is_file()
+
+
+async def ensure_local_thumbnail(session: AsyncSession, fi: StoredFile) -> bool | None:
+    """Garante a miniatura local de imagem/PDF a partir do original local (ADR-0022).
+
+    Retorna `None` quando o formato não gera miniatura, `True` quando ela existe no disco
+    (já existia ou foi gerada agora) e `False` quando não pôde ser gerada. Nunca baixa do Drive.
+    """
+    if not _is_thumbnailable(fi):
+        return None
+    if _local_file_exists(fi.thumbnail_path):
+        return True
+    if not _local_file_exists(fi.storage_path):
+        return False
+    root = get_local_storage_root()
+    try:
+        data = await asyncio.to_thread((root / fi.storage_path.strip().lstrip("/")).read_bytes)
+        w, h, thumb_path, extra_meta = await asyncio.to_thread(
+            process_file_thumbnail_and_metadata,
+            data,
+            fi.content_type or "",
+            fi.storage_path,
+            fi.filename,
+            format_file_code(fi),
+        )
+    except Exception:
+        return False
+    if not thumb_path or not _local_file_exists(thumb_path):
+        return False
+    fi.thumbnail_path = thumb_path
+    if w and h and not (fi.width and fi.height):
+        fi.width, fi.height = w, h
+    if extra_meta:
+        fi.metadata_json = {**(fi.metadata_json or {}), **extra_meta}
+    session.add(fi)
+    return True
+
+
+async def backfill_missing_thumbnails(
+    session: AsyncSession,
+    *,
+    workspace_id: uuid.UUID | None = None,
+    apply: bool = False,
+    limit: int = 0,
+    commit_every: int = 50,
+) -> dict[str, Any]:
+    """Relata (ou gera com `apply`) miniaturas faltantes de imagens/PDFs com original local."""
+    conds = [
+        StoredFile.is_trashed.is_(False),
+        StoredFile.storage_tier.in_(("local", "synced")),
+        or_(
+            StoredFile.content_type.ilike("image/%"),
+            StoredFile.content_type.ilike("%pdf%"),
+            StoredFile.filename.ilike("%.pdf"),
+        ),
+    ]
+    if workspace_id is not None:
+        conds.append(StoredFile.workspace_id == workspace_id)
+    stmt = select(StoredFile).where(*conds).order_by(StoredFile.created_at.asc())
+    rows = list((await session.execute(stmt)).scalars().all())
+    report: dict[str, Any] = {
+        "apply": apply,
+        "checked": len(rows),
+        "missing": 0,
+        "without_original": 0,
+        "generated": 0,
+        "failed": 0,
+        "failed_codes": [],
+    }
+    pending = 0
+    for fi in rows:
+        if _local_file_exists(fi.thumbnail_path):
+            continue
+        report["missing"] += 1
+        if not _local_file_exists(fi.storage_path):
+            report["without_original"] += 1
+            continue
+        if not apply:
+            continue
+        if limit and (report["generated"] + report["failed"]) >= limit:
+            break
+        ok = await ensure_local_thumbnail(session, fi)
+        if ok:
+            report["generated"] += 1
+            pending += 1
+        else:
+            report["failed"] += 1
+            if len(report["failed_codes"]) < 50:
+                report["failed_codes"].append(format_file_code(fi))
+        if pending >= commit_every:
+            await session.commit()
+            pending = 0
+    if apply:
+        await session.commit()
+    return report
+
+
 async def offload_inactive_workspace_files(
     session: AsyncSession,
     workspace_id: uuid.UUID,
@@ -566,6 +679,7 @@ async def offload_inactive_workspace_files(
             StoredFile.storage_tier == "synced",
             StoredFile.pin_local.is_(False),
             func.coalesce(StoredFile.last_accessed_at, StoredFile.created_at) < cutoff,
+            or_(StoredFile.cloud_sync_error.is_(None), StoredFile.cloud_sync_error != OFFLOAD_THUMBNAIL_ERROR),
         )
         .order_by(func.coalesce(StoredFile.last_accessed_at, StoredFile.created_at).asc())
         .limit(max(1, min(limit, 500)))
@@ -595,6 +709,15 @@ async def offload_inactive_workspace_files(
             if dry_run:
                 succeeded += 1
                 bytes_freed += expected_size
+                continue
+
+            # Miniatura sempre local: gera a que faltar antes de apagar; imagem/PDF sem miniatura fica local
+            if await ensure_local_thumbnail(session, fi) is False:
+                skipped += 1
+                fi.cloud_sync_error = OFFLOAD_THUMBNAIL_ERROR
+                session.add(fi)
+                if len(errors) < 10:
+                    errors.append(f"{format_file_code(fi)}: {OFFLOAD_THUMBNAIL_ERROR}")
                 continue
 
             # Remove APENAS o binário original local; NUNCA toca na miniatura WebP nem no Google Drive

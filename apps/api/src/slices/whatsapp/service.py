@@ -1309,6 +1309,9 @@ async def _resolve_outbound_stored_file(
     if stored.scope == "personal" and (sender_user_id is None or stored.uploaded_by_user_id != sender_user_id):
         raise ForbiddenException(message="Arquivos de pastas pessoais privadas não podem ser enviados por API externa.")
 
+    from src.slices.storage.cloud_tier import ensure_file_local_hydrated
+
+    stored = await ensure_file_local_hydrated(session, stored, touch_access=True)
     raw_bytes = read_bytes(stored.storage_path)
     b64_str = base64.b64encode(raw_bytes).decode("ascii")
     return stored.id, b64_str, stored.filename, stored.content_type
