@@ -26,6 +26,7 @@ from src.slices.rdo.calc_service import (
     normalizar_codigo_elemento_mesa_canonico,
     normalizar_data_iso_estrita,
 )
+from src.slices.rdo.midia_nuvem import carregar_tiers_evidencias
 from src.slices.rdo.models import (
     RdoDiario,
     RdoEvidencia,
@@ -1087,6 +1088,7 @@ async def listar_elementos_mesa(
         .all()
     )
 
+    tier_map = await carregar_tiers_evidencias(session, evidencias)
     evidencias_ativas_map: dict[str, list[RdoEvidencia]] = defaultdict(list)
     evidencias_ocultas_map: dict[str, list[RdoEvidencia]] = defaultdict(list)
     for ev in evidencias:
@@ -1270,7 +1272,7 @@ async def listar_elementos_mesa(
                     "legacy_id": f.legacy_id,
                     "origem": f.origem or "whatsapp",
                     "arquivo_nome": f.arquivo_nome,
-                    **evidencia_media_urls(f),
+                    **evidencia_media_urls(f, tier_map),
                     "secao": f.secao or "fusao",
                     "elemento": f.elemento or "Evidência",
                     "nome_elemento": f.nome_elemento or f.lote or el.codigo,
@@ -1513,6 +1515,7 @@ async def obter_detalhes_elemento_mesa(
         if normalizar_codigo_elemento_mesa_canonico(raw_c) == c_key:
             matched_evs.append(ev)
 
+    tier_map = await carregar_tiers_evidencias(session, matched_evs)
     has_ativa = any(bool(ev.incluir_relatorio) for ev in matched_evs)
     status_efetivo = _calcular_status_efetivo_elemento(has_ativa, el.status_conferencia)
     data_corte_rep: str | None = None
@@ -1539,7 +1542,7 @@ async def obter_detalhes_elemento_mesa(
                 "legacy_id": ev.legacy_id,
                 "obra_id": ev.obra_id,
                 "arquivo_nome": ev.arquivo_nome,
-                **evidencia_media_urls(ev),
+                **evidencia_media_urls(ev, tier_map),
                 "data_msg": dt_iso or ev.data_msg,
                 "data_formatada": formatar_data_iso_para_br(dt_iso),
                 "hora_msg": ev.hora_msg,

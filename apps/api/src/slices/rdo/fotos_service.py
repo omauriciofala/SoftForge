@@ -42,6 +42,7 @@ from src.slices.rdo.mesa_service import (
     recalcular_fusoes_dias_do_elemento,
     verificar_foto_bloqueada_por_reprovacao,
 )
+from src.slices.rdo.midia_nuvem import carregar_tiers_evidencias
 from src.slices.rdo.models import RdoEvidencia, RdoProjetoElemento
 from src.slices.storage.cloud_tier import ensure_file_local_hydrated
 from src.slices.storage.core_io import get_local_storage_root
@@ -114,6 +115,7 @@ def serialize_evidencia_item(
     pessoas_map: dict[uuid.UUID, dict[str, Any]],
     mesa_qtd_fusoes_map: dict[str, int] | None = None,
     stored_code: str | None = None,
+    tier_map: dict[Any, str] | None = None,
 ) -> dict[str, Any]:
     """Serializa uma evidência para payloads JSON de listagem e edição."""
     dt_iso = normalizar_data_iso_curta(ev.data_msg)
@@ -141,7 +143,7 @@ def serialize_evidencia_item(
         "prestador_nome": p_nome,
         "projeto_elemento_id": ev.projeto_elemento_id,
         "arquivo_nome": ev.arquivo_nome,
-        **evidencia_media_urls(ev),
+        **evidencia_media_urls(ev, tier_map),
         "checksum_sha256": ev.checksum_sha256,
         "data_msg": dt_iso or ev.data_msg,
         "data_formatada": formatar_data_iso_para_br(dt_iso),
@@ -380,12 +382,14 @@ async def listar_fotos_obra(
         )
     ).one()
 
+    tier_map = await carregar_tiers_evidencias(session, (ev for ev, _ in page_rows))
     itens = [
         serialize_evidencia_item(
             ev,
             pessoas_map=pessoas_map,
             mesa_qtd_fusoes_map=mesa_qtd_fusoes_map,
             stored_code=st_code,
+            tier_map=tier_map,
         )
         for ev, st_code in page_rows
     ]
