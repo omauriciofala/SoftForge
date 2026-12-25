@@ -5,6 +5,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from src.slices.dev_tasks.models import (
+    DevTaskExecutionMode,
     DevTaskNoteType,
     DevTaskPriority,
     DevTaskType,
@@ -41,6 +42,7 @@ class DevTaskSubtaskResponse(BaseModel):
     title: str
     instruction: str | None = None
     status: str
+    execution_mode: str = "full"
     priority: str
     task_type: str
     assigned_agent: str | None = None
@@ -64,6 +66,14 @@ class DevTaskCreate(BaseModel):
     )
     task_type: DevTaskType = Field(default=DevTaskType.FEATURE, description="Tipo da tarefa")
     priority: DevTaskPriority = Field(default=DevTaskPriority.MEDIUM, description="Nível de prioridade")
+    execution_mode: DevTaskExecutionMode = Field(
+        default=DevTaskExecutionMode.FULL,
+        description="Modo de execução: 'full' (Via Completa) ou 'express' (Via Expressa)",
+    )
+    solicitation_refs: list[str] = Field(
+        default_factory=list,
+        description="Lista opcional de códigos SOL-XXXX ou UUIDs de Solicitações vinculadas",
+    )
     target_files: list[str] = Field(default_factory=list, description="Lista de caminhos de arquivos impactados")
     acceptance_criteria: list[str] = Field(default_factory=list, description="Checklist de critérios de aceite")
     verification_command: str | None = Field(default=None, max_length=500, description="Comando técnico a executar para verificar conclusão")
@@ -310,6 +320,8 @@ class DevTaskResponse(BaseModel):
     domain_target: str = "sf.redepronta.com"
     task_type: str
     priority: str
+    execution_mode: str = "full"
+    solicitation_codes: list[str] = Field(default_factory=list)
     status: str
     target_files: list[str]
     acceptance_criteria: list[str]

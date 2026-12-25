@@ -63,8 +63,17 @@ export interface TaskPromptEditable {
   status?: string;
   instruction?: string | null;
   description?: string | null;
+  project_id?: string | null;
+  execution_mode?: "full" | "express" | string;
   assistant_id?: string | null;
   assistant_name?: string | null;
+}
+
+interface TaskProjectOption {
+  id: string;
+  name: string;
+  slug: string;
+  domain?: string | null;
 }
 
 interface TaskAssistantOption {
@@ -223,6 +232,10 @@ export const TaskPromptModal: React.FC<TaskPromptModalProps> = ({
   const [taskAssistants, setTaskAssistants] = useState<TaskAssistantOption[]>([]);
   const [loadingAssistants, setLoadingAssistants] = useState<boolean>(false);
   const [selectedAssistantId, setSelectedAssistantId] = useState<string>("");
+  const [taskProjects, setTaskProjects] = useState<TaskProjectOption[]>([]);
+  const [selectedProjectId, setSelectedProjectId] = useState<string>("");
+  const [executionMode, setExecutionMode] = useState<"full" | "express">("full");
+  const [solicitationRef, setSolicitationRef] = useState<string>("");
 
   const [selectedAgent, setSelectedAgent] = useState<InterviewTerminalAgentProfile>(
     defaultAgentProfile || "agy"
@@ -252,10 +265,16 @@ export const TaskPromptModal: React.FC<TaskPromptModalProps> = ({
       setTitle(editingTask.title || "");
       setPrompt(editingTask.instruction ?? editingTask.description ?? "");
       setSelectedAssistantId(editingTask.assistant_id || "");
+      setSelectedProjectId(editingTask.project_id || "");
+      setExecutionMode(editingTask.execution_mode === "express" ? "express" : "full");
+      setSolicitationRef("");
     } else {
       setTitle("");
       setPrompt("");
       setSelectedAssistantId("");
+      setSelectedProjectId("");
+      setExecutionMode("full");
+      setSolicitationRef("");
     }
     setSelectedAgent(defaultAgentProfile || "agy");
     setSelectedCwd(resolveDefaultDevCwd(defaultCwd));
@@ -300,6 +319,24 @@ export const TaskPromptModal: React.FC<TaskPromptModalProps> = ({
       } finally {
         if (!cancelled) {
           setLoadingAssistants(false);
+        }
+      }
+
+      try {
+        const projRes = await AXIOS_INSTANCE.get<{ items?: TaskProjectOption[] }>(
+          `/api/v1/workspaces/${workspaceId}/projects`,
+          { params: { limit: 100 } }
+        );
+        if (!cancelled) {
+          const plist = Array.isArray(projRes?.data?.items) ? projRes.data.items : [];
+          setTaskProjects(plist);
+          if (!editingTask?.project_id && plist.length > 0) {
+            setSelectedProjectId((prev) => prev || plist[0].id);
+          }
+        }
+      } catch {
+        if (!cancelled) {
+          setTaskProjects([]);
         }
       }
 
@@ -455,6 +492,7 @@ export const TaskPromptModal: React.FC<TaskPromptModalProps> = ({
           title: resolvedTitle,
           instruction: cleanPrompt,
           description: cleanPrompt,
+          ...(selectedProjectId ? { project_id: selectedProjectId } : {}),
         };
         if (selectedAssistantId) {
           patchPayload.assistant_id = selectedAssistantId;
@@ -477,6 +515,11 @@ export const TaskPromptModal: React.FC<TaskPromptModalProps> = ({
           patchPayload
         );
       } else {
+        const chosenProj = taskProjects.find((p) => p.id === selectedProjectId);
+        const solRefs = solicitationRef
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean);
         const postPayload: Record<string, unknown> = {
           title: resolvedTitle,
           instruction: cleanPrompt,
@@ -484,8 +527,11 @@ export const TaskPromptModal: React.FC<TaskPromptModalProps> = ({
           slice_name: "core",
           task_type: "feature",
           priority: "medium",
+          execution_mode: executionMode,
           initial_status: "new",
-          domain_target: resolveCurrentDomainTarget(),
+          domain_target: chosenProj?.domain || resolveCurrentDomainTarget(),
+          ...(selectedProjectId ? { project_id: selectedProjectId } : {}),
+          ...(solRefs.length > 0 ? { solicitation_refs: solRefs } : {}),
           ...(selectedAssistantId ? { assistant_id: selectedAssistantId } : {}),
           ...(defaultAgentProfile
             ? {
@@ -522,6 +568,10 @@ export const TaskPromptModal: React.FC<TaskPromptModalProps> = ({
     editingTask,
     createdViaTerminalTask,
     selectedAssistantId,
+    selectedProjectId,
+    taskProjects,
+    executionMode,
+    solicitationRef,
     defaultAgentProfile,
     onSaved,
     onClose,
@@ -936,6 +986,61 @@ export const TaskPromptModal: React.FC<TaskPromptModalProps> = ({
             >
               <IconAlertTriangle size={15} className="shrink-0 mt-0.5" />
               <span>{errorMessage}</span>
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <div className="space-y-1.5" data-testid="task-prompt-project-field">
+              <label className="block text-xs font-medium text-foreground">
+                Projeto *
+              </label>
+              <SearchableSelect
+                options={taskProjects.map((p) => ({
+                  value: p.id,
+                  label: p.domain ? `${p.name} (${p.domain})` : p.name,
+                }))}
+                value={selectedProjectId}
+                onChange={setSelectedProjectId}
+                placeholder="Selecione o projeto alvo..."
+                disabled={isSaving}
+              />
+            </div>
+
+            {!isEditMode && (
+              <div className="space-y-1.5" data-testid="task-prompt-mode-field">
+                <label className="block text-xs font-medium text-foreground">
+                  Via de Execução
+                </label>
+                <SearchableSelect
+                  options={[
+                    { value: "full", label: "Via Completa (Entrevista → Plano → Execução)" },
+                    { value: "express", label: "Via Expressa (Execução direta → Homologação)" },
+                  ]}
+                  value={executionMode}
+                  onChange={(val) => setExecutionMode(val === "express" ? "express" : "full")}
+                  placeholder="Selecione a via..."
+                  disabled={isSaving}
+                />
+              </div>
+            )}
+          </div>
+
+          {!isEditMode && (
+            <div className="space-y-1.5">
+              <label
+                htmlFor="task-prompt-solicitation"
+                className="block text-xs font-medium text-foreground"
+              >
+                Solicitação de origem (opcional)
+              </label>
+              <ClearableInput
+                id="task-prompt-solicitation"
+                value={solicitationRef}
+                onChange={(e) => setSolicitationRef(e.target.value)}
+                onClear={() => setSolicitationRef("")}
+                disabled={isSaving}
+                placeholder="Ex.: SOL-0001 (ou múltiplos separados por vírgula)"
+              />
             </div>
           )}
 

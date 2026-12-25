@@ -7,7 +7,10 @@ description: "Gerencia tarefas autônomas de desenvolvimento criadas e executada
 
 > *"Nunca declare vitória sem verificação automatizada. Nunca misture planejamento com execução."*
 
-**Regra de Domínio Inegociável (`ADR-0011` + Errata `JQ9-L4U`):** As tarefas de `/ia/tarefas/*` (`DevTasks`) seguem um **Pipeline Canônico de 6 Estágios** (`1. Aberta` com subestado `Rascunho`, listada em `/ia/tarefas/abertas` `Abertas` → `2. Entrevista` → `3. Plano` → `4. Em Execução` → `5. Homologação` → `6. Concluída`) com separação estrita em **2 Momentos** e **Controlador Único em Produção (`softforge-prod-api`)**:
+**Regra de Domínio Inegociável (`ADR-0025` + `ADR-0011`):** No SoftForge, demandas entram primeiro como **Solicitações** (`/ia/solicitacoes`, `SOL-XXXX`, estilo GitHub Issues, vinculadas a um **Projeto** e com thread de diálogo humano/agente) e convertem-se em **Tarefas** (`/ia/tarefas`, `XXX-XXX`, estilo PR) em duas vias proporcionais ao risco:
+
+- **Via Expressa (`--mode express`):** para bugfixes óbvios, ajustes pontuais e chores pequenos sem migração de banco nem mudança de contrato. Pula `2. Entrevista` e a pausa em `3. Plano` (permite `create --mode express` → `claim` → implementar → `verify` → commit `(XXX-XXX)` → `submit` em `5. Homologação`), mantendo todas as 3 camadas de trava intactas. Se surgir complexidade inesperada, use `dev_tasks.py escalate XXX-XXX --reason "..."` para promover para **Via Completa** (`2. Entrevista`).
+- **Via Completa (`--mode full`, padrão):** segue o **Pipeline Canônico de 6 Estágios** (`1. Aberta` com subestado `Rascunho` → `2. Entrevista` → `3. Plano` → `4. Em Execução` → `5. Homologação` → `6. Concluída`) com separação estrita em **2 Momentos** e **Controlador Único em Produção (`softforge-prod-api`)**:
 
 1. **Momento 1 (Definição): `1. Aberta` (`draft` / `new`) → `2. Entrevista` (`interview`) → `3. Plano` (`planned`):**
    - Agentes/MCP/CLI criam tarefa-raiz em `1. Aberta · Rascunho` (`draft`, padrão) aguardando confirmação humana; o modal UI (`Nova Tarefa`) salva direto como confirmada em `1. Aberta` (`new`).
@@ -56,6 +59,17 @@ ficam registrados no relatório automático em `Relatórios/` no Obsidian):
 ## 2. Catálogo de Comandos CLI & Tools MCP
 
 ```bash
+# Solicitações (Issues SOL-XXXX) — diálogo antes de gerar Tarefa
+python3 tools/scripts/dev_tasks.py solicitation list --project "rdo"
+python3 tools/scripts/dev_tasks.py solicitation get SOL-0001
+python3 tools/scripts/dev_tasks.py solicitation create --project "rdo" --title "Título" --body "Contexto" --labels "bug,urgente"
+python3 tools/scripts/dev_tasks.py solicitation comment SOL-0001 --content "Análise técnica do agente..."
+python3 tools/scripts/dev_tasks.py solicitation convert SOL-0001 --mode express --slice "rdo" --task-type "bugfix"
+
+# Via Expressa (direto para execução) e promoção para Via Completa
+python3 tools/scripts/dev_tasks.py create --project "rdo" --mode express --slice "rdo" --task-type "bugfix" --title "Ajuste pontual"
+python3 tools/scripts/dev_tasks.py escalate XXX-XXX --reason "Exige migration de banco"
+
 # Momento 1 — Criar rascunho em 1. Aberta, confirmar, iniciar 2. Entrevista e fechar 3. Plano (espelha Planos/ no Obsidian)
 python3 tools/scripts/dev_tasks.py create --slice "dev_tasks" --task-type "feature" --priority "high" --title "Título"
 python3 tools/scripts/dev_tasks.py confirm XXX-XXX --author "Operador"
@@ -78,4 +92,4 @@ python3 tools/scripts/dev_tasks.py return XXX-XXX --reason "Ajustar detalhe X"
 python3 tools/scripts/dev_tasks.py promote-release --domain sf.redepronta.com --version v1.1.18
 ```
 
-Tools MCP equivalentes em `/api/v1/mcp` e `dev_tasks.py mcp`: `list_dev_tasks`, `get_dev_task`, `create_dev_task`, `confirm_dev_task`, `start_interview_dev_task`, `plan_dev_task`, `consolidate_dev_tasks`, `reopen_interview_dev_task`, `claim_dev_task`, `log_dev_task_progress`, `submit_dev_task`, `approve_dev_task`, `return_dev_task`, `complete_dev_task`, `fail_dev_task`.
+Tools MCP equivalentes em `/api/v1/mcp` e `dev_tasks.py mcp`: `list_solicitations`, `get_solicitation`, `create_solicitation`, `comment_solicitation`, `convert_solicitation_to_task`, `escalate_dev_task`, `list_dev_tasks`, `get_dev_task`, `create_dev_task`, `confirm_dev_task`, `start_interview_dev_task`, `plan_dev_task`, `consolidate_dev_tasks`, `reopen_interview_dev_task`, `claim_dev_task`, `log_dev_task_progress`, `submit_dev_task`, `approve_dev_task`, `return_dev_task`, `complete_dev_task`, `fail_dev_task`.

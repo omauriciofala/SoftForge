@@ -236,6 +236,8 @@ async def cmd_create(args: argparse.Namespace) -> None:
             "parent_task_id": args.parent,
             "task_type": DevTaskType(args.task_type),
             "priority": DevTaskPriority(args.priority),
+            "execution_mode": getattr(args, "mode", "full") or "full",
+            "solicitation_refs": _split_csv(getattr(args, "solicitations", None)),
             "target_files": target_files,
             "acceptance_criteria": criteria,
             "verification_command": args.verify_cmd,
@@ -755,6 +757,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_create.add_argument("--parent", help="Código XXX-XXX ou UUID da Tarefa-Mãe (subtarefa)")
     p_create.add_argument("--task-type", "--type", dest="task_type", default="feature", choices=["feature", "bugfix", "refactor", "test", "doc", "chore"])
     p_create.add_argument("--priority", default="medium", choices=["low", "medium", "high", "urgent"])
+    p_create.add_argument("--mode", default="full", choices=["full", "express"], help="Via de execução: full (Completa) ou express (Expressa)")
+    p_create.add_argument("--solicitations", help="Códigos SOL-XXXX vinculados (separados por vírgula)")
     p_create.add_argument("--target-files", "--files", dest="target_files", help="Arquivos separados por vírgula")
     p_create.add_argument("--criteria", help="Critérios de aceite separados por vírgula")
     p_create.add_argument("--verify-cmd", help="Comando técnico de verificação")
@@ -919,6 +923,62 @@ def build_parser() -> argparse.ArgumentParser:
     p_recalc.add_argument("--workspace-id", help="UUID do workspace (opcional)")
     p_recalc.add_argument("--json", action="store_true", help="Saída em formato JSON")
 
+    # escalate
+    p_esc = subparsers.add_parser("escalate", help="Promover Tarefa Expressa para Via Completa (2. Entrevista)")
+    p_esc.add_argument("task_id", help="Código da tarefa (ex: K7M-9P2) ou UUID")
+    p_esc.add_argument("--reason", required=True, help="Motivo da promoção para Via Completa")
+    p_esc.add_argument("--author", default="antigravity", help="Autor da promoção")
+    p_esc.add_argument("--workspace-id", help="UUID do workspace (opcional)")
+    p_esc.add_argument("--json", action="store_true", help="Saída em formato JSON")
+
+    # solicitation
+    p_sol = subparsers.add_parser("solicitation", help="Gerenciar Solicitações (Issues SOL-XXXX)")
+    sol_sub = p_sol.add_subparsers(dest="sol_action", required=True)
+
+    p_sol_list = sol_sub.add_parser("list", help="Listar Solicitações")
+    p_sol_list.add_argument("--status", choices=["aberta", "em_discussao", "convertida", "fechada", "todas"])
+    p_sol_list.add_argument("--project", help="UUID, slug ou domínio do projeto")
+    p_sol_list.add_argument("--label", help="Slug da etiqueta")
+    p_sol_list.add_argument("--search", help="Termo de busca")
+    p_sol_list.add_argument("--limit", type=int, default=30)
+    p_sol_list.add_argument("--workspace-id", help="UUID do workspace (opcional)")
+    p_sol_list.add_argument("--json", action="store_true")
+
+    p_sol_get = sol_sub.add_parser("get", help="Ver detalhes e thread de uma Solicitação")
+    p_sol_get.add_argument("ref", help="Código SOL-0001 ou UUID")
+    p_sol_get.add_argument("--workspace-id", help="UUID do workspace (opcional)")
+    p_sol_get.add_argument("--json", action="store_true")
+
+    p_sol_create = sol_sub.add_parser("create", help="Criar nova Solicitação")
+    p_sol_create.add_argument("--title", required=True)
+    p_sol_create.add_argument("--body", default="")
+    p_sol_create.add_argument("--project", required=True, help="UUID, slug ou domínio do projeto")
+    p_sol_create.add_argument("--labels", help="Slugs de etiquetas separados por vírgula")
+    p_sol_create.add_argument("--author", default="antigravity")
+    p_sol_create.add_argument("--workspace-id", help="UUID do workspace (opcional)")
+    p_sol_create.add_argument("--json", action="store_true")
+
+    p_sol_comment = sol_sub.add_parser("comment", help="Comentar na thread de uma Solicitação")
+    p_sol_comment.add_argument("ref", help="Código SOL-0001 ou UUID")
+    p_sol_comment.add_argument("--content", required=True)
+    p_sol_comment.add_argument("--author-type", default="agent", choices=["agent", "human"])
+    p_sol_comment.add_argument("--author", default="antigravity")
+    p_sol_comment.add_argument("--workspace-id", help="UUID do workspace (opcional)")
+    p_sol_comment.add_argument("--json", action="store_true")
+
+    p_sol_convert = sol_sub.add_parser("convert", help="Converter Solicitação em Tarefa Expressa ou Completa")
+    p_sol_convert.add_argument("ref", help="Código SOL-0001 ou UUID")
+    p_sol_convert.add_argument("--mode", default="express", choices=["express", "full"])
+    p_sol_convert.add_argument("--title")
+    p_sol_convert.add_argument("--instruction")
+    p_sol_convert.add_argument("--slice", default="core")
+    p_sol_convert.add_argument("--task-type", default="feature", choices=["feature", "bugfix", "refactor", "test", "doc", "chore"])
+    p_sol_convert.add_argument("--priority", default="medium", choices=["low", "medium", "high", "urgent"])
+    p_sol_convert.add_argument("--verify-cmd")
+    p_sol_convert.add_argument("--author", default="antigravity")
+    p_sol_convert.add_argument("--workspace-id", help="UUID do workspace (opcional)")
+    p_sol_convert.add_argument("--json", action="store_true")
+
     # mcp
     subparsers.add_parser("mcp", help="Executar servidor MCP JSON-RPC 2.0 sobre stdio")
 
@@ -968,6 +1028,124 @@ def main() -> None:
         asyncio.run(cmd_fail(args))
     elif args.command == "recalc-readiness":
         asyncio.run(cmd_recalc_readiness(args))
+    elif args.command == "escalate":
+        asyncio.run(cmd_escalate(args))
+    elif args.command == "solicitation":
+        asyncio.run(cmd_solicitation(args))
+
+
+async def cmd_escalate(args: argparse.Namespace) -> None:
+    from src.slices.dev_tasks.service import escalate_dev_task
+
+    await init_db()
+    async with AsyncSessionLocal() as session:
+        ws_id = await resolve_target_workspace_id(session, args.workspace_id)
+        try:
+            task = await escalate_dev_task(session, ws_id, args.task_id, reason=args.reason, author=args.author)
+            await session.commit()
+            if args.json:
+                print(json.dumps(DevTaskResponse.model_validate(task).model_dump(mode="json"), indent=2, ensure_ascii=False))
+            else:
+                print(f"⬆️ Tarefa {task.code} promovida para Via Completa (status: {task.status}).")
+        except Exception as exc:
+            await session.rollback()
+            print(f"❌ Falha ao promover tarefa: {exc}", file=sys.stderr)
+            sys.exit(1)
+
+
+async def cmd_solicitation(args: argparse.Namespace) -> None:
+    from src.slices.dev_tasks.models import DevSolicitationAuthorType, DevTaskExecutionMode
+    from src.slices.dev_tasks.solicitations_schemas import (
+        SolicitationConvertToTaskRequest,
+        SolicitationCreate,
+        SolicitationMessageCreate,
+    )
+    from src.slices.dev_tasks.solicitations_service import (
+        add_solicitation_message,
+        convert_solicitation_to_task,
+        create_solicitation,
+        get_solicitation_detail,
+        list_solicitations,
+    )
+
+    await init_db()
+    async with AsyncSessionLocal() as session:
+        ws_id = await resolve_target_workspace_id(session, args.workspace_id)
+        try:
+            if args.sol_action == "list":
+                resolved_pid = await resolve_project_ref_for_dev_task(session, ws_id, args.project) if args.project else None
+                res = await list_solicitations(
+                    session, ws_id, status_filter=args.status, project_id=resolved_pid, label_slug=args.label, search=args.search, limit=args.limit
+                )
+                await session.commit()
+                if args.json:
+                    print(json.dumps(res.model_dump(mode="json"), indent=2, ensure_ascii=False))
+                else:
+                    print(f"📌 Solicitações (Total: {res.total}):")
+                    for item in res.items:
+                        lbls = ",".join(lbl.slug for lbl in item.labels)
+                        print(f"• {item.code} [{item.status}] ({item.project_slug or item.project_id}) {item.title} | labels=[{lbls}] msgs={item.messages_count} tasks={item.linked_tasks_count}")
+            elif args.sol_action == "get":
+                detail = await get_solicitation_detail(session, ws_id, args.ref)
+                await session.commit()
+                if args.json:
+                    print(json.dumps(detail.model_dump(mode="json"), indent=2, ensure_ascii=False))
+                else:
+                    print(f"{detail.code} [{detail.status}] — {detail.title}")
+                    print(f"Projeto: {detail.project_name} ({detail.project_domain})")
+                    if detail.body:
+                        print(f"\n{detail.body}\n")
+                    for m in detail.messages:
+                        print(f"  [{m.created_at.isoformat()[:19]}] {m.author_name} ({m.author_type}): {m.content}")
+            elif args.sol_action == "create":
+                resolved_pid = await resolve_project_ref_for_dev_task(session, ws_id, args.project)
+                if resolved_pid is None:
+                    raise ValueError(f"Projeto '{args.project}' não encontrado.")
+                req = SolicitationCreate(
+                    title=args.title,
+                    body=args.body or None,
+                    project_id=resolved_pid,
+                    label_slugs=_split_csv(args.labels),
+                    created_by_name=args.author,
+                )
+                sol = await create_solicitation(session, ws_id, req)
+                await session.commit()
+                if args.json:
+                    print(json.dumps(sol.model_dump(mode="json"), indent=2, ensure_ascii=False))
+                else:
+                    print(f"✨ Solicitação {sol.code} criada com sucesso! ({sol.project_name})")
+            elif args.sol_action == "comment":
+                msg_req = SolicitationMessageCreate(
+                    content=args.content,
+                    author_type=DevSolicitationAuthorType(args.author_type),
+                    author_name=args.author,
+                )
+                msg = await add_solicitation_message(session, ws_id, args.ref, msg_req)
+                await session.commit()
+                if args.json:
+                    print(json.dumps(msg.model_dump(mode="json"), indent=2, ensure_ascii=False))
+                else:
+                    print(f"💬 Comentário registrado em {args.ref} por {msg.author_name}.")
+            elif args.sol_action == "convert":
+                conv_req = SolicitationConvertToTaskRequest(
+                    execution_mode=DevTaskExecutionMode(args.mode),
+                    title=args.title,
+                    instruction=args.instruction,
+                    slice_name=args.slice,
+                    task_type=DevTaskType(args.task_type),
+                    priority=DevTaskPriority(args.priority),
+                    verification_command=args.verify_cmd,
+                )
+                task = await convert_solicitation_to_task(session, ws_id, args.ref, conv_req, actor_name=args.author)
+                await session.commit()
+                if args.json:
+                    print(json.dumps(DevTaskResponse.model_validate(task).model_dump(mode="json"), indent=2, ensure_ascii=False))
+                else:
+                    print(f"🚀 Solicitação {args.ref} convertida em Tarefa {task.code} ({task.execution_mode}).")
+        except Exception as exc:
+            await session.rollback()
+            print(f"❌ Erro na operação de solicitação: {exc}", file=sys.stderr)
+            sys.exit(1)
 
 
 if __name__ == "__main__":

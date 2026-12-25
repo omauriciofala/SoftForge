@@ -4,6 +4,7 @@ from typing import Annotated
 from fastapi import APIRouter, Body, Depends, Query, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.config import settings
 from src.core.database import get_db
 from src.core.errors import AppException
 from src.slices.audit.service import log_audit_event
@@ -68,6 +69,7 @@ from src.slices.dev_tasks.service import (
     consolidate_dev_tasks,
     create_dev_task,
     delete_dev_task,
+    escalate_dev_task,
     execute_dev_task,
     fail_dev_task,
     get_auto_dispatch_settings,
@@ -86,6 +88,8 @@ from src.slices.dev_tasks.service import (
     update_auto_dispatch_settings,
     update_dev_task,
 )
+from src.slices.dev_tasks.solicitations_router import solicitations_router
+from src.slices.dev_tasks.solicitations_schemas import DevTaskEscalateRequest
 from src.slices.dev_tasks.whatsapp_channel import (
     create_whatsapp_group,
     delete_whatsapp_group,
@@ -767,3 +771,38 @@ async def resume_conversation(
         request=request,
     )
     return result
+
+
+@router.post("/{task_id}/escalate", response_model=DevTaskResponse)
+async def escalate(
+    workspace_id: uuid.UUID,
+    task_id: str,
+    req: DevTaskEscalateRequest,
+    current_user: Annotated[User, Depends(get_current_user)],
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.MEMBER))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+    request: Request,
+) -> DevTaskResponse:
+    _ = membership
+    task = await escalate_dev_task(
+        session=session,
+        workspace_id=workspace_id,
+        task_id=task_id,
+        reason=req.reason,
+        author=req.author or current_user.full_name or current_user.email,
+    )
+    await log_audit_event(
+        action="dev_task.escalated_to_full",
+        resource_type="dev_task",
+        resource_id=str(task.id),
+        workspace_id=workspace_id,
+        user_id=current_user.id,
+        user_email=current_user.email,
+        request=request,
+    )
+    return DevTaskResponse.model_validate(task)
+
+
+extra_routers: list[tuple[str, APIRouter]] = [
+    (settings.API_V1_STR, solicitations_router),
+]
