@@ -446,6 +446,8 @@ async def gerar_pdf_relatorio_fotografico(
 
     filtradas: list[tuple[RdoEvidencia, str | None]] = []
     for ev, st_path in rows:
+        if not st_path:
+            continue  # Evidência sem arquivo no Hub ("arquivo indisponível") fica fora do relatório
         dt_ev = normalizar_data_iso_curta(ev.data_msg)
         if mes_prefix and (not dt_ev or not dt_ev.startswith(mes_prefix)):
             continue
@@ -1046,6 +1048,8 @@ async def gerar_pdf_mesa_recusados(
 
     evid_por_cod: dict[str, list[tuple[RdoEvidencia, str | None]]] = {}
     for ev, st_path in ev_rows:
+        if not st_path:
+            continue  # Sem arquivo no Hub: não entra como foto do elemento
         raw_c = (ev.nome_elemento or "").strip() or (ev.lote or "").strip()
         ck = normalizar_codigo_elemento_mesa_canonico(raw_c)
         if ck:
