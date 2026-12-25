@@ -55,6 +55,7 @@ import { SwissDesignShowcase } from "./SwissDesignShowcase";
 import { WireframeBlueprintSection } from "./WireframeBlueprintSection";
 import { ComponentPlaygroundPanel } from "./ComponentPlaygroundPanel";
 import { DesignXrayPanel } from "./DesignXrayPanel";
+import { VisualStageBuilder } from "./VisualStageBuilder";
 import {
   IconAlertTriangle,
   IconArrowBackUp,
@@ -2518,6 +2519,9 @@ export const DesignSystemView: React.FC = () => {
 
           {/* RAIO-X AST E PADRONIZAÇÃO (ADR-0024 FASE 2) */}
           {activeSection.id === "raio-x" && <DesignXrayPanel />}
+
+          {/* PALCO VISUAL GRID 12 E BLUEPRINTS (ADR-0024 FASE 3) */}
+          {activeSection.id === "palco" && <VisualStageBuilder />}
 
           {/* 11. SEÇÃO: INVENTÁRIO DE FATIAS & ROTAS */}
           {activeSection.id === "inventario-telas" && (

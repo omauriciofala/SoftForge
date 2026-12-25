@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import uuid
+from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class DesignMutationItem(BaseModel):
@@ -114,5 +116,76 @@ class DesignComponentSourceUpdateResponse(BaseModel):
     file: str
     sha256: str
     version: str | None = None
+    commit_sha: str | None = None
+    commit_subject: str | None = None
+
+
+class DesignBlueprintCreate(BaseModel):
+    name: str = Field(..., min_length=2, max_length=160)
+    design_system: str = Field(default="sf-design", max_length=40)
+    target_feature: str | None = Field(default=None, max_length=80)
+    layout_json: list[dict[str, Any]] = Field(default_factory=list)
+    generated_tsx: str = Field(default="")
+
+
+class DesignBlueprintUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=2, max_length=160)
+    design_system: str | None = Field(default=None, max_length=40)
+    target_feature: str | None = Field(default=None, max_length=80)
+    layout_json: list[dict[str, Any]] | None = None
+    generated_tsx: str | None = None
+
+
+class DesignBlueprintResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    workspace_id: uuid.UUID
+    sequence_number: int
+    code: str
+    name: str
+    design_system: str
+    target_feature: str | None = None
+    layout_json: list[dict[str, Any]] = Field(default_factory=list)
+    generated_tsx: str = ""
+    created_by_id: uuid.UUID | None = None
+    created_at: datetime
+    updated_at: datetime
+
+
+class DesignBlockCreate(BaseModel):
+    slug: str | None = Field(default=None, max_length=80)
+    name: str = Field(..., min_length=2, max_length=140)
+    category: str = Field(default="composicao", max_length=40)
+    design_system: str = Field(default="sf-design", max_length=40)
+    description: str | None = Field(default=None, max_length=240)
+    nodes_json: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class DesignBlockResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    workspace_id: uuid.UUID
+    slug: str
+    name: str
+    category: str
+    design_system: str
+    description: str | None = None
+    nodes_json: list[dict[str, Any]] = Field(default_factory=list)
+    created_at: datetime
+    updated_at: datetime
+
+
+class DesignMaterializeBlueprintRequest(BaseModel):
+    blueprint_code: str = Field(default="BP-0001", max_length=24)
+    feature_slug: str = Field(..., min_length=2, max_length=48)
+    component_name: str = Field(..., min_length=2, max_length=64)
+    tsx_content: str = Field(..., min_length=20, max_length=200000)
+
+
+class DesignMaterializeBlueprintResponse(BaseModel):
+    ok: bool
+    file: str
     commit_sha: str | None = None
     commit_subject: str | None = None

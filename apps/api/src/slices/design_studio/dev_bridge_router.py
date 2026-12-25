@@ -24,6 +24,8 @@ from src.slices.design_studio.schemas import (
     DesignComponentSourceResponse,
     DesignComponentSourceUpdateRequest,
     DesignComponentSourceUpdateResponse,
+    DesignMaterializeBlueprintRequest,
+    DesignMaterializeBlueprintResponse,
     DesignPreviewResponse,
     DesignRegistryPresetRequest,
     DesignRegistryPresetResponse,
@@ -346,6 +348,34 @@ async def update_design_component_source(
         file=str(res.get("file") or body.file),
         sha256=str(res.get("sha256") or ""),
         version=res.get("version"),
+        commit_sha=res.get("commit_sha"),
+        commit_subject=res.get("commit_subject"),
+    )
+
+
+@dev_bridge_router.post("/materialize-blueprint", response_model=DesignMaterializeBlueprintResponse)
+async def materialize_design_blueprint(
+    body: DesignMaterializeBlueprintRequest,
+    _admin: Annotated[User, Depends(_require_design_mode_admin)],
+) -> DesignMaterializeBlueprintResponse:
+    res = await call_design_bridge(
+        {
+            "action": "materialize_blueprint",
+            "blueprint_code": body.blueprint_code,
+            "feature_slug": body.feature_slug,
+            "component_name": body.component_name,
+            "tsx_content": body.tsx_content,
+        },
+        timeout=45.0,
+    )
+    if not res.get("ok"):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=str(res.get("error") or "Falha ao materializar tela esqueleto em dev."),
+        )
+    return DesignMaterializeBlueprintResponse(
+        ok=True,
+        file=str(res.get("file") or ""),
         commit_sha=res.get("commit_sha"),
         commit_subject=res.get("commit_subject"),
     )
