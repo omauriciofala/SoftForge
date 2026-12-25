@@ -106,6 +106,9 @@ services:
       SQLITE_MIGRATE_PATH: "/app/data/sessions.db"
       WEBHOOK_URL: http://api:8000/api/v1/whatsapp/webhook
       WEBHOOK_SECRET: ${WHATSAPP_WEBHOOK_SECRET:-whatsapp-webhook-secret-dev}
+      # Dono das pastas de mídia: a API e o worker (uid 10001) limpam o cache já confirmado no acervo
+      MEDIA_OWNER_UID: ${WHATSAPP_MEDIA_OWNER_UID:-10001}
+      MEDIA_OWNER_GID: ${WHATSAPP_MEDIA_OWNER_GID:-10001}
     depends_on:
       postgres:
         condition: service_healthy

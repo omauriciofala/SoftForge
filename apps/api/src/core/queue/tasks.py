@@ -70,6 +70,8 @@ PURGE_BATCH_SIZE = 5000
 # Envio à nuvem: lote máximo por workspace e orçamento de tempo abaixo do job_timeout (300 s) do worker
 CLOUD_SYNC_BATCH_LIMIT = 300
 CLOUD_SYNC_TIME_BUDGET_S = 240.0
+# Cache do gateway WhatsApp: só mídias mais antigas que N dias são conciliadas e limpas pelo cron diário
+GATEWAY_CACHE_MIN_AGE_DAYS = 7
 
 
 async def _purge_in_batches(session_maker: Any, model: Any, *conditions: Any) -> int:
@@ -639,3 +641,30 @@ async def sweep_storage_cloud_offload_task(ctx: dict[str, Any]) -> dict[str, Any
             total_offloaded += res.succeeded
             total_bytes_freed += res.bytes_freed
     return {"status": "ok", "offloaded": total_offloaded, "bytes_freed": total_bytes_freed}
+
+
+async def reconcile_whatsapp_gateway_cache_task(ctx: dict[str, Any]) -> dict[str, Any]:
+    """Cron diário: ingere no acervo e remove do cache do gateway só as mídias com cópia confirmada (> 7 dias)."""
+    try:
+        from src.slices.whatsapp.gateway_cache_reconcile import (
+            get_candidate_gateway_cache_roots,
+            reconcile_gateway_cache,
+        )
+    except ImportError:
+        return {"status": "slice_unavailable"}
+
+    roots = [root for root in get_candidate_gateway_cache_roots() if root.is_dir()]
+    if not roots:
+        return {"status": "no_cache_root"}
+
+    session_maker = ctx.get("session_maker", AsyncSessionLocal)
+    async with session_maker() as session:
+        report = await reconcile_gateway_cache(
+            session, roots, ingest=True, cleanup=True, min_age_days=GATEWAY_CACHE_MIN_AGE_DAYS
+        )
+    summary = report.as_dict()
+    if report.delete_failed or report.ingest_failed:
+        logger.warning(f"[GatewayCache] Conciliação com falhas: {summary}")
+    else:
+        logger.info(f"[GatewayCache] Conciliação concluída: {summary}")
+    return {"status": "ok", **summary}

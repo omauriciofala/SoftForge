@@ -22,7 +22,14 @@ for cand in (Path("/app"), Path(__file__).resolve().parent.parent.parent / "apps
         sys.path.insert(0, str(cand))
 
 
-async def _run(args: argparse.Namespace) -> dict:
+def _write_report_file(path: str, kept_paths: list[str]) -> None:
+    try:
+        Path(path).write_text("\n".join(kept_paths) + "\n", encoding="utf-8")
+    except OSError as exc:
+        print(f"[AVISO] Relatório de mantidos não gravado em {path}: {exc}", file=sys.stderr)
+
+
+async def _run(args: argparse.Namespace) -> None:
     from src.core.database import AsyncSessionLocal
     from src.core.discovery import iter_slice_modules
 
@@ -31,10 +38,13 @@ async def _run(args: argparse.Namespace) -> dict:
 
     roots = [Path(args.root)] if args.root else None
     async with AsyncSessionLocal() as session:
-        report = await reconcile_gateway_cache(session, roots, ingest=args.ingest, cleanup=args.cleanup)
+        report = await reconcile_gateway_cache(
+            session, roots, ingest=args.ingest, cleanup=args.cleanup, min_age_days=args.min_age_days
+        )
+    # O resumo sai antes do arquivo: uma falha ao gravar o relatório não esconde o resultado
+    print(json.dumps(report.as_dict(), ensure_ascii=False), flush=True)
     if args.report_file:
-        Path(args.report_file).write_text("\n".join(report.kept_paths) + "\n", encoding="utf-8")
-    return report.as_dict()
+        _write_report_file(args.report_file, report.kept_paths)
 
 
 def main() -> None:
@@ -43,8 +53,9 @@ def main() -> None:
     parser.add_argument("--cleanup", action="store_true", help="Remove do cache só as mídias confirmadas no acervo.")
     parser.add_argument("--root", help="Raiz do cache (padrão: descoberta por ambiente).")
     parser.add_argument("--report-file", help="Grava a lista de arquivos mantidos no cache.")
+    parser.add_argument("--min-age-days", type=float, default=0, help="Ignora mídias mais novas que N dias.")
     args = parser.parse_args()
-    print(json.dumps(asyncio.run(_run(args)), ensure_ascii=False))
+    asyncio.run(_run(args))
 
 
 if __name__ == "__main__":
