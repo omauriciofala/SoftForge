@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import re
 import shutil
+import time
 import uuid
 from datetime import UTC, timedelta
 from typing import Any, Protocol
@@ -454,8 +455,14 @@ async def sync_pending_workspace_files(
     *,
     limit: int = 100,
     driver: CloudTierDriver | None = None,
+    time_budget_s: float | None = None,
 ) -> StorageCloudActionSummary:
-    """Envia aditivamente ao Google Drive os arquivos locais ainda não sincronizados."""
+    """Envia aditivamente ao Google Drive os arquivos locais ainda não sincronizados.
+
+    Cada arquivo é confirmado no banco assim que enviado, e o lote para ao esgotar `time_budget_s`,
+    deixando o restante para o próximo ciclo. Arquivos com erro anterior vão para o fim da fila.
+    """
+    started = time.monotonic()
     active_driver = driver if driver is not None else get_cloud_tier_driver(require_enabled=driver is None)
     if active_driver is None:
         return StorageCloudActionSummary(
@@ -477,15 +484,19 @@ async def sync_pending_workspace_files(
             StoredFile.is_trashed.is_(False),
             or_(StoredFile.storage_tier == "local", StoredFile.storage_tier.is_(None)),
         )
-        .order_by(StoredFile.created_at.asc())
+        .order_by(StoredFile.cloud_sync_error.is_not(None), StoredFile.created_at.asc())
         .limit(max(1, min(limit, 500)))
     )
     candidates = list((await session.execute(stmt)).scalars().all())
-    succeeded = failed = 0
+    succeeded = failed = processed = 0
     errors: list[str] = []
 
     for fi in candidates:
+        if time_budget_s is not None and time.monotonic() - started >= time_budget_s:
+            break
+        processed += 1
         ok = await sync_file_to_cloud(session, fi, policy, active_driver)
+        await session.commit()
         if ok:
             succeeded += 1
         else:
@@ -499,7 +510,7 @@ async def sync_pending_workspace_files(
         **(policy.last_run_summary_json or {}),
         "last_sync": {
             "at": now.isoformat(),
-            "processed": len(candidates),
+            "processed": processed,
             "succeeded": succeeded,
             "failed": failed,
         },
@@ -509,7 +520,7 @@ async def sync_pending_workspace_files(
 
     return StorageCloudActionSummary(
         action="sync",
-        processed=len(candidates),
+        processed=processed,
         succeeded=succeeded,
         failed=failed,
         errors=errors,
