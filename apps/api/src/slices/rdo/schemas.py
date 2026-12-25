@@ -865,6 +865,11 @@ class RdoEvidenciaResumoRead(BaseModel):
     posicao: int | None = None
     origem: str | None = None
     prestador_profile_id: uuid.UUID | None = None
+    lote_cabo_id: uuid.UUID | None = None
+    tipo_cabo_id: uuid.UUID | None = None
+    tipo_cabo_nome: str | None = None
+    lote_metro_inicio: float | None = None
+    lote_metro_fim: float | None = None
 
 
 class RdoDiarioResumo(BaseModel):
@@ -1172,6 +1177,7 @@ class RdoEvidenciaUpdateRequest(BaseModel):
     data_msg: str | None = Field(default=None, max_length=20)
     hora_msg: str | None = Field(default=None, max_length=20)
     prestador_profile_id: uuid.UUID | None = None
+    tipo_cabo_id: uuid.UUID | None = None
     posicao: int | None = None
 
 

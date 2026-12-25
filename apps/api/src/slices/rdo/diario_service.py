@@ -47,6 +47,7 @@ from src.slices.rdo.schemas import (
     RdoTrechoItemRead,
     RdoValorItemRead,
 )
+from src.slices.rdo.trecho_sync import carregar_dados_bobina
 
 
 async def _ensure_obra(
@@ -581,6 +582,7 @@ async def get_diario(
     evidencias_lancamento: list[RdoEvidenciaResumoRead] = []
     evidencias_fusao: list[RdoEvidenciaResumoRead] = []
     tier_map = await carregar_tiers_evidencias(session, evs_db)
+    bobinas = await carregar_dados_bobina(session, workspace_id, obra_id, evs_db)
     for ev in evs_db:
         sec_ev = "fusao" if eh_evidencia_fusao(ev.secao, ev.elemento) else "lancamento"
         nome_elem = (ev.nome_elemento or "").strip()
@@ -607,6 +609,7 @@ async def get_diario(
             posicao=ev.posicao,
             origem=ev.origem,
             prestador_profile_id=ev.prestador_profile_id,
+            **bobinas.get(ev.id, {}),
         )
         if sec_ev == "fusao":
             evidencias_fusao.append(ev_read)
