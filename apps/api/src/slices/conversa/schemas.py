@@ -362,6 +362,7 @@ class ConversaThreadMessageResponse(BaseModel):
     media_thumbnail_url: str | None = None
     media_page_count: int | None = None
     media_file_size_bytes: int | None = None
+    media_storage_tier: str | None = None
     caption: str | None = None
     album_id: str | None = None
     stored_file_id: uuid.UUID | None = None
@@ -581,6 +582,7 @@ class ConversaGroupMessageResponse(BaseModel):
     media_thumbnail_url: str | None = None
     media_page_count: int | None = None
     media_file_size_bytes: int | None = None
+    media_storage_tier: str | None = None
     caption: str | None = None
     album_id: str | None = None
     stored_file_id: uuid.UUID | None = None

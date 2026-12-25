@@ -49,6 +49,7 @@ import {
   TicketsItem,
   TicketsRdoReportResponse,
 } from "./ticketsApi";
+import { CloudTierIcon, storageThumbUrl } from "@/features/storage/CloudTierIcon";
 
 export function TicketsChamadosView() {
   const { activeWorkspace } = useWorkspaces();
@@ -1518,8 +1519,9 @@ export function TicketsChamadosView() {
                                   className="h-10 w-10 rounded overflow-hidden border border-border shrink-0 bg-muted"
                                 >
                                   <img
-                                    src={attUrl}
+                                    src={storageThumbUrl(attUrl) ?? attUrl}
                                     alt={attName}
+                                    loading="lazy"
                                     className="h-full w-full object-cover"
                                   />
                                 </a>
@@ -1529,8 +1531,9 @@ export function TicketsChamadosView() {
                                 </div>
                               )}
                               <div className="min-w-0 flex-1">
-                                <div className="font-medium text-foreground truncate" title={attName}>
-                                  {attName}
+                                <div className="flex items-center gap-1 font-medium text-foreground" title={attName}>
+                                  <span className="truncate">{attName}</span>
+                                  <CloudTierIcon tier={att.storage_tier} />
                                 </div>
                                 {attUrl && (
                                   <a

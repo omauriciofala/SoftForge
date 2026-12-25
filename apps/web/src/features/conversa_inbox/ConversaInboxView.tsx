@@ -165,6 +165,7 @@ import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
 import { useVoiceCallsState } from "./voice/voiceCallsStore";
 import { PreCallPopover } from "./components/PreCallPopover";
 import { cn } from "@/lib/utils";
+import { CloudTierIcon } from "@/features/storage/CloudTierIcon";
 
 // customShellLayout: true (definido em ./meta.ts)
 export { FEATURE_META } from "./meta";
@@ -242,6 +243,7 @@ interface ConversaThreadMessageItem {
   media_thumbnail_url?: string | null;
   media_page_count?: number | null;
   media_file_size_bytes?: number | null;
+  media_storage_tier?: string | null;
   stored_file_id?: string | null;
   stored_file_code?: string | null;
   media_deleted?: boolean;
@@ -1174,7 +1176,7 @@ const InboxMessageTimeline: React.FC<InboxMessageTimelineProps> = React.memo(
                         className="block text-left group cursor-zoom-in"
                       >
                         <img
-                          src={withAuthMediaUrl(m.media_url)}
+                          src={withAuthMediaUrl(m.media_thumbnail_url || m.media_url)}
                           alt={singleMediaCaption || m.media_filename || "Imagem"}
                           loading="lazy"
                           className="max-h-64 rounded-lg object-cover my-1 border border-border/30 group-hover:opacity-95 transition-opacity"
@@ -1252,6 +1254,7 @@ const InboxMessageTimeline: React.FC<InboxMessageTimelineProps> = React.memo(
                     >
                       <IconFolders size={11} />
                       <span>{m.stored_file_code || "Arquivos"}</span>
+                      <CloudTierIcon tier={m.media_storage_tier} size={11} className="!text-current" />
                     </button>
                   </div>
                 )}

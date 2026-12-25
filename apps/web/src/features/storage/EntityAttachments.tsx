@@ -10,6 +10,7 @@ import {
   IconTrash,
 } from "@tabler/icons-react";
 import { AttachmentModal } from "./AttachmentModal";
+import { CloudTierIcon } from "./CloudTierIcon";
 import {
   formatFileSize,
   getFileCode,
@@ -193,6 +194,7 @@ export const EntityAttachments: React.FC<EntityAttachmentsProps> = ({
                       <IconFileText className="h-3 w-3 text-orange-500 shrink-0" />
                     )}
                     <span className="truncate">{file.filename}</span>
+                    <CloudTierIcon tier={file.storage_tier} />
                   </div>
                   <div className="flex items-center justify-between text-[10px] text-muted-foreground font-mono">
                     <span>{getFileCode(file)}</span>

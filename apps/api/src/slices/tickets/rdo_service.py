@@ -119,12 +119,46 @@ def _sanitize_attachment_for_public(
     return clean
 
 
+def _attachment_file_id(item: dict[str, Any]) -> str | None:
+    for key in ("stored_file_id", "file_id", "id"):
+        raw = str(item.get(key) or "").strip()
+        if raw:
+            try:
+                return str(uuid.UUID(raw))
+            except ValueError:
+                continue
+    return None
+
+
+async def load_timeline_attachment_tiers(
+    db: AsyncSession, workspace_id: uuid.UUID, events: Any
+) -> dict[str, str]:
+    """Estado no tiering Google Drive (`storage_tier`) dos anexos da timeline, numa consulta só."""
+    fids: set[uuid.UUID] = set()
+    for ev in events:
+        raw = (ev.metadata_json or {}).get("attachments")
+        if isinstance(raw, list):
+            for item in raw:
+                fid = _attachment_file_id(item) if isinstance(item, dict) else None
+                if fid:
+                    fids.add(uuid.UUID(fid))
+    if not fids:
+        return {}
+    rows = await db.execute(
+        select(StoredFile.id, StoredFile.storage_tier).where(
+            StoredFile.workspace_id == workspace_id, StoredFile.id.in_(fids)
+        )
+    )
+    return {str(fid): str(tier or "local") for fid, tier in rows.all()}
+
+
 def serialize_timeline_event(
     ev: TicketsTimelineEvent,
     ec_map: dict[uuid.UUID, TicketsEvidenceClassification] | None = None,
     *,
     redact_private_urls: bool = False,
     public_access_code: str | None = None,
+    tier_map: dict[str, str] | None = None,
 ) -> TicketsTimelineEventRead:
     meta = dict(ev.metadata_json or {})
     raw_attachments = meta.get("attachments")
@@ -132,11 +166,16 @@ def serialize_timeline_event(
     if isinstance(raw_attachments, list):
         for item in raw_attachments:
             if isinstance(item, dict):
-                attachments.append(
+                att = (
                     _sanitize_attachment_for_public(item, public_access_code=public_access_code)
                     if redact_private_urls
                     else dict(item)
                 )
+                if tier_map:
+                    fid = _attachment_file_id(item)
+                    if fid and fid in tier_map:
+                        att["storage_tier"] = tier_map[fid]
+                attachments.append(att)
 
     ec = (
         ec_map.get(ev.evidence_classification_id)
@@ -782,6 +821,7 @@ async def _build_rdo_report_for_ticket(
     ticket_timeline: list[TicketsTimelineEventRead] = []
 
     public_code = ticket.access_code if redact_public else None
+    tier_map = await load_timeline_attachment_tiers(db, ticket.workspace_id, raw_timeline)
     for ev in raw_timeline:
         if ev.id in seen_tl_ids:
             continue
@@ -793,6 +833,7 @@ async def _build_rdo_report_for_ticket(
             ec_map,
             redact_private_urls=redact_public,
             public_access_code=public_code,
+            tier_map=tier_map,
         )
         timeline_reads.append(ev_read)
         if ev.ticket_id == ticket.id:
@@ -884,6 +925,7 @@ async def _build_rdo_report_for_ticket(
                 content_type=sf.content_type,
                 file_size_bytes=sf.file_size_bytes,
                 url=file_url,
+                storage_tier=sf.storage_tier,
                 source="storage",
                 caption=lnk.caption or sf.description,
                 sender_name=lnk.sender_name,

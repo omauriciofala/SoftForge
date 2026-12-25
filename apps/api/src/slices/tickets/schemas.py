@@ -600,6 +600,7 @@ class TicketsRdoAttachmentItem(BaseModel):
     file_size_bytes: int | None = None
     url: str | None = None
     source: str = "storage"
+    storage_tier: str | None = None
     caption: str | None = None
     sender_name: str | None = None
     occurred_at: datetime | None = None
