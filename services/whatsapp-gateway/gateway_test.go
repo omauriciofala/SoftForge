@@ -9,7 +9,9 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 
 	waCommon "go.mau.fi/whatsmeow/proto/waCommon"
@@ -845,3 +847,45 @@ func TestResolveGroupPermissionMetaAndSendErrorClassification(t *testing.T) {
 	}
 }
 
+
+func TestEnsureMediaDirAppliesConfiguredOwner(t *testing.T) {
+	root := t.TempDir()
+	existing := filepath.Join(root, "inst-antiga")
+	if err := os.MkdirAll(existing, 0755); err != nil {
+		t.Fatal(err)
+	}
+
+	// Sem configuração: só cria a pasta, sem chown
+	t.Setenv("MEDIA_OWNER_UID", "")
+	t.Setenv("MEDIA_OWNER_GID", "")
+	if _, _, ok := mediaDirOwner(); ok {
+		t.Fatal("dono não deveria estar configurado")
+	}
+	ensureMediaDir(filepath.Join(root, "sem-dono"))
+	if info, err := os.Stat(filepath.Join(root, "sem-dono")); err != nil || !info.IsDir() {
+		t.Fatalf("pasta não criada: %v", err)
+	}
+
+	// Com configuração (uid/gid do próprio processo, permitido sem root)
+	uid, gid := os.Getuid(), os.Getgid()
+	t.Setenv("MEDIA_OWNER_UID", strconv.Itoa(uid))
+	t.Setenv("MEDIA_OWNER_GID", strconv.Itoa(gid))
+	nova := filepath.Join(root, "inst-nova")
+	ensureMediaDir(nova)
+	applyMediaOwnerToExistingDirs(root)
+	for _, dir := range []string{nova, existing} {
+		info, err := os.Stat(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		st := info.Sys().(*syscall.Stat_t)
+		if int(st.Uid) != uid || int(st.Gid) != gid {
+			t.Fatalf("%s com dono %d:%d, esperado %d:%d", dir, st.Uid, st.Gid, uid, gid)
+		}
+	}
+
+	t.Setenv("MEDIA_OWNER_UID", "abc")
+	if _, _, ok := mediaDirOwner(); ok {
+		t.Fatal("uid inválido não deveria ser aceito")
+	}
+}
