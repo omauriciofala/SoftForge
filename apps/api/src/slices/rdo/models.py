@@ -30,6 +30,7 @@ class RdoObra(Base):
     __table_args__ = (
         Index("ix_rdo_obras_ws_legacy_id", "workspace_id", "legacy_id"),
         Index("ix_rdo_obras_ws_ativa", "workspace_id", "ativa"),
+        Index("uq_rdo_obras_ws_slug", "workspace_id", "slug", unique=True),
     )
 
     workspace_id: Mapped[uuid.UUID] = mapped_column(
@@ -39,6 +40,7 @@ class RdoObra(Base):
         nullable=False,
     )
     nome: Mapped[str] = mapped_column(String(255), nullable=False)
+    slug: Mapped[str | None] = mapped_column(String(6), nullable=True)
     codigo_projeto: Mapped[str | None] = mapped_column(String(120), nullable=True)
     eps: Mapped[str | None] = mapped_column(String(120), nullable=True)
     codigo_deposito: Mapped[str | None] = mapped_column(String(120), nullable=True)
