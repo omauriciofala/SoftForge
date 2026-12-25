@@ -120,6 +120,12 @@ export const DESIGN_SECTIONS: DesignSectionMeta[] = [
     summary: "Auditoria AST de adoção canônica, HTML legado e desvios.",
   },
   {
+    id: "palco",
+    title: "Palco Visual Grid 12",
+    groupId: "governanca",
+    summary: "Montagem visual em 12 colunas com Blueprints e código TSX.",
+  },
+  {
     id: "inventario-telas",
     title: "Inventário de Fatias & Rotas",
     groupId: "governanca",

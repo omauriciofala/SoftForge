@@ -704,6 +704,62 @@ def handle_design_request(req: dict[str, Any], repo_root: Path | None = None) ->
                     "commit_subject": subject,
                 }
 
+            if action == "materialize_blueprint":
+                bp_code = str(req.get("blueprint_code") or "BP-0001").strip().upper()
+                feat_slug = str(req.get("feature_slug") or "").strip().lower()
+                comp_name = str(req.get("component_name") or "").strip()
+                tsx_content = str(req.get("tsx_content") or "")
+
+                if not re.match(r"^[a-z][a-z0-9_]{1,40}$", feat_slug):
+                    return {"ok": False, "error": f"feature_slug inválido: {feat_slug!r}"}
+                if not re.match(r"^[A-Z][A-Za-z0-9]{1,50}$", comp_name):
+                    return {"ok": False, "error": f"component_name inválido: {comp_name!r}"}
+
+                rel_target = f"src/features/{feat_slug}/{comp_name}.tsx"
+                valid_tsx, tsx_err = _validate_tsx_content(root, rel_target, tsx_content)
+                if not valid_tsx:
+                    return {"ok": False, "error": f"Erro de sintaxe TSX no blueprint: {tsx_err}"}
+
+                features_root = (root / "apps" / "web" / "src" / "features").resolve()
+                target_file = (root / "apps" / "web" / rel_target).resolve()
+                if not str(target_file).startswith(str(features_root) + os.sep):
+                    return {"ok": False, "error": "Destino fora de apps/web/src/features bloqueado."}
+
+                existed = target_file.exists()
+                prev_bytes = target_file.read_bytes() if existed else None
+                try:
+                    target_file.parent.mkdir(parents=True, exist_ok=True)
+                    target_file.write_text(tsx_content, encoding="utf-8")
+                except OSError as exc:
+                    return {"ok": False, "error": f"Falha ao gravar arquivo esqueleto: {exc}"}
+
+                git_rel = f"apps/web/{rel_target}"
+                summary = _sanitize_summary(f"materializar blueprint {bp_code} em {feat_slug}/{comp_name}", 1)
+                add_res = _run_cmd(["git", "add", "--", git_rel], cwd=root, timeout=15)
+                commit_res = _run_cmd(
+                    ["git", "commit", "--no-verify", "-m", f"ui(design): {summary}"],
+                    cwd=root,
+                    timeout=20,
+                )
+                if add_res.returncode != 0 or commit_res.returncode != 0:
+                    if existed and prev_bytes is not None:
+                        target_file.write_bytes(prev_bytes)
+                    elif target_file.exists():
+                        target_file.unlink()
+                    return {
+                        "ok": False,
+                        "error": f"Falha ao commitar blueprint materializado: {(commit_res.stdout + commit_res.stderr).strip()}",
+                    }
+
+                sha, subject = _git_head_info(root)
+                _schedule_background_sync_and_build(root, run_build=True)
+                return {
+                    "ok": True,
+                    "file": git_rel,
+                    "commit_sha": sha,
+                    "commit_subject": subject,
+                }
+
             return {"ok": False, "error": f"Ação desconhecida: {action!r}"}
         finally:
             fcntl.flock(lf.fileno(), fcntl.LOCK_UN)

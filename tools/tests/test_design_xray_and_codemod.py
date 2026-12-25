@@ -4,12 +4,20 @@ from __future__ import annotations
 
 import hashlib
 import json
+import shutil
 import subprocess
 from pathlib import Path
+
+import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SCANNER_SCRIPT = REPO_ROOT / "tools" / "scripts" / "design_xray_scanner.mjs"
 CODEMOD_SCRIPT = REPO_ROOT / "tools" / "scripts" / "design_codemod_swap.mjs"
+
+pytestmark = pytest.mark.skipif(
+    shutil.which("node") is None,
+    reason="Binário node ausente no container Python efêmero; validado no host.",
+)
 
 
 def _make_mini_repo(tmp_path: Path) -> Path:
