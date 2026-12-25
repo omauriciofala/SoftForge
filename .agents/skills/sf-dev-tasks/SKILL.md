@@ -44,6 +44,11 @@ ficam registrados no relatório automático em `Relatórios/` no Obsidian):
 - Resumo funcional curto 2...
 ```
 
+### Menu interativo de próximo passo (mouse/setas)
+- Sempre que apresentar opções de escolha ao operador (em entrevistas, classificações ou transições de estágio), prefira o **menu interativo selecionável** do agente (`ask_question` / seletor nativo com mouse/setas) em vez de pedir para digitar letras (`A`, `B`, `C`) no chat (use texto apenas como fallback se o cliente não expuser seletor).
+- **Ao fechar `3. Plano`:** abra o menu interativo perguntando se o operador deseja **executar a tarefa agora**, **manter em `3. Plano` e encerrar** ou **revisar o plano** (somente inicie `claim` após escolha explícita de execução).
+- **Após `submit` em `5. Homologação`:** logo após o bloco `### O que foi implementado`, abra o menu interativo perguntando se deseja **encerrar a atividade mantendo em Homologação**, **ajustar algo ainda em `dev`** ou **promover para produção (`/sf-atualiza-prod`)**.
+
 ---
 
 ## 1. Controlador Único & Travas em 3 Camadas
