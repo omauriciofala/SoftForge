@@ -372,9 +372,10 @@ func main() {
 
 	mux := server.buildMux()
 
-	_ = os.MkdirAll(getMediaRootDir(), 0755)
-	_ = os.MkdirAll(filepath.Join(getMediaRootDir(), "avatars"), 0755)
+	ensureMediaDir(getMediaRootDir())
+	ensureMediaDir(filepath.Join(getMediaRootDir(), "avatars"))
 	_ = os.MkdirAll("media", 0755)
+	applyMediaOwnerToExistingDirs(getMediaRootDir())
 
 	httpServer := &http.Server{
 		Addr:         ":" + cfg.Port,
@@ -1084,7 +1085,7 @@ func (s *GatewayServer) handleSendMessage(w http.ResponseWriter, r *http.Request
 		}
 		safeOutName := sanitizeFilename(req.Filename)
 		instDir := filepath.Join(getMediaRootDir(), instanceID)
-		_ = os.MkdirAll(instDir, 0755)
+		ensureMediaDir(instDir)
 		localFile := filepath.Join(instDir, safeOutName)
 		if err := os.WriteFile(localFile, mediaBytes, 0644); err == nil {
 			savedMediaURL = fmt.Sprintf("http://localhost:%s/media/%s/%s", s.config.Port, instanceID, safeOutName)
@@ -1247,6 +1248,43 @@ func (s *GatewayServer) resolveGroupMeta(sess *InstanceSession, groupJID types.J
 // ---------------------------------
 // Eventos do whatsmeow e Webhooks
 // ---------------------------------
+
+// mediaDirOwner lê MEDIA_OWNER_UID/MEDIA_OWNER_GID: dono das pastas de mídia, para que a API e o worker
+// (uid 10001, sem root) possam remover do cache as mídias já confirmadas no acervo.
+func mediaDirOwner() (int, int, bool) {
+	uid, errU := strconv.Atoi(strings.TrimSpace(os.Getenv("MEDIA_OWNER_UID")))
+	gid, errG := strconv.Atoi(strings.TrimSpace(os.Getenv("MEDIA_OWNER_GID")))
+	if errU != nil || errG != nil || uid < 0 || gid < 0 {
+		return 0, 0, false
+	}
+	return uid, gid, true
+}
+
+// ensureMediaDir cria a pasta de mídia e aplica o dono configurado (os arquivos seguem 0644, só leitura).
+func ensureMediaDir(dir string) {
+	_ = os.MkdirAll(dir, 0755)
+	if uid, gid, ok := mediaDirOwner(); ok {
+		if err := os.Chown(dir, uid, gid); err != nil {
+			log.Printf("[Media] Falha ao ajustar dono de %s: %v", dir, err)
+		}
+	}
+}
+
+// applyMediaOwnerToExistingDirs ajusta o dono das pastas de instância já existentes (um nível).
+func applyMediaOwnerToExistingDirs(root string) {
+	if _, _, ok := mediaDirOwner(); !ok {
+		return
+	}
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return
+	}
+	for _, entry := range entries {
+		if entry.IsDir() {
+			ensureMediaDir(filepath.Join(root, entry.Name()))
+		}
+	}
+}
 
 func getMediaRootDir() string {
 	if custom := strings.TrimSpace(os.Getenv("MEDIA_ROOT_DIR")); custom != "" {
@@ -2356,7 +2394,7 @@ func (s *GatewayServer) handleWhatsAppEvent(sess *InstanceSession, rawEv any) {
 			}
 			safeDiskName := sanitizeFilename(diskRaw)
 			dir := filepath.Join(getMediaRootDir(), sess.InstanceID)
-			_ = os.MkdirAll(dir, 0755)
+			ensureMediaDir(dir)
 			filePath := filepath.Join(dir, safeDiskName)
 			if err := os.WriteFile(filePath, mediaBytes, 0644); err == nil {
 				mediaURL = fmt.Sprintf("http://localhost:%s/media/%s/%s", s.config.Port, sess.InstanceID, safeDiskName)
@@ -2846,7 +2884,7 @@ func (s *GatewayServer) buildHistorySyncPayloads(
 
 	if len(downloads) > 0 && client != nil && instanceID != "" {
 		dir := filepath.Join(getMediaRootDir(), instanceID)
-		_ = os.MkdirAll(dir, 0755)
+		ensureMediaDir(dir)
 
 		sem := make(chan struct{}, historyDownloadConcurrency)
 		var wg sync.WaitGroup

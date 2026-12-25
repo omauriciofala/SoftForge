@@ -10,7 +10,9 @@ Responsabilidades encapsuladas (Deep Module):
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import re
+import shutil
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -1094,6 +1096,33 @@ async def ensure_additive_person_links(
     await session.flush()
 
 
+# Acima deste tamanho a ingestão por caminho (`source_path`) não carrega o binário na memória
+INLINE_INGEST_MAX_BYTES = 50 * 1024 * 1024
+
+
+def _sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _persist_ingest_payload(storage_path: str, data: bytes, source_path: Path | None, save_bytes: Any) -> None:
+    """Grava os bytes em memória ou copia em blocos do disco para o caminho canônico do storage."""
+    if data or source_path is None:
+        save_bytes(storage_path, data)
+        return
+    from src.slices.storage.core_io import get_local_storage_root
+
+    root = get_local_storage_root()
+    target = (root / storage_path).resolve()
+    if not target.is_relative_to(root):
+        raise AppException(message="Caminho inválido no storage (Path Traversal protection).", status_code=400)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(source_path, target)
+
+
 async def ingest_or_link_module_file(
     session: AsyncSession,
     workspace_id: uuid.UUID,
@@ -1117,8 +1146,13 @@ async def ingest_or_link_module_file(
     metadata_json: dict[str, Any] | None = None,
     max_size_mb: int | None = None,
     commit: bool = False,
+    source_path: Path | None = None,
 ) -> StoredFile:
-    """Ingere ou deduplica por SHA-256 um arquivo de módulo no Hub Único (`stored_files`), vinculando origem e Pessoas."""
+    """Ingere ou deduplica por SHA-256 um arquivo de módulo no Hub Único (`stored_files`), vinculando origem e Pessoas.
+
+    Com `source_path`, o arquivo é lido do disco em blocos (hash e cópia), sem carregar o binário inteiro na
+    memória; miniatura e metadados só são gerados quando ele cabe em `INLINE_INGEST_MAX_BYTES`.
+    """
     from src.slices.storage.core_io import (
         _resolve_workspace_storage_segment,
         build_canonical_storage_path,
@@ -1133,12 +1167,17 @@ async def ingest_or_link_module_file(
         save_bytes,
     )
 
-    if not data:
+    if source_path is not None:
+        size_bytes = source_path.stat().st_size
+        data = await asyncio.to_thread(source_path.read_bytes) if size_bytes <= INLINE_INGEST_MAX_BYTES else b""
+    else:
+        size_bytes = len(data)
+    if size_bytes == 0:
         raise AppException(message="Conteúdo binário vazio na ingestão de mídia.", status_code=400)
 
     limit_mb = max_size_mb if max_size_mb is not None else max(settings.MAX_UPLOAD_SIZE_MB, 100)
     max_bytes = limit_mb * 1024 * 1024
-    if len(data) > max_bytes:
+    if size_bytes > max_bytes:
         raise AppException(
             message=f"Arquivo excede o limite máximo permitido de {limit_mb}MB.",
             status_code=413,
@@ -1146,7 +1185,7 @@ async def ingest_or_link_module_file(
         )
 
     norm_mod = normalize_module_key(module_key) or (module_key or "general").strip().lower()
-    checksum = compute_sha256(data)
+    checksum = compute_sha256(data) if data else await asyncio.to_thread(_sha256_file, source_path)  # type: ignore[arg-type]
     resolved_uid = await resolve_workspace_uploader_user_id(session, workspace_id, user_id)
 
     # 1. Busca arquivo não-pessoal existente no mesmo Workspace pelo SHA-256 (deduplicação multi-origem sem violar Meus Arquivos)
@@ -1171,16 +1210,16 @@ async def ingest_or_link_module_file(
         root = get_local_storage_root()
         phys_target = (root / stored_file.storage_path).resolve()
         needs_repair = phys_target.is_relative_to(root) and not phys_target.exists()
-        needs_pdf_thumb = not stored_file.thumbnail_path and is_pdf_file(
+        needs_pdf_thumb = bool(data) and not stored_file.thumbnail_path and is_pdf_file(
             stored_file.filename, stored_file.content_type, data
         )
         if needs_repair:
-            save_bytes(stored_file.storage_path, data)
+            await asyncio.to_thread(_persist_ingest_payload, stored_file.storage_path, data, source_path, save_bytes)
             if stored_file.storage_tier == "cloud_only":
                 stored_file.storage_tier = "synced" if stored_file.cloud_synced_at else "local"
                 stored_file.offloaded_at = None
         stored_file.last_accessed_at = ts
-        if needs_repair or needs_pdf_thumb:
+        if data and (needs_repair or needs_pdf_thumb):
             w, h, thumb_p, extra_pdf_meta = await asyncio.to_thread(
                 process_file_thumbnail_and_metadata,
                 data,
@@ -1238,15 +1277,20 @@ async def ingest_or_link_module_file(
         ws_segment = await _resolve_workspace_storage_segment(session, workspace_id)
         storage_path = build_canonical_storage_path(ws_segment, file_code, clean_name, ref_dt=ts)
 
-        save_bytes(storage_path, data)
-        width, height, thumb_path, extra_meta = await asyncio.to_thread(
-            process_file_thumbnail_and_metadata,
-            data=data,
-            content_type=clean_ct,
-            storage_path=storage_path,
-            filename=clean_name,
-            file_code=file_code,
-        )
+        await asyncio.to_thread(_persist_ingest_payload, storage_path, data, source_path, save_bytes)
+        width: int | None = None
+        height: int | None = None
+        thumb_path: str | None = None
+        extra_meta: dict[str, Any] = {}
+        if data:
+            width, height, thumb_path, extra_meta = await asyncio.to_thread(
+                process_file_thumbnail_and_metadata,
+                data=data,
+                content_type=clean_ct,
+                storage_path=storage_path,
+                filename=clean_name,
+                file_code=file_code,
+            )
         initial_meta = dict(metadata_json or {})
         initial_meta.update(extra_meta)
 
@@ -1259,7 +1303,7 @@ async def ingest_or_link_module_file(
             scope="module",
             filename=clean_name,
             content_type=clean_ct,
-            file_size_bytes=len(data),
+            file_size_bytes=size_bytes,
             storage_backend=settings.STORAGE_BACKEND,
             storage_path=storage_path,
             is_public=False,

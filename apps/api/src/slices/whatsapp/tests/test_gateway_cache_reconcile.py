@@ -156,3 +156,94 @@ async def test_gateway_cache_reconcile_keeps_every_unconfirmed_media(
                 )
             ).scalar_one()
             assert (get_local_storage_root() / sf.storage_path).read_bytes() == raw
+
+
+@pytest.mark.asyncio
+async def test_gateway_cache_large_files_names_age_and_failures(
+    client: AsyncClient,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Arquivo grande em fluxo, nome com espaço, idade mínima, remoção recusada e cron diário."""
+    import importlib.util
+    import os
+    import time
+
+    from src.core.queue.tasks import reconcile_whatsapp_gateway_cache_task
+    from src.slices.storage import module_hub
+
+    uploads = tmp_path / "gcr2_uploads"
+    cache = tmp_path / "gcr2_cache"
+    uploads.mkdir()
+    cache.mkdir()
+    monkeypatch.setattr(settings, "STORAGE_LOCAL_DIR", str(uploads))
+    # Força o caminho em fluxo (sem carregar o binário) para qualquer arquivo acima de 16 bytes
+    monkeypatch.setattr(module_hub, "INLINE_INGEST_MAX_BYTES", 16)
+
+    def _never_read(self: Path) -> bytes:
+        raise AssertionError(f"read_bytes não deveria ser usado para {self.name}")
+
+    ws_id, inst_id = await _setup_instance(client)
+    inst_dir = cache / str(inst_id)
+    inst_dir.mkdir()
+    old = time.time() - 10 * 86400
+
+    big = inst_dir / "MSG_GRANDE_export.kmz"
+    big.write_bytes(b"PK" + os.urandom(4096))
+    spaced = inst_dir / "MSG_ESPACO_HOWBE BRAGANÇA .kmz"
+    spaced.write_bytes(b"PK-espaco")
+    recent = inst_dir / "MSG_RECENTE.ogg"
+    recent.write_bytes(b"OggS-recente")
+    for fp in (big, spaced):
+        os.utime(fp, (old, old))
+
+    # O arquivo com espaço já está no acervo com a referência normalizada (sem o espaço final)
+    await _archive(ws_id, spaced.name, spaced.read_bytes(), "MSG_ESPACO_HOWBE BRAGANÇA")
+
+    # 1. Idade mínima: o arquivo recente fica de fora da varredura; o com espaço é reconhecido
+    async with AsyncSessionLocal() as session:
+        report = await gcr.reconcile_gateway_cache(session, [cache], min_age_days=7)
+    assert report.files_by_status == {gcr.STATUS_IN_ARCHIVE: 1, gcr.STATUS_MISSING: 1}
+
+    # 2. Remoção recusada (pasta sem escrita) é contabilizada e o arquivo fica
+    os.chmod(inst_dir, 0o555)
+    try:
+        async with AsyncSessionLocal() as session:
+            report = await gcr.reconcile_gateway_cache(session, [cache], cleanup=True, min_age_days=7)
+    finally:
+        os.chmod(inst_dir, 0o755)
+    if os.geteuid() != 0:
+        assert report.deleted == 0 and report.delete_failed == 1
+        assert report.first_delete_error and spaced.name in report.first_delete_error
+        assert spaced.exists()
+
+    # 3. Cron diário: ingere o grande em fluxo (sem read_bytes) e limpa só o que tem mais de 7 dias
+    monkeypatch.setenv("WHATSAPP_GATEWAY_CACHE_DIR", str(cache))
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "read_bytes", _never_read)
+        result = await reconcile_whatsapp_gateway_cache_task({"session_maker": AsyncSessionLocal})
+    assert result["status"] == "ok"
+    assert result["ingested"] == 1 and result["ingest_failed"] == 0
+    assert not big.exists() and not spaced.exists() and recent.exists()
+
+    raw = None
+    async with AsyncSessionLocal() as session:
+        sf = (
+            await session.execute(
+                select(StoredFile).where(StoredFile.workspace_id == ws_id, StoredFile.filename.like("MSG_GRANDE%"))
+            )
+        ).scalar_one()
+        raw = (get_local_storage_root() / sf.storage_path).read_bytes()
+        assert sf.file_size_bytes == len(raw)
+        assert sf.checksum_sha256 == hashlib.sha256(raw).hexdigest()
+
+    # 4. CLI: falha ao gravar o relatório vira aviso, sem abortar
+    script = Path(__file__).resolve().parents[5] / "tools" / "scripts" / "reconcile_whatsapp_gateway_cache.py"
+    if script.exists():
+        spec = importlib.util.spec_from_file_location("reconcile_cli", script)
+        assert spec and spec.loader
+        cli = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cli)
+        cli._write_report_file(str(tmp_path / "inexistente" / "rel.txt"), ["a"])
+        assert "[AVISO]" in capsys.readouterr().err

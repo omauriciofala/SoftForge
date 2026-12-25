@@ -8,10 +8,12 @@ e vínculo `conversa` cujo `external_ref` é o nome do arquivo sem extensão, o 
 
 from __future__ import annotations
 
+import asyncio
 import datetime as dt
 import hashlib
 import logging
 import os
+import time
 import urllib.parse
 import uuid
 from collections import Counter
@@ -28,6 +30,8 @@ logger = logging.getLogger(__name__)
 
 SKIPPED_CACHE_DIRS = frozenset({"avatars"})
 _QUERY_CHUNK = 500
+# Limite da ingestão do cache (lida do disco em blocos): acima dos 100 MB do upload comum
+GATEWAY_CACHE_MAX_INGEST_MB = 2048
 
 STATUS_IN_ARCHIVE = "no_acervo"
 STATUS_NEEDS_LINK = "sem_vinculo"
@@ -56,6 +60,8 @@ class ReconcileReport:
     ingest_failed: int = 0
     deleted: int = 0
     deleted_bytes: int = 0
+    delete_failed: int = 0
+    first_delete_error: str | None = None
     kept_paths: list[str] = field(default_factory=list)
 
     def as_dict(self) -> dict[str, Any]:
@@ -67,6 +73,8 @@ class ReconcileReport:
             "ingest_failed": self.ingest_failed,
             "deleted": self.deleted,
             "deleted_bytes": self.deleted_bytes,
+            "delete_failed": self.delete_failed,
+            "first_delete_error": self.first_delete_error,
             "kept": len(self.kept_paths),
         }
 
@@ -102,6 +110,11 @@ def _sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
+def external_ref_for(path: Path) -> str:
+    """Referência gravada no vínculo `conversa` (mesma normalização de `ensure_file_module_link`)."""
+    return path.stem.strip()[:160]
+
+
 def _media_type_for(path: Path) -> str:
     ext = path.suffix.lower()
     if ext == ".webp":
@@ -119,15 +132,8 @@ def _chunks(items: list[Any], size: int = _QUERY_CHUNK) -> list[list[Any]]:
     return [items[i : i + size] for i in range(0, len(items), size)]
 
 
-async def scan_gateway_cache(session: AsyncSession, roots: list[Path]) -> list[CacheEntry]:
-    """Lista os arquivos do cache por instância, com SHA-256, sem tocar no disco além da leitura."""
-    from src.slices.whatsapp.models import WhatsAppInstance
-
-    inst_rows = (
-        await session.execute(select(WhatsAppInstance.id, WhatsAppInstance.workspace_id, WhatsAppInstance.name))
-    ).all()
-    inst_map = {str(iid): (ws_id, name or "WhatsApp") for iid, ws_id, name in inst_rows}
-
+def _scan_files(roots: list[Path], inst_map: dict[str, tuple[uuid.UUID, str]], min_age_s: float) -> list[CacheEntry]:
+    cutoff = time.time() - min_age_s
     entries: list[CacheEntry] = []
     for root in roots:
         if not root.is_dir():
@@ -146,8 +152,8 @@ async def scan_gateway_cache(session: AsyncSession, roots: list[Path]) -> list[C
                         or resolved.name.startswith(".")
                     ):
                         continue
-                    size = resolved.stat().st_size
-                    if size == 0:
+                    stat = resolved.stat()
+                    if stat.st_size == 0 or stat.st_mtime > cutoff:
                         continue
                     sha = _sha256_file(resolved)
                 except OSError as exc:
@@ -159,12 +165,23 @@ async def scan_gateway_cache(session: AsyncSession, roots: list[Path]) -> list[C
                         instance_dir=inst_dir.name,
                         workspace_id=ws_id,
                         instance_name=inst_name,
-                        size=size,
+                        size=stat.st_size,
                         sha256=sha,
                         status=STATUS_MISSING if ws_id else STATUS_UNMAPPED,
                     )
                 )
     return entries
+
+
+async def scan_gateway_cache(session: AsyncSession, roots: list[Path], min_age_days: float = 0) -> list[CacheEntry]:
+    """Lista os arquivos do cache por instância, com SHA-256 (em thread), ignorando os mais novos que `min_age_days`."""
+    from src.slices.whatsapp.models import WhatsAppInstance
+
+    inst_rows = (
+        await session.execute(select(WhatsAppInstance.id, WhatsAppInstance.workspace_id, WhatsAppInstance.name))
+    ).all()
+    inst_map = {str(iid): (ws_id, name or "WhatsApp") for iid, ws_id, name in inst_rows}
+    return await asyncio.to_thread(_scan_files, roots, inst_map, min_age_days * 86400)
 
 
 def _binary_confirmed(root: Path, storage_path: str, size: int, tier: str | None, cloud_size: int | None) -> bool:
@@ -218,7 +235,7 @@ async def classify_entries(session: AsyncSession, entries: list[CacheEntry]) -> 
                     confirmed.setdefault(sha, set()).add(fid)
 
         links: set[tuple[uuid.UUID, str]] = set()
-        for chunk in _chunks(sorted({e.path.stem for e in ws_entries})):
+        for chunk in _chunks(sorted({external_ref_for(e.path) for e in ws_entries})):
             link_rows = (
                 await session.execute(
                     select(StorageFileModuleLink.file_id, StorageFileModuleLink.external_ref).where(
@@ -233,7 +250,7 @@ async def classify_entries(session: AsyncSession, entries: list[CacheEntry]) -> 
         for entry in ws_entries:
             file_ids = confirmed.get(entry.sha256)
             if file_ids:
-                linked = any((fid, entry.path.stem) in links for fid in file_ids)
+                linked = any((fid, external_ref_for(entry.path)) in links for fid in file_ids)
                 entry.status = STATUS_IN_ARCHIVE if linked else STATUS_NEEDS_LINK
             elif entry.sha256 in trashed:
                 entry.status = STATUS_TRASHED
@@ -252,13 +269,15 @@ async def _ingest_entry(session: AsyncSession, entry: CacheEntry) -> None:
         workspace_id=entry.workspace_id,
         filename=entry.path.name,
         content_type=guess_media_mime(entry.path.name, None, mtype),
-        data=entry.path.read_bytes(),
+        data=b"",
+        source_path=entry.path,
+        max_size_mb=GATEWAY_CACHE_MAX_INGEST_MB,
         module_key="conversa",
         context_group="direct",
         context_id=f"inst_{entry.instance_dir[:8]}",
         context_label=f"Histórico {entry.instance_name}",
         target_route="/crm/inbox",
-        external_ref=entry.path.stem,
+        external_ref=external_ref_for(entry.path),
         occurred_at=dt.datetime.fromtimestamp(entry.path.stat().st_mtime, tz=dt.UTC),
         tags=["whatsapp", "conversa", "historico"] + (["sticker"] if mtype == "sticker" else []),
         metadata_json={
@@ -278,10 +297,13 @@ async def reconcile_gateway_cache(
     ingest: bool = False,
     cleanup: bool = False,
     commit_every: int = 25,
+    min_age_days: float = 0,
 ) -> ReconcileReport:
     """Concilia o cache do gateway com o acervo: relatório (padrão), ingestão (`ingest`) e limpeza segura (`cleanup`)."""
     report = ReconcileReport()
-    entries = await scan_gateway_cache(session, roots if roots is not None else get_candidate_gateway_cache_roots())
+    entries = await scan_gateway_cache(
+        session, roots if roots is not None else get_candidate_gateway_cache_roots(), min_age_days
+    )
     await classify_entries(session, entries)
 
     if ingest:
@@ -320,5 +342,8 @@ async def reconcile_gateway_cache(
                 report.deleted += 1
                 report.deleted_bytes += entry.size
         except OSError as exc:
+            report.delete_failed += 1
+            report.first_delete_error = report.first_delete_error or f"{entry.path.name}: {exc}"
+            report.kept_paths.append(str(entry.path))
             logger.warning(f"[GatewayCache] Falha ao remover {entry.path}: {exc}")
     return report
