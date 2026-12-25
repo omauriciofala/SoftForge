@@ -81,6 +81,7 @@ from src.slices.rdo.diario_service import (
     create_mensal,
     get_diario,
     list_diarios,
+    list_dias_com_registro,
     list_mensais,
     recalcular_diario,
     upsert_diario,
@@ -128,6 +129,7 @@ from src.slices.rdo.schemas import (
     RdoDiarioDetailRead,
     RdoDiarioListItem,
     RdoDiarioUpsertRequest,
+    RdoDiasComRegistroRead,
     RdoDocumentoFiscalCreate,
     RdoDocumentoFiscalRead,
     RdoEvidenciaUpdateRequest,
@@ -1046,6 +1048,21 @@ async def rdo_create_mensal(
     result = await create_mensal(session, ctx.workspace.id, obra_id, body)
     await session.commit()
     return result
+
+
+@router.get(
+    "/obras/{obra_id}/dias-com-registro",
+    response_model=RdoDiasComRegistroRead,
+    summary="Lista os dias da obra com lançamento, evidência ou sem produção",
+)
+async def rdo_list_dias_com_registro(
+    obra_id: uuid.UUID,
+    ctx: Annotated[RdoActorContext, Depends(require_rdo_staff)],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> RdoDiasComRegistroRead:
+    return RdoDiasComRegistroRead(
+        datas=await list_dias_com_registro(session, ctx.workspace.id, obra_id)
+    )
 
 
 @router.get(

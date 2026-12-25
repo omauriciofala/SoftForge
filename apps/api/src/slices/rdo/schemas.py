@@ -777,6 +777,12 @@ class RdoMensalRead(BaseModel):
     total_diarios: int = 0
 
 
+class RdoDiasComRegistroRead(BaseModel):
+    """Dias da obra com lançamento, evidência ativa ou marcados sem produção."""
+
+    datas: list[str] = Field(default_factory=list)
+
+
 class RdoDiarioListItem(BaseModel):
     """Resumo operacional de um RDO diário para listagem por obra/mês."""
 
