@@ -421,3 +421,50 @@ async def test_migrate_legacy_layout_to_canonical_yyyy_mm(
     )
     assert mig_resp2.status_code == 200
     assert mig_resp2.json()["processed"] == 0
+
+
+@pytest.mark.asyncio
+async def test_cloud_sync_respects_time_budget_and_defers_failed_files(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """O lote para ao esgotar o orçamento de tempo e arquivos com erro anterior vão para o fim da fila."""
+    from src.slices.storage.cloud_tier import sync_pending_workspace_files
+
+    isolated = tmp_path / "budget_uploads"
+    isolated.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(settings, "STORAGE_LOCAL_DIR", str(isolated))
+    fake_driver = FakeCloudTierDriver(isolated)
+
+    owner_headers, ws_id, _ = await _setup_workspace_and_api_key(client)
+    ids: list[uuid.UUID] = []
+    for idx, color in enumerate(((10, 10, 10), (90, 90, 90), (170, 170, 170))):
+        up = await client.post(
+            f"/api/v1/workspaces/{ws_id}/storage/upload",
+            files={"file": (f"lote_{idx}.jpg", _make_jpeg_bytes(color), "image/jpeg")},
+            headers=owner_headers,
+        )
+        assert up.status_code == 201
+        ids.append(uuid.UUID(up.json()["id"]))
+
+    ws_uuid = uuid.UUID(ws_id)
+    # O mais antigo já falhou antes: deve ir para o fim da fila
+    oldest = (await db_session.execute(select(StoredFile).where(StoredFile.id == ids[0]))).scalar_one()
+    oldest.cloud_sync_error = "Falha anterior simulada."
+    await db_session.commit()
+
+    zero = await sync_pending_workspace_files(db_session, ws_uuid, driver=fake_driver, time_budget_s=0)
+    assert zero.processed == 0 and fake_driver.upload_calls == []
+
+    first = await sync_pending_workspace_files(db_session, ws_uuid, limit=1, driver=fake_driver)
+    assert first.succeeded == 1
+    db_session.expire_all()
+    tier_rows = await db_session.execute(select(StoredFile.id, StoredFile.storage_tier).where(StoredFile.id.in_(ids)))
+    tiers = dict(tier_rows.tuples().all())
+    assert tiers[ids[1]] == "synced"
+    assert tiers[ids[0]] == "local"
+
+    rest = await sync_pending_workspace_files(db_session, ws_uuid, driver=fake_driver)
+    assert rest.succeeded == 2

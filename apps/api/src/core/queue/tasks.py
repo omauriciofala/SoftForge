@@ -1,3 +1,4 @@
+import time
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -66,6 +67,9 @@ async def cleanup_revoked_tokens(ctx: dict[str, Any]) -> dict[str, Any]:
 LOG_RETENTION_DAYS = 14
 FAILED_WEBHOOK_RETENTION_DAYS = 30
 PURGE_BATCH_SIZE = 5000
+# Envio à nuvem: lote máximo por workspace e orçamento de tempo abaixo do job_timeout (300 s) do worker
+CLOUD_SYNC_BATCH_LIMIT = 300
+CLOUD_SYNC_TIME_BUDGET_S = 240.0
 
 
 async def _purge_in_batches(session_maker: Any, model: Any, *conditions: Any) -> int:
@@ -579,15 +583,21 @@ async def sweep_storage_cloud_sync_task(ctx: dict[str, Any]) -> dict[str, Any]:
         return {"status": "driver_unavailable"}
 
     session_maker = ctx.get("session_maker", AsyncSessionLocal)
+    started = time.monotonic()
     total_synced = 0
     total_failed = 0
     async with session_maker() as session:
         ws_ids = list((await session.execute(select(Workspace.id))).scalars().all())
         for ws_id in ws_ids:
+            remaining = CLOUD_SYNC_TIME_BUDGET_S - (time.monotonic() - started)
+            if remaining <= 0:
+                break
             policy = await get_or_create_cloud_policy(session, ws_id)
             if not policy.enabled or not policy.auto_sync_enabled:
                 continue
-            res = await sync_pending_workspace_files(session, ws_id, limit=100, driver=driver)
+            res = await sync_pending_workspace_files(
+                session, ws_id, limit=CLOUD_SYNC_BATCH_LIMIT, driver=driver, time_budget_s=remaining
+            )
             total_synced += res.succeeded
             total_failed += res.failed
     return {"status": "ok", "synced": total_synced, "failed": total_failed}
