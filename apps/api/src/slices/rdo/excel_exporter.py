@@ -30,6 +30,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.core.errors import NotFoundException
 from src.core.logging import logger
 from src.slices.rdo.calc_service import eh_evidencia_fusao, normalizar_data_iso_estrita
+from src.slices.rdo.midia_nuvem import hidratar_originais_evidencias
 from src.slices.rdo.models import (
     RdoDiario,
     RdoEvidencia,
@@ -333,6 +334,7 @@ async def exportar_diario_excel(
             await session.execute(select(StoredFile).where(StoredFile.id.in_(stored_file_ids)))
         ).scalars().all()
         stored_files_map = {sf.id: sf for sf in sf_rows}
+        await hidratar_originais_evidencias(session, stored_files_map.keys())
 
     # Abrir template oficial sem alterar estilos/fontes/larguras
     wb = openpyxl.load_workbook(str(TEMPLATE_PATH), data_only=False)
