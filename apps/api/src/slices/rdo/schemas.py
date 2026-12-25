@@ -115,6 +115,7 @@ class RdoObraRead(BaseModel):
 
     id: uuid.UUID
     nome: str
+    slug: str | None = None
     codigo_projeto: str | None = None
     eps: str | None = None
     codigo_deposito: str | None = None
@@ -135,6 +136,7 @@ class RdoObraCreate(BaseModel):
     """Payload de criação de obra RDO."""
 
     nome: str = Field(min_length=1, max_length=255)
+    slug: str | None = Field(default=None, max_length=6)
     codigo_projeto: str | None = Field(default=None, max_length=120)
     eps: str | None = Field(default=None, max_length=120)
     codigo_deposito: str | None = Field(default=None, max_length=120)
@@ -149,6 +151,7 @@ class RdoObraUpdate(BaseModel):
     """Payload de atualização parcial de obra RDO."""
 
     nome: str | None = Field(default=None, min_length=1, max_length=255)
+    slug: str | None = Field(default=None, max_length=6)
     codigo_projeto: str | None = Field(default=None, max_length=120)
     eps: str | None = Field(default=None, max_length=120)
     codigo_deposito: str | None = Field(default=None, max_length=120)

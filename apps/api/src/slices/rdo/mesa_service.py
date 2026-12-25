@@ -22,6 +22,7 @@ from src.slices.pessoas.models import PessoasPerson
 from src.slices.rdo.calc_service import (
     aplicar_kits_e_recalcular_dia,
     eh_evidencia_fusao,
+    evidencia_media_urls,
     normalizar_codigo_elemento_mesa_canonico,
     normalizar_data_iso_estrita,
 )
@@ -1269,8 +1270,7 @@ async def listar_elementos_mesa(
                     "legacy_id": f.legacy_id,
                     "origem": f.origem or "whatsapp",
                     "arquivo_nome": f.arquivo_nome,
-                    "media_url": f"/api/v1/rdo/evidencias/{f.id}/media",
-                    "thumb_url": f"/api/v1/rdo/evidencias/{f.id}/media?thumb=1",
+                    **evidencia_media_urls(f),
                     "secao": f.secao or "fusao",
                     "elemento": f.elemento or "Evidência",
                     "nome_elemento": f.nome_elemento or f.lote or el.codigo,
@@ -1539,8 +1539,7 @@ async def obter_detalhes_elemento_mesa(
                 "legacy_id": ev.legacy_id,
                 "obra_id": ev.obra_id,
                 "arquivo_nome": ev.arquivo_nome,
-                "media_url": f"/api/v1/rdo/evidencias/{ev.id}/media",
-                "thumb_url": f"/api/v1/rdo/evidencias/{ev.id}/media?thumb=1",
+                **evidencia_media_urls(ev),
                 "data_msg": dt_iso or ev.data_msg,
                 "data_formatada": formatar_data_iso_para_br(dt_iso),
                 "hora_msg": ev.hora_msg,

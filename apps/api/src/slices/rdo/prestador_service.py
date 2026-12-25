@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.core.errors import AppException, ForbiddenException, NotFoundException
 from src.slices.rdo.calc_service import (
     eh_evidencia_fusao,
+    evidencia_media_urls,
     normalizar_codigo_elemento_mesa_canonico,
     normalizar_codigo_elemento_pop,
     normalizar_data_iso_estrita,
@@ -247,8 +248,7 @@ async def listar_evidencias_prestador(
             "obra_id": ev.obra_id,
             "obra_nome": ob.nome,
             "arquivo_nome": ev.arquivo_nome,
-            "media_url": f"/api/v1/rdo/evidencias/{ev.id}/media",
-            "thumb_url": f"/api/v1/rdo/evidencias/{ev.id}/media?thumb=1",
+            **evidencia_media_urls(ev),
             "data_msg": dt_iso or ev.data_msg,
             "data_br": formatar_data_iso_para_br(dt_iso),
             "hora_msg": ev.hora_msg or "",

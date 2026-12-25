@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import secrets
 import uuid
 from collections import defaultdict
@@ -339,6 +340,7 @@ async def _build_obras_read(
             RdoObraRead(
                 id=obra.id,
                 nome=obra.nome,
+                slug=obra.slug,
                 codigo_projeto=obra.codigo_projeto,
                 eps=obra.eps,
                 codigo_deposito=obra.codigo_deposito,
@@ -374,15 +376,50 @@ async def list_obras(
     return await _build_obras_read(session, workspace_id, obras)
 
 
+_OBRA_SLUG_RE = re.compile(r"^[a-z0-9]{2,6}$")
+
+
+async def _normalize_obra_slug(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    raw: str | None,
+    *,
+    exclude_id: uuid.UUID | None = None,
+) -> str | None:
+    """Valida o slug da obra (^[a-z0-9]{2,6}$) e garante unicidade no workspace."""
+    cleaned = _clean_opt_str(raw)
+    if cleaned is None:
+        return None
+    slug = cleaned.lower()
+    if not _OBRA_SLUG_RE.match(slug):
+        raise AppException(
+            message="O slug da obra deve ter de 2 a 6 caracteres: letras minúsculas e números.",
+            status_code=400,
+            code="RDO_INVALID_OBRA_SLUG",
+        )
+    stmt = select(RdoObra.id).where(RdoObra.workspace_id == workspace_id, RdoObra.slug == slug)
+    if exclude_id is not None:
+        stmt = stmt.where(RdoObra.id != exclude_id)
+    if (await session.execute(stmt)).first() is not None:
+        raise AppException(
+            message=f"O slug '{slug}' já está em uso por outra obra.",
+            status_code=409,
+            code="RDO_DUPLICATE_OBRA_SLUG",
+        )
+    return slug
+
+
 async def create_obra(
     session: AsyncSession,
     workspace_id: uuid.UUID,
     body: RdoObraCreate,
 ) -> RdoObraRead:
     nome = _clean_req_str(body.nome, "nome")
+    slug = await _normalize_obra_slug(session, workspace_id, body.slug)
     obra = RdoObra(
         workspace_id=workspace_id,
         nome=nome,
+        slug=slug,
         codigo_projeto=_clean_opt_str(body.codigo_projeto),
         eps=_clean_opt_str(body.eps),
         codigo_deposito=_clean_opt_str(body.codigo_deposito),
@@ -418,6 +455,8 @@ async def update_obra(
     fields = body.model_fields_set
     if "nome" in fields and body.nome is not None:
         obra.nome = _clean_req_str(body.nome, "nome")
+    if "slug" in fields:
+        obra.slug = await _normalize_obra_slug(session, workspace_id, body.slug, exclude_id=obra.id)
     if "codigo_projeto" in fields:
         obra.codigo_projeto = _clean_opt_str(body.codigo_projeto)
     if "eps" in fields:
