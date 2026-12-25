@@ -44,6 +44,15 @@ from src.slices.rdo.mesa_service import (
 )
 from src.slices.rdo.midia_nuvem import carregar_tiers_evidencias
 from src.slices.rdo.models import RdoEvidencia, RdoProjetoElemento
+from src.slices.rdo.trecho_sync import (
+    CAMPOS_BOBINA,
+    CAMPOS_TRECHO,
+    ChaveLote,
+    carregar_dados_bobina,
+    chave_trecho,
+    sincronizar_trechos,
+    vincular_foto_bobina,
+)
 from src.slices.storage.cloud_tier import ensure_file_local_hydrated
 from src.slices.storage.core_io import get_local_storage_root
 from src.slices.storage.models import StoredFile
@@ -116,6 +125,7 @@ def serialize_evidencia_item(
     mesa_qtd_fusoes_map: dict[str, int] | None = None,
     stored_code: str | None = None,
     tier_map: dict[Any, str] | None = None,
+    bobina: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Serializa uma evidência para payloads JSON de listagem e edição."""
     dt_iso = normalizar_data_iso_curta(ev.data_msg)
@@ -165,6 +175,12 @@ def serialize_evidencia_item(
         "origem": ev.origem or "whatsapp",
         "group_jid": ev.group_jid,
         "wa_message_id": ev.wa_message_id,
+        "lote_cabo_id": ev.lote_cabo_id,
+        "tipo_cabo_id": None,
+        "tipo_cabo_nome": None,
+        "lote_metro_inicio": None,
+        "lote_metro_fim": None,
+        **(bobina or {}),
     }
 
 
@@ -383,6 +399,7 @@ async def listar_fotos_obra(
     ).one()
 
     tier_map = await carregar_tiers_evidencias(session, (ev for ev, _ in page_rows))
+    bobinas = await carregar_dados_bobina(session, workspace_id, obra_id, [ev for ev, _ in page_rows])
     itens = [
         serialize_evidencia_item(
             ev,
@@ -390,6 +407,7 @@ async def listar_fotos_obra(
             mesa_qtd_fusoes_map=mesa_qtd_fusoes_map,
             stored_code=st_code,
             tier_map=tier_map,
+            bobina=bobinas.get(ev.id),
         )
         for ev, st_code in page_rows
     ]
@@ -570,6 +588,7 @@ async def upload_foto_obra(
     prestador_profile_id: uuid.UUID | None = None,
     incluir_relatorio: bool = True,
     origem: str = "upload",
+    atualizar_trecho: bool = True,
 ) -> dict[str, Any]:
     """Faz upload de foto com deduplicação SHA-256 em `stored_files` (`ARQ-XXXX`),
     link de módulo `rdo/evidencias`, regra de data de corte da reprovação e auto-cadastro MESA."""
@@ -688,6 +707,11 @@ async def upload_foto_obra(
     )
     session.add(ev)
     await session.flush()
+    await vincular_foto_bobina(session, workspace_id, ev)
+    await session.flush()
+    avisos = (
+        await sincronizar_trechos(session, workspace_id, obra, [chave_trecho(ev)]) if atualizar_trecho else []
+    )
 
     liberou_reprovado = False
     if eh_evidencia_fusao(secao_clean, elem_final) and cod_alvo:
@@ -721,8 +745,12 @@ async def upload_foto_obra(
         )
 
     pessoas_map = await _carregar_mapa_prestadores_workspace(session, workspace_id)
-    item = serialize_evidencia_item(ev, pessoas_map=pessoas_map, stored_code=stored_file.code)
+    bobinas = await carregar_dados_bobina(session, workspace_id, obra_id, [ev])
+    item = serialize_evidencia_item(
+        ev, pessoas_map=pessoas_map, stored_code=stored_file.code, bobina=bobinas.get(ev.id)
+    )
     item["liberado_de_reprovado"] = liberou_reprovado
+    item["avisos"] = avisos
     return item
 
 
@@ -752,6 +780,7 @@ async def atualizar_evidencia(
     )
     data_antiga = normalizar_data_iso_curta(ev.data_msg)
     qtd_antiga = ev.qtd_fusoes
+    trecho_antigo = chave_trecho(ev)
 
     novo_secao = ev.secao or "lancamento"
     if "secao" in fields_set and payload.get("secao"):
@@ -858,6 +887,14 @@ async def atualizar_evidencia(
         ev.auto_classificada = False
 
     await session.flush()
+    if fields_set & CAMPOS_BOBINA:
+        await vincular_foto_bobina(session, workspace_id, ev, tipo_cabo_id=payload.get("tipo_cabo_id"))
+        await session.flush()
+    avisos = (
+        await sincronizar_trechos(session, workspace_id, obra, [trecho_antigo, chave_trecho(ev)])
+        if fields_set & CAMPOS_TRECHO
+        else []
+    )
 
     cod_novo = normalizar_codigo_elemento_mesa_canonico(cod_alvo)
     liberou_reprovado = False
@@ -913,8 +950,12 @@ async def atualizar_evidencia(
         if ev.stored_file_id
         else None
     )
-    item = serialize_evidencia_item(ev, pessoas_map=pessoas_map, stored_code=stored_code)
+    bobinas = await carregar_dados_bobina(session, workspace_id, ev.obra_id, [ev])
+    item = serialize_evidencia_item(
+        ev, pessoas_map=pessoas_map, stored_code=stored_code, bobina=bobinas.get(ev.id)
+    )
     item["liberado_de_reprovado"] = liberou_reprovado
+    item["avisos"] = avisos
     return item
 
 
@@ -928,7 +969,7 @@ async def atualizar_fotos_lote(
     fields_set: set[str],
 ) -> dict[str, Any]:
     """Atualiza lote de evidências aplicando regra estrita de data de corte da reprovação (v1.0.59)."""
-    await _ensure_obra(session, workspace_id, obra_id)
+    obra = await _ensure_obra(session, workspace_id, obra_id)
     if not ids:
         raise AppException(message="Informe ao menos um ID de evidência.", status_code=400)
 
@@ -1004,6 +1045,7 @@ async def atualizar_fotos_lote(
     datas_afetadas: set[str] = set()
     codigos_liberados: set[str] = set()
     codigos_afetados: set[str] = set()
+    trechos_afetados: set[ChaveLote | None] = {chave_trecho(ev) for ev in evs}
 
     for ev in evs:
         if ev.data_msg:
@@ -1039,6 +1081,14 @@ async def atualizar_fotos_lote(
             codigos_afetados.add(cod_ev)
 
     await session.flush()
+    avisos: list[str] = []
+    if fields_set & CAMPOS_TRECHO:
+        if alterar_secao or alterar_elemento:
+            for ev in evs:
+                await vincular_foto_bobina(session, workspace_id, ev)
+            await session.flush()
+        trechos_afetados |= {chave_trecho(ev) for ev in evs}
+        avisos = await sincronizar_trechos(session, workspace_id, obra, trechos_afetados)
 
     if alterar_relatorio and rel_val is True:
         for ev in evs:
@@ -1076,6 +1126,7 @@ async def atualizar_fotos_lote(
         "sucesso": True,
         "total_atualizadas": len(evs),
         "liberados_de_reprovado": sorted(codigos_liberados),
+        "avisos": avisos,
     }
 
 
