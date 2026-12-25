@@ -9,6 +9,7 @@ from __future__ import annotations
 import logging
 import uuid
 from collections.abc import Iterable
+from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -30,3 +31,12 @@ async def hidratar_originais_evidencias(session: AsyncSession, stored_file_ids: 
             await ensure_file_local_hydrated(session, sf, touch_access=True)
         except Exception as exc:
             logger.warning("Original %s indisponível para o relatório do RDO: %s", sf.id, str(exc)[:180])
+
+
+async def carregar_tiers_evidencias(session: AsyncSession, evidencias: Iterable[Any]) -> dict[uuid.UUID, str]:
+    """Estado no tiering (`storage_tier`) dos arquivos das evidências, numa consulta só, para o selo de nuvem."""
+    ids = {fid for ev in evidencias if (fid := getattr(ev, "stored_file_id", None)) is not None}
+    if not ids:
+        return {}
+    rows = await session.execute(select(StoredFile.id, StoredFile.storage_tier).where(StoredFile.id.in_(ids)))
+    return {fid: str(tier or "local") for fid, tier in rows.all()}

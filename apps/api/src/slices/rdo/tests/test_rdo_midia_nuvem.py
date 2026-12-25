@@ -15,8 +15,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.config import settings
 from src.core.security import get_password_hash
 from src.slices.auth.models import User
+from src.slices.rdo.calc_service import evidencia_media_urls
 from src.slices.rdo.deps import RdoActorContext
 from src.slices.rdo.fotos_service import obter_midia_evidencia
+from src.slices.rdo.midia_nuvem import carregar_tiers_evidencias
 from src.slices.rdo.models import RdoEvidencia, RdoObra
 from src.slices.rdo.pdf_exporter import gerar_pdf_relatorio_fotografico
 from src.slices.storage.cloud_tier import set_cloud_tier_driver_for_tests
@@ -107,6 +109,10 @@ async def test_rdo_cloud_only_miniatura_local_e_original_reidratado(
         await db_session.refresh(stored)
         assert stored.storage_tier == "cloud_only"
         assert stored.last_accessed_at.replace(tzinfo=datetime.UTC) == ANTIGO
+
+        # Selo de nuvem: o payload da evidência informa que o original está só no Drive
+        tiers = await carregar_tiers_evidencias(db_session, [ev])
+        assert evidencia_media_urls(ev, tiers)["storage_tier"] == "cloud_only"
 
         # 2. Original: traz do Drive e renova a contagem
         res_o = await obter_midia_evidencia(db_session, ctx, ev.id, thumb=False)

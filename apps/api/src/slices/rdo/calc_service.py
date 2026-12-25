@@ -1202,12 +1202,16 @@ async def aplicar_kits_e_recalcular_dia(
     }
 
 
-def evidencia_media_urls(ev: Any) -> dict[str, Any]:
-    """URLs de mídia da evidência; sem arquivo no Hub (`stored_file_id` nulo) elas vêm nulas: "arquivo indisponível"."""
+def evidencia_media_urls(ev: Any, tier_map: dict[Any, str] | None = None) -> dict[str, Any]:
+    """URLs de mídia da evidência; sem arquivo no Hub (`stored_file_id` nulo) elas vêm nulas: "arquivo indisponível".
+
+    `storage_tier` (de `tier_map`) indica se o original está somente no Drive (`cloud_only`, ADR-0022).
+    """
     if getattr(ev, "stored_file_id", None) is None:
-        return {"stored_file_id": None, "media_url": None, "thumb_url": None}
+        return {"stored_file_id": None, "media_url": None, "thumb_url": None, "storage_tier": None}
     return {
         "stored_file_id": ev.stored_file_id,
         "media_url": f"/api/v1/rdo/evidencias/{ev.id}/media",
         "thumb_url": f"/api/v1/rdo/evidencias/{ev.id}/media?thumb=1",
+        "storage_tier": (tier_map or {}).get(ev.stored_file_id),
     }

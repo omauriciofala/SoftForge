@@ -33,6 +33,7 @@ from src.slices.rdo.mesa_service import (
     recalcular_fusoes_dias_do_elemento,
     verificar_foto_bloqueada_por_reprovacao,
 )
+from src.slices.rdo.midia_nuvem import carregar_tiers_evidencias
 from src.slices.rdo.models import (
     RdoEvidencia,
     RdoObra,
@@ -124,6 +125,7 @@ async def listar_evidencias_prestador(
             )
         )
     ).all()
+    tier_map = await carregar_tiers_evidencias(session, (ev for ev, _ in evs_rows))
 
     vinculadas_ids = set(
         (
@@ -248,7 +250,7 @@ async def listar_evidencias_prestador(
             "obra_id": ev.obra_id,
             "obra_nome": ob.nome,
             "arquivo_nome": ev.arquivo_nome,
-            **evidencia_media_urls(ev),
+            **evidencia_media_urls(ev, tier_map),
             "data_msg": dt_iso or ev.data_msg,
             "data_br": formatar_data_iso_para_br(dt_iso),
             "hora_msg": ev.hora_msg or "",
