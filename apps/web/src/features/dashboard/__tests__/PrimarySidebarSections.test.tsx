@@ -155,6 +155,10 @@ describe("PrimarySidebarSections — Seções semânticas por objetivos (ZONA 1.
         label: "Sistemas de Design",
         ids: ["design_system", "suico_design"],
       },
+      {
+        label: "Laboratório",
+        ids: ["design_prototypes"],
+      },
     ]);
 
     const conta = getSidebarSectionsForApp("conta");
