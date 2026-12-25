@@ -915,6 +915,17 @@ def main(argv: list[str] | None = None) -> None:
         ):
             success = False
 
+    # 0.15 Trava de Integridade do Registro Central de UI e Não-Regressão AST (ADR-0024 Fase 2)
+    xray_scanner = root_dir / "tools" / "scripts" / "design_xray_scanner.mjs"
+    ui_registry = root_dir / "apps" / "web" / "src" / "components" / "ui" / "registry.json"
+    if xray_scanner.exists() and ui_registry.exists() and (web_dir / "node_modules" / "@babel" / "parser").exists():
+        if not run_step(
+            "UI Registry & Anti-Regression Guard (design_xray_scanner.mjs)",
+            ["node", str(xray_scanner), "--repo-root", str(root_dir), "--check-registry"],
+            cwd=root_dir,
+        ):
+            success = False
+
     # 0.25 Validação de Nomenclatura de Skills (check_skill_naming.py)
     skill_naming_script = root_dir / "tools" / "scripts" / "check_skill_naming.py"
     if skill_naming_script.exists():

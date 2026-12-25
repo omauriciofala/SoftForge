@@ -108,6 +108,18 @@ export const DESIGN_SECTIONS: DesignSectionMeta[] = [
     summary: "Feed rolável com bolhas pastel, divisor diário e composer.",
   },
   {
+    id: "playground",
+    title: "Playground e Registro",
+    groupId: "governanca",
+    summary: "Catálogo versionado com presets, blocos e edição ao vivo.",
+  },
+  {
+    id: "raio-x",
+    title: "Raio-X e Padronização",
+    groupId: "governanca",
+    summary: "Auditoria AST de adoção canônica, HTML legado e desvios.",
+  },
+  {
     id: "inventario-telas",
     title: "Inventário de Fatias & Rotas",
     groupId: "governanca",
