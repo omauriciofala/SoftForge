@@ -147,7 +147,7 @@ SLICE_WEB_FEATURES: dict[str, tuple[str, ...]] = {
     "ai_providers": ("ai_providers",),
     "ai_assistants": ("ai_assistants", "ai_prompts"),
     "projects": ("projects",),
-    "dev_tasks": ("dev_tasks",),
+    "dev_tasks": ("dev_tasks", "solicitacoes"),
     "terminal": ("terminal",),
     "skills": ("skills",),
     "docs": ("docs",),
@@ -156,7 +156,7 @@ SLICE_WEB_FEATURES: dict[str, tuple[str, ...]] = {
     "webmail": ("webmail",),
     "toolbox": ("toolbox",),
     "carroz": ("carroz",),
-    "design_studio": ("design_mode",),
+    "design_studio": ("design_mode", "design_prototypes"),
     "whatsapp": (
         "whatsapp",
         "conversa_inbox",
@@ -254,6 +254,8 @@ MIGRATION_SLICE_MAP: dict[str, str] = {
     "0094_add_carroz_slice": "carroz",
     "0096_add_carroz_external_sources": "carroz",
     "0118_create_rdo_slice_tables": "rdo",
+    "0121_dev_solicitations_and_execution_mode": "dev_tasks",
+    "0122_add_design_studio_blueprints_and_blocks": "design_studio",
 }
 
 # Skills exclusivas da instância-mãe sf.redepronta.com (removidas ao gerar fork derivado)

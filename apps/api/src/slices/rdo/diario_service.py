@@ -8,7 +8,7 @@ import uuid
 from collections import defaultdict
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.errors import AppException, NotFoundException
@@ -186,6 +186,37 @@ async def create_mensal(
         ticket=mensal.ticket,
         total_diarios=0,
     )
+
+
+async def list_dias_com_registro(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    obra_id: uuid.UUID,
+) -> list[str]:
+    """Dias com produção, evidência ativa ou sem produção; cadastro vazio não conta.
+
+    A evidência vale mesmo sem RDO salvo no dia, caso das fotos recebidas pelo WhatsApp.
+    """
+    await _ensure_obra(session, workspace_id, obra_id)
+    diarios = select(RdoDiario.data).where(
+        RdoDiario.workspace_id == workspace_id,
+        RdoDiario.obra_id == obra_id,
+        or_(
+            RdoDiario.sem_producao.is_(True),
+            select(RdoTrecho.id).where(RdoTrecho.rdo_diario_id == RdoDiario.id).exists(),
+            select(RdoValor.id)
+            .where(RdoValor.rdo_diario_id == RdoDiario.id, RdoValor.quantidade != 0)
+            .exists(),
+        ),
+    )
+    evidencias = select(RdoEvidencia.data_msg).where(
+        RdoEvidencia.workspace_id == workspace_id,
+        RdoEvidencia.obra_id == obra_id,
+        RdoEvidencia.excluida.is_(False),
+        RdoEvidencia.data_msg.is_not(None),
+    )
+    linhas = (await session.execute(diarios.union(evidencias))).scalars().all()
+    return sorted({str(d).strip()[:10] for d in linhas if d and str(d).strip()})
 
 
 async def list_diarios(

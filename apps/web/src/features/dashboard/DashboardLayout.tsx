@@ -1008,7 +1008,7 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
                         const ws = workspaces.find((w) => w.id === e.target.value);
                         if (ws) setActiveWorkspace(ws);
                       }}
-                      title="Selecionar Workspace ativo"
+                      title="Selecionar Workspace"
                       className="flex-1 min-w-0 h-7 bg-background border border-border rounded-md px-2 text-xs font-medium focus:ring-1 focus:ring-primary focus:outline-none truncate shadow-2xs transition-colors"
                     >
                       {workspaces.map((ws) => (

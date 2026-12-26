@@ -31,9 +31,13 @@ import { createRequire } from "node:module";
 const requireFromWeb = createRequire(
   new URL("../../apps/web/package.json", import.meta.url)
 );
+const requireFromVite = createRequire(
+  requireFromWeb.resolve("vite/package.json")
+);
 const parser = requireFromWeb("@babel/parser");
 const traverseModule = requireFromWeb("@babel/traverse");
 const traverse = traverseModule.default || traverseModule;
+const esbuild = requireFromVite("esbuild");
 
 const ALLOWED_STRING_PROPS = new Set([
   "label",
@@ -557,9 +561,14 @@ function applyMutations(payload) {
       continue;
     }
 
-    // Validação sintática TSX obrigatória antes de escrever
+    // Validação sintática TSX + compilação esbuild (~15ms) obrigatória antes de escrever
     try {
       parseTsx(updated, group.normalizedRel);
+      esbuild.transformSync(updated, {
+        loader: "tsx",
+        jsx: "automatic",
+        sourcefile: group.normalizedRel,
+      });
     } catch (syntaxErr) {
       throw new Error(
         `SYNTAX_VALIDATION_FAILED em ${group.normalizedRel}: ${syntaxErr.message}`

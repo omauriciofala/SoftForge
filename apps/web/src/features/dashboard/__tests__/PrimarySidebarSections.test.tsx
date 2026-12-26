@@ -106,7 +106,7 @@ describe("PrimarySidebarSections — Seções semânticas por objetivos (ZONA 1.
         ids: s.items.map((i) => i.id),
       }))
     ).toEqual([
-      { label: "Orquestração", ids: ["dev_tasks", "projects"] },
+      { label: "Orquestração", ids: ["solicitacoes", "dev_tasks", "projects"] },
       {
         label: "Plataforma IA",
         ids: [
@@ -154,6 +154,10 @@ describe("PrimarySidebarSections — Seções semânticas por objetivos (ZONA 1.
       {
         label: "Sistemas de Design",
         ids: ["design_system", "suico_design"],
+      },
+      {
+        label: "Laboratório",
+        ids: ["design_prototypes"],
       },
     ]);
 

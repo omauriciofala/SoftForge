@@ -92,6 +92,11 @@ class DevTaskPriority(enum.StrEnum):
     URGENT = "urgent"
 
 
+class DevTaskExecutionMode(enum.StrEnum):
+    FULL = "full"
+    EXPRESS = "express"
+
+
 class DevTaskNoteType(enum.StrEnum):
     PROGRESS = "progress"
     DECISION = "decision"
@@ -178,6 +183,13 @@ class DevTask(Base):
     )
     task_type: Mapped[str] = mapped_column(String(50), default=DevTaskType.FEATURE.value, nullable=False)
     priority: Mapped[str] = mapped_column(String(50), default=DevTaskPriority.MEDIUM.value, nullable=False)
+    execution_mode: Mapped[str] = mapped_column(
+        String(16),
+        default=DevTaskExecutionMode.FULL.value,
+        server_default=DevTaskExecutionMode.FULL.value,
+        index=True,
+        nullable=False,
+    )
     status: Mapped[str] = mapped_column(String(50), default=DevTaskStatus.DRAFT.value, index=True, nullable=False)
 
     @property
@@ -226,6 +238,13 @@ class DevTask(Base):
     def assistant_name(self) -> str | None:
         val = getattr(self, "_assistant_name", None)
         return str(val) if val else None
+
+    @property
+    def solicitation_codes(self) -> list[str]:
+        cached = getattr(self, "_solicitation_codes", None)
+        if isinstance(cached, list):
+            return list(cached)
+        return []
 
     @property
     def verification_status(self) -> str | None:
@@ -452,3 +471,36 @@ class DevTaskWhatsAppMessageLink(Base):
     task_code: Mapped[str | None] = mapped_column(String(16), index=True, nullable=True)
     sender_key: Mapped[str | None] = mapped_column(String(120), index=True, nullable=True)
     pending_confirmation_json: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+
+
+# Re-exporta modelos de Solicitações para autodiscovery via Base.metadata
+from src.slices.dev_tasks.solicitations_models import (  # noqa: E402, F401
+    DEFAULT_SOLICITATION_LABELS as DEFAULT_SOLICITATION_LABELS,
+)
+from src.slices.dev_tasks.solicitations_models import (  # noqa: E402, F401
+    DevSolicitation as DevSolicitation,
+)
+from src.slices.dev_tasks.solicitations_models import (  # noqa: E402, F401
+    DevSolicitationAuthorType as DevSolicitationAuthorType,
+)
+from src.slices.dev_tasks.solicitations_models import (  # noqa: E402, F401
+    DevSolicitationLabel as DevSolicitationLabel,
+)
+from src.slices.dev_tasks.solicitations_models import (  # noqa: E402, F401
+    DevSolicitationLabelLink as DevSolicitationLabelLink,
+)
+from src.slices.dev_tasks.solicitations_models import (  # noqa: E402, F401
+    DevSolicitationMessage as DevSolicitationMessage,
+)
+from src.slices.dev_tasks.solicitations_models import (  # noqa: E402, F401
+    DevSolicitationStatus as DevSolicitationStatus,
+)
+from src.slices.dev_tasks.solicitations_models import (  # noqa: E402, F401
+    DevSolicitationTaskLink as DevSolicitationTaskLink,
+)
+from src.slices.dev_tasks.solicitations_models import (  # noqa: E402, F401
+    format_solicitation_code as format_solicitation_code,
+)
+from src.slices.dev_tasks.solicitations_models import (  # noqa: E402, F401
+    normalize_solicitation_code as normalize_solicitation_code,
+)

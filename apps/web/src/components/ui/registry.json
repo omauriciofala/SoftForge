@@ -1,0 +1,362 @@
+{
+  "schemaVersion": "1.0.0",
+  "designSystem": "sf-design",
+  "updatedAt": "2026-12-25T20:15:00-03:00",
+  "components": [
+    {
+      "name": "Button",
+      "file": "src/components/ui/button.tsx",
+      "importPath": "@/components/ui/button",
+      "category": "acoes",
+      "version": "1.0.0",
+      "sha256": "3fc6e8b561cb58d0772c8c30c706d580285c8d99f8d377a4a0ca1091a1a36a8b",
+      "enforced": true,
+      "replacesHtmlTags": ["button"],
+      "description": "Botão canônico com variantes visuais, tamanhos e atalho global de salvamento.",
+      "editableProps": {
+        "variant": ["default", "outline", "secondary", "ghost", "destructive", "link"],
+        "size": ["default", "sm", "lg", "icon"],
+        "disabled": "boolean"
+      },
+      "presets": [
+        {
+          "id": "btn-primario",
+          "name": "Ação Principal",
+          "props": { "variant": "default", "size": "sm", "label": "Confirmar" }
+        },
+        {
+          "id": "btn-secundario",
+          "name": "Contorno Compacto",
+          "props": { "variant": "outline", "size": "sm", "label": "Cancelar" }
+        },
+        {
+          "id": "btn-destrutivo",
+          "name": "Exclusão Crítica",
+          "props": { "variant": "destructive", "size": "sm", "label": "Excluir" }
+        }
+      ]
+    },
+    {
+      "name": "Input",
+      "file": "src/components/ui/input.tsx",
+      "importPath": "@/components/ui/input",
+      "category": "formularios",
+      "version": "1.0.0",
+      "sha256": "512272ef2fa8e1b4171de30115c94a08266b5bdffec69b16465d42414cc414ac",
+      "enforced": true,
+      "replacesHtmlTags": ["input"],
+      "description": "Campo de entrada padrão com suporte a maiúsculas e sanitização numérica.",
+      "editableProps": {
+        "placeholder": "string",
+        "uppercase": "boolean",
+        "disabled": "boolean",
+        "required": "boolean"
+      },
+      "presets": [
+        {
+          "id": "input-texto",
+          "name": "Texto Padrão",
+          "props": { "placeholder": "Digite o valor...", "uppercase": false }
+        },
+        {
+          "id": "input-codigo",
+          "name": "Código Maiúsculo",
+          "props": { "placeholder": "Ex: OS-2026", "uppercase": true }
+        }
+      ]
+    },
+    {
+      "name": "ClearableInput",
+      "file": "src/components/ui/clearable-input.tsx",
+      "importPath": "@/components/ui/clearable-input",
+      "category": "formularios",
+      "version": "1.0.0",
+      "sha256": "159661ae228c9ff87ad0a0cf66db1d5223136bb83eee50cbd881c933cf3c7fd3",
+      "enforced": true,
+      "replacesHtmlTags": ["input"],
+      "description": "Campo de texto com botão de limpeza rápida e suporte a ícone à esquerda.",
+      "editableProps": {
+        "placeholder": "string",
+        "uppercase": "boolean",
+        "disabled": "boolean"
+      },
+      "presets": [
+        {
+          "id": "clearable-busca",
+          "name": "Busca Rápida",
+          "props": { "placeholder": "Pesquisar registro...", "uppercase": false }
+        }
+      ]
+    },
+    {
+      "name": "SearchableSelect",
+      "file": "src/components/ui/searchable-select.tsx",
+      "importPath": "@/components/ui/searchable-select",
+      "category": "formularios",
+      "version": "1.0.0",
+      "sha256": "0f46f4f92b3857d9022d0043942d4ad1e44bef8cd7d5706c0d0bc3fa6a3fb29e",
+      "enforced": true,
+      "replacesHtmlTags": ["select"],
+      "description": "Seletor pesquisável com lupa, filtragem instantânea e limpeza opcional.",
+      "editableProps": {
+        "placeholder": "string",
+        "searchPlaceholder": "string",
+        "clearable": "boolean",
+        "disabled": "boolean"
+      },
+      "presets": [
+        {
+          "id": "select-filtro",
+          "name": "Filtro com Limpeza",
+          "props": { "placeholder": "Selecionar opção...", "clearable": true }
+        }
+      ]
+    },
+    {
+      "name": "DataTableCard",
+      "file": "src/components/ui/data-table-card.tsx",
+      "importPath": "@/components/ui/data-table-card",
+      "category": "dados",
+      "version": "1.0.0",
+      "sha256": "947d3dc56114c2a3df59ba9d5a3b57e55107320d9c2179d489499d351a4e4d77",
+      "enforced": true,
+      "replacesHtmlTags": ["table"],
+      "description": "Contêiner canônico de tabela com paginação, busca e estado vazio.",
+      "editableProps": {
+        "title": "string",
+        "subtitle": "string",
+        "emptyTitle": "string"
+      },
+      "presets": [
+        {
+          "id": "table-padrao",
+          "name": "Listagem Operacional",
+          "props": { "title": "Registros", "emptyTitle": "Nenhum item encontrado" }
+        }
+      ]
+    },
+    {
+      "name": "KpiCard",
+      "file": "src/components/ui/kpi-card.tsx",
+      "importPath": "@/components/ui/kpi-card",
+      "category": "dados",
+      "version": "1.0.0",
+      "sha256": "692b305cd606fce8c91921058f3ff73e179675ec7c3da7161cda24e5a1b0474d",
+      "enforced": true,
+      "replacesHtmlTags": [],
+      "description": "Cartão compacto de indicador numérico com variação semântica.",
+      "editableProps": {
+        "label": "string",
+        "value": "string",
+        "subtitle": "string",
+        "variant": ["default", "success", "warning", "danger", "info"]
+      },
+      "presets": [
+        {
+          "id": "kpi-sucesso",
+          "name": "Indicador Positivo",
+          "props": { "label": "Adoção", "value": "94%", "variant": "success", "subtitle": "Telas conformes" }
+        }
+      ]
+    },
+    {
+      "name": "KpiGrid",
+      "file": "src/components/ui/kpi-card.tsx",
+      "importPath": "@/components/ui/kpi-card",
+      "category": "layout",
+      "version": "1.0.0",
+      "sha256": "692b305cd606fce8c91921058f3ff73e179675ec7c3da7161cda24e5a1b0474d",
+      "enforced": true,
+      "replacesHtmlTags": [],
+      "description": "Grade responsiva para disposição de cartões KPI em 2 a 5 colunas.",
+      "editableProps": {
+        "cols": ["2", "3", "4", "5"]
+      },
+      "presets": []
+    },
+    {
+      "name": "Badge",
+      "file": "src/components/ui/badge.tsx",
+      "importPath": "@/components/ui/badge",
+      "category": "feedback",
+      "version": "1.0.0",
+      "sha256": "400c36eac41195819650f8cb78fb2704bc1a4990d02d871c1904a7d3e320a7fc",
+      "enforced": false,
+      "replacesHtmlTags": [],
+      "description": "Etiqueta auxiliar compacta para categorias e marcadores de linha.",
+      "editableProps": {
+        "variant": ["default", "secondary", "outline", "success", "destructive"]
+      },
+      "presets": []
+    },
+    {
+      "name": "StatusBadge",
+      "file": "src/components/ui/status-badge.tsx",
+      "importPath": "@/components/ui/status-badge",
+      "category": "feedback",
+      "version": "1.0.0",
+      "sha256": "f86c890731e2c85b30409da3cab154bd85b992b40213b48d6af51f89f4daaaeb",
+      "enforced": true,
+      "replacesHtmlTags": [],
+      "description": "Indicador semântico de estado com ponto colorido opcional.",
+      "editableProps": {
+        "variant": ["primary", "success", "warning", "danger", "info", "purple", "neutral"],
+        "dot": "boolean"
+      },
+      "presets": [
+        {
+          "id": "status-ativo",
+          "name": "Estado Conectado",
+          "props": { "variant": "success", "dot": true, "label": "Ativo" }
+        },
+        {
+          "id": "status-alerta",
+          "name": "Estado Pendente",
+          "props": { "variant": "warning", "dot": true, "label": "Pendente" }
+        }
+      ]
+    },
+    {
+      "name": "PageHeader",
+      "file": "src/components/ui/page-header.tsx",
+      "importPath": "@/components/ui/page-header",
+      "category": "layout",
+      "version": "1.0.0",
+      "sha256": "ec7dd5318615ffc842d8bc3965dd492eb8c734622242ce7a84deaa3544794c8d",
+      "enforced": true,
+      "replacesHtmlTags": [],
+      "description": "Cabeçalho semântico canônico para visões e detalhes de página.",
+      "editableProps": {
+        "title": "string",
+        "subtitle": "string"
+      },
+      "presets": []
+    },
+    {
+      "name": "ListingHeader",
+      "file": "src/components/ui/listing-header.tsx",
+      "importPath": "@/components/ui/listing-header",
+      "category": "layout",
+      "version": "1.0.0",
+      "sha256": "8abee3b73048759fc5e7459c0d773059750237da480c73501175824f402e2b56",
+      "enforced": true,
+      "replacesHtmlTags": [],
+      "description": "Cabeçalho padrão para páginas de listagem operacional.",
+      "editableProps": {
+        "title": "string",
+        "subtitle": "string"
+      },
+      "presets": []
+    },
+    {
+      "name": "ListingFilters",
+      "file": "src/components/ui/listing-filters.tsx",
+      "importPath": "@/components/ui/listing-filters",
+      "category": "layout",
+      "version": "1.0.0",
+      "sha256": "5140dbba7ddeaae89a98151f0a5221b8db3edb539e5ddf2779c52e12f6413e63",
+      "enforced": true,
+      "replacesHtmlTags": [],
+      "description": "Barra unificada de filtros, pesquisa rápida e abas de listagem.",
+      "editableProps": {
+        "searchPlaceholder": "string"
+      },
+      "presets": []
+    },
+    {
+      "name": "EmptyState",
+      "file": "src/components/ui/empty-state.tsx",
+      "importPath": "@/components/ui/empty-state",
+      "category": "feedback",
+      "version": "1.0.0",
+      "sha256": "26c9f98daf8fba19f8ce745548f36510c95b43b6ccb29b086abc1e3aa75c5d65",
+      "enforced": true,
+      "replacesHtmlTags": [],
+      "description": "Estado vazio padronizado com título, descrição e ação opcional.",
+      "editableProps": {
+        "title": "string",
+        "description": "string"
+      },
+      "presets": []
+    },
+    {
+      "name": "Modal",
+      "file": "src/components/ui/modal.tsx",
+      "importPath": "@/components/ui/modal",
+      "category": "feedback",
+      "version": "1.0.0",
+      "sha256": "ee237244b612cae9a3b6bfb69c79b81bb75cff35cbadb18be2ad991f7f3df7cf",
+      "enforced": true,
+      "replacesHtmlTags": [],
+      "description": "Janela modal canônica com cabeçalho, rodapé e fechamento por Esc.",
+      "editableProps": {
+        "title": "string",
+        "size": ["sm", "md", "lg", "xl"]
+      },
+      "presets": []
+    },
+    {
+      "name": "Switch",
+      "file": "src/components/ui/switch.tsx",
+      "importPath": "@/components/ui/switch",
+      "category": "formularios",
+      "version": "1.0.0",
+      "sha256": "39852c5015893ca51c137e0f25c9291d9bb7f1d71134919dbabef3d62867470d",
+      "enforced": true,
+      "replacesHtmlTags": [],
+      "description": "Interruptor booleano acessível para preferências e chaves de recurso.",
+      "editableProps": {
+        "disabled": "boolean"
+      },
+      "presets": []
+    },
+    {
+      "name": "Card",
+      "file": "src/components/ui/card.tsx",
+      "importPath": "@/components/ui/card",
+      "category": "layout",
+      "version": "1.0.0",
+      "sha256": "98269662bdf2dfe22e7049f12eef7bc9c3ae025ddf5a757d11898774d7d429f5",
+      "enforced": true,
+      "replacesHtmlTags": [],
+      "description": "Superfície estrutural para agrupar informações e formulários.",
+      "editableProps": {
+        "title": "string"
+      },
+      "presets": []
+    }
+  ],
+  "compositeBlocks": [
+    {
+      "slug": "kpi-quad-strip",
+      "name": "Faixa de 4 Indicadores",
+      "category": "dados",
+      "description": "Linha com quatro KpiCards padronizados em grade de 12 colunas.",
+      "nodes": [
+        { "component": "KpiCard", "colSpan": 3, "props": { "label": "Total", "value": "128", "variant": "default" } },
+        { "component": "KpiCard", "colSpan": 3, "props": { "label": "Ativos", "value": "96", "variant": "success" } },
+        { "component": "KpiCard", "colSpan": 3, "props": { "label": "Pendentes", "value": "24", "variant": "warning" } },
+        { "component": "KpiCard", "colSpan": 3, "props": { "label": "Críticos", "value": "8", "variant": "danger" } }
+      ]
+    },
+    {
+      "slug": "search-filter-bar",
+      "name": "Barra de Busca e Filtro",
+      "category": "formularios",
+      "description": "Campo ClearableInput combinado com SearchableSelect e botão primário.",
+      "nodes": [
+        { "component": "ClearableInput", "colSpan": 6, "props": { "placeholder": "Pesquisar registros..." } },
+        { "component": "SearchableSelect", "colSpan": 4, "props": { "placeholder": "Filtrar por status..." } },
+        { "component": "Button", "colSpan": 2, "props": { "variant": "default", "size": "sm", "label": "Novo" } }
+      ]
+    }
+  ],
+  "regressionBaselines": {
+    "maxLegacyDirect": {
+      "button": 520,
+      "input": 42,
+      "select": 30,
+      "table": 5
+    }
+  }
+}

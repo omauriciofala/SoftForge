@@ -191,6 +191,8 @@ export interface DevTask {
   domain_target?: string;
   task_type: "feature" | "bugfix" | "refactor" | "test" | "doc" | "chore";
   priority: "low" | "medium" | "high" | "urgent";
+  execution_mode?: "full" | "express" | string;
+  solicitation_codes?: string[];
   status:
     | "new"
     | "draft"

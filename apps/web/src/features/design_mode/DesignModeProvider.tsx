@@ -90,6 +90,16 @@ function applyLivePreview(
           originalAttr: inputEl.getAttribute("placeholder"),
         });
       }
+    } else if (
+      item.kind === "prop" &&
+      (item.propName === "title" || item.propName === "aria-label")
+    ) {
+      snapshots.set(item.id, {
+        el: targetDom,
+        kind: "prop",
+        propName: item.propName,
+        originalAttr: targetDom.getAttribute(item.propName),
+      });
     }
   }
 
@@ -106,6 +116,11 @@ function applyLivePreview(
     if (inputEl) {
       inputEl.setAttribute("placeholder", String(item.value));
     }
+  } else if (
+    item.kind === "prop" &&
+    (item.propName === "title" || item.propName === "aria-label")
+  ) {
+    targetDom.setAttribute(item.propName, String(item.value));
   }
 }
 
@@ -116,11 +131,16 @@ function restoreLivePreviews(snapshots: Map<string, DomSnapshot>): void {
       snap.el.textContent = snap.originalText;
     } else if (snap.kind === "grid_span" && snap.originalClassName !== undefined) {
       snap.el.className = snap.originalClassName;
-    } else if (snap.kind === "prop" && snap.propName === "placeholder") {
+    } else if (
+      snap.kind === "prop" &&
+      (snap.propName === "placeholder" ||
+        snap.propName === "title" ||
+        snap.propName === "aria-label")
+    ) {
       if (snap.originalAttr === null || snap.originalAttr === undefined) {
-        snap.el.removeAttribute("placeholder");
+        snap.el.removeAttribute(snap.propName);
       } else {
-        snap.el.setAttribute("placeholder", snap.originalAttr);
+        snap.el.setAttribute(snap.propName, snap.originalAttr);
       }
     }
   }
@@ -239,12 +259,9 @@ export const DesignModeRoot: React.FC<DesignModeRootProps> = ({ active, onClose 
       const sha = res.data.commit_sha ? res.data.commit_sha.slice(0, 7) : "";
       notify(
         "success",
-        `Aplicado no dev${sha ? ` (${sha})` : ""}. Recarregando...`
+        `Salvo no dev${sha ? ` (${sha})` : ""}. Bundle atualizando em segundo plano.`
       );
       await fetchStatus();
-      window.setTimeout(() => {
-        window.location.reload();
-      }, 600);
     } catch (err: unknown) {
       const detail =
         (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail ||

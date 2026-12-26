@@ -19,7 +19,16 @@ from src.slices.auth.models import User
 from src.slices.design_studio.schemas import (
     DesignApplyResponse,
     DesignBatchRequest,
+    DesignCodemodSwapRequest,
+    DesignCodemodSwapResponse,
+    DesignComponentSourceResponse,
+    DesignComponentSourceUpdateRequest,
+    DesignComponentSourceUpdateResponse,
+    DesignMaterializeBlueprintRequest,
+    DesignMaterializeBlueprintResponse,
     DesignPreviewResponse,
+    DesignRegistryPresetRequest,
+    DesignRegistryPresetResponse,
     DesignRevertResponse,
     DesignStatusResponse,
 )
@@ -220,4 +229,153 @@ async def revert_last_design_batch(
         commit_subject=res.get("commit_subject"),
         pushed=bool(res.get("pushed")),
         can_revert=bool(res.get("can_revert")),
+    )
+
+
+@dev_bridge_router.get("/xray")
+async def get_design_xray_report(
+    _admin: Annotated[User, Depends(_require_design_mode_admin)],
+) -> dict[str, Any]:
+    res = await call_design_bridge({"action": "xray_scan"}, timeout=65.0)
+    if not res.get("ok"):
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=str(res.get("error") or "Falha ao executar Raio-X AST."),
+        )
+    return res
+
+
+@dev_bridge_router.post("/codemod-swap", response_model=DesignCodemodSwapResponse)
+async def run_design_codemod_swap(
+    body: DesignCodemodSwapRequest,
+    _admin: Annotated[User, Depends(_require_design_mode_admin)],
+) -> DesignCodemodSwapResponse:
+    res = await call_design_bridge(
+        {
+            "action": "codemod_swap",
+            "items": [item.model_dump() for item in body.items],
+            "dry_run": body.dry_run,
+            "summary": body.summary,
+        },
+        timeout=90.0,
+    )
+    if not res.get("ok"):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=str(res.get("error") or "Falha ao executar codemod AST."),
+        )
+    return DesignCodemodSwapResponse(
+        ok=True,
+        dry_run=bool(res.get("dry_run", body.dry_run)),
+        diff=str(res.get("diff") or ""),
+        touched_files=list(res.get("touched_files") or []),
+        swapped_count=int(res.get("swapped_count") or len(body.items)),
+        commit_sha=res.get("commit_sha"),
+        commit_subject=res.get("commit_subject"),
+        can_revert=bool(res.get("can_revert", not body.dry_run)),
+    )
+
+
+@dev_bridge_router.post("/registry-preset", response_model=DesignRegistryPresetResponse)
+async def save_design_registry_preset(
+    body: DesignRegistryPresetRequest,
+    _admin: Annotated[User, Depends(_require_design_mode_admin)],
+) -> DesignRegistryPresetResponse:
+    res = await call_design_bridge(
+        {
+            "action": "save_registry_preset",
+            **body.model_dump(),
+        },
+        timeout=45.0,
+    )
+    if not res.get("ok"):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=str(res.get("error") or "Falha ao salvar preset no registry."),
+        )
+    return DesignRegistryPresetResponse(
+        ok=True,
+        kind=str(res.get("kind") or body.kind),
+        slug=str(res.get("slug") or ""),
+        commit_sha=res.get("commit_sha"),
+        commit_subject=res.get("commit_subject"),
+    )
+
+
+@dev_bridge_router.get("/component-source", response_model=DesignComponentSourceResponse)
+async def read_design_component_source(
+    file: str,
+    _admin: Annotated[User, Depends(_require_design_mode_admin)],
+) -> DesignComponentSourceResponse:
+    res = await call_design_bridge(
+        {"action": "read_component_source", "file": file},
+        timeout=15.0,
+    )
+    if not res.get("ok"):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(res.get("error") or "Componente não encontrado."),
+        )
+    return DesignComponentSourceResponse(
+        ok=True,
+        file=str(res.get("file") or file),
+        content=str(res.get("content") or ""),
+        sha256=str(res.get("sha256") or ""),
+    )
+
+
+@dev_bridge_router.post("/component-source", response_model=DesignComponentSourceUpdateResponse)
+async def update_design_component_source(
+    body: DesignComponentSourceUpdateRequest,
+    _admin: Annotated[User, Depends(_require_design_mode_admin)],
+) -> DesignComponentSourceUpdateResponse:
+    res = await call_design_bridge(
+        {
+            "action": "write_component_source",
+            "file": body.file,
+            "content": body.content,
+            "summary": body.summary,
+        },
+        timeout=45.0,
+    )
+    if not res.get("ok"):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=str(res.get("error") or "Falha ao atualizar código do componente."),
+        )
+    return DesignComponentSourceUpdateResponse(
+        ok=True,
+        file=str(res.get("file") or body.file),
+        sha256=str(res.get("sha256") or ""),
+        version=res.get("version"),
+        commit_sha=res.get("commit_sha"),
+        commit_subject=res.get("commit_subject"),
+    )
+
+
+@dev_bridge_router.post("/materialize-blueprint", response_model=DesignMaterializeBlueprintResponse)
+async def materialize_design_blueprint(
+    body: DesignMaterializeBlueprintRequest,
+    _admin: Annotated[User, Depends(_require_design_mode_admin)],
+) -> DesignMaterializeBlueprintResponse:
+    res = await call_design_bridge(
+        {
+            "action": "materialize_blueprint",
+            "blueprint_code": body.blueprint_code,
+            "feature_slug": body.feature_slug,
+            "component_name": body.component_name,
+            "tsx_content": body.tsx_content,
+        },
+        timeout=45.0,
+    )
+    if not res.get("ok"):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=str(res.get("error") or "Falha ao materializar tela esqueleto em dev."),
+        )
+    return DesignMaterializeBlueprintResponse(
+        ok=True,
+        file=str(res.get("file") or ""),
+        commit_sha=res.get("commit_sha"),
+        commit_subject=res.get("commit_subject"),
     )
