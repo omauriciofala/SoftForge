@@ -2,18 +2,18 @@ version: 2
 updates:
   - package-ecosystem: pip
     directory: /apps/api
-    target-branch: dev
+    target-branch: master
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
   - package-ecosystem: npm
     directory: /apps/web
-    target-branch: dev
+    target-branch: master
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
   - package-ecosystem: github-actions
     directory: /
-    target-branch: dev
+    target-branch: master
     schedule:
       interval: weekly

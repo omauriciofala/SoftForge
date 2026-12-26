@@ -147,3 +147,21 @@ def test_seed_change_points_only_to_changed_page(mod) -> None:
     after = json.dumps({"pages": [{"slug": "inicio-rapido", "content_md": "b"}, {"slug": "rate-limiting"}]})
     assert [c["slug"] for c in mod.map_seed_changes(before, after, catalog)] == ["inicio-rapido"]
     assert mod.map_seed_changes("", after, catalog) == []
+
+
+def test_resolve_release_ref_sha_falls_back_to_root_tag(mod, monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[tuple[str, ...]] = []
+
+    def _fake_git(*args: str) -> str:
+        calls.append(args)
+        if args[-1] == "v2.0.22^{commit}":
+            return ""
+        if args[-1] == "v2.0^{commit}":
+            return "f6af244"
+        return ""
+
+    monkeypatch.setattr(mod, "_git", _fake_git)
+    assert mod.resolve_release_ref_sha("v2.0.22") == "f6af244"
+    assert ("rev-parse", "--short", "v2.0.22^{commit}") in calls
+    assert ("rev-parse", "--short", "v2.0^{commit}") in calls
+

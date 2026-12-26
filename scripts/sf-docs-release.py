@@ -248,6 +248,36 @@ def release_range(version: str) -> tuple[str, str] | None:
     return tags[tags.index(version) + 1], version
 
 
+def resolve_release_ref_sha(version: str) -> str:
+    """Resolve o SHA curto de referência da release (tag direta -> tag-raiz vX.Y -> HEAD)."""
+    sha = _git("rev-parse", "--short", f"{version}^{{commit}}")
+    if sha:
+        return sha
+    parts = version.lstrip("vV").split(".")
+    if len(parts) >= 2 and parts[0].isdigit() and parts[1].isdigit():
+        root_tag = f"v{parts[0]}.{parts[1]}"
+        sha = _git("rev-parse", "--short", f"{root_tag}^{{commit}}")
+        if sha:
+            return sha
+    return _git("rev-parse", "--short", "HEAD")
+
+
+def task_commit_candidates(tasks: list[dict], catalog: list[dict]) -> list[dict]:
+    """Deriva páginas candidatas a partir dos commits das tarefas quando não há tag de patch."""
+    changed: list[str] = []
+    seen_shas: set[str] = set()
+    for task in tasks:
+        sha = str(task.get("dev_commit_sha") or "").strip()
+        if not sha or sha in seen_shas:
+            continue
+        seen_shas.add(sha)
+        files = _git("show", "--pretty=", "--name-only", sha).splitlines()
+        changed.extend(f for f in files if f.strip())
+    if not changed:
+        return []
+    return map_changed_files(changed, catalog)
+
+
 def diff_candidates(tag_range: tuple[str, str], catalog: list[dict]) -> list[dict]:
     """Candidatas vindas do diff da release: regras de caminho + seed do manual."""
     prev, version = tag_range
@@ -366,9 +396,10 @@ def cmd_prepare(args: argparse.Namespace) -> int:
     tasks = fetch_release_tasks(version)
     tag_range = release_range(version)
     diff_stat = _git("diff", "--stat", "..".join(tag_range)) if tag_range else ""
+    extra_candidates = diff_candidates(tag_range, catalog) if tag_range else task_commit_candidates(tasks, catalog)
     candidates = merge_candidates(
         map_candidates(tasks, catalog),
-        diff_candidates(tag_range, catalog) if tag_range else [],
+        extra_candidates,
     )
     generated_at = datetime.now(timezone.utc).isoformat()
     manifest = build_manifest(version, DOMAIN, tasks, diff_stat, candidates, generated_at)
@@ -454,10 +485,10 @@ def cmd_apply(args: argparse.Namespace) -> int:
     summary = f"Manual do Desenvolvedor ({DEV_MANUAL_BOOK_SLUG}) revisado via MCP para a release {version}."
     steps: list[list[str]] = []
     if status != "review":
-        # A revisão é feita via MCP, sem commit próprio: o commit de referência é o da tag da release.
-        sha = _git("rev-parse", "--short", f"{version}^{{commit}}")
+        # A revisão é feita via MCP, sem commit próprio: resolve o commit pela tag/tag-raiz da release.
+        sha = resolve_release_ref_sha(version)
         if not sha:
-            print(f"[ERRO] Tag {version} não encontrada; tarefa {doc_task_code} segue aberta.", file=sys.stderr)
+            print(f"[ERRO] Commit/tag de referência para {version} não encontrado; tarefa {doc_task_code} segue aberta.", file=sys.stderr)
             return 1
         steps.append(["submit", str(doc_task_code), "--no-verify", "--commit", sha, "--summary", summary])
     # Páginas já publicadas pelo MCP: não há promoção posterior que conclua a tarefa.

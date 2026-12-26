@@ -805,7 +805,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--base",
         default=None,
-        help="Ref Git base opcional para comparação do '--mode smart' (ex.: origin/dev).",
+        help="Ref Git base opcional para comparação do '--mode smart' (ex.: origin/master).",
     )
     parser.add_argument(
         "--no-parallel",

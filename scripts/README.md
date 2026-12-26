@@ -16,7 +16,7 @@ prefixo **`sf-*`**, alinhados ao CLI nativo em Rust (`tools/sf-cli/.../sf`).
 
 | Script | Comando | Descrição |
 |---|---|---|
-| `sf-atualiza-prod.sh` | `/sf-atualiza-prod` | Promoção oficial `dev` → produção do SoftForge (self-contained, sem dependência da lógica multi-domínio do CoreDebian). |
+| `sf-atualiza-prod.sh` | `/sf-atualiza-prod` | Promoção oficial do SoftForge Core (`master` → tag-raiz `vX.Y` / GitHub Release 1:1 → checkout estrito em produção com versão interna `vX.Y.z`) e dos satélites 2ª geração. |
 | `sf-docs-release.py` | `/sf-docs-release` | Docs pós-release: agrega as tarefas da release + `git diff`, mapeia `target_files`/slice e arquivos alterados → capítulos candidatos e gera o manifest para o subagente revisar o manual. |
 
 ## `sf-docs-release.py`
@@ -41,7 +41,7 @@ Passo final **não bloqueante** de `sf-atualiza-prod.sh`: gera `staging/docs-rel
 # Simulação (não altera produção)
 scripts/sf-atualiza-prod.sh --dry-run
 
-# Promoção oficial (incrementa apenas o patch .x)
+# Promoção oficial (Core: move tag-raiz vX.Y + GitHub Release e incrementa versão interna vX.Y.z)
 scripts/sf-atualiza-prod.sh
 
 # Janela de manutenção de dados (backup canônico + recriação de postgres/redis)

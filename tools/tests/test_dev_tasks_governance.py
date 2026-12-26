@@ -747,4 +747,77 @@ def test_sf_atualiza_prod_runtime_diff_and_excludes(tmp_path: Path, monkeypatch)
         assert res_runtime.returncode == 0
 
 
+def test_sf_atualiza_prod_core_root_tag_versioning(tmp_path: Path) -> None:
+    """Valida resolve_core_root_tag e compute_core_internal_version em scripts/sf-atualiza-prod.sh."""
+    import os
+    import shutil
+
+    script_text = (ROOT_DIR / "scripts" / "sf-atualiza-prod.sh").read_text(encoding="utf-8")
+
+    def _extract_fn(name: str) -> str:
+        lines: list[str] = []
+        capturing = False
+        for line in script_text.splitlines():
+            if line.startswith(f"{name}() {{"):
+                capturing = True
+            if capturing:
+                lines.append(line)
+                if line == "}":
+                    break
+        assert lines, f"Função {name} não encontrada"
+        return "\n".join(lines)
+
+    harness = tmp_path / "check_root_tag_versioning.sh"
+    harness.write_text(
+        "\n".join(
+            [
+                "#!/usr/bin/env bash",
+                "set -euo pipefail",
+                _extract_fn("resolve_core_root_tag"),
+                _extract_fn("compute_core_internal_version"),
+                'cmd="$1"; shift; "$cmd" "$@"',
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+    def _run_fn(*args: str, env: dict[str, str] | None = None) -> str:
+        res = subprocess.run(["bash", str(harness), *args], capture_output=True, text=True, check=True, env=env)
+        return res.stdout.strip()
+
+    assert _run_fn("compute_core_internal_version", "v2.0", "2.0.21") == "v2.0.22"
+    assert _run_fn("compute_core_internal_version", "v2.0", "2.0.1") == "v2.0.2"
+    assert _run_fn("compute_core_internal_version", "v2.1", "2.0.22") == "v2.1.1"
+    assert _run_fn("compute_core_internal_version", "v2.1", "v2.1.1") == "v2.1.2"
+
+    # 1. Teste determinístico via stub git (funciona no container slim e no host)
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    fake_git = bin_dir / "git"
+    fake_git.write_text(
+        "#!/usr/bin/env bash\nprintf 'v1.1\\nv2.0\\nv2.0.99\\n'\n",
+        encoding="utf-8",
+    )
+    fake_git.chmod(0o755)
+    env_stub = os.environ.copy()
+    env_stub["PATH"] = f"{bin_dir}:{env_stub.get('PATH', '')}"
+    assert _run_fn("resolve_core_root_tag", str(tmp_path), env=env_stub) == "v2.0"
+
+    # 2. Teste real com git quando disponível no host
+    if shutil.which("git"):
+        repo = tmp_path / "repo"
+        repo.mkdir()
+        subprocess.run(["git", "-C", str(repo), "init"], check=True, capture_output=True)
+        subprocess.run(["git", "-C", str(repo), "config", "user.email", "test@sf.local"], check=True, capture_output=True)
+        subprocess.run(["git", "-C", str(repo), "config", "user.name", "Test"], check=True, capture_output=True)
+        (repo / "README.md").write_text("sf\n", encoding="utf-8")
+        subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True, capture_output=True)
+        subprocess.run(["git", "-C", str(repo), "commit", "-m", "init"], check=True, capture_output=True)
+        subprocess.run(["git", "-C", str(repo), "tag", "-a", "v1.1", "-m", "v1.1"], check=True, capture_output=True)
+        subprocess.run(["git", "-C", str(repo), "tag", "-a", "v2.0", "-m", "v2.0"], check=True, capture_output=True)
+        subprocess.run(["git", "-C", str(repo), "tag", "-a", "v2.0.99", "-m", "patch"], check=True, capture_output=True)
+        assert _run_fn("resolve_core_root_tag", str(repo)) == "v2.0"
+
+
+
 

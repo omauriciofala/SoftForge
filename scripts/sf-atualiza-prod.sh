@@ -152,6 +152,114 @@ compute_target_version_for_repo() {
   fi
 }
 
+resolve_core_root_tag() {
+  local repo_dir="$1"
+  local root_tag
+  root_tag="$(git -C "${repo_dir}" tag -l 'v*' | grep -E '^v[0-9]+\.[0-9]+$' | sort -V | tail -n1 || true)"
+  if [[ -z "${root_tag}" ]]; then
+    echo "[ERRO] Nenhuma tag-raiz no formato vX.Y (ex.: v2.0) encontrada em ${repo_dir}." >&2
+    return 1
+  fi
+  printf '%s\n' "${root_tag}"
+}
+
+read_prod_app_version() {
+  local env_file="$1"
+  local raw=""
+  if [[ -f "${env_file}" ]]; then
+    raw="$(grep -E '^APP_VERSION=' "${env_file}" | tail -n1 | cut -d= -f2- | tr -d '[:space:]"'\''' || true)"
+  fi
+  raw="${raw#v}"
+  raw="${raw#V}"
+  [[ -z "${raw}" ]] && raw="2.0.0"
+  printf '%s\n' "${raw}"
+}
+
+compute_core_internal_version() {
+  local root_tag="$1"
+  local current_app_ver="$2"
+  local explicit_ver="${3:-}"
+  if [[ -n "${explicit_ver}" ]]; then
+    [[ "${explicit_ver}" != v* ]] && explicit_ver="v${explicit_ver}"
+    printf '%s\n' "${explicit_ver}"
+    return 0
+  fi
+  local root_clean cur_clean cur_series cur_patch
+  root_clean="${root_tag#v}"
+  cur_clean="${current_app_ver#v}"
+  cur_clean="${cur_clean#V}"
+  cur_series="$(printf '%s' "${cur_clean}" | cut -d. -f1,2)"
+  if [[ "${cur_series}" == "${root_clean}" ]]; then
+    cur_patch="$(printf '%s' "${cur_clean}" | cut -s -d. -f3)"
+    [[ -z "${cur_patch}" || ! "${cur_patch}" =~ ^[0-9]+$ ]] && cur_patch=0
+    printf 'v%s.%d\n' "${root_clean}" "$((cur_patch + 1))"
+  else
+    printf 'v%s.1\n' "${root_clean}"
+  fi
+}
+
+sf_git_diff_touches_runtime() {
+  local repo_dir="$1"
+  local from_sha="$2"
+  local to_sha="$3"
+  if ! git -C "${repo_dir}" cat-file -e "${from_sha}^{commit}" 2>/dev/null; then
+    return 0
+  fi
+  local changed
+  changed="$(git -C "${repo_dir}" diff --name-only "${from_sha}..${to_sha}" 2>/dev/null || true)"
+  python3 -c '
+import re, sys
+runtime_re = re.compile(
+    r"^(?:apps/|services/|themes/|packages/|docker-compose|Dockerfile|alembic|pyproject\.toml)"
+)
+for raw in sys.stdin:
+    p = raw.strip().lstrip("./")
+    if p and runtime_re.match(p):
+        sys.exit(0)
+sys.exit(1)
+' <<< "${changed}"
+}
+
+write_prod_env_app_version() {
+  local env_file="$1"
+  local app_ver="$2"
+  [[ -f "${env_file}" ]] || return 0
+  python3 - "${env_file}" "${app_ver}" << 'PY'
+import re
+import sys
+from pathlib import Path
+
+env_path = Path(sys.argv[1])
+app_ver = sys.argv[2]
+txt = env_path.read_text(encoding="utf-8")
+if re.search(r"^APP_VERSION=", txt, flags=re.M):
+    txt = re.sub(r"^APP_VERSION=.*$", f"APP_VERSION={app_ver}", txt, flags=re.M)
+else:
+    if txt and not txt.endswith("\n"):
+        txt += "\n"
+    txt += f"APP_VERSION={app_ver}\n"
+env_path.write_text(txt, encoding="utf-8")
+PY
+  chmod 600 "${env_file}"
+}
+
+sync_github_release_for_root_tag() {
+  local repo_dir="$1"
+  local root_tag="$2"
+  local internal_ver="$3"
+  local commit_short="$4"
+  local commit_msg="$5"
+  command -v gh >/dev/null 2>&1 || return 0
+  git -C "${repo_dir}" remote get-url origin >/dev/null 2>&1 || return 0
+  local notes="Série oficial **SoftForge ${root_tag}** — última atualização em produção: \`${internal_ver}\` (\`${commit_short}\` — ${commit_msg})."
+  if (cd "${repo_dir}" && gh release view "${root_tag}" >/dev/null 2>&1); then
+    (cd "${repo_dir}" && gh release edit "${root_tag}" --title "SoftForge ${root_tag}" --notes "${notes}" >/dev/null 2>&1) || true
+  else
+    (cd "${repo_dir}" && gh release create "${root_tag}" --verify-tag --title "SoftForge ${root_tag}" --notes "${notes}" >/dev/null 2>&1) || true
+  fi
+  echo "      GitHub Release sincronizada (1 tag = 1 release): ${root_tag} -> build ${internal_ver}"
+}
+
 update_obsidian_release_docs() {
   local proj_obs_dir="$1"
   local rel_domain="$2"
@@ -433,6 +541,12 @@ DEV_HEAD="$(git -C "${DEV_DIR}" rev-parse --short HEAD)"
 DEV_MSG="$(git -C "${DEV_DIR}" log -1 --pretty=%s)"
 
 # 1. Verificar Git Clean no Dev e na Produção (Core + Satélites)
+DEV_BRANCH="$(git -C "${DEV_DIR}" rev-parse --abbrev-ref HEAD)"
+if [[ "${DEV_BRANCH}" != "master" ]]; then
+  echo "[ERRO] O ambiente Dev (${DEV_DIR}) deve operar na branch única 'master' (atual: ${DEV_BRANCH})." >&2
+  exit 1
+fi
+
 DEV_STATUS="$(git -C "${DEV_DIR}" status --porcelain)"
 if [[ -n "${DEV_STATUS}" ]]; then
   echo "[ERRO] O ambiente Dev (${DEV_DIR}) possui alterações não commitadas:" >&2
@@ -448,6 +562,22 @@ if [[ -n "${PROD_STATUS}" ]]; then
   echo "${PROD_STATUS}" >&2
   exit 1
 fi
+
+git -C "${DEV_DIR}" fetch origin --tags --prune --prune-tags --force >/dev/null 2>&1 || true
+ROOT_TAG="$(resolve_core_root_tag "${DEV_DIR}")"
+ROOT_TAG_SHA="$(git -C "${DEV_DIR}" rev-parse "${ROOT_TAG}^{commit}")"
+DEV_SHA="$(git -C "${DEV_DIR}" rev-parse HEAD)"
+PROD_SHA="$(git -C "${PROD_DIR}" rev-parse HEAD)"
+CURRENT_APP_VER="$(read_prod_app_version "${PROD_DIR}/.env.prod")"
+CURRENT_SERIES="v$(printf '%s' "${CURRENT_APP_VER}" | cut -d. -f1,2)"
+if [[ "${ROOT_TAG}" != "${CURRENT_SERIES}" ]]; then
+  TARGET_PROMOTE_SHA="${ROOT_TAG_SHA}"
+else
+  TARGET_PROMOTE_SHA="${DEV_SHA}"
+fi
+TARGET_PROMOTE_SHORT="$(git -C "${DEV_DIR}" rev-parse --short "${TARGET_PROMOTE_SHA}")"
+TARGET_PROMOTE_MSG="$(git -C "${DEV_DIR}" log -1 --pretty=%s "${TARGET_PROMOTE_SHA}")"
+TARGET_INTERNAL_VERSION="$(compute_core_internal_version "${ROOT_TAG}" "${CURRENT_APP_VER}" "${RELEASE_VERSION:-}")"
 
 SATELLITE_ROWS="$(load_satellites_tsv "${SATELLITES_MANIFEST}")"
 declare -a SAT_PROMO_LINES=()
@@ -478,15 +608,27 @@ while IFS=$'\t' read -r sat_slug sat_domain sat_dev sat_prod sat_verify sat_heal
   fi
 done <<< "${SATELLITE_ROWS}"
 
-echo "[1/4] Git Clean OK — Core Dev em ${DEV_HEAD} ('${DEV_MSG}') | Prod em ${PROD_BEFORE}"
+echo "[1/4] Git Clean OK — Core master em ${DEV_HEAD} | Tag-Raiz ${ROOT_TAG} | Prod em ${PROD_BEFORE} (v${CURRENT_APP_VER})"
 
-# 2. Detecção inteligente de diff entre Produção e Dev (Core + Satélites)
+# 2. Detecção inteligente de diff entre Produção e Dev (Core por tag-raiz + Satélites)
 SF_HAS_DIFF=0
 SF_RUNTIME_CHANGED=0
-if rsync_has_meaningful_diff "${DEV_DIR}" "${PROD_DIR}" "${SF_RSYNC_EXCLUDES[@]}"; then
+if [[ "${TARGET_PROMOTE_SHA}" != "${PROD_SHA}" || "${ROOT_TAG}" != "${CURRENT_SERIES}" ]]; then
   SF_HAS_DIFF=1
-  if [[ "${ALLOW_DATA_RECREATE}" -eq 1 || "${FORCE_REBUILD}" -eq 1 ]] || sf_diff_touches_runtime "${DEV_DIR}" "${PROD_DIR}" "${SF_RSYNC_EXCLUDES[@]}"; then
+  if [[ "${ALLOW_DATA_RECREATE}" -eq 1 || "${FORCE_REBUILD}" -eq 1 ]]; then
     SF_RUNTIME_CHANGED=1
+  else
+    DIFF_BASE_SHA="${PROD_SHA}"
+    if ! git -C "${DEV_DIR}" cat-file -e "${DIFF_BASE_SHA}^{commit}" 2>/dev/null; then
+      DIFF_BASE_SHA="${ROOT_TAG_SHA}"
+    fi
+    if [[ "${DIFF_BASE_SHA}" == "${TARGET_PROMOTE_SHA}" ]]; then
+      if rsync_has_meaningful_diff "${DEV_DIR}" "${PROD_DIR}" "${SF_RSYNC_EXCLUDES[@]}" && sf_diff_touches_runtime "${DEV_DIR}" "${PROD_DIR}" "${SF_RSYNC_EXCLUDES[@]}"; then
+        SF_RUNTIME_CHANGED=1
+      fi
+    elif sf_git_diff_touches_runtime "${DEV_DIR}" "${DIFF_BASE_SHA}" "${TARGET_PROMOTE_SHA}"; then
+      SF_RUNTIME_CHANGED=1
+    fi
   fi
 fi
 if [[ "${ALLOW_DATA_RECREATE}" -eq 1 || "${FORCE_REBUILD}" -eq 1 ]]; then
@@ -497,13 +639,15 @@ fi
 echo "[2/4] Análise de diff por produto:"
 if [[ "${SF_HAS_DIFF}" -eq 1 ]]; then
   if [[ "${SF_RUNTIME_CHANGED}" -eq 1 ]]; then
-    echo "      - ${DOMAIN}: ALTERAÇÕES DETECTADAS (runtime: build/restart + Alembic)"
+    echo "      - ${DOMAIN}: ALTERAÇÕES DETECTADAS (tag-raiz ${ROOT_TAG} -> ${TARGET_PROMOTE_SHORT}, versão interna alvo ${TARGET_INTERNAL_VERSION}; runtime: build/restart + Alembic)"
   else
-    echo "      - ${DOMAIN}: ALTERAÇÕES DETECTADAS (governança/scripts apenas — sem rebuild/restart de containers)"
+    echo "      - ${DOMAIN}: ALTERAÇÕES DETECTADAS (tag-raiz ${ROOT_TAG} -> ${TARGET_PROMOTE_SHORT}, versão interna alvo ${TARGET_INTERNAL_VERSION}; governança/scripts apenas — sem rebuild/restart)"
   fi
-  rsync -avcn --delete "${SF_RSYNC_EXCLUDES[@]}" "${DEV_DIR}/" "${PROD_DIR}/"
+  if [[ "${ROOT_TAG_SHA}" != "${TARGET_PROMOTE_SHA}" ]]; then
+    git -C "${DEV_DIR}" log --oneline "${ROOT_TAG_SHA}..${TARGET_PROMOTE_SHA}" | sed 's/^/        /'
+  fi
 else
-  echo "      - ${DOMAIN}: sem alterações pendentes (API/Worker preservados sem restart)"
+  echo "      - ${DOMAIN}: sem alterações pendentes (tag-raiz ${ROOT_TAG} / v${CURRENT_APP_VER}; API/Worker preservados sem restart)"
 fi
 
 ANY_SAT_DIFF=0
@@ -549,50 +693,48 @@ SF_SUMMARY_LINE=""
 
 # 3/4. Promoção do Core SoftForge (somente se SF_HAS_DIFF == 1)
 if [[ "${SF_HAS_DIFF}" -eq 1 ]]; then
-  echo "[3/4] Sincronizando arquivos para ${PROD_DIR}..."
-  rsync -avc --delete "${SF_RSYNC_EXCLUDES[@]}" "${DEV_DIR}/" "${PROD_DIR}/"
+  NEW_VERSION="${TARGET_INTERNAL_VERSION}"
+  APP_VERSION_CLEAN="${NEW_VERSION#v}"
 
-  if [[ -n "$(git -C "${PROD_DIR}" status --porcelain)" ]]; then
-    git -C "${PROD_DIR}" add -A
-    git -C "${PROD_DIR}" commit -m "release(prod): promover dev (${DEV_HEAD}) — ${DEV_MSG}"
-    PROD_AFTER="$(git -C "${PROD_DIR}" rev-parse --short HEAD)"
-    echo "      Commit criado em Produção: ${PROD_AFTER}"
-    if git -C "${PROD_DIR}" remote get-url origin >/dev/null 2>&1; then
-      PROD_BRANCH="$(git -C "${PROD_DIR}" rev-parse --abbrev-ref HEAD)"
-      git -C "${PROD_DIR}" push origin "${PROD_BRANCH}"
-      echo "      Push enviado para origin/${PROD_BRANCH}"
-    fi
-  else
-    PROD_AFTER="${PROD_BEFORE}"
-    echo "      Código em Produção já estava idêntico ao Dev (${PROD_AFTER})."
+  if git -C "${DEV_DIR}" remote get-url origin >/dev/null 2>&1; then
+    git -C "${DEV_DIR}" push origin master
   fi
+
+  if [[ "${SKIP_TAG}" -eq 0 && "${ROOT_TAG_SHA}" != "${TARGET_PROMOTE_SHA}" ]]; then
+    echo "[3/4] Atualizando tag-raiz ${ROOT_TAG} para ${TARGET_PROMOTE_SHORT} (build interna ${NEW_VERSION})..."
+    git -C "${DEV_DIR}" tag -f -a "${ROOT_TAG}" "${TARGET_PROMOTE_SHA}" -m "SoftForge ${ROOT_TAG} (${NEW_VERSION}) — ${TARGET_PROMOTE_MSG}"
+    if git -C "${DEV_DIR}" remote get-url origin >/dev/null 2>&1; then
+      git -C "${DEV_DIR}" push origin "refs/tags/${ROOT_TAG}" --force
+    fi
+  fi
+
+  echo "[3/4] Atualizando ${PROD_DIR} exclusivamente pelo código marcado na tag ${ROOT_TAG}..."
+  git -C "${PROD_DIR}" fetch origin --tags --prune --prune-tags --force
+  git -C "${PROD_DIR}" checkout --force --detach "refs/tags/${ROOT_TAG}"
+  git -C "${PROD_DIR}" clean -fd \
+    -e '.env*' \
+    -e '*.local.md' \
+    -e 'docker-compose.agy1.yml' \
+    -e 'data/' \
+    -e 'uploads/'
+  for old_br in main dev release/v1.0.x release/v1.1.x; do
+    git -C "${PROD_DIR}" branch -D "${old_br}" >/dev/null 2>&1 || true
+  done
+  PROD_AFTER="$(git -C "${PROD_DIR}" rev-parse --short HEAD)"
+  TAG_CHECK_SHA="$(git -C "${PROD_DIR}" rev-parse "refs/tags/${ROOT_TAG}^{commit}")"
+  if [[ "$(git -C "${PROD_DIR}" rev-parse HEAD)" != "${TAG_CHECK_SHA}" ]]; then
+    echo "[ERRO] Invariante violada: HEAD de Produção não coincide com refs/tags/${ROOT_TAG}!" >&2
+    exit 1
+  fi
+  echo "      Produção estacionada em refs/tags/${ROOT_TAG} (${PROD_AFTER})."
+
+  PROD_ENV_FILE="${PROD_DIR}/.env.prod"
+  write_prod_env_app_version "${PROD_ENV_FILE}" "${APP_VERSION_CLEAN}"
+  echo "      Versão interna da release registrada em .env.prod: APP_VERSION=${APP_VERSION_CLEAN} (${NEW_VERSION} / tag ${ROOT_TAG})"
 
   # 4. Atualizar stack SoftForge e validar healthcheck (pula rebuild/restart se diff não tocar runtime)
   if [[ "${SF_RUNTIME_CHANGED}" -eq 1 || "${ALLOW_DATA_RECREATE}" -eq 1 || "${FORCE_REBUILD}" -eq 1 ]]; then
     echo "[4/4] Atualizando serviço e verificando saúde..."
-    compute_target_version
-    APP_VERSION_CLEAN="${NEW_VERSION#v}"
-    PROD_ENV_FILE="${PROD_DIR}/.env.prod"
-    if [[ -f "${PROD_ENV_FILE}" ]]; then
-      python3 - "${PROD_ENV_FILE}" "${APP_VERSION_CLEAN}" << 'PY'
-import re
-import sys
-from pathlib import Path
-
-env_path = Path(sys.argv[1])
-app_ver = sys.argv[2]
-txt = env_path.read_text(encoding="utf-8")
-if re.search(r"^APP_VERSION=", txt, flags=re.M):
-    txt = re.sub(r"^APP_VERSION=.*$", f"APP_VERSION={app_ver}", txt, flags=re.M)
-else:
-    if txt and not txt.endswith("\n"):
-        txt += "\n"
-    txt += f"APP_VERSION={app_ver}\n"
-env_path.write_text(txt, encoding="utf-8")
-PY
-      chmod 600 "${PROD_ENV_FILE}"
-    fi
-    echo "      Versão alvo da release injetada em .env.prod: APP_VERSION=${APP_VERSION_CLEAN} (${NEW_VERSION})"
     sudo mkdir -p /var/repo/sf.redepronta.com/{uploads,whatsapp,whatsapp-media,backups}
     sudo chown -R 10001:mol /var/repo/sf.redepronta.com/uploads
     sudo chmod -R g+rwX /var/repo/sf.redepronta.com/uploads
@@ -821,26 +963,13 @@ PY
     echo "      Healthcheck OK: https://sf.redepronta.com/health -> HTTP ${HTTP_CODE}"
   fi
 
-  # 5. Versionamento SemVer de Patch (vX.Y.z) e Atualização de 5. Agêntico/Projetos/<dominio>/
+  # 5. Sincronização de GitHub Release (1 tag-raiz = 1 release) e Atualização de 5. Agêntico/Projetos/<dominio>/
   if [[ "${SKIP_TAG}" -eq 1 ]]; then
-    echo "[5/5] Etapa de tag do SoftForge pulada (--skip-tag ativo)."
-    SF_SUMMARY_LINE=" ${DOMAIN}: Dev (${DEV_HEAD}) -> Produção (${PROD_AFTER}) [sem tag]"
+    echo "[5/5] Etapa de sincronização de tag/release do SoftForge pulada (--skip-tag ativo)."
+    SF_SUMMARY_LINE=" ${DOMAIN}: master (${TARGET_PROMOTE_SHORT}) -> Produção (${PROD_AFTER}) [sem release]"
   else
-    echo "[5/5] Incrementando último dígito SemVer (.x) e atualizando 5. Agêntico/Projetos/${DOMAIN}/Change-log.md..."
-    if [[ -z "${NEW_VERSION}" ]]; then
-      compute_target_version
-    fi
-
-    if [[ -z "${EXISTING_HEAD_TAG}" ]]; then
-      git -C "${PROD_DIR}" tag -f -a "${NEW_VERSION}" -m "${NEW_VERSION} — ${DEV_MSG}"
-      if git -C "${PROD_DIR}" remote get-url origin >/dev/null 2>&1; then
-        git -C "${PROD_DIR}" push origin "${NEW_VERSION}" --force >/dev/null 2>&1 || true
-        git -C "${DEV_DIR}" fetch origin --tags --force >/dev/null 2>&1 || true
-      fi
-      echo "      Tag Git oficial publicada em Produção: ${NEW_VERSION} (${PROD_AFTER})"
-    else
-      echo "      HEAD de Produção (${PROD_AFTER}) já possui a tag oficial ${NEW_VERSION}."
-    fi
+    echo "[5/5] Sincronizando GitHub Release (${ROOT_TAG}) e atualizando 5. Agêntico/Projetos/${DOMAIN}/Change-log.md (${NEW_VERSION})..."
+    sync_github_release_for_root_tag "${DEV_DIR}" "${ROOT_TAG}" "${NEW_VERSION}" "${PROD_AFTER}" "${TARGET_PROMOTE_MSG}"
 
     if [[ -f "${PROD_DIR}/tools/scripts/dev_tasks.py" ]]; then
       echo "      Promovendo tarefas homologadas (5. Homologação -> 6. Concluída) para ${NEW_VERSION}..."
@@ -850,9 +979,9 @@ PY
         --json >/dev/null || true
     fi
 
-    update_obsidian_release_docs "${OBSIDIAN_PROJECTS_DIR}/${DOMAIN}" "${DOMAIN}" "${NEW_VERSION}" "${PROD_AFTER}" "${DEV_MSG}"
+    update_obsidian_release_docs "${OBSIDIAN_PROJECTS_DIR}/${DOMAIN}" "${DOMAIN}" "${NEW_VERSION}" "${PROD_AFTER}" "${TARGET_PROMOTE_MSG}"
     OBS_NEEDS_SYNC=1
-    SF_SUMMARY_LINE=" ${DOMAIN}: Dev (${DEV_HEAD}) -> Produção (${PROD_AFTER}) [${NEW_VERSION}]"
+    SF_SUMMARY_LINE=" ${DOMAIN}: master (${TARGET_PROMOTE_SHORT}) -> tag ${ROOT_TAG} em Produção (${PROD_AFTER}) [${NEW_VERSION}]"
   fi
 
   # 6. Docs pós-release (NÃO bloqueante): gera o manifest para o subagente /sf-docs-release.

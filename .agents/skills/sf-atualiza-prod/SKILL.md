@@ -18,8 +18,8 @@ Comando canônico do **próprio projeto** para promover `dev` → produção de 
 
 ## 2. Pré-condições obrigatórias
 
-1. **`dev` limpo (`Git Clean`):** todas as mudanças validadas commitadas em
-   no clone de desenvolvimento (branch `dev`) e nos repositórios `dev_path` de todos os satélites em `deploy/satellites.json`.
+1. **Ambiente de desenvolvimento limpo (`Git Clean`):** todas as mudanças validadas commitadas em
+   `/var/www/dev2-sf.redepronta.com` (branch única **`master`** no Core) e nos repositórios `dev_path` dos satélites em `deploy/satellites.json` (branch `dev`).
 2. **`5. Homologação` populada:** as entregas descritas na seção
    `## 🚧 [Em Homologação — DEV]` de
    `Change-log.md` na documentação do projeto (ver `AGENTS.local.md`).
@@ -34,7 +34,7 @@ Comando canônico do **próprio projeto** para promover `dev` → produção de 
    ```
    Detecta diff inteligente por produto (`sf.redepronta.com` e satélites), lista o `rsync` dev→prod e verifica drift de composição em `postgres`/`redis`.
 
-2. **Promover (incrementa apenas o patch `.x` de cada produto alterado):**
+2. **Promover (no Core: avança a tag-raiz vigente `vX.Y` + GitHub Release 1:1, faz checkout estrito da tag em produção e incrementa apenas a versão interna `vX.Y.z`; nos satélites: incrementa patch `.x`):**
    ```bash
    scripts/sf-atualiza-prod.sh
    ```
@@ -47,9 +47,9 @@ Comando canônico do **próprio projeto** para promover `dev` → produção de 
 ## 4. Comportamento (Promoção Inteligente por Diff)
 
 - **Escopo por diff:**
-  - Só o núcleo mudou → promove apenas `sf.redepronta.com` (patch `vX.Y.z`).
+  - Só o núcleo mudou → valida branch `master` e tag-raiz vigente (`vX.Y`, ex.: `v2.0`), move a tag-raiz + GitHub Release (`1 tag = 1 release`) para o commit homologado (ou respeita exatamente o commit da nova tag-raiz manual `v2.1` na virada de série), atualiza produção via `checkout --detach refs/tags/<ROOT_TAG>` (sem `rsync` de código) e incrementa a versão interna (`APP_VERSION`, `DevTasks`, `Change-log.md`: `v2.0.x` ou reinício em `v2.1.1`).
   - Só satélite mudou → roda `verify_cmd`/`build` do satélite, sincroniza `dist/` para produção, publica tag própria (`v1.0.x`), valida healthcheck HTTP, executa `promote-release` e atualiza `Change-log.md` do satélite **sem reiniciar API/Worker/Postgres/Redis**.
-  - Ambos mudaram → promove `sf.redepronta.com` e os satélites alterados na mesma janela, cada um com SemVer e `Change-log.md` próprios.
+  - Ambos mudaram → promove `sf.redepronta.com` e os satélites alterados na mesma janela, cada um com versionamento e `Change-log.md` próprios.
 - **Proteção da camada de dados:** em promoções rotineiras, `softforge-prod-postgres` e
   `softforge-prod-redis` são preservados (`--no-recreate`); redes declaradas faltantes são
   conectadas a quente via `docker network connect`. Apenas `api`, `worker` e
@@ -70,7 +70,7 @@ permanecem no `Change-log.md`). **Nunca** declare "zero downtime" para `sf.redep
 ```markdown
 **Promoção para Produção concluída com sucesso!**
 
-- **Versão Publicada:** `vX.Y.z` (`dev <hash>` → `main <hash>`)
+- **Versão Publicada:** `vX.Y.z` (tag-raiz `vX.Y`, `master <hash>`)
 - **Data e Hora:** `DD/MM/AAAA às HH:MM`
 - **Ambiente:** `https://<dominio>/`
 
@@ -91,7 +91,7 @@ script) e agrupe em **um subbloco por produto/domínio promovido**:
 - **Data e Hora:** `DD/MM/AAAA às HH:MM`
 
 #### sf.redepronta.com
-- **Versão Publicada:** `vX.Y.z` (`dev <hash>` → `main <hash>`)
+- **Versão Publicada:** `vX.Y.z` (tag-raiz `vX.Y`, `master <hash>`)
 - **Ambiente:** `https://sf.redepronta.com/`
 
 **O que foi implementado**
@@ -99,7 +99,7 @@ script) e agrupe em **um subbloco por produto/domínio promovido**:
 - Resumo funcional curto 2...
 
 #### <satelite.dominio>
-- **Versão Publicada:** `vX.Y.z` (`dev <hash>` → `main <hash>`)
+- **Versão Publicada:** `vX.Y.z` (tag-raiz `vX.Y`, `master <hash>`)
 - **Ambiente:** `https://<satelite.dominio>/`
 
 **O que foi implementado**
