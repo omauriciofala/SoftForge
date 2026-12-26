@@ -1,0 +1,18 @@
+name: Melhoria
+description: Sugira uma funcionalidade ou melhoria
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problema
+    attributes:
+      label: Problema
+      description: Qual necessidade esta melhoria resolve?
+    validations:
+      required: true
+  - type: textarea
+    id: proposta
+    attributes:
+      label: Proposta
+      description: Como você imagina a solução? Indique a fatia afetada, se souber.
+    validations:
+      required: true
