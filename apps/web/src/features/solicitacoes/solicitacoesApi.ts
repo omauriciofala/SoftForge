@@ -83,6 +83,7 @@ export const solicitacoesKeys = {
   detail: (wsId: string, ref: string) => ["solicitacoes", wsId, "detail", ref] as const,
   labels: (wsId: string) => ["solicitacoes", wsId, "labels"] as const,
   projects: (wsId: string) => ["solicitacoes", wsId, "projects"] as const,
+  defaultProject: (wsId: string) => ["solicitacoes", wsId, "default-project"] as const,
 };
 
 export async function fetchSolicitations(
@@ -201,5 +202,15 @@ export async function fetchWorkspaceProjects(
   const { data } = await AXIOS_INSTANCE.get<{ items?: SolicitationProjectOption[] }>(
     `/api/v1/workspaces/${workspaceId}/projects?limit=100`
   );
-  return data.items ?? [];
+  return (data.items ?? []).sort((a, b) =>
+    a.name.localeCompare(b.name, "pt-BR", { sensitivity: "base" })
+  );
+}
+
+export async function fetchDefaultProjectId(workspaceId: string): Promise<string | null> {
+  const { data } = await AXIOS_INSTANCE.get<{ custom_params?: Record<string, unknown> }>(
+    `/api/v1/workspaces/${workspaceId}/slices/solicitacoes/settings`
+  );
+  const value = data.custom_params?.default_project_id;
+  return typeof value === "string" && value ? value : null;
 }

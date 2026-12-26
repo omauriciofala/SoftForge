@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   IconBolt,
@@ -28,6 +28,7 @@ import {
   type SolicitationStatus,
   convertSolicitationToTask,
   createSolicitation,
+  fetchDefaultProjectId,
   fetchSolicitationDetail,
   fetchSolicitationLabels,
   fetchSolicitations,
@@ -80,6 +81,22 @@ export const SolicitacoesView: React.FC = () => {
     queryFn: () => fetchWorkspaceProjects(wsId),
     enabled: Boolean(wsId),
   });
+
+  const { data: defaultProjectId = null } = useQuery({
+    queryKey: solicitacoesKeys.defaultProject(wsId),
+    queryFn: () => fetchDefaultProjectId(wsId),
+    enabled: Boolean(wsId),
+  });
+
+  useEffect(() => {
+    const handler = (e: Event) => {
+      if ((e as CustomEvent<{ sliceId?: string }>).detail?.sliceId === "solicitacoes") {
+        queryClient.invalidateQueries({ queryKey: solicitacoesKeys.defaultProject(wsId) });
+      }
+    };
+    window.addEventListener("softforge:slice-settings-updated", handler);
+    return () => window.removeEventListener("softforge:slice-settings-updated", handler);
+  }, [queryClient, wsId]);
 
   const { data: labels = [] } = useQuery({
     queryKey: solicitacoesKeys.labels(wsId),
@@ -186,7 +203,10 @@ export const SolicitacoesView: React.FC = () => {
   const handleOpenCreate = () => {
     setCreateError(null);
     if (!newProjectId && projects.length > 0) {
-      setNewProjectId(projectFilter || projects[0].id);
+      const fallback = projects.some((p) => p.id === defaultProjectId)
+        ? defaultProjectId!
+        : projects[0].id;
+      setNewProjectId(projectFilter || fallback);
     }
     setCreateOpen(true);
   };
@@ -325,6 +345,8 @@ export const SolicitacoesView: React.FC = () => {
         title="Nova Solicitação"
         subtitle="Descreva o contexto e objetivo em linguagem natural."
         size="lg"
+        allowFullscreenToggle
+        bodyClassName="p-5 flex flex-col"
         footer={
           <div className="flex items-center justify-end gap-2 w-full">
             <Button variant="outline" onClick={() => setCreateOpen(false)}>
@@ -339,7 +361,7 @@ export const SolicitacoesView: React.FC = () => {
           </div>
         }
       >
-        <div className="space-y-4">
+        <div className="flex flex-1 flex-col gap-4">
           {createError && (
             <div className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
               {createError}
@@ -363,7 +385,7 @@ export const SolicitacoesView: React.FC = () => {
               placeholder="Ex.: Miniaturas do RDO cortando fotos verticais"
             />
           </div>
-          <div className="space-y-1.5">
+          <div className="flex flex-1 flex-col gap-1.5">
             <label className="text-xs font-medium text-foreground">
               Contexto e objetivo (Markdown)
             </label>
@@ -372,7 +394,7 @@ export const SolicitacoesView: React.FC = () => {
               onChange={(e) => setNewBody(e.target.value)}
               rows={5}
               placeholder="Conte o que está acontecendo, qual tela ou comportamento chamou atenção e o que gostaria de melhorar..."
-              className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
+              className="w-full flex-1 min-h-32 resize-y rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
             />
           </div>
           {labels.length > 0 && (
