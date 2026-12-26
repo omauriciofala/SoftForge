@@ -16,6 +16,39 @@ function hasControlChars(value: string): boolean {
   return false;
 }
 
+function decodeSafe(part: string): string {
+  try {
+    return decodeURIComponent(part);
+  } catch {
+    return part;
+  }
+}
+
+function sanitizeUrlHash(rawHash: string): string {
+  if (!rawHash) return "";
+  if (rawHash === "#") return "#";
+  const body = rawHash.startsWith("#") ? rawHash.slice(1) : rawHash;
+  return `#${encodeURIComponent(decodeSafe(body))}`;
+}
+
+function sanitizeUrlSearch(rawSearch: string): string {
+  if (!rawSearch || rawSearch === "?") return "";
+  const query = rawSearch.startsWith("?") ? rawSearch.slice(1) : rawSearch;
+  const pairs = query
+    .split("&")
+    .filter((seg) => seg.length > 0)
+    .map((seg) => {
+      const eqIdx = seg.indexOf("=");
+      if (eqIdx < 0) {
+        return encodeURIComponent(decodeSafe(seg));
+      }
+      const k = seg.slice(0, eqIdx);
+      const v = seg.slice(eqIdx + 1);
+      return `${encodeURIComponent(decodeSafe(k))}=${encodeURIComponent(decodeSafe(v))}`;
+    });
+  return pairs.length > 0 ? `?${pairs.join("&")}` : "";
+}
+
 function cryptoRandomIndex(maxExclusive: number): number {
   if (maxExclusive <= 1) return 0;
   const cryptoObj = globalThis.crypto;
@@ -68,7 +101,7 @@ export function sanitizeSafeHref(rawUrl?: string | null): string | null {
     try {
       const rel = new URL(trimmed, LOCAL_BASE);
       if (rel.origin !== LOCAL_BASE) return null;
-      return rel.hash || "#";
+      return sanitizeUrlHash(rel.hash) || "#";
     } catch {
       return null;
     }
@@ -78,7 +111,7 @@ export function sanitizeSafeHref(rawUrl?: string | null): string | null {
     try {
       const rel = new URL(trimmed, LOCAL_BASE);
       if (rel.origin !== LOCAL_BASE) return null;
-      return `${rel.pathname}${rel.search}${rel.hash}`;
+      return `${rel.pathname}${sanitizeUrlSearch(rel.search)}${sanitizeUrlHash(rel.hash)}`;
     } catch {
       return null;
     }
@@ -124,7 +157,7 @@ export function sanitizeSafeImageSrc(rawUrl?: string | null): string | null {
     try {
       const rel = new URL(trimmed, LOCAL_BASE);
       if (rel.origin !== LOCAL_BASE) return null;
-      return `${rel.pathname}${rel.search}${rel.hash}`;
+      return `${rel.pathname}${sanitizeUrlSearch(rel.search)}${sanitizeUrlHash(rel.hash)}`;
     } catch {
       return null;
     }
