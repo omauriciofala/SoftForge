@@ -544,7 +544,12 @@ describe("InterviewWorkspaceModal — Terminal TUI, Chat Vinculado, Compilação
 
     const banner = await screen.findByTestId("interview-active-assistant-banner");
     expect(banner.textContent).toContain("Arquiteto Tasks");
-    expect(banner.textContent).toContain("anthropic/claude-3.5-sonnet");
+    // O modelo só aparece depois que /ai-assistants responde; antes disso o banner usa os dados da tarefa.
+    await waitFor(() =>
+      expect(screen.getByTestId("interview-active-assistant-banner").textContent).toContain(
+        "anthropic/claude-3.5-sonnet"
+      )
+    );
 
     const chatBox = await screen.findByLabelText("Responder ou questionar o assistente");
     fireEvent.change(chatBox, { target: { value: "Pergunta inicial" } });
