@@ -1,13 +1,16 @@
-import React from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   IconAlertTriangle,
+  IconClock,
   IconPlayerPause,
   IconPlayerPlay,
   IconRefresh,
+  IconSearch,
   IconX,
 } from "@tabler/icons-react";
 import { Button } from "@/components/ui/button";
+import { ClearableInput } from "@/components/ui/clearable-input";
 import { DataTableCard, EmptyState } from "@/components/ui/data-table-card";
 import { Modal } from "@/components/ui/modal";
 import { StatusBadge, type StatusBadgeVariant } from "@/components/ui/status-badge";
@@ -25,6 +28,8 @@ interface ImportJobDetailDrawerProps {
   onClose: () => void;
 }
 
+type ErrorKindFilter = "all" | "failed" | "skipped_too_large";
+
 const STATUS_META: Record<string, { label: string; variant: StatusBadgeVariant }> = {
   pending: { label: "Na fila", variant: "info" },
   running: { label: "Importando", variant: "primary" },
@@ -35,12 +40,41 @@ const STATUS_META: Record<string, { label: string; variant: StatusBadgeVariant }
   cancelled: { label: "Cancelado", variant: "neutral" },
 };
 
+function formatErrorDateTime(iso?: string | null): string {
+  if (!iso) return "--";
+  const parsed = new Date(iso);
+  if (Number.isNaN(parsed.getTime())) return "--";
+  return parsed.toLocaleString("pt-BR", {
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+  });
+}
+
+function hasDistinctRetryTimestamp(createdAt?: string | null, updatedAt?: string | null): boolean {
+  if (!createdAt || !updatedAt) return false;
+  const cMs = new Date(createdAt).getTime();
+  const uMs = new Date(updatedAt).getTime();
+  if (Number.isNaN(cMs) || Number.isNaN(uMs)) return false;
+  return Math.abs(uMs - cMs) > 60_000;
+}
+
 export const ImportJobDetailDrawer: React.FC<ImportJobDetailDrawerProps> = ({
   workspaceId,
   jobId,
   onClose,
 }) => {
   const queryClient = useQueryClient();
+  const [searchTerm, setSearchTerm] = useState("");
+  const [kindFilter, setKindFilter] = useState<ErrorKindFilter>("all");
+
+  useEffect(() => {
+    setSearchTerm("");
+    setKindFilter("all");
+  }, [jobId]);
 
   const jobQuery = useQuery({
     queryKey: toolboxKeys.jobDetail(workspaceId, jobId || ""),
@@ -54,7 +88,7 @@ export const ImportJobDetailDrawer: React.FC<ImportJobDetailDrawerProps> = ({
 
   const errorsQuery = useQuery({
     queryKey: toolboxKeys.jobErrors(workspaceId, jobId || ""),
-    queryFn: () => toolboxApi.listJobErrors(workspaceId, jobId!),
+    queryFn: () => toolboxApi.listJobErrors(workspaceId, jobId!, 200),
     enabled: Boolean(workspaceId && jobId),
     refetchInterval: () => {
       const st = jobQuery.data?.status;
@@ -87,14 +121,42 @@ export const ImportJobDetailDrawer: React.FC<ImportJobDetailDrawerProps> = ({
   });
 
   const job = jobQuery.data;
-  const errors = Array.isArray(errorsQuery.data) ? errorsQuery.data : [];
-  const meta = STATUS_META[job?.status || "pending"] || { label: job?.status || "", variant: "neutral" };
+  const errors = useMemo(
+    () => (Array.isArray(errorsQuery.data) ? errorsQuery.data : []),
+    [errorsQuery.data]
+  );
+
+  const filteredErrors = useMemo(() => {
+    const q = searchTerm.trim().toLowerCase();
+    return errors.filter((item) => {
+      if (kindFilter !== "all" && item.status !== kindFilter) {
+        return false;
+      }
+      if (!q) return true;
+      const dateStr = formatErrorDateTime(item.updated_at || item.created_at).toLowerCase();
+      return (
+        (item.subject || "").toLowerCase().includes(q) ||
+        item.external_key.toLowerCase().includes(q) ||
+        (item.error_message || "").toLowerCase().includes(q) ||
+        dateStr.includes(q)
+      );
+    });
+  }, [errors, kindFilter, searchTerm]);
+
+  const totalPendingErrors = job ? Number(job.failed_count || 0) + Number(job.skipped_count || 0) : 0;
+  const isCooldownNotice = Boolean(
+    job && job.status === "running" && job.last_error && job.last_error.startsWith("Aguardando ")
+  );
+  const meta = STATUS_META[job?.status || "pending"] || {
+    label: job?.status || "",
+    variant: "neutral",
+  };
 
   return (
     <Modal
       open={Boolean(jobId)}
       onClose={onClose}
-      size="lg"
+      size="xl"
       title={job ? `${job.source_email} → ${job.target_email}` : "Detalhes da Importação"}
       subtitle={job ? `${formatProviderLabel(job.provider)} · Execução #${job.runs_count}` : undefined}
       headerActions={
@@ -167,7 +229,7 @@ export const ImportJobDetailDrawer: React.FC<ImportJobDetailDrawerProps> = ({
     >
       {job ? (
         <div className="space-y-4">
-          <div className="rounded-lg border border-border bg-muted/20 p-4 space-y-2">
+          <div className="rounded-lg border border-border bg-muted/20 p-4 space-y-2.5">
             <div className="flex items-center justify-between text-xs">
               <span className="font-medium text-foreground">
                 {job.current_folder ? `Pasta atual: ${job.current_folder}` : "Progresso geral"}
@@ -180,7 +242,7 @@ export const ImportJobDetailDrawer: React.FC<ImportJobDetailDrawerProps> = ({
                 style={{ width: `${Math.max(2, Math.min(100, job.progress_percent))}%` }}
               />
             </div>
-            <div className="grid grid-cols-2 gap-3 pt-2 text-xs sm:grid-cols-4">
+            <div className="grid grid-cols-2 gap-3 pt-1 text-xs sm:grid-cols-4">
               <div>
                 <p className="text-[11px] text-muted-foreground">Importados</p>
                 <p className="font-semibold text-foreground">
@@ -206,49 +268,143 @@ export const ImportJobDetailDrawer: React.FC<ImportJobDetailDrawerProps> = ({
                 </p>
               </div>
             </div>
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-border/60 pt-2 text-[11px] text-muted-foreground">
+              <span className="inline-flex items-center gap-1">
+                <IconClock size={13} stroke={1.75} />
+                Início: {formatErrorDateTime(job.started_at || job.created_at)}
+              </span>
+              <span>
+                Última atividade: {formatErrorDateTime(job.heartbeat_at || job.updated_at)}
+              </span>
+              {job.finished_at && (
+                <span>Término: {formatErrorDateTime(job.finished_at)}</span>
+              )}
+            </div>
           </div>
 
           {job.last_error && (
-            <div className="flex items-start gap-2 rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+            <div
+              className={
+                isCooldownNotice
+                  ? "flex items-start gap-2 rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300"
+                  : "flex items-start gap-2 rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+              }
+            >
               <IconAlertTriangle size={16} className="mt-0.5 shrink-0" />
               <span>{job.last_error}</span>
             </div>
           )}
 
-          <div className="space-y-2">
-            <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-              Mensagens com erro ou ignoradas ({errors.length})
-            </h3>
+          <div className="space-y-2.5">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                Mensagens com erro ou ignoradas ({filteredErrors.length})
+              </h3>
+              {totalPendingErrors > errors.length && (
+                <span className="text-[11px] text-muted-foreground">
+                  Exibindo as {errors.length} ocorrências mais recentes de{" "}
+                  {totalPendingErrors.toLocaleString("pt-BR")}
+                </span>
+              )}
+            </div>
+
+            {errors.length > 0 && (
+              <div className="flex flex-wrap items-center gap-2">
+                <ClearableInput
+                  containerClassName="flex-1 min-w-[220px]"
+                  className="h-8 text-xs"
+                  leftIcon={<IconSearch size={14} stroke={1.75} />}
+                  placeholder="Filtrar por assunto, chave, motivo ou data..."
+                  value={searchTerm}
+                  onChange={(e) => setSearchTerm(e.target.value)}
+                  onClear={() => setSearchTerm("")}
+                />
+                <div className="flex items-center rounded-md border border-border bg-muted/30 p-0.5 text-[11px]">
+                  {(
+                    [
+                      { id: "all", label: "Todos" },
+                      { id: "failed", label: "Falhas" },
+                      { id: "skipped_too_large", label: "Acima do limite" },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setKindFilter(opt.id)}
+                      className={`rounded px-2.5 py-1 font-medium transition-colors ${
+                        kindFilter === opt.id
+                          ? "bg-background text-foreground shadow-2xs"
+                          : "text-muted-foreground hover:text-foreground"
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
             {errors.length === 0 ? (
               <EmptyState
                 title="Sem falhas registradas"
                 description="Nenhuma mensagem apresentou erro ou excedeu o limite nesta execução."
+              />
+            ) : filteredErrors.length === 0 ? (
+              <EmptyState
+                title="Nenhuma ocorrência encontrada"
+                description="Ajuste o filtro ou limpe a busca para visualizar as mensagens com erro."
               />
             ) : (
               <DataTableCard tableKey="toolbox-job-errors">
                 <table className="w-full text-left text-xs">
                   <thead className="border-b border-border bg-muted/40 text-[11px] uppercase text-muted-foreground">
                     <tr>
+                      <th className="px-3 py-2 whitespace-nowrap">Data do Erro</th>
                       <th className="px-3 py-2">Assunto / Chave</th>
                       <th className="px-3 py-2">Motivo</th>
-                      <th className="px-3 py-2 text-right">Tamanho</th>
+                      <th className="px-3 py-2 text-right whitespace-nowrap">Tamanho</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border">
-                    {errors.map((item) => (
-                      <tr key={item.id} className="hover:bg-muted/30">
-                        <td className="px-3 py-2 font-medium text-foreground">
-                          <div className="max-w-xs truncate">{item.subject || item.external_key}</div>
-                          <div className="text-[11px] text-muted-foreground">{item.external_key}</div>
-                        </td>
-                        <td className="px-3 py-2 text-muted-foreground">
-                          {item.error_message || item.status}
-                        </td>
-                        <td className="px-3 py-2 text-right text-muted-foreground">
-                          {formatBytesCompact(item.size_bytes)}
-                        </td>
-                      </tr>
-                    ))}
+                    {filteredErrors.map((item) => {
+                      const mainDate = formatErrorDateTime(item.updated_at || item.created_at);
+                      const showFirstAttempt = hasDistinctRetryTimestamp(
+                        item.created_at,
+                        item.updated_at
+                      );
+                      return (
+                        <tr key={item.id} className="hover:bg-muted/30">
+                          <td className="px-3 py-2 whitespace-nowrap align-top">
+                            <div className="font-mono text-[11px] text-foreground">{mainDate}</div>
+                            {showFirstAttempt && (
+                              <div className="font-mono text-[10px] text-muted-foreground">
+                                1ª: {formatErrorDateTime(item.created_at)}
+                              </div>
+                            )}
+                          </td>
+                          <td className="px-3 py-2 font-medium text-foreground align-top">
+                            <div
+                              className="max-w-md truncate"
+                              title={item.subject || item.external_key}
+                            >
+                              {item.subject || "(Sem assunto)"}
+                            </div>
+                            <div className="text-[11px] font-normal text-muted-foreground">
+                              {item.external_key}
+                            </div>
+                          </td>
+                          <td className="px-3 py-2 text-muted-foreground align-top">
+                            {item.error_message ||
+                              (item.status === "skipped_too_large"
+                                ? "Acima do limite de tamanho configurado"
+                                : item.status)}
+                          </td>
+                          <td className="px-3 py-2 text-right whitespace-nowrap text-muted-foreground align-top">
+                            {formatBytesCompact(item.size_bytes)}
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </DataTableCard>

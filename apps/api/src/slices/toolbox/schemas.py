@@ -145,6 +145,7 @@ class ToolboxMailImportItemRead(BaseModel):
     error_message: str | None = None
     stalwart_email_id: str | None = None
     created_at: datetime
+    updated_at: datetime | None = None
 
 
 # ----------------------------------------------------------------------

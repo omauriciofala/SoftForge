@@ -1537,4 +1537,106 @@ describe("ToolBox — Rotas /api/v1, Resiliência e Telas", () => {
     });
     view.unmount();
   });
+
+  it("exibe coluna Data do Erro, horários do job e filtro rápido no modal Detalhes & Erros", async () => {
+    const jobFixture = {
+      id: "job-err-1",
+      workspace_id: "ws-tb-1",
+      connection_id: "conn-1",
+      target_webmail_account_id: "acc-1",
+      target_email: "mauricio@uai21.com",
+      source_email: "milena@redepronta.com",
+      provider: "gmail_imap",
+      status: "running",
+      options: {
+        include_trash_spam: false,
+        max_message_mb: 50,
+        create_missing_folders: false,
+      },
+      total_discovered: 10019,
+      processed_count: 10019,
+      imported_count: 2500,
+      skipped_count: 1,
+      failed_count: 1,
+      bytes_imported: 401683399,
+      progress_percent: 25.0,
+      current_folder: "INBOX",
+      last_error: "Aguardando liberação de cota temporária do Stalwart (retomada automática em 60s).",
+      started_at: "2026-12-15T19:45:10Z",
+      finished_at: null,
+      heartbeat_at: "2026-12-26T18:57:35Z",
+      runs_count: 3,
+      created_at: "2026-12-15T19:45:10Z",
+      updated_at: "2026-12-26T18:57:35Z",
+    };
+
+    const errorsFixture = [
+      {
+        id: "err-1",
+        external_key: "gm:1001",
+        subject: "Proposta Comercial",
+        status: "failed",
+        size_bytes: 204800,
+        error_message: "Falha temporária no upload da mensagem",
+        stalwart_email_id: null,
+        created_at: "2026-12-15T19:49:10Z",
+        updated_at: "2026-12-26T18:55:20Z",
+      },
+      {
+        id: "err-2",
+        external_key: "gm:1002",
+        subject: "Backup Gigante",
+        status: "skipped_too_large",
+        size_bytes: 62914560,
+        error_message: "Mensagem excede limite de 50 MB.",
+        stalwart_email_id: null,
+        created_at: "2026-12-20T15:46:00Z",
+        updated_at: "2026-12-20T15:46:00Z",
+      },
+    ];
+
+    mockGet.mockImplementation(async (url: string) => {
+      if (url.endsWith("/toolbox/jobs")) {
+        return { data: [jobFixture] };
+      }
+      if (url.endsWith("/toolbox/jobs/job-err-1")) {
+        return { data: jobFixture };
+      }
+      if (url.includes("/toolbox/jobs/job-err-1/errors")) {
+        return { data: errorsFixture };
+      }
+      return { data: [] };
+    });
+
+    mockSegments = ["tools", "importar-emails"];
+    const view = renderToolBox();
+
+    const jobBtn = await screen.findByText("milena@redepronta.com → mauricio@uai21.com");
+    fireEvent.click(jobBtn);
+
+    await waitFor(() => {
+      expect(screen.getByText("Data do Erro")).toBeTruthy();
+      expect(screen.getByText("Proposta Comercial")).toBeTruthy();
+      expect(screen.getByText("Backup Gigante")).toBeTruthy();
+    });
+
+    expect(screen.getByText(/Início:/i)).toBeTruthy();
+    expect(screen.getByText(/Última atividade:/i)).toBeTruthy();
+    expect(screen.getByText(/1ª:/i)).toBeTruthy();
+    expect(screen.getAllByText(/\d{2}\/\d{2}\/2026/).length).toBeGreaterThanOrEqual(2);
+
+    const searchInput = screen.getByPlaceholderText(
+      "Filtrar por assunto, chave, motivo ou data..."
+    );
+    fireEvent.change(searchInput, { target: { value: "Proposta" } });
+    expect(screen.getByText("Proposta Comercial")).toBeTruthy();
+    expect(screen.queryByText("Backup Gigante")).toBeNull();
+
+    fireEvent.change(searchInput, { target: { value: "" } });
+    fireEvent.click(screen.getByRole("button", { name: "Acima do limite" }));
+    expect(screen.getByText("Backup Gigante")).toBeTruthy();
+    expect(screen.queryByText("Proposta Comercial")).toBeNull();
+
+    view.unmount();
+  });
 });

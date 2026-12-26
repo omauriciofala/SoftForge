@@ -132,6 +132,7 @@ export interface ToolboxMailImportItem {
   error_message?: string | null;
   stalwart_email_id?: string | null;
   created_at: string;
+  updated_at?: string | null;
 }
 
 export interface ToolboxContaAzulCapabilities {
@@ -546,9 +547,14 @@ export const toolboxApi = {
     return res.data;
   },
 
-  async listJobErrors(wsId: string, jobId: string): Promise<ToolboxMailImportItem[]> {
+  async listJobErrors(
+    wsId: string,
+    jobId: string,
+    limit?: number
+  ): Promise<ToolboxMailImportItem[]> {
+    const qs = typeof limit === "number" ? `?limit=${limit}` : "";
     const res = await AXIOS_INSTANCE.get<ToolboxMailImportItem[]>(
-      `${toolboxBase(wsId)}/jobs/${jobId}/errors`
+      `${toolboxBase(wsId)}/jobs/${jobId}/errors${qs}`
     );
     return res.data;
   },

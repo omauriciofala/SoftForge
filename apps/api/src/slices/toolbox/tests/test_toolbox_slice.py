@@ -471,13 +471,17 @@ async def test_toolbox_rbac_connections_oauth_and_job_lifecycle(
     names = {m["name"] for m in fake_stalwart.mailboxes}
     assert {"Arquivo", "Clientes", "ACME"}.issubset(names)
 
-    # Consulta erros do job
+    # Consulta erros do job (deve expor created_at e updated_at ordenados pela última ocorrência)
     errs_resp = await client.get(
         f"/api/v1/workspaces/{ws_id}/toolbox/jobs/{job_id}/errors", headers=owner_headers
     )
     assert errs_resp.status_code == 200
     errs = errs_resp.json()
     assert len(errs) == 2
+    for err_item in errs:
+        assert err_item["created_at"]
+        assert err_item["updated_at"]
+    assert errs[0]["updated_at"] >= errs[1]["updated_at"]
 
     # Delta Sync não deve duplicar os 2 já importados (gm:1001 e gm:1002)
     delta_resp = await client.post(

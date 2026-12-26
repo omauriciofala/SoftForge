@@ -654,16 +654,20 @@ async def list_job_errors(
     job_id: uuid.UUID,
     limit: int = 100,
 ) -> list[ToolboxMailImportItemRead]:
-    await get_job(session, workspace_id, job_id)
+    job = await _load_job_for_action(session, workspace_id, job_id)
     rows = (
         await session.scalars(
             select(ToolboxMailImportItem)
             .where(
                 ToolboxMailImportItem.workspace_id == workspace_id,
-                ToolboxMailImportItem.job_id == job_id,
+                ToolboxMailImportItem.source_email == job.source_email,
+                ToolboxMailImportItem.target_email == job.target_email,
                 ToolboxMailImportItem.status.in_(("failed", "skipped_too_large")),
             )
-            .order_by(ToolboxMailImportItem.created_at.desc())
+            .order_by(
+                ToolboxMailImportItem.updated_at.desc(),
+                ToolboxMailImportItem.created_at.desc(),
+            )
             .limit(max(1, min(limit, 500)))
         )
     ).all()
