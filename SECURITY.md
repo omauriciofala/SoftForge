@@ -4,7 +4,7 @@
 
 Se você descobrir uma vulnerabilidade de segurança no **SoftForge**, por favor **não abra uma issue pública**.
 
-Este repositório é privado: abra uma **issue interna** com o label `security` e restrinja os detalhes sensíveis (credenciais, tokens, dados pessoais) ao mínimo necessário.
+Em vez disso, reporte de forma privada pelo recurso **Private Vulnerability Reporting** do GitHub: aba `Security` → `Advisories` → `Report a vulnerability`. O relato fica visível apenas para os mantenedores até a correção ser publicada.
 
 Inclua no relato, sempre que possível:
 - Descrição clara da vulnerabilidade e impacto estimado;
