@@ -32,7 +32,7 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({
         "/api/v1/notifications/unread-count"
       );
       setUnreadCount(res.data.unread_count);
-    } catch (err) {
+    } catch {
       // Falha silenciosa
     }
   };
@@ -43,7 +43,7 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({
         "/api/v1/notifications?page=1&page_size=5"
       );
       setRecentNotifications(res.data.items);
-    } catch (err) {
+    } catch {
       // Falha silenciosa
     }
   };
@@ -80,7 +80,7 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({
           // Nova notificação recebida em tempo real
           setUnreadCount((prev) => prev + 1);
           setRecentNotifications((prev) => [data, ...prev.slice(0, 4)]);
-        } catch (e) {
+        } catch {
           // ignora ping
         }
       };
@@ -93,7 +93,7 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({
       ws.onerror = () => {
         setIsConnected(false);
       };
-    } catch (err) {
+    } catch {
       setIsConnected(false);
     }
 
