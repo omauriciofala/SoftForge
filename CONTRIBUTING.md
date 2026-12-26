@@ -1,0 +1,38 @@
+# Como Contribuir com o SoftForge
+
+Obrigado pelo interesse! Este guia resume o necessário para enviar uma contribuição.
+
+## Ambiente local
+
+```bash
+cp .env.example .env
+docker compose up -d
+python3 tools/scripts/verify.py
+```
+
+- **API:** Python 3.12, FastAPI, SQLAlchemy 2 e Alembic, em `apps/api/`.
+- **Web:** React 19, Vite e Tailwind v4, em `apps/web/`.
+- Os testes da API usam SQLite em memória por padrão. Para usar PostgreSQL, defina `TEST_DATABASE_URL`.
+
+## Arquitetura
+
+- **Vertical Slices:** cada funcionalidade fica em `apps/api/src/slices/<feature>/` (`schemas.py`, `models.py`, `service.py`, `router.py`, `tests/`) e em `apps/web/src/features/<feature>/`.
+- Routers e models são descobertos automaticamente: não registre nada em `main.py`.
+- Toda consulta com escopo de workspace filtra por `workspace_id` e protege a rota com `require_workspace_role(...)`.
+- Para criar uma fatia nova: `python tools/scripts/slice_scaffold.py --name <feature>`.
+
+## Fluxo de contribuição
+
+1. Faça um fork e crie uma branch a partir de `dev`.
+2. Escreva testes de integração para o comportamento novo.
+3. Rode `python3 tools/scripts/verify.py` e garanta que tudo passa.
+4. Use commits no formato `tipo(escopo): descrição` (`feat`, `fix`, `refactor`, `test`, `docs`, `chore`).
+5. Abra o Pull Request **contra `dev`**. A `main` recebe apenas promoções de release.
+
+## Segurança
+
+Nunca reporte vulnerabilidades em issues públicas. Siga o [`SECURITY.md`](SECURITY.md).
+
+## Conduta
+
+Ao participar, você concorda com o [Código de Conduta](CODE_OF_CONDUCT.md).
