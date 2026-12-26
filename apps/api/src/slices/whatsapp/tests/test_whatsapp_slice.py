@@ -1791,7 +1791,7 @@ async def test_whatsapp_live_reconciliation_dual_history_sync_and_archive_merger
             ],
             "groups": [
                 {
-                    "group_jid": "120363000000000204@g.us",
+                    "group_jid": "120363000000000104@g.us",
                     "subject": "Equipe Comercial",
                     "participant_count": 8,
                     "messages": [
@@ -3234,7 +3234,7 @@ async def test_whatsapp_media_retry_rescue_on_demand_and_wide_sweep(
     inst_id = uuid.UUID(inst_data["id"])
     hub_headers = {"apikey": inst_data["api_key"]}
 
-    group_jid = "120363000000000203@g.us"
+    group_jid = "120363000000000103@g.us"
     hist_resp = await client.post(
         "/api/v1/whatsapp/webhook",
         json={

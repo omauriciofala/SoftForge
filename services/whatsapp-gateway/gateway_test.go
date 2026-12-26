@@ -707,7 +707,7 @@ func TestDownloadRawMediaRequestAndMediaRetryWaiterDispatch(t *testing.T) {
 		"direct_path": "/v/t62.7118-24/abc",
 		"media_key": "dGVzdGtleQ==",
 		"media_type": "image",
-		"chat_jid": "120363000000000203@g.us",
+		"chat_jid": "120363000000000103@g.us",
 		"sender_jid": "100000000000001@lid",
 		"message_id": "4A67AAD1AC2B931A0664",
 		"is_from_me": false,
@@ -717,7 +717,7 @@ func TestDownloadRawMediaRequestAndMediaRetryWaiterDispatch(t *testing.T) {
 	if err := json.Unmarshal([]byte(rawPayload), &req); err != nil {
 		t.Fatalf("falha ao deserializar DownloadRawMediaRequest: %v", err)
 	}
-	if !req.AllowMediaRetry || req.MessageID != "4A67AAD1AC2B931A0664" || req.ChatJID != "120363000000000203@g.us" || req.SenderJID != "100000000000001@lid" {
+	if !req.AllowMediaRetry || req.MessageID != "4A67AAD1AC2B931A0664" || req.ChatJID != "120363000000000103@g.us" || req.SenderJID != "100000000000001@lid" {
 		t.Fatalf("campos de MediaRetry incorretos após unmarshal: %+v", req)
 	}
 

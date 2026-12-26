@@ -611,7 +611,7 @@ import sys
 from pathlib import Path
 
 p = Path(sys.argv[1])
-detected_ip = (sys.argv[2] if len(sys.argv) > 2 else "").strip() or "203.0.113.10"
+detected_ip = (sys.argv[2] if len(sys.argv) > 2 else "").strip()
 s = p.read_text(encoding="utf-8")
 s = s.replace("volumes: !reset", "volumes: !override")
 if "/var/repo:/var/repo" not in s:

@@ -105,7 +105,7 @@ for h in "${OPTIONAL_DNS_HOSTS[@]}"; do
   if getent ahosts "${h}" >/dev/null 2>&1; then
     check_html_page "https://${h}/" "1"
   else
-    echo "[AVISO] DNS ainda não propagado para ${h} (criar registro A -> 203.0.113.10 na Cloudflare)"
+    echo "[AVISO] DNS ainda não propagado para ${h} (criar registro A -> <PUBLIC_IPV4> na Cloudflare)"
   fi
 done
 

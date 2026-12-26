@@ -86,7 +86,7 @@ for host in "${OPTIONAL_PROD_DNS_HOSTS[@]}"; do
   if getent ahosts "${host}" >/dev/null 2>&1; then
     check_https_no_proxy "https://${host}/"
   else
-    echo "[AVISO] DNS ainda não propagado para ${host} (criar registro A -> 203.0.113.10 na Cloudflare)"
+    echo "[AVISO] DNS ainda não propagado para ${host} (criar registro A -> <PUBLIC_IPV4> na Cloudflare)"
   fi
 done
 check_health_no_proxy "https://sf.redepronta.com/health"
@@ -123,7 +123,7 @@ if [[ "${WITH_DEV}" -eq 1 ]]; then
     if getent ahosts "${host}" >/dev/null 2>&1; then
       check_https_no_proxy "https://${host}/"
     else
-      echo "[AVISO] DNS ainda não propagado para ${host} (criar registro A -> 203.0.113.10 na Cloudflare)"
+      echo "[AVISO] DNS ainda não propagado para ${host} (criar registro A -> <PUBLIC_IPV4> na Cloudflare)"
     fi
   done
   check_health_no_proxy "https://dev2-sf.redepronta.com/health"

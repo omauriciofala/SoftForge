@@ -240,7 +240,7 @@ function setupGroupsMocks(groupOverride: Record<string, unknown> = {}) {
   const groupItem = {
     id: "grp-1",
     workspace_id: mockWs.id,
-    group_jid: "120363000000000202@g.us",
+    group_jid: "120363000000000102@g.us",
     instance_name: "M&M Representações",
     subject: "OBRA NORTE - OPERAÇÃO",
     slug: "obra-norte-operacao",
