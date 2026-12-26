@@ -73,6 +73,9 @@ export default defineConfig({
     // de NODE_ENV legado definido no shell/ambiente do agy1.
     env: { NODE_ENV: "test" },
     setupFiles: ["./src/test/setup.ts"],
+    // Requisições abortadas no teardown ainda logam; sem isto o Vitest 4 falha a suíte
+    // com "Closing rpc while onUserConsoleLog was pending" mesmo com 100% aprovado.
+    disableConsoleIntercept: true,
     clearMocks: true,
     restoreMocks: true,
     testTimeout: 15000,
