@@ -21,7 +21,7 @@ O SoftForge é um framework **AI-Native** operado por humanos e agentes autônom
 
 2. **No Repositório de Código:**
    - **`apps/api/openapi.json` & Referência Viva `/developers`**: Exportado automaticamente via `python3 tools/scripts/export_openapi.py` (com `Field(description="...")` claros nos schemas Pydantic) e publicado automaticamente em `/developers/openapi.json`, `/developers/openapi.yaml` e Scalar (`/developers/referencia`).
-   - **App `Docs` (`https://docs.redepronta.com` + `/developers`, Admin em `/doc/*`)**: Manual do Desenvolvedor (estante pública `SoftForge` -> livro `manual-do-desenvolvedor`, 100% **PT-BR**) e base de conhecimento interna (Estantes, Livros, Capítulos e Páginas Markdown versionadas). O portal é um **manual de estado permanente** (*como o sistema funciona hoje*), não um changelog. Atualize páginas em `manual-do-desenvolvedor` via painel `/doc/manual-dev` ou MCP (`upsert_docs_page`) **apenas** quando mudar o estado permanente:
+   - **App `Docs` (`/developers`, Admin em `/doc/*`, código em `apps/api/src/slices/docs/`)**: Manual do Desenvolvedor (estante pública `SoftForge` -> livro `manual-do-desenvolvedor`, 100% **PT-BR**) e base de conhecimento interna (Estantes, Livros, Capítulos e Páginas Markdown versionadas). O portal é um **manual de estado permanente** (*como o sistema funciona hoje*), não um changelog. Atualize páginas em `manual-do-desenvolvedor` via painel `/doc/manual-dev` ou MCP (`upsert_docs_page`) **apenas** quando mudar o estado permanente:
 
      | Tipo de mudança | Atualiza `manual-do-desenvolvedor` (App Docs)? |
      |---|---|

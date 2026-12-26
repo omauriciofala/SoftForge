@@ -1,7 +1,7 @@
 # SoftForge 2ª Geração — Design Suíço (`SWISS_DESIGN.md`)
 
-> **Sistema de Design Oficial para Frontends Independentes (`https://sf.redepronta.com/d/suico-design`)**
-> **Aplicação de Referência:** `carroz.redepronta.com` (Site Público, Autenticação e Painel da Loja)
+> **Sistema de Design Oficial para Frontends Independentes (vitrine local em `/d/suico-design` — [`apps/web/src/features/design_system/`](apps/web/src/features/design_system/))**
+> **Escopo:** Portais Públicos, Autenticação e Painéis Operacionais de 2ª Geração
 
 ---
 

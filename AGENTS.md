@@ -71,7 +71,7 @@
      - **`/d/sf-design` ([`DESIGN.md`](DESIGN.md)):** Padrão Tabler da plataforma SoftForge (`<PageHeader />` e `<ListingHeader />` com `border-b pb-4` sem Card encaixotado, `<ListingFilters />`, `<DataTableCard />`, `<ClearableInput />`, `<MaskedInput />` `DD/MM/AAAA`, `<SearchableSelect />`, `<Switch />`, `<ActionMenu />` Kebab 28x28 com ícone+label, ícones `@tabler/icons-react` e proibição de Badges decorativos, validados estaticamente por `sf audit-design`).
      - **`/d/suico-design` ([`SWISS_DESIGN.md`](SWISS_DESIGN.md)):** Design Suíço monocromático `stone` (modos claro e escuro opcionais, `IBM Plex Sans` e `IBM Plex Mono`, grid 12 colunas e fotografia como único ponto de cor) para frontends independentes de 2ª geração.
 8. **SoftForge 2ª Geração (Backend Headless + Frontends Satélites Independentes):**
-   - Produtos dedicados (como `carroz.redepronta.com`) possuem repositório SPA próprio servido pelo Nginx, consomem a API headless do SoftForge (`apps/api/src/slices/<produto>`) via roteamento `/api` no Traefik e são declarados em `deploy/satellites.json` para governança unificada (`DevTasks`, gate de ferramentas do agente, `.git/hooks/commit-msg`) e promoção coordenada via `/sf-atualiza-prod`, mantendo em `apps/web` apenas os módulos internos e de moderação SaaS da equipe SoftForge em `sf-design`.
+   - Produtos dedicados possuem repositório SPA próprio servido pelo Nginx, consomem a API headless do SoftForge (`apps/api/src/slices/<produto>`) via roteamento `/api` no proxy reverso e são declarados em `deploy/satellites.json` para governança unificada (`DevTasks`, gate de ferramentas do agente, `.git/hooks/commit-msg`) e promoção coordenada via `/sf-atualiza-prod`, mantendo em `apps/web` apenas os módulos internos e de moderação SaaS da equipe SoftForge em `sf-design`.
 
 ### 2.1 Mapa das Fatias do Backend (`apps/api/src/slices/`)
 
@@ -109,10 +109,10 @@
 | `toolbox` | Opcional | Utilitários operacionais |
 | `webmail` | Opcional | App E-mail (Stalwart JMAP) |
 | `whatsapp` | Opcional | API WhatsApp `/api/wa/*` |
-| `carroz` | Satélite | API do `carroz.redepronta.com` |
-| `conversa` | Satélite | API do `conversa.redepronta.com` (CRM) |
-| `legendarios` | Satélite | API do `valedasmesas.com` e `app.valedasmesas.com` |
-| `rdo` | Satélite | API do `rdo.redepronta.com` (obras e RDO) |
+| `carroz` | Satélite | Catálogo automotivo, estoque, FIPE e propostas |
+| `conversa` | Satélite | Atendimento omnichannel, inbox, grupos e funil CRM |
+| `legendarios` | Satélite | Eventos, inscrições, presença e equipes |
+| `rdo` | Satélite | Gestão de obras e Relatório Diário de Obra |
 
 ---
 
@@ -129,7 +129,7 @@
 3. **Frontend Feature (`meta.ts` + `*View.tsx` + `settings.tsx` opcional):**
    - Crie `apps/web/src/features/<nome_da_fatia>/meta.ts` com `export const FEATURE_META` (`slug`, `label`, `icon`, `subNav` opcional) e `<Nome>View.tsx` reexportando `export { FEATURE_META } from "./meta";` (carregada via `React.lazy`). Se a fatia possuir cadastros auxiliares ou parâmetros na engrenagem do Owner, declare-os em `settings.tsx` (`SLICE_SETTINGS`). Siga estritamente `/DESIGN.md`: topo `<PageHeader />` ou `<ListingHeader />` (`border-b pb-4`), componentes de `@/components/ui/`, Tailwind CSS e ícones `@tabler/icons-react`.
 4. **Testes, Manual do Desenvolvedor (App `Docs`), OpenAPI e Guardrails:**
-   - **Manual de estado permanente em `/developers` (`manual-do-desenvolvedor`):** O portal público (`https://docs.redepronta.com/developers` + `/llms.txt` + Scalar em `/developers/referencia`) reside nativamente no App `Docs` (PostgreSQL + revisão versionada, 100% PT-BR; VitePress e `docs/en/` foram aposentados). Atualize páginas via painel `/doc/manual-dev` ou MCP `upsert_docs_page` **apenas** para: nova fatia vertical, contrato/OpenAPI alterado, arquitetura/deploy/topologia ou UX visível ao usuário final. Refactor interno, CSS, bugfix e performance pertencem apenas ao `Change-log.md` do projeto.
+   - **Manual de estado permanente em `/developers` (`manual-do-desenvolvedor`):** O portal público (`/developers` + `/llms.txt` + Scalar em `/developers/referencia`, em `apps/api/src/slices/docs/`) reside nativamente no App `Docs` (PostgreSQL + revisão versionada, 100% PT-BR; VitePress e `docs/en/` foram aposentados). Atualize páginas via painel `/doc/manual-dev` ou MCP `upsert_docs_page` **apenas** para: nova fatia vertical, contrato/OpenAPI alterado, arquitetura/deploy/topologia ou UX visível ao usuário final. Refactor interno, CSS, bugfix e performance pertencem apenas ao `Change-log.md` do projeto.
    - **Revisão do manual por release (pós-promoção):** a atualização das páginas afetadas é feita em lote **após** `/sf-atualiza-prod`, pelo subagente `/sf-docs-release` via MCP nativo (`get_docs_page` / `upsert_docs_page` a partir do manifest gerado por `scripts/sf-docs-release.py prepare`). Não é tarefa do desenvolvimento da fatia.
    ```bash
    python3 tools/scripts/export_openapi.py

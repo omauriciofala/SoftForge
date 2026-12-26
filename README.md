@@ -1,58 +1,55 @@
-# SoftForge (`sf.redepronta.com`)
+# SoftForge
 
 > **Framework Fullstack AI-Native, Multi-Tenant & Fábrica Modular de Sistemas**  
-> *Vertical Slice Architecture • Autodiscovery Total • Design System Canônico Tabler • Docker-First*
+> *Vertical Slice Architecture • Autodiscovery Total • Design System Canônico Tabler • MCP Nativo • Docker-First*
 
 ---
 
 ## 🚀 Sobre o SoftForge
 
-O **SoftForge** é um framework SaaS multi-tenant e fábrica de software concebido para que desenvolvedores e **Agentes Autônomos de IA (`Antigravity` & `Hermes`)** construam, evoluam e operem aplicações fullstack de missão crítica com máxima velocidade, tipagem estrita e zero acoplamento acidental.
+O **SoftForge** é um framework SaaS multi-tenant e fábrica modular de software concebido para que desenvolvedores e **agentes autônomos de IA** construam, evoluam e operem aplicações fullstack com alta velocidade, tipagem estrita e baixo acoplamento.
 
 ### Pilares Arquiteturais (série `v2.x`)
-- **Vertical Slice Architecture & Autodiscovery Total (*Deletion Test*):** Cada domínio agrupa contratos (`schemas.py`), modelos (`models.py`), regras (`service.py`), rotas (`router.py`), tools MCP (`mcp.py`), testes (`tests/`) no backend e módulos `meta.ts` + `*Api.ts` + `*View.tsx` (`React.lazy`) + `settings.tsx` opcional no frontend, descobertos automaticamente sem editar layouts globais.
-- **Design System Canônico Tabler (`DESIGN.md` + `sf audit-design`):** Fonte única da verdade visual validada em `< 100ms` pelo CLI nativo em Rust (`tools/sf-cli`), garantindo cabeçalhos `<PageHeader />` / `<ListingHeader />`, `<ListingFilters />`, `<DataTableCard />`, `<ActionMenu />`, ícones `@tabler/icons-react` e White-Labeling por tenant.
-- **Hub Único de Arquivos (`ADR-0008` — `ARQ-XXXX`):** Consolidação transversal de anexos de todos os módulos (`/arq/modulos`) com deduplicação binária `SHA-256`, miniaturas WebP e controle de privacidade (`Meus Arquivos` vs. `Compartilhados`).
-- **SoftForge WhatsApp API (`ADR-0009` — `/api/wa/*`):** Motor nativo `whatsmeow` em Go (`CGO_ENABLED=0`) com persistência criptográfica Signal E2E em PostgreSQL (`schema whatsmeow`), Fan-Out Multi-Webhook assíncrono (`Arq`) e API M2M completa para múltiplos sistemas consumidores.
-- **Fábrica de Projetos (`ADR-0007`):** Provisionamento de forks independentes via `create-softforge-project.sh` e poda cirúrgica de fatias + baseline de migração via `tools/scripts/prune_slices.py`.
-- **Guardrails Determinísticos (`verify.py`):** Pipeline unificado validando `sf audit-design`, contrato OpenAPI 3.1, `pytest` assíncrono, migrações SQL offline, `ruff`, `mypy`, `tsc --noEmit`, `eslint --max-warnings 0` e `vitest`.
+- **Vertical Slice Architecture & Autodiscovery Total (*Deletion Test*):** Cada domínio agrupa contratos (`schemas.py`), modelos (`models.py`), regras (`service.py`), rotas (`router.py`), tools MCP (`mcp.py`) e testes (`tests/`) em [`apps/api/src/slices/`](apps/api/src/slices/), além de módulos lazy (`meta.ts`, `*Api.ts`, `*View.tsx` e `settings.tsx` opcional) em [`apps/web/src/features/`](apps/web/src/features/), descobertos automaticamente por [`apps/api/src/core/discovery.py`](apps/api/src/core/discovery.py) e [`apps/web/src/features/registry.tsx`](apps/web/src/features/registry.tsx).
+- **Design System Canônico Tabler ([`DESIGN.md`](DESIGN.md) + `sf audit-design`):** Fonte única da verdade visual com catálogo versionado em [`apps/web/src/components/ui/registry.json`](apps/web/src/components/ui/registry.json), validada em `< 200ms` pelo CLI nativo em Rust ([`tools/sf-cli/`](tools/sf-cli/)), garantindo componentes padronizados em [`apps/web/src/components/ui/`](apps/web/src/components/ui/), ícones `@tabler/icons-react` e White-Labeling por tenant.
+- **Servidor MCP Nativo ([`apps/api/src/slices/mcp/`](apps/api/src/slices/mcp/)):** Barramento JSON-RPC 2.0 (`/api/v1/mcp`) com autodiscovery de ferramentas por fatia, RBAC multi-tenant e catálogo tipado para integração direta com agentes de IA.
+- **Hub Único de Arquivos (`ARQ-XXXX` — [`apps/api/src/slices/storage/`](apps/api/src/slices/storage/)):** Consolidação transversal de anexos de todos os módulos com deduplicação binária `SHA-256`, miniaturas WebP e controle de visibilidade por workspace.
+- **SoftForge WhatsApp API ([`services/whatsapp-gateway/`](services/whatsapp-gateway/)):** Motor nativo `whatsmeow` em Go (`CGO_ENABLED=0`) com persistência criptográfica Signal E2E em PostgreSQL (`schema whatsmeow`), Fan-Out Multi-Webhook assíncrono (`Arq`) e API M2M para sistemas consumidores.
+- **Fábrica de Projetos ([`tools/scripts/prune_slices.py`](tools/scripts/prune_slices.py)):** Provisionamento de projetos derivados a partir do núcleo com poda cirúrgica de fatias opcionais e consolidação automática de baseline Alembic.
+- **Guardrails Determinísticos ([`tools/scripts/verify.py`](tools/scripts/verify.py)):** Pipeline unificado validando `sf audit-design`, integridade do catálogo UI, contrato OpenAPI 3.1 ([`apps/api/openapi.json`](apps/api/openapi.json)), `pytest` assíncrono, migrações SQL offline, `ruff`, `mypy`, `tsc --noEmit`, `eslint --max-warnings 0` e `vitest`.
 
 ---
 
-## 🛰️ SoftForge 2ª Geração (API Headless + Satélites)
+## 🛰️ Arquitetura 2ª Geração (API Headless + Frontends Independentes)
 
-O SoftForge atua como **backend headless** para produtos com frontend próprio. Cada satélite é uma SPA independente (repositório próprio, servida pelo Nginx) que consome a fatia correspondente em `apps/api/src/slices/<produto>` via `/api` no Traefik.
+O SoftForge também opera como **backend headless** para aplicações com frontend próprio. Cada frontend independente (SPA separada em React, Tailwind ou outra stack) consome as fatias REST/WebSocket expostas em [`apps/api/src/slices/`](apps/api/src/slices/) sobre a mesma camada de autenticação, multi-tenancy (`workspace_id`), RBAC, auditoria, storage e MCP.
 
-| Satélite | Fatia da API | Repositório `dev` |
-| :--- | :--- | :--- |
-| `carroz.redepronta.com` | `carroz` | `/var/www/dev2-carroz.redepronta.com` |
-| `conversa.redepronta.com` | `conversa` | `/var/www/dev2-conversa.redepronta.com` |
-| `rdo.redepronta.com` | `rdo` | `/var/www/dev2-rdo.redepronta.com` |
-| `valedasmesas.com` | `legendarios` | `/var/www/dev2.valedasmesas.com` |
-| `app.valedasmesas.com` | `legendarios` | `/var/www/dev2.app.valedasmesas.com` |
-
-A fonte oficial é [`deploy/satellites.json`](deploy/satellites.json), usada pela governança de tarefas e pela promoção `/sf-atualiza-prod`. O `apps/web` mantém apenas os módulos internos da equipe SoftForge.
+- **Painel Principal (`apps/web/`):** Módulos core e operacionais da plataforma no sistema visual [`DESIGN.md`](DESIGN.md) (`/d/sf-design`), incluindo Estúdio Visual, Playground e Raio-X AST.
+- **Frontends Independentes:** Podem adotar o sistema tipográfico monocromático [`SWISS_DESIGN.md`](SWISS_DESIGN.md) (`/d/suico-design`) ou design próprio, sincronizando componentes via [`apps/web/src/components/ui/registry.json`](apps/web/src/components/ui/registry.json) e declarando metadados de governança em `deploy/satellites.json`.
 
 ---
 
 ## 🧱 Estrutura do Repositório
 
 ```text
-├── .agents/                    # Regras e skills especializadas da stack para Agentes de IA
-├── AGENTS.md                   # Diretrizes mestras e invariantes arquiteturais
+├── .agents/                    # Regras e skills especializadas da stack para agentes de IA
+├── AGENTS.md                   # Diretrizes mestras e invariantes arquiteturais do framework
+├── CONTRIBUTING.md             # Guia de contribuição e fluxo de Pull Requests
 ├── DESIGN.md                   # Especificação canônica do Design System (Padrão Tabler)
+├── SWISS_DESIGN.md             # Especificação de Design Suíço para frontends independentes
+├── SECURITY.md                 # Política de reporte privado de vulnerabilidades
 ├── apps/
 │   ├── api/                    # Backend FastAPI + Pydantic v2 + SQLAlchemy 2.0 Async + Arq + pgvector
-│   └── web/                    # Frontend React 18 + TypeScript + Vite + TanStack Query v5 + Radix UI
+│   └── web/                    # Frontend React + TypeScript + Vite + TanStack Query v5 + Radix UI
 ├── services/
-│   └── whatsapp-gateway/       # Microsserviço WhatsApp em Go 1.26 (whatsmeow + PostgreSQL schema)
-├── deploy/                     # Compose do agy1, sandbox local e satellites.json
-├── scripts/                    # Scripts nativos sf-* (sf-atualiza-prod.sh, sf-docs-release.py)
-├── staging/                    # Quarentena de engenharia reversa (EXTRACTION_SPEC.md + etl_migrate.py)
+│   └── whatsapp-gateway/       # Microsserviço WhatsApp em Go (whatsmeow + PostgreSQL schema)
+├── deploy/                     # Perfis de deploy, sandbox local e manifesto de satélites
+├── scripts/                    # Scripts operacionais nativos do framework
+├── staging/                    # Quarentena de engenharia reversa e templates de ETL
 ├── tools/
 │   ├── scripts/                # Automação (verify.py, slice_scaffold.py, prune_slices.py, dev_tasks.py)
 │   └── sf-cli/                 # Auditor estático nativo em Rust (sf audit-design)
-└── docker-compose.yml          # Orquestração base (PostgreSQL, Redis, API, Worker, Gateway, Web)
+└── docker-compose.yml          # Orquestração local (PostgreSQL, Redis, API, Worker, Gateway, Web)
 ```
 
 ---
@@ -64,10 +61,11 @@ A fonte oficial é [`deploy/satellites.json`](deploy/satellites.json), usada pel
 cp .env.example .env
 docker compose up -d --build
 ```
-- **Aplicação Web:** `http://localhost:5173`
-- **Manual do Desenvolvedor:** App `Docs` em `/developers` (produção: `https://docs.redepronta.com/developers`)
-- **Especificação OpenAPI 3.1:** `http://localhost:8000/api/v1/openapi.json`
-- **SoftForge WhatsApp API:** `http://localhost:8000/api/wa/instance/status`
+- **Aplicação Web local:** `http://localhost:5173` ([`apps/web/`](apps/web/))
+- **Manual do Desenvolvedor integrado (`App Docs`):** `http://localhost:5173/developers` ([`apps/api/src/slices/docs/`](apps/api/src/slices/docs/))
+- **Especificação OpenAPI 3.1:** `http://localhost:8000/api/v1/openapi.json` ([`apps/api/openapi.json`](apps/api/openapi.json))
+- **Servidor MCP Nativo (JSON-RPC 2.0):** `http://localhost:8000/api/v1/mcp` ([`apps/api/src/slices/mcp/`](apps/api/src/slices/mcp/))
+- **SoftForge WhatsApp API:** `http://localhost:8000/api/wa/instance/status` ([`services/whatsapp-gateway/`](services/whatsapp-gateway/))
 
 ### 2. Criar uma Nova Fatia Vertical Fullstack
 ```bash
@@ -78,7 +76,7 @@ Gera automaticamente a fatia Python (`apps/api/src/slices/work_orders/`) e a fea
 
 ### 3. Executar Guardrails e Suíte de Testes (`Postgres` × `Loop Rápido`)
 
-O pipeline completo (`verify.py`) suporta `--test-db {auto,postgres,sqlite}` e usa **PostgreSQL 16 + pgvector** (`softforge_sandbox_test`) por padrão sempre que o sandbox local está ativo:
+O pipeline completo ([`tools/scripts/verify.py`](tools/scripts/verify.py)) suporta `--test-db {auto,postgres,sqlite}` e usa **PostgreSQL 16 + pgvector** (`softforge_sandbox_test`) por padrão sempre que o sandbox local está ativo:
 
 ```bash
 # Guardrail completo em PostgreSQL 16 + pgvector (recomendado antes de entregar)
@@ -100,6 +98,8 @@ python3 tools/scripts/prune_slices.py --minimal --dry-run
 
 ---
 
-## 📜 Licença
-Distribuído sob a licença [MIT](LICENSE).  
-Repositório Oficial: **`https://github.com/omauriciofala/SoftForge`** (`git@github.com:omauriciofala/SoftForge.git`)
+## 🤝 Contribuição, Segurança e Licença
+- **Como contribuir:** [`CONTRIBUTING.md`](CONTRIBUTING.md) e [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md)
+- **Política de segurança:** [`SECURITY.md`](SECURITY.md)
+- **Licença:** Distribuído sob a licença [MIT](LICENSE)
+- **Código-fonte do Framework:** [`https://github.com/omauriciofala/SoftForge`](https://github.com/omauriciofala/SoftForge)

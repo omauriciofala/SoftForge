@@ -1,5 +1,5 @@
 # SoftForge: proxy reverso de produção.
-# DOMAIN vem do .env.prod (ex.: app.redepronta.com). O Caddy emite e renova o TLS sozinho
+# DOMAIN vem do .env.prod (ex.: app.exemplo.local). O Caddy emite e renova o TLS sozinho
 # (Let's Encrypt), desde que o DNS aponte para o VPS e as portas 80/443 estejam abertas.
 
 {$DOMAIN} {
