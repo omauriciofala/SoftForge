@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from urllib.parse import urlparse
+
 import pytest
 from httpx import AsyncClient
 
@@ -33,5 +35,5 @@ async def test_google_oauth_authorize_accepts_rdo_origins(
     assert resp.status_code == 200
     data = resp.json()
     assert data["provider"] == "google"
-    assert "accounts.google.com" in data["authorization_url"]
+    assert urlparse(data["authorization_url"]).hostname == "accounts.google.com"
     assert data["state"].startswith("authoauth1.")

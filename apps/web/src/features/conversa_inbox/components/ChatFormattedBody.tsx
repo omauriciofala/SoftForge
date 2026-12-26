@@ -17,6 +17,7 @@ import {
   renderTextWithGroupMentions,
 } from "@/features/conversa_inbox/components/chatReplyAndMentionUtils";
 import { cn } from "@/lib/utils";
+import { sanitizeSafeHref } from "@/lib/url-safety";
 
 export interface ChatBodyContactCardsConfig {
   workspaceId?: string;
@@ -31,16 +32,6 @@ export interface ChatFormattedBodyProps {
   participants?: GroupMentionParticipant[];
   contactCards?: ChatBodyContactCardsConfig;
   className?: string;
-}
-
-function isSafeChatUrl(url: string): boolean {
-  const trimmed = url.trim().toLowerCase();
-  return (
-    trimmed.startsWith("http://") ||
-    trimmed.startsWith("https://") ||
-    trimmed.startsWith("mailto:") ||
-    trimmed.startsWith("/")
-  );
 }
 
 const LEFT_BOUNDARY_RE = /[\s([{"'.,:;!?¡¿\-/*_~>]/;
@@ -223,16 +214,16 @@ function parseInlineChatFormatting(
     // 3. Link Markdown [rótulo](url)
     if (text[i] === "[") {
       const linkMatch = /^\[([^\]\n]+)\]\(([^)\s]+)\)/.exec(text.slice(i));
-      if (linkMatch && isSafeChatUrl(linkMatch[2])) {
+      const safeHref = linkMatch ? sanitizeSafeHref(linkMatch[2]) : null;
+      if (linkMatch && safeHref) {
         flushPlain();
         const label = linkMatch[1];
-        const href = linkMatch[2];
-        const isExternal = href.startsWith("http://") || href.startsWith("https://");
+        const isExternal = safeHref.startsWith("http://") || safeHref.startsWith("https://");
         const k = `${keyPrefix}-mdlink-${idx++}`;
         nodes.push(
           <a
             key={k}
-            href={href}
+            href={safeHref}
             target={isExternal ? "_blank" : undefined}
             rel={isExternal ? "noopener noreferrer" : undefined}
             className={cn(
@@ -257,12 +248,13 @@ function parseInlineChatFormatting(
       const urlMatch = /^https?:\/\/[^\s<>]+/.exec(text.slice(i));
       if (urlMatch) {
         const cleanUrl = trimBareUrlTrailingPunctuation(urlMatch[0]);
-        if (cleanUrl.length > 8) {
+        const safeAutoHref = cleanUrl.length > 8 ? sanitizeSafeHref(cleanUrl) : null;
+        if (safeAutoHref) {
           flushPlain();
           nodes.push(
             <a
               key={`${keyPrefix}-url-${idx++}`}
-              href={cleanUrl}
+              href={safeAutoHref}
               target="_blank"
               rel="noopener noreferrer"
               className={cn(

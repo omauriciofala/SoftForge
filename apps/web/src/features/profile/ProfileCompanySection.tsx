@@ -14,6 +14,7 @@ import { MaskedInput } from "@/components/ui/masked-input";
 import { useTheme, writeCachedPublicBranding } from "@/core/theme";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
+import { sanitizeSafeImageSrc } from "@/lib/url-safety";
 
 export interface TenantProfileData {
   trade_name: string;
@@ -206,15 +207,18 @@ export const ProfileCompanySection: React.FC<ProfileCompanySectionProps> = ({
 
           <div className="flex flex-col sm:flex-row items-start sm:items-center gap-4 rounded-lg border border-border bg-muted/20 p-3.5">
             <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-border bg-background shadow-2xs">
-              {logoUrl ? (
-                <img
-                  src={logoUrl}
-                  alt="Logo da Empresa"
-                  className="h-full w-full object-contain p-1.5"
-                />
-              ) : (
-                <IconBuilding size={26} className="text-muted-foreground/60" />
-              )}
+              {(() => {
+                const safeLogoSrc = sanitizeSafeImageSrc(logoUrl);
+                return safeLogoSrc ? (
+                  <img
+                    src={safeLogoSrc}
+                    alt="Logo da Empresa"
+                    className="h-full w-full object-contain p-1.5"
+                  />
+                ) : (
+                  <IconBuilding size={26} className="text-muted-foreground/60" />
+                );
+              })()}
             </div>
             <div className="flex-1 space-y-2 w-full">
               {!readOnly && (

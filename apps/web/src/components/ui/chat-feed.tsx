@@ -558,7 +558,7 @@ export const ChatFeed = forwardRef<ChatFeedHandle, ChatFeedProps>(
       const escaped =
         typeof CSS !== "undefined" && typeof CSS.escape === "function"
           ? CSS.escape(messageId)
-          : messageId.replace(/"/g, '\\"');
+          : messageId.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
       const target = container.querySelector<HTMLElement>(`[data-chat-message-id="${escaped}"]`);
       if (target && typeof target.scrollIntoView === "function") {
         target.scrollIntoView({ behavior: "smooth", block: "center" });

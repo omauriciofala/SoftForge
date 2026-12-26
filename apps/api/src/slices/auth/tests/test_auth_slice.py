@@ -1,4 +1,5 @@
 from typing import Any
+from urllib.parse import urlparse
 
 import pytest
 from httpx import AsyncClient
@@ -99,7 +100,7 @@ async def test_oauth_providers_and_authorize_urls(client: AsyncClient) -> None:
     )
     assert google_resp.status_code == 200
     google_data = google_resp.json()
-    assert "accounts.google.com" in google_data["authorization_url"]
+    assert urlparse(google_data["authorization_url"]).hostname == "accounts.google.com"
     assert google_data["provider"] == "google"
     assert google_data["state"].startswith("authoauth1.")
 
@@ -107,7 +108,9 @@ async def test_oauth_providers_and_authorize_urls(client: AsyncClient) -> None:
     github_resp = await client.get("/api/v1/auth/oauth/github/authorize")
     assert github_resp.status_code == 200
     github_data = github_resp.json()
-    assert "github.com/login/oauth/authorize" in github_data["authorization_url"]
+    parsed_github = urlparse(github_data["authorization_url"])
+    assert parsed_github.hostname == "github.com"
+    assert parsed_github.path == "/login/oauth/authorize"
     assert github_data["provider"] == "github"
     assert github_data["state"].startswith("authoauth1.")
 

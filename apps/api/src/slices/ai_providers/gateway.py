@@ -7,6 +7,7 @@ import uuid
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from typing import Any
+from urllib.parse import urlparse
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -84,10 +85,11 @@ class GatewayTranscriptionResult:
 
 
 def _map_legacy_provider_slug(raw_provider: str, base_url: str | None) -> str:
-    clean_url = (base_url or "").strip().lower()
-    if "openrouter.ai" in clean_url:
+    clean_url = (base_url or "").strip()
+    host = (urlparse(clean_url).hostname or "").lower().rstrip(".")
+    if host == "openrouter.ai" or host.endswith(".openrouter.ai"):
         return "openrouter"
-    if "groq.com" in clean_url:
+    if host == "groq.com" or host.endswith(".groq.com"):
         return "groq"
     clean_prov = (raw_provider or "").strip().lower()
     if clean_prov in ("openrouter", "groq", "openai_compatible", "openai", "gemini", "anthropic"):

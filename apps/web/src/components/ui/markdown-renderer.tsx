@@ -7,6 +7,7 @@ import {
   IconSquareCheckFilled,
 } from "@tabler/icons-react";
 import { cn } from "@/lib/utils";
+import { sanitizeSafeHref } from "@/lib/url-safety";
 
 export interface MarkdownRendererProps {
   /** Conteúdo em formato Markdown (GFM) a ser formatado */
@@ -88,17 +89,6 @@ const CodeBlock: React.FC<CodeBlockProps> = ({ language, code, inverted }) => {
   );
 };
 
-function isSafeUrl(url: string): boolean {
-  const trimmed = url.trim().toLowerCase();
-  return (
-    trimmed.startsWith("http://") ||
-    trimmed.startsWith("https://") ||
-    trimmed.startsWith("mailto:") ||
-    trimmed.startsWith("/") ||
-    trimmed.startsWith("#")
-  );
-}
-
 /**
  * Parser inline seguro (sem dangerouslySetInnerHTML) para GFM:
  * Suporta `código inline`, [links](url), ***negrito+itálico***, **negrito**, *itálico* e ~~riscado~~.
@@ -144,13 +134,13 @@ function parseInlineMarkdown(
     } else if (match[2]) {
       // Link: [label](url)
       const label = match[3];
-      const href = match[4];
-      if (isSafeUrl(href)) {
-        const isExternal = href.startsWith("http://") || href.startsWith("https://");
+      const safeHref = sanitizeSafeHref(match[4]);
+      if (safeHref) {
+        const isExternal = safeHref.startsWith("http://") || safeHref.startsWith("https://");
         nodes.push(
           <a
             key={key}
-            href={href}
+            href={safeHref}
             target={isExternal ? "_blank" : undefined}
             rel={isExternal ? "noopener noreferrer" : undefined}
             className={cn(

@@ -19,6 +19,7 @@ import {
   IconX,
 } from "@tabler/icons-react";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
+import { generateSecurePassword } from "@/lib/url-safety";
 import { useRouter } from "@/core/router";
 import { ActionMenu, ActionMenuItem, ActionMenuSeparator } from "@/components/ui/action-menu";
 import { Button } from "@/components/ui/button";
@@ -159,20 +160,6 @@ const SLICE_LABELS_FALLBACK: Record<string, string> = {
   profile: "Meu Perfil",
 };
 
-function generateRandomPassword(): string {
-  const upper = "ABCDEFGHJKLMNPQRSTUVWXYZ";
-  const lower = "abcdefghijkmnopqrstuvwxyz";
-  const digits = "23456789";
-  const symbols = "@#$!";
-  const all = upper + lower + digits + symbols;
-  const pick = (chars: string) => chars[Math.floor(Math.random() * chars.length)];
-  const parts = [pick(upper), pick(lower), pick(digits), pick(symbols)];
-  for (let i = 0; i < 8; i += 1) {
-    parts.push(pick(all));
-  }
-  return parts.join("");
-}
-
 export const MembersView: React.FC = () => {
   const { activeWorkspace } = useWorkspaces();
   const { pathname, segments, search, navigate } = useRouter();
@@ -265,7 +252,7 @@ export const MembersView: React.FC = () => {
   const [quickPersonIsEmployee, setQuickPersonIsEmployee] = useState(true);
   const [addMode, setAddMode] = useState<"direct" | "invite">("direct");
   const [targetEmail, setTargetEmail] = useState("");
-  const [initialPassword, setInitialPassword] = useState(() => generateRandomPassword());
+  const [initialPassword, setInitialPassword] = useState(() => generateSecurePassword());
   const [selectedRoleKeyForAdd, setSelectedRoleKeyForAdd] = useState("member");
   const [selectedAccessScopeForAdd, setSelectedAccessScopeForAdd] =
     useState<AccessScopeValue>("full");
@@ -484,7 +471,7 @@ export const MembersView: React.FC = () => {
     setQuickPersonWhatsapp("");
     setQuickPersonIsEmployee(true);
     setTargetEmail("");
-    setInitialPassword(generateRandomPassword());
+    setInitialPassword(generateSecurePassword());
     setSelectedAccessScopeForAdd("full");
   };
 
@@ -1308,7 +1295,7 @@ export const MembersView: React.FC = () => {
                               type="button"
                               size="sm"
                               variant="outline"
-                              onClick={() => setInitialPassword(generateRandomPassword())}
+                              onClick={() => setInitialPassword(generateSecurePassword())}
                               title="Gerar nova senha segura"
                               className="h-8 px-2"
                             >
@@ -1462,7 +1449,7 @@ export const MembersView: React.FC = () => {
                       type="button"
                       size="sm"
                       variant="outline"
-                      onClick={() => setNewPasswordInput(generateRandomPassword())}
+                      onClick={() => setNewPasswordInput(generateSecurePassword())}
                       className="h-8 text-xs gap-1"
                     >
                       <IconSparkles size={14} />
@@ -1622,7 +1609,7 @@ export const MembersView: React.FC = () => {
                             disabled={!canResetThisPassword}
                             onClick={() => {
                               setResetPasswordMember(m);
-                              setNewPasswordInput(generateRandomPassword());
+                              setNewPasswordInput(generateSecurePassword());
                             }}
                           />
                           {m.access_suspended && (

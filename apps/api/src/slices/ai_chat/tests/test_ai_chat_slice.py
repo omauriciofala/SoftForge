@@ -430,3 +430,21 @@ async def test_ai_chat_assistant_linked_connection_without_global_chat_route(
     assert msg_data["active_source"] == "catalog"
     assert msg_data["assistant_message"]["provider"] == "openrouter"
     assert msg_data["assistant_message"]["model"] == first_model_id
+
+
+@pytest.mark.asyncio
+async def test_ai_chat_openai_compatible_blocks_ssrf_internal_url() -> None:
+    """Garante bloqueio anti-SSRF para base_url interna/metadata em provedor openai_compatible."""
+    from src.core.errors import AppException
+    from src.slices.ai_chat.service import call_llm_provider
+
+    with pytest.raises(AppException) as exc_info:
+        await call_llm_provider(
+            provider="openai_compatible",
+            model="gpt-4o-mini",
+            api_key="sk-real-key-1234567890",
+            messages=[{"role": "user", "content": "teste"}],
+            base_url="http://127.0.0.1:8080/v1",
+        )
+    assert exc_info.value.status_code == 400
+

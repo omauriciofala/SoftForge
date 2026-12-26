@@ -408,12 +408,15 @@ async def call_llm_provider(
             if provider == "openai":
                 endpoint = "https://api.openai.com/v1/chat/completions"
             else:
+                from src.slices.webhooks.security import validate_webhook_url
+
                 root = (base_url or "https://openrouter.ai/api/v1").rstrip("/")
                 endpoint = (
                     root
                     if root.endswith("/chat/completions")
                     else f"{root}/chat/completions"
                 )
+                validate_webhook_url(endpoint, allow_mock=True)
 
             payload_messages: list[dict[str, str]] = [
                 {"role": "system", "content": effective_system},
@@ -1225,6 +1228,13 @@ async def stream_chat_message(
         yield _sse_frame("done", done_payload)
     except Exception as exc:
         await session.rollback()
-        detail = getattr(exc, "detail", None) or getattr(exc, "message", None) or str(exc)
-        logger.warning(f"[AI Chat SSE] Falha no stream: {detail}")
-        yield _sse_frame("error", {"message": detail})
+        exc_msg = getattr(exc, "message", None)
+        raw_detail = getattr(exc, "detail", None) or exc_msg or str(exc)
+        logger.warning(f"[AI Chat SSE] Falha no stream: {raw_detail}")
+        if isinstance(exc, HTTPException) and isinstance(exc.detail, str) and exc.detail.strip():
+            client_msg = exc.detail.strip()
+        elif isinstance(exc_msg, str) and exc_msg.strip():
+            client_msg = exc_msg.strip()
+        else:
+            client_msg = "Falha interna ao processar resposta do assistente."
+        yield _sse_frame("error", {"message": client_msg})

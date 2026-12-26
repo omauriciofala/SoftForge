@@ -8,6 +8,7 @@ import {
   IconUserPlus,
 } from "@tabler/icons-react";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
+import { generateSecurePassword } from "@/lib/url-safety";
 import { useRouter } from "@/core/router";
 import { Button } from "@/components/ui/button";
 import { ClearableInput } from "@/components/ui/clearable-input";
@@ -35,18 +36,6 @@ interface WorkspaceRoleOption {
   name: string;
   base_role: "owner" | "admin" | "member" | "viewer";
   is_system: boolean;
-}
-
-function generateSuggestedPassword(): string {
-  const upper = "ABCDEFGHJKLMNPQRSTUVWXYZ";
-  const lower = "abcdefghijkmnopqrstuvwxyz";
-  const digits = "23456789";
-  const symbols = "@#$!";
-  const all = upper + lower + digits + symbols;
-  const pick = (chars: string) => chars[Math.floor(Math.random() * chars.length)];
-  const parts = [pick(upper), pick(lower), pick(digits), pick(symbols)];
-  for (let i = 0; i < 8; i += 1) parts.push(pick(all));
-  return parts.join("");
 }
 
 /**
@@ -98,7 +87,7 @@ export const PersonUserAccessModal: React.FC<PersonUserAccessModalProps> = ({
           ? person.workspace_role
           : "member"
     );
-    setUserAccessPassword(generateSuggestedPassword());
+    setUserAccessPassword(generateSecurePassword());
     setUserAccessNewResetPwd("");
     void loadRoles();
   }, [open, person, loadRoles]);
@@ -380,7 +369,7 @@ export const PersonUserAccessModal: React.FC<PersonUserAccessModalProps> = ({
                         type="button"
                         size="sm"
                         variant="outline"
-                        onClick={() => setUserAccessPassword(generateSuggestedPassword())}
+                        onClick={() => setUserAccessPassword(generateSecurePassword())}
                       >
                         <IconSparkles size={13} className="mr-1" />
                         Gerar
@@ -493,7 +482,7 @@ export const PersonUserAccessModal: React.FC<PersonUserAccessModalProps> = ({
                         type="button"
                         size="sm"
                         variant="outline"
-                        onClick={() => setUserAccessNewResetPwd(generateSuggestedPassword())}
+                        onClick={() => setUserAccessNewResetPwd(generateSecurePassword())}
                       >
                         <IconSparkles size={13} className="mr-1" />
                         Gerar

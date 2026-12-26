@@ -6,6 +6,7 @@ from __future__ import annotations
 import imaplib
 import uuid
 from typing import Any
+from urllib.parse import urlparse
 
 import httpx
 import pytest
@@ -359,7 +360,7 @@ async def test_toolbox_rbac_connections_oauth_and_job_lifecycle(
     )
     assert auth_resp.status_code == 200, auth_resp.text
     auth_url = auth_resp.json()["authorization_url"]
-    assert "accounts.google.com" in auth_url
+    assert urlparse(auth_url).hostname == "accounts.google.com"
 
     # Callback com state adulterado falha com 400
     bad_cb = await client.get("/api/v1/toolbox/oauth/google/callback?code=abc&state=tampered")

@@ -115,7 +115,7 @@ export function authenticateStorageUrlIfNeeded(url?: string | null): string | nu
   const trimmed = url.trim();
   if (!trimmed) return null;
   const lower = trimmed.toLowerCase();
-  if (lower.startsWith("javascript:") || lower.startsWith("vbscript:")) {
+  if (lower.startsWith("javascript:") || lower.startsWith("vbscript:") || lower.startsWith("data:")) {
     return null;
   }
   if (typeof window === "undefined") return trimmed;

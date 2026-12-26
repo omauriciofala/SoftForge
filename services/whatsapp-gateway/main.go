@@ -1084,11 +1084,14 @@ func (s *GatewayServer) handleSendMessage(w http.ResponseWriter, r *http.Request
 			req.Filename = fmt.Sprintf("out_%d", time.Now().UnixNano())
 		}
 		safeOutName := sanitizeFilename(req.Filename)
-		instDir := filepath.Join(getMediaRootDir(), instanceID)
-		ensureMediaDir(instDir)
-		localFile := filepath.Join(instDir, safeOutName)
-		if err := os.WriteFile(localFile, mediaBytes, 0644); err == nil {
-			savedMediaURL = fmt.Sprintf("http://localhost:%s/media/%s/%s", s.config.Port, instanceID, safeOutName)
+		safeInstID := sanitizeFilename(instanceID)
+		if instDir, okDir := resolveSafePathUnder(getMediaRootDir(), safeInstID); okDir {
+			ensureMediaDir(instDir)
+			if localFile, okFile := resolveSafePathUnder(instDir, safeOutName); okFile {
+				if err := os.WriteFile(localFile, mediaBytes, 0644); err == nil {
+					savedMediaURL = fmt.Sprintf("http://localhost:%s/media/%s/%s", s.config.Port, safeInstID, safeOutName)
+				}
+			}
 		}
 	} else if ctxInfo != nil {
 		msg = &waE2E.Message{
@@ -3385,9 +3388,31 @@ func downloadProfilePictureBytes(ctx context.Context, picURL string) ([]byte, bo
 	return imgBytes, true
 }
 
+func resolveSafePathUnder(baseDir string, elem string) (string, bool) {
+	cleanElem := strings.TrimSpace(elem)
+	if cleanElem == "" || cleanElem == "." || cleanElem == ".." || strings.ContainsAny(cleanElem, "/\\") || strings.Contains(cleanElem, "..") {
+		return "", false
+	}
+	absBase, err := filepath.Abs(baseDir)
+	if err != nil {
+		return "", false
+	}
+	absTarget, err := filepath.Abs(filepath.Join(absBase, cleanElem))
+	if err != nil {
+		return "", false
+	}
+	if !strings.HasPrefix(absTarget, absBase+string(os.PathSeparator)) {
+		return "", false
+	}
+	return absTarget, true
+}
+
 func serveCachedAvatarFile(w http.ResponseWriter, r *http.Request, avatarsDir string, candidates []string) bool {
 	for _, fname := range candidates {
-		fullPath := filepath.Join(avatarsDir, fname)
+		fullPath, ok := resolveSafePathUnder(avatarsDir, fname)
+		if !ok {
+			continue
+		}
 		if info, err := os.Stat(fullPath); err == nil && !info.IsDir() && info.Size() > 100 {
 			w.Header().Set("Content-Type", "image/jpeg")
 			w.Header().Set("Cache-Control", "public, max-age=86400")

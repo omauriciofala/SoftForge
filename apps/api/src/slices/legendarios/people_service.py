@@ -3,6 +3,7 @@ from __future__ import annotations
 import uuid
 from datetime import date
 from typing import Any
+from urllib.parse import urlparse
 
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -1234,11 +1235,11 @@ async def unlink_google_admin(
         user_obj = (await session.execute(select(User).where(User.id == person.user_id))).scalar_one_or_none()
         if user_obj:
             user_obj.email = placeholder_email_for_uuid(user_obj.id)
-            if user_obj.avatar_url and ("googleusercontent.com" in user_obj.avatar_url or "google.com" in user_obj.avatar_url):
+            if _is_google_hosted_avatar_url(user_obj.avatar_url):
                 user_obj.avatar_url = None
 
     person.ct_main_email = None
-    if profile.avatar_url and ("googleusercontent.com" in profile.avatar_url or "google.com" in profile.avatar_url):
+    if _is_google_hosted_avatar_url(profile.avatar_url):
         profile.avatar_url = None
     await session.flush()
 
@@ -1246,6 +1247,15 @@ async def unlink_google_admin(
         "message": "Conta Google desvinculada com sucesso!",
         "user": await _hydrate_person_relations(session, ctx.workspace.id, person, profile),
     }
+
+
+def _is_google_hosted_avatar_url(raw_url: str | None) -> bool:
+    if not raw_url:
+        return False
+    host = (urlparse(raw_url.strip()).hostname or "").lower().rstrip(".")
+    return host in ("googleusercontent.com", "google.com") or host.endswith(
+        (".googleusercontent.com", ".google.com")
+    )
 
 
 async def get_legendario_details(

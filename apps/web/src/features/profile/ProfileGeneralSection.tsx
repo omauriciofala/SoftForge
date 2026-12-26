@@ -5,6 +5,7 @@ import { ClearableInput } from "@/components/ui/clearable-input";
 import { useTheme } from "@/core/theme";
 import { useAuth, type User } from "@/features/auth/AuthContext";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
+import { sanitizeSafeImageSrc } from "@/lib/url-safety";
 import {
   IconAlertTriangle,
   IconBriefcase,
@@ -255,15 +256,18 @@ export const ProfileGeneralSection: React.FC = () => {
             {/* Bloco de Avatar */}
             <div className="flex flex-col sm:flex-row sm:items-center gap-4 rounded-lg border border-border bg-muted/20 p-3.5">
               <div className="relative h-16 w-16 shrink-0 rounded-full border-2 border-primary/30 bg-primary/10 text-primary flex items-center justify-center overflow-hidden font-bold text-lg">
-                {avatarUrl ? (
-                  <img
-                    src={avatarUrl}
-                    alt={fullName || "Avatar"}
-                    className="h-full w-full object-cover"
-                  />
-                ) : (
-                  <span>{userInitials}</span>
-                )}
+                {(() => {
+                  const safeAvatarSrc = sanitizeSafeImageSrc(avatarUrl);
+                  return safeAvatarSrc ? (
+                    <img
+                      src={safeAvatarSrc}
+                      alt={fullName || "Avatar"}
+                      className="h-full w-full object-cover"
+                    />
+                  ) : (
+                    <span>{userInitials}</span>
+                  );
+                })()}
               </div>
 
               <div className="flex-1 min-w-0 space-y-2">

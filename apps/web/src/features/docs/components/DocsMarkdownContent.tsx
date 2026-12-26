@@ -10,6 +10,7 @@ import {
   IconSquareCheckFilled,
 } from "@tabler/icons-react";
 import { cn } from "@/lib/utils";
+import { sanitizeSafeHref, sanitizeSafeImageSrc } from "@/lib/url-safety";
 
 export interface DocsMarkdownContentProps {
   content: string;
@@ -117,10 +118,14 @@ function renderInlineTokens(
     const imgMatch = part.match(/^!\[([^\]]*)\]\(([^)]+)\)$/);
     if (imgMatch) {
       const [, alt, src] = imgMatch;
+      const safeSrc = sanitizeSafeImageSrc(src);
+      if (!safeSrc) {
+        return <span key={key}>{alt || ""}</span>;
+      }
       return (
         <img
           key={key}
-          src={src}
+          src={safeSrc}
           alt={alt || "Imagem da documentação"}
           loading="lazy"
           className="my-3 max-w-full rounded-lg border border-border bg-card shadow-2xs"
@@ -161,17 +166,21 @@ function renderInlineTokens(
     const linkMatch = part.match(/^\[([^\]]+)\]\(([^)]+)\)$/);
     if (linkMatch) {
       const [, label, href] = linkMatch;
-      const isExternal = /^https?:\/\//i.test(href);
+      const safeHref = sanitizeSafeHref(href);
+      if (!safeHref) {
+        return <span key={key}>{label}</span>;
+      }
+      const isExternal = /^https?:\/\//i.test(safeHref);
       return (
         <a
           key={key}
-          href={href}
+          href={safeHref}
           target={isExternal ? "_blank" : undefined}
           rel={isExternal ? "noreferrer" : undefined}
           onClick={(e) => {
             if (!isExternal && onNavigateLink) {
               e.preventDefault();
-              onNavigateLink(href);
+              onNavigateLink(safeHref);
             }
           }}
           className="inline-flex items-center gap-0.5 font-medium text-primary underline underline-offset-4 hover:text-primary/80"
@@ -399,19 +408,22 @@ export const DocsMarkdownContent: React.FC<DocsMarkdownContentProps> = ({
 
     const soloImg = trimmed.match(/^!\[([^\]]*)\]\(([^)]+)\)$/);
     if (soloImg) {
-      nodes.push(
-        <figure key={`fig-${i}`} className="my-4">
-          <img
-            src={soloImg[2]}
-            alt={soloImg[1] || "Imagem"}
-            loading="lazy"
-            className="max-w-full rounded-lg border border-border bg-card shadow-2xs"
-          />
-          {soloImg[1] && (
-            <figcaption className="mt-1.5 text-xs text-muted-foreground">{soloImg[1]}</figcaption>
-          )}
-        </figure>
-      );
+      const safeSoloSrc = sanitizeSafeImageSrc(soloImg[2]);
+      if (safeSoloSrc) {
+        nodes.push(
+          <figure key={`fig-${i}`} className="my-4">
+            <img
+              src={safeSoloSrc}
+              alt={soloImg[1] || "Imagem"}
+              loading="lazy"
+              className="max-w-full rounded-lg border border-border bg-card shadow-2xs"
+            />
+            {soloImg[1] && (
+              <figcaption className="mt-1.5 text-xs text-muted-foreground">{soloImg[1]}</figcaption>
+            )}
+          </figure>
+        );
+      }
       i += 1;
       continue;
     }

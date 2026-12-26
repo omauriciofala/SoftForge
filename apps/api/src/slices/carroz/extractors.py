@@ -1666,7 +1666,9 @@ def parse_vehicles_from_xml_feed(
 ) -> tuple[ExtractedStoreMetadata, list[ExtractedVehicleItem]]:
     """Extrai catálogo e metadados opcionais da loja a partir de feed XML automotivo."""
     clean_xml = (xml_text or "").lstrip("\ufeff \t\r\n")
-    if _XML_UNSAFE_RE.search(clean_xml[:16_000]):
+    if len(clean_xml) > 15_000_000:
+        raise FeedExtractionError("Feed XML excede o tamanho máximo permitido (15 MB).")
+    if _XML_UNSAFE_RE.search(clean_xml):
         raise FeedExtractionError("XML rejeitado pela política de segurança (DOCTYPE/ENTITY não permitido).")
     try:
         root = ET.fromstring(clean_xml)

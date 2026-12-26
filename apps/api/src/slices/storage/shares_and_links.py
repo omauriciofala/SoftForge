@@ -588,7 +588,7 @@ async def render_public_short_share(
         is_valid = bool(password and _hash_share_password(password) == link.password_hash)
         if not is_valid:
             err_html = '<div class="err">Senha incorreta. Tente novamente.</div>' if password is not None else ""
-            safe_tok = html.escape(clean_token, quote=True)
+            safe_tok = html.escape(str(link.token), quote=True)
             form_html = f"""
             <div class="card">
               <div class="hdr">
