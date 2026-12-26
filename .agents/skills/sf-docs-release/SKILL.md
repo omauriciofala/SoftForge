@@ -19,10 +19,15 @@ Em `staging/docs-release/<versão>/`:
 - `PROMPT.md` — roteiro do subagente com slugs candidatos e instruções MCP.
 - `candidatos.md` — lista detalhada por página.
 
+As candidatas saem das tarefas da release e dos arquivos alterados entre as tags (regras em `PATH_PAGE_RULES`,
+mais as páginas alteradas no seed do manual). São um ponto de partida: confira o `diff_stat` por outras páginas.
+
 Se o manifest não existir, gere-o:
 ```bash
 python3 scripts/sf-docs-release.py prepare --version <vX.Y.Z> --with-task
 ```
+
+`--with-task` mantém **uma** tarefa expressa por versão: rodar de novo reaproveita a existente (`doc_task_code` no manifest).
 
 ## 3. Procedimento
 
@@ -41,6 +46,7 @@ python3 scripts/sf-docs-release.py prepare --version <vX.Y.Z> --with-task
    ```bash
    python3 scripts/sf-docs-release.py apply --version <vX.Y.Z>
    ```
+   Entrega e conclui a tarefa vinculada, usando o commit da tag como referência. Rode só depois da revisão.
 
 ## 4. Guardrails
 

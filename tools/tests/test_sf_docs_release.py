@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 from pathlib import Path
 
 import pytest
@@ -73,3 +74,76 @@ def test_build_manifest_empty(mod) -> None:
 
 def test_selftest_subcommand(mod) -> None:
     assert mod.main(["selftest"]) == 0
+
+
+class _FakeCli:
+    """Simula o DevTasks e o git, registrando os subcomandos chamados."""
+
+    def __init__(self) -> None:
+        self.tasks: list[dict] = []
+        self.calls: list[list[str]] = []
+
+    def __call__(self, cmd: list[str]) -> tuple[int, str, str]:
+        if cmd[0] == "git":
+            return 0, "abc1234" if "rev-parse" in cmd else "", ""
+        args = cmd[2:]
+        self.calls.append(args)
+        if args[0] == "list":
+            return 0, json.dumps({"tasks": self.tasks}), ""
+        if args[0] == "create":
+            assert args[args.index("--initial-status") + 1] in ("draft", "new")
+            self.tasks.append({"code": "DOC-222", "title": args[args.index("--title") + 1], "status": "new"})
+            return 0, json.dumps(self.tasks[-1]), ""
+        task = next(t for t in self.tasks if t["code"] == args[1])
+        if args[0] == "submit" and "--commit" not in args:
+            return 1, "", "Informe o dev_commit_sha"
+        task["status"] = {"claim": "in_progress", "submit": "review", "approve": "completed"}.get(
+            args[0], task["status"]
+        )
+        return 0, json.dumps(task), ""
+
+    def count(self, name: str) -> int:
+        return sum(1 for call in self.calls if call[0] == name)
+
+
+@pytest.fixture
+def cli(mod, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> _FakeCli:
+    fake = _FakeCli()
+    monkeypatch.setattr(mod, "_run", fake)
+    monkeypatch.setattr(mod, "STAGING_ROOT", tmp_path)
+    return fake
+
+
+def test_with_task_creates_single_task_and_apply_completes(mod, cli: _FakeCli, tmp_path: Path) -> None:
+    manifest_path = tmp_path / "v1.2.3" / "manifest.json"
+    prepare = ["prepare", "--version", "v1.2.3"]
+
+    assert mod.main([*prepare, "--with-task"]) == 0
+    assert json.loads(manifest_path.read_text(encoding="utf-8"))["doc_task_code"] == "DOC-222"
+
+    assert mod.main(prepare) == 0  # sem --with-task também preserva o vínculo
+    assert json.loads(manifest_path.read_text(encoding="utf-8"))["doc_task_code"] == "DOC-222"
+
+    manifest_path.unlink()  # manifest perdido: reaproveita pelo título
+    assert mod.main([*prepare, "--with-task"]) == 0
+    assert json.loads(manifest_path.read_text(encoding="utf-8"))["doc_task_code"] == "DOC-222"
+    assert cli.count("create") == 1
+
+    assert mod.main(["apply", "--version", "v1.2.3"]) == 0
+    assert cli.tasks[0]["status"] == "completed"
+    assert mod.main(["apply", "--version", "v1.2.3"]) == 0
+    assert (cli.count("submit"), cli.count("approve")) == (1, 1)
+
+
+def test_prepare_without_flag_does_not_create_task(mod, cli: _FakeCli) -> None:
+    assert mod.main(["prepare", "--version", "v1.2.3"]) == 0
+    assert mod.main(["prepare", "--version", "v1.2.3", "--with-task", "--dry-run"]) == 0
+    assert cli.count("create") == 0
+
+
+def test_seed_change_points_only_to_changed_page(mod) -> None:
+    catalog = mod.load_chapter_catalog()
+    before = json.dumps({"pages": [{"slug": "inicio-rapido", "content_md": "a"}, {"slug": "rate-limiting"}]})
+    after = json.dumps({"pages": [{"slug": "inicio-rapido", "content_md": "b"}, {"slug": "rate-limiting"}]})
+    assert [c["slug"] for c in mod.map_seed_changes(before, after, catalog)] == ["inicio-rapido"]
+    assert mod.map_seed_changes("", after, catalog) == []
