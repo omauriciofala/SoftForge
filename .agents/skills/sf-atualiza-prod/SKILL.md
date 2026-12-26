@@ -5,7 +5,7 @@ description: Fluxo oficial de promoção Dev-First do SoftForge (sf.redepronta.c
 
 # Skill: `/sf-atualiza-prod` — Promoção Oficial Unificada do SoftForge
 
-Comando canônico do **próprio projeto** para promover `dev` → produção de `sf.redepronta.com` **e** dos frontends satélites 2ª geração declarados em [`deploy/satellites.json`](file:///var/www/dev2-sf.redepronta.com/deploy/satellites.json) (como `carroz.redepronta.com`). O script é **self-contained** (sem dependência da lógica multi-domínio do CoreDebian) e reside em `scripts/sf-atualiza-prod.sh`.
+Comando canônico do **próprio projeto** para promover `dev` → produção de `sf.redepronta.com` **e** dos frontends satélites 2ª geração declarados em [`deploy/satellites.json`](../../../deploy/satellites.json) (como `carroz.redepronta.com`). O script é **self-contained** (sem dependência de scripts multi-domínio do host) e reside em `scripts/sf-atualiza-prod.sh`.
 
 > **Regra de Ouro (`Dev-First`):** todo trabalho permanece em `dev`. Produção **nunca** é
 > editada à mão. A promoção só ocorre quando o operador enviar explicitamente
@@ -14,15 +14,15 @@ Comando canônico do **próprio projeto** para promover `dev` → produção de 
 ## 1. Quando usar
 
 - **Somente** quando o operador enviar o comando **`/sf-atualiza-prod`**.
-- Cobre `sf.redepronta.com` + todos os frontends satélites 2ª geração listados em `deploy/satellites.json`. Projetos legados congelados permanecem usando o `/atualizar-produção` do CoreDebian.
+- Cobre `sf.redepronta.com` + todos os frontends satélites 2ª geração listados em `deploy/satellites.json`. Projetos legados congelados usam o fluxo de promoção próprio do host (ver `AGENTS.local.md`).
 
 ## 2. Pré-condições obrigatórias
 
 1. **`dev` limpo (`Git Clean`):** todas as mudanças validadas commitadas em
-   `/var/www/dev2-sf.redepronta.com` (branch `dev`) e nos repositórios `dev_path` de todos os satélites em `deploy/satellites.json`.
+   no clone de desenvolvimento (branch `dev`) e nos repositórios `dev_path` de todos os satélites em `deploy/satellites.json`.
 2. **`5. Homologação` populada:** as entregas descritas na seção
    `## 🚧 [Em Homologação — DEV]` de
-   `/home/mol/Obsidian/Cerebro/5. Agêntico/Projetos/<dominio>/Change-log.md`.
+   `Change-log.md` na documentação do projeto (ver `AGENTS.local.md`).
 3. **Guardrails verdes** em `dev`: `./tools/sf-cli/target/release/sf audit-design`,
    `python3 tools/scripts/verify.py` e `verify_cmd` de cada satélite alterado.
 
@@ -30,13 +30,13 @@ Comando canônico do **próprio projeto** para promover `dev` → produção de 
 
 1. **Simular (`--dry-run`):**
    ```bash
-   /var/www/dev2-sf.redepronta.com/scripts/sf-atualiza-prod.sh --dry-run
+   scripts/sf-atualiza-prod.sh --dry-run
    ```
    Detecta diff inteligente por produto (`sf.redepronta.com` e satélites), lista o `rsync` dev→prod e verifica drift de composição em `postgres`/`redis`.
 
 2. **Promover (incrementa apenas o patch `.x` de cada produto alterado):**
    ```bash
-   /var/www/dev2-sf.redepronta.com/scripts/sf-atualiza-prod.sh
+   scripts/sf-atualiza-prod.sh
    ```
 
 3. **Janela de manutenção de dados (`--allow-data-recreate`):** use **exclusivamente**
@@ -47,14 +47,14 @@ Comando canônico do **próprio projeto** para promover `dev` → produção de 
 ## 4. Comportamento (Promoção Inteligente por Diff)
 
 - **Escopo por diff:**
-  - Só `dev2-sf` mudou → promove apenas `sf.redepronta.com` (patch `vX.Y.z`).
+  - Só o núcleo mudou → promove apenas `sf.redepronta.com` (patch `vX.Y.z`).
   - Só satélite mudou → roda `verify_cmd`/`build` do satélite, sincroniza `dist/` para produção, publica tag própria (`v1.0.x`), valida healthcheck HTTP, executa `promote-release` e atualiza `Change-log.md` do satélite **sem reiniciar API/Worker/Postgres/Redis**.
   - Ambos mudaram → promove `sf.redepronta.com` e os satélites alterados na mesma janela, cada um com SemVer e `Change-log.md` próprios.
 - **Proteção da camada de dados:** em promoções rotineiras, `softforge-prod-postgres` e
   `softforge-prod-redis` são preservados (`--no-recreate`); redes declaradas faltantes são
   conectadas a quente via `docker network connect`. Apenas `api`, `worker` e
-  `whatsapp-gateway` são recriados (`--no-deps`) quando `dev2-sf` tem alterações.
-- **Disponibilidade:** a API em produção opera em réplica única no `agy1`. **Nunca** declare
+  `whatsapp-gateway` são recriados (`--no-deps`) quando o núcleo tem alterações.
+- **Disponibilidade:** a API em produção opera em réplica única. **Nunca** declare
   "zero downtime". Promoções rotineiras de `sf.redepronta.com`: *sem recriação dos serviços de dados, com breve indisponibilidade apenas na troca do container da API e migrações*. Com `--allow-data-recreate`: *janela de manutenção de dados*. Promoção exclusiva de satélite SPA estático: *sem reinicialização da API*.
 
 ## 5. Resposta obrigatória no chat
@@ -106,9 +106,6 @@ script) e agrupe em **um subbloco por produto/domínio promovido**:
 - Resumo funcional curto 1...
 ```
 
-## 6. Relação com o CoreDebian
+## 6. Utilitários do Host
 
-- O branch `softforge` do `/home/mol/Dev/CoreDebian/scripts/host/atualizar-producao.sh` permanece
-  **intocado** como rollback, mas não é mais o caminho oficial do projeto.
-- Utilitários compartilhados (`db-backup.sh`, `sync-obsidian.sh`,
-  `apply-container-limits.sh`) são chamados por caminho absoluto, sem modificação.
+- Backup canônico, sincronização da documentação e limites de containers são utilitários do host, chamados pelo script por caminho configurável (`DB_BACKUP_SCRIPT`, `SYNC_OBSIDIAN_SCRIPT`, `APPLY_CONTAINER_LIMITS`). Os caminhos reais ficam no `AGENTS.local.md`.

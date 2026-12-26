@@ -44,7 +44,7 @@ python3 scripts/sf-docs-release.py prepare --version <vX.Y.Z> --with-task
 
 ## 4. Guardrails
 
-- **Nunca** tocar código de produção (`/var/www/sf.redepronta.com`) nem alterar `verify.py`.
+- **Nunca** tocar código de produção (clone da branch `main`) nem alterar `verify.py`.
 - **Nunca** recriar diretórios VitePress (`docs/`) nem traduções `docs/en/`.
 - Se nenhuma página mudou de estado permanente, apenas encerre a tarefa informando que não houve impacto no estado permanente.
 
