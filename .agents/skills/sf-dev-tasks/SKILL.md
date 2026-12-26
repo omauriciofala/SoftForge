@@ -15,7 +15,7 @@ description: "Gerencia tarefas autônomas de desenvolvimento criadas e executada
 1. **Momento 1 (Definição): `1. Aberta` (`draft` / `new`) → `2. Entrevista` (`interview`) → `3. Plano` (`planned`):**
    - Agentes/MCP/CLI criam tarefa-raiz em `1. Aberta · Rascunho` (`draft`, padrão) aguardando confirmação humana; o modal UI (`Nova Tarefa`) salva direto como confirmada em `1. Aberta` (`new`).
    - Apenas tarefas confirmadas (`new`) iniciam `2. Entrevista` (`interview`); `plan_dev_task` fecha o contrato obrigatório (`plan_markdown`, `target_files`, `acceptance_criteria`, `verification_command`) exclusivamente a partir de `interview` (ou em revisão de `planned`/`review`/`blocked`).
-   - O `dev_tasks.py plan` move para `3. Plano` (`planned`) e espelha automaticamente `Planos/YYYY-MM-DD - [XXX-XXX] <Título>.md` no Obsidian. Para ajustes no plano após entrevista, `reopen-interview` retorna de `planned` para `interview` preservando o plano.
+   - O `dev_tasks.py plan` move para `3. Plano` (`planned`) e espelha automaticamente `Planos/YYYY-MM-DD - [XXX-XXX] <Título>.md` na documentação do projeto. Para ajustes no plano após entrevista, `reopen-interview` retorna de `planned` para `interview` preservando o plano.
    - **O turno encerra em `3. Plano`.** É proibido codificar sem o comando explícito `executar XXX-XXX`.
 2. **Momento 2 (Execução & Entrega): `4. Em Execução` (`in_progress`) → `5. Homologação` (`review`) → `6. Concluída` (`completed`):**
    - Ao receber `executar XXX-XXX`, o agente executa `dev_tasks.py claim XXX-XXX --agent <agente>` (rejeitado pela API em `draft`, `new` e `interview`), criando `/run/user/1001/softforge-active-tasks/XXX-XXX.json`.
@@ -30,7 +30,7 @@ description: "Gerencia tarefas autônomas de desenvolvimento criadas e executada
 Ao finalizar `dev_tasks.py submit` com sucesso, responda de forma enxuta com metadados de
 homologação e o bloco **`### O que foi implementado`** contendo **2 a 5 bullets curtos em
 linguagem funcional/de negócio** (sem lista de arquivos, símbolos ou saída de testes — esses
-ficam registrados no relatório automático em `Relatórios/` no Obsidian):
+ficam registrados no relatório automático em `Relatórios/` na documentação do projeto):
 
 ```markdown
 **Entrega em Homologação concluída!**
@@ -56,7 +56,7 @@ ficam registrados no relatório automático em `Relatórios/` no Obsidian):
 - **Controlador Único (`softforge-prod-api` & `https://sf.redepronta.com/api/v1/mcp`):** `python3 tools/scripts/dev_tasks.py`, o barramento global `tools/bridges/sf-mcp.py` e a ponte PTY (`tools/bridges/sf-pty-bridge.py`) operam exclusivamente contra **Produção** (`softforge-prod-api` / `https://sf.redepronta.com/api/v1/mcp`), sem fallback silencioso para `softforge-dev-api` (`ADR-0012`).
 - **Bloqueio Técnico em Desenvolvimento (`HTTP 403`):** `create_dev_task` rejeita com `HTTP 403` qualquer criação fora de `ENVIRONMENT=production` e `TESTING=1` (`pytest`). Use `--env dev` apenas em testes automatizados.
 - **Camada 1 (API/CLI):** Raiz cria apenas em `draft`/`new`; `start_interview` exige `new`; `plan` exige `interview` (sem atalho direto de `draft`/`new`); `claim` rejeita `draft`/`new`/`interview`; `PATCH` bloqueia mutação livre de `status`; `submit` exige guardrail `0` + 100% das subtarefas concluídas + `dev_commit_sha`.
-- **Camada 2 (`PreToolUse` `safety-gate.py`):** Bloqueia edição/escrita em `/var/www/dev2-sf.redepronta.com/` sem marcador ativo `XXX-XXX.json` em `/run/user/1001/softforge-active-tasks/` (gerenciado por `dev_tasks.py` e `sf-mcp.py`).
+- **Camada 2 (gate `PreToolUse` do agente):** Bloqueia edição no clone de desenvolvimento sem marcador ativo `XXX-XXX.json` de tarefa (gerenciado por `dev_tasks.py` e `sf-mcp.py`; caminhos no `AGENTS.local.md`).
 - **Camada 3 (Git hook `.git/hooks/commit-msg`):** Exige `(XXX-XXX)` ativo em `in_progress` na mensagem de commit.
 
 ---
@@ -75,7 +75,7 @@ python3 tools/scripts/dev_tasks.py solicitation convert SOL-0001 --mode express 
 python3 tools/scripts/dev_tasks.py create --project "rdo" --mode express --slice "rdo" --task-type "bugfix" --title "Ajuste pontual"
 python3 tools/scripts/dev_tasks.py escalate XXX-XXX --reason "Exige migration de banco"
 
-# Momento 1 — Criar rascunho em 1. Aberta, confirmar, iniciar 2. Entrevista e fechar 3. Plano (espelha Planos/ no Obsidian)
+# Momento 1 — Criar rascunho em 1. Aberta, confirmar, iniciar 2. Entrevista e fechar 3. Plano (espelha Planos/ na documentação)
 python3 tools/scripts/dev_tasks.py create --slice "dev_tasks" --task-type "feature" --priority "high" --title "Título"
 python3 tools/scripts/dev_tasks.py confirm XXX-XXX --author "Operador"
 python3 tools/scripts/dev_tasks.py interview XXX-XXX

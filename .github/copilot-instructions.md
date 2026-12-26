@@ -5,7 +5,7 @@
 
 Ao gerar código ou sugerir alterações neste repositório, o GitHub Copilot deve seguir estritamente:
 
-0. **Fluxo Dev-First e `dev_tasks.py`:** siga [`AGENTS.md` §1](../AGENTS.md) (desenvolvimento só em `/var/www/dev2-sf.redepronta.com`, branch `dev`; promoção apenas via `/sf-atualiza-prod`).
+0. **Fluxo Dev-First e `dev_tasks.py`:** siga [`AGENTS.md` §1](../AGENTS.md) (desenvolvimento só na branch `dev`; promoção apenas via `/sf-atualiza-prod`; detalhes do host em `AGENTS.local.md`, se existir).
 
 1. **Princípios de Andrej Karpathy:**
    - **Think Before Coding:** Entenda os modelos de dados e schemas antes de sugerir código. Exponha trade-offs e pergunte em caso de ambiguidade.
