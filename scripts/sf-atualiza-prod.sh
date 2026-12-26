@@ -406,9 +406,10 @@ compute_target_version() {
 
 SF_RSYNC_EXCLUDES=(
   "--exclude=.git"
+  "--include=.env*.example"
   "--exclude=.env*"
   "--exclude=*.bak*"
-  "--exclude=AGENTS.md"
+  "--exclude=*.local.md"
   "--exclude=__pycache__/"
   "--exclude=.venv/"
   "--exclude=data/"
