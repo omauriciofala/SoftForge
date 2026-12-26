@@ -204,7 +204,7 @@ describe("DevTaskWhatsAppGroupsModal e SliceSettingsDrawer de Tarefas de IA", ()
 
     const jidInput = await screen.findByTestId("wa-group-jid-input");
     const nameInput = await screen.findByTestId("wa-group-name-input");
-    await user.type(jidInput, "120363433607041146@g.us");
+    await user.type(jidInput, "120363000000000101@g.us");
     await user.type(nameInput, "Grupo Operação");
 
     await user.click(screen.getByTestId("wa-groups-save-btn"));
@@ -214,13 +214,13 @@ describe("DevTaskWhatsAppGroupsModal e SliceSettingsDrawer de Tarefas de IA", ()
         "/api/v1/workspaces/ws-dt-wa-1/dev-tasks/whatsapp-groups",
         expect.objectContaining({
           instance_id: "inst-1",
-          group_jid: "120363433607041146@g.us",
+          group_jid: "120363000000000101@g.us",
           group_name: "Grupo Operação",
         })
       );
     });
 
-    const card = await screen.findByTestId("wa-group-card-120363433607041146@g.us");
+    const card = await screen.findByTestId("wa-group-card-120363000000000101@g.us");
     expect(card).toHaveTextContent("Grupo Operação");
 
     await user.click(screen.getByTestId("wa-group-test-btn-grp-1"));

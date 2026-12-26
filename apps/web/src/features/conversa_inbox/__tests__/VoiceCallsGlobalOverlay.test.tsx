@@ -182,7 +182,7 @@ describe("VoiceCallsGlobalOverlay, PreCallPopover & WhatsAppInstanceSettingsModa
       data: {
         gateway_reachable: true,
         webrtc_udp_port: 34790,
-        webrtc_public_ips: ["212.56.43.46"],
+        webrtc_public_ips: ["203.0.113.10"],
         stun_urls: ["stun:stun.l.google.com:19302"],
         udp_configured: true,
         public_ip_configured: true,
@@ -227,7 +227,7 @@ describe("VoiceCallsGlobalOverlay, PreCallPopover & WhatsAppInstanceSettingsModa
       data: {
         gateway_reachable: true,
         webrtc_udp_port: 34790,
-        webrtc_public_ips: ["212.56.43.46"],
+        webrtc_public_ips: ["203.0.113.10"],
         stun_urls: [],
         udp_configured: true,
         public_ip_configured: true,

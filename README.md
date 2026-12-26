@@ -102,4 +102,4 @@ python3 tools/scripts/prune_slices.py --minimal --dry-run
 
 ## 📜 Licença
 Distribuído sob a licença [MIT](LICENSE).  
-Repositório Privado Oficial: **`git@github.com:omauriciofala/sf.redepronta.com.git`**
+Repositório Oficial: **`https://github.com/omauriciofala/SoftForge`** (`git@github.com:omauriciofala/SoftForge.git`)

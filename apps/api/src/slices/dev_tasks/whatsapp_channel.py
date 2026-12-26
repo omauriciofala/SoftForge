@@ -100,7 +100,7 @@ def normalize_group_jid(raw: str) -> str:
     cleaned = (raw or "").strip().lower()
     if not cleaned.endswith("@g.us") or len(cleaned) <= len("@g.us") + 3:
         raise AppException(
-            message="Informe um JID de grupo WhatsApp válido terminado em '@g.us' (ex.: 120363433607041146@g.us).",
+            message="Informe um JID de grupo WhatsApp válido terminado em '@g.us' (ex.: 120363000000000101@g.us).",
             status_code=422,
         )
     return cleaned

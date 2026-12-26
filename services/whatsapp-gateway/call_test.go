@@ -308,7 +308,7 @@ func TestHandleCallsDiagnostics(t *testing.T) {
 	srv := &GatewayServer{
 		config: Config{
 			WebRTCUDPPort:   34790,
-			WebRTCPublicIPs: []string{"212.56.43.46"},
+			WebRTCPublicIPs: []string{"203.0.113.10"},
 			WebRTCSTUNURLs:  []string{"stun:stun.l.google.com:19302"},
 		},
 	}

@@ -122,7 +122,7 @@ async def test_whatsapp_groups_crud_validation_rbac_and_tenant_isolation(
         f"/api/v1/workspaces/{ws_a}/dev-tasks/whatsapp-groups",
         json={
             "instance_id": inst["id"],
-            "group_jid": "120363433607041146@g.us",
+            "group_jid": "120363000000000101@g.us",
             "group_name": "Operação Agêntico",
             "allowed_sender_phones": ["+55 (11) 98888-7777"],
             "memory_window_size": 15,
@@ -131,7 +131,7 @@ async def test_whatsapp_groups_crud_validation_rbac_and_tenant_isolation(
     )
     assert create_res.status_code == 201
     created = create_res.json()
-    assert created["group_jid"] == "120363433607041146@g.us"
+    assert created["group_jid"] == "120363000000000101@g.us"
     assert created["notify_events"] == list(DEV_TASK_WA_DEFAULT_EVENTS)
     assert created["allowed_sender_phones"] == ["5511988887777"]
     assert created["instance_enable_agentic"] is True
@@ -139,7 +139,7 @@ async def test_whatsapp_groups_crud_validation_rbac_and_tenant_isolation(
     # Duplicidade -> 409
     dup_res = await client.post(
         f"/api/v1/workspaces/{ws_a}/dev-tasks/whatsapp-groups",
-        json={"instance_id": inst["id"], "group_jid": "120363433607041146@g.us"},
+        json={"instance_id": inst["id"], "group_jid": "120363000000000101@g.us"},
         headers=headers_a,
     )
     assert dup_res.status_code == 409
@@ -264,7 +264,7 @@ async def test_inbound_antilooop_from_me_whitelist_audio_reply_and_two_step_conf
         f"/api/v1/workspaces/{ws_id}/dev-tasks/whatsapp-groups",
         json={
             "instance_id": inst["id"],
-            "group_jid": "120363433607041146@g.us",
+            "group_jid": "120363000000000101@g.us",
             "group_name": "Grupo Operação",
             "allowed_sender_phones": ["5511977776666"],
         },
@@ -315,7 +315,7 @@ async def test_inbound_antilooop_from_me_whitelist_audio_reply_and_two_step_conf
         db_session,
         workspace_id=ws_uuid,
         instance_id=inst_uuid,
-        group_jid="120363433607041146@g.us",
+        group_jid="120363000000000101@g.us",
         payload={
             "external_id": "bot_notif_1",
             "is_from_me": True,
@@ -330,7 +330,7 @@ async def test_inbound_antilooop_from_me_whitelist_audio_reply_and_two_step_conf
         db_session,
         workspace_id=ws_uuid,
         instance_id=inst_uuid,
-        group_jid="120363433607041146@g.us",
+        group_jid="120363000000000101@g.us",
         payload={
             "external_id": "in_unauth_1",
             "is_from_me": False,
@@ -403,7 +403,7 @@ async def test_inbound_antilooop_from_me_whitelist_audio_reply_and_two_step_conf
         db_session,
         workspace_id=ws_uuid,
         instance_id=inst_uuid,
-        group_jid="120363433607041146@g.us",
+        group_jid="120363000000000101@g.us",
         payload={
             "external_id": "in_audio_owner_1",
             "is_from_me": True,
@@ -430,7 +430,7 @@ async def test_inbound_antilooop_from_me_whitelist_audio_reply_and_two_step_conf
         db_session,
         workspace_id=ws_uuid,
         instance_id=inst_uuid,
-        group_jid="120363433607041146@g.us",
+        group_jid="120363000000000101@g.us",
         payload={
             "external_id": "in_reply_exec_1",
             "is_from_me": False,
@@ -451,7 +451,7 @@ async def test_inbound_antilooop_from_me_whitelist_audio_reply_and_two_step_conf
         db_session,
         workspace_id=ws_uuid,
         instance_id=inst_uuid,
-        group_jid="120363433607041146@g.us",
+        group_jid="120363000000000101@g.us",
         payload={
             "external_id": "in_confirm_exec_2",
             "is_from_me": False,
