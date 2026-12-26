@@ -91,7 +91,7 @@ Use em regras de negócio críticas, cálculos, parsers, APIs e correções de r
 
 ---
 
-## 5. Como Executar os Testes (Servidor `agy1` e Ambientes Locais)
+## 5. Como Executar os Testes (Sandbox e Ambientes Locais)
 
 ```bash
 # Testar uma fatia específica rapidamente no sandbox Postgres:

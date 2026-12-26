@@ -7,14 +7,14 @@
 
 ---
 
-## 0. Fluxo Obrigatório no Servidor `agy1`
+## 0. Fluxo Obrigatório
 
-O fluxo completo (Dev-First, pipeline de 6 estágios do `dev_tasks.py`, trava em 3 camadas e Obsidian) está em **[`AGENTS.md` §1](AGENTS.md)**. Leia antes de qualquer alteração. Resumo:
+O fluxo completo (Dev-First, pipeline de 6 estágios do `dev_tasks.py` e trava determinística) está em **[`AGENTS.md` §1](AGENTS.md)**. Se existir `CLAUDE.local.md` ou `AGENTS.local.md` (fora do Git), eles descrevem o ambiente do host e prevalecem. Leia antes de qualquer alteração. Resumo:
 
-1. **Dev-First:** trabalhe só em `/var/www/dev2-sf.redepronta.com` (branch `dev`); nunca edite produção nem incremente versão. Promoção apenas via `/sf-atualiza-prod`.
+1. **Dev-First:** trabalhe só no clone de desenvolvimento (branch `dev`); nunca edite produção nem incremente versão. Promoção apenas via `/sf-atualiza-prod`.
 2. **Solicitações & Duas Vias (`ADR-0025`):** demandas entram como **Solicitações** (`/ia/solicitacoes`, `SOL-XXXX`) vinculadas a um **Projeto**. Ao virar Tarefa (`/ia/tarefas`): **Via Expressa** (`--mode express`, escopo pequeno/óbvio: `create` → `claim` → implementar → commit `(<CODIGO>)` → `submit`, com `escalate` se crescer) ou **Via Completa** (`--mode full`: `create` → `confirm` → `interview` → `plan` sem editar código; após `executar <CODIGO>`, `claim` → implementar → commit `(<CODIGO>)` → `submit`).
 3. **Etapas visuais:** 3 a 7 etapas em PT-BR com `TodoWrite` (ou `TaskCreate`/`TaskUpdate`), fallback silencioso.
-4. **Obsidian:** `5. Agêntico/Projetos/sf.redepronta.com/` (`Planos/`, `Relatórios/`, `Change-log.md`) e `/home/mol/Dev/CoreDebian/scripts/host/sync-obsidian.sh` ao finalizar.
+4. **Documentação do projeto:** `Planos/`, `Relatórios/` e `Change-log.md` na pasta indicada no `AGENTS.local.md`.
 5. **Git Clean:** `git commit` + `git push origin dev` com `git status` limpo.
 
 ---
@@ -74,7 +74,7 @@ Every change in SoftForge must adhere to these 4 principles:
   cd apps/web && npm test
   cd apps/web && npm run build
   ```
-- **Run Unified Quality Gate (All-in-one — delegates backend to `softforge-dev-api` automatically on `agy1`):**
+- **Run Unified Quality Gate (All-in-one — delegates backend to the dev API container when available):**
   ```bash
   ./tools/sf-cli/target/release/sf audit-design
   python3 tools/scripts/verify.py
@@ -94,6 +94,6 @@ Every change in SoftForge must adhere to these 4 principles:
 - **OpenAPI 3.1 Contracts:** Pydantic schemas in `schemas.py` dictate the contract. The web frontend strictly consumes these contracts.
 - **ORM / DTO Separation:** SQLAlchemy models (`models.py`) inherit from `src.core.database.Base`. Pydantic models (`schemas.py`) handle serialization. Never expose raw ORM models directly without validation.
 - **Multi-Tenancy & RBAC:** Every workspace-scoped query and endpoint must be secured by `workspace_id` and `require_workspace_role(...)`.
-- **Documentation-First (estado permanente):** The permanent Developer Manual (`/developers`, book `manual-do-desenvolvedor`, 100% PT-BR) lives natively in the Docs App (PostgreSQL + versioned revisions; VitePress and `docs/en/` were retired). Update pages via `/doc/manual-dev` or MCP `upsert_docs_page` **only when the permanent state changes** — new vertical slice, altered contract/OpenAPI, architecture/deploy/topology, or user-visible UX. Internal refactors, CSS, bugfixes, and performance work require no chapter; change history belongs in the Obsidian `Change-log.md`, not the manual. Manual chapters are reviewed per release **after** promotion by the `/sf-docs-release` subagent (manifest from `scripts/sf-docs-release.py prepare`).
+- **Documentation-First (estado permanente):** The permanent Developer Manual (`/developers`, book `manual-do-desenvolvedor`, 100% PT-BR) lives natively in the Docs App (PostgreSQL + versioned revisions; VitePress and `docs/en/` were retired). Update pages via `/doc/manual-dev` or MCP `upsert_docs_page` **only when the permanent state changes** — new vertical slice, altered contract/OpenAPI, architecture/deploy/topology, or user-visible UX. Internal refactors, CSS, bugfixes, and performance work require no chapter; change history belongs in the project `Change-log.md`, not the manual. Manual chapters are reviewed per release **after** promotion by the `/sf-docs-release` subagent (manifest from `scripts/sf-docs-release.py prepare`).
 - **File Locking Protocol (Multi-Agents):** Always check and acquire lock in `.locks/<normalized>.lock` before editing any file. Never hold more than 1 lock simultaneously. Release immediately upon finishing or aborting. Stale timeout is 10 minutes (600s). See `.agents/rules/file-locking.md`.
 - **Upstream Template × Downstream Product:** Routers/models are auto-discovered (`src/core/discovery.py`); never register routers in `main.py`. In SoftForge itself use `src/slices/` + `alembic/versions/`; in a product repo use `src/app_slices/` (`slice_scaffold.py --app`) + `alembic/versions_app/` (`migrate.py makemigrations ... --app`) and never edit framework paths. Always `alembic upgrade heads`. See the corresponding chapter in the Developer Manual (`/developers`).

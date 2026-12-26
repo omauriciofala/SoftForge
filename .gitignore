@@ -91,3 +91,7 @@ staging/*
 target/
 !apps/api/src/core/bin/
 !apps/api/src/core/bin/libsf_accel.so
+
+# Instruções locais de agentes (governança do host, fora do Git)
+AGENTS.local.md
+CLAUDE.local.md
