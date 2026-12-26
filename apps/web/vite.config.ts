@@ -182,7 +182,8 @@ export default defineConfig(({ mode }) => {
     },
     server: {
       port: 5173,
-      host: "0.0.0.0",
+      // Só loopback por padrão; o container de dev expõe com `--host 0.0.0.0` (Dockerfile).
+      host: "127.0.0.1",
       // Em dev no agy1 o acesso chega via nginx (Traefik -> nginx -> web:5173)
       // com o Host do dominio publico; o Vite bloqueia Host desconhecido por
       // padrao (403). Listar explicitamente os hosts validos de dev.

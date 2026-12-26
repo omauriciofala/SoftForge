@@ -93,6 +93,12 @@ if (
   }
 }
 
+// happy-dom não implementa confirm/print, e vi.spyOn (Vitest 4) exige uma função existente.
+if (typeof window !== "undefined") {
+  window.confirm ??= () => false;
+  window.print ??= () => undefined;
+}
+
 afterEach(() => {
   cleanup();
   localStorage.clear();
