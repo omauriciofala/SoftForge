@@ -20,7 +20,7 @@ O **SoftForge** é um framework SaaS multi-tenant e fábrica modular de software
 
 ---
 
-## 🛰️ Arquitetura 2ª Geração (API Headless + Frontends Independentes)
+## 🛰️ Arquitetura: API Headless + Frontends Independentes
 
 O SoftForge também opera como **backend headless** para aplicações com frontend próprio. Cada frontend independente (SPA separada em React, Tailwind ou outra stack) consome as fatias REST/WebSocket expostas em [`apps/api/src/slices/`](apps/api/src/slices/) sobre a mesma camada de autenticação, multi-tenancy (`workspace_id`), RBAC, auditoria, storage e MCP.
 
