@@ -96,7 +96,6 @@
       "health_url": "https://conversa.redepronta.com/",
       "obsidian_project": "conversa.redepronta.com",
       "tag_prefix": "v",
-      "min_version": "v2.0.0",
       "diff_excludes": [
         ".git/",
         ".env*",
@@ -128,7 +127,6 @@
       "health_url": "https://rdo.redepronta.com/",
       "obsidian_project": "rdo.redepronta.com",
       "tag_prefix": "v",
-      "min_version": "v2.0.0",
       "diff_excludes": [
         ".git/",
         ".env*",

@@ -36,7 +36,7 @@ ficam registrados no relatório automático em `Relatórios/` na documentação 
 **Entrega em Homologação concluída!**
 
 - **Tarefa:** `<CODIGO>` — `<Título>`
-- **Commit:** `<hash>` (branch `master` no Core ou `dev` em satélites)
+- **Commit:** `<hash>` (branch `master`)
 - **Homologação:** `https://dev-<dominio>/`
 
 ### O que foi implementado

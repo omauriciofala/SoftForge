@@ -774,6 +774,8 @@ def test_sf_atualiza_prod_core_root_tag_versioning(tmp_path: Path) -> None:
                 "#!/usr/bin/env bash",
                 "set -euo pipefail",
                 _extract_fn("resolve_core_root_tag"),
+                _extract_fn("resolve_root_tag_for_repo"),
+                _extract_fn("read_prod_app_version_with_fallback"),
                 _extract_fn("compute_core_internal_version"),
                 'cmd="$1"; shift; "$cmd" "$@"',
             ]
@@ -790,6 +792,17 @@ def test_sf_atualiza_prod_core_root_tag_versioning(tmp_path: Path) -> None:
     assert _run_fn("compute_core_internal_version", "v2.1", "2.0.22") == "v2.1.1"
     assert _run_fn("compute_core_internal_version", "v2.1", "v2.1.1") == "v2.1.2"
 
+    # Prioridade de read_prod_app_version_with_fallback: .env.prod > tag local pré-prune > Change-log.md > root.0
+    env_file = tmp_path / ".env.prod"
+    changelog = tmp_path / "Change-log.md"
+    fake_prod = tmp_path / "prod_no_git"
+    fake_prod.mkdir()
+    assert _run_fn("read_prod_app_version_with_fallback", str(env_file), str(fake_prod), str(changelog), "v1.0") == "1.0.0"
+    changelog.write_text("---\nversao_atual: v1.0.52\n---\n", encoding="utf-8")
+    assert _run_fn("read_prod_app_version_with_fallback", str(env_file), str(fake_prod), str(changelog), "v1.0") == "1.0.52"
+    env_file.write_text("APP_VERSION=1.0.53\n", encoding="utf-8")
+    assert _run_fn("read_prod_app_version_with_fallback", str(env_file), str(fake_prod), str(changelog), "v1.0") == "1.0.53"
+
     # 1. Teste determinístico via stub git (funciona no container slim e no host)
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
@@ -802,6 +815,7 @@ def test_sf_atualiza_prod_core_root_tag_versioning(tmp_path: Path) -> None:
     env_stub = os.environ.copy()
     env_stub["PATH"] = f"{bin_dir}:{env_stub.get('PATH', '')}"
     assert _run_fn("resolve_core_root_tag", str(tmp_path), env=env_stub) == "v2.0"
+    assert _run_fn("resolve_root_tag_for_repo", str(tmp_path), "v", env=env_stub) == "v2.0"
 
     # 2. Teste real com git quando disponível no host
     if shutil.which("git"):
