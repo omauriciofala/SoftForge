@@ -4812,7 +4812,7 @@ async def test_conversa_group_send_restrictions_and_realtime_webhook(
             return httpx.Response(
                 200,
                 json={
-                    "jid": "120363420947227490@g.us",
+                    "jid": "120363000000000102@g.us",
                     "subject": "AVISOS - 2 LGND MA",
                     "participant_count": 2,
                     "is_announce": gw_state["is_announce"],
@@ -4886,7 +4886,7 @@ async def test_conversa_group_send_restrictions_and_realtime_webhook(
     grp_resp = await client.post(
         f"/api/v1/workspaces/{ws_id}/conversa/groups",
         json={
-            "group_jid": "120363420947227490@g.us",
+            "group_jid": "120363000000000102@g.us",
             "instance_name": "M&M Representacoes",
             "subject": "AVISOS - 2 LGND MA",
             "participant_count": 2,
@@ -4939,7 +4939,7 @@ async def test_conversa_group_send_restrictions_and_realtime_webhook(
                 "event": "whatsapp.group.updated",
                 "payload": {
                     "instance_id": inst_id,
-                    "group_jid": "120363420947227490@g.us",
+                    "group_jid": "120363000000000102@g.us",
                     "subject": "AVISOS - 2 LGND MA",
                     "participant_count": 2,
                     "is_announce": True,
@@ -4972,7 +4972,7 @@ async def test_conversa_group_send_restrictions_and_realtime_webhook(
             "event": "whatsapp.group.updated",
             "payload": {
                 "instance_id": inst_id,
-                "group_jid": "120363420947227490@g.us",
+                "group_jid": "120363000000000102@g.us",
                 "is_participant": False,
                 "me_is_admin": False,
             },
@@ -4999,7 +4999,7 @@ async def test_conversa_group_send_restrictions_and_realtime_webhook(
             "event": "whatsapp.group.updated",
             "payload": {
                 "instance_id": inst_id,
-                "group_jid": "120363420947227490@g.us",
+                "group_jid": "120363000000000102@g.us",
                 "is_announce": False,
                 "me_is_admin": False,
                 "is_participant": True,

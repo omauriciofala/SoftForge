@@ -41,7 +41,7 @@ services:
         required: false
     environment:
       WEBRTC_UDP_PORT: ${WEBRTC_UDP_PORT:-34790}
-      WEBRTC_PUBLIC_IP: ${WEBRTC_PUBLIC_IP:-212.56.43.46}
+      WEBRTC_PUBLIC_IP: ${WEBRTC_PUBLIC_IP:-}
       WEBRTC_STUN_URLS: ${WEBRTC_STUN_URLS:-stun:stun.l.google.com:19302}
     ports: !override
       - "${WEBRTC_UDP_PORT:-34790}:${WEBRTC_UDP_PORT:-34790}/udp"

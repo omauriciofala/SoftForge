@@ -661,7 +661,7 @@ async def test_voice_calls_diagnostics_healthy_and_warnings(
                 200,
                 json={
                     "webrtc_udp_port": 34790,
-                    "webrtc_public_ips": ["212.56.43.46"],
+                    "webrtc_public_ips": ["203.0.113.10"],
                     "stun_urls": ["stun:stun.l.google.com:19302"],
                     "udp_configured": True,
                     "public_ip_configured": True,
@@ -700,7 +700,7 @@ async def test_voice_calls_diagnostics_healthy_and_warnings(
     assert body["public_ip_configured"] is True
     assert body["voice_ready"] is True
     assert body["webrtc_udp_port"] == 34790
-    assert body["webrtc_public_ips"] == ["212.56.43.46"]
+    assert body["webrtc_public_ips"] == ["203.0.113.10"]
     assert body["warnings"] == []
     assert state["config_pushed"] is True
     assert body["instances"][0]["gateway_voice_enabled"] is True

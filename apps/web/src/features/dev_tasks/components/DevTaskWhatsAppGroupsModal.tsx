@@ -493,7 +493,7 @@ export const DevTaskWhatsAppGroupsModal: React.FC<DevTaskWhatsAppGroupsModalProp
                   value={groupJid}
                   onChange={(e) => setGroupJid(e.target.value)}
                   onClear={() => setGroupJid("")}
-                  placeholder="120363433607041146@g.us"
+                  placeholder="120363000000000101@g.us"
                   data-testid="wa-group-jid-input"
                 />
               </div>
