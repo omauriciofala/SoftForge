@@ -255,7 +255,7 @@ describe("Categorias / Tipos de Rede separadas de Segmentos (/tkt/cat & Drawer)"
     render(<TicketsSegmentosView />);
 
     expect(await screen.findByText("Segmentos Operacionais")).toBeInTheDocument();
-    expect(screen.getByText("B2B Corporativo / Dedicado")).toBeInTheDocument();
+    expect(await screen.findByText("B2B Corporativo / Dedicado")).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: /Novo Segmento/i }));
     const dialog = screen.getByRole("dialog");
