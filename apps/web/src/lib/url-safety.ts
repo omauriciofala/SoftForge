@@ -1,4 +1,12 @@
-const SAFE_DATA_IMAGE_RE = /^data:image\/(?:png|jpe?g|webp|gif);base64,[A-Za-z0-9+/=\s]+$/i;
+const LOCAL_BASE = "https://softforge.invalid";
+const SAFE_IMAGE_MIME_BY_EXT: Record<string, string> = {
+  png: "image/png",
+  jpg: "image/jpg",
+  jpeg: "image/jpeg",
+  webp: "image/webp",
+  gif: "image/gif",
+};
+const DATA_IMAGE_CAPTURE_RE = /^data:image\/(png|jpe?g|webp|gif);base64,([A-Za-z0-9+/=\s]+)$/i;
 
 function hasControlChars(value: string): boolean {
   for (let i = 0; i < value.length; i += 1) {
@@ -47,10 +55,33 @@ export function sanitizeSafeHref(rawUrl?: string | null): string | null {
   if (!rawUrl) return null;
   const trimmed = rawUrl.trim();
   if (!trimmed || hasControlChars(trimmed)) return null;
-  if (trimmed.startsWith("#")) return trimmed;
+  const lower = trimmed.toLowerCase();
+  if (
+    lower.startsWith("javascript:") ||
+    lower.startsWith("vbscript:") ||
+    lower.startsWith("data:") ||
+    lower.startsWith("file:")
+  ) {
+    return null;
+  }
+  if (trimmed.startsWith("#")) {
+    try {
+      const rel = new URL(trimmed, LOCAL_BASE);
+      if (rel.origin !== LOCAL_BASE) return null;
+      return rel.hash || "#";
+    } catch {
+      return null;
+    }
+  }
   if (trimmed.startsWith("/")) {
     if (trimmed.startsWith("//") || trimmed.startsWith("/\\")) return null;
-    return trimmed;
+    try {
+      const rel = new URL(trimmed, LOCAL_BASE);
+      if (rel.origin !== LOCAL_BASE) return null;
+      return `${rel.pathname}${rel.search}${rel.hash}`;
+    } catch {
+      return null;
+    }
   }
   try {
     const parsed = new URL(trimmed);
@@ -80,15 +111,47 @@ export function sanitizeSafeImageSrc(rawUrl?: string | null): string | null {
   if (!rawUrl) return null;
   const trimmed = rawUrl.trim();
   if (!trimmed || hasControlChars(trimmed)) return null;
+  const lower = trimmed.toLowerCase();
+  if (
+    lower.startsWith("javascript:") ||
+    lower.startsWith("vbscript:") ||
+    lower.startsWith("file:")
+  ) {
+    return null;
+  }
   if (trimmed.startsWith("/")) {
     if (trimmed.startsWith("//") || trimmed.startsWith("/\\")) return null;
-    return trimmed;
+    try {
+      const rel = new URL(trimmed, LOCAL_BASE);
+      if (rel.origin !== LOCAL_BASE) return null;
+      return `${rel.pathname}${rel.search}${rel.hash}`;
+    } catch {
+      return null;
+    }
   }
-  if (SAFE_DATA_IMAGE_RE.test(trimmed)) {
-    return trimmed;
+  if (lower.startsWith("data:")) {
+    const match = DATA_IMAGE_CAPTURE_RE.exec(trimmed);
+    if (!match) return null;
+    const mime = SAFE_IMAGE_MIME_BY_EXT[match[1].toLowerCase()];
+    if (!mime) return null;
+    const rawB64 = match[2].replace(/\s+/g, "");
+    if (!rawB64) return null;
+    const safeB64 = encodeURIComponent(rawB64)
+      .replace(/%2B/g, "+")
+      .replace(/%2F/g, "/")
+      .replace(/%3D/g, "=");
+    return `data:${mime};base64,${safeB64}`;
   }
-  if (/^blob:https?:\/\//i.test(trimmed)) {
-    return trimmed;
+  if (lower.startsWith("blob:")) {
+    try {
+      const inner = new URL(trimmed.slice(5));
+      if (inner.protocol === "http:" || inner.protocol === "https:") {
+        return `blob:${inner.toString()}`;
+      }
+    } catch {
+      return null;
+    }
+    return null;
   }
   try {
     const parsed = new URL(trimmed);

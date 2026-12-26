@@ -37,6 +37,7 @@ from src.slices.carroz.extractors import (
     FeedExtractionError,
     WafBlockedError,
     extract_assisted_content,
+    extract_autocerto_photo_urls,
     extract_olx_catalog_from_contents,
     fetch_and_extract_catalog,
     fetch_and_extract_feed,
@@ -2238,10 +2239,6 @@ _IGNORED_IMAGE_URL_PATTERNS = (
     "nophoto",
     "placeholder",
     "vehicle-placeholder",
-)
-_AUTOCERTO_PHOTO_RE = re.compile(
-    r"https?://[^\"'<>\s]+autocerto\.com/fotos/\d+/\d+/[^\"'<>\s]+\.(?:jpg|jpeg|png|webp)(?:\?[^\"'<>\s]+)?",
-    re.IGNORECASE,
 )
 _GENERIC_IMAGE_URL_RE = re.compile(
     r"https?://[^\"'<>\s\\]+\.(?:jpg|jpeg|png|webp)(?:\?[^\"'<>\s\\]+)?",
@@ -4660,7 +4657,7 @@ def extract_vehicle_photo_urls_from_html(
             ordered.append(clean)
 
     if platform_hint == "autocerto" or "autocerto.com/fotos/" in html.lower():
-        for match in _AUTOCERTO_PHOTO_RE.findall(html):
+        for match in extract_autocerto_photo_urls(html):
             _add(match)
         if ordered:
             return ordered

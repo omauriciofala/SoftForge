@@ -315,9 +315,9 @@ def sanitize_email_html(raw_html: str | None) -> str:
 def html_to_plain_text(raw_html: str | None) -> str:
     if not raw_html:
         return ""
-    text = re.sub(r"<\s*br\s*/?>", "\n", raw_html, flags=re.IGNORECASE)
-    text = re.sub(r"</\s*(p|div|li|tr|h[1-6])\s*>", "\n", text, flags=re.IGNORECASE)
-    text = re.sub(r"<[^>]+>", "", text)
+    text = re.sub(r"<[ \t\r\n]*br[ \t\r\n]*/?>", "\n", raw_html, flags=re.IGNORECASE)
+    text = re.sub(r"</[ \t\r\n]*(?:p|div|li|tr|h[1-6])[ \t\r\n]*>", "\n", text, flags=re.IGNORECASE)
+    text = re.sub(r"<[^<>]+>", "", text)
     return html.unescape(text).strip()
 
 

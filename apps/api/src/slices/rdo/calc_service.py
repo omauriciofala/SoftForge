@@ -159,19 +159,19 @@ def normalizar_codigo_elemento_pop(texto: str) -> str:
     s = re.sub(r"(?<=[:\s])<\s*(?=POP)", "", s, flags=re.IGNORECASE)
 
     s = re.sub(
-        r"\bPOP[O0]*[1T]?\s*[-.]?\s*(?:FH|EH)[O0H]*(\d+)(?=\s*[-.]|\b)",
-        lambda m: f"POP01-FH{int(m.group(1)):02d}",
+        r"\bPOP[O0]*[1T]?(?:\s*[-.]\s*|\s+)?(?:FH|EH)(?:[O0H]*([1-9]\d*)|[OH]*(0+))(?=\s*[-.]|\b)",
+        lambda m: f"POP01-FH{int(m.group(1) or m.group(2) or '0'):02d}",
         s,
         flags=re.IGNORECASE,
     )
     s = re.sub(
-        r"\bPOP([O0]*O[O0]*\d+)\b",
+        r"\bPOP(0*O(?:0*O)*\d+)\b",
         lambda m: f"POP{int(m.group(1).upper().replace('O', '0')):02d}",
         s,
         flags=re.IGNORECASE,
     )
     s = re.sub(
-        r"\bPOP\s+([O0]*\d+)(?=\s*[-.])",
+        r"\bPOP\s+((?:0*O)*\d+)(?=\s*[-.])",
         lambda m: f"POP{int(m.group(1).upper().replace('O', '0')):02d}",
         s,
         flags=re.IGNORECASE,

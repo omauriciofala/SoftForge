@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"hash/crc32"
+	"math"
 	"strings"
 )
 
@@ -104,10 +105,11 @@ func encodeXorRelayedAddress(ip string, port int) []byte {
 	data := make([]byte, 8)
 	data[0] = 0x00
 	data[1] = 0x01
-	if port < 0 || port > 65535 {
-		port = 0
+	var portU16 uint16
+	if port >= 0 && port <= math.MaxUint16 {
+		portU16 = uint16(port)
 	}
-	binary.BigEndian.PutUint16(data[2:], uint16(port)^uint16(stunMagicCookie>>16))
+	binary.BigEndian.PutUint16(data[2:], portU16^uint16(stunMagicCookie>>16))
 	var p0, p1, p2, p3 int
 	_, _ = fmt.Sscanf(ip, "%d.%d.%d.%d", &p0, &p1, &p2, &p3)
 	ipNum := uint32(p0)<<24 | uint32(p1)<<16 | uint32(p2)<<8 | uint32(p3)

@@ -697,10 +697,11 @@ async def render_public_short_share(
             if is_markdown
             else f"<pre><code>{html.escape(text_body, quote=True)}</code></pre>"
         )
-        pw_suffix = f"&password={urllib.parse.quote(password)}" if password else ""
-        pw_query = f"?password={urllib.parse.quote(password)}" if password else ""
+        encoded_pw = urllib.parse.quote(password, safe="") if password else ""
+        pw_suffix = html.escape(f"&password={encoded_pw}", quote=True) if encoded_pw else ""
+        pw_query = html.escape(f"?password={encoded_pw}", quote=True) if encoded_pw else ""
         display_title = link.title or st_file.filename
-        safe_tok = html.escape(clean_token, quote=True)
+        safe_tok = html.escape(str(link.token), quote=True)
         body_html = f"""
         <article class="card">
           <header class="hdr">
@@ -726,8 +727,9 @@ async def render_public_short_share(
         )
 
     # Demais arquivos binários (.zip, .docx, .xlsx, etc.) -> página de download limpa
-    pw_suffix = f"&password={urllib.parse.quote(password)}" if password else ""
-    safe_tok = html.escape(clean_token, quote=True)
+    encoded_pw = urllib.parse.quote(password, safe="") if password else ""
+    pw_suffix = html.escape(f"&password={encoded_pw}", quote=True) if encoded_pw else ""
+    safe_tok = html.escape(str(link.token), quote=True)
     display_title = link.title or st_file.filename
     body_html = f"""
     <div class="card">

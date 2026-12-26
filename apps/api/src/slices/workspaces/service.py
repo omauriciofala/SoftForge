@@ -1,7 +1,9 @@
+import os
 import re
 import secrets
 import uuid
 from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
 from typing import Any, cast
 
 from sqlalchemy import delete, func, select, update
@@ -268,7 +270,7 @@ def slugify(text: str) -> str:
     text = text.lower().strip()
     text = re.sub(r"[^\w\s-]", "", text)
     text = re.sub(r"[\s_-]+", "-", text)
-    return re.sub(r"^-+|-+$", "", text)
+    return text.strip("-")
 
 
 async def ensure_workspace_system_roles(
@@ -491,6 +493,25 @@ async def _relocate_workspace_storage_on_slug_change(
     old_prefix = f"ws/{old_slug}/"
     new_prefix = f"ws/{new_slug}/"
     root = get_local_storage_root()
+    root_str = os.path.normpath(str(root))
+    root_prefix = root_str if root_str.endswith(os.sep) else root_str + os.sep
+    real_root = os.path.realpath(root_str)
+    real_prefix = real_root if real_root.endswith(os.sep) else real_root + os.sep
+
+    def _safe_storage_subpath(rel_path: str) -> Path | None:
+        if not rel_path or "\x00" in rel_path:
+            return None
+        norm_p = os.path.normpath(os.path.join(root_str, rel_path))
+        if not norm_p.startswith(root_prefix):
+            return None
+        real_parent = os.path.realpath(os.path.dirname(norm_p))
+        if real_parent != real_root and not real_parent.startswith(real_prefix):
+            return None
+        if os.path.exists(norm_p):
+            real_p = os.path.realpath(norm_p)
+            if not real_p.startswith(real_prefix):
+                return None
+        return Path(norm_p)
 
     res = await session.execute(
         select(StoredFile).where(StoredFile.workspace_id == workspace_id)
@@ -500,9 +521,9 @@ async def _relocate_workspace_storage_on_slug_change(
             old_rel = sf.storage_path
             new_rel = new_prefix + old_rel[len(old_prefix) :]
             try:
-                src = (root / old_rel).resolve()
-                dst = (root / new_rel).resolve()
-                if src.is_relative_to(root) and dst.is_relative_to(root) and src.is_file():
+                src = _safe_storage_subpath(old_rel)
+                dst = _safe_storage_subpath(new_rel)
+                if src is not None and dst is not None and src.is_file():
                     dst.parent.mkdir(parents=True, exist_ok=True)
                     if not dst.exists():
                         shutil.move(str(src), str(dst))
@@ -523,9 +544,9 @@ async def _relocate_workspace_storage_on_slug_change(
                 else:
                     new_th = new_prefix + old_th[len(old_prefix) :]
                 try:
-                    src_t = (root / old_th).resolve()
-                    dst_t = (root / new_th).resolve()
-                    if src_t.is_relative_to(root) and dst_t.is_relative_to(root) and src_t.is_file():
+                    src_t = _safe_storage_subpath(old_th)
+                    dst_t = _safe_storage_subpath(new_th)
+                    if src_t is not None and dst_t is not None and src_t.is_file():
                         dst_t.parent.mkdir(parents=True, exist_ok=True)
                         if not dst_t.exists():
                             shutil.move(str(src_t), str(dst_t))

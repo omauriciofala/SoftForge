@@ -153,13 +153,29 @@ def get_local_storage_root() -> Path:
 
 def save_bytes(storage_path: str, data: bytes) -> None:
     """Persiste os bytes no backend configurado (padrão local em dev/testes)."""
-    root = get_local_storage_root()
-    target = (root / storage_path).resolve()
-    if not target.is_relative_to(root):
+    if not storage_path or "\x00" in storage_path:
         raise AppException(
             message="Tentativa de acesso a caminho inválido no storage (Path Traversal protection).",
             status_code=400,
         )
+    root = get_local_storage_root()
+    root_str = os.path.normpath(str(root))
+    root_prefix = root_str if root_str.endswith(os.sep) else root_str + os.sep
+    norm_target = os.path.normpath(os.path.join(root_str, storage_path))
+    if not norm_target.startswith(root_prefix):
+        raise AppException(
+            message="Tentativa de acesso a caminho inválido no storage (Path Traversal protection).",
+            status_code=400,
+        )
+    real_root = os.path.realpath(root_str)
+    real_prefix = real_root if real_root.endswith(os.sep) else real_root + os.sep
+    real_parent = os.path.realpath(os.path.dirname(norm_target))
+    if real_parent != real_root and not real_parent.startswith(real_prefix):
+        raise AppException(
+            message="Tentativa de acesso a caminho inválido no storage (Path Traversal protection).",
+            status_code=400,
+        )
+    target = Path(norm_target)
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_bytes(data)
 

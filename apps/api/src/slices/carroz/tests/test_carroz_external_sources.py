@@ -3211,6 +3211,84 @@ async def test_carroz_olx_extracts_seller_contact_exposes_in_leads_proposals_and
         assert "external_seller_name" not in dumped
 
 
+def test_carroz_linear_html_and_photo_extractors_preserve_parity_without_redos() -> None:
+    """YPJ-TYU: Extratores HTMLParser e urlparse extraem WhatsApp, Autocerto, JSON-LD, OLX e fotos CDN em O(n)."""
+    from src.slices.carroz.extractors import (
+        _extract_olx_next_data_from_html,
+        extract_autocerto_photo_urls,
+        extract_carro57_photo_urls,
+        extract_store_metadata_from_html,
+        extract_vehicles_from_html,
+    )
+
+    meta_wa = extract_store_metadata_from_html(
+        '<a href="https://api.whatsapp.com/send?text=Ola&amp;phone=5599981234567">WhatsApp</a>',
+        "https://loja.example.com",
+    )
+    assert meta_wa.whatsapp == "5599981234567"
+
+    autocerto_html = """
+    <div class="col result-item">
+      <div class="result-item-image">
+        <a href="/Veiculo/toyota-corolla-2023/123456">
+          <img alt="Toyota Corolla XEi" data-src="https://cdn.autocerto.com/fotos/10/123456/foto1.jpg" />
+        </a>
+      </div>
+      <small class="vehicle-brand-name">Toyota</small>
+      <strong class="vehicle-brand-model">Corolla</strong>
+      <h4 class="result-item-sub-title">2.0 XEi Flex</h4>
+      <div class="price">R$ 134.900,00</div>
+      <span class="vc-spec"><small>Ano</small><strong>2022/2023</strong></span>
+      <span class="vc-spec"><small>KM</small><strong>28.500 km</strong></span>
+      <span class="vc-spec"><small>Combustível</small><strong>Flex</strong></span>
+      <span class="vc-spec"><small>Câmbio</small><strong>Automático</strong></span>
+      <span class="vc-spec"><small>Cor</small><strong>Prata</strong></span>
+    </div>
+    """
+    items = extract_vehicles_from_html(autocerto_html, "https://loja.example.com/Estoque", "autocerto")
+    assert len(items) == 1
+    assert items[0].brand == "Toyota"
+    assert items[0].model == "Corolla"
+    assert items[0].version == "2.0 XEi Flex"
+    assert items[0].asking_price_cents == 13490000
+    assert items[0].manufacture_year == 2022
+    assert items[0].model_year == 2023
+    assert items[0].mileage_km == 28500
+    assert items[0].fuel == "Flex"
+    assert items[0].transmission == "Automático"
+    assert items[0].color == "Prata"
+    assert items[0].photo_urls == ["https://cdn.autocerto.com/fotos/10/123456/foto1.jpg"]
+
+    json_ld_html = """
+    <html><head><script type="application/ld+json">
+    {"@type":"Car","name":"Honda Civic Touring","offers":{"price":"149900"},"url":"https://loja.example.com/civic-999"}
+    </script></head></html>
+    """
+    ld_items = extract_vehicles_from_html(json_ld_html, "https://loja.example.com/")
+    assert len(ld_items) == 1
+    assert ld_items[0].brand == "HONDA"
+    assert ld_items[0].model.upper() == "CIVIC"
+
+    olx_data = _extract_olx_next_data_from_html(
+        '<html><script id="__NEXT_DATA__" type="application/json">{"props":{"pageProps":{"ok":true}}}</script></html>'
+    )
+    assert olx_data == {"props": {"pageProps": {"ok": True}}}
+
+    urls_html = (
+        '"https://img.autocerto.com/fotos/99/888/1.webp" '
+        '"https://evil.com/autocerto.com/fotos/99/888/fake.jpg" '
+        '"https://cdn.carro57.com.br/img/55_1_W_main.jpg" '
+        '"https://evil.com/carro57.com.br/fake.jpg"'
+    )
+    assert extract_autocerto_photo_urls(urls_html) == [
+        "https://img.autocerto.com/fotos/99/888/1.webp"
+    ]
+    assert extract_carro57_photo_urls(urls_html) == [
+        "https://cdn.carro57.com.br/img/55_1_W_main.jpg"
+    ]
+
+
+
 
 
 

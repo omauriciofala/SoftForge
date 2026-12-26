@@ -101,6 +101,17 @@ MARITAL_STATUSES: list[str] = [
 ]
 
 
+def _is_basic_valid_email(value: str) -> bool:
+    """Valida formato básico de e-mail em tempo linear O(n), sem regex sujeita a ReDoS."""
+    if not value or len(value) > 320 or any(ch.isspace() for ch in value):
+        return False
+    local, sep, domain = value.partition("@")
+    if not sep or not local or "@" in domain:
+        return False
+    dot_idx = domain.rfind(".")
+    return 0 < dot_idx < len(domain) - 1
+
+
 def normalize_digits(raw: str | None) -> str:
     if not raw:
         return ""
@@ -2009,7 +2020,7 @@ class PessoasService:
             )
 
         clean_email = (payload.ct_main_email or "").strip()
-        if not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", clean_email):
+        if not _is_basic_valid_email(clean_email):
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                 detail="Informe um e-mail principal válido.",

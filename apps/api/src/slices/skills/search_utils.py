@@ -10,7 +10,16 @@ from typing import Any
 
 EMBEDDING_DIMENSIONS = 1536
 
-_FRONTMATTER_RE = re.compile(r"^---\s*\n(.*?)\n---\s*(?:\n|$)", re.DOTALL)
+
+def _extract_frontmatter_block(raw: str) -> str | None:
+    """Extrai o conteúdo interno do bloco YAML frontmatter `--- ... ---` em tempo linear O(n)."""
+    lines = raw.splitlines()
+    if not lines or lines[0].strip(" \t\r") != "---":
+        return None
+    for idx in range(1, len(lines)):
+        if lines[idx].strip(" \t\r") == "---":
+            return "\n".join(lines[1:idx])
+    return None
 
 
 def slugify_kebab(raw: str, fallback: str = "skill") -> str:
@@ -55,11 +64,9 @@ def calculate_cosine_similarity(v1: list[float], v2: list[float]) -> float:
 def parse_skill_frontmatter(skill_md: str) -> dict[str, Any]:
     """Extrai campos básicos do bloco YAML frontmatter de um SKILL.md (`name`, `description`, `tags`, `version`)."""
     raw = (skill_md or "").lstrip("\ufeff")
-    match = _FRONTMATTER_RE.match(raw)
-    if not match:
+    block = _extract_frontmatter_block(raw)
+    if block is None:
         return {}
-
-    block = match.group(1)
     lines = block.splitlines()
     data: dict[str, Any] = {}
     i = 0
@@ -131,7 +138,7 @@ def ensure_skill_frontmatter(
 ) -> str:
     """Garante que o SKILL.md possua bloco YAML frontmatter válido no padrão agentskills.io."""
     raw = (skill_md or "").lstrip("\ufeff").strip()
-    if _FRONTMATTER_RE.match(raw):
+    if _extract_frontmatter_block(raw) is not None:
         return raw + "\n"
 
     fm_lines = [

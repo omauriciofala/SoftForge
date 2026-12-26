@@ -23,6 +23,9 @@ describe("url-safety", () => {
       "https://sf.redepronta.com/docs"
     );
     expect(sanitizeSafeHref("/ia/tarefas")).toBe("/ia/tarefas");
+    expect(sanitizeSafeHref("/docs/guia?tab=1#topo")).toBe(
+      "/docs/guia?tab=1#topo"
+    );
     expect(sanitizeSafeHref("#secao")).toBe("#secao");
     expect(sanitizeSafeHref("mailto:contato@exemplo.com")).toBe(
       "mailto:contato@exemplo.com"
@@ -30,6 +33,7 @@ describe("url-safety", () => {
 
     expect(sanitizeSafeHref("javascript:alert(1)")).toBeNull();
     expect(sanitizeSafeHref("vbscript:msgbox(1)")).toBeNull();
+    expect(sanitizeSafeHref("file:///etc/passwd")).toBeNull();
     expect(sanitizeSafeHref("data:text/html,<script>alert(1)</script>")).toBeNull();
     expect(sanitizeSafeHref("//evil.com/phish")).toBeNull();
     expect(sanitizeSafeHref("/\\evil.com/phish")).toBeNull();
@@ -39,14 +43,22 @@ describe("url-safety", () => {
     expect(sanitizeSafeImageSrc("/api/v1/storage/files/1")).toBe(
       "/api/v1/storage/files/1"
     );
+    expect(sanitizeSafeImageSrc("/api/v1/storage/files/1?thumb=1")).toBe(
+      "/api/v1/storage/files/1?thumb=1"
+    );
     expect(sanitizeSafeImageSrc("https://cdn.exemplo.com/a.png")).toBe(
       "https://cdn.exemplo.com/a.png"
     );
+    expect(
+      sanitizeSafeImageSrc("blob:https://sf.redepronta.com/abc-123")
+    ).toBe("blob:https://sf.redepronta.com/abc-123");
     expect(
       sanitizeSafeImageSrc("data:image/png;base64,iVBORw0KGgo=")
     ).toBe("data:image/png;base64,iVBORw0KGgo=");
 
     expect(sanitizeSafeImageSrc("javascript:alert(1)")).toBeNull();
+    expect(sanitizeSafeImageSrc("file:///etc/passwd")).toBeNull();
+    expect(sanitizeSafeImageSrc("blob:javascript:alert(1)")).toBeNull();
     expect(
       sanitizeSafeImageSrc("data:image/svg+xml;base64,PHN2Zz4=")
     ).toBeNull();

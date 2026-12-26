@@ -63,18 +63,10 @@ _PRICE_RE = re.compile(r"R\$\s*([\d.]+)(?:,(\d{2}))?", re.IGNORECASE)
 _YEAR_PAIR_RE = re.compile(r"\b(19\d{2}|20[0-3]\d)\s*/\s*(19\d{2}|20[0-3]\d)\b")
 _YEAR_SINGLE_RE = re.compile(r"\b(19\d{2}|20[0-3]\d)\b")
 _KM_RE = re.compile(r"\b([\d.]{1,9})\s*km\b", re.IGNORECASE)
-_WA_RE = re.compile(r"(?:wa\.me/|api\.whatsapp\.com/send\?[^\"']*phone=)(\+?\d{10,15})", re.IGNORECASE)
 _TEL_RE = re.compile(r"tel:(\+?\d[\d\s().-]{7,20})", re.IGNORECASE)
 _MAILTO_RE = re.compile(r"mailto:([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})", re.IGNORECASE)
 _IG_RE = re.compile(r"https?://(?:www\.)?instagram\.com/([A-Za-z0-9_.]{2,60})", re.IGNORECASE)
-_AUTOCERTO_PHOTO_RE = re.compile(
-    r"https?://[^\"'<>\s]+autocerto\.com/fotos/\d+/\d+/[^\"'<>\s]+\.(?:jpg|jpeg|png|webp)(?:\?[^\"'<>\s]+)?",
-    re.IGNORECASE,
-)
-_CARRO57_PHOTO_RE = re.compile(
-    r"https?://[^\"'<>\s]+carro57\.com\.br/[^\"'<>\s]+\.(?:jpg|jpeg|png|webp)(?:\?[^\"'<>\s]+)?",
-    re.IGNORECASE,
-)
+_PHOTO_EXTS = (".jpg", ".jpeg", ".png", ".webp")
 
 _COMMON_BRANDS = (
     "ALFA ROMEO",
@@ -286,8 +278,168 @@ def _is_valid_photo_url(url: str) -> bool:
 
 
 def _strip_tags(fragment: str) -> str:
-    txt = re.sub(r"<[^>]+>", " ", fragment or "")
+    txt = re.sub(r"<[^<>]+>", " ", fragment or "")
     return re.sub(r"\s+", " ", unescape(txt)).strip()
+
+
+def _iter_http_url_tokens(html: str) -> Iterable[str]:
+    for raw_tok in re.split(r"[\"'<>\s]+", html or ""):
+        if "http" not in raw_tok and "HTTP" not in raw_tok:
+            continue
+        low = raw_tok.lower()
+        idx = low.find("http://")
+        if idx < 0:
+            idx = low.find("https://")
+        if idx < 0:
+            continue
+        cand = unescape(raw_tok[idx:]).rstrip("),;\\")
+        if cand:
+            yield cand
+
+
+def extract_autocerto_photo_urls(html: str) -> list[str]:
+    """Extrai URLs de fotos AutoCerto em tempo linear O(n) validando host via urlparse."""
+    out: list[str] = []
+    for cand in _iter_http_url_tokens(html):
+        try:
+            parsed = urlparse(cand)
+        except ValueError:
+            continue
+        host = (parsed.hostname or "").lower()
+        if not (host == "autocerto.com" or host.endswith(".autocerto.com")):
+            continue
+        path = parsed.path or ""
+        low_path = path.lower()
+        if not low_path.endswith(_PHOTO_EXTS):
+            continue
+        fotos_idx = low_path.find("/fotos/")
+        if fotos_idx < 0:
+            continue
+        segs = [s for s in path[fotos_idx + 7 :].split("/") if s]
+        if len(segs) >= 3 and segs[0].isdigit() and segs[1].isdigit():
+            out.append(cand)
+    return out
+
+
+def extract_carro57_photo_urls(html: str) -> list[str]:
+    """Extrai URLs de fotos Carro57 em tempo linear O(n) validando host via urlparse."""
+    out: list[str] = []
+    for cand in _iter_http_url_tokens(html):
+        try:
+            parsed = urlparse(cand)
+        except ValueError:
+            continue
+        host = (parsed.hostname or "").lower()
+        if not (host == "carro57.com.br" or host.endswith(".carro57.com.br")):
+            continue
+        path = (parsed.path or "").lower()
+        if path.endswith(_PHOTO_EXTS) and len(path) > 1:
+            out.append(cand)
+    return out
+
+
+def _extract_whatsapp_from_html(html: str) -> str | None:
+    """Extrai número WhatsApp de links wa.me/ ou api.whatsapp.com/send em tempo linear O(n)."""
+    for raw_tok in re.split(r"[\"'<>\s]+", html or ""):
+        if not raw_tok:
+            continue
+        tok = unescape(raw_tok)
+        low = tok.lower()
+        wa_idx = low.find("wa.me/")
+        if wa_idx >= 0:
+            tail = tok[wa_idx + 6 :].split("?", 1)[0].split("/", 1)[0].strip()
+            m = re.match(r"^\+?(\d{10,15})", tail)
+            if m:
+                return m.group(1)
+        api_idx = low.find("api.whatsapp.com/send?")
+        if api_idx >= 0:
+            query_str = tok[api_idx + len("api.whatsapp.com/send?") :].split("#", 1)[0]
+            for phone_val in parse_qs(query_str).get("phone", []):
+                m = re.match(r"^\+?(\d{10,15})", phone_val.strip())
+                if m:
+                    return m.group(1)
+    return None
+
+
+class _ScriptBlockExtractor(HTMLParser):
+    """Extrai conteúdo textual de blocos <script> por type ou id em passagem única O(n)."""
+
+    def __init__(
+        self,
+        *,
+        script_type: str | None = None,
+        script_id: str | None = None,
+    ) -> None:
+        super().__init__()
+        self._target_type = script_type.lower() if script_type else None
+        self._target_id = script_id.lower() if script_id else None
+        self._capturing = False
+        self._chunks: list[str] = []
+        self.blocks: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag.lower() != "script":
+            return
+        attr_map = {k.lower(): (v or "").strip() for k, v in attrs if k}
+        if self._target_type is not None and attr_map.get("type", "").lower() != self._target_type:
+            return
+        if self._target_id is not None and attr_map.get("id", "").lower() != self._target_id:
+            return
+        self._capturing = True
+        self._chunks = []
+
+    def handle_data(self, data: str) -> None:
+        if self._capturing and data:
+            self._chunks.append(data)
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag.lower() == "script" and self._capturing:
+            self.blocks.append("".join(self._chunks))
+            self._capturing = False
+            self._chunks = []
+
+
+def _extract_script_blocks(
+    html: str,
+    *,
+    script_type: str | None = None,
+    script_id: str | None = None,
+) -> list[str]:
+    parser = _ScriptBlockExtractor(script_type=script_type, script_id=script_id)
+    try:
+        parser.feed(html or "")
+        parser.close()
+    except Exception:
+        pass
+    return parser.blocks
+
+
+class _ImgSrcExtractor(HTMLParser):
+    """Extrai URLs de imagens (data-src/data-lazy/data-original/src) em passagem linear O(n)."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.urls: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag.lower() != "img":
+            return
+        attr_map = {k.lower(): (v or "").strip() for k, v in attrs if k}
+        for key in ("data-src", "data-lazy", "data-original", "src"):
+            val = attr_map.get(key, "")
+            if val:
+                self.urls.append(val)
+                break
+
+
+def _extract_img_srcs_from_html(html: str) -> list[str]:
+    parser = _ImgSrcExtractor()
+    try:
+        parser.feed(html or "")
+        parser.close()
+    except Exception:
+        pass
+    return parser.urls
 
 
 def _parse_price_cents(text: str) -> int:
@@ -411,8 +563,8 @@ def extract_store_metadata_from_html(html: str, page_url: str) -> ExtractedStore
     clean_name = re.split(r"\s+[|\-–]\s+(?:Estoque|Ve[ií]culos|Multimarcas|Home)", raw_name, maxsplit=1, flags=re.IGNORECASE)[0].strip()
     clean_name = unescape(clean_name)[:160] or None
 
-    wa_match = _WA_RE.search(html or "")
-    whatsapp = re.sub(r"\D", "", wa_match.group(1))[:20] if wa_match else None
+    raw_wa = _extract_whatsapp_from_html(html or "")
+    whatsapp = re.sub(r"\D", "", raw_wa)[:20] if raw_wa else None
 
     tel_match = _TEL_RE.search(html or "")
     phone = re.sub(r"[^\d+]", "", tel_match.group(1))[:20] if tel_match else None
@@ -455,12 +607,8 @@ def extract_store_metadata_from_html(html: str, page_url: str) -> ExtractedStore
 def _extract_from_json_ld(html: str, page_url: str) -> list[ExtractedVehicleItem]:
     items: list[ExtractedVehicleItem] = []
     seen_ids: set[str] = set()
-    script_re = re.compile(
-        r'<script[^>]+type=["\']application/ld\+json["\'][^>]*>(.*?)</script>',
-        re.IGNORECASE | re.DOTALL,
-    )
-    for match in script_re.finditer(html or ""):
-        raw_json = (match.group(1) or "").strip()
+    for raw_block in _extract_script_blocks(html or "", script_type="application/ld+json"):
+        raw_json = raw_block.strip()
         if not raw_json:
             continue
         try:
@@ -660,53 +808,203 @@ def _infer_vehicle_type(brand: str, model: str, href: str) -> str:
     return "carros"
 
 
+class _AutocertoResultParser(HTMLParser):
+    """Parser linear O(n) para blocos <div class='...result-item...'> da plataforma AutoCerto."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.items: list[dict[str, Any]] = []
+        self._cur: dict[str, Any] | None = None
+        self._div_depth = 0
+        self._in_brand = False
+        self._in_model = False
+        self._in_sub = False
+        self._price_div_depth = 0
+        self._image_div_depth = 0
+        self._spec_span_depth = 0
+        self._spec_in_small = False
+        self._spec_in_strong = False
+        self._spec_label_parts: list[str] = []
+        self._spec_val_parts: list[str] = []
+
+    def _finish_current(self) -> None:
+        if self._cur is not None:
+            if self._spec_span_depth > 0:
+                self._flush_spec()
+            self.items.append(self._cur)
+        self._cur = None
+        self._div_depth = 0
+        self._in_brand = False
+        self._in_model = False
+        self._in_sub = False
+        self._price_div_depth = 0
+        self._image_div_depth = 0
+        self._spec_span_depth = 0
+        self._spec_in_small = False
+        self._spec_in_strong = False
+        self._spec_label_parts = []
+        self._spec_val_parts = []
+
+    def _flush_spec(self) -> None:
+        if self._cur is not None:
+            lbl = " ".join("".join(self._spec_label_parts).split()).strip()
+            val = " ".join("".join(self._spec_val_parts).split()).strip()
+            if lbl or val:
+                self._cur["specs"].append((lbl, val))
+        self._spec_label_parts = []
+        self._spec_val_parts = []
+        self._spec_in_small = False
+        self._spec_in_strong = False
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        t = tag.lower()
+        attr_map = {k.lower(): (v or "").strip() for k, v in attrs if k}
+        cls_low = attr_map.get("class", "").lower()
+        cls_tokens = set(cls_low.split())
+
+        if t == "div" and "result-item" in cls_tokens:
+            if self._cur is not None:
+                self._finish_current()
+            self._cur = {
+                "href": "",
+                "brand_parts": [],
+                "model_parts": [],
+                "sub_parts": [],
+                "img_alt": "",
+                "price_parts": [],
+                "specs": [],
+                "all_text_parts": [],
+                "has_image_div": False,
+                "image_div_imgs": [],
+                "all_imgs": [],
+            }
+            self._div_depth = 1
+            return
+
+        if self._cur is None:
+            return
+
+        if t == "div":
+            self._div_depth += 1
+            if self._price_div_depth > 0:
+                self._price_div_depth += 1
+            elif "price" in cls_tokens:
+                self._price_div_depth = 1
+            if self._image_div_depth > 0:
+                self._image_div_depth += 1
+            elif "result-item-image" in cls_low:
+                self._cur["has_image_div"] = True
+                self._image_div_depth = 1
+        elif t == "a":
+            href = attr_map.get("href", "")
+            if not self._cur["href"] and "/veiculo/" in href.lower():
+                self._cur["href"] = href
+        elif t == "small":
+            if "vehicle-brand-name" in cls_low:
+                self._in_brand = True
+            elif self._spec_span_depth > 0:
+                self._spec_in_small = True
+        elif t == "strong":
+            if "vehicle-brand-model" in cls_low:
+                self._in_model = True
+            elif self._spec_span_depth > 0:
+                self._spec_in_strong = True
+        elif t == "h4":
+            if "result-item-sub-title" in cls_low:
+                self._in_sub = True
+        elif t == "span":
+            if self._spec_span_depth > 0:
+                self._spec_span_depth += 1
+            elif "vc-spec" in cls_tokens:
+                self._spec_span_depth = 1
+                self._spec_label_parts = []
+                self._spec_val_parts = []
+        elif t == "img":
+            alt = attr_map.get("alt", "")
+            if alt and not self._cur["img_alt"]:
+                self._cur["img_alt"] = alt
+            for key in ("data-src", "data-lazy", "data-original", "src"):
+                src = attr_map.get(key, "")
+                if src:
+                    self._cur["all_imgs"].append(src)
+                    if self._image_div_depth > 0:
+                        self._cur["image_div_imgs"].append(src)
+                    break
+
+    def handle_data(self, data: str) -> None:
+        if self._cur is None or not data:
+            return
+        self._cur["all_text_parts"].append(data)
+        if self._in_brand:
+            self._cur["brand_parts"].append(data)
+        if self._in_model:
+            self._cur["model_parts"].append(data)
+        if self._in_sub:
+            self._cur["sub_parts"].append(data)
+        if self._price_div_depth > 0:
+            self._cur["price_parts"].append(data)
+        if self._spec_in_small:
+            self._spec_label_parts.append(data)
+        if self._spec_in_strong:
+            self._spec_val_parts.append(data)
+
+    def handle_endtag(self, tag: str) -> None:
+        if self._cur is None:
+            return
+        t = tag.lower()
+        if t == "small":
+            self._in_brand = False
+            self._spec_in_small = False
+        elif t == "strong":
+            self._in_model = False
+            self._spec_in_strong = False
+        elif t == "h4":
+            self._in_sub = False
+        elif t == "span" and self._spec_span_depth > 0:
+            self._spec_span_depth -= 1
+            if self._spec_span_depth == 0:
+                self._flush_spec()
+        elif t == "div":
+            if self._price_div_depth > 0:
+                self._price_div_depth -= 1
+            if self._image_div_depth > 0:
+                self._image_div_depth -= 1
+            self._div_depth -= 1
+            if self._div_depth <= 0:
+                self._finish_current()
+
+    def close(self) -> None:
+        super().close()
+        if self._cur is not None:
+            self._finish_current()
+
+
 def _extract_autocerto_result_items(html: str, page_url: str) -> list[ExtractedVehicleItem]:
-    blocks = re.split(
-        r'<div[^>]+class=["\'](?:[^"\']*\s)?result-item(?:\s[^"\']*)?["\'][^>]*>',
-        html or "",
-        flags=re.IGNORECASE,
-    )
-    if len(blocks) <= 1:
+    parser = _AutocertoResultParser()
+    try:
+        parser.feed(html or "")
+        parser.close()
+    except Exception:
+        return []
+    if not parser.items:
         return []
 
     items: list[ExtractedVehicleItem] = []
     seen_ids: set[str] = set()
 
-    for block in blocks[1:]:
-        link_match = re.search(
-            r'<a[^>]+href=["\']([^"\']*?/Veiculo/[^"\']+)["\']',
-            block,
-            re.IGNORECASE,
-        )
-        if not link_match:
+    for block in parser.items:
+        raw_href = str(block.get("href") or "").strip()
+        if not raw_href:
             continue
-        external_url = urljoin(page_url, unescape(link_match.group(1).strip()))
+        external_url = urljoin(page_url, unescape(raw_href))
 
-        brand_m = re.search(
-            r'<small[^>]+class=["\'][^"\']*vehicle-brand-name[^"\']*["\'][^>]*>(.*?)</small>',
-            block,
-            re.IGNORECASE | re.DOTALL,
-        )
-        model_m = re.search(
-            r'<strong[^>]+class=["\'][^"\']*vehicle-brand-model[^"\']*["\'][^>]*>(.*?)</strong>',
-            block,
-            re.IGNORECASE | re.DOTALL,
-        )
-        sub_m = re.search(
-            r'<h4[^>]+class=["\'][^"\']*result-item-sub-title[^"\']*["\'][^>]*>(.*?)</h4>',
-            block,
-            re.IGNORECASE | re.DOTALL,
-        )
-
-        brand = _strip_tags(brand_m.group(1)) if brand_m else ""
-        model = _strip_tags(model_m.group(1)) if model_m else ""
-        version = _strip_tags(sub_m.group(1)) if sub_m else None
-        if version == "":
-            version = None
+        brand = " ".join("".join(block["brand_parts"]).split()).strip()
+        model = " ".join("".join(block["model_parts"]).split()).strip()
+        version: str | None = " ".join("".join(block["sub_parts"]).split()).strip() or None
 
         if not brand or not model:
-            alt_m = re.search(r'<img[^>]+alt=["\']([^"\']+)["\']', block, re.IGNORECASE)
-            fallback_title = unescape(alt_m.group(1).strip()) if alt_m else f"{brand} {model}".strip()
+            alt_text = str(block.get("img_alt") or "").strip()
+            fallback_title = unescape(alt_text) if alt_text else f"{brand} {model}".strip()
             fb_brand, fb_model, fb_ver = _split_brand_model_version(fallback_title)
             brand = brand or fb_brand
             model = model or fb_model
@@ -720,12 +1018,8 @@ def _extract_autocerto_result_items(html: str, page_url: str) -> list[ExtractedV
             continue
         seen_ids.add(ext_id)
 
-        price_m = re.search(
-            r'<div[^>]+class=["\'][^"\']*\bprice\b[^"\']*["\'][^>]*>(.*?)</div>',
-            block,
-            re.IGNORECASE | re.DOTALL,
-        )
-        asking_price_cents = _parse_price_cents(_strip_tags(price_m.group(1))) if price_m else 0
+        price_text = " ".join("".join(block["price_parts"]).split()).strip()
+        asking_price_cents = _parse_price_cents(price_text) if price_text else 0
 
         fuel: str | None = None
         transmission: str | None = None
@@ -734,43 +1028,29 @@ def _extract_autocerto_result_items(html: str, page_url: str) -> list[ExtractedV
         mfg_yr: int | None = None
         mod_yr: int | None = None
 
-        for spec_m in re.finditer(
-            r'<span[^>]+class=["\'][^"\']*\bvc-spec\b[^"\']*["\'][^>]*>.*?'
-            r'<small[^>]*>(.*?)</small>.*?<strong[^>]*>(.*?)</strong>',
-            block,
-            re.IGNORECASE | re.DOTALL,
-        ):
-            label = _strip_tags(spec_m.group(1)).lower()
-            val = _strip_tags(spec_m.group(2))
-            if not val:
+        for raw_label, val in block["specs"]:
+            label = str(raw_label).lower()
+            val_str = str(val).strip()
+            if not val_str:
                 continue
             if "combust" in label:
-                fuel = val[:60]
+                fuel = val_str[:60]
             elif "câmbio" in label or "cambio" in label:
-                transmission = val[:60]
+                transmission = val_str[:60]
             elif "km" in label:
-                mileage_km = _parse_km(val)
+                mileage_km = _parse_km(val_str)
             elif "ano" in label:
-                mfg_yr, mod_yr = _parse_years(val)
+                mfg_yr, mod_yr = _parse_years(val_str)
             elif "cor" in label:
-                color = val[:60]
+                color = val_str[:60]
 
         if mod_yr is None:
-            mfg_yr, mod_yr = _parse_years(_strip_tags(block))
+            mfg_yr, mod_yr = _parse_years(" ".join(block["all_text_parts"]))
 
         photos: list[str] = []
-        img_block_m = re.search(
-            r'<div[^>]+class=["\'][^"\']*result-item-image[^"\']*["\'][^>]*>(.*?)</div>',
-            block,
-            re.IGNORECASE | re.DOTALL,
-        )
-        img_scope = img_block_m.group(1) if img_block_m else block
-        for img_m in re.finditer(
-            r'<img[^>]+(?:data-src|data-lazy|data-original|src)=["\']([^"\']+)["\']',
-            img_scope,
-            re.IGNORECASE,
-        ):
-            cand = urljoin(page_url, unescape(img_m.group(1).strip()))
+        raw_imgs = block["image_div_imgs"] if block["has_image_div"] else block["all_imgs"]
+        for raw_src in raw_imgs:
+            cand = urljoin(page_url, unescape(str(raw_src).strip()))
             if _is_valid_photo_url(cand) and cand not in photos:
                 photos.append(cand)
                 if len(photos) >= 12:
@@ -849,7 +1129,7 @@ def _extract_multipla_data_cards(html: str, page_url: str) -> list[ExtractedVehi
         raw_img = unescape(card.get("data-imglink", "")).strip()
         if raw_img:
             photo_candidates.append(urljoin(page_url, raw_img))
-        for dom_photo in _CARRO57_PHOTO_RE.findall(html):
+        for dom_photo in extract_carro57_photo_urls(html):
             if f"/{ext_id}_" in dom_photo:
                 photo_candidates.append(urljoin(page_url, dom_photo))
         photos = _dedupe_carro57_urls(photo_candidates) if photo_candidates else []
@@ -970,7 +1250,7 @@ def extract_vehicles_from_html(
             id_digits = re.findall(r"\d+", href)
             if id_digits:
                 veh_num = id_digits[-1]
-                for photo_url in _AUTOCERTO_PHOTO_RE.findall(html):
+                for photo_url in extract_autocerto_photo_urls(html):
                     if f"/{veh_num}/" in photo_url and _is_valid_photo_url(photo_url):
                         photos.append(photo_url)
                         if len(photos) >= 12:
@@ -1231,7 +1511,7 @@ async def _enrich_missing_photos(
                 return
             found = [
                 u
-                for u in _AUTOCERTO_PHOTO_RE.findall(detail_html)
+                for u in extract_autocerto_photo_urls(detail_html)
                 if _is_valid_photo_url(urljoin(final_detail_url, u))
             ]
             # Deduplica preservando ordem (até 12)
@@ -1247,14 +1527,14 @@ async def _enrich_missing_photos(
             if not found:
                 carro57_raw = [
                     urljoin(final_detail_url, u)
-                    for u in _CARRO57_PHOTO_RE.findall(detail_html)
+                    for u in extract_carro57_photo_urls(detail_html)
                 ]
                 if carro57_raw:
                     found = _dedupe_carro57_urls(carro57_raw)
 
             if not found:
-                for m_img in re.finditer(r'<img[^>]+(?:data-src|src)=["\']([^"\']+)["\']', detail_html, re.IGNORECASE):
-                    cand = urljoin(final_detail_url, m_img.group(1).strip())
+                for raw_src in _extract_img_srcs_from_html(detail_html):
+                    cand = urljoin(final_detail_url, raw_src.strip())
                     if _is_valid_photo_url(cand) and cand not in found:
                         found.append(cand)
                         if len(found) >= 12:
@@ -1983,10 +2263,6 @@ _OLX_UF_LIST = frozenset(
     }
 )
 _OLX_AD_ID_RE = re.compile(r"-(\d{7,12})(?:\?|$|/)")
-_OLX_NEXT_DATA_RE = re.compile(
-    r'<script[^>]+id=["\']__NEXT_DATA__["\'][^>]*>(.*?)</script>',
-    re.IGNORECASE | re.DOTALL,
-)
 _OLX_PLATE_RE = re.compile(r"\b([A-Z]{3}[-\s]?\d[A-Z0-9]\d{2})\b", re.IGNORECASE)
 
 
@@ -2031,10 +2307,10 @@ def build_olx_regional_url(
 
 
 def _extract_olx_next_data_from_html(html: str) -> dict[str, Any] | None:
-    match = _OLX_NEXT_DATA_RE.search(html or "")
-    if not match:
+    blocks = _extract_script_blocks(html or "", script_id="__NEXT_DATA__")
+    if not blocks:
         return None
-    raw_json = unescape((match.group(1) or "").strip())
+    raw_json = unescape(blocks[0].strip())
     if not raw_json:
         return None
     try:

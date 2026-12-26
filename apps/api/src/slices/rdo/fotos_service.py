@@ -206,7 +206,7 @@ async def listar_fotos_obra(
     pessoas_map = await _carregar_mapa_prestadores_workspace(session, workspace_id)
 
     busca_str = (busca or "").strip()
-    m_id_busca = re.match(r"^(?:#|id\s*#?\s*)(\d+)$", busca_str, flags=re.IGNORECASE)
+    m_id_busca = re.match(r"^(?:#|id(?:\s*#\s*|\s+)?)(\d+)$", busca_str, flags=re.IGNORECASE)
     eh_busca_id_estrita = False
     legacy_id_exato: int | None = None
     uuid_exato: uuid.UUID | None = None

@@ -97,6 +97,11 @@ def _normalize_repo_rel_path(rel_path: str | None) -> str:
     return "/".join(parts)
 
 
+def _is_realpath_within_root(candidate_path: str, real_root: str, real_prefix: str) -> bool:
+    real_cand = os.path.realpath(candidate_path)
+    return real_cand == real_root or real_cand.startswith(real_prefix)
+
+
 def resolve_server_repo_target(
     rel_path: str | None,
     must_exist: bool = True,
@@ -104,21 +109,40 @@ def resolve_server_repo_target(
     """Resolve e valida que o alvo pertence estritamente a /var/repo/ (inclusive symlinks internos)."""
     root = get_server_repo_root()
     clean_rel = _normalize_repo_rel_path(rel_path)
-    lexical_target = root / clean_rel if clean_rel else root
+    display_root = get_server_repo_display_root()
+    if not clean_rel:
+        if must_exist and not root.exists():
+            raise NotFoundException(message=f"Caminho '{display_root}/' não encontrado no servidor.")
+        return root, root, ""
+
+    root_str = os.path.normpath(str(root))
+    root_prefix = root_str if root_str.endswith(os.sep) else root_str + os.sep
+    norm_target = os.path.normpath(os.path.join(root_str, clean_rel))
+    if not norm_target.startswith(root_prefix):
+        raise AppException(
+            message="Acesso fora de /var/repo/ bloqueado (Path Traversal protection).",
+            status_code=400,
+        )
+
+    real_root = os.path.realpath(root_str)
+    real_prefix = real_root if real_root.endswith(os.sep) else real_root + os.sep
     try:
-        resolved_target = lexical_target.resolve()
+        if not _is_realpath_within_root(norm_target, real_root, real_prefix) or not _is_realpath_within_root(
+            os.path.dirname(norm_target), real_root, real_prefix
+        ):
+            raise AppException(
+                message="Acesso fora de /var/repo/ bloqueado (Path Traversal protection).",
+                status_code=400,
+            )
+    except AppException:
+        raise
     except Exception as exc:
         raise AppException(
             message="Caminho inválido em /var/repo/.",
             status_code=400,
         ) from exc
 
-    if not resolved_target.is_relative_to(root):
-        raise AppException(
-            message="Acesso fora de /var/repo/ bloqueado (Path Traversal protection).",
-            status_code=400,
-        )
-    display_root = get_server_repo_display_root()
+    lexical_target = Path(norm_target)
     if must_exist and not lexical_target.exists():
         raise NotFoundException(message=f"Caminho '{display_root}/{clean_rel}' não encontrado no servidor.")
     return root, lexical_target, clean_rel
@@ -216,6 +240,8 @@ def get_server_repo_explorer(
     # Monta Árvore Lateral (raízes de /var/repo + nível 1 + ancestrais/filhos do caminho atual)
     tree_nodes: list[StorageRepoTreeNode] = []
     seen_tree_paths: set[str] = set()
+    real_root = os.path.realpath(str(root))
+    real_prefix = real_root if real_root.endswith(os.sep) else real_root + os.sep
 
     def _add_children_to_tree(base_dir: Path, base_rel: str) -> list[tuple[Path, str]]:
         added: list[tuple[Path, str]] = []
@@ -233,9 +259,9 @@ def get_server_repo_explorer(
             try:
                 if not entry.is_dir(follow_symlinks=True):
                     continue
-                entry_path = Path(entry.path)
-                if not entry_path.resolve().is_relative_to(root):
+                if not _is_realpath_within_root(entry.path, real_root, real_prefix):
                     continue
+                entry_path = Path(entry.path)
                 rel = f"{base_rel}/{entry.name}" if base_rel else entry.name
                 if rel in seen_tree_paths:
                     continue
@@ -265,7 +291,7 @@ def get_server_repo_explorer(
         curr_acc = ""
         for part in chain_parts:
             curr_acc = f"{curr_acc}/{part}" if curr_acc else part
-            curr_p = root / curr_acc
+            _, curr_p, _ = resolve_server_repo_target(curr_acc, must_exist=False)
             if curr_p.exists() and curr_p.is_dir():
                 children_On_chain = _add_children_to_tree(curr_p, curr_acc)
                 for ch_p, ch_rel in children_On_chain:
@@ -313,9 +339,9 @@ def get_server_repo_explorer(
         if entry.name.startswith("."):
             continue
         try:
-            entry_path = Path(entry.path)
-            if not entry_path.resolve().is_relative_to(root):
+            if not _is_realpath_within_root(entry.path, real_root, real_prefix):
                 continue
+            entry_path = Path(entry.path)
             rel = f"{clean_rel}/{entry.name}" if clean_rel else entry.name
             if entry.is_dir(follow_symlinks=True):
                 if q_term and q_term not in entry.name.lower() and q_term not in rel.lower():

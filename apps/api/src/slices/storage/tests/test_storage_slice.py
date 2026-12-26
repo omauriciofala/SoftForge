@@ -1749,6 +1749,45 @@ async def test_storage_file_read_enforces_allowed_modules_conversa_compat_and_su
     assert denied_susp.status_code == 403
 
 
+@pytest.mark.asyncio
+async def test_short_share_password_href_is_html_escaped(client: AsyncClient) -> None:
+    """YPJ-TYU: Garante que senha especial em /s/{token} não reflete HTML/atributos sem escape."""
+    email = f"qs_xss_{uuid.uuid4().hex[:6]}@softforge.com"
+    await client.post(
+        "/api/v1/auth/register",
+        json={"email": email, "password": "Password123!", "full_name": "XSS Test User"},
+    )
+    login = await client.post(
+        "/api/v1/auth/login",
+        json={"email": email, "password": "Password123!"},
+    )
+    assert login.status_code == 200
+    headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+    ws_resp = await client.post(
+        "/api/v1/workspaces",
+        json={"name": "XSS Share WS", "slug": f"qs-xss-{uuid.uuid4().hex[:6]}"},
+        headers=headers,
+    )
+    assert ws_resp.status_code == 201
+    ws_id = ws_resp.json()["id"]
+
+    special_pw = 'p&w"<>1'
+    qs_locked = await client.post(
+        f"/api/v1/workspaces/{ws_id}/storage/quick-share/text",
+        json={"content": "Texto protegido", "format": "txt", "password": special_pw},
+        headers=headers,
+    )
+    assert qs_locked.status_code == 201
+    token = qs_locked.json()["share"]["token"]
+
+    unlocked = await client.post(f"/s/{token}", data={"password": special_pw})
+    assert unlocked.status_code == 200
+    assert "Texto protegido" in unlocked.text
+    assert f'/s/{token}?download=1&amp;password=' in unlocked.text
+    assert 'p&w"<>1' not in unlocked.text
+
+
+
 
 
 

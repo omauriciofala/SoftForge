@@ -81,6 +81,18 @@ func AttrInt(attrs waBinary.Attrs, key string, fallback int) int {
 	return n
 }
 
+func AttrUint16(attrs waBinary.Attrs, key string, fallback uint16) uint16 {
+	s := AttrString(attrs, key)
+	if s == "" {
+		return fallback
+	}
+	n, err := strconv.ParseUint(s, 10, 16)
+	if err != nil {
+		return fallback
+	}
+	return uint16(n)
+}
+
 func HasAttr(attrs waBinary.Attrs, key string) bool {
 	v, ok := attrs[key]
 	return ok && v != nil && AttrString(attrs, key) != ""

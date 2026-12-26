@@ -200,12 +200,15 @@ def parse_compilation_sections(markdown: str | None) -> dict[str, str]:
     unscoped_lines: list[str] = []
 
     for line in (markdown or "").replace("\r\n", "\n").split("\n"):
-        heading_match = re.match(r"^\s*#{1,3}\s+(.+?)\s*$", line)
-        if heading_match:
-            matched_title = _canonical_section_for_heading(heading_match.group(1))
-            if matched_title is not None:
-                current = matched_title
-                continue
+        stripped_line = line.strip()
+        if stripped_line.startswith("#"):
+            hash_count = len(stripped_line) - len(stripped_line.lstrip("#"))
+            rest_heading = stripped_line[hash_count:]
+            if 1 <= hash_count <= 3 and rest_heading[:1].isspace() and rest_heading.strip():
+                matched_title = _canonical_section_for_heading(rest_heading.strip())
+                if matched_title is not None:
+                    current = matched_title
+                    continue
         if current is not None:
             sections[current].append(line)
         else:

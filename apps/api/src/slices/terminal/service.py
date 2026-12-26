@@ -1074,7 +1074,7 @@ class LocalPtyManager:
             )
 
         shell_bin = shutil.which("bash") or shutil.which("sh") or "/bin/sh"
-        resolved_cwd = cwd if (cwd and os.path.isdir(cwd)) else os.getcwd()
+        resolved_cwd = _resolve_safe_local_pty_cwd(cwd)
         session_id = str(uuid.uuid4())
         resolved_title = (title or "").strip() or self._next_sequential_tab_title(
             workspace_id, profile
@@ -2409,14 +2409,50 @@ DEFAULT_TERMINAL_SNIPPETS: list[dict[str, Any]] = [
 ]
 
 
+def _resolve_safe_local_pty_cwd(cwd: str | None) -> str:
+    """Normaliza e restringe o diretório inicial do PTY local a prefixos seguros do container/host."""
+    default_cwd = os.path.normpath(os.getcwd())
+    if not cwd or not cwd.strip() or "\x00" in cwd:
+        return default_cwd
+    norm_cwd = os.path.normpath(cwd.strip())
+    allowed_roots = (
+        default_cwd,
+        "/app",
+        "/var/www",
+        "/var/repo",
+        "/home",
+        "/srv",
+        "/tmp",
+    )
+    for base in allowed_roots:
+        clean_base = os.path.normpath(base)
+        base_prefix = clean_base if clean_base.endswith(os.sep) else clean_base + os.sep
+        if norm_cwd == clean_base:
+            return clean_base if os.path.isdir(clean_base) else default_cwd
+        if norm_cwd.startswith(base_prefix):
+            real_cwd = os.path.realpath(norm_cwd)
+            real_base = os.path.realpath(clean_base)
+            real_prefix = real_base if real_base.endswith(os.sep) else real_base + os.sep
+            if real_cwd.startswith(real_prefix) and os.path.isdir(real_cwd):
+                return real_cwd
+            return default_cwd
+    return default_cwd
+
+
 def _snippets_file_for_workspace(workspace_id: uuid.UUID) -> Path:
+    safe_ws_id = uuid.UUID(str(workspace_id))
     base_dir = Path(settings.STORAGE_LOCAL_DIR) / "_terminal_snippets"
     try:
         base_dir.mkdir(parents=True, exist_ok=True)
     except OSError:
         base_dir = Path("/tmp/softforge_terminal_snippets")
         base_dir.mkdir(parents=True, exist_ok=True)
-    return base_dir / f"{workspace_id}.json"
+    base_str = os.path.normpath(str(base_dir))
+    base_prefix = base_str if base_str.endswith(os.sep) else base_str + os.sep
+    norm_file = os.path.normpath(os.path.join(base_str, f"{safe_ws_id}.json"))
+    if not norm_file.startswith(base_prefix):
+        raise ValueError("Caminho inválido para snippets do workspace.")
+    return Path(norm_file)
 
 
 def _load_workspace_snippets_state(

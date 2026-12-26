@@ -51,7 +51,7 @@ func ExtractRelayEndpoints(node *waBinary.Node) []core.RelayEndpoint {
 		}
 		ep := core.RelayEndpoint{
 			IP:      ip,
-			Port:    wanode.AttrInt(n.Attrs, "port", core.WARelayPort),
+			Port:    int(wanode.AttrUint16(n.Attrs, "port", uint16(core.WARelayPort))),
 			Token:   token,
 			Key:     key,
 			RelayID: wanode.AttrInt(n.Attrs, "relay-id", 0),

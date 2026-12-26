@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Any
 
@@ -46,7 +47,12 @@ def _is_reserved_path(raw_path: str) -> bool:
 def mount_spa(app: FastAPI, dist_dir: Path) -> bool:
     """Monta `/assets` e o catch-all da SPA preservando rotas e 404 JSON da API."""
     dist_root = dist_dir.resolve()
+    dist_root_str = os.path.normpath(str(dist_root))
+    dist_root_prefix = dist_root_str if dist_root_str.endswith(os.sep) else dist_root_str + os.sep
+    real_dist_root = os.path.realpath(dist_root_str)
+    real_dist_prefix = real_dist_root if real_dist_root.endswith(os.sep) else real_dist_root + os.sep
     index_file = dist_root / "index.html"
+    real_index_file = os.path.realpath(str(index_file))
     if not dist_root.is_dir() or not index_file.is_file():
         logger.warning(
             f"[SPA] Diretório dist da SPA indisponível ou sem index.html em '{dist_root}'. "
@@ -68,13 +74,17 @@ def mount_spa(app: FastAPI, dist_dir: Path) -> bool:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not Found")
 
         normalized = full_path.lstrip("/")
-        if normalized:
-            candidate = (dist_root / normalized).resolve()
-            if candidate.is_relative_to(dist_root) and candidate.is_file():
-                cache_control = (
-                    INDEX_CACHE_CONTROL if candidate == index_file else STATIC_FILE_CACHE_CONTROL
-                )
-                return FileResponse(candidate, headers={"Cache-Control": cache_control})
+        if normalized and "\x00" not in normalized:
+            norm_candidate = os.path.normpath(os.path.join(dist_root_str, normalized))
+            if norm_candidate.startswith(dist_root_prefix):
+                real_candidate = os.path.realpath(norm_candidate)
+                if real_candidate.startswith(real_dist_prefix) and os.path.isfile(real_candidate):
+                    cache_control = (
+                        INDEX_CACHE_CONTROL
+                        if real_candidate == real_index_file
+                        else STATIC_FILE_CACHE_CONTROL
+                    )
+                    return FileResponse(real_candidate, headers={"Cache-Control": cache_control})
 
         return FileResponse(
             index_file,

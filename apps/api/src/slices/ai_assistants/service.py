@@ -29,7 +29,7 @@ def _slugify(raw: str) -> str:
     clean = raw.strip().lower()
     clean = re.sub(r"[^\w\s-]", "", clean)
     clean = re.sub(r"[\s_]+", "-", clean)
-    return re.sub(r"^-+|-+$", "", clean) or f"item-{uuid.uuid4().hex[:6]}"
+    return clean.strip("-") or f"item-{uuid.uuid4().hex[:6]}"
 
 
 def extract_template_variables(content: str) -> list[str]:
