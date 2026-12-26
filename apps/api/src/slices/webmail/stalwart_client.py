@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import html
 import json
 import re
 import urllib.parse
+from datetime import UTC, datetime, timedelta
 from html.parser import HTMLParser
 from typing import Any
 
@@ -18,6 +20,13 @@ from src.core.errors import AppException, NotFoundException
 MANAGED_FORWARD_SCRIPT_NAME = "sf_auto_forward"
 _SIEVE_META_PREFIX = "# sf-forwarding-v1:"
 _EMAIL_ADDR_RE = re.compile(r"^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$")
+
+
+def _parse_retry_after_seconds(resp: httpx.Response) -> int | None:
+    raw = (resp.headers.get("Retry-After") or "").strip()
+    if raw.isdigit():
+        return max(1, int(raw))
+    return None
 
 
 def _normalize_forward_targets(raw_targets: list[str]) -> list[str]:
@@ -399,16 +408,36 @@ class StalwartClient:
             "Content-Type": "application/json",
         }
         payload = {"using": using, "methodCalls": method_calls}
+        resp: httpx.Response | None = None
         async with httpx.AsyncClient(timeout=self.timeout) as client:
-            try:
-                resp = await client.post(url, json=payload, headers=headers)
-            except httpx.HTTPError as exc:
-                raise AppException(
-                    message=f"Falha ao conectar no servidor Stalwart: {exc}",
-                    status_code=502,
-                    code="STALWART_UNREACHABLE",
-                ) from exc
+            for attempt in range(3):
+                try:
+                    resp = await client.post(url, json=payload, headers=headers)
+                except httpx.HTTPError as exc:
+                    raise AppException(
+                        message=f"Falha ao conectar no servidor Stalwart: {exc}",
+                        status_code=502,
+                        code="STALWART_UNREACHABLE",
+                    ) from exc
+                if resp.status_code == 429:
+                    retry_hint = _parse_retry_after_seconds(resp)
+                    if attempt < 2:
+                        delay = (
+                            min(10.0, float(retry_hint))
+                            if retry_hint is not None
+                            else (1.5 * (2**attempt))
+                        )
+                        await asyncio.sleep(delay)
+                        continue
+                    raise AppException(
+                        message="Limite de requisições JMAP atingido no Stalwart (HTTP 429).",
+                        status_code=429,
+                        code="STALWART_RATE_LIMITED",
+                        details={"retry_after": retry_hint} if retry_hint is not None else None,
+                    )
+                break
 
+        assert resp is not None
         if resp.status_code == 401:
             raise AppException(
                 message="Credencial administrativa recusada pelo Stalwart.",
@@ -871,18 +900,111 @@ class StalwartClient:
         timeout_seconds: float = 30.0,
     ) -> dict[str, Any]:
         url = f"{self.base_url}/jmap/upload/{stalwart_account_id}/"
+        effective_ct = content_type or "application/octet-stream"
+        target_label = (
+            "da mensagem RFC822"
+            if effective_ct.lower().startswith("message/rfc822")
+            else "do anexo"
+        )
         headers = {
             "Authorization": self._auth_header(mailbox_email),
-            "Content-Type": content_type or "application/octet-stream",
+            "Content-Type": effective_ct,
         }
+        resp: httpx.Response | None = None
         async with httpx.AsyncClient(timeout=timeout_seconds) as client:
-            resp = await client.post(url, content=data, headers=headers)
+            for attempt in range(3):
+                resp = await client.post(url, content=data, headers=headers)
+                if resp.status_code == 429:
+                    retry_hint = _parse_retry_after_seconds(resp)
+                    if attempt < 2:
+                        delay = (
+                            min(10.0, float(retry_hint))
+                            if retry_hint is not None
+                            else (1.5 * (2**attempt))
+                        )
+                        await asyncio.sleep(delay)
+                        continue
+                    raise AppException(
+                        message=(
+                            f"Limite temporário de upload atingido no Stalwart (HTTP 429) "
+                            f"ao enviar {target_label}."
+                        ),
+                        status_code=429,
+                        code="STALWART_RATE_LIMITED",
+                        details={"retry_after": retry_hint} if retry_hint is not None else None,
+                    )
+                break
+        assert resp is not None
         if resp.status_code >= 400:
             raise AppException(
-                message=f"Falha no upload do anexo no Stalwart (HTTP {resp.status_code}).",
+                message=f"Falha no upload {target_label} no Stalwart (HTTP {resp.status_code}).",
                 status_code=502,
             )
         return dict(resp.json())
+
+    async def find_email_by_message_id(
+        self,
+        mailbox_email: str,
+        stalwart_account_id: str,
+        message_id_header: str | None,
+        *,
+        received_at: str | None = None,
+        subject: str | None = None,
+    ) -> dict[str, Any] | None:
+        """Localiza mensagem já existente no Stalwart pelo Message-ID via janela de receivedAt."""
+        clean_mid = (message_id_header or "").strip().strip("<>").strip()
+        if not clean_mid:
+            return None
+
+        filter_obj: dict[str, Any] = {}
+        if received_at:
+            try:
+                dt = datetime.fromisoformat(received_at.strip().replace("Z", "+00:00"))
+                if dt.tzinfo is None:
+                    dt = dt.replace(tzinfo=UTC)
+                dt_utc = dt.astimezone(UTC)
+                filter_obj = {
+                    "after": (dt_utc - timedelta(seconds=5)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                    "before": (dt_utc + timedelta(seconds=5)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                }
+            except ValueError:
+                filter_obj = {}
+        if not filter_obj and subject and subject.strip():
+            filter_obj = {"subject": subject.strip()[:80]}
+
+        res = await self.jmap_call(
+            ["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail"],
+            [
+                [
+                    "Email/query",
+                    {"accountId": stalwart_account_id, "filter": filter_obj, "limit": 50},
+                    "0",
+                ],
+                [
+                    "Email/get",
+                    {
+                        "accountId": stalwart_account_id,
+                        "#ids": {"resultOf": "0", "name": "Email/query", "path": "/ids"},
+                        "properties": ["id", "messageId", "mailboxIds"],
+                    },
+                    "1",
+                ],
+            ],
+            mailbox_email=mailbox_email,
+        )
+        responses = {r[2]: r[1] for r in res.get("methodResponses", []) if len(r) >= 3}
+        items = list((responses.get("1") or {}).get("list") or [])
+        for em in items:
+            raw_mids = em.get("messageId") or []
+            normalized_mids = {
+                str(m).strip().strip("<>").strip() for m in raw_mids if str(m or "").strip()
+            }
+            if clean_mid in normalized_mids and em.get("id"):
+                return {
+                    "id": str(em["id"]),
+                    "mailboxIds": dict(em.get("mailboxIds") or {}),
+                }
+        return None
 
     async def import_email(
         self,

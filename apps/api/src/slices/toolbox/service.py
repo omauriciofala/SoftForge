@@ -9,7 +9,7 @@ from typing import Any
 
 from fastapi import Request
 from loguru import logger
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -946,8 +946,42 @@ async def _record_import_item(
     status: str,
     stalwart_email_id: str | None = None,
     error_message: str | None = None,
-) -> bool:
-    """Grava item deduplicado usando savepoint; retorna True se inserido, False se já existia."""
+) -> str:
+    """Grava ou atualiza item deduplicado (Upsert idempotente: failed -> imported)."""
+    clean_error = error_message[:1000] if error_message else None
+    existing = (
+        await session.scalars(
+            select(ToolboxMailImportItem).where(
+                ToolboxMailImportItem.workspace_id == job.workspace_id,
+                ToolboxMailImportItem.source_email == job.source_email,
+                ToolboxMailImportItem.target_email == job.target_email,
+                ToolboxMailImportItem.external_key == item.external_key,
+            )
+        )
+    ).first()
+    if existing is not None:
+        if existing.status == "imported":
+            if stalwart_email_id and not existing.stalwart_email_id:
+                existing.stalwart_email_id = stalwart_email_id
+            if item.message_id_header and not existing.message_id_header:
+                existing.message_id_header = item.message_id_header
+            if item.subject and not existing.subject:
+                existing.subject = item.subject
+            await session.flush()
+            return "already_imported"
+        existing.job_id = job.id
+        existing.status = status
+        existing.stalwart_email_id = stalwart_email_id
+        existing.error_message = clean_error
+        if item.size_bytes:
+            existing.size_bytes = item.size_bytes
+        if item.subject:
+            existing.subject = item.subject
+        if item.message_id_header:
+            existing.message_id_header = item.message_id_header
+        await session.flush()
+        return "updated"
+
     try:
         async with session.begin_nested():
             row = ToolboxMailImportItem(
@@ -961,13 +995,82 @@ async def _record_import_item(
                 stalwart_email_id=stalwart_email_id,
                 status=status,
                 size_bytes=item.size_bytes,
-                error_message=error_message[:1000] if error_message else None,
+                error_message=clean_error,
             )
             session.add(row)
             await session.flush()
-        return True
+        return "inserted"
     except IntegrityError:
-        return False
+        raced = (
+            await session.scalars(
+                select(ToolboxMailImportItem).where(
+                    ToolboxMailImportItem.workspace_id == job.workspace_id,
+                    ToolboxMailImportItem.source_email == job.source_email,
+                    ToolboxMailImportItem.target_email == job.target_email,
+                    ToolboxMailImportItem.external_key == item.external_key,
+                )
+            )
+        ).first()
+        if raced is not None and raced.status != "imported":
+            raced.job_id = job.id
+            raced.status = status
+            raced.stalwart_email_id = stalwart_email_id
+            raced.error_message = clean_error
+            if item.size_bytes:
+                raced.size_bytes = item.size_bytes
+            if item.subject:
+                raced.subject = item.subject
+            if item.message_id_header:
+                raced.message_id_header = item.message_id_header
+            await session.flush()
+            return "updated"
+        return "already_imported"
+
+
+async def _reconcile_job_counters(
+    session: AsyncSession,
+    job: ToolboxMailImportJob,
+) -> None:
+    """Recalcula contadores reais do job a partir do estado persistido em toolbox_mail_import_items."""
+    rows = (
+        await session.execute(
+            select(
+                ToolboxMailImportItem.status,
+                func.count(ToolboxMailImportItem.id),
+                func.coalesce(func.sum(ToolboxMailImportItem.size_bytes), 0),
+            )
+            .where(
+                ToolboxMailImportItem.workspace_id == job.workspace_id,
+                ToolboxMailImportItem.source_email == job.source_email,
+                ToolboxMailImportItem.target_email == job.target_email,
+            )
+            .group_by(ToolboxMailImportItem.status)
+        )
+    ).all()
+
+    imported_count = 0
+    bytes_imported = 0
+    failed_count = 0
+    skipped_count = 0
+    for st, cnt, total_sz in rows:
+        cnt_int = int(cnt or 0)
+        sz_int = int(total_sz or 0)
+        if st == "imported":
+            imported_count += cnt_int
+            bytes_imported += sz_int
+        elif st == "failed":
+            failed_count += cnt_int
+        elif st in ("skipped_too_large", "skipped_duplicate"):
+            skipped_count += cnt_int
+
+    processed_count = imported_count + failed_count + skipped_count
+    job.imported_count = imported_count
+    job.bytes_imported = bytes_imported
+    job.failed_count = failed_count
+    job.skipped_count = skipped_count
+    job.processed_count = processed_count
+    if int(job.total_discovered or 0) < processed_count:
+        job.total_discovered = processed_count
 
 
 async def process_import_batch(
@@ -980,10 +1083,18 @@ async def process_import_batch(
     """Processa um lote seguro de importação e indica se deve continuar no próximo job Arq."""
     job = (
         await session.scalars(
-            select(ToolboxMailImportJob).where(ToolboxMailImportJob.id == job_id)
+            select(ToolboxMailImportJob)
+            .where(ToolboxMailImportJob.id == job_id)
+            .with_for_update(skip_locked=True)
+            .execution_options(populate_existing=True)
         )
     ).first()
     if job is None:
+        exists_id = await session.scalar(
+            select(ToolboxMailImportJob.id).where(ToolboxMailImportJob.id == job_id)
+        )
+        if exists_id is not None:
+            return {"status": "locked", "continue": False}
         return {"status": "not_found", "continue": False}
     if job.status not in ("pending", "running"):
         return {"status": job.status, "continue": False}
@@ -1005,23 +1116,31 @@ async def process_import_batch(
         job.started_at = now
     job.status = "running"
     job.heartbeat_at = now
-    await session.commit()
+    await session.flush()
 
     options = ToolboxMailImportOptions(**(job.options_json or {}))
+    prev_cursor = dict(job.cursor_json or {})
     started_monotonic = time.monotonic()
 
     try:
-        already_imported_rows = (
-            await session.scalars(
-                select(ToolboxMailImportItem.external_key).where(
+        existing_item_rows = (
+            await session.execute(
+                select(
+                    ToolboxMailImportItem.external_key,
+                    ToolboxMailImportItem.status,
+                ).where(
                     ToolboxMailImportItem.workspace_id == job.workspace_id,
                     ToolboxMailImportItem.source_email == job.source_email,
                     ToolboxMailImportItem.target_email == job.target_email,
-                    ToolboxMailImportItem.status == "imported",
                 )
             )
         ).all()
-        already_imported_keys = set(already_imported_rows)
+        already_imported_keys = {
+            str(ext_key) for ext_key, st in existing_item_rows if st == "imported"
+        }
+        previously_failed_keys = {
+            str(ext_key) for ext_key, st in existing_item_rows if st != "imported"
+        }
 
         stalwart = get_stalwart_client()
         sess_info = await stalwart.get_session(job.target_email)
@@ -1051,7 +1170,7 @@ async def process_import_batch(
                 access_token=access_token,
                 label_name_map=label_name_map,
                 options=options,
-                cursor=dict(job.cursor_json or {}),
+                cursor=dict(prev_cursor),
                 already_imported_keys=already_imported_keys,
                 batch_limit=batch_limit,
             )
@@ -1065,7 +1184,7 @@ async def process_import_batch(
                 email_addr=conn.source_email,
                 password=password,
                 options=options,
-                cursor=dict(job.cursor_json or {}),
+                cursor=dict(prev_cursor),
                 already_imported_keys=already_imported_keys,
                 batch_limit=batch_limit,
             )
@@ -1077,62 +1196,112 @@ async def process_import_batch(
             job.current_folder = str(batch_res["current_folder"])[:255]
 
         max_bytes = options.max_message_mb * 1024 * 1024
+        early_exit = False
+        throttled_defer_seconds: int | None = None
 
         for idx, item in enumerate(items):
             if idx > 0 and idx % 5 == 0:
-                await session.refresh(job)
+                await session.refresh(job, attribute_names=["status"])
                 if job.status in ("paused", "cancelled"):
+                    await _reconcile_job_counters(session, job)
                     await session.commit()
                     return {"status": job.status, "continue": False}
 
             if time.monotonic() - started_monotonic > time_budget_seconds and idx > 0:
-                # Re-processa os restantes no próximo lote com segurança
+                # Preserva o cursor anterior para não pular os itens restantes deste lote
+                early_exit = True
                 break
 
             if item.external_key in already_imported_keys:
-                job.skipped_count = int(job.skipped_count or 0) + 1
-                job.processed_count = int(job.processed_count or 0) + 1
                 continue
 
             if item.size_bytes > max_bytes or not item.raw_rfc822:
-                inserted = await _record_import_item(
+                await _record_import_item(
                     session,
                     job=job,
                     item=item,
                     status="skipped_too_large",
                     error_message=f"Mensagem ({item.size_bytes} bytes) excede limite de {options.max_message_mb} MB.",
                 )
-                if inserted:
-                    job.skipped_count = int(job.skipped_count or 0) + 1
-                    job.processed_count = int(job.processed_count or 0) + 1
                 continue
 
             try:
                 mailbox_ids = await resolver.resolve_mailbox_ids(item)
-                imported = await stalwart.import_email(
-                    mailbox_email=job.target_email,
-                    stalwart_account_id=stalwart_account_id,
-                    raw_rfc822=item.raw_rfc822,
-                    mailbox_ids=mailbox_ids,
-                    keywords=item.keywords,
-                    received_at=item.received_at,
-                )
-                stalwart_id = str(imported.get("id") or "")
-                inserted = await _record_import_item(
+                stalwart_id = ""
+
+                # Em retentativas/Delta sobre itens antes com falha, verifica se o Message-ID já existe no Stalwart
+                if (
+                    item.external_key in previously_failed_keys
+                    and item.message_id_header
+                    and hasattr(stalwart, "find_email_by_message_id")
+                ):
+                    existing_remote = await stalwart.find_email_by_message_id(
+                        job.target_email,
+                        stalwart_account_id,
+                        item.message_id_header,
+                        received_at=item.received_at,
+                        subject=item.subject,
+                    )
+                    if existing_remote and existing_remote.get("id"):
+                        stalwart_id = str(existing_remote["id"])
+                        remote_mbs = dict(existing_remote.get("mailboxIds") or {})
+                        missing_mbs = [mid for mid in mailbox_ids if mid not in remote_mbs]
+                        if missing_mbs and hasattr(stalwart, "update_emails"):
+                            patch = {f"mailboxIds/{mid}": True for mid in missing_mbs}
+                            await stalwart.update_emails(
+                                job.target_email,
+                                stalwart_account_id,
+                                updates={stalwart_id: patch},
+                            )
+
+                if not stalwart_id:
+                    imported = await stalwart.import_email(
+                        mailbox_email=job.target_email,
+                        stalwart_account_id=stalwart_account_id,
+                        raw_rfc822=item.raw_rfc822,
+                        mailbox_ids=mailbox_ids,
+                        keywords=item.keywords,
+                        received_at=item.received_at,
+                    )
+                    stalwart_id = str(imported.get("id") or "")
+
+                await _record_import_item(
                     session,
                     job=job,
                     item=item,
                     status="imported",
                     stalwart_email_id=stalwart_id,
                 )
-                if inserted:
-                    already_imported_keys.add(item.external_key)
-                    job.imported_count = int(job.imported_count or 0) + 1
-                    job.bytes_imported = int(job.bytes_imported or 0) + int(item.size_bytes or 0)
-                    job.processed_count = int(job.processed_count or 0) + 1
-                else:
-                    job.skipped_count = int(job.skipped_count or 0) + 1
-                    job.processed_count = int(job.processed_count or 0) + 1
+                already_imported_keys.add(item.external_key)
+                previously_failed_keys.discard(item.external_key)
+            except AppException as app_exc:
+                if app_exc.status_code == 429 or app_exc.code == "STALWART_RATE_LIMITED":
+                    retry_hint = None
+                    if isinstance(app_exc.details, dict):
+                        retry_hint = app_exc.details.get("retry_after")
+                    throttled_defer_seconds = max(15, min(300, int(retry_hint or 60)))
+                    early_exit = True
+                    job.last_error = (
+                        "Aguardando liberação de cota temporária do Stalwart "
+                        f"(retomada automática em {throttled_defer_seconds}s)."
+                    )
+                    logger.warning(
+                        f"[ToolBox] Rate limit Stalwart (HTTP 429) no job {job.id} no item "
+                        f"'{item.external_key}'; reagendando lote em {throttled_defer_seconds}s "
+                        "sem marcar item como falha."
+                    )
+                    break
+                logger.warning(
+                    f"[ToolBox] Falha ao importar item '{item.external_key}' do job {job.id}: {app_exc}"
+                )
+                await _record_import_item(
+                    session,
+                    job=job,
+                    item=item,
+                    status="failed",
+                    error_message=str(app_exc),
+                )
+                previously_failed_keys.add(item.external_key)
             except Exception as msg_exc:
                 logger.warning(
                     f"[ToolBox] Falha ao importar item '{item.external_key}' do job {job.id}: {msg_exc}"
@@ -1144,17 +1313,34 @@ async def process_import_batch(
                     status="failed",
                     error_message=str(msg_exc),
                 )
-                job.failed_count = int(job.failed_count or 0) + 1
-                job.processed_count = int(job.processed_count or 0) + 1
+                previously_failed_keys.add(item.external_key)
 
             job.current_folder = item.folder_label[:255] if item.folder_label else job.current_folder
 
-        await session.refresh(job)
+        await _reconcile_job_counters(session, job)
+        await session.refresh(job, attribute_names=["status"])
         if job.status in ("paused", "cancelled"):
             job.heartbeat_at = datetime.now(UTC)
             await session.commit()
             return {"status": job.status, "continue": False}
 
+        if throttled_defer_seconds is not None:
+            job.cursor_json = prev_cursor
+            job.heartbeat_at = datetime.now(UTC) + timedelta(seconds=throttled_defer_seconds)
+            await session.commit()
+            return {
+                "status": "running",
+                "continue": True,
+                "defer_seconds": throttled_defer_seconds,
+            }
+
+        if early_exit:
+            job.cursor_json = prev_cursor
+            job.heartbeat_at = datetime.now(UTC)
+            await session.commit()
+            return {"status": "running", "continue": True}
+
+        job.last_error = None
         job.cursor_json = dict(batch_res.get("cursor") or {})
         job.heartbeat_at = datetime.now(UTC)
         done = bool(batch_res.get("done", False))

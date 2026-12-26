@@ -43,6 +43,9 @@ class FakeImportStalwartClient:
         ]
         self.imported: list[dict[str, Any]] = []
         self.fail_keys: set[str] = set()
+        self.rate_limit_keys: set[str] = set()
+        self.existing_by_mid: dict[str, dict[str, Any]] = {}
+        self.updated_emails: list[dict[str, Any]] = []
 
     async def get_session(self, mailbox_email: str) -> dict[str, Any]:
         return {"account_id": "acc-stalwart-1", "state": "s1", "username": mailbox_email}
@@ -65,6 +68,28 @@ class FakeImportStalwartClient:
         self.mailboxes.append(entry)
         return entry
 
+    async def find_email_by_message_id(
+        self,
+        mailbox_email: str,
+        stalwart_account_id: str,
+        message_id_header: str | None,
+        *,
+        received_at: str | None = None,
+        subject: str | None = None,
+    ) -> dict[str, Any] | None:
+        clean_mid = (message_id_header or "").strip().strip("<>").strip()
+        return self.existing_by_mid.get(clean_mid)
+
+    async def update_emails(
+        self,
+        mailbox_email: str,
+        stalwart_account_id: str,
+        updates: dict[str, dict[str, Any]] | None = None,
+        destroy: list[str] | None = None,
+    ) -> int:
+        self.updated_emails.append({"updates": updates or {}, "destroy": destroy or []})
+        return len(updates or {}) + len(destroy or [])
+
     async def import_email(
         self,
         mailbox_email: str,
@@ -76,6 +101,14 @@ class FakeImportStalwartClient:
         timeout_seconds: float = 120.0,
     ) -> dict[str, Any]:
         raw_text = raw_rfc822.decode("utf-8", errors="ignore")
+        for key in self.rate_limit_keys:
+            if key in raw_text:
+                raise AppException(
+                    "Limite temporário de upload atingido no Stalwart (HTTP 429) ao enviar da mensagem RFC822.",
+                    status_code=429,
+                    code="STALWART_RATE_LIMITED",
+                    details={"retry_after": 60},
+                )
         for key in self.fail_keys:
             if key in raw_text:
                 raise AppException("Mensagem inválida simulada.", status_code=422)
@@ -742,3 +775,301 @@ async def test_google_and_gmail_upstream_auth_failures_never_return_401(
         )
     assert invalid_exc.value.status_code == 502
     assert invalid_exc.value.code == "TOOLBOX_GOOGLE_REFRESH_FAILED"
+
+
+@pytest.mark.asyncio
+async def test_stalwart_upload_blob_rate_limit_and_find_by_message_id(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import asyncio
+
+    sc = StalwartClient(base_url="http://127.0.0.1:18080", admin_user="admin", admin_password="pw")
+    sleep_calls: list[float] = []
+
+    async def _noop_sleep(delay: float) -> None:
+        sleep_calls.append(delay)
+
+    monkeypatch.setattr(asyncio, "sleep", _noop_sleep)
+
+    attempts = 0
+
+    class _Fake429Client:
+        async def __aenter__(self) -> _Fake429Client:
+            return self
+
+        async def __aexit__(self, *args: Any) -> None:
+            return None
+
+        async def post(self, *args: Any, **kwargs: Any) -> httpx.Response:
+            nonlocal attempts
+            attempts += 1
+            return httpx.Response(429, headers={"Retry-After": "45"})
+
+    monkeypatch.setattr(httpx, "AsyncClient", lambda *_a, **_kw: _Fake429Client())
+
+    with pytest.raises(AppException) as rfc_exc:
+        await sc.upload_blob("dest@uai21.com", "acc-1", b"Subject: X\r\n\r\nHi", "message/rfc822")
+    assert rfc_exc.value.status_code == 429
+    assert rfc_exc.value.code == "STALWART_RATE_LIMITED"
+    assert rfc_exc.value.details == {"retry_after": 45}
+    assert "mensagem RFC822" in rfc_exc.value.message
+    assert attempts == 3
+    assert len(sleep_calls) == 2
+
+    with pytest.raises(AppException) as att_exc:
+        await sc.upload_blob("dest@uai21.com", "acc-1", b"%PDF", "application/pdf")
+    assert att_exc.value.status_code == 429
+    assert "anexo" in att_exc.value.message
+
+    captured_calls: list[list[Any]] = []
+
+    async def _fake_jmap_find(
+        using: list[str], method_calls: list[list[Any]], mailbox_email: str | None = None
+    ) -> dict[str, Any]:
+        captured_calls.extend(method_calls)
+        return {
+            "methodResponses": [
+                ["Email/query", {"ids": ["em-existing-1"]}, "0"],
+                [
+                    "Email/get",
+                    {
+                        "list": [
+                            {
+                                "id": "em-existing-1",
+                                "messageId": ["msg-abc@empresa.com"],
+                                "mailboxIds": {"mb-inbox": True},
+                            }
+                        ]
+                    },
+                    "1",
+                ],
+            ]
+        }
+
+    monkeypatch.setattr(sc, "jmap_call", _fake_jmap_find)
+    found = await sc.find_email_by_message_id(
+        "dest@uai21.com",
+        "acc-1",
+        "<msg-abc@empresa.com>",
+        received_at="2026-03-06T13:18:25Z",
+    )
+    assert found == {"id": "em-existing-1", "mailboxIds": {"mb-inbox": True}}
+    query_filter = captured_calls[0][1]["filter"]
+    assert query_filter["after"] == "2026-03-06T13:18:20Z"
+    assert query_filter["before"] == "2026-03-06T13:18:30Z"
+
+    not_found = await sc.find_email_by_message_id(
+        "dest@uai21.com",
+        "acc-1",
+        "<outro-id@empresa.com>",
+        received_at="2026-03-06T13:18:25Z",
+    )
+    assert not_found is None
+
+
+@pytest.mark.asyncio
+async def test_toolbox_import_rate_limit_preserves_cursor_and_delta_upserts_without_duplicates(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from datetime import timedelta
+
+    from src.core.queue import get_fake_queue
+    from src.core.queue.tasks import run_toolbox_email_import_batch_task
+    from src.slices.toolbox.models import ToolboxMailImportItem, ToolboxMailImportJob
+
+    owner_headers, ws_id = await _register_and_login(
+        client,
+        f"owner.retry.{uuid.uuid4().hex[:6]}@softforge.com",
+        "Owner Retry",
+        create_workspace=True,
+    )
+
+    async def _fake_test_imap(**kwargs: Any) -> tuple[list[ToolboxFolderInfo], int, bool]:
+        return ([ToolboxFolderInfo(id="INBOX", name="INBOX", role="inbox", messages_total=4)], 4, True)
+
+    monkeypatch.setattr(toolbox_service, "test_and_list_imap_folders", _fake_test_imap)
+    conn_resp = await client.post(
+        f"/api/v1/workspaces/{ws_id}/toolbox/connections/imap",
+        headers=owner_headers,
+        json={
+            "name": "Origem Retry",
+            "provider": "gmail_imap",
+            "source_email": "origem.retry@empresa.com",
+            "password": "app-password-retry",
+            "imap_host": "imap.gmail.com",
+            "imap_port": 993,
+            "imap_security": "ssl",
+            "test_on_create": True,
+        },
+    )
+    assert conn_resp.status_code == 201, conn_resp.text
+
+    target_acc = WebmailAccount(
+        workspace_id=uuid.UUID(ws_id),
+        email_address="destino.retry@softforge.com",
+        slug="destino-retry",
+        display_name="Destino Retry",
+        stalwart_account_id="acc-stalwart-retry",
+        account_type="personal",
+        is_active=True,
+    )
+    db_session.add(target_acc)
+    await db_session.commit()
+    await db_session.refresh(target_acc)
+
+    job_resp = await client.post(
+        f"/api/v1/workspaces/{ws_id}/toolbox/jobs",
+        headers=owner_headers,
+        json={
+            "connection_id": conn_resp.json()["id"],
+            "target_webmail_account_id": str(target_acc.id),
+            "options": {"include_trash_spam": False, "max_message_mb": 10, "create_missing_folders": True},
+        },
+    )
+    assert job_resp.status_code == 201, job_resp.text
+    job_id = uuid.UUID(job_resp.json()["id"])
+
+    fake_stalwart = FakeImportStalwartClient()
+    fake_stalwart.rate_limit_keys.add("TRIGGER_429")
+    monkeypatch.setattr(toolbox_service, "get_stalwart_client", lambda: fake_stalwart)
+
+    candidates = [
+        FetchedEmail(
+            external_key="gm:2001",
+            raw_rfc822=b"Subject: Msg 1\r\n\r\nBody 1",
+            size_bytes=24,
+            received_at="2026-12-01T10:00:00Z",
+            keywords={"$seen": True},
+            system_roles=["inbox"],
+            custom_labels=[],
+            folder_label="Inbox",
+            message_id_header="<m1@empresa.com>",
+            subject="Msg 1",
+        ),
+        FetchedEmail(
+            external_key="gm:2002",
+            raw_rfc822=b"Subject: TRIGGER_429\r\n\r\nBody 2",
+            size_bytes=30,
+            received_at="2026-12-02T10:00:00Z",
+            keywords={},
+            system_roles=["inbox"],
+            custom_labels=[],
+            folder_label="Inbox",
+            message_id_header="<m2@empresa.com>",
+            subject="Msg 2",
+        ),
+        FetchedEmail(
+            external_key="gm:2003",
+            raw_rfc822=b"Subject: FAIL_LATER_OK\r\n\r\nBody 3",
+            size_bytes=32,
+            received_at="2026-12-03T10:00:00Z",
+            keywords={},
+            system_roles=["inbox"],
+            custom_labels=[],
+            folder_label="Inbox",
+            message_id_header="<m3@empresa.com>",
+            subject="Msg 3",
+        ),
+        FetchedEmail(
+            external_key="gm:2004",
+            raw_rfc822=b"Subject: FAIL_ALREADY_REMOTE\r\n\r\nBody 4",
+            size_bytes=38,
+            received_at="2026-12-04T10:00:00Z",
+            keywords={},
+            system_roles=["inbox"],
+            custom_labels=["Clientes/ACME"],
+            folder_label="Clientes/ACME",
+            message_id_header="<already-in-stalwart@empresa.com>",
+            subject="Msg 4",
+        ),
+    ]
+
+    async def _fake_fetch_batch(**kwargs: Any) -> dict[str, Any]:
+        already: set[str] = kwargs["already_imported_keys"]
+        items = [c for c in candidates if c.external_key not in already]
+        return {
+            "items": items,
+            "cursor": {"mode": "gmail_all", "last_uid": 4},
+            "done": True,
+            "total_discovered": 4,
+            "current_folder": "Todos os e-mails",
+        }
+
+    monkeypatch.setattr(toolbox_service, "fetch_imap_batch", _fake_fetch_batch)
+
+    # Rodada 1: HTTP 429 no item 2 -> preserva cursor anterior, não grava item como failed e agenda _defer_by=60s
+    fake_queue = get_fake_queue()
+    fake_queue.clear()
+
+    class _SessionCtx:
+        async def __aenter__(self) -> AsyncSession:
+            return db_session
+
+        async def __aexit__(self, *args: Any) -> None:
+            return None
+
+    res1 = await run_toolbox_email_import_batch_task({"session_maker": lambda: _SessionCtx()}, str(job_id))
+    assert res1 == {"status": "running", "continue": True, "defer_seconds": 60}
+    assert len(fake_queue.jobs) == 1
+    assert fake_queue.jobs[0]["kwargs"].get("_defer_by") == timedelta(seconds=60)
+
+    job_row = await db_session.get(ToolboxMailImportJob, job_id)
+    assert job_row is not None
+    assert job_row.cursor_json == {}
+    assert job_row.imported_count == 1
+    assert job_row.failed_count == 0
+
+    # Rodada 2: libera 429, mas falha 2003 e 2004 com 422 permanente
+    fake_stalwart.rate_limit_keys.clear()
+    fake_stalwart.fail_keys.update({"FAIL_LATER_OK", "FAIL_ALREADY_REMOTE"})
+    res2 = await toolbox_service.process_import_batch(db_session, job_id)
+    assert res2 == {"status": "completed_with_errors", "continue": False}
+    await db_session.refresh(job_row)
+    assert job_row.imported_count == 2
+    assert job_row.failed_count == 2
+    assert job_row.processed_count == 4
+
+    # Rodada 3 (Delta): 2003 agora importa e 2004 já existe no Stalwart (dedup por Message-ID sem re-upload)
+    fake_stalwart.fail_keys.clear()
+    fake_stalwart.existing_by_mid["already-in-stalwart@empresa.com"] = {
+        "id": "em-remote-99",
+        "mailboxIds": {"mb-inbox": True},
+    }
+    imported_before_delta = len(fake_stalwart.imported)
+
+    delta_resp = await client.post(
+        f"/api/v1/workspaces/{ws_id}/toolbox/jobs/{job_id}/delta", headers=owner_headers
+    )
+    assert delta_resp.status_code == 200
+    db_session.expire_all()
+
+    res3 = await toolbox_service.process_import_batch(db_session, job_id)
+    assert res3 == {"status": "completed", "continue": False}
+
+    # Somente gm:2003 foi enviado via import_email; gm:2004 foi reconciliado sem duplicar no Stalwart
+    assert len(fake_stalwart.imported) == imported_before_delta + 1
+    assert len(fake_stalwart.updated_emails) == 1
+    assert "em-remote-99" in fake_stalwart.updated_emails[0]["updates"]
+
+    await db_session.refresh(job_row)
+    assert job_row.status == "completed"
+    assert job_row.imported_count == 4
+    assert job_row.failed_count == 0
+    assert job_row.skipped_count == 0
+    assert job_row.processed_count == 4
+    assert job_row.total_discovered == 4
+
+    item_2004 = (
+        await db_session.scalars(
+            select(ToolboxMailImportItem).where(
+                ToolboxMailImportItem.workspace_id == uuid.UUID(ws_id),
+                ToolboxMailImportItem.external_key == "gm:2004",
+            )
+        )
+    ).first()
+    assert item_2004 is not None
+    assert item_2004.status == "imported"
+    assert item_2004.stalwart_email_id == "em-remote-99"
+    assert item_2004.error_message is None

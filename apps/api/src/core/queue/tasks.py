@@ -364,11 +364,25 @@ async def run_toolbox_email_import_batch_task(ctx: dict[str, Any], job_id: str) 
     async with session_maker() as session:
         result = await process_import_batch(session=session, job_id=uuid.UUID(job_id))
 
+    if result.get("status") == "locked":
+        logger.info(
+            f"[ToolBox] Lote de e-mail {job_id} ignorado neste worker porque já existe execução ativa."
+        )
+        return result
+
     if result.get("continue"):
         from src.core.queue import get_queue
 
         queue = await get_queue()
-        await queue.enqueue("run_toolbox_email_import_batch_task", job_id)
+        defer_s = int(result.get("defer_seconds") or 0)
+        if defer_s > 0:
+            await queue.enqueue(
+                "run_toolbox_email_import_batch_task",
+                job_id,
+                _defer_by=timedelta(seconds=defer_s),
+            )
+        else:
+            await queue.enqueue("run_toolbox_email_import_batch_task", job_id)
     return result
 
 
