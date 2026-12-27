@@ -11,7 +11,7 @@
    - As alterações são implementadas, testadas (`python tools/scripts/verify.py`) e commitadas exclusivamente no clone de desenvolvimento. No SoftForge Core, entram na `master` por Pull Request ([`AGENTS.md` §1](../../AGENTS.md)).
    - **NUNCA incremente a versão do projeto a cada commit ou merge em `master`**. Enquanto estiverem em homologação, as entregas ficam listadas em `## 🚧 [Em Homologação — DEV]` no `Change-log.md` da documentação do projeto.
 2. **Incremento de Patch (`vX.Y.z`) Exclusivo no `/sf-atualiza-prod`:**
-   - Somente quando o usuário validar em `dev` e enviar explicitamente **`/sf-atualiza-prod`**, o script `scripts/sf-atualiza-prod.sh` (SoftForge e satélites de `deploy/satellites.json`) avança a tag-raiz vigente (`vX.Y`) para o commit homologado de `master`, incrementa **exclusivamente o último dígito da versão interna (`vX.Y.z`)**, sem criar tag `vX.Y.z` no GitHub, e atualiza o ambiente de produção.
+   - Somente quando o usuário validar em `dev` e enviar explicitamente **`/sf-atualiza-prod`**, o script `scripts/sf-atualiza-prod.sh` (SoftForge e satélites de `deploy/satellites.json`) busca a `master` no GitHub, sem ler pasta de desenvolvimento, avança a tag-raiz vigente (`vX.Y`) para o commit homologado, incrementa **exclusivamente o último dígito da versão interna (`vX.Y.z`)**, sem criar tag `vX.Y.z` no GitHub, e atualiza o ambiente de produção.
 3. **Promoção de Versão (`v1.1.0`, `v2.0.0`) Exclusiva sob Comando Explícito:**
    - Quando o usuário solicitar explicitamente uma mudança de versão menor ou maior, crie uma nova tag-raiz (ex.: `v2.1`). A contagem interna reinicia em `v2.1.1`. Não crie branches de suporte.
 

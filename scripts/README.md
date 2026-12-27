@@ -48,6 +48,10 @@ scripts/sf-atualiza-prod.sh
 scripts/sf-atualiza-prod.sh --allow-data-recreate
 ```
 
+O código sai da `master` do GitHub. O script mantém uma cópia própria de cada repositório em
+`SOFTFORGE_RELEASE_ROOT` (padrão `~/.local/share/softforge-release`), igualada à `master` a cada uso,
+e continua com a versão dele que está na `master`. Nenhuma pasta de desenvolvimento é lida.
+
 Escopo **exclusivo** de `sf.redepronta.com`. Utilitários compartilhados
 (`db-backup.sh`, `apply-container-limits.sh`) são chamados por caminho
 absoluto e podem ser sobrescritos por variável de ambiente.

@@ -9,7 +9,7 @@ Atualiza **apenas as páginas afetadas** do livro público `manual-do-desenvolve
 
 ## 1. Quando usar
 
-- Depois de `/sf-atualiza-prod`, quando o script informar **"docs pós-release pendentes"**.
+- Depois de `/sf-atualiza-prod`, quando o script informar **"docs pós-release pendentes"**. Trabalhe na pasta que ele indicar: o manifest fica nela.
 - Escopo: `sf.redepronta.com` / `docs.redepronta.com`. Convenção de nomes `sf-*`.
 
 ## 2. Insumos (gerados pelo passo pós-promoção)

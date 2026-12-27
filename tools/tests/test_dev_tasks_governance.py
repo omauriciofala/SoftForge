@@ -836,3 +836,115 @@ def test_sf_atualiza_prod_core_root_tag_versioning(tmp_path: Path) -> None:
 
 
 
+
+
+def test_sf_atualiza_prod_publica_da_master_sem_pasta_de_desenvolvimento(tmp_path: Path) -> None:
+    """A origem é a master do GitHub: funciona sem pasta dev, descarta sobras e para se a busca falhar."""
+    import os
+    import shutil
+
+    import pytest
+
+    if not shutil.which("git"):
+        pytest.skip("git indisponível")
+
+    www, release, remotos = tmp_path / "www", tmp_path / "release", tmp_path / "remotos"
+    env = os.environ | {
+        "HOME": str(tmp_path),
+        "SOFTFORGE_WWW_ROOT": str(www),
+        "SOFTFORGE_RELEASE_ROOT": str(release),
+        "GIT_CONFIG_GLOBAL": os.devnull,
+        "GIT_CONFIG_NOSYSTEM": "1",
+        **{f"GIT_{quem}_{dado}": "teste@sf.local" for quem in ("AUTHOR", "COMMITTER") for dado in ("NAME", "EMAIL")},
+    }
+    env.pop("SATELLITES_MANIFEST", None)
+    env.pop("SF_RELEASE_REEXEC", None)
+
+    def git(repo: Path, *args: str) -> str:
+        return subprocess.run(
+            ["git", "-C", str(repo), *args], check=True, capture_output=True, text=True, env=env
+        ).stdout.strip()
+
+    def commit(repo: Path, arquivo: str, texto: str, mensagem: str) -> str:
+        (repo / arquivo).parent.mkdir(parents=True, exist_ok=True)
+        (repo / arquivo).write_text(texto, encoding="utf-8")
+        git(repo, "add", "-A")
+        git(repo, "commit", "-q", "-m", mensagem)
+        git(repo, "push", "-q", "origin", "HEAD:refs/heads/master")
+        return git(repo, "rev-parse", "HEAD")
+
+    script = (ROOT_DIR / "scripts" / "sf-atualiza-prod.sh").read_text(encoding="utf-8")
+    satelite = "loja.exemplo.test"
+    manifesto = json.dumps(
+        {
+            "satellites": [
+                {
+                    "slug": "loja",
+                    "domain": satelite,
+                    "prod_path": str(www / satelite),
+                    "verify_cmd": "true",
+                    "health_url": f"https://{satelite}/",
+                }
+            ]
+        }
+    )
+    trabalho: dict[str, Path] = {}
+    for dominio in ("sf.redepronta.com", satelite):
+        remoto, clone = remotos / f"{dominio}.git", tmp_path / "trabalho" / dominio
+        subprocess.run(
+            ["git", "init", "-q", "--bare", "-b", "master", str(remoto)], check=True, capture_output=True, env=env
+        )
+        subprocess.run(["git", "clone", "-q", str(remoto), str(clone)], check=True, capture_output=True, env=env)
+        if dominio != satelite:
+            (clone / "scripts").mkdir()
+            (clone / "scripts" / "sf-atualiza-prod.sh").write_text(script, encoding="utf-8")
+            (clone / "deploy").mkdir()
+            (clone / "deploy" / "satellites.json").write_text(manifesto, encoding="utf-8")
+        commit(clone, "AGENTS.md", "regras\n", "inicio")
+        git(clone, "tag", "v2.0")
+        git(clone, "push", "-q", "origin", "v2.0")
+        subprocess.run(["git", "clone", "-q", str(remoto), str(www / dominio)], check=True, capture_output=True, env=env)
+        (www / dominio / ".git" / "info" / "exclude").write_text(".env.prod\n", encoding="utf-8")
+        (www / dominio / ".env.prod").write_text("APP_VERSION=2.0.5\n", encoding="utf-8")
+        trabalho[dominio] = clone
+
+    def simular() -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            ["bash", str(www / "sf.redepronta.com" / "scripts" / "sf-atualiza-prod.sh"), "--dry-run"],
+            capture_output=True,
+            text=True,
+            env=env,
+        )
+
+    prod_antes = git(www / "sf.redepronta.com", "rev-parse", "HEAD")
+    novo_core = commit(trabalho["sf.redepronta.com"], "apps/api/main.py", "v2\n", "muda a api")
+    novo_sat = commit(trabalho[satelite], "src/app.ts", "v2\n", "muda a loja")
+
+    res = simular()
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert "muda a api" in res.stdout and "muda a loja" in res.stdout
+    assert git(release / "sf.redepronta.com", "rev-parse", "HEAD") == novo_core
+    assert git(release / satelite, "rev-parse", "HEAD") == novo_sat
+    assert git(www / "sf.redepronta.com", "rev-parse", "HEAD") == prod_antes
+
+    # Commit e arquivo que ficaram só na cópia não são publicados.
+    (release / satelite / "sobra.txt").write_text("x", encoding="utf-8")
+    (release / satelite / "src" / "app.ts").write_text("local\n", encoding="utf-8")
+    git(release / satelite, "commit", "-qam", "commit so local")
+    res = simular()
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert git(release / satelite, "rev-parse", "HEAD") == novo_sat
+    assert not (release / satelite / "sobra.txt").exists()
+
+    # A versão do script que está na master assume a publicação.
+    novo_script = script.replace("set -euo pipefail\n", "set -euo pipefail\necho SCRIPT-DA-MASTER\n", 1)
+    commit(trabalho["sf.redepronta.com"], "scripts/sf-atualiza-prod.sh", novo_script, "novo script")
+    res = simular()
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert res.stdout.count("SCRIPT-DA-MASTER") == 1
+
+    # Sem acesso ao GitHub, para em vez de publicar código velho.
+    (remotos / f"{satelite}.git").rename(remotos / "fora-do-ar.git")
+    res = simular()
+    assert res.returncode != 0
+    assert "Nada foi publicado" in res.stderr
