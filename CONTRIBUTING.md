@@ -23,11 +23,13 @@ python3 tools/scripts/verify.py
 
 ## Fluxo de contribuição
 
-1. Faça um fork e crie uma branch a partir de `dev`.
+O repositório tem uma única branch, a `master`, que é sempre o desenvolvimento. A produção é a tag vigente (`vX.Y`, ex.: `v2.0`).
+
+1. Faça um fork e crie, nele, uma branch a partir de `master`.
 2. Escreva testes de integração para o comportamento novo.
 3. Rode `python3 tools/scripts/verify.py` e garanta que tudo passa.
 4. Use commits no formato `tipo(escopo): descrição` (`feat`, `fix`, `refactor`, `test`, `docs`, `chore`).
-5. Abra o Pull Request **contra `dev`**. A `main` recebe apenas promoções de release.
+5. Abra o Pull Request **contra `master`**. A promoção para produção avança a tag vigente e é feita apenas pelo mantenedor.
 
 ## Segurança
 

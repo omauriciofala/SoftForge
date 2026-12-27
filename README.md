@@ -29,6 +29,15 @@ O SoftForge também opera como **backend headless** para aplicações com fronte
 
 ---
 
+## 🌿 Branch e Versões
+
+- **`master`:** única branch do repositório. É sempre o desenvolvimento.
+- **Tag `vX.Y`** (ex.: `v2.0`): é o que está em produção. A mesma tag avança a cada promoção, então atualize a cópia local com `git fetch --tags --force`.
+
+As regras de desenvolvimento para pessoas e agentes de IA estão no [`AGENTS.md`](AGENTS.md).
+
+---
+
 ## 🧱 Estrutura do Repositório
 
 ```text

@@ -1,6 +1,7 @@
 # SoftForge — Master Agent Guidelines (`AGENTS.md`)
 > **Instruções Mestras para Agentes Autônomos de IA**  
-> *Leia este documento antes de planejar ou alterar qualquer arquivo neste repositório.*
+> *Leia este documento antes de planejar ou alterar qualquer arquivo neste repositório.*  
+> **Fonte única da verdade para todos os agentes** (Claude Code, Codex, OpenCode, Antigravity, Hermes, Cursor e Copilot). `CLAUDE.md` e `.github/copilot-instructions.md` apenas apontam para cá: regra nova entra aqui ou em `.agents/`, nunca neles.
 
 ---
 
@@ -9,7 +10,8 @@
 > **Ambiente local:** se existir `AGENTS.local.md` na raiz (fora do Git), leia-o **antes** deste documento. Ele descreve caminhos, servidor e integrações do host, e prevalece em caso de conflito.
 
 1. **Fluxo `Dev-First + Git Clean + /sf-atualiza-prod` (`master` Única + Tag-Raiz `vX.Y` — Core e Satélites 2ª Geração):**
-   - No **SoftForge Core e em todos os satélites 2ª geração (`deploy/satellites.json`)**, existe uma única branch Git chamada **`master`**. Todo desenvolvimento ocorre exclusivamente nos clones de desenvolvimento (`<DEV_DIR>`, branch `master`, sem gerar tags de dev).
+   - No **SoftForge Core e em todos os satélites 2ª geração (`deploy/satellites.json`)**, existe uma única branch Git chamada **`master`**. Todo desenvolvimento ocorre exclusivamente nos clones de desenvolvimento (`<DEV_DIR>`, branch `master`, sem gerar tags de dev). Não crie nem envie para `dev` ou `main`.
+   - **`Git Clean`:** ao concluir, `git commit` + `git push origin master`, com `git status` limpo.
    - **NUNCA** edite o diretório de produção (`<PROD_DIR>`) diretamente. Produção opera em checkout *detached* estrito da **tag-raiz vigente (`vX.Y`, ex.: `v2.0` ou `v1.0`)**, onde **`1 tag no GitHub = 1 GitHub Release`**.
    - A promoção ocorre exclusivamente via **`/sf-atualiza-prod`** (`scripts/sf-atualiza-prod.sh`): avança a tag-raiz vigente e sua GitHub Release para o commit homologado de `master`, faz checkout estrito da tag em produção (compilando `dist/` a partir do commit exato da tag nos satélites SPA) e incrementa apenas a versão interna (`APP_VERSION` em `.env.prod` / `DevTasks` / `Change-log.md`: `v2.0.1`, `v2.0.2`... sem criar tags `vX.Y.z` no GitHub). Quando uma nova tag-raiz manual (`v2.1`) for criada, a contagem reinicia em `v2.1.1`.
 2. **Metodologia `Solicitação (Issue) → Tarefa (PR)`, Via Expressa vs. Via Completa e Controlador Único (`ADR-0025` + `ADR-0011`):**
@@ -38,7 +40,8 @@
      python3 tools/scripts/verify.py
      ```
 
-### 1.1 Skills Locais da Stack (`.agents/skills/`)
+### 1.1 Regras e Skills Locais (`.agents/`)
+- **Regras detalhadas (`.agents/rules/`):** complementam este documento por tema. Leia a do tema antes de alterar; em conflito, prevalece o `AGENTS.md`.
 - **Locais deste repositório (`10 sf-*`):** `sf-seguranca-api`, `sf-dev-tasks`, `sf-observa`, `sf-postgres`, `sf-pytest`, `sf-design-system`, `sf-react-vite`, `sf-tanstack-query`, `sf-atualiza-prod`, `sf-docs-release`.
 - **Skills Hub (`/ia/skills`):** skills adicionais podem ser carregadas sob demanda pelo MCP do próprio SoftForge (`get_skill` / `search_skills`).
 
@@ -57,6 +60,7 @@
 2. **Fábrica de Projetos (Fork Independente + *Deletion Test* — `ADR-0007`):**
    - Novos projetos são gerados a partir do SoftForge via `tools/scripts/create-softforge-project.sh <dominio> [--keep <slices> | --keep-apps <apps> | --minimal]`.
    - O utilitário `python3 tools/scripts/prune_slices.py` preserva as 13 fatias de Núcleo (`CORE_SLICES`, ver §2.1), poda os add-ons não utilizados (backend + `features/<slice>/`) e consolida uma `0001_initial_baseline.py` limpa.
+   - **Framework × Produto:** no SoftForge, use `src/slices/` + `alembic/versions/`. Em um repositório de produto, use `src/app_slices/` (`slice_scaffold.py --app`) + `alembic/versions_app/` (`migrate.py makemigrations ... --app`) e nunca edite os caminhos do framework. Aplique sempre com `alembic upgrade heads`.
 3. **OpenAPI 3.1 + Separação Rígida DTO × ORM:**
    - Schemas Pydantic v2 (`schemas.py`) definem o contrato público; modelos SQLAlchemy 2.0 (`models.py`) herdam de `src.core.database.Base`.
    - Sempre atualize o contrato com `python tools/scripts/export_openapi.py`.
