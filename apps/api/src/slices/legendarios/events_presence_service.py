@@ -1063,7 +1063,7 @@ async def get_qrcode_info(
     session: AsyncSession,
     workspace_id: uuid.UUID,
     lista_ref: str,
-    public_origin: str = "https://app.valedasmesas.com",
+    public_origin: str,
 ) -> dict[str, Any]:
     pres = await resolve_presenca_by_ref(session, workspace_id, lista_ref)
     ev = (await session.execute(select(LegendarioEvento).where(LegendarioEvento.id == pres.evento_id))).scalar_one_or_none()

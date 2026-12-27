@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
@@ -28,7 +29,6 @@ DEPRECATED_SLUGS: tuple[str, ...] = (
     "react-vite-best-practices",
     "tanstack-query-expert",
     "radix-ui-design-system",
-    "observa-softforge.redepronta.com",
     "observa-softforge",
     "softforge-ops",
     "web-proxy-ops",
@@ -53,7 +53,7 @@ _ENGLISH_DESC_PREFIXES: tuple[str, ...] = (
     "manages ",
 )
 
-FETCH_SKILL_SCRIPT = Path("/home/mol/Dev/CoreDebian/.agents/skills/skill/scripts/fetch_skill.py")
+FETCH_SKILL_SCRIPT = Path(os.environ.get("SOFTFORGE_FETCH_SKILL_SCRIPT", "fetch_skill.py"))
 
 
 def parse_frontmatter(text: str) -> dict[str, str]:

@@ -71,16 +71,3 @@ export async function updateAiPrompt(
 export async function deleteAiPrompt(wsId: string, templateId: string): Promise<void> {
   await AXIOS_INSTANCE.delete(`/api/v1/workspaces/${wsId}/ai-prompts/${templateId}`);
 }
-
-export async function renderAiPrompt(
-  wsId: string,
-  templateId: string,
-  variables: Record<string, string>
-): Promise<{ template_id: string; rendered_content: string; missing_variables: string[] }> {
-  const { data } = await AXIOS_INSTANCE.post<{
-    template_id: string;
-    rendered_content: string;
-    missing_variables: string[];
-  }>(`/api/v1/workspaces/${wsId}/ai-prompts/${templateId}/render`, { variables });
-  return data;
-}

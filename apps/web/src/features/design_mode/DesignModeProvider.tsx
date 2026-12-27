@@ -1,7 +1,6 @@
 import React, {
   createContext,
   useCallback,
-  useContext,
   useEffect,
   useMemo,
   useRef,
@@ -53,10 +52,6 @@ interface DesignModeContextValue {
 }
 
 const DesignModeContext = createContext<DesignModeContextValue | null>(null);
-
-export function useDesignMode(): DesignModeContextValue | null {
-  return useContext(DesignModeContext);
-}
 
 function applyLivePreview(
   item: DesignMutationItem,

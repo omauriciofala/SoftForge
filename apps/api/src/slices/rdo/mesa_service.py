@@ -3470,7 +3470,7 @@ async def calcular_relatorio_financeiro_mesa(
 
 
 # =============================================================================
-# OVERVIEW EXECUTIVO ERP (sf.redepronta.com/obras)
+# OVERVIEW EXECUTIVO ERP (/obras)
 # =============================================================================
 
 

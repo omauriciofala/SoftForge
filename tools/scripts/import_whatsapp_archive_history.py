@@ -7,7 +7,7 @@ no Hub Único `stored_files` (`ARQ-XXXX` / ADR-0008) e sincroniza tanto em `what
 quanto em `conversa_*` preservando os carimbos originais (`message_timestamp`).
 
 Exemplo de uso dentro do container da API:
-  docker exec -i softforge-dev-api python - \\
+  docker exec -i softforge-prod-api python - \\
     --source-dsn "postgresql+asyncpg://user:pass@host:5432/dbname" \\
     --source-instance "instancia_origem" \\
     --workspace-id "<uuid>" \\

@@ -958,7 +958,7 @@ fn cmd_verify(repo_root: &Path) -> i32 {
         return 1;
     }
 
-    // Verifica se o venv local possui pytest; caso contrário, se softforge-dev-api estiver ativo, delega ao container
+    // Verifica se o venv local possui pytest; caso contrário, se softforge-sandbox-api estiver ativo, delega ao container
     let local_venv_pytest = repo_root.join("apps/api/.venv/bin/pytest");
     if local_venv_pytest.exists() {
         let status = Command::new("python3")

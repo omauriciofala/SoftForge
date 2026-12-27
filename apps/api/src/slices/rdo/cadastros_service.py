@@ -9,6 +9,7 @@ from collections.abc import Sequence
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.config import settings
 from src.core.errors import AppException, NotFoundException
 from src.core.security import get_password_hash
 from src.core.slugs import generate_unique_slug, slugify_kebab
@@ -1371,13 +1372,13 @@ async def _generate_unique_synthetic_email(
     prefix = slugify_kebab(base_label, max_length=60, fallback="prestador")
     for _ in range(10):
         suffix = secrets.token_hex(3)
-        candidate = f"{prefix}-{suffix}@prestador.rdo.redepronta.com"
+        candidate = f"{prefix}-{suffix}@prestador.{settings.email_domain}"
         exists = (
             await session.execute(select(User.id).where(func.lower(User.email) == candidate))
         ).scalar_one_or_none()
         if exists is None:
             return candidate
-    return f"prestador-{uuid.uuid4().hex[:10]}@prestador.rdo.redepronta.com"
+    return f"prestador-{uuid.uuid4().hex[:10]}@prestador.{settings.email_domain}"
 
 
 async def _validate_workspace_obra_ids(

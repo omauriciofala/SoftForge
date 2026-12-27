@@ -39,7 +39,7 @@ describe("Frentes 2, 4 e 5 — MCP Granular Xará, Bearer canônico e disponibil
         server_name: "softforge",
         server_version: "1.1.47",
         protocol_version: "2025-11-25",
-        endpoint_url: "https://sf.redepronta.com/api/v1/mcp",
+        endpoint_url: "https://sf.exemplo.com/api/v1/mcp",
         workspace_id: "ws-mcp-1",
         total_slices: 4,
         total_tools: 10,
@@ -99,7 +99,7 @@ describe("Frentes 2, 4 e 5 — MCP Granular Xará, Bearer canônico e disponibil
 
     const pageText = document.body.textContent || "";
     expect(pageText).toContain("Authorization: Bearer sf_live_xara_test_key");
-    expect(pageText).toContain("https://sf.redepronta.com/api/v1/mcp");
+    expect(pageText).toContain("https://sf.exemplo.com/api/v1/mcp");
     expect(pageText).not.toContain('--header "X-API-Key:');
   });
 

@@ -57,17 +57,6 @@ export interface ConversaCallActionResponse {
   sdp_answer?: string | null;
 }
 
-export async function listVoiceCalls(
-  workspaceId: string,
-  activeOnly = false
-): Promise<ConversaCallItem[]> {
-  const { data } = await AXIOS_INSTANCE.get<ConversaCallItem[]>(
-    `/api/v1/workspaces/${workspaceId}/conversa/calls`,
-    { params: { active_only: activeOnly } }
-  );
-  return Array.isArray(data) ? data : [];
-}
-
 export async function startOutboundVoiceCall(
   workspaceId: string,
   payload: {

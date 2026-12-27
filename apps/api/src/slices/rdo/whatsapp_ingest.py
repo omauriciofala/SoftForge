@@ -249,7 +249,7 @@ async def sincronizar_whatsapp_obra(
 ) -> dict[str, Any]:
     """Sincroniza evidências de grupos vinculados à obra lendo SOMENTE o banco local da fatia `whatsapp`.
 
-    Nunca registra webhooks nem dispara chamadas ao gateway WhatsApp externo (seguro em `dev2` e produção).
+    Nunca registra webhooks nem dispara chamadas ao gateway WhatsApp externo.
     """
     await _ensure_obra(session, workspace_id, obra_id)
     d_ini = normalizar_data_iso_estrita(data_inicio, campo="data_inicio", obrigatorio=False)

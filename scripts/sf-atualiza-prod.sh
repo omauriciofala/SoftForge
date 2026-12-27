@@ -213,6 +213,30 @@ resolve_core_root_tag() {
   printf '%s\n' "${root_tag}"
 }
 
+# Aborta antes de tocar em produção se o .env.prod não trouxer o que o código não assume por padrão.
+check_prod_env_requirements() {
+  local env_file="$1"
+  local missing=()
+  [[ -f "${env_file}" ]] || return 0
+  has_env() { grep -qE "^$1=[\"']?[^[:space:]\"']" "${env_file}"; }
+  has_env FRONTEND_URL || missing+=("FRONTEND_URL")
+  has_env OAUTH_ALLOWED_RETURN_HOSTS || missing+=("OAUTH_ALLOWED_RETURN_HOSTS")
+  if grep -qiE '^STORAGE_CLOUD_ENABLED=["'\'']?(true|1|yes|on)' "${env_file}"; then
+    has_env STORAGE_CLOUD_RCLONE_RC_URL || missing+=("STORAGE_CLOUD_RCLONE_RC_URL")
+    has_env STORAGE_CLOUD_REMOTE_BASE || missing+=("STORAGE_CLOUD_REMOTE_BASE")
+  fi
+  if has_env STALWART_ADMIN_PASSWORD; then
+    has_env STALWART_BASE_URL || missing+=("STALWART_BASE_URL")
+  fi
+  if has_env SOFTFORGE_PTY_BRIDGE_TOKEN; then
+    has_env SOFTFORGE_PTY_BRIDGE_HOST || missing+=("SOFTFORGE_PTY_BRIDGE_HOST")
+  fi
+  if (( ${#missing[@]} > 0 )); then
+    echo "[ERRO] Defina no .env.prod antes de publicar: ${missing[*]}" >&2
+    return 1
+  fi
+}
+
 read_prod_app_version() {
   local env_file="$1"
   local raw=""
@@ -573,6 +597,8 @@ if [[ -n "${PROD_STATUS}" ]]; then
   echo "${PROD_STATUS}" >&2
   exit 1
 fi
+
+check_prod_env_requirements "${PROD_DIR}/.env.prod" || exit 1
 
 ROOT_TAG="$(resolve_core_root_tag "${SRC_DIR}")"
 ROOT_TAG_SHA="$(git -C "${SRC_DIR}" rev-parse "${ROOT_TAG}^{commit}")"

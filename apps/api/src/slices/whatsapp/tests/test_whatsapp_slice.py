@@ -1207,7 +1207,7 @@ async def test_whatsapp_api_hub_dropin_and_multi_webhook_fanout(
         headers=hub_headers,
         json={
             "name": "Conversa Prod",
-            "webhookUrl": "mock://conversa.redepronta.com/api/webhooks/whatsapp",
+            "webhookUrl": "mock://conversa.exemplo.com/api/webhooks/whatsapp",
             "subscribe": ["MESSAGE", "SEND_MESSAGE", "READ_RECEIPT"],
         },
     )
@@ -1219,7 +1219,7 @@ async def test_whatsapp_api_hub_dropin_and_multi_webhook_fanout(
         headers=hub_headers,
         json={
             "name": "RDO Alertas",
-            "webhookUrl": "mock://rdo.redepronta.com/api/webhooks/whatsapp",
+            "webhookUrl": "mock://rdo.exemplo.com/api/webhooks/whatsapp",
             "subscribe": ["MESSAGE"],
         },
     )

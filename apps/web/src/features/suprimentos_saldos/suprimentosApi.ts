@@ -285,8 +285,6 @@ export const INVENTORY_JUSTIFICATION_TYPE_OPTIONS = [
   ...DEFAULT_INVENTORY_JUSTIFICATION_TYPES.map((t) => ({ value: t, label: t })),
 ] as const;
 
-export const INVENTORY_OCCURRENCE_TYPE_OPTIONS = INVENTORY_JUSTIFICATION_TYPE_OPTIONS;
-
 export interface SuprimentosInventorySnapshotRow {
   material_id: string;
   code: string;

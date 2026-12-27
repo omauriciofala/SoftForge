@@ -26,7 +26,7 @@ vi.mock("@/core/router", () => ({
 const mockWorkspace = {
   id: "ws-tpl-1",
   name: "RedePronta Telecom",
-  slug: "redepronta",
+  slug: "exemplo",
   owner_id: "u-owner-1",
   role: "owner" as const,
   created_at: "2026-11-01T00:00:00Z",
@@ -46,7 +46,7 @@ vi.mock("@/features/workspaces/WorkspaceContext", () => ({
 const mockAuthState = {
   user: {
     id: "u-owner-1",
-    email: "ana@redepronta.com",
+    email: "ana@exemplo.com",
     full_name: "Ana Operadora",
     is_active: true,
     is_superuser: false,
@@ -126,14 +126,14 @@ describe("7YK-MN8 — Templates de Mensagens no CRM Conversa", () => {
     const renderedNoName = renderMessageTemplate(
       "Olá {{primeiro_nome}}! Acesse ({{validade}}): {{link}}",
       {
-        link: "https://sf.redepronta.com/c/8eXTWeKN9I",
+        link: "https://sf.exemplo.com/c/8eXTWeKN9I",
         nome_contato: cleanPhone.fullName,
         primeiro_nome: cleanPhone.firstName,
         validade: "24 horas",
       }
     );
     expect(renderedNoName).toBe(
-      "Olá! Acesse (24 horas): https://sf.redepronta.com/c/8eXTWeKN9I"
+      "Olá! Acesse (24 horas): https://sf.exemplo.com/c/8eXTWeKN9I"
     );
 
     const renderedWithName = renderMessageTemplate(
@@ -287,7 +287,7 @@ describe("7YK-MN8 — Templates de Mensagens no CRM Conversa", () => {
 
     const previewBubble = within(modal).getByTestId("tpl-live-preview-bubble");
     expect(previewBubble).toHaveTextContent(
-      /https:\/\/sf\.redepronta\.com\/c\/8eXTWeKN9I/
+      /https:\/\/sf\.exemplo\.com\/c\/8eXTWeKN9I/
     );
 
     await user.click(within(modal).getByTestId("tpl-save-btn"));

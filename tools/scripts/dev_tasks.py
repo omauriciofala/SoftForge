@@ -49,7 +49,7 @@ def _resolve_obsidian_base_dir(
 
     resolved_vault = vault_dir or (Path(env_vault) if env_vault else None)
     project_obs_path = str(task_data.get("project_obsidian_path") or "").strip()
-    domain = (task_data.get("domain_target") or "sf.redepronta.com").strip() or "sf.redepronta.com"
+    domain = (task_data.get("domain_target") or "").strip() or DEFAULT_DOMAIN
 
     if project_obs_path:
         obs_path_obj = Path(project_obs_path)
@@ -169,8 +169,8 @@ def _detect_docker_api_container(env_mode: str = "prod") -> str | None:
         clean_domain = dir_name[4:] if is_dev else dir_name
         project_slug = clean_domain.split(".")[0].strip().lower()
         candidates.append(f"{project_slug}-dev-api")
-        if "softforge-dev-api" not in candidates:
-            candidates.append("softforge-dev-api")
+        if "softforge-sandbox-api" not in candidates:
+            candidates.append("softforge-sandbox-api")
     else:
         candidates.append("softforge-prod-api")
 
@@ -187,6 +187,10 @@ def _detect_docker_api_container(env_mode: str = "prod") -> str | None:
         except Exception:
             continue
     return None
+
+
+# Domínio usado quando a tarefa não informa o seu.
+DEFAULT_DOMAIN = os.environ.get("SOFTFORGE_DOMAIN", "").strip() or "localhost"
 
 
 def load_satellites(manifest_path: Path | None = None) -> list[dict]:
@@ -365,7 +369,7 @@ def write_active_task_marker(task_data: dict, agent_override: str | None = None)
         "task_code": code,
         "task_id": str(task_data.get("id") or ""),
         "agent": agent_override or task_data.get("assigned_agent") or "antigravity",
-        "domain_target": task_data.get("domain_target") or "sf.redepronta.com",
+        "domain_target": task_data.get("domain_target") or DEFAULT_DOMAIN,
         "target_files": task_data.get("target_files") or [],
         "started_at": datetime.now().astimezone().isoformat(timespec="seconds"),
     }
@@ -412,7 +416,7 @@ def sync_obsidian_plan_doc(task_data: dict, vault_dir: Path | None = None) -> Pa
     base_dir = _resolve_obsidian_base_dir(task_data, vault_dir=vault_dir)
     if base_dir is None:
         return None
-    domain = (task_data.get("domain_target") or "sf.redepronta.com").strip() or "sf.redepronta.com"
+    domain = (task_data.get("domain_target") or "").strip() or DEFAULT_DOMAIN
     planos_dir = base_dir / "Planos"
     planos_dir.mkdir(parents=True, exist_ok=True)
 
@@ -478,7 +482,7 @@ def sync_obsidian_report_doc(task_data: dict, vault_dir: Path | None = None) -> 
     base_dir = _resolve_obsidian_base_dir(task_data, vault_dir=vault_dir)
     if base_dir is None:
         return None
-    domain = (task_data.get("domain_target") or "sf.redepronta.com").strip() or "sf.redepronta.com"
+    domain = (task_data.get("domain_target") or "").strip() or DEFAULT_DOMAIN
     rel_dir = base_dir / "Relatórios"
     rel_dir.mkdir(parents=True, exist_ok=True)
 
@@ -622,7 +626,7 @@ async def run():
         data["plan_markdown"] = payload["plan_markdown"]
         if payload.get("interview_summary"):
             data["interview_summary"] = payload["interview_summary"]
-        data["domain_target"] = payload.get("domain_target") or "sf.redepronta.com"
+        data["domain_target"] = payload.get("domain_target") or DEFAULT_DOMAIN
         print(json.dumps(data, ensure_ascii=False))
 asyncio.run(run())
 """
@@ -636,7 +640,7 @@ asyncio.run(run())
                 "criteria": criteria,
                 "verify_cmd": verify_cmd,
                 "interview_summary": (interview_summary_arg or "").strip() or None,
-                "domain_target": (domain_arg or "").strip() or "sf.redepronta.com",
+                "domain_target": (domain_arg or "").strip() or DEFAULT_DOMAIN,
             },
             ensure_ascii=False,
         ),

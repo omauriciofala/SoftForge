@@ -109,6 +109,8 @@ class Settings(BaseSettings):
     GOOGLE_CLIENT_SECRET: str = ""
     GITHUB_CLIENT_ID: str = ""
     GITHUB_CLIENT_SECRET: str = ""
+    # Hosts que podem receber o retorno do login social, separados por vírgula. Um item com ponto na
+    # frente (".exemplo.com") vale para o domínio e seus subdomínios e também delimita o cookie de sessão.
     OAUTH_ALLOWED_RETURN_HOSTS: str = ""
 
     # Conta Azul API v2 (ToolBox)
@@ -136,10 +138,10 @@ class Settings(BaseSettings):
     S3_SECRET_ACCESS_KEY: str = ""
     STORAGE_CLOUD_ENABLED: bool = False
     STORAGE_CLOUD_PROVIDER: str = "rclone_gdrive"
-    STORAGE_CLOUD_RCLONE_RC_URL: str = "http://172.18.0.1:9130"
+    STORAGE_CLOUD_RCLONE_RC_URL: str = "http://host.docker.internal:9130"
     STORAGE_CLOUD_RCLONE_RC_USER: str = ""
     STORAGE_CLOUD_RCLONE_RC_PASS: str = ""
-    STORAGE_CLOUD_REMOTE_BASE: str = "gdrive_agentico:SoftForge/Arquivos-Dev"
+    STORAGE_CLOUD_REMOTE_BASE: str = "gdrive:SoftForge/Arquivos"
     STORAGE_CLOUD_RETENTION_DAYS: int = 60
 
     # Temas & Multi-Frontends
@@ -150,7 +152,7 @@ class Settings(BaseSettings):
     WHATSAPP_WEBHOOK_SECRET: str = "whatsapp-webhook-secret-dev"
 
     # Stalwart Mail Server (JMAP + Admin API + SMTP Local)
-    STALWART_BASE_URL: str = "http://172.18.0.1:18080"
+    STALWART_BASE_URL: str = "http://host.docker.internal:18080"
     STALWART_ADMIN_USER: str = ""
     STALWART_ADMIN_PASSWORD: str = ""
     STALWART_SMTP_HOST: str = ""
@@ -168,6 +170,22 @@ class Settings(BaseSettings):
     @property
     def is_production(self) -> bool:
         return self.ENVIRONMENT == "production"
+
+    @property
+    def default_domain(self) -> str:
+        """Domínio desta instalação, tirado de `FRONTEND_URL`."""
+        return (urlsplit(self.FRONTEND_URL).hostname or "localhost").lower()
+
+    @property
+    def email_domain(self) -> str:
+        """Domínio para e-mails gerados pelo sistema; `example.com` quando a instalação é local."""
+        return self.default_domain if "." in self.default_domain.strip(".0123456789") else "example.com"
+
+    @property
+    def oauth_return_domains(self) -> list[str]:
+        """Itens de `OAUTH_ALLOWED_RETURN_HOSTS` que valem para um domínio inteiro (começam com ponto)."""
+        items = (item.strip().lower() for item in self.OAUTH_ALLOWED_RETURN_HOSTS.split(","))
+        return [item for item in items if len(item) > 1 and item.startswith(".")]
 
     @property
     def is_dev_stack(self) -> bool:

@@ -68,24 +68,6 @@ export interface InterviewDraftPlanPayload {
   self_evaluation: DevTaskSelfEvaluation;
 }
 
-export const INTERVIEW_COMPILATION_SECTIONS: Array<{
-  title: string;
-  placeholder: string;
-}> = [
-  { title: "Objetivo", placeholder: "- Descreva em uma frase o resultado esperado." },
-  { title: "Contexto", placeholder: "- Cenário atual, problema e restrições arquiteturais." },
-  { title: "Escopo (Inclui)", placeholder: "- Entregáveis incluídos nesta tarefa." },
-  { title: "Fora de Escopo (Não inclui)", placeholder: "- O que NÃO deve ser alterado agora." },
-  { title: "Decisões", placeholder: "- Decisões técnicas tomadas com o operador." },
-  { title: "Premissas", placeholder: "- Dependências ou condições assumidas como verdadeiras." },
-  { title: "Perguntas em Aberto", placeholder: "- Nenhuma pendência bloqueante registrada." },
-  { title: "Riscos", placeholder: "- Possíveis impactos ou regressões e mitigações." },
-  { title: "Arquivos e Áreas Afetadas", placeholder: "- `caminho/do/arquivo`" },
-  { title: "Critérios de Aceite", placeholder: "- Critério verificável de conclusão." },
-  { title: "Verificação", placeholder: "- `python3 tools/scripts/verify.py`" },
-  { title: "Parking Lot", placeholder: "- Ideias ou melhorias futuras fora desta entrega." },
-];
-
 export interface TaskCompilationSeed {
   title: string;
   instruction?: string | null;

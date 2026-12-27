@@ -329,7 +329,7 @@ async def test_suprimentos_depot_requester_inheritance_and_inventory_material_fi
                             "protocol": "26032026-75905",
                             "work_order_ref": "ATRIX-264251",
                             "occurrence_type": "APLICADO EM CAMPO",
-                            "notes": "https://app.redepronta.com/u/rfo/XV8Ksze?fls=11",
+                            "notes": "https://app.exemplo.com/u/rfo/XV8Ksze?fls=11",
                         },
                         {
                             "serial_number": "HEY091YDSZS",

@@ -588,7 +588,7 @@ def format_task_notification_message(
     """Formata notificação proativa limpa em português para envio em grupo WhatsApp."""
     extra_data = extra or {}
     title_label = _EVENT_TITLES.get(event_type, f"Atualização ({event_type})")
-    project_label = task.project_name or task.domain_target or "sf.redepronta.com"
+    project_label = task.project_name or task.domain_target or settings.default_domain
     code = task.formatted_number
 
     lines = [

@@ -46,7 +46,6 @@ import {
   CloseSessionConfirmModal,
   SnippetFormModal,
 } from "./components/TerminalModals";
-import { getDefaultTerminalCwd } from "./settings";
 import {
   SNIPPET_CATEGORY_LABELS,
   type PendingCloseSessionInfo,
@@ -599,7 +598,7 @@ export const TerminalView: React.FC = () => {
       const nextCwd = String(detail.customParams?.default_cwd || "").trim();
       setSliceDefaultCwds((prev) => ({
         ...prev,
-        [detail.sliceId!]: nextCwd || getDefaultTerminalCwd(),
+        [detail.sliceId!]: nextCwd,
       }));
       if (
         detail.sliceId === "terminal_agy" &&
@@ -640,7 +639,7 @@ export const TerminalView: React.FC = () => {
       return (
         sliceDefaultCwds[sliceKey] ||
         profileMeta?.default_cwd ||
-        getDefaultTerminalCwd()
+        ""
       );
     },
     [catalog, sliceDefaultCwds]
@@ -928,7 +927,7 @@ export const TerminalView: React.FC = () => {
       setSnippetDescription("");
       setSnippetCategory("custom");
       setSnippetProfile(defaultProf);
-      setSnippetCwd(getDefaultTerminalCwd());
+      setSnippetCwd("");
       setSnippetAutoExecute(true);
       setIsSnippetModalOpen(true);
     },
@@ -954,7 +953,7 @@ export const TerminalView: React.FC = () => {
     setSnippetDescription(item.description || "");
     setSnippetCategory(item.category);
     setSnippetProfile(item.target_profile);
-    setSnippetCwd(item.cwd || getDefaultTerminalCwd());
+    setSnippetCwd(item.cwd || "");
     setSnippetAutoExecute(item.auto_execute);
     setIsSnippetModalOpen(true);
   }, []);
@@ -1154,40 +1153,40 @@ export const TerminalView: React.FC = () => {
       {
         id: "hermes",
         label: "Hermes Agent TUI",
-        description: "Terminal interativo oficial do Hermes Agent no servidor agy1.",
-        default_cwd: getDefaultTerminalCwd(),
+        description: "Terminal interativo oficial do Hermes Agent no servidor.",
+        default_cwd: "",
         badge: "Agente IA",
         available: true,
       },
       {
         id: "agy",
         label: "Gemini (Agy)",
-        description: "Assistente de código Gemini / Antigravity CLI (agy) no servidor agy1.",
-        default_cwd: getDefaultTerminalCwd(),
+        description: "Assistente de código Gemini / Antigravity CLI (agy) no servidor.",
+        default_cwd: "",
         badge: "Agente IA",
         available: true,
       },
       {
         id: "claude",
         label: "Claude",
-        description: "Agente autônomo Claude Code CLI (Anthropic) no servidor agy1.",
-        default_cwd: getDefaultTerminalCwd(),
+        description: "Agente autônomo Claude Code CLI (Anthropic) no servidor.",
+        default_cwd: "",
         badge: "Agente IA",
         available: true,
       },
       {
         id: "codex",
         label: "Codex",
-        description: "Agente autônomo OpenAI Codex CLI (codex) no servidor agy1.",
-        default_cwd: getDefaultTerminalCwd(),
+        description: "Agente autônomo OpenAI Codex CLI (codex) no servidor.",
+        default_cwd: "",
         badge: "Agente IA",
         available: true,
       },
       {
         id: "opencode",
         label: "OpenCode",
-        description: "Agente autônomo OpenCode CLI (opencode) no servidor agy1.",
-        default_cwd: getDefaultTerminalCwd(),
+        description: "Agente autônomo OpenCode CLI (opencode) no servidor.",
+        default_cwd: "",
         badge: "Agente IA",
         available: true,
       },
@@ -1203,10 +1202,10 @@ export const TerminalView: React.FC = () => {
     return [
       {
         id: "host_bash",
-        label: "Bash Host (agy1)",
-        description: "Shell Bash interativo no servidor host agy1.",
-        default_cwd: getDefaultTerminalCwd(),
-        badge: "Host agy1",
+        label: "Bash Host",
+        description: "Shell Bash interativo no servidor.",
+        default_cwd: "",
+        badge: "Host",
         available: true,
       },
       {

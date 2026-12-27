@@ -6,8 +6,7 @@ export function cn(...inputs: ClassValue[]): string {
 }
 
 /**
- * Identifica se a aplicação está rodando em ambiente de desenvolvimento (`dev-*`, `dev2-*`, `dev.*`, `dev2.*` ou `localhost`).
- * Quando promovido para produção (`sf.redepronta.com` via `/sf-atualiza-prod`), retorna `false`.
+ * Identifica se a aplicação está rodando em ambiente de desenvolvimento (`dev-*`, `dev.*` ou `localhost`).
  */
 export function isDevelopmentEnvironment(hostname?: string): boolean {
   const rawHost =
@@ -35,71 +34,40 @@ export function isDevelopmentEnvironment(hostname?: string): boolean {
   );
 }
 
-const DEV2_HYPHEN_HOSTS = new Set([
-  "sf.redepronta.com",
-  "sf.agy1.redepronta.com",
-  "skills.redepronta.com",
-  "skills.agy1.redepronta.com",
-  "docs.redepronta.com",
-  "docs.agy1.redepronta.com",
-  "conversa.redepronta.com",
-  "conversa.agy1.redepronta.com",
-  "rdo.redepronta.com",
-  "rdo.agy1.redepronta.com",
-  "carroz.redepronta.com",
-  "carroz.agy1.redepronta.com",
-]);
+const ENV_PREFIX = "(?:(?:dev|val)\\d*-)?";
+const PRODUCT_HOST_RE = new RegExp(
+  `^(${ENV_PREFIX})(sf|softforge|docs|skills|carroz|rdo|conversa)\\.(.+)$`
+);
+
+export type SatelliteName = "sf" | "docs" | "skills" | "carroz" | "rdo";
+
+function readHostname(hostname?: string): string {
+  const raw = hostname ?? (typeof window !== "undefined" ? window.location?.hostname : "");
+  return (raw || "").trim().toLowerCase().split(":")[0];
+}
+
+export function isLocalHostname(hostname?: string): boolean {
+  return ["", "localhost", "127.0.0.1", "0.0.0.0"].includes(readHostname(hostname));
+}
+
+/** Indica se o endereço atual é o do satélite (`docs.exemplo.com`, `val2-docs.exemplo.com`). */
+export function isSatelliteHostname(name: SatelliteName, hostname?: string): boolean {
+  return readHostname(hostname).match(PRODUCT_HOST_RE)?.[2] === name;
+}
 
 /**
- * Resolve a URL da versão de desenvolvimento (`https://dev2-<host>` na 2ª Geração ou `https://dev-<host>`)
- * quando rodando em produção. Retorna `null` quando já estiver em ambiente de desenvolvimento (`dev-*`, `dev2-*`, `localhost`, etc.).
- * Aceita override opcional via `overrideUrl` ou variável de build `VITE_DEV_URL`.
+ * Endereço de um satélite da mesma instalação: `sf.exemplo.com` -> `docs.exemplo.com`.
+ * Um domínio próprio recebe o satélite como subdomínio. Retorna `null` em `localhost`.
  */
-export function resolveDevelopmentEnvironmentUrl(
-  hostname?: string,
-  protocol?: string,
-  overrideUrl?: string
-): string | null {
-  if (isDevelopmentEnvironment(hostname)) {
-    return null;
-  }
-
-  const rawOverride =
-    overrideUrl !== undefined
-      ? overrideUrl
-      : typeof import.meta !== "undefined"
-        ? (import.meta.env?.VITE_DEV_URL as string | undefined) || ""
-        : "";
-  const trimmedOverride = rawOverride.trim();
-  if (/^https?:\/\//i.test(trimmedOverride)) {
-    return trimmedOverride.replace(/\/+$/, "");
-  }
-
-  const rawHost =
-    hostname !== undefined
-      ? hostname
-      : typeof window !== "undefined" && window.location
-        ? window.location.hostname
-        : "";
-  const host = (rawHost || "").trim().toLowerCase().replace(/^www\./, "");
-  if (!host) {
-    return null;
-  }
-
-  const rawProtocol =
-    protocol !== undefined
-      ? protocol
-      : typeof window !== "undefined" && window.location && window.location.protocol
-        ? window.location.protocol
-        : "https:";
-  const safeProtocol = rawProtocol === "http:" ? "http:" : "https:";
-  if (DEV2_HYPHEN_HOSTS.has(host)) {
-    return `${safeProtocol}//dev2-${host}`;
-  }
-  if (host === "valedasmesas.com" || host === "app.valedasmesas.com") {
-    return `${safeProtocol}//dev2.${host}`;
-  }
-  return `${safeProtocol}//dev-${host}`;
+export function resolveSatelliteOrigin(name: SatelliteName, hostname?: string): string | null {
+  const host = readHostname(hostname).replace(/^www\./, "");
+  if (isLocalHostname(host)) return null;
+  const isCurrentHost = readHostname() === readHostname(hostname);
+  const protocol = isCurrentHost && window.location.protocol === "http:" ? "http:" : "https:";
+  const match = host.match(PRODUCT_HOST_RE);
+  return match
+    ? `${protocol}//${match[1]}${name}.${match[3]}`
+    : `${protocol}//${name}.${host}`;
 }
 
 export function slugifyIdentifier(raw: string): string {

@@ -9,6 +9,7 @@ import sqlalchemy as sa
 from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint, Uuid
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
+from src.config import settings
 from src.core.database import Base
 
 TASK_CODE_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
@@ -177,8 +178,7 @@ class DevTask(Base):
     prod_version: Mapped[str | None] = mapped_column(String(32), nullable=True)
     domain_target: Mapped[str] = mapped_column(
         String(120),
-        default="sf.redepronta.com",
-        server_default="sf.redepronta.com",
+        default=lambda: settings.default_domain,
         nullable=False,
     )
     task_type: Mapped[str] = mapped_column(String(50), default=DevTaskType.FEATURE.value, nullable=False)

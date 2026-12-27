@@ -399,7 +399,7 @@ export const CloudTierSection: React.FC<CloudTierSectionProps> = ({
                   <Input
                     value={remoteBase}
                     onChange={(e) => setRemoteBase(e.target.value)}
-                    placeholder={statusData?.policy.effective_remote_base || "gdrive_agentico:..."}
+                    placeholder={statusData?.policy.effective_remote_base || "gdrive:..."}
                     className="h-8 text-xs font-mono"
                   />
                 </div>

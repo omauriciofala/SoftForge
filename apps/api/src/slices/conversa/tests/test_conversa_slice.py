@@ -587,7 +587,7 @@ async def test_conversa_agent_lab_and_results_capi_isolation(client: AsyncClient
             "qualification_fields": ["interesse", "orcamento", "prazo"],
             "handoff_keywords": ["humano", "atendente", "reclamacao"],
             "external_bot_enabled": True,
-            "external_bot_url": "https://bot.redepronta.com/webhook",
+            "external_bot_url": "https://bot.exemplo.com/webhook",
             "external_bot_token": "SECRET_BOT_TOKEN_4321",
         },
         headers=headers,

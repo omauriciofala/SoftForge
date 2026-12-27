@@ -1459,7 +1459,7 @@ export const WebmailConfigSection: React.FC<WebmailConfigSectionProps> = ({
               value={accDisplayName}
               onChange={(e) => setAccDisplayName(e.target.value)}
               onClear={() => setAccDisplayName("")}
-              placeholder="Comercial Rede Pronta"
+              placeholder="Comercial"
             />
           </div>
 
@@ -1721,7 +1721,7 @@ export const WebmailConfigSection: React.FC<WebmailConfigSectionProps> = ({
                 value={sigSenderLabel}
                 onChange={(e) => setSigSenderLabel(e.target.value)}
                 onClear={() => setSigSenderLabel("")}
-                placeholder="Mauricio • Rede Pronta"
+                placeholder="Ana • Minha Empresa"
               />
             </div>
           </div>

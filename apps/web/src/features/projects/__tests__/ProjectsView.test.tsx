@@ -37,12 +37,12 @@ const sampleProject = {
   kind: "product",
   status: "active",
   description: "Framework modular AI-native",
-  domain: "sf.redepronta.com",
-  dev_path: "/var/www/dev-sf.redepronta.com",
-  prod_path: "/var/www/sf.redepronta.com",
+  domain: "sf.exemplo.com",
+  dev_path: "/var/www/dev-sf.exemplo.com",
+  prod_path: "/var/www/sf.exemplo.com",
   git_repo_url: "https://github.com/org/softforge",
   stack: "FastAPI + React + PostgreSQL",
-  obsidian_path: "5. Agêntico/Produtos/sf.redepronta.com",
+  obsidian_path: "5. Agêntico/Produtos/sf.exemplo.com",
   is_archived: false,
   created_at: "2026-11-20T00:00:00Z",
   updated_at: "2026-11-22T00:00:00Z",
@@ -85,7 +85,7 @@ describe("ProjectsView — Hub de Contexto de Código & Produto (/ia/projetos)",
                 priority: "high",
                 task_type: "feature",
                 assigned_agent: "antigravity",
-                domain_target: "sf.redepronta.com",
+                domain_target: "sf.exemplo.com",
                 updated_at: "2026-11-22T12:00:00Z",
               },
             ],
@@ -113,7 +113,7 @@ describe("ProjectsView — Hub de Contexto de Código & Produto (/ia/projetos)",
             id: "sess-pty-99",
             profile: "agy",
             title: "ABC-123",
-            cwd: "/var/www/dev-sf.redepronta.com",
+            cwd: "/var/www/dev-sf.exemplo.com",
           },
         } as never;
       }
@@ -137,15 +137,15 @@ describe("ProjectsView — Hub de Contexto de Código & Produto (/ia/projetos)",
     const domainInput = screen.getByLabelText(/Domínio/i);
 
     fireEvent.change(nameInput, { target: { value: "Novo Portal" } });
-    fireEvent.change(domainInput, { target: { value: "portal.redepronta.com" } });
+    fireEvent.change(domainInput, { target: { value: "portal.exemplo.com" } });
 
     expect((screen.getByLabelText(/Slug/i) as HTMLInputElement).value).toBe("novo-portal");
     expect((screen.getByLabelText(/Diretório DEV/i) as HTMLInputElement).value).toBe("");
     expect((screen.getByLabelText(/Diretório PROD/i) as HTMLInputElement).value).toBe(
-      "/var/www/portal.redepronta.com"
+      "/var/www/portal.exemplo.com"
     );
     expect((screen.getByLabelText(/Caminho no Obsidian/i) as HTMLInputElement).value).toBe(
-      "5. Agêntico/Projetos/portal.redepronta.com"
+      "5. Agêntico/Projetos/portal.exemplo.com"
     );
 
     fireEvent.click(screen.getByRole("button", { name: "Salvar" }));
@@ -155,8 +155,8 @@ describe("ProjectsView — Hub de Contexto de Código & Produto (/ia/projetos)",
         expect.objectContaining({
           name: "Novo Portal",
           slug: "novo-portal",
-          domain: "portal.redepronta.com",
-          prod_path: "/var/www/portal.redepronta.com",
+          domain: "portal.exemplo.com",
+          prod_path: "/var/www/portal.exemplo.com",
         })
       );
     });
@@ -174,7 +174,7 @@ describe("ProjectsView — Hub de Contexto de Código & Produto (/ia/projetos)",
         "/api/v1/workspaces/ws-proj-1/terminal/sessions",
         expect.objectContaining({
           profile: "agy",
-          cwd: "/var/www/dev-sf.redepronta.com",
+          cwd: "/var/www/dev-sf.exemplo.com",
         })
       );
       expect(window.location.pathname).toBe("/ia/agy");

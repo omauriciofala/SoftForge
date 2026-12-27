@@ -164,7 +164,7 @@ export const SolicitacoesPrototype: React.FC = () => {
       status: "aberta",
       projectId: newProjectId,
       labelIds: newLabelIds,
-      authorName: "Maurício de Lima",
+      authorName: "Ana de Souza",
       createdAtLabel: "Agora",
       attachments: [],
       thread: [
@@ -201,7 +201,7 @@ export const SolicitacoesPrototype: React.FC = () => {
         {
           id: `msg-${Date.now()}`,
           authorType: commentAuthorType,
-          authorName: commentAuthorType === "agent" ? "Antigravity" : "Maurício de Lima",
+          authorName: commentAuthorType === "agent" ? "Antigravity" : "Ana de Souza",
           agentBadge: commentAuthorType === "agent" ? "Agente IA" : undefined,
           content: clean,
           timestampLabel: "Agora",

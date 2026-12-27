@@ -67,7 +67,7 @@ vi.mock("@/core/theme", async () => {
   };
 });
 
-import { AuthenticatedShell, resolveCarrozOriginFromWindow } from "@/App";
+import { AuthenticatedShell } from "@/App";
 
 describe("AuthenticatedShell — Bloqueio de acesso ao SoftForge para contas exclusivas Carroz", () => {
   beforeEach(() => {
@@ -158,40 +158,5 @@ describe("AuthenticatedShell — Bloqueio de acesso ao SoftForge para contas exc
 
     render(<AuthenticatedShell onOpenDocs={vi.fn()} />);
     expect(screen.queryByText("Acesso restrito ao módulo Carroz")).not.toBeInTheDocument();
-  });
-
-  it("resolve corretamente a origem do Carroz para ambientes dev-sf, sf, dev-* e localhost", () => {
-    const originalLocation = window.location;
-    const setHost = (hostname: string, protocol = "https:") => {
-      Object.defineProperty(window, "location", {
-        configurable: true,
-        value: { hostname, protocol, href: `${protocol}//${hostname}/` },
-      });
-    };
-
-    try {
-      setHost("dev2-sf.redepronta.com", "https:");
-      expect(resolveCarrozOriginFromWindow()).toBe("https://dev2-carroz.redepronta.com");
-
-      setHost("dev-sf.redepronta.com", "https:");
-      expect(resolveCarrozOriginFromWindow()).toBe("https://dev2-carroz.redepronta.com");
-
-      setHost("sf.redepronta.com", "https:");
-      expect(resolveCarrozOriginFromWindow()).toBe("https://carroz.redepronta.com");
-
-      setHost("dev-app.exemplo.com", "https:");
-      expect(resolveCarrozOriginFromWindow()).toBe("https://dev2-carroz.app.exemplo.com");
-
-      setHost("localhost", "http:");
-      expect(resolveCarrozOriginFromWindow()).toBe("http://localhost:5175");
-
-      setHost("exemplo.com", "https:");
-      expect(resolveCarrozOriginFromWindow()).toBe("https://carroz.exemplo.com");
-    } finally {
-      Object.defineProperty(window, "location", {
-        configurable: true,
-        value: originalLocation,
-      });
-    }
   });
 });

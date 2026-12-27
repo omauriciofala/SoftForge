@@ -21,7 +21,6 @@ import { useRouter } from "@/core/router";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
 import { cn } from "@/lib/utils";
-import { getDefaultTerminalCwd } from "../settings";
 import {
   type TerminalActivityState,
   type TerminalProfileType,
@@ -55,7 +54,7 @@ const DRAWER_AGENTS: DrawerAgentDefinition[] = [
     id: "opencode",
     shortLabel: "OpenCode",
     label: "OpenCode",
-    description: "Agente autônomo padrão no servidor agy1 com suporte a AGENTS.md e MCP.",
+    description: "Agente autônomo padrão no servidor com suporte a AGENTS.md e MCP.",
   },
   {
     id: "agy",
@@ -67,19 +66,19 @@ const DRAWER_AGENTS: DrawerAgentDefinition[] = [
     id: "claude",
     shortLabel: "Claude",
     label: "Claude (Claude Code)",
-    description: "Claude Code CLI no servidor agy1 para código e diagnósticos.",
+    description: "Claude Code CLI no servidor para código e diagnósticos.",
   },
   {
     id: "codex",
     shortLabel: "Codex",
     label: "Codex (OpenAI)",
-    description: "OpenAI Codex CLI no servidor agy1.",
+    description: "OpenAI Codex CLI no servidor.",
   },
   {
     id: "hermes",
     shortLabel: "Hermes",
     label: "Hermes Agent TUI",
-    description: "Terminal interativo do Hermes conectado ao gateway agy1.",
+    description: "Terminal interativo do Hermes conectado ao gateway do servidor.",
   },
 ];
 
@@ -192,7 +191,7 @@ export const AgentTerminalDrawer: React.FC<AgentTerminalDrawerProps> = ({
         setErrorsByAgent((prev) => ({
           ...prev,
           [agentId]:
-            avail.unavailable_reason || `Agente '${agentId}' indisponível no host agy1.`,
+            avail.unavailable_reason || `Agente '${agentId}' indisponível no servidor.`,
         }));
         return;
       }
@@ -211,7 +210,6 @@ export const AgentTerminalDrawer: React.FC<AgentTerminalDrawerProps> = ({
           `/api/v1/workspaces/${workspaceId}/terminal/sessions`,
           {
             profile: agentId as TerminalProfileType,
-            cwd: getDefaultTerminalCwd(),
             cols: 120,
             rows: 34,
             ephemeral: true,

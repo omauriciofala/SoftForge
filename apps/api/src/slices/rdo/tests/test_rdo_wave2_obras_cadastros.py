@@ -37,7 +37,7 @@ async def _seed_wave2_actors(
 ) -> tuple[Workspace, User, User, User, User]:
     admin = User(
         id=uuid.uuid4(),
-        email="admin-w2@redepronta.com",
+        email="admin-w2@exemplo.com",
         hashed_password=get_password_hash("AdminW2!123"),
         full_name="ADMIN ONDA 2",
         is_active=True,
@@ -45,7 +45,7 @@ async def _seed_wave2_actors(
     )
     encarregado = User(
         id=uuid.uuid4(),
-        email="encarregado-w2@redepronta.com",
+        email="encarregado-w2@exemplo.com",
         hashed_password=get_password_hash("EncarW2!123"),
         full_name="ENCARREGADO ONDA 2",
         is_active=True,
@@ -53,7 +53,7 @@ async def _seed_wave2_actors(
     )
     operador = User(
         id=uuid.uuid4(),
-        email="operador-w2@redepronta.com",
+        email="operador-w2@exemplo.com",
         hashed_password=get_password_hash("OperW2!123"),
         full_name="OPERADOR ONDA 2",
         is_active=True,
@@ -61,7 +61,7 @@ async def _seed_wave2_actors(
     )
     prestador = User(
         id=uuid.uuid4(),
-        email="prestador-w2@prestador.redepronta.com",
+        email="prestador-w2@prestador.exemplo.com",
         hashed_password=get_password_hash("PrestW2!123"),
         full_name="PRESTADOR ONDA 2",
         is_active=True,
@@ -147,8 +147,8 @@ async def test_wave2_obras_crud_and_real_counters(
     db_session: AsyncSession,
 ) -> None:
     ws, _admin, _enc, _op, _prest = await _seed_wave2_actors(db_session)
-    admin_headers = await _login_headers(client, "admin-w2@redepronta.com", "AdminW2!123")
-    op_headers = await _login_headers(client, "operador-w2@redepronta.com", "OperW2!123")
+    admin_headers = await _login_headers(client, "admin-w2@exemplo.com", "AdminW2!123")
+    op_headers = await _login_headers(client, "operador-w2@exemplo.com", "OperW2!123")
 
     # 1. Criar obra
     res_create = await client.post(
@@ -258,7 +258,7 @@ async def test_wave2_obras_slug_unico_e_validado(
     db_session: AsyncSession,
 ) -> None:
     await _seed_wave2_actors(db_session)
-    admin_headers = await _login_headers(client, "admin-w2@redepronta.com", "AdminW2!123")
+    admin_headers = await _login_headers(client, "admin-w2@exemplo.com", "AdminW2!123")
 
     res_ok = await client.post(
         "/api/v1/rdo/obras", headers=admin_headers, json={"nome": "Rondon do Pará", "slug": " RNP "}
@@ -292,8 +292,8 @@ async def test_wave2_catalogos_grades_cabos_lotes_e_kits(
     db_session: AsyncSession,
 ) -> None:
     await _seed_wave2_actors(db_session)
-    admin_headers = await _login_headers(client, "admin-w2@redepronta.com", "AdminW2!123")
-    op_headers = await _login_headers(client, "operador-w2@redepronta.com", "OperW2!123")
+    admin_headers = await _login_headers(client, "admin-w2@exemplo.com", "AdminW2!123")
+    op_headers = await _login_headers(client, "operador-w2@exemplo.com", "OperW2!123")
 
     # 1. Materiais Mestre + 409 duplicado
     r_mat1 = await client.post(
@@ -557,8 +557,8 @@ async def test_wave2_pessoas_zero_member_prices_password_and_whatsapp_grupos(
     db_session.add_all([wa_group_conv, wa_dm_conv])
     await db_session.commit()
 
-    admin_headers = await _login_headers(client, "admin-w2@redepronta.com", "AdminW2!123")
-    op_headers = await _login_headers(client, "operador-w2@redepronta.com", "OperW2!123")
+    admin_headers = await _login_headers(client, "admin-w2@exemplo.com", "AdminW2!123")
+    op_headers = await _login_headers(client, "operador-w2@exemplo.com", "OperW2!123")
 
     # 1. Rejeita preço negativo com HTTP 400 na criação
     r_neg_create = await client.post(
@@ -581,7 +581,7 @@ async def test_wave2_pessoas_zero_member_prices_password_and_whatsapp_grupos(
         json={
             "nome_civil": "JOSE CARLOS DA SILVA",
             "apelido_rdo": "ZE CARLOS",
-            "email": "zecarlos@prestador.redepronta.com",
+            "email": "zecarlos@prestador.exemplo.com",
             "login_alias": "zecarlos",
             "whatsapp": "+55 91 9010-7002",
             "senha": "SenhaInicial123!",
@@ -721,10 +721,10 @@ async def test_wave2_usuarios_equipe_interna_e_rbac(
     db_session: AsyncSession,
 ) -> None:
     ws, _admin, _enc, _op, _prest = await _seed_wave2_actors(db_session)
-    admin_headers = await _login_headers(client, "admin-w2@redepronta.com", "AdminW2!123")
-    enc_headers = await _login_headers(client, "encarregado-w2@redepronta.com", "EncarW2!123")
-    op_headers = await _login_headers(client, "operador-w2@redepronta.com", "OperW2!123")
-    prest_headers = await _login_headers(client, "prestador-w2@prestador.redepronta.com", "PrestW2!123")
+    admin_headers = await _login_headers(client, "admin-w2@exemplo.com", "AdminW2!123")
+    enc_headers = await _login_headers(client, "encarregado-w2@exemplo.com", "EncarW2!123")
+    op_headers = await _login_headers(client, "operador-w2@exemplo.com", "OperW2!123")
+    prest_headers = await _login_headers(client, "prestador-w2@prestador.exemplo.com", "PrestW2!123")
 
     # 1. Admin cria usuário interno (encarregado) sincronizado com users + workspace_members(allowed_modules=["rdo"])
     r_u = await client.post(
@@ -732,7 +732,7 @@ async def test_wave2_usuarios_equipe_interna_e_rbac(
         headers=admin_headers,
         json={
             "nome": "CARLOS ENCARREGADO",
-            "email": "carlos.encar@redepronta.com",
+            "email": "carlos.encar@exemplo.com",
             "senha": "Carlos123!",
             "perfil": "encarregado",
             "login_alias": "carlos-encar",

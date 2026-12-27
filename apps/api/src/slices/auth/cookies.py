@@ -59,8 +59,10 @@ def resolve_auth_cookie_domain(request: Request) -> str | None:
     if len(parts) < 3:
         return None
 
-    if host.endswith(".agy1.redepronta.com"):
-        return ".agy1.redepronta.com"
+    # Domínio declarado mais específico primeiro: `.b.exemplo.com` isola seus subdomínios de `.exemplo.com`.
+    declared = [d for d in settings.oauth_return_domains if host.endswith(d)]
+    if declared:
+        return max(declared, key=len)
 
     tail2 = ".".join(parts[-2:])
     if tail2 in _COMPOUND_PUBLIC_SUFFIXES:
@@ -84,7 +86,7 @@ def is_secure_request(request: Request) -> bool:
 
 
 def use_dev_cookie_names(request: Request) -> bool:
-    """Isola nomes de cookies fora de produção quando em subdomínio compartilhado ou host dev/dev2."""
+    """Isola nomes de cookies fora de produção quando em subdomínio compartilhado ou host dev."""
     if settings.is_production:
         return False
     host = extract_request_host(request)

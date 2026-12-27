@@ -1,20 +1,10 @@
 from __future__ import annotations
 
 import uuid
-from datetime import date, datetime
+from datetime import datetime
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field
-
-
-class CidadeSummary(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-
-    id: uuid.UUID
-    nome: str
-    uf: str
-    codigo_ibge: str | None = None
-    label: str | None = None
+from pydantic import BaseModel, Field
 
 
 class IgrejaCreateRequest(BaseModel):
@@ -320,9 +310,3 @@ class LegendarioBaseUpdateRequest(BaseModel):
     domains: list[str] | None = None
     ativo: bool | None = None
     is_default: bool | None = None
-
-
-class GenericMessageResponse(BaseModel):
-    message: str
-    data: dict[str, Any] | None = None
-    created_at: date | datetime | None = None

@@ -256,6 +256,7 @@ MIGRATION_SLICE_MAP: dict[str, str] = {
     "0118_create_rdo_slice_tables": "rdo",
     "0121_dev_solicitations_and_execution_mode": "dev_tasks",
     "0122_add_design_studio_blueprints_and_blocks": "design_studio",
+    "0123_dev_tasks_domain_target_no_default": "dev_tasks",
 }
 
 # Skills exclusivas da instância-mãe sf.redepronta.com (removidas ao gerar fork derivado)

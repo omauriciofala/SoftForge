@@ -265,16 +265,6 @@ export async function toggleFeedPostLike(
   return res.data;
 }
 
-export async function listFeedComments(
-  workspaceId: string,
-  postId: string
-): Promise<ProfileFeedComment[]> {
-  const res = await AXIOS_INSTANCE.get<ProfileFeedComment[]>(
-    `/api/v1/workspaces/${workspaceId}/profile/feed/posts/${postId}/comments`
-  );
-  return res.data;
-}
-
 export async function createFeedComment(
   workspaceId: string,
   postId: string,

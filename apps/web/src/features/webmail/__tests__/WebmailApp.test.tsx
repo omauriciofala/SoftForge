@@ -1331,7 +1331,7 @@ describe("App E-mail (`email` / `/mail/*`)", () => {
               from_addresses: [{ name: "Bruno Diretor", email: "bruno@cliente.com" }],
               to_addresses: [
                 { name: "Mauricio", email: "usuario@example.com" },
-                { name: "Financeiro", email: "fin@redepronta.com" },
+                { name: "Financeiro", email: "fin@exemplo.com" },
               ],
               cc_addresses: [{ name: "Jurídico", email: "juridico@cliente.com" }],
               bcc_addresses: [],
@@ -1540,7 +1540,7 @@ describe("App E-mail (`email` / `/mail/*`)", () => {
                 id: "acc-shared",
                 workspace_id: "ws-mail-1",
                 domain_id: null,
-                email_address: "comercial@redepronta.com",
+                email_address: "comercial@exemplo.com",
                 display_name: "Comercial",
                 stalwart_account_id: "s1",
                 account_type: "shared",
@@ -1584,7 +1584,7 @@ describe("App E-mail (`email` / `/mail/*`)", () => {
                 id: "acc-shared",
                 workspace_id: "ws-mail-1",
                 domain_id: null,
-                email_address: "comercial@redepronta.com",
+                email_address: "comercial@exemplo.com",
                 display_name: "Comercial",
                 stalwart_account_id: "s1",
                 account_type: "shared",
@@ -1655,12 +1655,12 @@ describe("App E-mail (`email` / `/mail/*`)", () => {
                 thread_id: "th-spam-1",
                 latest_email_id: "em-spam-1",
                 account_id: "acc-shared",
-                account_email: "comercial@redepronta.com",
+                account_email: "comercial@exemplo.com",
                 account_display_name: "Comercial",
                 subject: "Mensagem no Spam",
                 preview: "Conteúdo no spam",
                 from_addresses: [{ name: "Joana", email: "joana@empresa.com" }],
-                to_addresses: [{ name: "Comercial", email: "comercial@redepronta.com" }],
+                to_addresses: [{ name: "Comercial", email: "comercial@exemplo.com" }],
                 received_at: "2026-11-20T18:00:00Z",
                 sent_at: "2026-11-20T18:00:00Z",
                 is_unread: false,
@@ -1684,17 +1684,17 @@ describe("App E-mail (`email` / `/mail/*`)", () => {
           data: {
             thread_id: "th-spam-1",
             account_id: "acc-shared",
-            account_email: "comercial@redepronta.com",
+            account_email: "comercial@exemplo.com",
             subject: "Mensagem no Spam",
             messages: [
               {
                 id: "em-spam-1",
                 thread_id: "th-spam-1",
                 account_id: "acc-shared",
-                account_email: "comercial@redepronta.com",
+                account_email: "comercial@exemplo.com",
                 subject: "Mensagem no Spam",
                 from_addresses: [{ name: "Joana", email: "joana@empresa.com" }],
-                to_addresses: [{ name: "Comercial", email: "comercial@redepronta.com" }],
+                to_addresses: [{ name: "Comercial", email: "comercial@exemplo.com" }],
                 cc_addresses: [],
                 bcc_addresses: [],
                 reply_to_addresses: [],
@@ -1826,7 +1826,7 @@ describe("Paginador de mensagens (setas laterais e atalhos ←/→)", () => {
       html_body: `<p>${opts.body}</p>`,
       text_body: opts.body,
       attachments: [],
-      message_id_header: [`<${opts.id}@redepronta.com>`],
+      message_id_header: [`<${opts.id}@exemplo.com>`],
       references: [],
       sender_person_id: null,
       sender_person_name: null,
@@ -1974,7 +1974,7 @@ describe("Paginador de mensagens (setas laterais e atalhos ←/→)", () => {
               is_enabled: true,
               from_email: "usuario@example.com",
               from_name: "Mauricio",
-              smtp_host: "mail.redepronta.com",
+              smtp_host: "mail.exemplo.com",
               smtp_port: 465,
               security: "ssl",
               smtp_username: "usuario@example.com",
@@ -2352,7 +2352,7 @@ describe("C84-BRW — Modo Fórum / Tópico no Webmail (/mail)", () => {
     const gmailResult = splitEmailFreshAndQuoted(
       `<style>body { background: red !important; }</style>
        <script>window.__xss = 1;</script>
-       <p>Aprovado por aqui! <a href="https://softforge.redepronta.com">Ver link</a><img src="https://cdn.ex/ok.png" onerror="alert(1)" /></p>
+       <p>Aprovado por aqui! <a href="https://softforge.exemplo.com">Ver link</a><img src="https://cdn.ex/ok.png" onerror="alert(1)" /></p>
        <div class="gmail_quote"><div>Em 26/12/2026, Ana escreveu:</div><blockquote>Texto antigo repetido</blockquote></div>`,
       ""
     );
@@ -2486,7 +2486,7 @@ describe("C84-BRW — Modo Fórum / Tópico no Webmail (/mail)", () => {
               is_enabled: true,
               from_email: "usuario@example.com",
               from_name: "Mauricio",
-              smtp_host: "mail.redepronta.com",
+              smtp_host: "mail.exemplo.com",
               smtp_port: 465,
               security: "ssl",
               smtp_username: "usuario@example.com",

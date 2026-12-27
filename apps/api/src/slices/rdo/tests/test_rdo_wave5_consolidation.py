@@ -5,28 +5,24 @@ from urllib.parse import urlparse
 import pytest
 from httpx import AsyncClient
 
-from src.slices.terminal.service import DEFAULT_HOST_CWDS
-
-
-def test_terminal_default_host_cwds_have_no_dev_directories() -> None:
-    """O Terminal não oferece pastas de desenvolvimento: o servidor só tem produção."""
-    paths = [path for path, _label in DEFAULT_HOST_CWDS]
-    assert not [path for path in paths if path.startswith("/var/www/dev")]
+from src.config import settings
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "origin",
     [
-        "https://dev2-rdo.redepronta.com/",
-        "https://rdo.redepronta.com/",
+        "https://dev2-rdo.exemplo.com/",
+        "https://rdo.exemplo.com/",
     ],
 )
 async def test_google_oauth_authorize_accepts_rdo_origins(
     client: AsyncClient,
     origin: str,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Valida que o fluxo Google OAuth aceita redirecionamento para dev2-rdo e rdo."""
+    """Valida que o fluxo Google OAuth aceita redirecionamento para os satélites liberados."""
+    monkeypatch.setattr(settings, "OAUTH_ALLOWED_RETURN_HOSTS", ".exemplo.com")
     resp = await client.get(
         "/api/v1/auth/oauth/google/authorize",
         params={"return_to": origin, "response_mode": "redirect"},

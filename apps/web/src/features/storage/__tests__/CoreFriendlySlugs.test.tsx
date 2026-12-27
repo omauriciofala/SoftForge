@@ -309,12 +309,12 @@ describe("URLs amigáveis com slugs do Core (Arquivos, Projetos/Tarefas e Pessoa
       id: PROJECT_ID,
       workspace_id: mockWs.id,
       name: "Portal RedePronta",
-      slug: "portal-redepronta",
+      slug: "portal-exemplo",
       kind: "product" as const,
       status: "active" as const,
       description: null,
-      domain: "portal.redepronta.com",
-      dev_path: "/var/www/dev-portal.redepronta.com",
+      domain: "portal.exemplo.com",
+      dev_path: "/var/www/dev-portal.exemplo.com",
       prod_path: null,
       git_repo_url: null,
       stack: null,
@@ -350,7 +350,7 @@ describe("URLs amigáveis com slugs do Core (Arquivos, Projetos/Tarefas e Pessoa
 
     await waitFor(() => {
       expect(window.location.pathname).toBe("/ia/tarefas/todas");
-      expect(window.location.search).toBe("?project=portal-redepronta");
+      expect(window.location.search).toBe("?project=portal-exemplo");
     });
 
     unmount();
@@ -365,7 +365,7 @@ describe("URLs amigáveis com slugs do Core (Arquivos, Projetos/Tarefas e Pessoa
 
     await waitFor(() => {
       expect(window.location.pathname).toBe("/ia/tarefas/todas");
-      expect(window.location.search).toBe("?project=portal-redepronta");
+      expect(window.location.search).toBe("?project=portal-exemplo");
     });
   });
 

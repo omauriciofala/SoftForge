@@ -1,6 +1,6 @@
 # `app_slices/`: slices do produto (downstream)
 
-Esta pasta pertence ao **produto** (ex.: redepronta). O framework SoftForge (upstream) **nunca** coloca código aqui, então um `git merge softforge-upstream/main` não gera conflitos nesta pasta.
+Esta pasta pertence ao **produto**. O framework SoftForge (upstream) **nunca** coloca código aqui, então um `git merge softforge-upstream/main` não gera conflitos nesta pasta.
 
 ## Como criar um slice do produto
 

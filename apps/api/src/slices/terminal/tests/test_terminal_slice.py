@@ -263,7 +263,7 @@ def test_saved_builtin_snippets_leave_dev_directories() -> None:
     """Comandos nativos salvos saem das pastas de desenvolvimento; os do usuário não mudam."""
     from src.slices.terminal import service as terminal_service
 
-    dev_dir = "/var/www/dev2-sf.redepronta.com"
+    dev_dir = "/var/www/dev2-sf.exemplo.com"
 
     def saved(snippet_id: str, command: str, title: str, *, is_builtin: bool = True):
         return terminal_service.TerminalSnippetItem(
@@ -317,7 +317,7 @@ def test_detect_waiting_for_interaction() -> None:
         "opencode",
     )
     assert not detect_waiting_for_interaction(
-        "Build concluído com sucesso em 2.3s.\nmol@agy1:~$ ",
+        "Build concluído com sucesso em 2.3s.\ndev@servidor:~$ ",
         "host_bash",
     )
 
@@ -364,7 +364,7 @@ async def test_agent_tabs_provisional_code_persistence_and_close_actions(
                 "user_email": str(payload.get("user_email", "")),
                 "profile": str(payload.get("profile", "agy")),
                 "title": payload.get("title") or "#01",
-                "cwd": payload.get("cwd") or "/var/www/dev-sf.redepronta.com",
+                "cwd": payload.get("cwd") or "/var/www/dev-sf.exemplo.com",
                 "cols": int(payload.get("cols", 120)),
                 "rows": int(payload.get("rows", 34)),
                 "pid": pid_counter,
@@ -621,9 +621,9 @@ async def test_terminal_catalog_merges_active_project_dev_paths_with_dev_first_g
         headers=auth_headers,
         json={
             "name": "Portal Custom",
-            "domain": "custom.redepronta.com",
-            "dev_path": "/var/www/dev-custom.redepronta.com",
-            "prod_path": "/var/www/custom.redepronta.com",
+            "domain": "custom.exemplo.com",
+            "dev_path": "/var/www/dev-custom.exemplo.com",
+            "prod_path": "/var/www/custom.exemplo.com",
             "status": "active",
         },
     )
@@ -634,9 +634,9 @@ async def test_terminal_catalog_merges_active_project_dev_paths_with_dev_first_g
         headers=auth_headers,
         json={
             "name": "Legacy Arquivado",
-            "domain": "legacy.redepronta.com",
-            "dev_path": "/var/www/dev-legacy.redepronta.com",
-            "prod_path": "/var/www/legacy.redepronta.com",
+            "domain": "legacy.exemplo.com",
+            "dev_path": "/var/www/dev-legacy.exemplo.com",
+            "prod_path": "/var/www/legacy.exemplo.com",
             "status": "archived",
         },
     )
@@ -647,9 +647,9 @@ async def test_terminal_catalog_merges_active_project_dev_paths_with_dev_first_g
         headers=auth_headers,
         json={
             "name": "Projeto Sem Dev Prefix",
-            "domain": "unsafe.redepronta.com",
-            "dev_path": "/var/www/unsafe.redepronta.com",
-            "prod_path": "/var/www/unsafe.redepronta.com",
+            "domain": "unsafe.exemplo.com",
+            "dev_path": "/var/www/unsafe.exemplo.com",
+            "prod_path": "/var/www/unsafe.exemplo.com",
             "status": "active",
         },
     )
@@ -662,10 +662,10 @@ async def test_terminal_catalog_merges_active_project_dev_paths_with_dev_first_g
     assert cat_res.status_code == 200
     cwd_paths = [c["path"] for c in cat_res.json()["allowed_cwds"]]
 
-    assert "/var/www/dev-custom.redepronta.com" in cwd_paths
-    assert "/var/www/custom.redepronta.com" not in cwd_paths
-    assert "/var/www/dev-legacy.redepronta.com" not in cwd_paths
-    assert "/var/www/unsafe.redepronta.com" not in cwd_paths
+    assert "/var/www/dev-custom.exemplo.com" in cwd_paths
+    assert "/var/www/custom.exemplo.com" not in cwd_paths
+    assert "/var/www/dev-legacy.exemplo.com" not in cwd_paths
+    assert "/var/www/unsafe.exemplo.com" not in cwd_paths
 
 
 @pytest.mark.asyncio
@@ -814,7 +814,7 @@ async def test_terminal_ephemeral_sessions_isolation_promote_and_close(
                 "user_email": payload.get("user_email", "owner@softforge.com"),
                 "profile": payload.get("profile", "opencode"),
                 "title": payload.get("title") or payload.get("profile", "opencode"),
-                "cwd": payload.get("cwd") or "/var/www/dev-sf.redepronta.com",
+                "cwd": payload.get("cwd") or "/var/www/dev-sf.exemplo.com",
                 "cols": payload.get("cols", 120),
                 "rows": payload.get("rows", 34),
                 "pid": 42424,
@@ -1008,7 +1008,7 @@ async def test_list_terminal_sessions_syncs_agent_conversation_id_and_preserves_
             "user_email": "owner@softforge.com",
             "profile": "codex",
             "title": task_code,
-            "cwd": "/var/www/dev-sf.redepronta.com",
+            "cwd": "/var/www/dev-sf.exemplo.com",
             "cols": 120,
             "rows": 34,
             "pid": 77111,

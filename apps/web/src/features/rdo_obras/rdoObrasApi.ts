@@ -1,4 +1,5 @@
 import { AXIOS_INSTANCE } from "@/lib/api-client";
+import { resolveSatelliteOrigin } from "@/lib/utils";
 
 export interface RdoObraMesDisponivel {
   ano: number;
@@ -103,26 +104,9 @@ export interface RdoErpOverview {
   grupos_whatsapp_vinculados: number;
 }
 
-/**
- * Resolve a URL do satélite operacional RDO 2ª Geração conforme o ambiente do host atual:
- * - `dev-*`, `localhost`, `127.0.0.1` -> `https://dev2-rdo.redepronta.com`
- * - Produção (`sf.redepronta.com`, etc.) -> `https://rdo.redepronta.com`
- */
+/** Endereço do satélite operacional RDO desta instalação (`rdo.<domínio>`). */
 export function getRdoSatelliteUrl(): string {
-  if (typeof window === "undefined") {
-    return "https://dev2-rdo.redepronta.com";
-  }
-  const host = (window.location.hostname || "").trim().toLowerCase();
-  if (
-    !host ||
-    host === "localhost" ||
-    host === "127.0.0.1" ||
-    host.startsWith("dev-") ||
-    host.startsWith("dev2-")
-  ) {
-    return "https://dev2-rdo.redepronta.com";
-  }
-  return "https://rdo.redepronta.com";
+  return resolveSatelliteOrigin("rdo") ?? "http://localhost:5174";
 }
 
 function buildScopeParams(

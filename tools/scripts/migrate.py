@@ -2,7 +2,7 @@
 """SoftForge — Script Unificado de Migrações do Banco de Dados (Alembic).
 
 Facilita o gerenciamento de migrações assíncronas no PostgreSQL para
-desenvolvedores humanos e Agentes Autônomos de IA. Quando executado no host `agy1`
+desenvolvedores humanos e Agentes Autônomos de IA. Quando executado no host de produção
 sem `.venv` local, delega automaticamente ao container `*-dev-api`.
 """
 
@@ -59,8 +59,8 @@ def _detect_dev_api_container(repo_root: Path) -> str | None:
             break
     slug = repo_name.split(".")[0].strip()
     if slug:
-        candidates.extend([f"{slug}-sandbox-api", f"{slug}-dev-api"])
-    for default_cname in ("softforge-sandbox-api", "softforge-dev-api"):
+        candidates.extend([f"{slug}-sandbox-api"])
+    for default_cname in ("softforge-sandbox-api",):
         if default_cname not in candidates:
             candidates.append(default_cname)
 

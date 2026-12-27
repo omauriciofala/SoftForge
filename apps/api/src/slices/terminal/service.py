@@ -348,24 +348,6 @@ async def find_caller_pty_session_info(
     return sid, prov, profile
 
 
-async def find_agent_session_for_caller(
-    workspace_id: uuid.UUID,
-    *,
-    session_id: str | None = None,
-    caller_pids: list[int] | None = None,
-) -> tuple[str, str | None] | None:
-    """Identifica a sessão PTY (session_id, provisional_code) associada ao chamador."""
-    info = await find_caller_pty_session_info(
-        workspace_id=workspace_id,
-        session_id=session_id,
-        caller_pids=caller_pids,
-    )
-    if not info:
-        return None
-    sid, prov, _ = info
-    return sid, prov
-
-
 async def _fetch_existing_db_task_codes(
     db: AsyncSession | None,
     workspace_id: uuid.UUID,
@@ -671,24 +653,22 @@ async def _enrich_host_session_dict(
 RING_BUFFER_CAPACITY = 1024 * 1024  # 1 MiB
 MAX_LOCAL_SESSIONS_PER_WORKSPACE = 12
 
-DEFAULT_HOST_CWDS: list[tuple[str, str]] = [
-    (
-        "/var/www/sf.redepronta.com",
-        "SoftForge — PROD (/var/www/sf.redepronta.com)",
-    ),
-    ("/home/mol/Dev/CoreDebian", "Governança CoreDebian (/home/mol/Dev/CoreDebian)"),
-    ("/home/mol", "Home do Operador (/home/mol)"),
-    ("/app", "Container API (/app)"),
-]
+CONTAINER_CWD = "/app"
 
 
-def _default_softforge_root_cwd() -> str:
+def _default_softforge_root_cwd(bridge_res: dict[str, Any] | None = None) -> str:
+    """Pasta inicial do Terminal: a configurada, a primeira autorizada pela ponte ou a do container."""
     env_override = os.environ.get("SOFTFORGE_HOST_PROJECT_ROOT", "").strip()
-    return env_override or "/var/www/sf.redepronta.com"
+    if env_override:
+        return env_override
+    allowed = (bridge_res or {}).get("allowed_cwds")
+    if isinstance(allowed, list) and allowed:
+        return str(allowed[0]["path"])
+    return CONTAINER_CWD
 
 
 def _bridge_settings() -> tuple[str, int, str]:
-    host = os.environ.get("SOFTFORGE_PTY_BRIDGE_HOST", "172.18.0.1").strip()
+    host = os.environ.get("SOFTFORGE_PTY_BRIDGE_HOST", "host.docker.internal").strip()
     port = int(os.environ.get("SOFTFORGE_PTY_BRIDGE_PORT", "9129"))
     token = os.environ.get("SOFTFORGE_PTY_BRIDGE_TOKEN", "").strip()
     return host, port, token
@@ -1271,7 +1251,7 @@ async def get_terminal_catalog(
             reason = f"Binário do perfil '{profile_id}' indisponível no host."
         return avail, reason if not avail else None
 
-    default_root_cwd = _default_softforge_root_cwd()
+    default_root_cwd = _default_softforge_root_cwd(bridge_res if host_connected else None)
     hermes_avail, hermes_reason = _host_availability("hermes")
     agy_avail, agy_reason = _host_availability("agy")
     claude_avail, claude_reason = _host_availability("claude")
@@ -1283,7 +1263,7 @@ async def get_terminal_catalog(
         TerminalProfileInfo(
             id="hermes",
             label="Hermes Agent TUI",
-            description="Terminal interativo oficial do Hermes Agent (hermes --tui) conectado ao gateway local do agy1.",
+            description="Terminal interativo oficial do Hermes Agent (hermes --tui) conectado ao gateway local do servidor.",
             default_cwd=default_root_cwd,
             badge="Agente IA",
             available=hermes_avail,
@@ -1292,7 +1272,7 @@ async def get_terminal_catalog(
         TerminalProfileInfo(
             id="agy",
             label="Gemini (Agy)",
-            description="Assistente de código Gemini / Antigravity CLI (agy) no servidor agy1 com suporte a ditado de voz (/voice).",
+            description="Assistente de código Gemini / Antigravity CLI (agy) no servidor com suporte a ditado de voz (/voice).",
             default_cwd=default_root_cwd,
             badge="Agente IA",
             available=agy_avail,
@@ -1301,7 +1281,7 @@ async def get_terminal_catalog(
         TerminalProfileInfo(
             id="claude",
             label="Claude",
-            description="Agente autônomo Claude Code CLI (Anthropic) no servidor agy1 com suporte a CLAUDE.md, Skills e MCP.",
+            description="Agente autônomo Claude Code CLI (Anthropic) no servidor com suporte a CLAUDE.md, Skills e MCP.",
             default_cwd=default_root_cwd,
             badge="Agente IA",
             available=claude_avail,
@@ -1310,7 +1290,7 @@ async def get_terminal_catalog(
         TerminalProfileInfo(
             id="codex",
             label="Codex",
-            description="Agente autônomo OpenAI Codex CLI (codex) no servidor agy1 com suporte a AGENTS.md, Skills e MCP.",
+            description="Agente autônomo OpenAI Codex CLI (codex) no servidor com suporte a AGENTS.md, Skills e MCP.",
             default_cwd=default_root_cwd,
             badge="Agente IA",
             available=codex_avail,
@@ -1319,7 +1299,7 @@ async def get_terminal_catalog(
         TerminalProfileInfo(
             id="opencode",
             label="OpenCode",
-            description="Agente autônomo OpenCode CLI (opencode) no servidor agy1 conectado ao serviço compartilhado com suporte a AGENTS.md, Skills e MCP.",
+            description="Agente autônomo OpenCode CLI (opencode) no servidor conectado ao serviço compartilhado com suporte a AGENTS.md, Skills e MCP.",
             default_cwd=default_root_cwd,
             badge="Agente IA",
             available=opencode_avail,
@@ -1327,8 +1307,8 @@ async def get_terminal_catalog(
         ),
         TerminalProfileInfo(
             id="host_bash",
-            label="Bash Host (agy1)",
-            description="Shell Bash interativo do operador mol no servidor agy1 (acesso a herdr, docker, git e scripts).",
+            label="Bash Host",
+            description="Shell Bash interativo do operador no servidor (acesso a herdr, docker, git e scripts).",
             default_cwd=default_root_cwd,
             badge="Host Linux",
             available=host_bash_avail,
@@ -1345,14 +1325,13 @@ async def get_terminal_catalog(
         ),
     ]
 
+    cwds: list[TerminalAllowedCwd] = []
     if host_connected and bridge_res and isinstance(bridge_res.get("allowed_cwds"), list):
         cwds = [
             TerminalAllowedCwd(path=item["path"], label=item["label"])
             for item in bridge_res["allowed_cwds"]
         ]
-        cwds.append(TerminalAllowedCwd(path="/app", label="Container API (/app)"))
-    else:
-        cwds = [TerminalAllowedCwd(path=p, label=lbl) for p, lbl in DEFAULT_HOST_CWDS]
+    cwds.append(TerminalAllowedCwd(path=CONTAINER_CWD, label=f"Container API ({CONTAINER_CWD})"))
 
     if db is not None and workspace_id is not None:
         try:
@@ -1641,7 +1620,7 @@ async def create_terminal_session(
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 detail=(
-                    f"Ponte PTY do host (agy1:9129) indisponível para iniciar o agente '{req.profile}'. "
+                    f"Ponte PTY do host indisponível para iniciar o agente '{req.profile}'. "
                     "Verifique o serviço sf-pty-bridge no servidor."
                 ),
             )
@@ -1713,7 +1692,7 @@ async def spawn_agent_session_for_task(
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail=(
-                f"Ponte PTY do host (agy1:9129) indisponível para iniciar o agente '{profile}'. "
+                f"Ponte PTY do host indisponível para iniciar o agente '{profile}'. "
                 "Verifique o serviço sf-pty-bridge no servidor."
             ),
         )
@@ -2108,8 +2087,8 @@ DEFAULT_TERMINAL_SNIPPETS: list[dict[str, Any]] = [
     {
         "id": "builtin-hermes-diagnostico",
         "title": "Diagnóstico de Saúde do Servidor e Containers",
-        "command": "Faça um diagnóstico rápido de CPU, RAM, disco e saúde dos containers Docker no servidor agy1.",
-        "description": "Solicita ao Hermes Agent uma checagem operacional completa do host agy1.",
+        "command": "Faça um diagnóstico rápido de CPU, RAM, disco e saúde dos containers Docker no servidor.",
+        "description": "Solicita ao Hermes Agent uma checagem operacional completa do servidor.",
         "category": "servidor",
         "target_profile": "hermes",
         "cwd": None,
@@ -2197,12 +2176,12 @@ DEFAULT_TERMINAL_SNIPPETS: list[dict[str, Any]] = [
     },
     {
         "id": "builtin-docker-ps",
-        "title": "Status dos Containers Docker (agy1)",
+        "title": "Status dos Containers Docker",
         "command": 'docker ps --format "table {{.Names}}\t{{.Status}}\t{{.Ports}}"',
-        "description": "Lista todos os containers em execução no servidor agy1 com status de saúde.",
+        "description": "Lista todos os containers em execução no servidor com status de saúde.",
         "category": "docker",
         "target_profile": "host_bash",
-        "cwd": "/home/mol/Dev/CoreDebian",
+        "cwd": None,
         "auto_execute": True,
     },
     {
@@ -2228,31 +2207,31 @@ DEFAULT_TERMINAL_SNIPPETS: list[dict[str, Any]] = [
     {
         "id": "builtin-srv-health",
         "title": "Diagnóstico de Recursos (CPU, RAM e Disco)",
-        "command": "uptime && free -h && df -h / /var/www /var/repo",
-        "description": "Inspeciona carga do processador, memória disponível e ocupação de disco no servidor agy1.",
+        "command": "uptime && free -h && df -h",
+        "description": "Inspeciona carga do processador, memória disponível e ocupação de disco no servidor.",
         "category": "servidor",
         "target_profile": "host_bash",
-        "cwd": "/home/mol/Dev/CoreDebian",
+        "cwd": None,
         "auto_execute": True,
     },
     {
         "id": "builtin-srv-restart-pty-bridge",
         "title": "Reiniciar Ponte PTY Host (sf-pty-bridge)",
         "command": "systemctl --user restart sf-pty-bridge && systemctl --user status sf-pty-bridge --no-pager",
-        "description": "Reinicia o daemon PTY no host agy1 para carregar novos perfis de agentes (renova abas abertas).",
+        "description": "Reinicia o daemon PTY no servidor para carregar novos perfis de agentes (renova abas abertas).",
         "category": "servidor",
         "target_profile": "host_bash",
-        "cwd": "/home/mol/Dev/CoreDebian",
+        "cwd": None,
         "auto_execute": False,
     },
     {
         "id": "builtin-srv-codex-device-login",
         "title": "Autenticar OpenAI Codex (codex login --device-auth)",
         "command": "codex login --device-auth",
-        "description": "Autentica o OpenAI Codex CLI no servidor agy1 via código de dispositivo no navegador da sua conta ChatGPT.",
+        "description": "Autentica o OpenAI Codex CLI no servidor via código de dispositivo no navegador da sua conta ChatGPT.",
         "category": "servidor",
         "target_profile": "host_bash",
-        "cwd": "/home/mol",
+        "cwd": None,
         "auto_execute": True,
     },
 ]
@@ -2779,5 +2758,3 @@ async def get_terminal_session_transcript(
         status_code=status.HTTP_404_NOT_FOUND,
         detail="Sessão de terminal não encontrada para extração de transcrição.",
     )
-
-

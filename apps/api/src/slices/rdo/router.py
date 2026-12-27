@@ -2147,7 +2147,7 @@ async def rdo_prestador_upload_evidencia(
 
 
 # =============================================================================
-# ONDA 4 — VISÃO EXECUTIVA ERP (sf.redepronta.com/obras)
+# ONDA 4 — VISÃO EXECUTIVA ERP (/obras)
 # =============================================================================
 
 

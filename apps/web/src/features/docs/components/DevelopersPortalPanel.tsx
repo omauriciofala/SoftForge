@@ -118,7 +118,6 @@ export const DevelopersPortalView: React.FC<DevelopersPortalViewProps> = ({
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   const apiOrigin = useMemo(() => {
-    if (typeof window === "undefined") return "https://docs.redepronta.com";
     return window.location.origin.replace(/\/+$/, "");
   }, []);
   const adminOrigin = useMemo(() => resolveSoftForgeAdminOrigin(), []);

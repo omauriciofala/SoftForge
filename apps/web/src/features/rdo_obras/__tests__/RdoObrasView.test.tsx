@@ -217,7 +217,7 @@ describe("RdoObrasView — Slice Obras & RDO no App Tickets (/tkt/obras)", () =>
     expect(sanitizedTabs).toEqual([{ app_id: "tickets", last_path: "/tkt/obras" }]);
   });
 
-  it("resolve URL do satélite operacional para dev2-rdo em dev/dev2/localhost e rdo.redepronta.com em produção", () => {
+  it("resolve URL do satélite operacional a partir do domínio da instalação", () => {
     const originalLocation = window.location;
     const setHost = (hostname: string) => {
       Object.defineProperty(window, "location", {
@@ -227,17 +227,17 @@ describe("RdoObrasView — Slice Obras & RDO no App Tickets (/tkt/obras)", () =>
     };
 
     try {
-      setHost("dev-sf.redepronta.com");
-      expect(getRdoSatelliteUrl()).toBe("https://dev2-rdo.redepronta.com");
+      setHost("app.cliente.com.br");
+      expect(getRdoSatelliteUrl()).toBe("https://rdo.app.cliente.com.br");
 
-      setHost("dev2-sf.redepronta.com");
-      expect(getRdoSatelliteUrl()).toBe("https://dev2-rdo.redepronta.com");
+      setHost("val2-sf.exemplo.com");
+      expect(getRdoSatelliteUrl()).toBe("https://val2-rdo.exemplo.com");
 
       setHost("localhost");
-      expect(getRdoSatelliteUrl()).toBe("https://dev2-rdo.redepronta.com");
+      expect(getRdoSatelliteUrl()).toBe("http://localhost:5174");
 
-      setHost("sf.redepronta.com");
-      expect(getRdoSatelliteUrl()).toBe("https://rdo.redepronta.com");
+      setHost("sf.exemplo.com");
+      expect(getRdoSatelliteUrl()).toBe("https://rdo.exemplo.com");
     } finally {
       Object.defineProperty(window, "location", {
         configurable: true,
@@ -266,7 +266,7 @@ describe("RdoObrasView — Slice Obras & RDO no App Tickets (/tkt/obras)", () =>
     expect(screen.getByText("14")).toBeInTheDocument();
 
     const openLink = screen.getByRole("link", { name: /Abrir Operação RDO/i });
-    expect(openLink).toHaveAttribute("href", "https://dev2-rdo.redepronta.com");
+    expect(openLink).toHaveAttribute("href", "http://localhost:5174");
     expect(openLink).toHaveAttribute("target", "_blank");
   });
 

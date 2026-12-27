@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.core.database import get_db
 from src.core.errors import AppException
 from src.core.phone_utils import digits_only, normalize_br_phone_canonical
-from src.core.slugs import slugify_kebab, try_parse_uuid
+from src.core.slugs import try_parse_uuid
 from src.slices.auth.dependencies import get_current_user, get_optional_current_user
 from src.slices.auth.models import User
 from src.slices.legendarios.auth_service import LEGENDARIOS_ALLOWED_MODULE
@@ -193,11 +193,6 @@ def parse_datetime_flexible(raw: str | datetime | date | None) -> datetime | Non
 def parse_uuid_or_none(value: str | uuid.UUID | None) -> uuid.UUID | None:
     """Wrapper tipado para conversão segura de UUID."""
     return try_parse_uuid(value)
-
-
-def normalize_slug(value: str | None, fallback: str = "item") -> str:
-    """Normaliza string para slug kebab-case seguro."""
-    return slugify_kebab(value, max_length=160, fallback=fallback)
 
 
 async def _ensure_actor_context(

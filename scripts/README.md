@@ -10,7 +10,7 @@ prefixo **`sf-*`**, alinhados ao CLI nativo em Rust (`tools/sf-cli/.../sf`).
 - Scripts de **tooling de build/teste** (pipeline) permanecem em `tools/scripts/`
   (`verify.py`, `export_openapi.py`, `dev_tasks.py`, …).
 - Scripts de **ops do servidor `agy1`** específicos do projeto podem residir aqui ou em
-  `deploy/agy1/` (ex.: `dev-env.sh`, `verify-spa.sh`).
+  `deploy/agy1/` (ex.: `verify-spa.sh`).
 
 ## Scripts
 

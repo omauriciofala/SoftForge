@@ -35,12 +35,12 @@ async def test_projects_agentic_hub_crud_and_dev_tasks_metrics(client: AsyncClie
         "kind": "product",
         "status": "active",
         "description": "Plataforma principal de atendimento",
-        "domain": "alpha.redepronta.com",
-        "dev_path": "/var/www/dev-alpha.redepronta.com",
-        "prod_path": "/var/www/alpha.redepronta.com",
+        "domain": "alpha.exemplo.com",
+        "dev_path": "/var/www/dev-alpha.exemplo.com",
+        "prod_path": "/var/www/alpha.exemplo.com",
         "git_repo_url": "https://github.com/org/alpha",
         "stack": "FastAPI + React + PostgreSQL",
-        "obsidian_path": "5. Agêntico/Produtos/alpha.redepronta.com",
+        "obsidian_path": "5. Agêntico/Produtos/alpha.exemplo.com",
     }
     proj_res = await client.post(
         f"/api/v1/workspaces/{workspace_id}/projects",
@@ -52,11 +52,11 @@ async def test_projects_agentic_hub_crud_and_dev_tasks_metrics(client: AsyncClie
     assert proj_data["slug"] == "portal-cliente-alpha"
     assert proj_data["kind"] == "product"
     assert proj_data["status"] == "active"
-    assert proj_data["domain"] == "alpha.redepronta.com"
-    assert proj_data["dev_path"] == "/var/www/dev-alpha.redepronta.com"
-    assert proj_data["prod_path"] == "/var/www/alpha.redepronta.com"
+    assert proj_data["domain"] == "alpha.exemplo.com"
+    assert proj_data["dev_path"] == "/var/www/dev-alpha.exemplo.com"
+    assert proj_data["prod_path"] == "/var/www/alpha.exemplo.com"
     assert proj_data["stack"] == "FastAPI + React + PostgreSQL"
-    assert proj_data["obsidian_path"] == "5. Agêntico/Produtos/alpha.redepronta.com"
+    assert proj_data["obsidian_path"] == "5. Agêntico/Produtos/alpha.exemplo.com"
     assert proj_data["is_archived"] is False
     project_id = proj_data["id"]
 
@@ -104,7 +104,7 @@ async def test_projects_agentic_hub_crud_and_dev_tasks_metrics(client: AsyncClie
         headers=headers,
     )
     assert t1.status_code == 201, t1.text
-    assert t1.json()["domain_target"] == "alpha.redepronta.com"
+    assert t1.json()["domain_target"] == "alpha.exemplo.com"
     assert (
         await client.post(
             f"/api/v1/workspaces/{workspace_id}/dev-tasks/{t1.json()['id']}/interview",
@@ -116,7 +116,7 @@ async def test_projects_agentic_hub_crud_and_dev_tasks_metrics(client: AsyncClie
         f"/api/v1/workspaces/{workspace_id}/dev-tasks",
         json={
             "title": "Tarefa vinculada por domain_target",
-            "domain_target": "alpha.redepronta.com",
+            "domain_target": "alpha.exemplo.com",
             "initial_status": "new",
         },
         headers=headers,
@@ -196,7 +196,7 @@ async def test_projects_agentic_hub_crud_and_dev_tasks_metrics(client: AsyncClie
                 "slug": "core-cli",
                 "kind": "library",
                 "stack": "Rust",
-                "dev_path": "/home/mol/Dev/core-cli",
+                "dev_path": "/home/dev/projetos/core-cli",
             },
         },
         headers=headers,

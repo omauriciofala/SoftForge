@@ -6,7 +6,7 @@
  *
  * Entrada JSON (stdin ou --input-file):
  * {
- *   "repoRoot": "/var/www/dev2-sf.redepronta.com",
+ *   "repoRoot": "/caminho/do/softforge",
  *   "dryRun": true | false,
  *   "items": [
  *     {

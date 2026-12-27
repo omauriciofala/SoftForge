@@ -7,7 +7,7 @@ Uso:
   python3 tools/scripts/carroz_external_sync.py list
 
 Variáveis de ambiente opcionais:
-  SOFTFORGE_API_URL       (padrão: https://sf.redepronta.com)
+  SOFTFORGE_API_URL       (padrão: http://localhost:8000)
   SOFTFORGE_API_TOKEN     Token JWT/PAT Bearer do usuário operador
   SOFTFORGE_WORKSPACE_ID  UUID do workspace (se omitido, usa o primeiro workspace acessível)
 """
@@ -79,7 +79,7 @@ def main() -> int:
     )
     parser.add_argument(
         "--api-url",
-        default=os.getenv("SOFTFORGE_API_URL", "https://sf.redepronta.com"),
+        default=os.getenv("SOFTFORGE_API_URL", "http://localhost:8000"),
         help="URL base da API SoftForge",
     )
     parser.add_argument(

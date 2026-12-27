@@ -2,45 +2,25 @@
 set -euo pipefail
 
 ENV_NAME="${1:-}"
-if [[ "${ENV_NAME}" == "dev" ]]; then
-  echo "[DEPRECADO] Alvo 'dev' em verify-spa.sh agora é 'staging' (alias temporário)." >&2
-  ENV_NAME="staging"
-fi
-if [[ "${ENV_NAME}" != "staging" && "${ENV_NAME}" != "prod" ]]; then
-  echo "Uso: deploy/agy1/verify-spa.sh <staging|prod>" >&2
+if [[ "${ENV_NAME}" != "prod" ]]; then
+  echo "Uso: deploy/agy1/verify-spa.sh prod" >&2
   exit 1
 fi
 
-if [[ "${ENV_NAME}" == "staging" ]]; then
-  BASE_URL="https://dev2-sf.redepronta.com"
-  HOSTS=(
-    "dev2-sf.redepronta.com"
-    "dev2-sf.agy1.redepronta.com"
-    "dev2-skills.redepronta.com"
-    "dev2-skills.agy1.redepronta.com"
-    "dev2-docs.redepronta.com"
-    "dev2-docs.agy1.redepronta.com"
-  )
-  OPTIONAL_DNS_HOSTS=()
-  WEB_CONTAINER="softforge-dev-web"
-  API_CONTAINER="softforge-dev-api"
-  EXPECTED_PORT="3011"
-else
-  BASE_URL="https://sf.redepronta.com"
-  HOSTS=(
-    "sf.redepronta.com"
-    "sf.agy1.redepronta.com"
-    "skills.redepronta.com"
-    "skills.agy1.redepronta.com"
-    "docs.agy1.redepronta.com"
-  )
-  OPTIONAL_DNS_HOSTS=(
-    "docs.redepronta.com"
-  )
-  WEB_CONTAINER="softforge-prod-web"
-  API_CONTAINER="softforge-prod-api"
-  EXPECTED_PORT="3010"
-fi
+BASE_URL="https://sf.redepronta.com"
+HOSTS=(
+  "sf.redepronta.com"
+  "sf.agy1.redepronta.com"
+  "skills.redepronta.com"
+  "skills.agy1.redepronta.com"
+  "docs.agy1.redepronta.com"
+)
+OPTIONAL_DNS_HOSTS=(
+  "docs.redepronta.com"
+)
+WEB_CONTAINER="softforge-prod-web"
+API_CONTAINER="softforge-prod-api"
+EXPECTED_PORT="3010"
 
 FAILURES=0
 

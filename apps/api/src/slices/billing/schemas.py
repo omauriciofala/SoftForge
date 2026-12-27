@@ -1,15 +1,9 @@
 import uuid
 from datetime import datetime
-from typing import Any
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
 from src.slices.billing.models import BillingTargetType, PaymentMethod, PlanTier
-
-
-class PlanFeature(BaseModel):
-    name: str = Field(..., description="Nome da funcionalidade incluída")
-    included: bool = Field(True, description="Se está inclusa no plano")
 
 
 class PlanDefinitionResponse(BaseModel):
@@ -86,10 +80,3 @@ class CheckoutResponse(BaseModel):
     subscription: SubscriptionResponse
     invoice: InvoiceResponse
     message: str = Field(..., description="Instruções de pagamento")
-
-
-class MercadoPagoWebhookEvent(BaseModel):
-    action: str | None = None
-    type: str | None = None
-    data: dict[str, Any] | None = None
-    id: str | int | None = None

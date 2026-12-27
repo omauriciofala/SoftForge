@@ -15,6 +15,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from src.config import settings
 from src.core.errors import AppException
 from src.core.logging import logger
 from src.slices.dev_tasks.models import (
@@ -892,7 +893,7 @@ def build_interview_bootstrap_prompt(
     domain_clean = re.sub(
         r"^dev2?[-.]",
         "",
-        (task.domain_target or "sf.redepronta.com").strip(),
+        (task.domain_target or settings.default_domain).strip(),
     )
     raw_instr = (getattr(task, "instruction", None) or task.description or "").strip()
     prev_summary = (task.interview_summary or "").strip()

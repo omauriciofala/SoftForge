@@ -41,7 +41,7 @@ async def _seed_perf_fixture(
 ) -> tuple[Workspace, LegendarioBase, User, PessoasPerson, LegendarioProfile]:
     owner = User(
         id=uuid.uuid4(),
-        email=f"owner-perf-{uuid.uuid4().hex[:6]}@redepronta.com",
+        email=f"owner-perf-{uuid.uuid4().hex[:6]}@exemplo.com",
         full_name="OWNER PERF",
         is_active=True,
         is_superuser=False,

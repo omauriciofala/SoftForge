@@ -2,9 +2,9 @@
 """Concilia o cache de mídias do gateway WhatsApp (`/var/repo/<dominio>/whatsapp/media`) com o acervo (`stored_files`).
 
 Sem flags apenas relata (nada é gravado nem apagado). Ordem recomendada:
-  docker exec -i softforge-dev-api python - < tools/scripts/reconcile_whatsapp_gateway_cache.py
-  docker exec -i softforge-dev-api python - --ingest < tools/scripts/reconcile_whatsapp_gateway_cache.py
-  docker exec -i softforge-dev-api python - --cleanup < tools/scripts/reconcile_whatsapp_gateway_cache.py
+  docker exec -i softforge-prod-api python - < tools/scripts/reconcile_whatsapp_gateway_cache.py
+  docker exec -i softforge-prod-api python - --ingest < tools/scripts/reconcile_whatsapp_gateway_cache.py
+  docker exec -i softforge-prod-api python - --cleanup < tools/scripts/reconcile_whatsapp_gateway_cache.py
 
 `--cleanup` só remove arquivos com SHA-256 confirmado no acervo, binário verificado e vínculo `conversa`.
 """

@@ -9,6 +9,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.config import settings
 from src.core.database import AsyncSessionLocal
 from src.core.flight_recorder import generate_incident_id, sanitize_data
 from src.core.queue import get_queue
@@ -333,7 +334,7 @@ async def run_observer_scan(
     now_utc = datetime.now(UTC)
     cutoff_24h = now_utc - timedelta(hours=24)
 
-    # Coleta local do banco (usada como complemento de dev ou fallback quando a ponte do host não está ativa em testes)
+    # Coleta local do banco (usada quando a ponte do host não está ativa em testes)
     local_24h_q = select(SystemIncident).where(SystemIncident.created_at >= cutoff_24h).order_by(
         SystemIncident.created_at.desc()
     )
@@ -346,9 +347,7 @@ async def run_observer_scan(
 
     if bridge_obs and bridge_obs.get("ok"):
         prod_containers = bridge_obs.get("prod_containers", [])
-        dev_containers = bridge_obs.get("dev_containers", [])
         worker_queue = bridge_obs.get("worker_queue", {})
-        dev_worker_queue = bridge_obs.get("dev_worker_queue", {})
         prod_api_errors_24h = int(bridge_obs.get("prod_api_errors_24h", 0))
         prod_incidents_stats = bridge_obs.get("prod_incidents_stats", {})
         prod_recent_incidents = bridge_obs.get("prod_recent_incidents", [])
@@ -362,13 +361,7 @@ async def run_observer_scan(
             {"name": "softforge-prod-postgres", "state": "running", "status": "Up (healthy)", "healthy": True},
             {"name": "softforge-prod-redis", "state": "running", "status": "Up (healthy)", "healthy": True},
         ]
-        dev_containers = [
-            {"name": "softforge-dev-api", "state": "running", "status": "Up", "healthy": True},
-            {"name": "softforge-dev-web", "state": "running", "status": "Up", "healthy": True},
-            {"name": "softforge-dev-worker", "state": "running", "status": "Up (healthy)", "healthy": True},
-        ]
         worker_queue = {"container": "softforge-worker", "j_complete": 0, "j_failed": 0, "j_retried": 0, "j_ongoing": 0}
-        dev_worker_queue = {"container": "softforge-dev-worker", "j_complete": 0, "j_failed": 0, "j_retried": 0, "j_ongoing": 0}
         prod_api_errors_24h = sum(1 for i in local_24h_items if i.status_code >= 500)
         prod_incidents_stats = {
             "total_all": len(local_recent_items),
@@ -413,20 +406,9 @@ async def run_observer_scan(
     ]
     real_unhealthy_prod = [n for n in unhealthy_prod if n not in mismatch_prod]
 
-    dev_total = len(dev_containers) or 6
-    dev_healthy = sum(1 for c in dev_containers if c.get("healthy", True))
-    unhealthy_dev = [c["name"] for c in dev_containers if not c.get("healthy", True)]
-    mismatch_dev = [
-        c["name"]
-        for c in dev_containers
-        if not c.get("healthy", True) and c.get("healthcheck_mismatch")
-    ]
-    real_unhealthy_dev = [n for n in unhealthy_dev if n not in mismatch_dev]
-
     w_failed = int(worker_queue.get("j_failed", 0))
     w_retried = int(worker_queue.get("j_retried", 0))
     w_complete = int(worker_queue.get("j_complete", 0))
-    dev_w_failed = int(dev_worker_queue.get("j_failed", 0))
 
     raw_total_24h = int(prod_incidents_stats.get("total_24h", 0))
     inc_500_24h = int(prod_incidents_stats.get("errors_500_24h", 0))
@@ -611,27 +593,10 @@ async def run_observer_scan(
             }
         )
 
-    if dev_w_failed > 0:
-        priorities.append(
-            {
-                "id": "dev-worker-failed-jobs",
-                "severity": "low",
-                "title": f"Limpar/verificar {dev_w_failed} job(s) com falha acumulada no softforge-dev-worker",
-                "description": (
-                    f"O container softforge-dev-worker acumula j_failed={dev_w_failed} no histórico recente do ARQ "
-                    f"(j_complete={dev_worker_queue.get('j_complete', 0)}). Validar se são falhas antigas de startup ou jobs ativos."
-                ),
-                "suggested_slice": "audit",
-                "suggested_task_type": "chore",
-                "incident_ids": [],
-                "agent_prompt": "Inspecione `docker logs --tail 80 softforge-dev-worker` para verificar os jobs com j_failed acumulado no ambiente de desenvolvimento.",
-            }
-        )
-
     # Status consolidado
     if real_unhealthy_prod or inc_500_24h > 0 or prod_api_errors_24h > 5 or not guardrails_passed:
         overall_status = "critical"
-    elif w_failed > 0 or inc_slow_24h > 0 or real_unhealthy_dev or mismatch_prod or mismatch_dev:
+    elif w_failed > 0 or inc_slow_24h > 0 or mismatch_prod:
         overall_status = "warning"
     else:
         overall_status = "healthy"
@@ -679,23 +644,11 @@ async def run_observer_scan(
     else:
         summary_observe = "Zero incidentes técnicos (SLOW_REQUEST ou EXCEPTION_500) registrados nas últimas 24h."
 
-    if real_unhealthy_dev:
-        summary_dev = (
-            f"containers softforge-dev-* com problema ({', '.join(real_unhealthy_dev)}), "
-            f"dev-worker j_failed={dev_w_failed}, guardrails: {guardrails_summary}"
-        )
-    else:
-        summary_dev = (
-            f"containers softforge-dev-* ({dev_healthy}/{dev_total} ativos"
-            + (f"; {len(mismatch_dev)} com healthcheck incompatível — falso-positivo" if mismatch_dev else "")
-            + f"), dev-worker j_failed={dev_w_failed}, guardrails: {guardrails_summary}"
-        )
+    summary_dev = f"guardrails: {guardrails_summary}"
 
     snapshot_payload = {
         "prod_containers": prod_containers,
-        "dev_containers": dev_containers,
         "worker_queue": worker_queue,
-        "dev_worker_queue": dev_worker_queue,
         "prod_api_errors_24h": prod_api_errors_24h,
         "prod_incidents_stats": prod_incidents_stats,
         "prod_recent_incidents": prod_recent_incidents,
@@ -712,7 +665,7 @@ async def run_observer_scan(
         .values(
             is_resolved=True,
             resolved_at=now_utc,
-            resolved_by_email=triggered_by_email or "system@sf.redepronta.com",
+            resolved_by_email=triggered_by_email or f"system@{settings.email_domain}",
         )
     )
 

@@ -52,7 +52,7 @@ EXPECTED_RDO_TABLES = {
 async def _seed_rdo_workspace(db_session: AsyncSession) -> tuple[Workspace, User, RdoObra, RdoObra]:
     owner = User(
         id=uuid.uuid4(),
-        email="admin-rdo@redepronta.com",
+        email="admin-rdo@exemplo.com",
         hashed_password=get_password_hash("AdminSenha123!"),
         full_name="ADMINISTRADOR RDO",
         is_active=True,
@@ -148,7 +148,7 @@ async def test_rdo_auth_login_email_phone_alias_and_zero_member_isolation(
     # Cria um prestador Zero-Member (SEM WorkspaceMember!) com telefone com 9º dígito
     prestador_user = User(
         id=uuid.uuid4(),
-        email="baiano@prestador.redepronta.com",
+        email="baiano@prestador.exemplo.com",
         hashed_password=get_password_hash("Prestador123!"),
         full_name="FRANCISCO DE ASSIS BATISTA DOS SANTOS",
         is_active=True,
@@ -201,7 +201,7 @@ async def test_rdo_auth_login_email_phone_alias_and_zero_member_isolation(
     legacy_sha256 = hashlib.sha256(b"OperadorLegado123!").hexdigest()
     operador_user = User(
         id=uuid.uuid4(),
-        email="lucas@redepronta.com",
+        email="lucas@exemplo.com",
         hashed_password=legacy_sha256,
         full_name="LUCAS",
         is_active=True,
@@ -245,7 +245,7 @@ async def test_rdo_auth_login_email_phone_alias_and_zero_member_isolation(
     # 1. Login por e-mail (admin)
     res_email = await client.post(
         "/api/v1/rdo/auth/login",
-        json={"identifier": "ADMIN-RDO@redepronta.com", "password": "AdminSenha123!"},
+        json={"identifier": "ADMIN-RDO@exemplo.com", "password": "AdminSenha123!"},
     )
     assert res_email.status_code == 200, res_email.text
     admin_data = res_email.json()
@@ -261,7 +261,7 @@ async def test_rdo_auth_login_email_phone_alias_and_zero_member_isolation(
     )
     assert res_phone.status_code == 200, res_phone.text
     phone_data = res_phone.json()
-    assert phone_data["user"]["email"] == "baiano@prestador.redepronta.com"
+    assert phone_data["user"]["email"] == "baiano@prestador.exemplo.com"
     assert phone_data["rdo_profile"]["perfil"] == "prestador"
     assert phone_data["rdo_profile"]["is_staff"] is False
     assert "preco_cto" not in phone_data["rdo_profile"]
@@ -350,28 +350,28 @@ async def test_rdo_hierarchical_allowed_modules_tickets_vs_rdo_isolation(
 
     owner = User(
         id=uuid.uuid4(),
-        email="owner-hier@redepronta.com",
+        email="owner-hier@exemplo.com",
         hashed_password=get_password_hash("Owner123!"),
         full_name="OWNER",
         is_active=True,
     )
     tickets_user = User(
         id=uuid.uuid4(),
-        email="tickets-member@redepronta.com",
+        email="tickets-member@exemplo.com",
         hashed_password=get_password_hash("Tickets123!"),
         full_name="TICKETS MEMBER",
         is_active=True,
     )
     rdo_only_user = User(
         id=uuid.uuid4(),
-        email="rdo-only@redepronta.com",
+        email="rdo-only@exemplo.com",
         hashed_password=get_password_hash("RdoOnly123!"),
         full_name="RDO ONLY",
         is_active=True,
     )
     carroz_only_user = User(
         id=uuid.uuid4(),
-        email="carroz-only@redepronta.com",
+        email="carroz-only@exemplo.com",
         hashed_password=get_password_hash("Carroz123!"),
         full_name="CARROZ ONLY",
         is_active=True,

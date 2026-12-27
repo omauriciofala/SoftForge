@@ -113,7 +113,7 @@ export const SNIPPET_CATEGORY_LABELS: Record<TerminalSnippetCategory, string> = 
   guardrails: "Guardrails SoftForge",
   docker: "Docker & Containers",
   git: "Git & Versionamento",
-  servidor: "Servidor agy1",
+  servidor: "Servidor",
   obsidian: "Segundo Cérebro (Obsidian)",
   custom: "Customizado",
 };
@@ -513,7 +513,7 @@ export function getProfileLabel(profile: TerminalProfileType): string {
     case "opencode":
       return "OpenCode";
     case "host_bash":
-      return "Console — Bash Host (agy1)";
+      return "Console — Bash Host";
     default:
       return "Console — Container Shell (API)";
   }

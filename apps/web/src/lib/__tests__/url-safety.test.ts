@@ -16,11 +16,11 @@ describe("url-safety", () => {
   });
 
   it("valida hrefs seguros e bloqueia esquemas/redirecionamentos maliciosos", () => {
-    expect(sanitizeSafeHref("https://sf.redepronta.com")).toBe(
-      "https://sf.redepronta.com"
+    expect(sanitizeSafeHref("https://sf.exemplo.com")).toBe(
+      "https://sf.exemplo.com"
     );
-    expect(sanitizeSafeHref("https://sf.redepronta.com/docs")).toBe(
-      "https://sf.redepronta.com/docs"
+    expect(sanitizeSafeHref("https://sf.exemplo.com/docs")).toBe(
+      "https://sf.exemplo.com/docs"
     );
     expect(sanitizeSafeHref("/ia/tarefas")).toBe("/ia/tarefas");
     expect(sanitizeSafeHref("/docs/guia?tab=1#topo")).toBe(
@@ -50,8 +50,8 @@ describe("url-safety", () => {
       "https://cdn.exemplo.com/a.png"
     );
     expect(
-      sanitizeSafeImageSrc("blob:https://sf.redepronta.com/abc-123")
-    ).toBe("blob:https://sf.redepronta.com/abc-123");
+      sanitizeSafeImageSrc("blob:https://sf.exemplo.com/abc-123")
+    ).toBe("blob:https://sf.exemplo.com/abc-123");
     expect(
       sanitizeSafeImageSrc("data:image/png;base64,iVBORw0KGgo=")
     ).toBe("data:image/png;base64,iVBORw0KGgo=");

@@ -26,7 +26,6 @@ _AUTH_STATE_PREFIX = "authoauth1."
 _INTERNAL_OAUTH_HOSTS = {
     "localhost",
     "127.0.0.1",
-    "softforge-dev-api",
     "softforge-prod-api",
     "api",
     "test",
@@ -124,7 +123,7 @@ def verify_auth_oauth_state(state: str | None) -> dict[str, Any]:
 
 
 def sanitize_oauth_return_url(raw_url: str | None, fallback: str = "/") -> str:
-    """Restringe URLs de retorno a paths relativos seguros ou domínios redepronta.com/localhost."""
+    """Restringe URLs de retorno a paths relativos seguros ou domínios autorizados (`OAUTH_ALLOWED_RETURN_HOSTS`)."""
     if not raw_url:
         return fallback
     cleaned = raw_url.strip()
@@ -137,9 +136,7 @@ def sanitize_oauth_return_url(raw_url: str | None, fallback: str = "/") -> str:
     except Exception:
         return fallback
     host = (parsed.hostname or "").lower()
-    if parsed.scheme == "https" and (
-        host == "redepronta.com" or host.endswith(".redepronta.com")
-    ):
+    if parsed.scheme == "https" and _is_configured_return_host(host):
         return cleaned
     if parsed.scheme in {"http", "https"} and host in {"localhost", "127.0.0.1"}:
         return cleaned
@@ -172,6 +169,21 @@ def _clean_oauth_host(raw: str | None) -> str:
         if end_bracket != -1:
             return value[1:end_bracket]
     return value.split(":", 1)[0].strip(".")
+
+
+def _is_configured_return_host(host: str) -> bool:
+    """Aceita o host de `FRONTEND_URL` e os itens de `OAUTH_ALLOWED_RETURN_HOSTS` (host exato ou `.dominio`)."""
+    if not host:
+        return False
+    if any(host == domain[1:] or host.endswith(domain) for domain in settings.oauth_return_domains):
+        return True
+    exact = {_clean_oauth_host(settings.FRONTEND_URL)}
+    exact.update(
+        _clean_oauth_host(item)
+        for item in settings.OAUTH_ALLOWED_RETURN_HOSTS.split(",")
+        if not item.strip().startswith(".")
+    )
+    return host in exact
 
 
 def sanitize_relative_return_path(raw_url: str | None, fallback: str = "/") -> str:
@@ -242,14 +254,10 @@ def is_allowed_oauth_return_origin(
     if scheme != "https":
         return False
 
-    if host == "redepronta.com" or host.endswith(".redepronta.com"):
+    if _is_configured_return_host(host):
         return True
 
     allowed_exact: set[str] = set()
-    for item in (settings.OAUTH_ALLOWED_RETURN_HOSTS or "").split(","):
-        cleaned = _clean_oauth_host(item)
-        if cleaned:
-            allowed_exact.add(cleaned)
     for item in extra_hosts:
         cleaned = _clean_oauth_host(item)
         if cleaned:

@@ -120,17 +120,6 @@ export async function fetchSolicitationLabels(workspaceId: string): Promise<Soli
   return data;
 }
 
-export async function createSolicitationLabel(
-  workspaceId: string,
-  payload: { name: string; color: string }
-): Promise<SolicitationLabel> {
-  const { data } = await AXIOS_INSTANCE.post<SolicitationLabel>(
-    `/api/v1/workspaces/${workspaceId}/solicitations/labels`,
-    payload
-  );
-  return data;
-}
-
 export async function createSolicitation(
   workspaceId: string,
   payload: {

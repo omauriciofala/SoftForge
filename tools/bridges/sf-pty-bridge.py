@@ -300,10 +300,6 @@ def _build_runtime_settings(cfg: dict[str, Any]) -> dict[str, Any]:
             os.environ.get("SOFTFORGE_API_CONTAINER", "").strip()
             or str(cfg.get("api_container") or "softforge-prod-api")
         ),
-        "dev_api_container": (
-            os.environ.get("SOFTFORGE_DEV_API_CONTAINER", "").strip()
-            or str(cfg.get("dev_api_container") or "softforge-dev-api")
-        ),
         "prod_postgres_container": (
             os.environ.get("SOFTFORGE_PROD_POSTGRES_CONTAINER", "").strip()
             or str(cfg.get("prod_postgres_container") or "softforge-prod-postgres")
@@ -328,7 +324,7 @@ def _build_runtime_settings(cfg: dict[str, Any]) -> dict[str, Any]:
             os.environ.get("SOFTFORGE_EXTRA_PATH", "").strip()
             or str(cfg.get("extra_path") or "")
         ),
-        "hosts": cfg.get("hosts") if isinstance(cfg.get("hosts"), list) else ["127.0.0.1", "172.18.0.1"],
+        "hosts": cfg.get("hosts") if isinstance(cfg.get("hosts"), list) else ["127.0.0.1"],
         "port": int(os.environ.get("SOFTFORGE_PTY_BRIDGE_PORT") or cfg.get("port") or 9129),
         "agy_brain_dir": (
             os.environ.get("SOFTFORGE_AGY_BRAIN_DIR", "").strip()
@@ -951,7 +947,6 @@ def _healthcheck_mismatch(container_name: str) -> bool:
 def _collect_softforge_observation() -> dict[str, Any]:
     """Executa varredura read-only no namespace `softforge-*`."""
     prod_containers: list[dict[str, Any]] = []
-    dev_containers: list[dict[str, Any]] = []
     try:
         ps_proc = subprocess.run(
             [
@@ -985,13 +980,10 @@ def _collect_softforge_observation() -> dict[str, Any]:
                 item["healthcheck_mismatch"] = _healthcheck_mismatch(cname)
             if cname.startswith("softforge-prod-") or cname == "softforge-worker":
                 prod_containers.append(item)
-            elif cname.startswith("softforge-dev-"):
-                dev_containers.append(item)
     except Exception as exc:
         logger.warning("Falha ao listar containers softforge-*: %s", exc)
 
     prod_containers.sort(key=lambda x: x["name"])
-    dev_containers.sort(key=lambda x: x["name"])
 
     def _read_worker_health(container_candidates: list[str]) -> dict[str, Any]:
         wq = {
@@ -1039,7 +1031,6 @@ def _collect_softforge_observation() -> dict[str, Any]:
         return wq
 
     worker_queue = _read_worker_health(["softforge-prod-worker", "softforge-worker"])
-    dev_worker_queue = _read_worker_health(["softforge-dev-worker"])
 
     api_container = _RUNTIME["api_container"]
     prod_api_errors_24h = 0
@@ -1142,9 +1133,7 @@ def _collect_softforge_observation() -> dict[str, Any]:
         "ok": True,
         "observed_at": time.time(),
         "prod_containers": prod_containers,
-        "dev_containers": dev_containers,
         "worker_queue": worker_queue,
-        "dev_worker_queue": dev_worker_queue,
         "prod_api_errors_24h": prod_api_errors_24h,
         "prod_api_error_samples": prod_api_error_samples,
         "prod_incidents_stats": prod_incidents_stats,

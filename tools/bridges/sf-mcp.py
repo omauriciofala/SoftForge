@@ -94,7 +94,7 @@ def sync_local_task_marker(tool_name: str, tool_args: dict[str, Any], resp: dict
             "task_code": code,
             "task_id": str(task_data.get("id") or ""),
             "agent": tool_args.get("agent_name") or task_data.get("assigned_agent") or "mcp-agent",
-            "domain_target": task_data.get("domain_target") or "sf.redepronta.com",
+            "domain_target": task_data.get("domain_target") or "",
             "target_files": task_data.get("target_files") or [],
             "started_at": datetime.now().astimezone().isoformat(timespec="seconds"),
         }

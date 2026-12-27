@@ -23,7 +23,7 @@ async def _seed_workspace_and_base(
 ) -> tuple[Workspace, LegendarioBase]:
     owner = User(
         id=uuid.uuid4(),
-        email=f"owner-oauth-{uuid.uuid4().hex[:6]}@redepronta.com",
+        email=f"owner-oauth-{uuid.uuid4().hex[:6]}@exemplo.com",
         full_name="OWNER OAUTH",
         is_active=True,
         is_superuser=False,
@@ -70,7 +70,7 @@ async def test_legendarios_oauth_central_broker_and_one_time_ticket(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     ws, base = await _seed_workspace_and_base(db_session)
-    monkeypatch.setattr(settings, "FRONTEND_URL", "https://dev-sf.redepronta.com")
+    monkeypatch.setattr(settings, "FRONTEND_URL", "https://dev-sf.exemplo.com")
 
     auth_resp = await client.get(
         "/api/v1/legendarios/auth/oauth/google/authorize",
@@ -89,14 +89,14 @@ async def test_legendarios_oauth_central_broker_and_one_time_ticket(
     parsed_auth = urlparse(auth_data["authorization_url"])
     auth_qs = parse_qs(parsed_auth.query)
     assert auth_qs["redirect_uri"] == [
-        "https://dev-sf.redepronta.com/api/v1/auth/oauth/google/callback"
+        "https://dev-sf.exemplo.com/api/v1/auth/oauth/google/callback"
     ]
     assert "dev2.valedasmesas.com" not in auth_qs["redirect_uri"][0]
 
     original_exchange = GoogleOAuthProvider.exchange_code
 
     async def mock_new_google_user(self: Any, code: str, redirect_uri: str) -> OAuthUserInfo:
-        assert redirect_uri == "https://dev-sf.redepronta.com/api/v1/auth/oauth/google/callback"
+        assert redirect_uri == "https://dev-sf.exemplo.com/api/v1/auth/oauth/google/callback"
         return OAuthUserInfo(
             provider="google",
             provider_user_id="google_sub_novo_001",
@@ -111,7 +111,7 @@ async def test_legendarios_oauth_central_broker_and_one_time_ticket(
             "/api/v1/auth/oauth/google/callback",
             params={"code": "code-new-1", "state": auth_data["state"]},
             headers={
-                "X-Forwarded-Host": "dev-sf.redepronta.com",
+                "X-Forwarded-Host": "dev-sf.exemplo.com",
                 "X-Forwarded-Proto": "https",
             },
             follow_redirects=False,
@@ -197,7 +197,7 @@ async def test_legendarios_oauth_exchange_rejects_mismatched_host(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     await _seed_workspace_and_base(db_session)
-    monkeypatch.setattr(settings, "FRONTEND_URL", "https://dev-sf.redepronta.com")
+    monkeypatch.setattr(settings, "FRONTEND_URL", "https://dev-sf.exemplo.com")
 
     auth_resp = await client.get(
         "/api/v1/legendarios/auth/oauth/google/authorize",
@@ -225,7 +225,7 @@ async def test_legendarios_oauth_exchange_rejects_mismatched_host(
             "/api/v1/auth/oauth/google/callback",
             params={"code": "code-host-1", "state": state},
             headers={
-                "X-Forwarded-Host": "dev-sf.redepronta.com",
+                "X-Forwarded-Host": "dev-sf.exemplo.com",
                 "X-Forwarded-Proto": "https",
             },
             follow_redirects=False,
@@ -255,7 +255,7 @@ async def test_legendarios_oauth_resolution_rules_and_conflict(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     ws, _base = await _seed_workspace_and_base(db_session)
-    monkeypatch.setattr(settings, "FRONTEND_URL", "https://dev-sf.redepronta.com")
+    monkeypatch.setattr(settings, "FRONTEND_URL", "https://dev-sf.exemplo.com")
 
     # (a) Usuário existente por e-mail sem OAuthAccount -> auto-vincula
     existing_user = User(
@@ -313,7 +313,7 @@ async def test_legendarios_oauth_resolution_rules_and_conflict(
                 "/api/v1/auth/oauth/google/callback",
                 params={"code": "mock-code", "state": state},
                 headers={
-                    "X-Forwarded-Host": "dev-sf.redepronta.com",
+                    "X-Forwarded-Host": "dev-sf.exemplo.com",
                     "X-Forwarded-Proto": "https",
                 },
                 follow_redirects=False,

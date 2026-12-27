@@ -2,14 +2,17 @@
 """
 tools/scripts/observador.py
 CLI oficial da skill `/sf-observa`.
-Executa a observação unificada (Produção primeiro, depois Desenvolvimento e Guardrails),
+Executa a observação unificada (produção e guardrails),
 persiste o relatório em `observer_reports` (visível em /auditoria/observador) e exibe
 o resumo formatado no terminal.
 """
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
+
+API_CONTAINER = os.environ.get("SOFTFORGE_API_CONTAINER", "softforge-prod-api")
 
 INNER_PY = r"""
 import asyncio
@@ -27,7 +30,7 @@ async def main():
         report = await run_observer_scan(
             session=session,
             workspace_id=ws_id,
-            triggered_by_email="cli@sf.redepronta.com",
+            triggered_by_email="cli",
             trigger_source="cli_skill",
         )
         data = ObserverReportResponse.model_validate(report).model_dump(mode="json")
@@ -39,13 +42,13 @@ asyncio.run(main())
 
 def main() -> int:
     proc = subprocess.run(
-        ["docker", "exec", "softforge-dev-api", "python3", "-c", INNER_PY],
+        ["docker", "exec", API_CONTAINER, "python3", "-c", INNER_PY],
         capture_output=True,
         text=True,
         check=False,
     )
     if proc.returncode != 0:
-        sys.stderr.write(f"Erro ao executar observador no container softforge-dev-api:\n{proc.stderr}\n")
+        sys.stderr.write(f"Erro ao executar observador no container {API_CONTAINER}:\n{proc.stderr}\n")
         return proc.returncode
 
     lines = [line.strip() for line in (proc.stdout or "").splitlines() if line.strip().startswith("{")]
@@ -62,7 +65,7 @@ def main() -> int:
     print("=" * 72)
     print(f" 1. PRODUÇÃO : {rep['summary_prod']}")
     print(f" 2. OBSERVAR : {rep['summary_observe']}")
-    print(f" 3. DEV      : {rep['summary_dev']}")
+    print(f" 3. GUARDRAILS: {rep['summary_dev']}")
     print("-" * 72)
     priorities = rep.get("priorities") or []
     if not priorities:

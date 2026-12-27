@@ -49,7 +49,7 @@ describe("Editor de Prompt (dev_tasks) — Curadoria e Economia de Tokens", () =
 
   it("calcula estimativa coerente de tokens para um prompt técnico", () => {
     const prompt =
-      "/grill-me em https://dev-sf.redepronta.com/ia/tarefas/todas implemente o modal Editor de Prompt para economizar tokens.";
+      "/grill-me em https://dev-sf.exemplo.com/ia/tarefas/todas implemente o modal Editor de Prompt para economizar tokens.";
     const tokens = estimatePromptTokens(prompt);
     expect(tokens).toBeGreaterThan(15);
     expect(tokens).toBeLessThan(60);
@@ -426,15 +426,15 @@ describe("<TaskPromptModal /> — Abas Prompt | Terminal (Nova Tarefa vs Ediçã
           data: {
             host_bridge_connected: true,
             profiles: [
-              { id: "agy", label: "Gemini (Agy)", available: true, default_cwd: "/var/www/dev-sf.redepronta.com" },
-              { id: "claude", label: "Claude", available: true, default_cwd: "/var/www/dev-sf.redepronta.com" },
-              { id: "codex", label: "Codex", available: true, default_cwd: "/var/www/dev-sf.redepronta.com" },
-              { id: "opencode", label: "OpenCode", available: true, default_cwd: "/var/www/dev-sf.redepronta.com" },
-              { id: "hermes", label: "Hermes", available: true, default_cwd: "/var/www/dev-sf.redepronta.com" },
+              { id: "agy", label: "Gemini (Agy)", available: true, default_cwd: "/var/www/dev-sf.exemplo.com" },
+              { id: "claude", label: "Claude", available: true, default_cwd: "/var/www/dev-sf.exemplo.com" },
+              { id: "codex", label: "Codex", available: true, default_cwd: "/var/www/dev-sf.exemplo.com" },
+              { id: "opencode", label: "OpenCode", available: true, default_cwd: "/var/www/dev-sf.exemplo.com" },
+              { id: "hermes", label: "Hermes", available: true, default_cwd: "/var/www/dev-sf.exemplo.com" },
             ],
             allowed_cwds: [
-              { path: "/var/www/dev-sf.redepronta.com", label: "SoftForge DEV" },
-              { path: "/var/www/dev2-carroz.redepronta.com", label: "Carroz DEV" },
+              { path: "/var/www/dev-sf.exemplo.com", label: "SoftForge DEV" },
+              { path: "/var/www/dev2-carroz.exemplo.com", label: "Carroz DEV" },
             ],
           },
         } as never;
@@ -558,7 +558,7 @@ describe("<TaskPromptModal /> — Abas Prompt | Terminal (Nova Tarefa vs Ediçã
             },
             session_id: "sess-pers-99",
             agent_profile: "codex",
-            cwd: "/var/www/dev2-carroz.redepronta.com",
+            cwd: "/var/www/dev2-carroz.exemplo.com",
             prompt_preview: "",
           },
         } as never;
@@ -575,7 +575,7 @@ describe("<TaskPromptModal /> — Abas Prompt | Terminal (Nova Tarefa vs Ediçã
         open={true}
         workspaceId="ws-1"
         defaultAgentProfile="agy"
-        defaultCwd="/var/www/dev-sf.redepronta.com"
+        defaultCwd="/var/www/dev-sf.exemplo.com"
         onClose={onClose}
         onTerminalStarted={onTerminalStarted}
         onOpenInAgentView={onOpenInAgentView}
@@ -616,7 +616,7 @@ describe("<TaskPromptModal /> — Abas Prompt | Terminal (Nova Tarefa vs Ediçã
           initial_status: "new",
           agent_profile: "codex",
           assigned_agent: "codex",
-          domain_target: "carroz.redepronta.com",
+          domain_target: "carroz.exemplo.com",
         })
       );
       expect(postSpy).toHaveBeenCalledWith(
@@ -627,7 +627,7 @@ describe("<TaskPromptModal /> — Abas Prompt | Terminal (Nova Tarefa vs Ediçã
         expect.objectContaining({
           agent_profile: "codex",
           persistent: true,
-          cwd: "/var/www/dev2-carroz.redepronta.com",
+          cwd: "/var/www/dev2-carroz.exemplo.com",
           send_initial_prompt: false,
         })
       );
@@ -691,7 +691,7 @@ describe("<TaskPromptModal /> — Abas Prompt | Terminal (Nova Tarefa vs Ediçã
             },
             session_id: "sess-pers-100",
             agent_profile: "agy",
-            cwd: "/var/www/dev-sf.redepronta.com",
+            cwd: "/var/www/dev-sf.exemplo.com",
             prompt_preview: "/grill-me ...",
           },
         } as never;
@@ -704,7 +704,7 @@ describe("<TaskPromptModal /> — Abas Prompt | Terminal (Nova Tarefa vs Ediçã
         open={true}
         workspaceId="ws-1"
         defaultAgentProfile="agy"
-        defaultCwd="/var/www/dev-sf.redepronta.com"
+        defaultCwd="/var/www/dev-sf.exemplo.com"
         onClose={vi.fn()}
       />
     );

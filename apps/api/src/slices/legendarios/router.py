@@ -1725,19 +1725,21 @@ async def dashboard_igreja_detach(
 
 @router.get("/dashboard/formularios", summary="Lista formulários externos (Gestor)")
 async def dashboard_formularios_index(
+    request: Request,
     ctx: Annotated[LegendarioActorContext, Depends(require_legendario_manager)],
     session: Annotated[AsyncSession, Depends(get_db)],
 ) -> dict[str, Any]:
-    return await list_formularios(session, ctx.workspace.id, base_id=ctx.base.id)
+    return await list_formularios(session, ctx.workspace.id, str(request.base_url), base_id=ctx.base.id)
 
 
 @router.post("/dashboard/formularios", status_code=status.HTTP_201_CREATED, summary="Cria formulário externo (Gestor)")
 async def dashboard_formularios_store(
+    request: Request,
     body: FormularioCreateRequest,
     ctx: Annotated[LegendarioActorContext, Depends(require_legendario_manager)],
     session: Annotated[AsyncSession, Depends(get_db)],
 ) -> dict[str, Any]:
-    res = await create_formulario(session, ctx.workspace.id, body, base_id=ctx.base.id)
+    res = await create_formulario(session, ctx.workspace.id, body, str(request.base_url), base_id=ctx.base.id)
     await session.commit()
     return res
 

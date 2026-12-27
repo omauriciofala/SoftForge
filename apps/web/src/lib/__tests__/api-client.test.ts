@@ -6,7 +6,7 @@ import {
   ensureFreshAccessTokenOnActivity,
   getAccessTokenRemainingSeconds,
 } from "../api-client";
-import { isDevelopmentEnvironment, resolveDevelopmentEnvironmentUrl } from "../utils";
+import { isDevelopmentEnvironment } from "../utils";
 
 function makeFakeJwtWithExp(expUnixSeconds: number): string {
   const header = btoa(JSON.stringify({ alg: "HS256", typ: "JWT" }));
@@ -128,49 +128,18 @@ describe("api-client interceptors & customInstance", () => {
   });
 
   it("isDevelopmentEnvironment detecta ambientes dev-*, dev2-* e localhost e desativa em produção", () => {
-    expect(isDevelopmentEnvironment("dev-sf.redepronta.com")).toBe(true);
-    expect(isDevelopmentEnvironment("dev2-sf.redepronta.com")).toBe(true);
-    expect(isDevelopmentEnvironment("dev2-sf.agy1.redepronta.com")).toBe(true);
-    expect(isDevelopmentEnvironment("dev2-skills.redepronta.com")).toBe(true);
-    expect(isDevelopmentEnvironment("dev2-docs.redepronta.com")).toBe(true);
+    expect(isDevelopmentEnvironment("dev-sf.exemplo.com")).toBe(true);
+    expect(isDevelopmentEnvironment("dev2-sf.exemplo.com")).toBe(true);
+    expect(isDevelopmentEnvironment("dev2-sf.interno.exemplo.com")).toBe(true);
+    expect(isDevelopmentEnvironment("dev2-skills.exemplo.com")).toBe(true);
+    expect(isDevelopmentEnvironment("dev2-docs.exemplo.com")).toBe(true);
     expect(isDevelopmentEnvironment("dev2.valedasmesas.com")).toBe(true);
-    expect(isDevelopmentEnvironment("dev-sf.agy1.redepronta.com")).toBe(true);
-    expect(isDevelopmentEnvironment("dev.redepronta.com")).toBe(true);
+    expect(isDevelopmentEnvironment("dev-sf.interno.exemplo.com")).toBe(true);
+    expect(isDevelopmentEnvironment("dev.exemplo.com")).toBe(true);
     expect(isDevelopmentEnvironment("localhost")).toBe(true);
     expect(isDevelopmentEnvironment("127.0.0.1")).toBe(true);
-    expect(isDevelopmentEnvironment("sf.redepronta.com")).toBe(false);
-    expect(isDevelopmentEnvironment("sf.agy1.redepronta.com")).toBe(false);
-  });
-
-  it("resolveDevelopmentEnvironmentUrl gera https://dev2-<host> para 2ª Geração e https://dev-<host> genérico, aceita override e retorna null em dev/dev2/localhost", () => {
-    expect(resolveDevelopmentEnvironmentUrl("sf.redepronta.com", "https:")).toBe(
-      "https://dev2-sf.redepronta.com"
-    );
-    expect(resolveDevelopmentEnvironmentUrl("carroz.redepronta.com", "https:")).toBe(
-      "https://dev2-carroz.redepronta.com"
-    );
-    expect(resolveDevelopmentEnvironmentUrl("www.exemplo.com", "https:")).toBe(
-      "https://dev-exemplo.com"
-    );
-    expect(resolveDevelopmentEnvironmentUrl("sf.redepronta.com", "http:")).toBe(
-      "http://dev2-sf.redepronta.com"
-    );
-    expect(
-      resolveDevelopmentEnvironmentUrl(
-        "sf.redepronta.com",
-        "https:",
-        "https://staging.exemplo.com/"
-      )
-    ).toBe("https://staging.exemplo.com");
-    expect(
-      resolveDevelopmentEnvironmentUrl("dev2-sf.redepronta.com", "https:")
-    ).toBeNull();
-    expect(
-      resolveDevelopmentEnvironmentUrl("dev-sf.redepronta.com", "https:")
-    ).toBeNull();
-    expect(resolveDevelopmentEnvironmentUrl("dev.redepronta.com", "https:")).toBeNull();
-    expect(resolveDevelopmentEnvironmentUrl("localhost", "http:")).toBeNull();
-    expect(resolveDevelopmentEnvironmentUrl("127.0.0.1", "http:")).toBeNull();
+    expect(isDevelopmentEnvironment("sf.exemplo.com")).toBe(false);
+    expect(isDevelopmentEnvironment("sf.interno.exemplo.com")).toBe(false);
   });
 
   it("renova silenciosamente o access_token em HTTP 401 mesmo quando config.adapter é o array padrão do Axios 1.x e reenvia o PUT original", async () => {

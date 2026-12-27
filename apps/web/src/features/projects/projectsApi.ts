@@ -126,13 +126,6 @@ export async function listProjects(
   };
 }
 
-export async function getProject(workspaceId: string, projectId: string): Promise<ProjectItem> {
-  const res = await AXIOS_INSTANCE.get<ProjectItem>(
-    `/api/v1/workspaces/${workspaceId}/projects/${projectId}`
-  );
-  return res.data;
-}
-
 export async function createProject(
   workspaceId: string,
   payload: ProjectCreateInput

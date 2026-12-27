@@ -33,8 +33,8 @@ async def _bootstrap_workspace_and_project(client: AsyncClient, email: str = "so
         json={
             "name": "RDO Obras",
             "slug": "rdo-obras",
-            "domain": "rdo.redepronta.com",
-            "dev_path": "/var/www/dev2-rdo.redepronta.com",
+            "domain": "rdo.exemplo.com",
+            "dev_path": "/var/www/dev2-rdo.exemplo.com",
         },
         headers=headers,
     )

@@ -59,7 +59,7 @@ async def _seed_wave4_env(
 
     admin_user = User(
         id=uuid.uuid4(),
-        email="admin-w4@redepronta.com",
+        email="admin-w4@exemplo.com",
         hashed_password=get_password_hash("AdminW4!123"),
         full_name="ADMIN ONDA 4",
         is_active=True,
@@ -67,7 +67,7 @@ async def _seed_wave4_env(
     )
     oper_user = User(
         id=uuid.uuid4(),
-        email="oper-w4@redepronta.com",
+        email="oper-w4@exemplo.com",
         hashed_password=get_password_hash("OperW4!123"),
         full_name="OPERADOR ONDA 4",
         is_active=True,
@@ -75,7 +75,7 @@ async def _seed_wave4_env(
     )
     prest_a_user = User(
         id=uuid.uuid4(),
-        email="presta-w4@prestador.redepronta.com",
+        email="presta-w4@prestador.exemplo.com",
         hashed_password=get_password_hash("PrestA!123"),
         full_name="PRESTADOR ALFA",
         is_active=True,
@@ -83,7 +83,7 @@ async def _seed_wave4_env(
     )
     prest_b_user = User(
         id=uuid.uuid4(),
-        email="prestb-w4@prestador.redepronta.com",
+        email="prestb-w4@prestador.exemplo.com",
         hashed_password=get_password_hash("PrestB!123"),
         full_name="PRESTADOR BETA",
         is_active=True,

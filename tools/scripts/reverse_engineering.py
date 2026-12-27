@@ -42,7 +42,8 @@ PROHIBITED_FRONTEND_IMPORTS = [
     "foundation-sites",
 ]
 
-OBSIDIAN_PROJECTS_ROOT = Path("/home/mol/Obsidian/Cerebro/5. Agêntico/Projetos")
+# Opcional: pasta de projetos no Obsidian que recebe o plano e o glossário da migração.
+OBSIDIAN_PROJECTS_DIR = os.environ.get("SOFTFORGE_OBSIDIAN_PROJECTS_DIR", "").strip()
 
 ETL_TEMPLATE = '''"""Script de ETL Idempotente para Migração de Dados Legados -> SoftForge ({SYSTEM_NAME}).
 
@@ -112,7 +113,7 @@ def main() -> None:
     )
     parser.add_argument(
         "--repo-dir",
-        default="/var/repo/dev-{SYSTEM_NAME}",
+        default="/var/repo/{SYSTEM_NAME}",
         help="Diretório de mídias/anexos em /var/repo/",
     )
     parser.add_argument(
@@ -145,11 +146,11 @@ def sync_obsidian_artifacts(
     system_name: str, target_slice: str, spec_content: str, domain: str | None
 ) -> None:
     """Sincroniza o plano de extração e inicializa o Glossario.md no Obsidian se disponível."""
-    if not OBSIDIAN_PROJECTS_ROOT.exists():
+    if not OBSIDIAN_PROJECTS_DIR or not domain:
         return
 
-    target_domain = domain or "sf.redepronta.com"
-    project_vault_dir = OBSIDIAN_PROJECTS_ROOT / target_domain
+    target_domain = domain
+    project_vault_dir = Path(OBSIDIAN_PROJECTS_DIR) / target_domain
     if not project_vault_dir.exists():
         return
 
@@ -220,7 +221,7 @@ def init_staging_workspace(name: str, domain: str | None = None) -> None:
     )
     etl_path.write_text(etl_content, encoding="utf-8")
 
-    # Sincronização opcional com a pasta canônica do projeto no Obsidian (`agy1`)
+    # Sincronização opcional com a pasta canônica do projeto no Obsidian
     sync_obsidian_artifacts(system_name, target_slice, spec_content, domain)
 
     print(f"✨ Área de quarentena criada com sucesso para: '{system_name}'")
@@ -383,7 +384,7 @@ def main() -> None:
     init_parser.add_argument(
         "--domain",
         default=None,
-        help="Domínio canônico no Obsidian (ex: rdo.redepronta.com) para sincronizar Plano e Glossário",
+        help="Domínio canônico no Obsidian (ex: rdo.exemplo.com) para sincronizar Plano e Glossário",
     )
 
     # list

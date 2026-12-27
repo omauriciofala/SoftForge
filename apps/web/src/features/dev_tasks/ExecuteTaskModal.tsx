@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Modal } from "@/components/ui/modal";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
 import type { DevTask } from "./DevTasksView";
-import { estimatePromptTokens } from "./promptEditorUtils";
+import { estimatePromptTokens, resolveCurrentDomainTarget } from "./promptEditorUtils";
 
 export type AgentExecutorProfile = "agy" | "claude" | "codex" | "opencode" | "hermes";
 
@@ -55,11 +55,11 @@ export function resolveDefaultAgentProfile(assignedAgent?: string | null): Agent
 }
 
 export function normalizeDomainTarget(domainTarget?: string | null): string {
-  const clean = (domainTarget || "sf.redepronta.com")
+  const clean = (domainTarget || resolveCurrentDomainTarget())
     .trim()
     .replace(/^\/+|\/+$/g, "")
     .replace(/^dev2?[-.]/, "");
-  return clean || "sf.redepronta.com";
+  return clean || resolveCurrentDomainTarget();
 }
 
 export function isDevWorkspaceCwd(path: string): boolean {

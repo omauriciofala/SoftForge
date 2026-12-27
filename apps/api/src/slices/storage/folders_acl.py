@@ -23,6 +23,7 @@ from src.slices.storage.core_io import (
     map_file_to_response,
     read_bytes,
     replace_workspace_file_content,
+    resolve_host_repository_path,
     upload_workspace_file,
 )
 from src.slices.storage.models import (
@@ -942,13 +943,7 @@ async def get_storage_explorer(
     )
     out_files = [map_file_to_response(fi) for fi in selected_files_res.scalars().all()]
 
-    frontend_url = settings.FRONTEND_URL or ""
-    default_host_repo = (
-        "/var/repo/dev2-sf.redepronta.com/uploads"
-        if ("dev2-" in frontend_url or "dev-" in frontend_url)
-        else "/var/repo/sf.redepronta.com/uploads"
-    )
-    host_repo_path = (settings.STORAGE_HOST_PATH or default_host_repo).rstrip("/")
+    host_repo_path = resolve_host_repository_path()
     ws_segment = await _resolve_workspace_storage_segment(session, workspace_id)
     workspace_repo_path = f"{host_repo_path}/{ws_segment}"
 

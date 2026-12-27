@@ -168,7 +168,7 @@ async def test_skills_hub_zip_public_showcase_and_virtual_mcp(client: AsyncClien
             "slug": "vitrine",
             "name": "Vitrine Rede Pronta",
             "description": "Skills abertas da Rede Pronta",
-            "instructions": "INSTRUÇÃO CUSTOMIZADA: priorize deploy seguro em agy1.",
+            "instructions": "INSTRUÇÃO CUSTOMIZADA: priorize deploy seguro em interno.",
             "is_public": True,
             "is_default": True,
             "skill_ids": [pub_id],

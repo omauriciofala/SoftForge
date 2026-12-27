@@ -3,7 +3,7 @@
 
 Suporta de forma transparente dois modos de execução:
 1. Ambiente local / CI com `.venv` em `apps/api/.venv` (execução 100% direta).
-2. Host Debian `agy1` (PEP 668, sem pacotes Python de backend no host): delega automaticamente
+2. Host Debian de produção (PEP 668, sem pacotes Python de backend no host): delega automaticamente
    os passos Python da API (`export_openapi`, `pytest` das fatias, `tools/tests`, `migrate.py sql`,
    `ruff` e `mypy`) ao container do Sandbox ativo (`softforge-sandbox-api`) rodando a suíte em
    PostgreSQL 16 + pgvector (`softforge_sandbox_test`), ou ao container efêmero dev em SQLite quando
@@ -272,8 +272,8 @@ def _detect_dev_api_container(root_dir: Path) -> str | None:
             break
     slug = repo_name.split(".")[0].strip()
     if slug:
-        candidates.extend([f"{slug}-sandbox-api", f"{slug}-dev-api"])
-    for default_cname in ("softforge-sandbox-api", "softforge-dev-api"):
+        candidates.extend([f"{slug}-sandbox-api"])
+    for default_cname in ("softforge-sandbox-api",):
         if default_cname not in candidates:
             candidates.append(default_cname)
 

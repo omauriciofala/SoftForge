@@ -6,24 +6,14 @@ import type {
   SliceSettingsRenderContext,
 } from "@/features/settings-registry";
 
-export function getDefaultTerminalCwd(): string {
-  if (typeof window !== "undefined" && window.location?.hostname) {
-    const host = window.location.hostname.trim().toLowerCase();
-    if (host && host !== "localhost" && host !== "127.0.0.1") {
-      return `/var/www/${host}`;
-    }
-  }
-  return "/var/www/sf.redepronta.com";
-}
-
 const TERMINAL_SLICE_PRESET_FIELDS: SliceParamPresetField[] = [
   {
     key: "default_cwd",
     label: "Diretório Padrão de Inicialização (cwd)",
     description:
-      "Diretório físico no host (agy1) onde este terminal inicia por padrão ao abrir o menu.",
+      "Diretório físico no host onde este terminal inicia. Vazio usa a pasta configurada no servidor.",
     type: "text",
-    defaultValue: getDefaultTerminalCwd(),
+    defaultValue: "",
   },
 ];
 
@@ -77,7 +67,7 @@ const OPENCODE_SLICE_PRESET_FIELDS: SliceParamPresetField[] = [
 
 function renderTerminalTopBlock(ctx: SliceSettingsRenderContext): React.ReactNode {
   const resolvedTerminalDefaultCwd = String(
-    ctx.customParams.default_cwd || getDefaultTerminalCwd()
+    ctx.customParams.default_cwd || ""
   )
     .trim()
     .replace(/\/+$/, "");
@@ -86,7 +76,7 @@ function renderTerminalTopBlock(ctx: SliceSettingsRenderContext): React.ReactNod
     <div className="space-y-2">
       <div className="font-bold uppercase tracking-wider text-[10px] text-muted-foreground flex items-center gap-1.5 px-0.5 pt-1">
         <IconServer size={13} className="text-primary" />
-        <span>Diretório Padrão no Servidor (agy1)</span>
+        <span>Diretório Padrão no Servidor</span>
       </div>
 
       <div className="rounded-lg border border-border bg-background p-3 space-y-2.5 shadow-2xs">
@@ -95,23 +85,25 @@ function renderTerminalTopBlock(ctx: SliceSettingsRenderContext): React.ReactNod
             <span className="text-[11px] font-semibold text-foreground">
               Diretório de Inicialização (`default_cwd`)
             </span>
-            <button
-              type="button"
-              onClick={() =>
-                ctx.copyToClipboard(
-                  resolvedTerminalDefaultCwd,
-                  "Diretório padrão do terminal"
-                )
-              }
-              className="inline-flex items-center gap-1 text-[10px] font-medium text-primary hover:underline"
-              title="Copiar diretório padrão no servidor"
-            >
-              <IconCopy size={12} />
-              <span>Copiar</span>
-            </button>
+            {resolvedTerminalDefaultCwd && (
+              <button
+                type="button"
+                onClick={() =>
+                  ctx.copyToClipboard(
+                    resolvedTerminalDefaultCwd,
+                    "Diretório padrão do terminal"
+                  )
+                }
+                className="inline-flex items-center gap-1 text-[10px] font-medium text-primary hover:underline"
+                title="Copiar diretório padrão no servidor"
+              >
+                <IconCopy size={12} />
+                <span>Copiar</span>
+              </button>
+            )}
           </div>
           <div className="rounded border border-border/80 bg-muted/30 px-2 py-1.5 font-mono text-[11px] text-foreground break-all select-all">
-            {resolvedTerminalDefaultCwd}
+            {resolvedTerminalDefaultCwd || "Pasta configurada no servidor"}
           </div>
         </div>
 

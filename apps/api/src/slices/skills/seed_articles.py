@@ -41,13 +41,13 @@ No Antigravity, servidores MCP globais (válidos para todas as sessões e projet
 
 ## 2. Conectando ao catálogo público (`/mcp`)
 
-Adicione o servidor usando o campo `url` apontando para o endpoint Streamable HTTP público da Vitrine (`https://skills.redepronta.com/mcp` ou o slug de um catálogo público específico em `/mcp/<slug>`):
+Adicione o servidor usando o campo `url` apontando para o endpoint Streamable HTTP público da Vitrine (`https://skills.exemplo.com/mcp` ou o slug de um catálogo público específico em `/mcp/<slug>`):
 
 ```json
 {
   "mcpServers": {
     "skills-hub": {
-      "url": "https://skills.redepronta.com/mcp"
+      "url": "https://skills.exemplo.com/mcp"
     }
   }
 }
@@ -63,7 +63,7 @@ Para catálogos privados da sua equipe ou workspace, gere uma chave de API em **
 {
   "mcpServers": {
     "skills-devops": {
-      "url": "https://skills.redepronta.com/mcp/devops",
+      "url": "https://skills.exemplo.com/mcp/devops",
       "headers": {
         "X-API-Key": "sf_live_sua_chave_aqui"
       }

@@ -108,7 +108,7 @@ describe("Carimbo de Contato + Formatação Híbrida WhatsApp & Markdown", () =>
       "Código ```docker ps``` e `git status` com var snake_case_ident e conta 2 * 3 * 4.",
       "> Citação de atendimento para @5531977776666 confirmar",
       "- Item de lista *com negrito*",
-      "Acesse [Portal](https://sf.redepronta.com) ou https://redepronta.com/path_a_b.",
+      "Acesse [Portal](https://sf.exemplo.com) ou https://exemplo.com/path_a_b.",
     ].join("\n");
 
     const { container } = render(
@@ -129,11 +129,11 @@ describe("Carimbo de Contato + Formatação Híbrida WhatsApp & Markdown", () =>
     expect(container.querySelector("blockquote")).toBeTruthy();
     expect(screen.getByTestId("group-mention-chip").textContent).toBe("@Carlos Técnico");
     expect(screen.getByRole("link", { name: /Portal/i }).getAttribute("href")).toBe(
-      "https://sf.redepronta.com"
+      "https://sf.exemplo.com"
     );
     expect(
-      screen.getByRole("link", { name: "https://redepronta.com/path_a_b" }).getAttribute("href")
-    ).toBe("https://redepronta.com/path_a_b");
+      screen.getByRole("link", { name: "https://exemplo.com/path_a_b" }).getAttribute("href")
+    ).toBe("https://exemplo.com/path_a_b");
   });
 
   it("permite inserir Carimbo (catálogo + avulso) na caixa de texto em /crm/inbox antes de enviar", async () => {

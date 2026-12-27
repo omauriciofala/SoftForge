@@ -22,6 +22,7 @@ import { SearchableSelect, type SearchableOption } from "@/components/ui/searcha
 import { useRouter } from "@/core/router";
 import { type BreadcrumbTrailItem, useBreadcrumbTrail } from "@/core/router/breadcrumb";
 import { parseAppRouteSegments } from "@/features/registry";
+import { resolveSatelliteOrigin } from "@/lib/utils";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
 import { CatalogEditorPage, CatalogPostPage } from "./components/CatalogPages";
 import { BlogEditorPage, BlogPostArticleView } from "./components/SkillBlogPages";
@@ -115,18 +116,7 @@ export function parseSkillsAdminRoute(segments: string[]): SkillsAdminRoute {
 }
 
 export function resolveSkillsHubOrigin(hostname: string): string {
-  const clean = (hostname || "").trim().toLowerCase().split(":")[0];
-  if (
-    clean.startsWith("dev2-") ||
-    clean.startsWith("dev2.") ||
-    clean.startsWith("dev-") ||
-    clean.startsWith("dev.") ||
-    clean === "localhost" ||
-    clean === "127.0.0.1"
-  ) {
-    return "https://dev2-skills.redepronta.com";
-  }
-  return "https://skills.redepronta.com";
+  return resolveSatelliteOrigin("skills", hostname) ?? `http://${hostname || "localhost"}`;
 }
 
 function formatAdminDatePtBr(iso?: string | null): string {

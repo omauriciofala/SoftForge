@@ -370,13 +370,6 @@ export function buildChatContactDirectory(
   };
 }
 
-export const EMPTY_CHAT_CONTACT_DIRECTORY: ChatContactDirectory = {
-  conversaContacts: [],
-  persons: [],
-  contactByAlias: new Map(),
-  personByAlias: new Map(),
-};
-
 function hasReadableContactName(raw: string | null | undefined): boolean {
   const clean = (raw || "").trim();
   if (!clean || clean === "~" || clean === "-" || clean === "Contato") {

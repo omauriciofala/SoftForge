@@ -58,7 +58,7 @@ async def _seed_wave3_env(
 ) -> tuple[Workspace, User, User, RdoObra]:
     staff = User(
         id=uuid.uuid4(),
-        email="operador-w3@redepronta.com",
+        email="operador-w3@exemplo.com",
         hashed_password=get_password_hash("OperW3!123"),
         full_name="OPERADOR ONDA 3",
         is_active=True,
@@ -66,7 +66,7 @@ async def _seed_wave3_env(
     )
     prestador = User(
         id=uuid.uuid4(),
-        email="prestador-w3@prestador.redepronta.com",
+        email="prestador-w3@prestador.exemplo.com",
         hashed_password=get_password_hash("PrestW3!123"),
         full_name="PRESTADOR ONDA 3",
         is_active=True,
@@ -423,7 +423,7 @@ async def test_wave3_calc_kits_fusoes_unicas_e_in_place_uuids(
     db_session: AsyncSession,
 ) -> None:
     ws, _staff, _prest, obra = await _seed_wave3_env(db_session)
-    headers = await _login_headers(client, "operador-w3@redepronta.com", "OperW3!123")
+    headers = await _login_headers(client, "operador-w3@exemplo.com", "OperW3!123")
 
     # 1. Criar RDO Mensal 04/2026
     res_m = await client.post(
@@ -656,7 +656,7 @@ async def test_wave3_exportar_excel_real_sem_value_errors(
     tmp_path: Path,
 ) -> None:
     ws, staff, _prest, obra = await _seed_wave3_env(db_session)
-    headers = await _login_headers(client, "operador-w3@redepronta.com", "OperW3!123")
+    headers = await _login_headers(client, "operador-w3@exemplo.com", "OperW3!123")
 
     # Criar imagem PNG real em disco e vincular via StoredFile
     img_file = tmp_path / "evidencia_cabo.png"
@@ -759,7 +759,7 @@ async def test_wave3_cgm_parse_xml_pdf_documentos_saldo_e_deficit(
     db_session: AsyncSession,
 ) -> None:
     _ws, _staff, _prest, obra = await _seed_wave3_env(db_session)
-    headers = await _login_headers(client, "operador-w3@redepronta.com", "OperW3!123")
+    headers = await _login_headers(client, "operador-w3@exemplo.com", "OperW3!123")
 
     # 1. Criar item no painel CGM (SAP-CABO12)
     res_p = await client.post(
@@ -972,7 +972,7 @@ async def test_wave3_prestador_zero_member_bloqueado_403(
 ) -> None:
     _ws, _staff, _prest, obra = await _seed_wave3_env(db_session)
     prest_headers = await _login_headers(
-        client, "prestador-w3@prestador.redepronta.com", "PrestW3!123"
+        client, "prestador-w3@prestador.exemplo.com", "PrestW3!123"
     )
 
     rotas_bloqueadas = [

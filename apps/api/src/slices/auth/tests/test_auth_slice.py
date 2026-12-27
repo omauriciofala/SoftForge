@@ -96,7 +96,7 @@ async def test_oauth_providers_and_authorize_urls(client: AsyncClient) -> None:
     # Google
     google_resp = await client.get(
         "/api/v1/auth/oauth/google/authorize",
-        params={"return_to": "https://dev2-conversa.redepronta.com/", "response_mode": "redirect"},
+        params={"return_to": "https://dev2-conversa.exemplo.com/", "response_mode": "redirect"},
     )
     assert google_resp.status_code == 200
     google_data = google_resp.json()
@@ -118,9 +118,12 @@ async def test_oauth_providers_and_authorize_urls(client: AsyncClient) -> None:
 @pytest.mark.asyncio
 async def test_oauth_callback_explicit_linking_login_conflict_and_unlink(
     client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Verifica recusa sem vínculo, vínculo explícito no perfil, conflito 409, login 302 e desvinculação."""
     from src.slices.auth.oauth import GoogleOAuthProvider, OAuthUserInfo
+
+    monkeypatch.setattr(settings, "OAUTH_ALLOWED_RETURN_HOSTS", ".exemplo.com")
 
     # 1. Tentativa de login com Google sem vínculo prévio (modo JSON -> 401 e redirect -> 302)
     auth_json_resp = await client.get(
@@ -140,8 +143,8 @@ async def test_oauth_callback_explicit_linking_login_conflict_and_unlink(
     auth_redir_resp = await client.get(
         "/api/v1/auth/oauth/google/authorize",
         params={
-            "return_to": "https://dev2-conversa.redepronta.com/",
-            "error_return_to": "https://dev2-conversa.redepronta.com/login",
+            "return_to": "https://dev2-conversa.exemplo.com/",
+            "error_return_to": "https://dev2-conversa.exemplo.com/login",
             "response_mode": "redirect",
         },
     )
@@ -156,14 +159,14 @@ async def test_oauth_callback_explicit_linking_login_conflict_and_unlink(
     assert unlinked_redir.status_code == 302
     assert (
         unlinked_redir.headers["location"]
-        == "https://dev2-conversa.redepronta.com/login?oauth_error=not_linked"
+        == "https://dev2-conversa.exemplo.com/login?oauth_error=not_linked"
     )
 
     # 2. Cria usuário principal (e-mail corporativo diferente do Gmail que será vinculado)
     user_email = "usuario@example.com"
     await client.post(
         "/api/v1/auth/register",
-        json={"email": user_email, "password": "Password123!", "full_name": "Mauricio SoftForge"},
+        json={"email": user_email, "password": "Password123!", "full_name": "Ana SoftForge"},
     )
     login_res = await client.post(
         "/api/v1/auth/login",
@@ -180,17 +183,17 @@ async def test_oauth_callback_explicit_linking_login_conflict_and_unlink(
     assert link_auth.status_code == 200
     link_state = link_auth.json()["state"]
 
-    async def mock_google_mauricio(self: Any, code: str, redirect_uri: str) -> OAuthUserInfo:
+    async def mock_google_ana(self: Any, code: str, redirect_uri: str) -> OAuthUserInfo:
         return OAuthUserInfo(
             provider="google",
-            provider_user_id="google_sub_mauricio_777",
-            email="mauricio.pessoal@gmail.com",
-            full_name="Mauricio Google",
+            provider_user_id="google_sub_ana_777",
+            email="ana.pessoal@example.com",
+            full_name="Ana Google",
             avatar_url="https://lh3.googleusercontent.com/avatar.png",
         )
 
     original_exchange = GoogleOAuthProvider.exchange_code
-    GoogleOAuthProvider.exchange_code = mock_google_mauricio  # type: ignore
+    GoogleOAuthProvider.exchange_code = mock_google_ana  # type: ignore
 
     try:
         link_cb = await client.get(
@@ -208,22 +211,22 @@ async def test_oauth_callback_explicit_linking_login_conflict_and_unlink(
         assert "google" in sec_data["oauth_providers"]
         assert len(sec_data["oauth_accounts"]) == 1
         assert sec_data["oauth_accounts"][0]["provider"] == "google"
-        assert sec_data["oauth_accounts"][0]["provider_email"] == "mauricio.pessoal@gmail.com"
+        assert sec_data["oauth_accounts"][0]["provider_email"] == "ana.pessoal@example.com"
 
         # 4. Agora o login via Google autentica o usuário usuario@example.com com redirect 302 + cookies
         login_google_resp = await client.get(
             "/api/v1/auth/oauth/google/callback",
             params={"code": "code-login-1", "state": login_state_redir},
-            headers={"X-Forwarded-Host": "dev-sf.redepronta.com", "X-Forwarded-Proto": "https"},
+            headers={"X-Forwarded-Host": "dev-sf.exemplo.com", "X-Forwarded-Proto": "https"},
             follow_redirects=False,
         )
         assert login_google_resp.status_code == 302
-        assert login_google_resp.headers["location"] == "https://dev2-conversa.redepronta.com/"
+        assert login_google_resp.headers["location"] == "https://dev2-conversa.exemplo.com/"
         set_cookies = login_google_resp.headers.get_list("set-cookie")
         assert any("sf_dev_access_token=" in c for c in set_cookies)
 
         # 5. Outro usuário não pode vincular a mesma conta Google (conflito 409)
-        other_email = "outro@redepronta.com"
+        other_email = "outro@exemplo.com"
         await client.post(
             "/api/v1/auth/register",
             json={"email": other_email, "password": "Password123!", "full_name": "Outro Usuario"},
@@ -343,7 +346,7 @@ async def test_update_profile_and_change_password(client: AsyncClient) -> None:
         "/api/v1/auth/me",
         headers=headers,
         json={
-            "full_name": "Maurício Rede Pronta",
+            "full_name": "Ana Souza",
             "email": "profile_updated@softforge.com",
             "avatar_url": "https://cdn.softforge.com/avatars/u1.webp",
             "bio": "Líder técnico de plataforma",
@@ -354,7 +357,7 @@ async def test_update_profile_and_change_password(client: AsyncClient) -> None:
     )
     assert patch_res.status_code == 200
     patched = patch_res.json()
-    assert patched["full_name"] == "Maurício Rede Pronta"
+    assert patched["full_name"] == "Ana Souza"
     assert patched["email"] == "profile_updated@softforge.com"
     assert patched["avatar_url"] == "https://cdn.softforge.com/avatars/u1.webp"
     assert patched["bio"] == "Líder técnico de plataforma"
@@ -567,25 +570,28 @@ async def test_cookie_domain_resolution_and_prod_dev_isolation(
         return Request(scope)
 
     monkeypatch.setattr(settings, "AUTH_COOKIE_DOMAIN", None)
+    monkeypatch.setattr(
+        settings, "OAUTH_ALLOWED_RETURN_HOSTS", ".exemplo.com,.interno.exemplo.com"
+    )
     monkeypatch.setattr(settings, "ENVIRONMENT", "development")
 
     assert resolve_auth_cookie_domain(make_req({"host": "localhost:5173"})) is None
     assert resolve_auth_cookie_domain(make_req({"host": "127.0.0.1:8000"})) is None
     assert (
-        resolve_auth_cookie_domain(make_req({"host": "sf.redepronta.com"}))
-        == ".redepronta.com"
+        resolve_auth_cookie_domain(make_req({"host": "sf.exemplo.com"}))
+        == ".exemplo.com"
     )
     assert (
-        resolve_auth_cookie_domain(make_req({"host": "dev-sf.redepronta.com"}))
-        == ".redepronta.com"
+        resolve_auth_cookie_domain(make_req({"host": "dev-sf.exemplo.com"}))
+        == ".exemplo.com"
     )
     assert (
-        resolve_auth_cookie_domain(make_req({"host": "dev2-sf.redepronta.com"}))
-        == ".redepronta.com"
+        resolve_auth_cookie_domain(make_req({"host": "dev2-sf.exemplo.com"}))
+        == ".exemplo.com"
     )
     assert (
-        resolve_auth_cookie_domain(make_req({"host": "sf.agy1.redepronta.com"}))
-        == ".agy1.redepronta.com"
+        resolve_auth_cookie_domain(make_req({"host": "sf.interno.exemplo.com"}))
+        == ".interno.exemplo.com"
     )
     assert (
         resolve_auth_cookie_domain(make_req({"host": "app.cliente.com.br"}))
@@ -594,7 +600,7 @@ async def test_cookie_domain_resolution_and_prod_dev_isolation(
 
     # Em desenvolvimento no domínio compartilhado usa nomes isolados sf_dev_* sem ler access_token de prod
     dev_req = make_req(
-        {"host": "dev2-docs.redepronta.com"},
+        {"host": "dev2-docs.exemplo.com"},
         cookies="access_token=prod-jwt; sf_dev_access_token=dev-jwt",
     )
     assert get_access_cookie_name(dev_req) == "sf_dev_access_token"
@@ -602,7 +608,7 @@ async def test_cookie_domain_resolution_and_prod_dev_isolation(
     assert read_access_cookie(dev_req) == "dev-jwt"
 
     dev_only_prod_cookie_req = make_req(
-        {"host": "dev2-docs.redepronta.com"},
+        {"host": "dev2-docs.exemplo.com"},
         cookies="access_token=prod-jwt",
     )
     assert read_access_cookie(dev_only_prod_cookie_req) is None
@@ -610,15 +616,15 @@ async def test_cookie_domain_resolution_and_prod_dev_isolation(
     # Em produção usa os nomes canônicos access_token / refresh_token e respeita override
     monkeypatch.setattr(settings, "ENVIRONMENT", "production")
     prod_req = make_req(
-        {"host": "docs.redepronta.com"},
+        {"host": "docs.exemplo.com"},
         cookies="access_token=prod-jwt; sf_dev_access_token=dev-jwt",
     )
     assert get_access_cookie_name(prod_req) == "access_token"
     assert get_refresh_cookie_name(prod_req) == "refresh_token"
     assert read_access_cookie(prod_req) == "prod-jwt"
 
-    monkeypatch.setattr(settings, "AUTH_COOKIE_DOMAIN", "custom.redepronta.com")
-    assert resolve_auth_cookie_domain(prod_req) == ".custom.redepronta.com"
+    monkeypatch.setattr(settings, "AUTH_COOKIE_DOMAIN", "custom.exemplo.com")
+    assert resolve_auth_cookie_domain(prod_req) == ".custom.exemplo.com"
 
 
 @pytest.mark.asyncio
@@ -626,41 +632,41 @@ async def test_sso_cross_subdomain_cookies_prod_and_dev_flows(
     client: AsyncClient,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    email = "sso_docs@redepronta.com"
+    email = "sso_docs@exemplo.com"
     await client.post(
         "/api/v1/auth/register",
         json={"email": email, "password": "SsoPassword123!", "full_name": "SSO Operator"},
     )
 
-    # 1. Produção: login em sf.redepronta.com emite cookies no domínio pai .redepronta.com
+    # 1. Produção: login em sf.exemplo.com emite cookies no domínio pai .exemplo.com
     monkeypatch.setattr(settings, "AUTH_COOKIE_DOMAIN", None)
     monkeypatch.setattr(settings, "ENVIRONMENT", "production")
     client.cookies.clear()
     prod_login = await client.post(
         "/api/v1/auth/login",
-        headers={"host": "sf.redepronta.com", "x-forwarded-proto": "https"},
+        headers={"host": "sf.exemplo.com", "x-forwarded-proto": "https"},
         json={"email": email, "password": "SsoPassword123!"},
     )
     assert prod_login.status_code == 200
     prod_set_cookies = prod_login.headers.get_list("set-cookie")
     assert any(
-        "access_token=" in h and "Domain=.redepronta.com" in h and "HttpOnly" in h and "Secure" in h
+        "access_token=" in h and "Domain=.exemplo.com" in h and "HttpOnly" in h and "Secure" in h
         for h in prod_set_cookies
     )
     assert any(
-        "refresh_token=" in h and "Domain=.redepronta.com" in h and "HttpOnly" in h
+        "refresh_token=" in h and "Domain=.exemplo.com" in h and "HttpOnly" in h
         for h in prod_set_cookies
     )
 
     prod_access = prod_login.json()["access_token"]
     prod_refresh = prod_login.json()["refresh_token"]
 
-    # Requisições subsequentes em docs.redepronta.com autenticam via cookie compartilhado
+    # Requisições subsequentes em docs.exemplo.com autenticam via cookie compartilhado
     client.cookies.clear()
     me_docs = await client.get(
         "/api/v1/auth/me",
         headers={
-            "host": "docs.redepronta.com",
+            "host": "docs.exemplo.com",
             "x-forwarded-proto": "https",
             "cookie": f"access_token={prod_access}",
         },
@@ -671,7 +677,7 @@ async def test_sso_cross_subdomain_cookies_prod_and_dev_flows(
     docs_boot = await client.get(
         "/api/v1/docs/public/bootstrap",
         headers={
-            "host": "docs.redepronta.com",
+            "host": "docs.exemplo.com",
             "x-forwarded-proto": "https",
             "cookie": f"access_token={prod_access}",
         },
@@ -680,32 +686,32 @@ async def test_sso_cross_subdomain_cookies_prod_and_dev_flows(
     assert docs_boot.json()["authenticated"] is True
     assert docs_boot.json()["user_email"] == email
 
-    # Logout limpa tanto host-only quanto Domain=.redepronta.com
+    # Logout limpa tanto host-only quanto Domain=.exemplo.com
     prod_logout = await client.post(
         "/api/v1/auth/logout",
         headers={
-            "host": "docs.redepronta.com",
+            "host": "docs.exemplo.com",
             "x-forwarded-proto": "https",
             "cookie": f"access_token={prod_access}; refresh_token={prod_refresh}",
         },
     )
     assert prod_logout.status_code == 200
     logout_cookies = prod_logout.headers.get_list("set-cookie")
-    assert any("access_token=" in h and "Max-Age=0" in h and "Domain=.redepronta.com" not in h for h in logout_cookies)
-    assert any("access_token=" in h and "Max-Age=0" in h and "Domain=.redepronta.com" in h for h in logout_cookies)
+    assert any("access_token=" in h and "Max-Age=0" in h and "Domain=.exemplo.com" not in h for h in logout_cookies)
+    assert any("access_token=" in h and "Max-Age=0" in h and "Domain=.exemplo.com" in h for h in logout_cookies)
 
-    # 2. Desenvolvimento: emite sf_dev_* em .redepronta.com e ignora access_token de produção
+    # 2. Desenvolvimento: emite sf_dev_* em .exemplo.com e ignora access_token de produção
     monkeypatch.setattr(settings, "ENVIRONMENT", "development")
     client.cookies.clear()
     dev_login = await client.post(
         "/api/v1/auth/login",
-        headers={"host": "dev-sf.redepronta.com", "x-forwarded-proto": "https"},
+        headers={"host": "dev-sf.exemplo.com", "x-forwarded-proto": "https"},
         json={"email": email, "password": "SsoPassword123!"},
     )
     assert dev_login.status_code == 200
     dev_set_cookies = dev_login.headers.get_list("set-cookie")
     assert any(
-        "sf_dev_access_token=" in h and "Domain=.redepronta.com" in h and "Secure" in h
+        "sf_dev_access_token=" in h and "Domain=.exemplo.com" in h and "Secure" in h
         for h in dev_set_cookies
     )
     dev_access = dev_login.json()["access_token"]
@@ -714,7 +720,7 @@ async def test_sso_cross_subdomain_cookies_prod_and_dev_flows(
     dev_docs_with_prod_cookie = await client.get(
         "/api/v1/docs/public/bootstrap",
         headers={
-            "host": "dev-docs.redepronta.com",
+            "host": "dev-docs.exemplo.com",
             "cookie": f"access_token={prod_access}",
         },
     )
@@ -724,7 +730,7 @@ async def test_sso_cross_subdomain_cookies_prod_and_dev_flows(
     dev_docs_with_dev_cookie = await client.get(
         "/api/v1/docs/public/bootstrap",
         headers={
-            "host": "dev-docs.redepronta.com",
+            "host": "dev-docs.exemplo.com",
             "cookie": f"sf_dev_access_token={dev_access}",
         },
     )

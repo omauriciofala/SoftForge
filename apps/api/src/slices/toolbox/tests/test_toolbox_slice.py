@@ -659,7 +659,7 @@ async def test_imap_auth_failure_returns_422_and_normalizes_gmail_app_password(
         json={
             "name": "Gmail Workspace",
             "provider": "gmail_imap",
-            "source_email": "milena@redepronta.com",
+            "source_email": "milena@exemplo.com",
             "password": "SenhaComum#2026",
             "imap_host": "imap.gmail.com",
             "imap_port": 993,
@@ -690,7 +690,7 @@ async def test_imap_auth_failure_returns_422_and_normalizes_gmail_app_password(
         json={
             "name": "Gmail App Password",
             "provider": "gmail_imap",
-            "source_email": "milena@redepronta.com",
+            "source_email": "milena@exemplo.com",
             "password": "abcd efgh ijkl mnop",
             "imap_host": "imap.gmail.com",
             "imap_port": 993,
