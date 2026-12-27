@@ -1,12 +1,16 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# sf-atualiza-prod.sh — Promoção Oficial Dev -> Produção do SoftForge (agy1)
+# sf-atualiza-prod.sh — Promoção Oficial master -> Produção do SoftForge (agy1)
 # Comando canônico do projeto: /sf-atualiza-prod
 #
 # Uso:
 #   scripts/sf-atualiza-prod.sh [--dry-run] [--allow-data-recreate] [--skip-tag] [--force-rebuild] [dominio]
 # Exemplo:
 #   scripts/sf-atualiza-prod.sh sf.redepronta.com
+#
+# Origem do código: a branch `master` do GitHub. O script mantém uma cópia própria
+# de cada repositório em SOFTFORGE_RELEASE_ROOT e a iguala à `master` a cada uso.
+# Nenhuma pasta de desenvolvimento é lida: o que não entrou na `master` não sai.
 #
 # Escopo: EXCLUSIVO do SoftForge (self-contained). Sem dependência da lógica
 # multi-domínio do CoreDebian. Utilitários compartilhados (backup canônico e
@@ -22,6 +26,9 @@ FORCE_REBUILD=0
 DOMAIN="sf.redepronta.com"
 SOFTFORGE_DOMAIN="sf.redepronta.com"
 WWW_ROOT="${SOFTFORGE_WWW_ROOT:-/var/www}"
+RELEASE_ROOT="${SOFTFORGE_RELEASE_ROOT:-${HOME}/.local/share/softforge-release}"
+ORIGINAL_ARGS=("$@")
+RUNNING_SCRIPT_SHA="$(sha256sum < "${BASH_SOURCE[0]}")"
 
 # Utilitários compartilhados (CoreDebian). Chamados por caminho absoluto; não modificados.
 DB_BACKUP_SCRIPT="${DB_BACKUP_SCRIPT:-/home/mol/Dev/CoreDebian/.agents/skills/data-backup-ops/scripts/db-backup.sh}"
@@ -44,7 +51,6 @@ for sat in data.get("satellites") or []:
     fields = [
         str(sat.get("slug") or ""),
         str(sat.get("domain") or ""),
-        str(sat.get("dev_path") or ""),
         str(sat.get("prod_path") or ""),
         str(sat.get("verify_cmd") or ""),
         str(sat.get("health_url") or ""),
@@ -53,9 +59,44 @@ for sat in data.get("satellites") or []:
         ",".join(str(x) for x in (sat.get("rsync_excludes") or [])),
         str(sat.get("min_version") or ""),
     ]
-    if fields[1] and fields[2] and fields[3]:
+    if fields[1] and fields[2]:
         print("\t".join(fields))
 PY
+}
+
+# Iguala a cópia de publicação à `master` do GitHub. Falha de rede interrompe a publicação.
+sync_release_source() {
+  local prod_dir="$1"
+  local src_dir="$2"
+  local origin_url
+  origin_url="$(git -C "${prod_dir}" remote get-url origin)" || return 1
+  if [[ ! -e "${src_dir}/.git" ]]; then
+    mkdir -p "$(dirname "${src_dir}")" || return 1
+    git clone --quiet --no-checkout "${origin_url}" "${src_dir}" || return 1
+  fi
+  git -C "${src_dir}" remote set-url origin "${origin_url}" || return 1
+  if ! git -C "${src_dir}" fetch --quiet origin --tags --prune --prune-tags --force; then
+    echo "[ERRO] Não foi possível buscar a master de ${origin_url}. Nada foi publicado." >&2
+    return 1
+  fi
+  git -C "${src_dir}" checkout --quiet --force -B master refs/remotes/origin/master || return 1
+  # Sem -x: preserva node_modules/ e staging/, que são ignorados pelo Git.
+  git -C "${src_dir}" clean -fdq
+}
+
+# Instala as dependências do satélite só quando o package-lock.json muda.
+install_release_dependencies() {
+  local src_dir="$1"
+  [[ -f "${src_dir}/package-lock.json" ]] || return 0
+  local stamp="${src_dir}/node_modules/.sf-lock-sha256"
+  local lock_sha
+  lock_sha="$(sha256sum < "${src_dir}/package-lock.json")"
+  if [[ -f "${stamp}" && "$(cat "${stamp}")" == "${lock_sha}" ]]; then
+    return 0
+  fi
+  echo "      Instalando dependências (npm ci) em ${src_dir}..."
+  (cd "${src_dir}" && bash -lc "npm ci --no-audit --no-fund" < /dev/null) || return 1
+  printf '%s\n' "${lock_sha}" > "${stamp}"
 }
 
 build_rsync_exclude_args() {
@@ -464,30 +505,29 @@ if [[ "${DOMAIN}" != "${SOFTFORGE_DOMAIN}" ]]; then
   exit 1
 fi
 
-if [[ -d "${WWW_ROOT}/dev2-${DOMAIN}" && ! -L "${WWW_ROOT}/dev2-${DOMAIN}" ]]; then
-  DEV_DIR="${WWW_ROOT}/dev2-${DOMAIN}"
-else
-  DEV_DIR="${WWW_ROOT}/dev-${DOMAIN}"
-fi
+SRC_DIR="${RELEASE_ROOT}/${DOMAIN}"
 PROD_DIR="${WWW_ROOT}/${DOMAIN}"
-SATELLITES_MANIFEST="${SATELLITES_MANIFEST:-${DEV_DIR}/deploy/satellites.json}"
+SATELLITES_MANIFEST="${SATELLITES_MANIFEST:-${SRC_DIR}/deploy/satellites.json}"
 
 echo "=================================================================="
-echo " Promoção Oficial Dev -> Produção Unificada (/sf-atualiza-prod)"
-echo " Domínio Core : ${DOMAIN} (${DEV_DIR} -> ${PROD_DIR})"
-[[ -f "${SATELLITES_MANIFEST}" ]] && echo " Satélites    : ${SATELLITES_MANIFEST}"
+echo " Promoção Oficial master -> Produção Unificada (/sf-atualiza-prod)"
+echo " Domínio Core : ${DOMAIN} (${SRC_DIR} -> ${PROD_DIR})"
+echo " Satélites    : ${SATELLITES_MANIFEST}"
 [[ "$DRY_RUN" -eq 1 ]] && echo " Modo         : DRY-RUN (simulação sem alterar produção)"
 [[ "$ALLOW_DATA_RECREATE" -eq 1 ]] && echo " Manutenção   : --allow-data-recreate ATIVA (backup + recriação de dados)"
 echo "=================================================================="
 
-if [[ ! -e "${DEV_DIR}/.git" ]]; then
-  echo "[ERRO] Repositório Dev não encontrado em ${DEV_DIR}" >&2
-  exit 1
-fi
-
 if [[ ! -e "${PROD_DIR}/.git" ]]; then
   echo "[ERRO] Repositório Produção não encontrado em ${PROD_DIR}" >&2
   exit 1
+fi
+
+sync_release_source "${PROD_DIR}" "${SRC_DIR}"
+# A publicação roda sempre com a versão do script que está na master.
+if [[ -z "${SF_RELEASE_REEXEC:-}" && "$(sha256sum < "${SRC_DIR}/scripts/sf-atualiza-prod.sh")" != "${RUNNING_SCRIPT_SHA}" ]]; then
+  echo "[INFO] Continuando com o sf-atualiza-prod.sh da master."
+  export SF_RELEASE_REEXEC=1
+  exec bash "${SRC_DIR}/scripts/sf-atualiza-prod.sh" "${ORIGINAL_ARGS[@]}"
 fi
 
 NEW_VERSION=""
@@ -522,24 +562,10 @@ SF_RSYNC_EXCLUDES=(
 )
 
 PROD_BEFORE="$(git -C "${PROD_DIR}" rev-parse --short HEAD)"
-DEV_HEAD="$(git -C "${DEV_DIR}" rev-parse --short HEAD)"
-DEV_MSG="$(git -C "${DEV_DIR}" log -1 --pretty=%s)"
+SRC_HEAD="$(git -C "${SRC_DIR}" rev-parse --short HEAD)"
 
-# 1. Verificar Git Clean no Dev e na Produção (Core + Satélites)
-DEV_BRANCH="$(git -C "${DEV_DIR}" rev-parse --abbrev-ref HEAD)"
-if [[ "${DEV_BRANCH}" != "master" ]]; then
-  echo "[ERRO] O ambiente Dev (${DEV_DIR}) deve operar na branch única 'master' (atual: ${DEV_BRANCH})." >&2
-  exit 1
-fi
 
-DEV_STATUS="$(git -C "${DEV_DIR}" status --porcelain)"
-if [[ -n "${DEV_STATUS}" ]]; then
-  echo "[ERRO] O ambiente Dev (${DEV_DIR}) possui alterações não commitadas:" >&2
-  echo "${DEV_STATUS}" >&2
-  echo "Regra Git Clean: commite todas as alterações no Dev antes de promover para produção." >&2
-  exit 1
-fi
-
+# 1. Verificar Git Clean na Produção (Core + Satélites); a origem já foi igualada à master
 git -C "${PROD_DIR}" checkout -- AGENTS.md 2>/dev/null || true
 PROD_STATUS="$(git -C "${PROD_DIR}" status --porcelain)"
 if [[ -n "${PROD_STATUS}" ]]; then
@@ -548,27 +574,26 @@ if [[ -n "${PROD_STATUS}" ]]; then
   exit 1
 fi
 
-git -C "${DEV_DIR}" fetch origin --tags --prune --prune-tags --force >/dev/null 2>&1 || true
-ROOT_TAG="$(resolve_core_root_tag "${DEV_DIR}")"
-ROOT_TAG_SHA="$(git -C "${DEV_DIR}" rev-parse "${ROOT_TAG}^{commit}")"
-DEV_SHA="$(git -C "${DEV_DIR}" rev-parse HEAD)"
+ROOT_TAG="$(resolve_core_root_tag "${SRC_DIR}")"
+ROOT_TAG_SHA="$(git -C "${SRC_DIR}" rev-parse "${ROOT_TAG}^{commit}")"
+SRC_SHA="$(git -C "${SRC_DIR}" rev-parse HEAD)"
 PROD_SHA="$(git -C "${PROD_DIR}" rev-parse HEAD)"
 CURRENT_APP_VER="$(read_prod_app_version "${PROD_DIR}/.env.prod")"
 CURRENT_SERIES="v$(printf '%s' "${CURRENT_APP_VER}" | cut -d. -f1,2)"
 if [[ "${ROOT_TAG}" != "${CURRENT_SERIES}" ]]; then
   TARGET_PROMOTE_SHA="${ROOT_TAG_SHA}"
 else
-  TARGET_PROMOTE_SHA="${DEV_SHA}"
+  TARGET_PROMOTE_SHA="${SRC_SHA}"
 fi
-TARGET_PROMOTE_SHORT="$(git -C "${DEV_DIR}" rev-parse --short "${TARGET_PROMOTE_SHA}")"
-TARGET_PROMOTE_MSG="$(git -C "${DEV_DIR}" log -1 --pretty=%s "${TARGET_PROMOTE_SHA}")"
+TARGET_PROMOTE_SHORT="$(git -C "${SRC_DIR}" rev-parse --short "${TARGET_PROMOTE_SHA}")"
+TARGET_PROMOTE_MSG="$(git -C "${SRC_DIR}" log -1 --pretty=%s "${TARGET_PROMOTE_SHA}")"
 TARGET_INTERNAL_VERSION="$(compute_core_internal_version "${ROOT_TAG}" "${CURRENT_APP_VER}" "${RELEASE_VERSION:-}")"
 
 SATELLITE_ROWS="$(load_satellites_tsv "${SATELLITES_MANIFEST}")"
 declare -a SAT_PROMO_LINES=()
 declare -A SAT_ROOT_TAG_MAP=()
 declare -A SAT_ROOT_SHA_MAP=()
-declare -A SAT_DEV_SHA_MAP=()
+declare -A SAT_SRC_SHA_MAP=()
 declare -A SAT_PROD_SHA_MAP=()
 declare -A SAT_CUR_VER_MAP=()
 declare -A SAT_CUR_SERIES_MAP=()
@@ -577,28 +602,14 @@ declare -A SAT_TARGET_SHORT_MAP=()
 declare -A SAT_TARGET_MSG_MAP=()
 declare -A SAT_TARGET_VER_MAP=()
 
-while IFS=$'\t' read -r sat_slug sat_domain sat_dev sat_prod sat_verify sat_health sat_prefix sat_diff_excl sat_rsync_excl sat_min_ver; do
+while IFS=$'\t' read -r sat_slug sat_domain sat_prod sat_verify sat_health sat_prefix sat_diff_excl sat_rsync_excl sat_min_ver; do
   [[ -z "${sat_domain}" ]] && continue
-  if [[ ! -e "${sat_dev}/.git" ]]; then
-    echo "[ERRO] Repositório Dev do satélite ${sat_domain} não encontrado em ${sat_dev}" >&2
-    exit 1
-  fi
+  sat_src="${RELEASE_ROOT}/${sat_domain}"
   if [[ ! -e "${sat_prod}/.git" ]]; then
     echo "[ERRO] Repositório Produção do satélite ${sat_domain} não encontrado em ${sat_prod}" >&2
     exit 1
   fi
-  sat_branch="$(git -C "${sat_dev}" rev-parse --abbrev-ref HEAD)"
-  if [[ "${sat_branch}" != "master" ]]; then
-    echo "[ERRO] O satélite Dev ${sat_domain} (${sat_dev}) deve operar na branch única 'master' (atual: ${sat_branch})." >&2
-    exit 1
-  fi
-  sat_dev_status="$(git -C "${sat_dev}" status --porcelain)"
-  if [[ -n "${sat_dev_status}" ]]; then
-    echo "[ERRO] O satélite Dev ${sat_domain} (${sat_dev}) possui alterações não commitadas:" >&2
-    echo "${sat_dev_status}" >&2
-    echo "Regra Git Clean: commite todas as alterações em ${sat_dev} antes de promover." >&2
-    exit 1
-  fi
+  sync_release_source "${sat_prod}" "${sat_src}"
   ensure_git_info_exclude "${sat_prod}" ".env.prod"
   git -C "${sat_prod}" checkout -- AGENTS.md 2>/dev/null || true
   sat_prod_status="$(git -C "${sat_prod}" status --porcelain)"
@@ -607,27 +618,26 @@ while IFS=$'\t' read -r sat_slug sat_domain sat_dev sat_prod sat_verify sat_heal
     echo "${sat_prod_status}" >&2
     exit 1
   fi
-  git -C "${sat_dev}" fetch origin --tags --prune --prune-tags --force >/dev/null 2>&1 || true
-  sat_root_tag="$(resolve_root_tag_for_repo "${sat_dev}" "${sat_prefix}")"
-  sat_root_sha="$(git -C "${sat_dev}" rev-parse "${sat_root_tag}^{commit}")"
-  sat_dev_sha="$(git -C "${sat_dev}" rev-parse HEAD)"
+  sat_root_tag="$(resolve_root_tag_for_repo "${sat_src}" "${sat_prefix}")"
+  sat_root_sha="$(git -C "${sat_src}" rev-parse "${sat_root_tag}^{commit}")"
+  sat_src_sha="$(git -C "${sat_src}" rev-parse HEAD)"
   sat_prod_sha="$(git -C "${sat_prod}" rev-parse HEAD)"
   sat_cur_ver="$(read_prod_app_version_with_fallback "${sat_prod}/.env.prod" "${sat_prod}" "${sat_root_tag}" "${sat_prefix}")"
   sat_cur_series="${sat_prefix}$(printf '%s' "${sat_cur_ver}" | cut -d. -f1,2)"
   if [[ "${sat_root_tag}" != "${sat_cur_series}" ]]; then
     sat_target_sha="${sat_root_sha}"
   else
-    sat_target_sha="${sat_dev_sha}"
+    sat_target_sha="${sat_src_sha}"
   fi
-  sat_target_short="$(git -C "${sat_dev}" rev-parse --short "${sat_target_sha}")"
-  sat_target_msg="$(git -C "${sat_dev}" log -1 --pretty=%s "${sat_target_sha}")"
+  sat_target_short="$(git -C "${sat_src}" rev-parse --short "${sat_target_sha}")"
+  sat_target_msg="$(git -C "${sat_src}" log -1 --pretty=%s "${sat_target_sha}")"
   sat_norm_root="v${sat_root_tag#"${sat_prefix}"}"
   sat_target_ver_v="$(compute_core_internal_version "${sat_norm_root}" "${sat_cur_ver}")"
   sat_target_ver="${sat_prefix}${sat_target_ver_v#v}"
 
   SAT_ROOT_TAG_MAP["${sat_domain}"]="${sat_root_tag}"
   SAT_ROOT_SHA_MAP["${sat_domain}"]="${sat_root_sha}"
-  SAT_DEV_SHA_MAP["${sat_domain}"]="${sat_dev_sha}"
+  SAT_SRC_SHA_MAP["${sat_domain}"]="${sat_src_sha}"
   SAT_PROD_SHA_MAP["${sat_domain}"]="${sat_prod_sha}"
   SAT_CUR_VER_MAP["${sat_domain}"]="${sat_cur_ver}"
   SAT_CUR_SERIES_MAP["${sat_domain}"]="${sat_cur_series}"
@@ -637,9 +647,9 @@ while IFS=$'\t' read -r sat_slug sat_domain sat_dev sat_prod sat_verify sat_heal
   SAT_TARGET_VER_MAP["${sat_domain}"]="${sat_target_ver}"
 done <<< "${SATELLITE_ROWS}"
 
-echo "[1/4] Git Clean OK — Core master em ${DEV_HEAD} | Tag-Raiz ${ROOT_TAG} | Prod em ${PROD_BEFORE} (v${CURRENT_APP_VER})"
+echo "[1/4] Git Clean OK — Core master em ${SRC_HEAD} | Tag-Raiz ${ROOT_TAG} | Prod em ${PROD_BEFORE} (v${CURRENT_APP_VER})"
 
-# 2. Detecção inteligente de diff entre Produção e Dev (Core por tag-raiz + Satélites)
+# 2. Detecção inteligente de diff entre Produção e master (Core por tag-raiz + Satélites)
 SF_HAS_DIFF=0
 SF_RUNTIME_CHANGED=0
 if [[ "${TARGET_PROMOTE_SHA}" != "${PROD_SHA}" || "${ROOT_TAG}" != "${CURRENT_SERIES}" ]]; then
@@ -648,14 +658,14 @@ if [[ "${TARGET_PROMOTE_SHA}" != "${PROD_SHA}" || "${ROOT_TAG}" != "${CURRENT_SE
     SF_RUNTIME_CHANGED=1
   else
     DIFF_BASE_SHA="${PROD_SHA}"
-    if ! git -C "${DEV_DIR}" cat-file -e "${DIFF_BASE_SHA}^{commit}" 2>/dev/null; then
+    if ! git -C "${SRC_DIR}" cat-file -e "${DIFF_BASE_SHA}^{commit}" 2>/dev/null; then
       DIFF_BASE_SHA="${ROOT_TAG_SHA}"
     fi
     if [[ "${DIFF_BASE_SHA}" == "${TARGET_PROMOTE_SHA}" ]]; then
-      if rsync_has_meaningful_diff "${DEV_DIR}" "${PROD_DIR}" "${SF_RSYNC_EXCLUDES[@]}" && sf_diff_touches_runtime "${DEV_DIR}" "${PROD_DIR}" "${SF_RSYNC_EXCLUDES[@]}"; then
+      if rsync_has_meaningful_diff "${SRC_DIR}" "${PROD_DIR}" "${SF_RSYNC_EXCLUDES[@]}" && sf_diff_touches_runtime "${SRC_DIR}" "${PROD_DIR}" "${SF_RSYNC_EXCLUDES[@]}"; then
         SF_RUNTIME_CHANGED=1
       fi
-    elif sf_git_diff_touches_runtime "${DEV_DIR}" "${DIFF_BASE_SHA}" "${TARGET_PROMOTE_SHA}"; then
+    elif sf_git_diff_touches_runtime "${SRC_DIR}" "${DIFF_BASE_SHA}" "${TARGET_PROMOTE_SHA}"; then
       SF_RUNTIME_CHANGED=1
     fi
   fi
@@ -673,7 +683,7 @@ if [[ "${SF_HAS_DIFF}" -eq 1 ]]; then
     echo "      - ${DOMAIN}: ALTERAÇÕES DETECTADAS (tag-raiz ${ROOT_TAG} -> ${TARGET_PROMOTE_SHORT}, versão interna alvo ${TARGET_INTERNAL_VERSION}; governança/scripts apenas — sem rebuild/restart)"
   fi
   if [[ "${ROOT_TAG_SHA}" != "${TARGET_PROMOTE_SHA}" ]]; then
-    git -C "${DEV_DIR}" log --oneline "${ROOT_TAG_SHA}..${TARGET_PROMOTE_SHA}" | sed 's/^/        /'
+    git -C "${SRC_DIR}" log --oneline "${ROOT_TAG_SHA}..${TARGET_PROMOTE_SHA}" | sed 's/^/        /'
   fi
 else
   echo "      - ${DOMAIN}: sem alterações pendentes (tag-raiz ${ROOT_TAG} / v${CURRENT_APP_VER}; API/Worker preservados sem restart)"
@@ -681,8 +691,9 @@ fi
 
 ANY_SAT_DIFF=0
 declare -a SAT_DIFF_FLAGS=()
-while IFS=$'\t' read -r sat_slug sat_domain sat_dev sat_prod sat_verify sat_health sat_prefix sat_diff_excl sat_rsync_excl sat_min_ver; do
+while IFS=$'\t' read -r sat_slug sat_domain sat_prod sat_verify sat_health sat_prefix sat_diff_excl sat_rsync_excl sat_min_ver; do
   [[ -z "${sat_domain}" ]] && continue
+  sat_src="${RELEASE_ROOT}/${sat_domain}"
   sat_root_tag="${SAT_ROOT_TAG_MAP["${sat_domain}"]}"
   sat_root_sha="${SAT_ROOT_SHA_MAP["${sat_domain}"]}"
   sat_prod_sha="${SAT_PROD_SHA_MAP["${sat_domain}"]}"
@@ -700,7 +711,7 @@ while IFS=$'\t' read -r sat_slug sat_domain sat_dev sat_prod sat_verify sat_heal
     SAT_DIFF_FLAGS+=("${sat_domain}=1")
     echo "      - ${sat_domain} (satélite): ALTERAÇÕES DETECTADAS (tag-raiz ${sat_root_tag} -> ${sat_target_short}, versão interna alvo ${sat_target_ver}; gate: ${sat_verify})"
     if [[ "${sat_root_sha}" != "${sat_target_sha}" ]]; then
-      git -C "${sat_dev}" log --oneline "${sat_root_sha}..${sat_target_sha}" | sed 's/^/        /'
+      git -C "${sat_src}" log --oneline "${sat_root_sha}..${sat_target_sha}" | sed 's/^/        /'
     fi
   else
     SAT_DIFF_FLAGS+=("${sat_domain}=0")
@@ -710,7 +721,7 @@ done <<< "${SATELLITE_ROWS}"
 
 if [[ "$DRY_RUN" -eq 1 ]]; then
   if [[ -f "${PROD_DIR}/docker-compose.agy1.yml" ]] && [[ -f "${PROD_DIR}/.env.prod" ]]; then
-    softforge_check_data_drift "${PROD_DIR}" "${ALLOW_DATA_RECREATE}" "${DEV_DIR}/docker-compose.yml"
+    softforge_check_data_drift "${PROD_DIR}" "${ALLOW_DATA_RECREATE}" "${SRC_DIR}/docker-compose.yml"
   fi
   echo "[DRY-RUN] Simulação concluída com sucesso. Nenhuma alteração aplicada em produção."
   exit 0
@@ -718,7 +729,7 @@ fi
 
 if [[ "${SF_HAS_DIFF}" -eq 0 && "${ANY_SAT_DIFF}" -eq 0 ]]; then
   PROMO_DATETIME="$(TZ='America/Sao_Paulo' date +'%d/%m/%Y às %H:%M')"
-  echo "[OK] Produção de ${DOMAIN} e todos os satélites já estão idênticos ao Dev. Nenhuma ação necessária."
+  echo "[OK] Produção de ${DOMAIN} e todos os satélites já estão idênticos à master. Nenhuma ação necessária."
   echo "     Data/Hora : ${PROMO_DATETIME}"
   exit 0
 fi
@@ -730,15 +741,11 @@ if [[ "${SF_HAS_DIFF}" -eq 1 ]]; then
   NEW_VERSION="${TARGET_INTERNAL_VERSION}"
   APP_VERSION_CLEAN="${NEW_VERSION#v}"
 
-  if git -C "${DEV_DIR}" remote get-url origin >/dev/null 2>&1; then
-    git -C "${DEV_DIR}" push origin master
-  fi
-
   if [[ "${SKIP_TAG}" -eq 0 && "${ROOT_TAG_SHA}" != "${TARGET_PROMOTE_SHA}" ]]; then
     echo "[3/4] Atualizando tag-raiz ${ROOT_TAG} para ${TARGET_PROMOTE_SHORT} (build interna ${NEW_VERSION})..."
-    git -C "${DEV_DIR}" tag -f -a "${ROOT_TAG}" "${TARGET_PROMOTE_SHA}" -m "SoftForge ${ROOT_TAG} (${NEW_VERSION}) — ${TARGET_PROMOTE_MSG}"
-    if git -C "${DEV_DIR}" remote get-url origin >/dev/null 2>&1; then
-      git -C "${DEV_DIR}" push origin "refs/tags/${ROOT_TAG}" --force
+    git -C "${SRC_DIR}" tag -f -a "${ROOT_TAG}" "${TARGET_PROMOTE_SHA}" -m "SoftForge ${ROOT_TAG} (${NEW_VERSION}) — ${TARGET_PROMOTE_MSG}"
+    if git -C "${SRC_DIR}" remote get-url origin >/dev/null 2>&1; then
+      git -C "${SRC_DIR}" push origin "refs/tags/${ROOT_TAG}" --force
     fi
   fi
 
@@ -1003,7 +1010,7 @@ PY
     SF_SUMMARY_LINE=" ${DOMAIN}: master (${TARGET_PROMOTE_SHORT}) -> Produção (${PROD_AFTER}) [sem release]"
   else
     echo "[5/5] Sincronizando GitHub Release (${ROOT_TAG}, build ${NEW_VERSION})..."
-    sync_github_release_for_root_tag "${DEV_DIR}" "${ROOT_TAG}" "${NEW_VERSION}" "${PROD_AFTER}" "${TARGET_PROMOTE_MSG}"
+    sync_github_release_for_root_tag "${SRC_DIR}" "${ROOT_TAG}" "${NEW_VERSION}" "${PROD_AFTER}" "${TARGET_PROMOTE_MSG}"
 
     if [[ -f "${PROD_DIR}/tools/scripts/dev_tasks.py" ]]; then
       echo "      Promovendo tarefas homologadas (5. Homologação -> 6. Concluída) para ${NEW_VERSION}..."
@@ -1017,19 +1024,20 @@ PY
   fi
 
   # 6. Docs pós-release (NÃO bloqueante): gera o manifest para o subagente /sf-docs-release.
-  DOCS_RELEASE_SCRIPT="${DEV_DIR}/scripts/sf-docs-release.py"
+  DOCS_RELEASE_SCRIPT="${SRC_DIR}/scripts/sf-docs-release.py"
   if [[ -x "${DOCS_RELEASE_SCRIPT}" && -n "${NEW_VERSION}" ]]; then
     echo "      Preparando docs pós-release (manifest para /sf-docs-release)..."
     python3 "${DOCS_RELEASE_SCRIPT}" prepare --version "${NEW_VERSION}" >/dev/null 2>&1 || true
-    echo "      Docs pós-release pendentes: invoque a skill /sf-docs-release ${NEW_VERSION} para revisar os capítulos afetados."
+    echo "      Docs pós-release pendentes: invoque a skill /sf-docs-release ${NEW_VERSION} em ${SRC_DIR} para revisar os capítulos afetados."
   fi
 else
-  echo "[3/4] ${DOMAIN} sem alterações em dev-sf — API/Worker/Postgres/Redis mantidos intactos sem restart."
+  echo "[3/4] ${DOMAIN} sem alterações na master — API/Worker/Postgres/Redis mantidos intactos sem restart."
 fi
 
 # Promoção dos Satélites 2ª Geração com diff detectado (branch única master + tag-raiz vX.Y + GitHub Release 1:1)
-while IFS=$'\t' read -r sat_slug sat_domain sat_dev sat_prod sat_verify sat_health sat_prefix sat_diff_excl sat_rsync_excl sat_min_ver; do
+while IFS=$'\t' read -r sat_slug sat_domain sat_prod sat_verify sat_health sat_prefix sat_diff_excl sat_rsync_excl sat_min_ver; do
   [[ -z "${sat_domain}" ]] && continue
+  sat_src="${RELEASE_ROOT}/${sat_domain}"
   sat_flag="0"
   for entry in "${SAT_DIFF_FLAGS[@]}"; do
     if [[ "${entry}" == "${sat_domain}=1" ]]; then
@@ -1044,26 +1052,27 @@ while IFS=$'\t' read -r sat_slug sat_domain sat_dev sat_prod sat_verify sat_heal
   echo "=================================================================="
   sat_root_tag="${SAT_ROOT_TAG_MAP["${sat_domain}"]}"
   sat_root_sha="${SAT_ROOT_SHA_MAP["${sat_domain}"]}"
-  sat_dev_sha="${SAT_DEV_SHA_MAP["${sat_domain}"]}"
+  sat_src_sha="${SAT_SRC_SHA_MAP["${sat_domain}"]}"
   sat_target_sha="${SAT_TARGET_SHA_MAP["${sat_domain}"]}"
   sat_target_short="${SAT_TARGET_SHORT_MAP["${sat_domain}"]}"
   sat_target_msg="${SAT_TARGET_MSG_MAP["${sat_domain}"]}"
   sat_new_ver="${SAT_TARGET_VER_MAP["${sat_domain}"]}"
   sat_app_ver_clean="${sat_new_ver#"${sat_prefix}"}"
 
+  install_release_dependencies "${sat_src}"
   sat_tmp_wt=""
-  if [[ "${sat_target_sha}" == "${sat_dev_sha}" ]]; then
+  if [[ "${sat_target_sha}" == "${sat_src_sha}" ]]; then
     if [[ -n "${sat_verify}" ]]; then
       echo "[Satélite ${sat_domain}] Executando gate de verificação e build em master (${sat_target_short})..."
-      (cd "${sat_dev}" && bash -lc "${sat_verify}")
+      (cd "${sat_src}" && bash -lc "${sat_verify}")
     fi
-    sat_built_dist="${sat_dev}/dist"
+    sat_built_dist="${sat_src}/dist"
   else
     echo "[Satélite ${sat_domain}] Virada de tag-raiz: compilando bundle exclusivamente no commit da tag ${sat_root_tag} (${sat_target_short})..."
     sat_tmp_wt="$(mktemp -d)"
-    git -C "${sat_dev}" worktree add --detach "${sat_tmp_wt}" "${sat_target_sha}"
-    if [[ -d "${sat_dev}/node_modules" && ! -e "${sat_tmp_wt}/node_modules" ]]; then
-      ln -s "${sat_dev}/node_modules" "${sat_tmp_wt}/node_modules"
+    git -C "${sat_src}" worktree add --detach "${sat_tmp_wt}" "${sat_target_sha}"
+    if [[ -d "${sat_src}/node_modules" && ! -e "${sat_tmp_wt}/node_modules" ]]; then
+      ln -s "${sat_src}/node_modules" "${sat_tmp_wt}/node_modules"
     fi
     if [[ -n "${sat_verify}" ]]; then
       (cd "${sat_tmp_wt}" && bash -lc "${sat_verify}")
@@ -1071,15 +1080,11 @@ while IFS=$'\t' read -r sat_slug sat_domain sat_dev sat_prod sat_verify sat_heal
     sat_built_dist="${sat_tmp_wt}/dist"
   fi
 
-  if git -C "${sat_dev}" remote get-url origin >/dev/null 2>&1; then
-    git -C "${sat_dev}" push origin master
-  fi
-
   if [[ "${SKIP_TAG}" -eq 0 && "${sat_root_sha}" != "${sat_target_sha}" ]]; then
     echo "[Satélite ${sat_domain}] Atualizando tag-raiz ${sat_root_tag} para ${sat_target_short} (build interna ${sat_new_ver})..."
-    git -C "${sat_dev}" tag -f -a "${sat_root_tag}" "${sat_target_sha}" -m "${sat_domain} ${sat_root_tag} (${sat_new_ver}) — ${sat_target_msg}"
-    if git -C "${sat_dev}" remote get-url origin >/dev/null 2>&1; then
-      git -C "${sat_dev}" push origin "refs/tags/${sat_root_tag}" --force
+    git -C "${sat_src}" tag -f -a "${sat_root_tag}" "${sat_target_sha}" -m "${sat_domain} ${sat_root_tag} (${sat_new_ver}) — ${sat_target_msg}"
+    if git -C "${sat_src}" remote get-url origin >/dev/null 2>&1; then
+      git -C "${sat_src}" push origin "refs/tags/${sat_root_tag}" --force
     fi
   fi
 
@@ -1104,7 +1109,7 @@ while IFS=$'\t' read -r sat_slug sat_domain sat_dev sat_prod sat_verify sat_heal
   if [[ "$(git -C "${sat_prod}" rev-parse HEAD)" != "${sat_tag_check_sha}" ]]; then
     echo "[ERRO] Invariante violada em ${sat_domain}: HEAD de Produção não coincide com refs/tags/${sat_root_tag}!" >&2
     if [[ -n "${sat_tmp_wt}" ]]; then
-      git -C "${sat_dev}" worktree remove --force "${sat_tmp_wt}" >/dev/null 2>&1 || rm -rf "${sat_tmp_wt}"
+      git -C "${sat_src}" worktree remove --force "${sat_tmp_wt}" >/dev/null 2>&1 || rm -rf "${sat_tmp_wt}"
     fi
     exit 1
   fi
@@ -1116,7 +1121,7 @@ while IFS=$'\t' read -r sat_slug sat_domain sat_dev sat_prod sat_verify sat_heal
     chmod -R a+rX "${sat_prod}/dist" 2>/dev/null || true
   fi
   if [[ -n "${sat_tmp_wt}" ]]; then
-    git -C "${sat_dev}" worktree remove --force "${sat_tmp_wt}" >/dev/null 2>&1 || rm -rf "${sat_tmp_wt}"
+    git -C "${sat_src}" worktree remove --force "${sat_tmp_wt}" >/dev/null 2>&1 || rm -rf "${sat_tmp_wt}"
   fi
 
   write_prod_env_app_version "${sat_prod}/.env.prod" "${sat_app_ver_clean}"
@@ -1141,11 +1146,11 @@ while IFS=$'\t' read -r sat_slug sat_domain sat_dev sat_prod sat_verify sat_heal
   if [[ "${SKIP_TAG}" -eq 1 ]]; then
     SAT_PROMO_LINES+=(" ${sat_domain}: master (${sat_target_short}) -> Produção (${sat_prod_after}) [sem release]")
   else
-    sync_github_release_for_repo "${sat_dev}" "${sat_domain}" "${sat_root_tag}" "${sat_new_ver}" "${sat_prod_after}" "${sat_target_msg}"
+    sync_github_release_for_repo "${sat_src}" "${sat_domain}" "${sat_root_tag}" "${sat_new_ver}" "${sat_prod_after}" "${sat_target_msg}"
 
-    if [[ -f "${DEV_DIR}/tools/scripts/dev_tasks.py" ]]; then
+    if [[ -f "${SRC_DIR}/tools/scripts/dev_tasks.py" ]]; then
       echo "      Promovendo tarefas homologadas de ${sat_domain} para ${sat_new_ver}..."
-      python3 "${DEV_DIR}/tools/scripts/dev_tasks.py" promote-release \
+      python3 "${SRC_DIR}/tools/scripts/dev_tasks.py" promote-release \
         --domain "${sat_domain}" \
         --version "${sat_new_ver}" \
         --json >/dev/null || true
