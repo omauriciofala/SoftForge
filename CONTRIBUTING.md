@@ -29,7 +29,7 @@ O repositório tem uma única branch, a `master`, que é sempre o desenvolviment
 2. Escreva testes de integração para o comportamento novo.
 3. Rode `python3 tools/scripts/verify.py` e garanta que tudo passa.
 4. Use commits no formato `tipo(escopo): descrição` (`feat`, `fix`, `refactor`, `test`, `docs`, `chore`).
-5. Abra o Pull Request **contra `master`**. O merge exige os testes `api` e `web` verdes e a aprovação do mantenedor. A promoção para produção avança a tag vigente e é feita apenas pelo mantenedor.
+5. Abra o Pull Request **contra `master`**. O merge exige os testes `api` e `web` verdes e é feito apenas pelo mantenedor. A promoção para produção avança a tag vigente e é feita apenas pelo mantenedor.
 
 Agentes de IA que trabalham para o mantenedor seguem o [`AGENTS.md`](AGENTS.md): branch temporária neste repositório e PR aberto pelo robô `softforge-agentes[bot]`.
 
