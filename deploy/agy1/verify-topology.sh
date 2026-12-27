@@ -20,12 +20,12 @@ echo "=== Validação da Topologia Sanitizada (Standalone + Sandbox + Staging + 
 
 REQUIRED_FILES=(
   "docker-compose.yml"
-  "docker-compose.prod.yml"
-  "docker-compose.sandbox.yml"
+  "docker/compose.prod.yml"
+  "docker/compose.dev.yml"
   ".env.prod.example"
   ".env.example"
   ".env.sandbox.example"
-  "deploy/local/sandbox.sh"
+  "docker/dev.sh"
   "tools/scripts/seed_sandbox.py"
   "deploy/agy1/docker-compose.agy1.prod.example.yml"
   "deploy/agy1/docker-compose.agy1.staging.example.yml"
@@ -49,17 +49,20 @@ if (( FAILURES > 0 )); then
   exit 1
 fi
 
-# 1a. Validar resolução standalone VPS (docker-compose.yml + docker-compose.prod.yml, sem softforge-data)
-if standalone_json="$(docker compose --env-file .env.prod.example -f docker-compose.yml -f docker-compose.prod.yml config --format json 2>/dev/null)"; then
+# 1a. Validar resolução standalone VPS (docker/compose.prod.yml, sem softforge-data)
+if standalone_json="$(PROD_ENV_FILE=../.env.prod.example docker compose --env-file .env.prod.example -f docker/compose.prod.yml config --format json 2>/dev/null)"; then
   if printf '%s' "${standalone_json}" | python3 -c '
 import json, sys
 cfg = json.load(sys.stdin)
 top_nets = cfg.get("networks") or {}
+if "SOFTFORGE_STACK" in json.dumps(cfg):
+    print("Produção NÃO pode declarar a flag de desenvolvimento SOFTFORGE_STACK", file=sys.stderr)
+    sys.exit(1)
 if "softforge-data" in top_nets:
     print("Standalone VPS NÃO deve depender de softforge-data", file=sys.stderr)
     sys.exit(1)
 '; then
-    pass "docker compose standalone (docker-compose.yml + docker-compose.prod.yml) válido e independente de softforge-data"
+    pass "docker compose standalone (docker/compose.prod.yml) válido e independente de softforge-data"
   else
     fail "docker compose standalone vazou dependência softforge-data"
   fi
@@ -67,9 +70,9 @@ else
   fail "docker compose standalone falhou"
 fi
 
-# 1b. Validar Sandbox isolado (base + docker-compose.sandbox.yml)
-if sandbox_json="$(SANDBOX_ENV_FILE=.env.sandbox.example docker compose -p softforge-sandbox --env-file .env.sandbox.example -f docker-compose.yml -f docker-compose.sandbox.yml config --format json)" && \
-   sandbox_wa_json="$(SANDBOX_ENV_FILE=.env.sandbox.example docker compose -p softforge-sandbox --env-file .env.sandbox.example -f docker-compose.yml -f docker-compose.sandbox.yml --profile whatsapp config --format json)"; then
+# 1b. Validar Sandbox isolado (docker/compose.dev.yml)
+if sandbox_json="$(SANDBOX_ENV_FILE=../.env.sandbox.example docker compose --env-file .env.sandbox.example -f docker/compose.dev.yml config --format json)" && \
+   sandbox_wa_json="$(SANDBOX_ENV_FILE=../.env.sandbox.example docker compose --env-file .env.sandbox.example -f docker/compose.dev.yml --profile whatsapp config --format json)"; then
   if python3 -c '
 import json, sys
 
@@ -81,6 +84,11 @@ top_nets = cfg.get("networks") or {}
 for forbidden_net in ("traefik", "softforge-data"):
     if forbidden_net in top_nets:
         print(f"Sandbox não pode declarar rede {forbidden_net}", file=sys.stderr)
+        sys.exit(1)
+
+for svc_name in ("api", "worker"):
+    if ((services.get(svc_name) or {}).get("environment") or {}).get("SOFTFORGE_STACK") != "development":
+        print(f"{svc_name} do desenvolvimento deve declarar SOFTFORGE_STACK=development", file=sys.stderr)
         sys.exit(1)
 
 expected_cnames = {
@@ -325,7 +333,7 @@ templates = [
     Path("deploy/agy1/docker-compose.agy1.prod.example.yml"),
     Path("deploy/agy1/docker-compose.agy1.staging.example.yml"),
     Path("deploy/agy1/sf-site.example.yml"),
-    Path("docker-compose.sandbox.yml"),
+    Path("docker/compose.dev.yml"),
     Path(".env.sandbox.example"),
 ]
 

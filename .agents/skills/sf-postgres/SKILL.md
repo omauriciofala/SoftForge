@@ -15,7 +15,7 @@ Guia de engenharia de banco relacional **adaptado ao SoftForge** (SQLAlchemy 2.0
 
 1. **Herdar de `src.core.database.Base`.** Todo modelo em `apps/api/src/slices/<fatia>/models.py` estende o `Base`, que **já fornece** `id` (`Uuid(as_uuid=True)`, PK, index), `created_at` e `updated_at` (UTC). **Não redeclare** esses três campos.
 2. **Separação rígida DTO × ORM:** `models.py` é persistência; `schemas.py` (Pydantic v2) é o contrato público. Nunca devolva um modelo ORM direto à API sem `response_model`/`.model_validate()`.
-3. **Compatibilidade dupla:** os testes do `verify.py` executam em PostgreSQL 16 + `pgvector` no sandbox (`deploy/local/sandbox.sh up`), com fallback rápido em SQLite (`sqlite+aiosqlite:///:memory:`) — use tipos agnósticos abaixo.
+3. **Compatibilidade dupla:** os testes do `verify.py` executam em PostgreSQL 16 + `pgvector` no sandbox (`docker/dev.sh up`), com fallback rápido em SQLite (`sqlite+aiosqlite:///:memory:`) — use tipos agnósticos abaixo.
 4. **Frame de sessão:** a sessão assíncrona vem de `get_db()` (`src.core.database`); o `engine` usa `pool_pre_ping=True`.
 
 ---

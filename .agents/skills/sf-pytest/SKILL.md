@@ -11,7 +11,7 @@ Guia oficial de testes automatizados para as fatias verticais do SoftForge em `a
 
 ## 1. Princípios Inegociáveis
 
-1. **Testes Obrigatórios por Fatia:** Toda fatia ou rota em `apps/api/src/slices/<feature>/` deve conter testes de integração em `tests/test_<feature>_slice.py` executados preferencialmente contra PostgreSQL 16 + `pgvector` no sandbox (`deploy/local/sandbox.sh up`), com fallback rápido em SQLite in-memory (`sqlite+aiosqlite:///:memory:`).
+1. **Testes Obrigatórios por Fatia:** Toda fatia ou rota em `apps/api/src/slices/<feature>/` deve conter testes de integração em `tests/test_<feature>_slice.py` executados preferencialmente contra PostgreSQL 16 + `pgvector` no sandbox (`docker/dev.sh up`), com fallback rápido em SQLite in-memory (`sqlite+aiosqlite:///:memory:`).
 2. **Nenhuma Alteração sem 100% de Aprovação:** Valide a suíte antes de declarar conclusão via `python3 tools/scripts/verify.py`.
 3. **Testes Ponta-a-Ponta na Fronteira HTTP (*Seam*):** Exercite as rotas reais com `httpx.AsyncClient` (fixture `client: AsyncClient`), validando contratos Pydantic v2, persistência SQLAlchemy 2.0 e RBAC multi-tenant (`workspace_id`).
 

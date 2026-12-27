@@ -556,7 +556,12 @@ def prune_slices(
                     print(f"[-] Removendo script CLI    : {wa_script_path.relative_to(root_dir)}")
                     if not dry_run:
                         wa_script_path.unlink()
-            for compose_name in ("docker-compose.yml", "docker-compose.prod.yml", "docker-compose.agy1.yml"):
+            for compose_name in (
+                "docker-compose.yml",
+                "docker/compose.dev.yml",
+                "docker/compose.prod.yml",
+                "docker-compose.agy1.yml",
+            ):
                 c_file = root_dir / compose_name
                 if c_file.is_file():
                     print(f"[-] Podando whatsapp-gateway : {compose_name}")

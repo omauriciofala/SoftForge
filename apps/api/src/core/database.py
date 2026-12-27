@@ -17,7 +17,7 @@ def assert_runtime_database(database_url: str, *, testing: bool = False) -> None
     if "sqlite" in (database_url or "").strip().lower():
         raise RuntimeError(
             "DATABASE_URL=sqlite não é suportado em runtime. "
-            "Use o sandbox (bash deploy/local/sandbox.sh up) para Postgres 16 + Alembic. "
+            "Use o sandbox (bash docker/dev.sh up) para Postgres 16 + Alembic. "
             "Para testes rápidos, defina TESTING=1."
         )
 

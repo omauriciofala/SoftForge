@@ -52,13 +52,14 @@ As regras de desenvolvimento para pessoas e agentes de IA estão no [`AGENTS.md`
 │   └── web/                    # Frontend React + TypeScript + Vite + TanStack Query v5 + Radix UI
 ├── services/
 │   └── whatsapp-gateway/       # Microsserviço WhatsApp em Go (whatsmeow + PostgreSQL schema)
-├── deploy/                     # Perfis de deploy, sandbox local e manifesto de satélites
+├── docker/                     # Stacks de desenvolvimento e de produção, comando e documentação
+├── deploy/                     # Publicação do agy1, Caddy e manifesto de satélites
 ├── scripts/                    # Scripts operacionais nativos do framework
 ├── staging/                    # Quarentena de engenharia reversa e templates de ETL
 ├── tools/
 │   ├── scripts/                # Automação (verify.py, slice_scaffold.py, prune_slices.py, dev_tasks.py)
 │   └── sf-cli/                 # Auditor estático nativo em Rust (sf audit-design)
-└── docker-compose.yml          # Orquestração local (PostgreSQL, Redis, API, Worker, Gateway, Web)
+└── docker-compose.yml          # Base da publicação do agy1 (não usar para desenvolver)
 ```
 
 ---
@@ -67,14 +68,13 @@ As regras de desenvolvimento para pessoas e agentes de IA estão no [`AGENTS.md`
 
 ### 1. Subir Ambiente Local (Docker Compose)
 ```bash
-cp .env.example .env
-docker compose up -d --build
+bash docker/dev.sh up
 ```
 - **Aplicação Web local:** `http://localhost:5173` ([`apps/web/`](apps/web/))
 - **Manual do Desenvolvedor integrado (`App Docs`):** `http://localhost:5173/developers` ([`apps/api/src/slices/docs/`](apps/api/src/slices/docs/))
-- **Especificação OpenAPI 3.1:** `http://localhost:8000/api/v1/openapi.json` ([`apps/api/openapi.json`](apps/api/openapi.json))
-- **Servidor MCP Nativo (JSON-RPC 2.0):** `http://localhost:8000/api/v1/mcp` ([`apps/api/src/slices/mcp/`](apps/api/src/slices/mcp/))
-- **SoftForge WhatsApp API:** `http://localhost:8000/api/wa/instance/status` ([`services/whatsapp-gateway/`](services/whatsapp-gateway/))
+- **Especificação OpenAPI 3.1:** `http://localhost:3012/api/v1/openapi.json` ([`apps/api/openapi.json`](apps/api/openapi.json))
+- **Servidor MCP Nativo (JSON-RPC 2.0):** `http://localhost:3012/api/v1/mcp` ([`apps/api/src/slices/mcp/`](apps/api/src/slices/mcp/))
+- **SoftForge WhatsApp API:** `http://localhost:3012/api/wa/instance/status` ([`services/whatsapp-gateway/`](services/whatsapp-gateway/))
 
 ### 2. Criar uma Nova Fatia Vertical Fullstack
 ```bash
@@ -89,15 +89,15 @@ O pipeline completo ([`tools/scripts/verify.py`](tools/scripts/verify.py)) supor
 
 ```bash
 # Guardrail completo em PostgreSQL 16 + pgvector (recomendado antes de entregar)
-bash deploy/local/sandbox.sh up \
+bash docker/dev.sh up \
   && python3 tools/scripts/verify.py --test-db postgres \
-  && bash deploy/local/sandbox.sh down
+  && bash docker/dev.sh down
 
 # Loop rápido em SQLite in-memory (fallback explícito — não cobre Postgres/pgvector)
 python3 tools/scripts/verify.py --test-db sqlite
 ```
 
-Consulte detalhes de operação em [`deploy/local/README.md`](deploy/local/README.md).
+Consulte detalhes de operação em [`docker/README.md`](docker/README.md).
 
 ### 4. Podar Fatias para um Novo Projeto Derivado
 ```bash

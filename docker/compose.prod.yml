@@ -1,0 +1,149 @@
+# PRODUÇÃO em uma VPS própria. Stack completa, sem depender de outro arquivo.
+#
+#   cp .env.prod.example .env.prod && chmod 600 .env.prod   # preencha os segredos
+#   docker compose --env-file .env.prod -f docker/compose.prod.yml up -d --build
+#   docker compose --env-file .env.prod -f docker/compose.prod.yml run --rm api alembic upgrade heads
+#
+# - Só o Caddy (80/443) fica aberto. Banco, Redis, API e gateway não têm porta no host.
+# - Os segredos vêm do .env.prod, nunca versionado. A API não liga se forem inseguros.
+# - Nunca declare SOFTFORGE_STACK aqui: ela libera a entrada sem senha.
+
+name: softforge
+
+x-app-env: &app-env
+  ENVIRONMENT: production
+  APP_VERSION: ${APP_VERSION:-}
+  DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-softforge}:${POSTGRES_PASSWORD:-softforge_secret}@${POSTGRES_HOST:-postgres}:${POSTGRES_PORT:-5432}/${POSTGRES_DB:-softforge_db}
+  REDIS_URL: redis://${REDIS_HOST:-redis}:${REDIS_PORT:-6379}/${REDIS_DB:-0}
+  WHATSAPP_GATEWAY_URL: http://whatsapp-gateway:8085
+  WHATSAPP_WEBHOOK_SECRET: ${WHATSAPP_WEBHOOK_SECRET:-whatsapp-webhook-secret-dev}
+  STORAGE_BACKEND: ${STORAGE_BACKEND:-local}
+  STORAGE_HOST_PATH: ${STORAGE_HOST_PATH:-}
+  STORAGE_CLOUD_ENABLED: ${STORAGE_CLOUD_ENABLED:-false}
+  STORAGE_CLOUD_PROVIDER: ${STORAGE_CLOUD_PROVIDER:-rclone_gdrive}
+  STORAGE_CLOUD_RCLONE_RC_URL: ${STORAGE_CLOUD_RCLONE_RC_URL:-http://172.18.0.1:9130}
+  STORAGE_CLOUD_RCLONE_RC_USER: ${STORAGE_CLOUD_RCLONE_RC_USER:-}
+  STORAGE_CLOUD_RCLONE_RC_PASS: ${STORAGE_CLOUD_RCLONE_RC_PASS:-}
+  STORAGE_CLOUD_REMOTE_BASE: ${STORAGE_CLOUD_REMOTE_BASE:-gdrive_agentico:SoftForge/Arquivos-Dev}
+  STORAGE_CLOUD_RETENTION_DAYS: ${STORAGE_CLOUD_RETENTION_DAYS:-60}
+  REPO_ROOT: ${REPO_ROOT:-/var/repo}
+  STALWART_BASE_URL: ${STALWART_BASE_URL:-http://172.18.0.1:18080}
+  STALWART_ADMIN_USER: ${STALWART_ADMIN_USER:-}
+  STALWART_ADMIN_PASSWORD: ${STALWART_ADMIN_PASSWORD:-}
+
+x-app: &app
+  build:
+    context: ..
+    dockerfile: apps/api/Dockerfile
+    target: prod
+  restart: unless-stopped
+  env_file: ${PROD_ENV_FILE:-../.env.prod}
+  environment: *app-env
+  volumes:
+    - ../themes:/app/themes:ro
+    - uploads:/app/uploads
+  depends_on:
+    postgres:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: softforge-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-softforge}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-softforge_secret}
+      POSTGRES_DB: ${POSTGRES_DB:-softforge_db}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    container_name: softforge-redis
+    restart: unless-stopped
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  api:
+    <<: *app
+    container_name: softforge-api
+
+  worker:
+    <<: *app
+    container_name: softforge-worker
+    command: ["arq", "src.core.queue.worker.WorkerSettings"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os, redis; redis.from_url(os.environ.get('REDIS_URL', 'redis://redis:6379/0')).ping()"]
+      interval: 30s
+      timeout: 5s
+      start_period: 15s
+      retries: 3
+
+  whatsapp-gateway:
+    build:
+      context: ../services/whatsapp-gateway
+      dockerfile: Dockerfile
+    container_name: softforge-whatsapp-gateway
+    restart: unless-stopped
+    env_file: ${PROD_ENV_FILE:-../.env.prod}
+    environment:
+      PORT: 8085
+      DB_DIALECT: ${WHATSAPP_DB_DIALECT:-postgres}
+      DB_URI: "postgres://${POSTGRES_USER:-softforge}:${POSTGRES_PASSWORD:-softforge_secret}@${POSTGRES_HOST:-postgres}:${POSTGRES_PORT:-5432}/${POSTGRES_DB:-softforge_db}?sslmode=disable"
+      SQLITE_MIGRATE_PATH: "/app/data/sessions.db"
+      WEBHOOK_URL: http://api:8000/api/v1/whatsapp/webhook
+      WEBHOOK_SECRET: ${WHATSAPP_WEBHOOK_SECRET:-whatsapp-webhook-secret-dev}
+      # Dono das pastas de mídia: a API e o worker (uid 10001) limpam o cache já confirmado no acervo
+      MEDIA_OWNER_UID: ${WHATSAPP_MEDIA_OWNER_UID:-10001}
+      MEDIA_OWNER_GID: ${WHATSAPP_MEDIA_OWNER_GID:-10001}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - whatsapp_data:/app/data
+
+  web:
+    build:
+      context: ..
+      dockerfile: apps/web/Dockerfile
+    container_name: softforge-web
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      DOMAIN: ${DOMAIN:?Defina DOMAIN no .env.prod}
+    volumes:
+      - ../deploy/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - api
+
+volumes:
+  pgdata:
+    driver: local
+  redisdata:
+    driver: local
+  whatsapp_data:
+    driver: local
+  uploads:
+    driver: local
+  caddy_data:
+    driver: local
+  caddy_config:
+    driver: local

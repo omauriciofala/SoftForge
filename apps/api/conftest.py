@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 # os guardrails de config rodam contra produção e o FakeQueue é desativado.
 _TEST_HERMETIC_ENV_KEYS = (
     "ENVIRONMENT",
+    "SOFTFORGE_STACK",
     "DEBUG",
     "DATABASE_URL",
     "POSTGRES_USER",

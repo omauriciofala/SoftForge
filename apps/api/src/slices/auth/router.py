@@ -20,6 +20,7 @@ from src.slices.auth.cookies import (
     set_auth_cookies,
 )
 from src.slices.auth.dependencies import get_current_user
+from src.slices.auth.dev_access import router as dev_access_router
 from src.slices.auth.models import User
 from src.slices.auth.oauth import (
     GoogleOAuthProvider,
@@ -72,6 +73,7 @@ from src.slices.auth.service import (
 )
 
 router = APIRouter(prefix="/auth", tags=["Autenticação"])
+router.include_router(dev_access_router)
 
 
 @router.post(
