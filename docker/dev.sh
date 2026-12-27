@@ -111,7 +111,7 @@ cmd_seed() {
     exit 1
   fi
   echo "[sandbox] Executando seed idempotente (tools/scripts/seed_sandbox.py)..."
-  docker exec -i -w /app softforge-sandbox-api python - < "${REPO_ROOT}/tools/scripts/seed_sandbox.py"
+  docker exec -i -w /app -e DEBUG=false softforge-sandbox-api python - < "${REPO_ROOT}/tools/scripts/seed_sandbox.py"
 }
 
 cmd_up() {

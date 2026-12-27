@@ -49,7 +49,12 @@ def test_every_framework_slice_router_is_registered() -> None:
     openapi_paths = set(app.openapi()["paths"])
 
     assert len(discover_routers()) == len(slice_routers)
-    for path in registered:
+    # Entrada sem senha: só existe na stack de desenvolvimento e fica fora do contrato público.
+    dev_only = {path for path in registered if path.startswith("/auth/dev/")}
+    assert dev_only == {"/auth/dev/users", "/auth/dev/login"}
+    assert not any(f"/api/v1{path}" in openapi_paths for path in dev_only)
+
+    for path in registered - dev_only:
         assert f"/api/v1{path}" in openapi_paths or path.endswith("/ws")
 
     for extra_prefix, extra_router in discover_extra_routers():
