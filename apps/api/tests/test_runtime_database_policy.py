@@ -20,7 +20,7 @@ def test_assert_runtime_database_rejects_sqlite_outside_testing() -> None:
     with pytest.raises(RuntimeError) as exc_info:
         assert_runtime_database("sqlite+aiosqlite:///./softforge.db", testing=False)
     msg = str(exc_info.value)
-    assert "sandbox.sh" in msg
+    assert "dev.sh" in msg
     assert "TESTING=1" in msg
 
 

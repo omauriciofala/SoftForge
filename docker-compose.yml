@@ -1,5 +1,9 @@
-# Desenvolvimento: docker compose up -d
-# Produção:        ver docker-compose.prod.yml
+# NÃO USE PARA DESENVOLVER NEM PARA INSTALAR.
+#   Desenvolvimento: bash docker/dev.sh up      (docker/compose.dev.yml)
+#   Produção:        docker/compose.prod.yml
+#
+# Este arquivo existe só como base do override `docker-compose.agy1.yml`, usado por
+# `scripts/sf-atualiza-prod.sh` e `deploy/agy1/`. Sai daqui quando essa publicação migrar.
 #
 # Ambiente compartilhado por api e worker. Os valores são interpolados do .env (dev)
 # ou do arquivo passado em --env-file .env.prod (produção).

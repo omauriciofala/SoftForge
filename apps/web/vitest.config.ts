@@ -71,7 +71,8 @@ export default defineConfig({
     pool: "threads",
     // Garante build de desenvolvimento do React DOM (act() disponível), independente
     // de NODE_ENV legado definido no shell/ambiente do agy1.
-    env: { NODE_ENV: "test" },
+    // A flag da stack de desenvolvimento não pode vazar do container para os testes.
+    env: { NODE_ENV: "test", VITE_SOFTFORGE_STACK: "" },
     setupFiles: ["./src/test/setup.ts"],
     // Requisições abortadas no teardown ainda logam; sem isto o Vitest 4 falha a suíte
     // com "Closing rpc while onUserConsoleLog was pending" mesmo com 100% aprovado.

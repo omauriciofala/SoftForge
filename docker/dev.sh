@@ -2,14 +2,14 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
+REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 ENV_FILE="${REPO_ROOT}/.env.sandbox"
 ENV_EXAMPLE="${REPO_ROOT}/.env.sandbox.example"
 LIMITS_SCRIPT="/home/mol/Dev/CoreDebian/scripts/host/apply-container-limits.sh"
 
 usage() {
   cat << 'EOF'
-Uso: deploy/local/sandbox.sh <up|down|reset|seed|status> [--with-whatsapp]
+Uso: docker/dev.sh <up|down|reset|seed|status> [--with-whatsapp]
 
 Comandos:
   up      Cria .env.sandbox (se ausente), sobe postgres, redis, api (dev reload),
@@ -19,7 +19,7 @@ Comandos:
   down    Para apenas os containers `softforge-sandbox-*` com 'stop' (preserva volumes).
   reset   Remove containers E volumes exclusivos do projeto `softforge-sandbox` ('down -v').
           Nunca toca em volumes de staging ou produção.
-  seed    Executa o seed idempotente (admin@sandbox.local / Sandbox Local) na API sandbox.
+  seed    Executa o seed idempotente (usuários de teste e área Sandbox Local) na API sandbox.
   status  Exibe o estado atual dos containers e portas loopback do Sandbox.
 EOF
 }
@@ -100,10 +100,8 @@ ensure_test_database() {
 
 compose_cmd() {
   docker compose \
-    -p softforge-sandbox \
     --env-file "${ENV_FILE}" \
-    -f "${REPO_ROOT}/docker-compose.yml" \
-    -f "${REPO_ROOT}/docker-compose.sandbox.yml" \
+    -f "${REPO_ROOT}/docker/compose.dev.yml" \
     "$@"
 }
 
@@ -113,7 +111,7 @@ cmd_seed() {
     exit 1
   fi
   echo "[sandbox] Executando seed idempotente (tools/scripts/seed_sandbox.py)..."
-  docker exec -i -w /app softforge-sandbox-api python - < "${REPO_ROOT}/tools/scripts/seed_sandbox.py"
+  docker exec -i -w /app -e DEBUG=false softforge-sandbox-api python - < "${REPO_ROOT}/tools/scripts/seed_sandbox.py"
 }
 
 cmd_up() {
@@ -177,7 +175,7 @@ cmd_up() {
     exit 1
   fi
 
-  echo "[sandbox] Sandbox pronto! Vite HMR: http://127.0.0.1:${web_port}/ | API dev: http://127.0.0.1:${api_port}/docs (login seed: admin@sandbox.local / Sandbox123!)"
+  echo "[sandbox] Sandbox pronto! Vite HMR: http://127.0.0.1:${web_port}/ | API dev: http://127.0.0.1:${api_port}/docs (entre pelo menu de usuários de teste)"
 }
 
 cmd_down() {

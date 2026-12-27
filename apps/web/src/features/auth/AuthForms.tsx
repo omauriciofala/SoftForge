@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import {
   IconBolt,
   IconBuilding,
+  IconCode,
   IconEye,
   IconEyeOff,
   IconLock,
@@ -23,6 +24,7 @@ import {
   writeCachedPublicBranding,
 } from "@/core/theme";
 import { useAuth, type User } from "./AuthContext";
+import { DevUserMenu, isDevStack, type DevRole } from "./DevUserMenu";
 
 const REGISTER_SLUGS = new Set(["registro", "register", "criar-conta"]);
 
@@ -288,44 +290,31 @@ export const AuthForms: React.FC<AuthFormsProps> = ({ onOpenDocs }) => {
     navigate(nextRegister ? "/registro" : "/login");
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const authenticate = async (path: string, payload: Record<string, string>) => {
+    const loginRes = await AXIOS_INSTANCE.post<{
+      access_token: string;
+      refresh_token?: string;
+    }>(path, payload);
+
+    const token = loginRes.data.access_token;
+    localStorage.setItem("softforge_access_token", token);
+    if (loginRes.data.refresh_token) {
+      localStorage.setItem("softforge_refresh_token", loginRes.data.refresh_token);
+    }
+
+    const meRes = await AXIOS_INSTANCE.get<User>("/api/v1/auth/me", {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+
+    login(token, meRes.data);
+  };
+
+  const runAuth = async (action: () => Promise<void>) => {
     setError(null);
     setLoading(true);
-
     try {
       localStorage.removeItem("softforge_access_token");
-
-      if (isRegister) {
-        await AXIOS_INSTANCE.post("/api/v1/auth/register", {
-          email,
-          password,
-          full_name: fullName,
-        });
-      }
-
-      const loginRes = await AXIOS_INSTANCE.post<{
-        access_token: string;
-        refresh_token?: string;
-      }>("/api/v1/auth/login", {
-        email,
-        password,
-      });
-
-      const token = loginRes.data.access_token;
-      localStorage.setItem("softforge_access_token", token);
-      if (loginRes.data.refresh_token) {
-        localStorage.setItem(
-          "softforge_refresh_token",
-          loginRes.data.refresh_token
-        );
-      }
-
-      const meRes = await AXIOS_INSTANCE.get<User>("/api/v1/auth/me", {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-
-      login(token, meRes.data);
+      await action();
     } catch (err: any) {
       localStorage.removeItem("softforge_access_token");
       const msg = err.response?.data?.message || "Ocorreu um erro na autenticação.";
@@ -334,6 +323,23 @@ export const AuthForms: React.FC<AuthFormsProps> = ({ onOpenDocs }) => {
       setLoading(false);
     }
   };
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    void runAuth(async () => {
+      if (isRegister) {
+        await AXIOS_INSTANCE.post("/api/v1/auth/register", {
+          email,
+          password,
+          full_name: fullName,
+        });
+      }
+      await authenticate("/api/v1/auth/login", { email, password });
+    });
+  };
+
+  const handleDevLogin = (role: DevRole) =>
+    void runAuth(() => authenticate("/api/v1/auth/dev/login", { role }));
 
   const primaryColor = branding.primary_color || "#334155";
   const initials = (branding.trade_name || "RP")
@@ -421,7 +427,13 @@ export const AuthForms: React.FC<AuthFormsProps> = ({ onOpenDocs }) => {
       </div>
 
       {/* Painel Direito: Formulário de Autenticação */}
-      <div className="col-span-1 lg:col-span-7 xl:col-span-6 flex flex-col lg:justify-center lg:items-center min-h-dvh lg:p-12">
+      <div className="col-span-1 lg:col-span-7 xl:col-span-6 flex flex-col lg:justify-center lg:items-center min-h-dvh lg:p-12 relative">
+        {isDevStack() && (
+          <div className="lg:absolute lg:inset-x-0 lg:top-0 h-16 flex shrink-0 items-center justify-center gap-1.5 border-b border-orange-300/80 bg-orange-100/95 text-xs font-medium text-orange-950">
+            <IconCode size={14} />
+            <span>Versão de Desenvolvimento</span>
+          </div>
+        )}
         {/* Topo enxuto App-First visível exclusivamente no mobile (< lg) */}
         <header
           data-testid="auth-mobile-header"
@@ -473,6 +485,7 @@ export const AuthForms: React.FC<AuthFormsProps> = ({ onOpenDocs }) => {
         </header>
 
         <div className="w-full max-w-sm mx-auto my-auto p-6 sm:p-8 lg:p-0 pb-safe space-y-6">
+          <div className="flex items-start justify-between gap-3">
           <div className="space-y-1.5 text-left">
             <h2 className="text-xl font-bold tracking-tight text-foreground">
               {isRegister
@@ -482,8 +495,12 @@ export const AuthForms: React.FC<AuthFormsProps> = ({ onOpenDocs }) => {
             <p className="text-xs text-muted-foreground">
               {isRegister
                 ? "Preencha seus dados para criar sua conta."
-                : "Informe suas credenciais corporativas para continuar."}
+                : isDevStack()
+                  ? "Entre com e-mail e senha ou escolha um usuário de teste no menu."
+                  : "Informe suas credenciais corporativas para continuar."}
             </p>
+          </div>
+          {!isRegister && isDevStack() && <DevUserMenu onSelect={handleDevLogin} />}
           </div>
 
           <form onSubmit={handleSubmit} className="space-y-4">

@@ -1,6 +1,6 @@
 {
   "name": "SoftForge AI-Native DevContainer",
-  "dockerComposeFile": "../docker-compose.yml",
+  "dockerComposeFile": "../docker/compose.dev.yml",
   "service": "api",
   "workspaceFolder": "/app",
   "customizations": {
@@ -24,6 +24,6 @@
       ]
     }
   },
-  "forwardPorts": [8000, 5173, 5432],
+  "forwardPorts": [3012, 5173, 5432],
   "postCreateCommand": "pip install -e ."
 }

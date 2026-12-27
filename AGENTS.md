@@ -72,7 +72,7 @@
 5. **Acervo Persistente em `/var/repo/`:**
    - Arquivos binários, uploads, sessões de WhatsApp e backups residem fora do código, em `/var/repo/<ambiente>-<dominio>/` (montado nos containers; caminhos do host no `AGENTS.local.md`).
 6. **Contrato de Banco (`Postgres + Alembic` em Runtime & Sandbox nos Testes):**
-   - O runtime exige PostgreSQL + migrações Alembic (`create_all` é proibido fora de `TESTING=1`). O guardrail local (`verify.py`) executa a suíte de backend em PostgreSQL 16 + `pgvector` (`softforge_sandbox_test` provisionado por `deploy/local/sandbox.sh up`), mantendo `--test-db sqlite` apenas como fallback explícito rápido.
+   - O runtime exige PostgreSQL + migrações Alembic (`create_all` é proibido fora de `TESTING=1`). O guardrail local (`verify.py`) executa a suíte de backend em PostgreSQL 16 + `pgvector` (`softforge_sandbox_test` provisionado por `docker/dev.sh up`), mantendo `--test-db sqlite` apenas como fallback explícito rápido.
 7. **App `Design` Multi-Sistema (`/d/sf-design` e `/d/suico-design`):**
    - Enquanto `/temas` é o painel onde o operador do tenant configura White-Labeling (cores e `border-radius`), o App dedicado `Design` (`slug: "d"`) reúne os catálogos visuais oficiais:
      - **`/d/sf-design` ([`DESIGN.md`](DESIGN.md)):** Padrão Tabler da plataforma SoftForge (`<PageHeader />` e `<ListingHeader />` com `border-b pb-4` sem Card encaixotado, `<ListingFilters />`, `<DataTableCard />`, `<ClearableInput />`, `<MaskedInput />` `DD/MM/AAAA`, `<SearchableSelect />`, `<Switch />`, `<ActionMenu />` Kebab 28x28 com ícone+label, ícones `@tabler/icons-react` e proibição de Badges decorativos, validados estaticamente por `sf audit-design`).

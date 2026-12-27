@@ -5,10 +5,11 @@ Obrigado pelo interesse! Este guia resume o necessário para enviar uma contribu
 ## Ambiente local
 
 ```bash
-cp .env.example .env
-docker compose up -d
+bash docker/dev.sh up
 python3 tools/scripts/verify.py
 ```
+
+A stack sobe pronta em `http://localhost:5173`, com um usuário de teste para cada papel e sem senha. Detalhes em [`docker/README.md`](docker/README.md).
 
 - **API:** Python 3.12, FastAPI, SQLAlchemy 2 e Alembic, em `apps/api/`.
 - **Web:** React 19, Vite e Tailwind v4, em `apps/web/`.

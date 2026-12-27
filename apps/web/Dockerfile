@@ -20,6 +20,6 @@ CMD ["npm", "run", "dev", "--", "--host", "0.0.0.0"]
 FROM deps AS build
 RUN npm run build
 
-# --- prod: Caddy servindo os estáticos (Caddyfile montado pelo docker-compose.prod.yml) ---
+# --- prod: Caddy servindo os estáticos (Caddyfile montado pelo docker/compose.prod.yml) ---
 FROM caddy:2-alpine AS prod
 COPY --from=build /repo/apps/web/dist /srv

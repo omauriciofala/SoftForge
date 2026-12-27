@@ -73,7 +73,7 @@ def test_build_test_url_rejects_same_database_as_sandbox_dev(tmp_path: Path) -> 
 
 
 def test_resolve_postgres_without_sandbox_raises_actionable_error(tmp_path: Path) -> None:
-    with pytest.raises(RuntimeError, match="sandbox.sh up"):
+    with pytest.raises(RuntimeError, match="dev.sh up"):
         verify._resolve_test_database_url(
             "postgres",
             root_dir=tmp_path,

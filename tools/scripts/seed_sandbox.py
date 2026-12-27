@@ -12,36 +12,35 @@ from sqlalchemy import select
 from src.config import settings
 from src.core.database import AsyncSessionLocal
 from src.core.security import get_password_hash
+from src.slices.auth.dev_access import DEV_USERS
 from src.slices.auth.models import User
 from src.slices.workspaces.models import Workspace, WorkspaceMember, WorkspaceRole
 
 
 async def seed_sandbox() -> None:
-    if settings.ENVIRONMENT == "production" or settings.POSTGRES_DB == "softforge_db":
-        raise RuntimeError(
-            "Recusado executar seed_sandbox.py em ambiente de produção ou no banco softforge_db!"
-        )
+    if not settings.is_dev_stack:
+        raise RuntimeError("Recusado: o seed só roda na stack de desenvolvimento (docker/dev.sh).")
 
-    admin_email = "admin@sandbox.local"
     ws_slug = "sandbox"
 
     async with AsyncSessionLocal() as db:
-        user = (
-            await db.execute(select(User).where(User.email == admin_email))
-        ).scalar_one_or_none()
-        if user is None:
-            user = User(
-                email=admin_email,
-                hashed_password=get_password_hash("Sandbox123!"),
-                full_name="Admin Sandbox",
-                is_active=True,
-                is_superuser=True,
-            )
-            db.add(user)
-            await db.flush()
-            print(f"[seed] Usuário criado: {admin_email}")
-        else:
-            print(f"[seed] Usuário preservado: {admin_email}")
+        users: dict[WorkspaceRole, User] = {}
+        for dev_user in DEV_USERS:
+            user = (
+                await db.execute(select(User).where(User.email == dev_user.email))
+            ).scalar_one_or_none()
+            if user is None:
+                user = User(
+                    email=dev_user.email,
+                    hashed_password=get_password_hash("Sandbox123!"),
+                    full_name=f"{dev_user.name} de Teste",
+                    is_active=True,
+                    is_superuser=dev_user.role == WorkspaceRole.OWNER,
+                )
+                db.add(user)
+                await db.flush()
+                print(f"[seed] Usuário criado: {dev_user.email}")
+            users[dev_user.role] = user
 
         ws = (
             await db.execute(select(Workspace).where(Workspace.slug == ws_slug))
@@ -50,31 +49,31 @@ async def seed_sandbox() -> None:
             ws = Workspace(
                 name="Sandbox Local",
                 slug=ws_slug,
-                owner_id=user.id,
+                owner_id=users[WorkspaceRole.OWNER].id,
             )
             db.add(ws)
             await db.flush()
             print(f"[seed] Workspace criado: {ws.name} (slug={ws_slug})")
-        else:
-            print(f"[seed] Workspace preservado: {ws.name} (slug={ws_slug})")
 
-        member = (
-            await db.execute(
-                select(WorkspaceMember).where(
-                    WorkspaceMember.workspace_id == ws.id,
-                    WorkspaceMember.user_id == user.id,
+        for role, user in users.items():
+            member = (
+                await db.execute(
+                    select(WorkspaceMember).where(
+                        WorkspaceMember.workspace_id == ws.id,
+                        WorkspaceMember.user_id == user.id,
+                    )
                 )
-            )
-        ).scalar_one_or_none()
-        if member is None:
-            db.add(
-                WorkspaceMember(
-                    workspace_id=ws.id,
-                    user_id=user.id,
-                    role=WorkspaceRole.OWNER,
+            ).scalar_one_or_none()
+            if member is None:
+                db.add(
+                    WorkspaceMember(
+                        workspace_id=ws.id,
+                        user_id=user.id,
+                        role=role,
+                        custom_role_key=role.value,
+                    )
                 )
-            )
-            print("[seed] Associação OWNER garantida no workspace Sandbox Local")
+                print(f"[seed] {user.email} entrou em {ws.name} como {role.value}")
 
         await db.commit()
 

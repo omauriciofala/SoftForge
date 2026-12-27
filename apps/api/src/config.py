@@ -2,6 +2,7 @@ import tomllib
 from importlib import metadata
 from pathlib import Path
 from typing import Literal, Self
+from urllib.parse import urlsplit
 
 from pydantic import computed_field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -13,6 +14,7 @@ _KNOWN_INSECURE_SECRETS = {
     "whatsapp-webhook-secret-dev",
 }
 _MIN_SECRET_LENGTH = 32
+_PRODUCTION_DATABASE_NAME = "softforge_db"
 _DEFAULT_FALLBACK_VERSION = "1.0.0"
 _PYPROJECT_PATH = Path(__file__).resolve().parent.parent / "pyproject.toml"
 
@@ -62,6 +64,8 @@ class Settings(BaseSettings):
 
     # Ambiente
     ENVIRONMENT: Literal["development", "staging", "production"] = "development"
+    # Flag da stack de desenvolvimento, fixa em docker/compose.dev.yml. Libera a entrada sem senha.
+    SOFTFORGE_STACK: Literal["", "development"] = ""
     DEBUG: bool = True
 
     # Servidor
@@ -165,6 +169,10 @@ class Settings(BaseSettings):
     def is_production(self) -> bool:
         return self.ENVIRONMENT == "production"
 
+    @property
+    def is_dev_stack(self) -> bool:
+        return self.SOFTFORGE_STACK == "development"
+
     @model_validator(mode="after")
     def _resolve_version(self) -> Self:
         """Resolve a versão efetiva: APP_VERSION -> VERSION -> pyproject.toml/metadata -> 1.0.0."""
@@ -173,6 +181,22 @@ class Settings(BaseSettings):
             or _normalize_version(self.VERSION)
             or _read_package_version()
         )
+        return self
+
+    @model_validator(mode="after")
+    def _reject_dev_stack_outside_development(self) -> Self:
+        """Impede que a entrada sem senha seja ligada em produção ou sobre o banco de produção."""
+        if not self.is_dev_stack:
+            return self
+        if self.ENVIRONMENT != "development":
+            raise ValueError(
+                f"SOFTFORGE_STACK=development não pode ser usada com ENVIRONMENT={self.ENVIRONMENT}"
+            )
+        if urlsplit(self.DATABASE_URL).path.lstrip("/") == _PRODUCTION_DATABASE_NAME:
+            raise ValueError(
+                "SOFTFORGE_STACK=development não pode usar o banco de produção "
+                f"({_PRODUCTION_DATABASE_NAME})"
+            )
         return self
 
     @model_validator(mode="after")

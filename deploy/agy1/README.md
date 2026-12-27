@@ -7,7 +7,7 @@ Este diretório documenta e automatiza a topologia final de borda e dados do Sof
 ## 1. Topologia Final (`Sandbox Isolado` × `Staging prod-spa` × `Produção`)
 
 ```text
-Desenvolvimento Rápido (Sandbox Isolado — deploy/local/sandbox.sh)
+Desenvolvimento Rápido (Sandbox Isolado — docker/dev.sh)
   ├── Loopback exclusivo: 127.0.0.1:5173 (Vite HMR) + 127.0.0.1:3012 (API dev --reload)
   ├── Postgres (`softforge_sandbox`) + Redis locais em projeto `softforge-sandbox`
   └── Sem Traefik, sem `softforge-data`, sem `.env.prod` e sem `/var/repo` (`REPO_ROOT=/app/.sandbox/repo`)
@@ -27,7 +27,7 @@ Internet
 ```
 
 - **Separação estrita `Sandbox` × `Staging` (`HT8-Q3E` — Modo B1):**
-  - **Sandbox de Código (`docker-compose.sandbox.yml` + `deploy/local/sandbox.sh`):** sobe API (`target: dev`, `--reload`), Worker, Vite HMR (`web:5173`), Postgres e Redis locais no projeto `softforge-sandbox`, sem Traefik, sem `softforge-data` e sem `/var/repo`. Inclui seed idempotente (`tools/scripts/seed_sandbox.py`).
+  - **Sandbox de Código (`docker/compose.dev.yml` + `docker/dev.sh`):** sobe API (`target: dev`, `--reload`), Worker, Vite HMR (`web:5173`), Postgres e Redis locais no projeto `softforge-sandbox`, sem Traefik, sem `softforge-data` e sem `/var/repo`. Inclui seed idempotente (`tools/scripts/seed_sandbox.py`).
   - **Staging de Homologação (`docker-compose.agy1.staging.example.yml` + `deploy/agy1/staging-env.sh`):** serve `https://dev-sf.redepronta.com` pelo Traefik com artefato real (`api` em `target: prod-spa` e `worker` em `target: prod`), `/var/repo` escopado exclusivamente em `/var/repo/dev-sf.redepronta.com` (`REPO_ROOT` configurável), Redis dedicado (`softforge-dev-redis`) e banco `softforge_dev` via `softforge-data` (modo B1).
   - **Guardrails em `prod-spa` (`verify.py` / `export_openapi.py` / `migrate.py`):** os scripts priorizam `softforge-sandbox-api` e caem automaticamente no fallback `docker run --rm` sobre a imagem `softforge-api:sandbox-dev`, mantendo o Staging 100% puro em `prod-spa`.
 - **Fronteira estrita `Traefik → API` vs. Nginx:** o **Traefik** (`traefik_traefik` em Docker Swarm, portas `80`/`443` com Let's Encrypt) é a borda única para o SoftForge e o Skills Hub (`sf.redepronta.com`, `skills.redepronta.com`, `*.agy1.redepronta.com` e subdomínios `dev-*`). Os blocos antigos do SoftForge foram removidos do Nginx do host, que permanece ativo **exclusivamente para projetos não-SoftForge** (como `agy1.redepronta.com`). O SoftForge tem **zero dependência de Nginx** e o container Caddy (`web`) fica desativado via `profiles: ["web"]`.
@@ -39,7 +39,7 @@ Internet
   - **Cobertura de backup (`db-backup.sh`):** como `db-backup.sh` executa `pg_dumpall` em `softforge-prod-postgres` e `SAVE` no Redis, produção (`softforge_db`), staging (`softforge_dev`) e roles são incluídos automaticamente no backup diário.
 - **API servindo a SPA (`SERVE_SPA=true`):** `src.core.spa.mount_spa()` serve `/assets` com cache longo (`max-age=31536000, immutable`), entrega `index.html` (`Cache-Control: no-cache`) em `/` e nas rotas profundas da SPA (`/ia/projetos`, `/ia/tarefas`, `/crm/inbox`, `/docs/inicio-rapido`, etc.) e preserva `/api/*`, `/health`, `/docs`, `/redoc`, `/openapi.json`, `/mcp` e `/s/*` com 404 JSON quando inexistentes.
 - **Rede overlay `traefik` (`Attachable=true`):** `softforge-prod-api` e `softforge-dev-api` comunicam-se diretamente com o Traefik dentro da rede `traefik`. As portas `127.0.0.1:3010:8000` (prod), `127.0.0.1:3011:8000` (staging) e `127.0.0.1:3012:8000` + `127.0.0.1:5173` (sandbox) ficam restritas a loopback.
-- **Caddy opcional (deploy standalone):** `apps/api/Dockerfile` mantém o target `prod` (sem SPA), `docker-compose.prod.yml` preserva o serviço `web` com `deploy/caddy/Caddyfile` e `apps/web/Dockerfile` para VPS externas sem Traefik.
+- **Caddy opcional (deploy standalone):** `apps/api/Dockerfile` mantém o target `prod` (sem SPA), `docker/compose.prod.yml` preserva o serviço `web` com `deploy/caddy/Caddyfile` e `apps/web/Dockerfile` para VPS externas sem Traefik.
 
 ---
 
@@ -49,8 +49,8 @@ Os arquivos reais com segredos e overrides específicos da máquina permanecem f
 
 | Artefato | Papel | Versionado no Git? |
 | :--- | :--- | :--- |
-| [`../../docker-compose.sandbox.yml`](../../docker-compose.sandbox.yml) | Overlay sanitizado do **Sandbox de Código** (`target: dev`, API `:3012` + Vite `:5173`, Postgres/Redis locais, sem Traefik/`/var/repo`) | Sim |
-| [`../../.env.sandbox.example`](../../.env.sandbox.example) | Variáveis padrão do Sandbox local (`.env.sandbox` criado automaticamente por `sandbox.sh` e ignorado no Git) | Sim |
+| [`../../docker/compose.dev.yml`](../../docker/compose.dev.yml) | Overlay sanitizado do **Sandbox de Código** (`target: dev`, API `:3012` + Vite `:5173`, Postgres/Redis locais, sem Traefik/`/var/repo`) | Sim |
+| [`../../.env.sandbox.example`](../../.env.sandbox.example) | Variáveis padrão do Sandbox local (`.env.sandbox` criado automaticamente por `dev.sh` e ignorado no Git) | Sim |
 | [`docker-compose.agy1.prod.example.yml`](./docker-compose.agy1.prod.example.yml) | Override sanitizado de produção (`softforge-prod-*`, `target: prod-spa`, loopback `3010`, `traefik` + `softforge-data` apenas em `postgres`) | Sim |
 | [`docker-compose.agy1.staging.example.yml`](./docker-compose.agy1.staging.example.yml) | Override sanitizado de **Staging** sob demanda (`4` containers: `api prod-spa`, `worker prod`, `whatsapp-gateway`, `softforge-dev-redis` dedicado; `/var/repo/dev-sf.redepronta.com` escopado) | Sim |
 | [`sf-site.example.yml`](./sf-site.example.yml) | Configuração dinâmica sanitizada do Traefik (`sf-site.yml` + `skills-site.yml`) apontando para `softforge-{prod,dev}-api:8000` | Sim |
@@ -85,24 +85,24 @@ Em produção no `agy1`, o script `/home/mol/Dev/CoreDebian/scripts/host/atualiz
 
 ---
 
-## 3. Sandbox de Código (`sandbox.sh`) e Staging Sob Demanda (`staging-env.sh`)
+## 3. Sandbox de Código (`dev.sh`) e Staging Sob Demanda (`staging-env.sh`)
 
-### 3.1. Sandbox de Código Local (`deploy/local/sandbox.sh`)
+### 3.1. Sandbox de Código Local (`docker/dev.sh`)
 
 Para ciclo rápido de desenvolvimento (`uvicorn --reload` + Vite HMR) totalmente isolado de Traefik, `/var/repo` e `softforge_db`:
 
 ```bash
 # Subir sandbox (cria .env.sandbox, sobe postgres/redis/api:3012/worker/vite:5173, aplica migrações e seed)
-bash deploy/local/sandbox.sh up
+bash docker/dev.sh up
 
-# Reaplicar seed idempotente (admin@sandbox.local / Sandbox123!)
-bash deploy/local/sandbox.sh seed
+# Reaplicar seed idempotente (usuários de teste)
+bash docker/dev.sh seed
 
 # Parar apenas containers do sandbox (preserva volumes softforge-sandbox_*)
-bash deploy/local/sandbox.sh down
+bash docker/dev.sh down
 
 # Resetar banco/volumes exclusivos do sandbox (sem afetar staging/produção)
-bash deploy/local/sandbox.sh reset
+bash docker/dev.sh reset
 ```
 
 ### 3.2. Staging de Homologação (`deploy/agy1/staging-env.sh`)
@@ -123,7 +123,7 @@ bash deploy/agy1/staging-env.sh down
 bash deploy/agy1/staging-env.sh status
 ```
 
-> **Compatibilidade:** `deploy/agy1/dev-env.sh` permanece como wrapper deprecado encaminhando para `staging-env.sh` com aviso em `stderr`. Para rodar `verify.py` com Staging puro em `prod-spa`, mantenha a imagem `softforge-api:sandbox-dev` gerada via `sandbox.sh up`.
+> **Compatibilidade:** `deploy/agy1/dev-env.sh` permanece como wrapper deprecado encaminhando para `staging-env.sh` com aviso em `stderr`. Para rodar `verify.py` com Staging puro em `prod-spa`, mantenha a imagem `softforge-api:sandbox-dev` gerada via `dev.sh up`.
 
 ---
 
@@ -152,10 +152,10 @@ Ciclo oficial de verificação Sandbox + Staging:
 
 ```bash
 bash deploy/agy1/verify-topology.sh && \
-bash deploy/local/sandbox.sh up && \
+bash docker/dev.sh up && \
 curl -fsS http://127.0.0.1:3012/health && \
 curl -fsS http://127.0.0.1:5173/ >/dev/null && \
-bash deploy/local/sandbox.sh down && \
+bash docker/dev.sh down && \
 bash deploy/agy1/staging-env.sh up && \
 bash deploy/agy1/verify-spa.sh staging && \
 bash deploy/agy1/verify-data-isolation.sh --require-staging && \
@@ -197,7 +197,7 @@ Siga os passos abaixo para reproduzir a topologia `Traefik → API` em um novo s
    docker exec -w /app softforge-prod-api alembic upgrade heads
    curl -fsS http://127.0.0.1:3010/health
    ```
-6. **Ambiente `staging` adicional no mesmo host (opcional):** repita o clone em diretório separado, copie [`docker-compose.agy1.staging.example.yml`](./docker-compose.agy1.staging.example.yml) para `docker-compose.agy1.yml` (ajustando `/var/repo/dev-...` e `REPO_ROOT`) e gerencie sob demanda com `bash deploy/agy1/staging-env.sh up|down|status`. Para desenvolvimento diário isolado, prefira `bash deploy/local/sandbox.sh up`.
+6. **Ambiente `staging` adicional no mesmo host (opcional):** repita o clone em diretório separado, copie [`docker-compose.agy1.staging.example.yml`](./docker-compose.agy1.staging.example.yml) para `docker-compose.agy1.yml` (ajustando `/var/repo/dev-...` e `REPO_ROOT`) e gerencie sob demanda com `bash deploy/agy1/staging-env.sh up|down|status`. Para desenvolvimento diário isolado, prefira `bash docker/dev.sh up`.
 
 ---
 

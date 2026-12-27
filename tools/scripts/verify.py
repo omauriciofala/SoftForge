@@ -231,7 +231,7 @@ def _resolve_test_database_url(
     if clean_mode == "postgres":
         raise RuntimeError(
             "Postgres de teste indisponível para '--test-db postgres'. "
-            "Suba o sandbox com 'bash deploy/local/sandbox.sh up', defina TEST_DATABASE_URL "
+            "Suba o sandbox com 'bash docker/dev.sh up', defina TEST_DATABASE_URL "
             "para um banco Postgres de teste ou use '--test-db sqlite'."
         )
 
@@ -898,7 +898,7 @@ def main(argv: list[str] | None = None) -> None:
     if test_db_url.lower().startswith("sqlite"):
         print(
             "[AVISO] Executando suíte em SQLite in-memory — não prova comportamento de PostgreSQL/pgvector. "
-            "Para veredito completo em Postgres: bash deploy/local/sandbox.sh up && python3 tools/scripts/verify.py --test-db postgres"
+            "Para veredito completo em Postgres: bash docker/dev.sh up && python3 tools/scripts/verify.py --test-db postgres"
         )
     print("=" * 65)
 
@@ -1061,7 +1061,7 @@ def main(argv: list[str] | None = None) -> None:
                     branch_ok = False
         else:
             _safe_print(
-                "[FAIL] [Backend Integration Tests] Ambiente Python de backend indisponível (inicie o sandbox com deploy/local/sandbox.sh up).",
+                "[FAIL] [Backend Integration Tests] Ambiente Python de backend indisponível (inicie o sandbox com docker/dev.sh up).",
                 flush=True,
             )
             branch_ok = False

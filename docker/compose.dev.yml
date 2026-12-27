@@ -1,0 +1,161 @@
+# DESENVOLVIMENTO. Sobe pronto, sem instalação, só neste computador.
+#
+#   bash docker/dev.sh up|down|reset|seed|status
+#
+# - Todas as portas respondem apenas em 127.0.0.1.
+# - API, worker e tela atualizam na hora ao mudar o código.
+# - Banco descartável, com usuários e dados fictícios.
+# - Sem Traefik, sem `softforge-data`, sem `/var/repo` e sem `.env.prod`.
+
+name: softforge-sandbox
+
+# A flag SOFTFORGE_STACK identifica o desenvolvimento e libera a entrada sem senha.
+# O valor é fixo de propósito: não troque por variável e não copie para outra stack.
+x-app-env: &app-env
+  SOFTFORGE_STACK: development
+  ENVIRONMENT: development
+  DEBUG: ${DEBUG:-true}
+  APP_VERSION: ${APP_VERSION:-}
+  DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-softforge_sandbox}:${POSTGRES_PASSWORD:-sandbox_dev_password_local_only}@postgres:5432/${POSTGRES_DB:-softforge_sandbox}
+  REDIS_URL: redis://redis:6379/${REDIS_DB:-0}
+  WHATSAPP_GATEWAY_URL: http://whatsapp-gateway:8085
+  WHATSAPP_WEBHOOK_SECRET: ${WHATSAPP_WEBHOOK_SECRET:-whatsapp-webhook-secret-dev}
+  STORAGE_BACKEND: local
+  STORAGE_CLOUD_ENABLED: "false"
+  STORAGE_LOCAL_DIR: ${STORAGE_LOCAL_DIR:-/app/.sandbox/uploads}
+  REPO_ROOT: ${REPO_ROOT:-/app/.sandbox/repo}
+
+x-app: &app
+  image: softforge-api:sandbox-dev
+  build:
+    context: ..
+    dockerfile: apps/api/Dockerfile
+    target: dev
+  restart: unless-stopped
+  env_file:
+    - path: ${SANDBOX_ENV_FILE:-../.env.sandbox}
+      required: false
+  depends_on:
+    postgres:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: softforge-sandbox-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-softforge_sandbox}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-sandbox_dev_password_local_only}
+      POSTGRES_DB: ${POSTGRES_DB:-softforge_sandbox}
+    ports:
+      - "127.0.0.1:${SANDBOX_POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    container_name: softforge-sandbox-redis
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${SANDBOX_REDIS_PORT:-6379}:6379"
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  api:
+    <<: *app
+    container_name: softforge-sandbox-api
+    environment:
+      <<: *app-env
+      SERVE_SPA: "false"
+      FRONTEND_URL: ${FRONTEND_URL:-http://127.0.0.1:5173}
+      BACKEND_CORS_ORIGINS: ${BACKEND_CORS_ORIGINS:-["http://localhost:5173","http://127.0.0.1:5173","http://localhost:3012","http://127.0.0.1:3012"]}
+    ports:
+      - "127.0.0.1:${SANDBOX_API_PORT:-3012}:8000"
+    volumes:
+      - ../apps/api:/app
+      - ../themes:/app/themes:ro
+      - ../staging:/app/staging:ro
+      - sandbox_data:/app/.sandbox
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request, sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=4).status == 200 else 1)"]
+      interval: 5s
+      timeout: 5s
+      start_period: 10s
+      retries: 12
+
+  worker:
+    <<: *app
+    container_name: softforge-sandbox-worker
+    command: ["arq", "src.core.queue.worker.WorkerSettings"]
+    environment: *app-env
+    volumes:
+      - ../apps/api:/app
+      - ../themes:/app/themes:ro
+      - sandbox_data:/app/.sandbox
+
+  web:
+    build:
+      context: ..
+      dockerfile: apps/web/Dockerfile
+      target: dev
+    container_name: softforge-sandbox-web
+    restart: unless-stopped
+    environment:
+      VITE_API_BASE_URL: http://api:8000
+      VITE_SOFTFORGE_STACK: development
+    ports:
+      - "127.0.0.1:${SANDBOX_WEB_PORT:-5173}:5173"
+    volumes:
+      - ../apps/web:/repo/apps/web
+      - sandbox_web_node_modules:/repo/apps/web/node_modules
+    depends_on:
+      api:
+        condition: service_healthy
+
+  # Opcional: bash docker/dev.sh up --with-whatsapp
+  whatsapp-gateway:
+    profiles: ["whatsapp"]
+    build:
+      context: ../services/whatsapp-gateway
+      dockerfile: Dockerfile
+    container_name: softforge-sandbox-whatsapp-gateway
+    restart: unless-stopped
+    environment:
+      PORT: 8085
+      DB_DIALECT: ${WHATSAPP_DB_DIALECT:-postgres}
+      DB_URI: "postgres://${POSTGRES_USER:-softforge_sandbox}:${POSTGRES_PASSWORD:-sandbox_dev_password_local_only}@postgres:5432/${POSTGRES_DB:-softforge_sandbox}?sslmode=disable"
+      SQLITE_MIGRATE_PATH: "/app/data/sessions.db"
+      WEBHOOK_URL: http://api:8000/api/v1/whatsapp/webhook
+      WEBHOOK_SECRET: ${WHATSAPP_WEBHOOK_SECRET:-whatsapp-webhook-secret-dev}
+      MEDIA_OWNER_UID: ${WHATSAPP_MEDIA_OWNER_UID:-10001}
+      MEDIA_OWNER_GID: ${WHATSAPP_MEDIA_OWNER_GID:-10001}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - whatsapp_data:/app/data
+
+volumes:
+  pgdata:
+    driver: local
+  redisdata:
+    driver: local
+  whatsapp_data:
+    driver: local
+  sandbox_data:
+    driver: local
+  sandbox_web_node_modules:
+    driver: local
