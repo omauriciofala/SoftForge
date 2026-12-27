@@ -11,7 +11,7 @@ const mockWorkspace = {
   name: "Prime Motors",
   slug: "prime-motors",
   owner_id: "user-owner",
-  role: "owner" as const,
+  role: "owner" as "owner" | "admin" | "member" | "viewer",
   created_at: "2026-12-14T10:00:00Z",
 };
 
@@ -57,6 +57,7 @@ function renderMembers(initialPath = "/pes/usuarios/membros") {
 describe("MembersView — Escopo de Acesso (allowed_modules)", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+    mockWorkspace.role = "owner";
     vi.spyOn(AXIOS_INSTANCE, "get").mockImplementation(async (url: string) => {
       if (url.endsWith("/members")) {
         return {
@@ -225,5 +226,25 @@ describe("MembersView — Escopo de Acesso (allowed_modules)", () => {
         })
       );
     });
+  });
+
+  it.each(["viewer", "member"] as const)("esconde de %s as ações que exigem admin", async (role) => {
+    mockWorkspace.role = role;
+    renderMembers("/pes/usuarios/membros");
+    await screen.findByText("Gestor Completo");
+
+    expect(screen.queryByRole("button", { name: "Novo Usuário" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByTitle("Ações para Gestor Completo"));
+    expect(await screen.findByRole("button", { name: "Copiar E-mail" })).toBeInTheDocument();
+    for (const name of [/Alterar Papel/, /Redefinir Senha/, /Revogar Acesso/]) {
+      expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
+    }
+  });
+
+  it("mantém as ações para admin", async () => {
+    mockWorkspace.role = "admin";
+    renderMembers("/pes/usuarios/membros");
+    await screen.findByText("Gestor Completo");
+    expect(screen.getByRole("button", { name: "Novo Usuário" })).toBeInTheDocument();
   });
 });

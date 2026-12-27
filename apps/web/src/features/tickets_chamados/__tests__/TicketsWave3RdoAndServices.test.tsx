@@ -16,7 +16,7 @@ const mockWs = {
   name: "Workspace Wave 3",
   slug: "ws-wave-3",
   owner_id: "u-1",
-  role: "owner" as const,
+  role: "owner" as "owner" | "viewer",
   created_at: "2026-12-01T00:00:00Z",
 };
 
@@ -389,9 +389,23 @@ function makeRdoReport(isPublic: boolean): TicketsRdoReportResponse {
 describe("Tickets Onda 3 — Timeline, Serviços LPU, RDO, Acionamentos e Rota Pública", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+    mockWs.role = "owner";
     mockPathname = "/tkt/chamados";
     mockSegments = ["tkt", "chamados"];
     mockNavigate.mockClear();
+  });
+
+  it("esconde do Leitor as ações de escrita e mantém a consulta", async () => {
+    mockWs.role = "viewer";
+    vi.spyOn(ticketsApi, "getBootstrap").mockResolvedValue(makeBootstrap());
+    render(<TicketsChamadosView />);
+
+    const [rowMenu] = await screen.findAllByRole("button", { name: "Ações do registro" });
+    expect(screen.queryByRole("button", { name: "Novo Chamado" })).not.toBeInTheDocument();
+    fireEvent.click(rowMenu);
+    expect(await screen.findByText("Linha do Tempo & Eventos")).toBeInTheDocument();
+    expect(screen.queryByText("Editar Chamado")).not.toBeInTheDocument();
+    expect(screen.queryByText("Excluir Chamado")).not.toBeInTheDocument();
   });
 
   it("exibe abas Chat/Timeline (badge Interno + Classificação), Serviços LPU (auto-preenchimento) e RDO em TicketsChamadosView", async () => {

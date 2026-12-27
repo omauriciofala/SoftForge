@@ -54,6 +54,8 @@ import { CloudTierIcon, storageThumbUrl } from "@/features/storage/CloudTierIcon
 export function TicketsChamadosView() {
   const { activeWorkspace } = useWorkspaces();
   const workspaceId = activeWorkspace?.id;
+  // Mesma regra da API: criar, editar e excluir exigem papel mínimo "member".
+  const canWrite = activeWorkspace?.role !== "viewer";
 
   const [data, setData] = useState<TicketsBootstrapResponse | null>(null);
   const [loading, setLoading] = useState(false);
@@ -605,10 +607,12 @@ export function TicketsChamadosView() {
               <IconRefresh size={16} className={loading ? "animate-spin" : ""} />
               <span>Atualizar</span>
             </Button>
-            <Button type="button" size="sm" onClick={openCreateModal} className="h-9 gap-1.5">
-              <IconPlus size={16} />
-              <span>Novo Chamado</span>
-            </Button>
+            {canWrite && (
+              <Button type="button" size="sm" onClick={openCreateModal} className="h-9 gap-1.5">
+                <IconPlus size={16} />
+                <span>Novo Chamado</span>
+              </Button>
+            )}
           </div>
         }
       />
@@ -767,38 +771,42 @@ export function TicketsChamadosView() {
                         >
                           RDO / RFO & Anexos
                         </ActionMenuItem>
-                        <ActionMenuItem
-                          icon={<IconEdit size={14} />}
-                          onClick={() => openEditModal(item)}
-                        >
-                          Editar Chamado
-                        </ActionMenuItem>
-                        <ActionMenuItem
-                          icon={<IconTruckDelivery size={14} />}
-                          onClick={() => void handleQuickDispatchOccur(item)}
-                        >
-                          Despachar Acionamento de Campo
-                        </ActionMenuItem>
-                        <ActionMenuItem
-                          icon={<IconListCheck size={14} />}
-                          onClick={() => void handleQuickCreateTask(item)}
-                        >
-                          Criar Tarefa de BackOffice
-                        </ActionMenuItem>
-                        <ActionMenuItem
-                          icon={<IconCheck size={14} />}
-                          onClick={() => void handleQuickResolve(item)}
-                        >
-                          Marcar como Resolvido
-                        </ActionMenuItem>
-                        <ActionMenuDivider />
-                        <ActionMenuItem
-                          icon={<IconTrash size={14} />}
-                          variant="danger"
-                          onClick={() => void handleDeleteTicket(item)}
-                        >
-                          Excluir Chamado
-                        </ActionMenuItem>
+                        {canWrite && (
+                          <>
+                            <ActionMenuItem
+                              icon={<IconEdit size={14} />}
+                              onClick={() => openEditModal(item)}
+                            >
+                              Editar Chamado
+                            </ActionMenuItem>
+                            <ActionMenuItem
+                              icon={<IconTruckDelivery size={14} />}
+                              onClick={() => void handleQuickDispatchOccur(item)}
+                            >
+                              Despachar Acionamento de Campo
+                            </ActionMenuItem>
+                            <ActionMenuItem
+                              icon={<IconListCheck size={14} />}
+                              onClick={() => void handleQuickCreateTask(item)}
+                            >
+                              Criar Tarefa de BackOffice
+                            </ActionMenuItem>
+                            <ActionMenuItem
+                              icon={<IconCheck size={14} />}
+                              onClick={() => void handleQuickResolve(item)}
+                            >
+                              Marcar como Resolvido
+                            </ActionMenuItem>
+                            <ActionMenuDivider />
+                            <ActionMenuItem
+                              icon={<IconTrash size={14} />}
+                              variant="danger"
+                              onClick={() => void handleDeleteTicket(item)}
+                            >
+                              Excluir Chamado
+                            </ActionMenuItem>
+                          </>
+                        )}
                       </ActionMenu>
                     </td>
                     <td className="px-3 py-2.5 font-mono font-semibold text-foreground whitespace-nowrap">

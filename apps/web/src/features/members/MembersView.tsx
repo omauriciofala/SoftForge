@@ -1034,6 +1034,8 @@ export const MembersView: React.FC = () => {
   }, [allCatalogSlices, matrixAppFilter, matrixSearch]);
 
   const isCurrentOperatorOwner = activeWorkspace?.role === "owner";
+  // Mesma regra da API: gerir usuários, convites e papéis exige papel mínimo "admin".
+  const canManageUsers = isCurrentOperatorOwner || activeWorkspace?.role === "admin";
 
   return (
     <div className="space-y-6">
@@ -1065,7 +1067,7 @@ export const MembersView: React.FC = () => {
           <ListingHeader
             title="Usuários do Sistema"
             subtitle="Provisione acessos por Pessoas, senhas e papéis RBAC."
-            primaryActionLabel="Novo Usuário"
+            primaryActionLabel={canManageUsers ? "Novo Usuário" : undefined}
             primaryActionIcon={<IconUserPlus size={15} stroke={2} />}
             onPrimaryAction={() => {
               if (!showAddMemberCard && availablePersonOptions.length === 0) {
@@ -1589,35 +1591,39 @@ export const MembersView: React.FC = () => {
                     >
                       <td className="w-12 py-2.5 px-3 text-center">
                         <ActionMenu title={`Ações para ${m.full_name || m.email}`}>
-                          <ActionMenuItem
-                            icon={<IconEdit size={14} />}
-                            label="Alterar Papel / Cargo"
-                            disabled={isOwnerMember}
-                            onClick={() => {
-                              setEditingMember(m);
-                              setEditingMemberRoleKey(m.custom_role_key || m.role);
-                              setEditingMemberAccessScope(
-                                m.role !== "owner" && m.allowed_modules?.includes("carroz")
-                                  ? "carroz"
-                                  : "full"
-                              );
-                            }}
-                          />
-                          <ActionMenuItem
-                            icon={<IconKey size={14} />}
-                            label="Redefinir Senha de Acesso"
-                            disabled={!canResetThisPassword}
-                            onClick={() => {
-                              setResetPasswordMember(m);
-                              setNewPasswordInput(generateSecurePassword());
-                            }}
-                          />
-                          {m.access_suspended && (
-                            <ActionMenuItem
-                              icon={<IconUserCheck size={14} />}
-                              label="Reativar Acesso da Pessoa"
-                              onClick={() => handleReactivatePersonAccess(m)}
-                            />
+                          {canManageUsers && (
+                            <>
+                              <ActionMenuItem
+                                icon={<IconEdit size={14} />}
+                                label="Alterar Papel / Cargo"
+                                disabled={isOwnerMember}
+                                onClick={() => {
+                                  setEditingMember(m);
+                                  setEditingMemberRoleKey(m.custom_role_key || m.role);
+                                  setEditingMemberAccessScope(
+                                    m.role !== "owner" && m.allowed_modules?.includes("carroz")
+                                      ? "carroz"
+                                      : "full"
+                                  );
+                                }}
+                              />
+                              <ActionMenuItem
+                                icon={<IconKey size={14} />}
+                                label="Redefinir Senha de Acesso"
+                                disabled={!canResetThisPassword}
+                                onClick={() => {
+                                  setResetPasswordMember(m);
+                                  setNewPasswordInput(generateSecurePassword());
+                                }}
+                              />
+                              {m.access_suspended && (
+                                <ActionMenuItem
+                                  icon={<IconUserCheck size={14} />}
+                                  label="Reativar Acesso da Pessoa"
+                                  onClick={() => handleReactivatePersonAccess(m)}
+                                />
+                              )}
+                            </>
                           )}
                           <ActionMenuItem
                             icon={m.person_id ? <IconExternalLink size={14} /> : <IconUsers size={14} />}
@@ -1637,14 +1643,18 @@ export const MembersView: React.FC = () => {
                             }
                             onClick={() => handleCopyText(m.email, m.id)}
                           />
-                          <ActionMenuSeparator />
-                          <ActionMenuItem
-                            icon={<IconTrash size={14} />}
-                            label="Revogar Acesso de Usuário"
-                            variant="danger"
-                            disabled={isOwnerMember}
-                            onClick={() => handleRemoveMember(m)}
-                          />
+                          {canManageUsers && (
+                            <>
+                              <ActionMenuSeparator />
+                              <ActionMenuItem
+                                icon={<IconTrash size={14} />}
+                                label="Revogar Acesso de Usuário"
+                                variant="danger"
+                                disabled={isOwnerMember}
+                                onClick={() => handleRemoveMember(m)}
+                              />
+                            </>
+                          )}
                         </ActionMenu>
                       </td>
                       <td className="py-2.5 px-4">
@@ -1721,7 +1731,7 @@ export const MembersView: React.FC = () => {
               <EmptyState
                 title="Nenhum usuário encontrado para este filtro"
                 description="Limpe a busca ou crie um novo usuário a partir do cadastro de Pessoas."
-                actionLabel="Novo Usuário"
+                actionLabel={canManageUsers ? "Novo Usuário" : undefined}
                 onAction={() => setShowAddMemberCard(true)}
               />
             )}
@@ -1737,7 +1747,7 @@ export const MembersView: React.FC = () => {
           <ListingHeader
             title="Convites Pendentes"
             subtitle="Tokens de adesão de 7 dias vinculados a Pessoas."
-            primaryActionLabel="Novo Convite"
+            primaryActionLabel={canManageUsers ? "Novo Convite" : undefined}
             primaryActionIcon={<IconMail size={15} stroke={2} />}
             onPrimaryAction={() => setShowInviteForm((v) => !v)}
             actions={
@@ -1982,7 +1992,7 @@ export const MembersView: React.FC = () => {
               <EmptyState
                 title="Nenhum convite pendente no momento"
                 description="Envie um novo convite por e-mail ou crie acesso imediato na aba Usuários Ativos."
-                actionLabel="Emitir Novo Convite"
+                actionLabel={canManageUsers ? "Emitir Novo Convite" : undefined}
                 onAction={() => setShowInviteForm(true)}
               />
             )}
@@ -1998,7 +2008,7 @@ export const MembersView: React.FC = () => {
           <ListingHeader
             title="Papéis & Cargos (RBAC)"
             subtitle="Papéis nativos e criação de cargos customizados por Workspace."
-            primaryActionLabel="Novo Papel Customizado"
+            primaryActionLabel={canManageUsers ? "Novo Papel Customizado" : undefined}
             primaryActionIcon={<IconPlus size={15} stroke={2} />}
             onPrimaryAction={openCreateRoleForm}
           />
@@ -2232,7 +2242,7 @@ export const MembersView: React.FC = () => {
               <EmptyState
                 title="Nenhum papel encontrado para este filtro"
                 description="Crie um papel customizado para definir permissões sob medida por área."
-                actionLabel="Novo Papel Customizado"
+                actionLabel={canManageUsers ? "Novo Papel Customizado" : undefined}
                 onAction={openCreateRoleForm}
               />
             )}
