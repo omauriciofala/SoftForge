@@ -5,7 +5,6 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 ENV_FILE="${REPO_ROOT}/.env.sandbox"
 ENV_EXAMPLE="${REPO_ROOT}/.env.sandbox.example"
-LIMITS_SCRIPT="/home/mol/Dev/CoreDebian/scripts/host/apply-container-limits.sh"
 
 usage() {
   cat << 'EOF'
@@ -134,10 +133,6 @@ cmd_up() {
 
   echo "[sandbox] Subindo stack local isolada (projeto 'softforge-sandbox')..."
   (cd "${REPO_ROOT}" && compose_cmd "${profile_args[@]}" up -d --build)
-
-  if [[ -x "${LIMITS_SCRIPT}" ]]; then
-    "${LIMITS_SCRIPT}" >/dev/null 2>&1 || true
-  fi
 
   ensure_test_database
 

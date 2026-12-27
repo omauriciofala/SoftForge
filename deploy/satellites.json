@@ -3,7 +3,6 @@
     {
       "slug": "carroz",
       "domain": "carroz.redepronta.com",
-      "dev_path": "/var/www/dev2-carroz.redepronta.com",
       "prod_path": "/var/www/carroz.redepronta.com",
       "verify_cmd": "npm run typecheck && npm run lint && npm test && npm run build",
       "health_url": "https://carroz.redepronta.com/",
@@ -31,7 +30,6 @@
     {
       "slug": "valedasmesas-site",
       "domain": "valedasmesas.com",
-      "dev_path": "/var/www/dev2.valedasmesas.com",
       "prod_path": "/var/www/valedasmesas.com",
       "verify_cmd": "npm run typecheck && npm run build",
       "health_url": "https://valedasmesas.com/",
@@ -59,7 +57,6 @@
     {
       "slug": "valedasmesas-app",
       "domain": "app.valedasmesas.com",
-      "dev_path": "/var/www/dev2.app.valedasmesas.com",
       "prod_path": "/var/www/app.valedasmesas.com",
       "verify_cmd": "npm run typecheck && npm run build",
       "health_url": "https://valedasmesas.com/login",
@@ -87,7 +84,6 @@
     {
       "slug": "conversa",
       "domain": "conversa.redepronta.com",
-      "dev_path": "/var/www/dev2-conversa.redepronta.com",
       "prod_path": "/var/www/conversa.redepronta.com",
       "verify_cmd": "npm run typecheck && npm run lint && npm test && npm run build",
       "health_url": "https://conversa.redepronta.com/",
@@ -117,7 +113,6 @@
     {
       "slug": "rdo",
       "domain": "rdo.redepronta.com",
-      "dev_path": "/var/www/dev2-rdo.redepronta.com",
       "prod_path": "/var/www/rdo.redepronta.com",
       "verify_cmd": "npm run typecheck && npm run lint && npm test && npm run build",
       "health_url": "https://rdo.redepronta.com/",

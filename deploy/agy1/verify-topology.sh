@@ -16,7 +16,7 @@ fail() {
   FAILURES=$((FAILURES + 1))
 }
 
-echo "=== Validação da Topologia Sanitizada (Standalone + Sandbox + Staging + Prod) ==="
+echo "=== Validação da Topologia Sanitizada (Standalone + Sandbox + Prod) ==="
 
 REQUIRED_FILES=(
   "docker-compose.yml"
@@ -28,11 +28,7 @@ REQUIRED_FILES=(
   "docker/dev.sh"
   "tools/scripts/seed_sandbox.py"
   "deploy/agy1/docker-compose.agy1.prod.example.yml"
-  "deploy/agy1/docker-compose.agy1.staging.example.yml"
-  "deploy/agy1/staging-env.sh"
-  "deploy/agy1/dev-env.sh"
   "deploy/agy1/sf-site.example.yml"
-  "deploy/agy1/verify-data-isolation.sh"
   "deploy/agy1/README.md"
 )
 
@@ -140,7 +136,7 @@ else
   fail "docker compose config falhou para o Sandbox"
 fi
 
-# 1c. Validar templates agy1 (prod e staging)
+# 1c. Validar templates agy1 (prod)
 validate_compose_template() {
   local env_label="$1"
   local override_file="$2"
@@ -165,7 +161,7 @@ validate_compose_template() {
     return
   fi
 
-  local rendered_default_json rendered_web rendered_local_data
+  local rendered_default_json rendered_web
   rendered_default_json="$(ENV_FILE="${env_file}" docker compose --env-file "${env_file}" -f docker-compose.yml -f "${override_file}" config --format json)"
   rendered_web="$(ENV_FILE="${env_file}" docker compose --env-file "${env_file}" -f docker-compose.yml -f "${override_file}" --profile web config)"
 
@@ -223,52 +219,18 @@ pg_nets = set(((services.get("postgres") or {}).get("networks") or {}).keys())
 redis_svc = services.get("redis") or {}
 redis_nets = set((redis_svc.get("networks") or {}).keys())
 
-if env_label == "prod":
-    if (services.get("postgres") or {}).get("container_name") != "softforge-prod-postgres":
-        print("postgres ausente ou mal nomeado no perfil padrão de prod", file=sys.stderr)
-        sys.exit(1)
-    if redis_svc.get("container_name") != "softforge-prod-redis":
-        print("redis ausente ou mal nomeado no perfil padrão de prod", file=sys.stderr)
-        sys.exit(1)
-    if "softforge-data" not in pg_nets:
-        print("softforge-prod-postgres deve participar de softforge-data", file=sys.stderr)
-        sys.exit(1)
-    if "softforge-data" in redis_nets:
-        print("softforge-prod-redis NÃO deve participar de softforge-data (isolamento físico N2B-B5Q)", file=sys.stderr)
-        sys.exit(1)
-else:
-    if (services.get("worker") or {}).get("build", {}).get("target") != "prod":
-        print("worker em staging deve usar target prod", file=sys.stderr)
-        sys.exit(1)
-    if "/app/web_dist" not in vol_targets:
-        print("Staging prod-spa deve montar ./apps/web/dist:/app/web_dist:ro (ADR-0024)", file=sys.stderr)
-        sys.exit(1)
-    if "/app" in vol_targets:
-        print("Staging prod-spa NÃO deve fazer bind mount de código em /app", file=sys.stderr)
-        sys.exit(1)
-    actual_repo_root = api_env.get("REPO_ROOT")
-    if str(actual_repo_root or "") != "/var/repo/dev2-sf.redepronta.com":
-        print(f"REPO_ROOT inesperado em staging: {actual_repo_root!r}", file=sys.stderr)
-        sys.exit(1)
-    if "/var/repo" in vol_sources:
-        print("Staging NÃO deve montar /var/repo raiz inteiro", file=sys.stderr)
-        sys.exit(1)
-    if "/var/repo/dev2-sf.redepronta.com" not in vol_sources:
-        print("Staging deve montar apenas /var/repo/dev2-sf.redepronta.com escopado", file=sys.stderr)
-        sys.exit(1)
-    if "postgres" in services:
-        print("softforge-dev-postgres vazou para o perfil padrão de staging", file=sys.stderr)
-        sys.exit(1)
-    if redis_svc.get("container_name") != "softforge-dev-redis":
-        print("softforge-dev-redis dedicado deve estar ativo no perfil padrão de staging", file=sys.stderr)
-        sys.exit(1)
-    if "softforge-data" in redis_nets:
-        print("softforge-dev-redis NÃO deve conectar em softforge-data", file=sys.stderr)
-        sys.exit(1)
-    for app_svc in ("api", "worker", "whatsapp-gateway"):
-        if "softforge-data" not in set(((services.get(app_svc) or {}).get("networks") or {}).keys()):
-            print(f"{app_svc} em staging deve conectar em softforge-data", file=sys.stderr)
-            sys.exit(1)
+if (services.get("postgres") or {}).get("container_name") != "softforge-prod-postgres":
+    print("postgres ausente ou mal nomeado no perfil padrão de prod", file=sys.stderr)
+    sys.exit(1)
+if redis_svc.get("container_name") != "softforge-prod-redis":
+    print("redis ausente ou mal nomeado no perfil padrão de prod", file=sys.stderr)
+    sys.exit(1)
+if "softforge-data" not in pg_nets:
+    print("softforge-prod-postgres deve participar de softforge-data", file=sys.stderr)
+    sys.exit(1)
+if "softforge-data" in redis_nets:
+    print("softforge-prod-redis NÃO deve participar de softforge-data (isolamento físico N2B-B5Q)", file=sys.stderr)
+    sys.exit(1)
 ' "${env_label}" "${expected_port}" "${expected_target}" "${expected_uploads}" "${web_container}"; then
     pass "Estrutura renderizada de ${env_label} conforme ADR-0016/ADR-0017/N2B-B5Q/HT8-Q3E"
   else
@@ -280,16 +242,6 @@ else:
   else
     fail "Perfil opcional --profile web não expôs ${web_container}"
   fi
-
-  if [[ "${env_label}" == "dev" ]]; then
-    rendered_local_data="$(ENV_FILE="${env_file}" docker compose --env-file "${env_file}" -f docker-compose.yml -f "${override_file}" --profile local-data config)"
-    if printf '%s\n' "${rendered_local_data}" | grep -q "container_name: softforge-dev-postgres" && \
-       printf '%s\n' "${rendered_local_data}" | grep -q "container_name: softforge-dev-redis"; then
-      pass "Perfil opcional --profile local-data preserva rollback de Postgres local em staging (e mantém softforge-dev-redis)"
-    else
-      fail "Perfil opcional --profile local-data não expôs softforge-dev-postgres/redis"
-    fi
-  fi
 }
 
 validate_compose_template \
@@ -299,14 +251,6 @@ validate_compose_template \
   "3010" \
   "prod-spa" \
   "/var/repo/sf.redepronta.com/uploads"
-
-validate_compose_template \
-  "dev" \
-  "deploy/agy1/docker-compose.agy1.staging.example.yml" \
-  ".env.prod.example" \
-  "3011" \
-  "prod-spa" \
-  "/var/repo/dev2-sf.redepronta.com/uploads"
 
 # 2. Garantir que arquivos reais com segredos ficam ignorados e fora do índice Git
 for secret_file in ".env" ".env.prod" ".env.sandbox" "docker-compose.agy1.yml"; do
@@ -331,7 +275,6 @@ from pathlib import Path
 
 templates = [
     Path("deploy/agy1/docker-compose.agy1.prod.example.yml"),
-    Path("deploy/agy1/docker-compose.agy1.staging.example.yml"),
     Path("deploy/agy1/sf-site.example.yml"),
     Path("docker/compose.dev.yml"),
     Path(".env.sandbox.example"),
@@ -369,11 +312,11 @@ traefik_lines = [
 ]
 traefik_text = "\n".join(traefik_lines)
 
-for expected_url in ("http://softforge-prod-api:8000", "http://softforge-dev-api:8000"):
+for expected_url in ("http://softforge-prod-api:8000",):
     if expected_url not in traefik_text:
         errors.append(f"deploy/agy1/sf-site.example.yml: URL esperada ausente ({expected_url})")
 
-for forbidden in ("nginx", "caddy", "softforge-prod-web", "softforge-dev-web", ":3010", ":3011", ":3012"):
+for forbidden in ("nginx", "caddy", "softforge-prod-web", ":3010", ":3011", ":3012"):
     if forbidden.lower() in traefik_text.lower():
         errors.append(f"deploy/agy1/sf-site.example.yml: referência proibida '{forbidden}' em regra/serviço")
 
@@ -393,4 +336,4 @@ if (( FAILURES > 0 )); then
   exit 1
 fi
 
-echo "=== SUCESSO: topologia sanitizada (sandbox + staging + prod) validada ==="
+echo "=== SUCESSO: topologia sanitizada (sandbox + prod) validada ==="

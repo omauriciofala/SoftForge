@@ -14,17 +14,18 @@ x-app-env: &app-env
   REDIS_URL: redis://${REDIS_HOST:-redis}:${REDIS_PORT:-6379}/${REDIS_DB:-0}
   WHATSAPP_GATEWAY_URL: http://whatsapp-gateway:8085
   WHATSAPP_WEBHOOK_SECRET: ${WHATSAPP_WEBHOOK_SECRET:-whatsapp-webhook-secret-dev}
+  OAUTH_ALLOWED_RETURN_HOSTS: ${OAUTH_ALLOWED_RETURN_HOSTS:-}
   STORAGE_BACKEND: ${STORAGE_BACKEND:-local}
   STORAGE_HOST_PATH: ${STORAGE_HOST_PATH:-}
   STORAGE_CLOUD_ENABLED: ${STORAGE_CLOUD_ENABLED:-false}
   STORAGE_CLOUD_PROVIDER: ${STORAGE_CLOUD_PROVIDER:-rclone_gdrive}
-  STORAGE_CLOUD_RCLONE_RC_URL: ${STORAGE_CLOUD_RCLONE_RC_URL:-http://172.18.0.1:9130}
+  STORAGE_CLOUD_RCLONE_RC_URL: ${STORAGE_CLOUD_RCLONE_RC_URL:-http://host.docker.internal:9130}
   STORAGE_CLOUD_RCLONE_RC_USER: ${STORAGE_CLOUD_RCLONE_RC_USER:-}
   STORAGE_CLOUD_RCLONE_RC_PASS: ${STORAGE_CLOUD_RCLONE_RC_PASS:-}
-  STORAGE_CLOUD_REMOTE_BASE: ${STORAGE_CLOUD_REMOTE_BASE:-gdrive_agentico:SoftForge/Arquivos-Dev}
+  STORAGE_CLOUD_REMOTE_BASE: ${STORAGE_CLOUD_REMOTE_BASE:-gdrive:SoftForge/Arquivos}
   STORAGE_CLOUD_RETENTION_DAYS: ${STORAGE_CLOUD_RETENTION_DAYS:-60}
   REPO_ROOT: ${REPO_ROOT:-/var/repo}
-  STALWART_BASE_URL: ${STALWART_BASE_URL:-http://172.18.0.1:18080}
+  STALWART_BASE_URL: ${STALWART_BASE_URL:-http://host.docker.internal:18080}
   STALWART_ADMIN_USER: ${STALWART_ADMIN_USER:-}
   STALWART_ADMIN_PASSWORD: ${STALWART_ADMIN_PASSWORD:-}
 
@@ -70,6 +71,8 @@ services:
     restart: unless-stopped
     command: ["arq", "src.core.queue.worker.WorkerSettings"]
     environment: *app-env
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     depends_on:
       postgres:
         condition: service_healthy
@@ -86,6 +89,8 @@ services:
     ports:
       - "8000:8000"
     environment: *app-env
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     volumes:
       - ./apps/api:/app
       - ./themes:/app/themes:ro

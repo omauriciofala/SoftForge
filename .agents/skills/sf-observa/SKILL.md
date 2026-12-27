@@ -17,7 +17,7 @@ Skill que materializa o comando **`/sf-observa`**: rotina manual (sob demanda) d
 
 ## Critério de Monitoramento de Logs (O que Observar)
 
-Ordem de varredura — **produção primeiro, dev em seguida**:
+Ordem de varredura — **produção primeiro, guardrails em seguida**:
 
 ### 1. Produção (Uso Real)
 - **Containers** `softforge-prod-*` (api/web/worker/whatsapp-gateway): status `healthy`/`unhealthy`; retirar `docker logs --tail`.
@@ -26,8 +26,7 @@ Ordem de varredura — **produção primeiro, dev em seguida**:
 - **Erros de API (5xx)** e picos de `ERROR`/`WARNING` nos logs de prod.
 - **Fila (worker):** `j_failed`/`j_retried` sustentados > 0 = investigar (linhas do log `recording health: … j_failed=N`).
 
-### 2. Desenvolvimento
-- Containers `softforge-dev-*`: `unhealthy`, erros novos.
+### 2. Guardrails
 - **Guardrails:** `./tools/sf-cli/target/release/sf audit-design` e `python3 tools/scripts/verify.py` — se falharem, regressão estrutural.
 
 ### 3. Infra Adjacente (Checagem Leve)
@@ -54,7 +53,7 @@ Ordem de varredura — **produção primeiro, dev em seguida**:
 
 Formato mínimo do relatório (curto, PT-BR):
 1. **Produção** — healthcheck, incidentes recentes, erros/5xx, fila.
-2. **Desenvolvimento** — healthcheck dev, guardrails.
+2. **Guardrails** — `audit-design` e `verify.py`.
 3. **Prioridades sugeridas** — lista de 1-3 itens acionáveis com severidade.
 
 ---
@@ -65,7 +64,7 @@ Formato mínimo do relatório (curto, PT-BR):
    ```bash
    python3 tools/scripts/observador.py
    ```
-   Ele coleta ao vivo via Host Bridge o estado dos containers `softforge-prod-*` e `softforge-dev-*`, as métricas da fila do worker, os incidentes das últimas 24h do banco de Produção (`SystemIncident`) e o `sf audit-design`, persistindo automaticamente o relatório na tabela `observer_reports` (visível em `/auditoria/observador`).
+   Ele coleta ao vivo via Host Bridge o estado dos containers `softforge-prod-*`, as métricas da fila do worker, os incidentes das últimas 24h do banco de Produção (`SystemIncident`) e o `sf audit-design`, persistindo automaticamente o relatório na tabela `observer_reports` (visível em `/auditoria/observador`).
 2. Para cada container com indício (unhealthy/erro): `docker logs --tail <N>` e interpretar (não colar log inteiro no relatório — citar evidência curta).
 3. Consultar incidentes persistidos de negócio e erros 5xx.
 4. Rodar guardrails de dev (`python3 tools/scripts/verify.py`) quando pertinente.

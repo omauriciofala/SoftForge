@@ -2,8 +2,8 @@
 """Backfill idempotente de mídias históricas do WhatsApp (`whatsapp-media/`) para o Hub Único `stored_files` (ADR-0008).
 
 Execução recomendada dentro do container da API:
-  docker exec -i softforge-dev-api python - --dry-run < tools/scripts/backfill_whatsapp_media_to_storage.py
-  docker exec -i softforge-dev-api python - --cleanup-gateway-files < tools/scripts/backfill_whatsapp_media_to_storage.py
+  docker exec -i softforge-prod-api python - --dry-run < tools/scripts/backfill_whatsapp_media_to_storage.py
+  docker exec -i softforge-prod-api python - --cleanup-gateway-files < tools/scripts/backfill_whatsapp_media_to_storage.py
 """
 
 from __future__ import annotations

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Extrai estaticamente a especificação OpenAPI 3.1 da aplicação FastAPI (`apps/api/openapi.json`).
 
-Quando executado no host Debian `agy1` sem `.venv` local (PEP 668), delega automaticamente
-a geração do JSON ao container de desenvolvimento em execução (`softforge-dev-api` ou `<slug>-dev-api`).
+Quando executado no host Debian de produção sem `.venv` local (PEP 668), delega automaticamente
+a geração do JSON ao container de desenvolvimento em execução (`softforge-sandbox-api` ou `<slug>-sandbox-api`).
 """
 
 from __future__ import annotations
@@ -35,8 +35,8 @@ def _detect_dev_api_container(root_dir: Path) -> str | None:
             break
     slug = repo_name.split(".")[0].strip()
     if slug:
-        candidates.extend([f"{slug}-sandbox-api", f"{slug}-dev-api"])
-    for default_cname in ("softforge-sandbox-api", "softforge-dev-api"):
+        candidates.extend([f"{slug}-sandbox-api"])
+    for default_cname in ("softforge-sandbox-api",):
         if default_cname not in candidates:
             candidates.append(default_cname)
 

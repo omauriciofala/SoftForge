@@ -1,24 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-WITH_DEV=0
-for arg in "$@"; do
-  case "${arg}" in
-    --with-dev)
-      WITH_DEV=1
-      ;;
-    -h|--help)
-      echo "Uso: deploy/agy1/verify-edge.sh [--with-dev]"
-      exit 0
-      ;;
-    *)
-      echo "Argumento desconhecido: ${arg}" >&2
-      echo "Uso: deploy/agy1/verify-edge.sh [--with-dev]" >&2
-      exit 1
-      ;;
-  esac
-done
-
 FAILURES=0
 
 check_https_no_proxy() {
@@ -66,7 +48,7 @@ check_health_no_proxy() {
   echo "[OK] ${url} -> HTTP 200 (sem server: nginx/caddy)"
 }
 
-echo "=== Verificação da Borda Traefik (modo: $([[ "${WITH_DEV}" -eq 1 ]] && echo 'with-dev' || echo 'padrao-dev-parado')) ==="
+echo "=== Verificação da Borda Traefik ==="
 
 PROD_HOSTS=(
   "sf.redepronta.com"
@@ -106,38 +88,7 @@ else
   FAILURES=$((FAILURES + 1))
 fi
 
-if [[ "${WITH_DEV}" -eq 1 ]]; then
-  DEV_HOSTS=(
-    "dev2-sf.redepronta.com"
-    "dev2-sf.agy1.redepronta.com"
-    "dev2-skills.redepronta.com"
-    "dev2-skills.agy1.redepronta.com"
-    "dev2-docs.redepronta.com"
-    "dev2-docs.agy1.redepronta.com"
-  )
-  OPTIONAL_DEV_DNS_HOSTS=()
-  for host in "${DEV_HOSTS[@]}"; do
-    check_https_no_proxy "https://${host}/"
-  done
-  for host in "${OPTIONAL_DEV_DNS_HOSTS[@]}"; do
-    if getent ahosts "${host}" >/dev/null 2>&1; then
-      check_https_no_proxy "https://${host}/"
-    else
-      echo "[AVISO] DNS ainda não propagado para ${host} (criar registro A -> <PUBLIC_IPV4> na Cloudflare)"
-    fi
-  done
-  check_health_no_proxy "https://dev2-sf.redepronta.com/health"
-else
-  running_dev="$(docker ps --filter 'name=^/softforge-dev-' --format '{{.Names}}' || true)"
-  if [[ -z "${running_dev}" ]]; then
-    echo "[OK] Zero containers softforge-dev-* rodando"
-  else
-    echo "[FAIL] Containers softforge-dev-* ainda em execução:" >&2
-    printf '%s\n' "${running_dev}" >&2
-    FAILURES=$((FAILURES + 1))
-  fi
-
-  unused_dangling="$(python3 - << 'PY'
+unused_dangling="$(python3 - << 'PY'
 import subprocess
 
 cids = [
@@ -165,15 +116,15 @@ unused = [img for img in dangling if img not in used]
 print("\n".join(unused))
 PY
 )"
-  if [[ -z "${unused_dangling}" ]]; then
-    echo "[OK] Zero imagens dangling não utilizadas (0 órfãs)"
-  else
-    echo "[FAIL] Imagens dangling não utilizadas detectadas:" >&2
-    printf '%s\n' "${unused_dangling}" >&2
-    FAILURES=$((FAILURES + 1))
-  fi
+if [[ -z "${unused_dangling}" ]]; then
+  echo "[OK] Zero imagens dangling não utilizadas (0 órfãs)"
+else
+  echo "[FAIL] Imagens dangling não utilizadas detectadas:" >&2
+  printf '%s\n' "${unused_dangling}" >&2
+  FAILURES=$((FAILURES + 1))
+fi
 
-  build_cache_mb="$(python3 - << 'PY'
+build_cache_mb="$(python3 - << 'PY'
 import re, subprocess
 
 res = subprocess.run(
@@ -209,20 +160,19 @@ factors = {
 print(f"{val * factors[unit]:.2f}")
 PY
 )"
-  if python3 -c "import sys; sys.exit(0 if float('${build_cache_mb}') <= 100.0 else 1)"; then
-    echo "[OK] Build cache Docker: ${build_cache_mb} MB (<= 100 MB)"
-  else
-    echo "[FAIL] Build cache Docker acima de 100 MB: ${build_cache_mb} MB" >&2
-    FAILURES=$((FAILURES + 1))
-  fi
+if python3 -c "import sys; sys.exit(0 if float('${build_cache_mb}') <= 100.0 else 1)"; then
+  echo "[OK] Build cache Docker: ${build_cache_mb} MB (<= 100 MB)"
+else
+  echo "[FAIL] Build cache Docker acima de 100 MB: ${build_cache_mb} MB" >&2
+  FAILURES=$((FAILURES + 1))
+fi
 
-  avail_mb="$(df -BM --output=avail / | tail -n1 | tr -dc '0-9')"
-  if (( avail_mb >= 23552 )); then
-    echo "[OK] Espaço livre em /: ${avail_mb} MB (>= 23552 MB / 23 GiB)"
-  else
-    echo "[FAIL] Espaço livre em / insuficiente: ${avail_mb} MB (esperado >= 23552 MB)" >&2
-    FAILURES=$((FAILURES + 1))
-  fi
+avail_mb="$(df -BM --output=avail / | tail -n1 | tr -dc '0-9')"
+if (( avail_mb >= 23552 )); then
+  echo "[OK] Espaço livre em /: ${avail_mb} MB (>= 23552 MB / 23 GiB)"
+else
+  echo "[FAIL] Espaço livre em / insuficiente: ${avail_mb} MB (esperado >= 23552 MB)" >&2
+  FAILURES=$((FAILURES + 1))
 fi
 
 if (( FAILURES > 0 )); then

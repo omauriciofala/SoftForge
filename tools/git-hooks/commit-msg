@@ -17,11 +17,7 @@ def _active_tasks_dirs() -> list[Path]:
     env_dir = os.environ.get("SOFTFORGE_ACTIVE_TASKS_DIR", "").strip()
     if env_dir:
         return [Path(env_dir)]
-    dirs = [Path(f"/run/user/{os.getuid()}/softforge-active-tasks")]
-    fallback = Path("/run/user/1001/softforge-active-tasks")
-    if fallback not in dirs:
-        dirs.append(fallback)
-    return dirs
+    return [Path(f"/run/user/{os.getuid()}/softforge-active-tasks")]
 
 
 def _has_active_marker(code: str) -> bool:
@@ -41,11 +37,7 @@ def _is_in_progress_via_controller(repo_root: Path, code: str) -> bool:
     cli_script = repo_root / "tools" / "scripts" / "dev_tasks.py"
     if not cli_script.is_file():
         env_root = os.environ.get("SOFTFORGE_DEV_ROOT", "").strip()
-        candidates = (
-            [Path(env_root)]
-            if env_root
-            else [Path("/var/www/dev2-sf.redepronta.com"), Path("/var/www/dev-sf.redepronta.com")]
-        )
+        candidates = [Path(env_root)] if env_root else []
         for sf_root in candidates:
             cand = sf_root / "tools" / "scripts" / "dev_tasks.py"
             if cand.is_file():
@@ -89,7 +81,7 @@ def main(argv: list[str] | None = None) -> int:
     match = TASK_CODE_IN_MSG_RE.search(clean_msg)
     if not match:
         print(
-            "❌ [Camada 3 — Git Hook] Todo commit em dev-sf ou satélites SoftForge exige o código da tarefa "
+            "❌ [Camada 3 — Git Hook] Todo commit no SoftForge ou nos satélites exige o código da tarefa "
             "entre parênteses, ex.: feat(slice): resumo (XXX-XXX).",
             file=sys.stderr,
         )

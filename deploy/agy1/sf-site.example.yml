@@ -15,14 +15,6 @@ http:
       tls:
         certResolver: le
 
-    softforge-dev:
-      rule: "Host(`dev2-sf.redepronta.com`) || Host(`dev2-sf.agy1.redepronta.com`)"
-      entryPoints:
-        - websecure
-      service: softforge-dev-api
-      tls:
-        certResolver: le
-
     skills-prod:
       rule: "Host(`skills.redepronta.com`)"
       entryPoints:
@@ -36,22 +28,6 @@ http:
       entryPoints:
         - websecure
       service: softforge-prod-api
-      tls:
-        certResolver: le
-
-    skills-dev:
-      rule: "Host(`dev2-skills.redepronta.com`)"
-      entryPoints:
-        - websecure
-      service: softforge-dev-api
-      tls:
-        certResolver: le
-
-    skills-agy1-dev:
-      rule: "Host(`dev2-skills.agy1.redepronta.com`)"
-      entryPoints:
-        - websecure
-      service: softforge-dev-api
       tls:
         certResolver: le
 
@@ -71,29 +47,8 @@ http:
       tls:
         certResolver: le
 
-    docs-dev:
-      rule: "Host(`dev2-docs.redepronta.com`)"
-      entryPoints:
-        - websecure
-      service: softforge-dev-api
-      tls:
-        certResolver: le
-
-    docs-agy1-dev:
-      rule: "Host(`dev2-docs.agy1.redepronta.com`)"
-      entryPoints:
-        - websecure
-      service: softforge-dev-api
-      tls:
-        certResolver: le
-
   services:
     softforge-prod-api:
       loadBalancer:
         servers:
           - url: "http://softforge-prod-api:8000"
-
-    softforge-dev-api:
-      loadBalancer:
-        servers:
-          - url: "http://softforge-dev-api:8000"

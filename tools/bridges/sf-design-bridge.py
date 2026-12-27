@@ -3,7 +3,7 @@
 sf-design-bridge.py
 Daemon leve (100% stdlib Python 3) no host para executar mutações AST cirúrgicas,
 validação `typecheck`, build rápido `apps/web/dist` (~5s) e commits `ui(design):`
-exclusivamente em `/var/www/dev-sf.redepronta.com` via Unix Domain Socket.
+exclusivamente no clone de desenvolvimento, via Unix Domain Socket.
 
 Autenticação obrigatória via HMAC constante usando `SOFTFORGE_PTY_BRIDGE_TOKEN`.
 """
@@ -30,8 +30,8 @@ logging.basicConfig(
 )
 logger = logging.getLogger("sf-design-bridge")
 
-DEFAULT_SOCKET_PATH = "/home/mol/.cache/sf-design-bridge/design.sock"
-DEFAULT_DEV_REPO = "/var/www/dev2-sf.redepronta.com"
+DEFAULT_SOCKET_PATH = str(Path.home() / ".cache" / "sf-design-bridge" / "design.sock")
+DEFAULT_DEV_REPO = str(Path(__file__).resolve().parents[2])
 _SAFE_SUMMARY_RE = re.compile(r"[^\w\s.,:;()\-/áàâãéêíóôõúçÁÀÂÃÉÊÍÓÔÕÚÇ]+", re.UNICODE)
 
 _bg_state_lock = threading.Lock()
@@ -42,7 +42,7 @@ _bg_last_error = ""
 
 
 def _schedule_background_sync_and_build(repo_root: Path, *, run_build: bool = True) -> None:
-    """Dispara git push + vite build em worker único coalescido (nunca bloqueia o clique em Salvar)."""
+    """Dispara vite build em worker único coalescido (nunca bloqueia o clique em Salvar)."""
     global _bg_building, _bg_pending
 
     with _bg_state_lock:
@@ -58,13 +58,6 @@ def _schedule_background_sync_and_build(repo_root: Path, *, run_build: bool = Tr
         try:
             while True:
                 t0 = time.monotonic()
-                push_res = _run_cmd(["git", "push", "origin", "dev"], cwd=repo_root, timeout=45)
-                if push_res.returncode != 0:
-                    logger.warning(
-                        "Background git push origin dev falhou: %s",
-                        (push_res.stderr or push_res.stdout).strip()[:300],
-                    )
-
                 if need_build:
                     with _bg_build_exec_lock:
                         wb = _run_cmd(
@@ -82,7 +75,7 @@ def _schedule_background_sync_and_build(repo_root: Path, *, run_build: bool = Tr
                     else:
                         with _bg_state_lock:
                             _bg_last_error = ""
-                        logger.info("Background vite build + push concluídos em %.1fs", elapsed)
+                        logger.info("Background vite build concluído em %.1fs", elapsed)
 
                 with _bg_state_lock:
                     if _bg_pending:
@@ -108,10 +101,8 @@ def get_dev_repo_root() -> Path:
         or DEFAULT_DEV_REPO
     )
     resolved = Path(raw).resolve()
-    if not resolved.name.startswith(("dev-", "dev.", "dev2-", "dev2.")):
-        raise RuntimeError(
-            f"SEGURANÇA: sf-design-bridge recusa operar fora de um repositório dev/dev2 ({resolved})."
-        )
+    if (resolved / ".env.prod").exists():
+        raise RuntimeError(f"SEGURANÇA: sf-design-bridge recusa operar em uma pasta de produção ({resolved}).")
     return resolved
 
 
@@ -417,7 +408,7 @@ def handle_design_request(req: dict[str, Any], repo_root: Path | None = None) ->
                     rollback_files()
                     return applied
 
-                # 4. Git add + commit local síncrono (<100ms); push e vite build rodam em worker background coalescido
+                # 4. Git add + commit local síncrono (<100ms); o vite build roda em worker background coalescido
                 summary = _sanitize_summary(req.get("summary"), len(mutations))
                 commit_msg = f"ui(design): {summary}"
 
@@ -448,7 +439,7 @@ def handle_design_request(req: dict[str, Any], repo_root: Path | None = None) ->
                     "touched_files": touched_rel,
                     "diff": applied.get("diff", ""),
                     "pushed": False,
-                    "push_warning": "background_sync_and_build",
+                    "push_warning": "background_build",
                     "can_revert": True,
                 }
 

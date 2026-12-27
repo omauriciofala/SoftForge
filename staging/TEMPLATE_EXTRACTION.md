@@ -9,7 +9,7 @@
 ## 1. Identificação do Sistema Legado
 
 - **Nome do Projeto/Módulo:** `{SYSTEM_NAME}`
-- **Origem / Repositório Original:** (ex: `/var/www/<dominio>` ou `git@github.com:omauriciofala/...`)
+- **Origem / Repositório Original:** (ex: `/var/www/<dominio>` ou `git@github.com:<dono>/<repositorio>`)
 - **Stack Original do Legado:** (ex: PHP/Laravel + MariaDB, Flask/Python + SQLite, Express + MySQL)
 - **Acervo de Arquivos Legado (`/var/repo/`):** (ex: `/var/repo/<dominio>/`)
 - **Framework de UI Original:** (ex: Bootstrap, Blade, jQuery) — *Lembrete: Nenhum elemento de UI antigo será reaproveitado no SoftForge*.
@@ -111,7 +111,7 @@ Testes de integração em `apps/api/src/slices/{TARGET_SLICE}/tests/test_{TARGET
 
 Homologação de ETL (`staging/{SYSTEM_NAME}/etl_migrate.py`):
 - [ ] `python staging/{SYSTEM_NAME}/etl_migrate.py --dry-run` executado sem erros de integridade.
-- [ ] Contagem de registros migrados e vínculo de anexos em `/var/repo/` conferidos em `dev-*`.
+- [ ] Contagem de registros migrados e vínculo de anexos em `/var/repo/` conferidos no desenvolvimento.
 
 ---
 

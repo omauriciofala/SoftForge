@@ -113,94 +113,6 @@ def test_commit_msg_hook_enforcement(tmp_path: Path, monkeypatch) -> None:
     assert hook_mod.main([str(msg_file)]) == 0
 
 
-def test_safety_gate_layer2_enforcement(tmp_path: Path) -> None:
-    gate_script = Path("/home/mol/Dev/CoreDebian/scripts/agents/safety-gate.py")
-    if not gate_script.is_file():
-        return
-
-    empty_markers = tmp_path / "empty_markers"
-    empty_markers.mkdir(parents=True, exist_ok=True)
-    active_markers = tmp_path / "active_markers"
-    active_markers.mkdir(parents=True, exist_ok=True)
-    (active_markers / "K7M-9P2.json").write_text(json.dumps({"code": "K7M-9P2"}), encoding="utf-8")
-
-    def run_gate(payload: dict, markers_dir: Path) -> dict:
-        import os
-
-        env = os.environ.copy()
-        env["SOFTFORGE_ACTIVE_TASKS_DIR"] = str(markers_dir)
-        res = subprocess.run(
-            ["python3", str(gate_script)],
-            input=json.dumps(payload),
-            capture_output=True,
-            text=True,
-            env=env,
-        )
-        assert res.returncode == 0
-        return json.loads(res.stdout)
-
-    # 1. Bloqueia edição em dev-softforge sem marcador ativo
-    deny_dev = run_gate(
-        {
-            "toolCall": {
-                "name": "edit_file",
-                "args": {"Path": "/var/www/dev-sf.redepronta.com/AGENTS.md"},
-            }
-        },
-        empty_markers,
-    )
-    assert deny_dev["decision"] == "deny"
-
-    # 2. Permite edição em Obsidian mesmo sem marcador ativo (Momento 1)
-    allow_obs = run_gate(
-        {
-            "toolCall": {
-                "name": "write_file",
-                "args": {"Path": "/home/mol/Obsidian/Cerebro/5. Agêntico/Projetos/sf.redepronta.com/Planos/p.md"},
-            }
-        },
-        empty_markers,
-    )
-    assert allow_obs["decision"] == "allow"
-
-    # 3. Bloqueia edição em produção mesmo COM marcador ativo
-    deny_prod = run_gate(
-        {
-            "toolCall": {
-                "name": "edit_file",
-                "args": {"Path": "/var/www/sf.redepronta.com/AGENTS.md"},
-            }
-        },
-        active_markers,
-    )
-    assert deny_prod["decision"] == "deny"
-
-    # 4. Libera edição em dev-softforge quando marcador ativo existe
-    allow_dev = run_gate(
-        {
-            "toolCall": {
-                "name": "edit_file",
-                "args": {"Path": "/var/www/dev-sf.redepronta.com/AGENTS.md"},
-            }
-        },
-        active_markers,
-    )
-    assert allow_dev["decision"] == "allow"
-
-    # 5. Permite comando somente-leitura com 2>&1 sem falso positivo de redirecionamento
-    allow_readonly_shell = run_gate(
-        {
-            "cwd": "/var/www/dev-sf.redepronta.com",
-            "toolCall": {
-                "name": "run_command",
-                "args": {"CommandLine": "git log -n 2; echo '---'; ls 2>&1"},
-            },
-        },
-        empty_markers,
-    )
-    assert allow_readonly_shell["decision"] == "allow"
-
-
 def test_prod_mode_never_falls_back_to_dev_container(monkeypatch) -> None:
     monkeypatch.delenv("SOFTFORGE_API_CONTAINER", raising=False)
 
@@ -910,7 +822,9 @@ def test_sf_atualiza_prod_publica_da_master_sem_pasta_de_desenvolvimento(tmp_pat
         git(clone, "push", "-q", "origin", "v2.0")
         subprocess.run(["git", "clone", "-q", str(remoto), str(www / dominio)], check=True, capture_output=True, env=env)
         (www / dominio / ".git" / "info" / "exclude").write_text(".env.prod\n", encoding="utf-8")
-        (www / dominio / ".env.prod").write_text("APP_VERSION=2.0.5\n", encoding="utf-8")
+        (www / dominio / ".env.prod").write_text(
+            "APP_VERSION=2.0.5\nFRONTEND_URL=https://exemplo.test\nOAUTH_ALLOWED_RETURN_HOSTS=.exemplo.test\n", encoding="utf-8"
+        )
         trabalho[dominio] = clone
 
     def simular() -> subprocess.CompletedProcess[str]:
@@ -953,3 +867,26 @@ def test_sf_atualiza_prod_publica_da_master_sem_pasta_de_desenvolvimento(tmp_pat
     res = simular()
     assert res.returncode != 0
     assert "Nada foi publicado" in res.stderr
+
+
+def test_sf_atualiza_prod_requires_env_before_touching_production(tmp_path: Path) -> None:
+    """A publicação para antes de alterar a produção se faltar variável obrigatória no .env.prod."""
+    script = (ROOT_DIR / "scripts" / "sf-atualiza-prod.sh").read_text(encoding="utf-8")
+    start = script.index("check_prod_env_requirements() {")
+    function = script[start : script.index("\n}\n", start) + 3]
+    env_file = tmp_path / ".env.prod"
+
+    def run(content: str) -> subprocess.CompletedProcess[str]:
+        env_file.write_text(content, encoding="utf-8")
+        command = f'set -euo pipefail\n{function}\ncheck_prod_env_requirements "$1"'
+        return subprocess.run(["bash", "-c", command, "_", str(env_file)], capture_output=True, text=True)
+
+    assert "OAUTH_ALLOWED_RETURN_HOSTS" in run("STORAGE_CLOUD_ENABLED=false\n").stderr
+    cloud = run("FRONTEND_URL=https://sf.exemplo.com\nOAUTH_ALLOWED_RETURN_HOSTS=.exemplo.com\nSTORAGE_CLOUD_ENABLED=true\n")
+    assert cloud.returncode == 1
+    assert "STORAGE_CLOUD_RCLONE_RC_URL" in cloud.stderr
+    assert "STORAGE_CLOUD_REMOTE_BASE" in cloud.stderr
+    base = "FRONTEND_URL=https://sf.exemplo.com\nOAUTH_ALLOWED_RETURN_HOSTS=.exemplo.com\n"
+    assert "STALWART_BASE_URL" in run(base + "STALWART_ADMIN_PASSWORD=x\n").stderr
+    assert "SOFTFORGE_PTY_BRIDGE_HOST" in run(base + "SOFTFORGE_PTY_BRIDGE_TOKEN=x\n").stderr
+    assert run(base + "STALWART_ADMIN_PASSWORD=\n").returncode == 0

@@ -70,7 +70,7 @@
 4. **Multi-Tenancy (`workspace_id`) e RBAC:**
    - Todo recurso de negócio pertence a um `workspace_id` e exige `require_workspace_role(...)` nas rotas.
 5. **Acervo Persistente em `/var/repo/`:**
-   - Arquivos binários, uploads, sessões de WhatsApp e backups residem fora do código, em `/var/repo/<ambiente>-<dominio>/` (montado nos containers; caminhos do host no `AGENTS.local.md`).
+   - Arquivos binários, uploads, sessões de WhatsApp e backups residem fora do código, em `REPO_ROOT/<dominio>/`, por padrão `/var/repo/<dominio>/` (montado nos containers; caminhos do host no `AGENTS.local.md`).
 6. **Contrato de Banco (`Postgres + Alembic` em Runtime & Sandbox nos Testes):**
    - O runtime exige PostgreSQL + migrações Alembic (`create_all` é proibido fora de `TESTING=1`). O guardrail local (`verify.py`) executa a suíte de backend em PostgreSQL 16 + `pgvector` (`softforge_sandbox_test` provisionado por `docker/dev.sh up`), mantendo `--test-db sqlite` apenas como fallback explícito rápido.
 7. **App `Design` Multi-Sistema (`/d/sf-design` e `/d/suico-design`):**
