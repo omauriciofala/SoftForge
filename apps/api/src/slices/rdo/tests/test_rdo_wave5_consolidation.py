@@ -8,11 +8,10 @@ from httpx import AsyncClient
 from src.slices.terminal.service import DEFAULT_HOST_CWDS
 
 
-def test_terminal_default_host_cwds_points_to_dev2_rdo() -> None:
-    """Garante que o Terminal SoftForge aponta para /var/www/dev2-rdo.redepronta.com."""
+def test_terminal_default_host_cwds_have_no_dev_directories() -> None:
+    """O Terminal não oferece pastas de desenvolvimento: o servidor só tem produção."""
     paths = [path for path, _label in DEFAULT_HOST_CWDS]
-    assert "/var/www/dev2-rdo.redepronta.com" in paths
-    assert "/var/www/dev-rdo.redepronta.com" not in paths
+    assert not [path for path in paths if path.startswith("/var/www/dev")]
 
 
 @pytest.mark.asyncio

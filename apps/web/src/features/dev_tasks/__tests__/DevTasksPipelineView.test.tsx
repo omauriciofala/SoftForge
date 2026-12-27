@@ -315,6 +315,7 @@ describe("DevTasksView — Pipeline de 6 Estágios, Subtarefas e Homologação",
       workspace_id: "ws-1",
       project_id: null,
       title: "Corrigir falha SMTP",
+      project_dev_path: "/var/www/dev-sf.redepronta.com",
       instruction: "Reexecutar após ajuste",
       description: "Reexecutar após ajuste",
       plan_markdown: "## Plano\n- Corrigir",
@@ -1218,6 +1219,7 @@ describe("DevTasksView — Pipeline de 6 Estágios, Subtarefas e Homologação",
       workspace_id: "ws-1",
       project_id: null,
       title: "Executar com retomada",
+      project_dev_path: "/var/www/dev-sf.redepronta.com",
       instruction: "Executar",
       description: "Executar",
       plan_markdown: "## Plano",
@@ -1301,6 +1303,33 @@ describe("DevTasksView — Pipeline de 6 Estágios, Subtarefas e Homologação",
         expect.objectContaining({ agent_profile: "claude", resume_conversation: false })
       );
     });
+
+    // Sem pasta de desenvolvimento: avisa e não deixa confirmar; a captação do Carroz segue liberada
+    const withoutDir = { ...savedTask, project_dev_path: null };
+    rerender(
+      <ExecuteTaskModal
+        open={true}
+        workspaceId="ws-1"
+        task={withoutDir}
+        allTasks={[withoutDir]}
+        onClose={() => {}}
+        onExecuted={() => {}}
+      />
+    );
+    expect(await screen.findByText(/não tem pasta de desenvolvimento/i)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Confirmar" })).toBeDisabled();
+    const operational = { ...withoutDir, created_by_actor: "carroz:external_sources" };
+    rerender(
+      <ExecuteTaskModal
+        open={true}
+        workspaceId="ws-1"
+        task={operational}
+        allTasks={[operational]}
+        onClose={() => {}}
+        onExecuted={() => {}}
+      />
+    );
+    await waitFor(() => expect(screen.getByRole("button", { name: "Confirmar" })).toBeEnabled());
   });
 
   it("habilita <ColumnSelector /> em /ia/tarefas/todas com tableKey='dev-tasks' e ícone de raio em Ações mesmo com múltiplos filhos no DataTableCard", async () => {

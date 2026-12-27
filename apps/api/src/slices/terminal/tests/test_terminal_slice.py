@@ -178,11 +178,11 @@ async def test_terminal_snippets_crud(
     )
     assert res_list.status_code == 200
     snippets = res_list.json()["items"]
-    assert any(s["id"] == "builtin-sf-audit-design" and s["target_profile"] == "host_bash" for s in snippets)
+    assert any(s["id"] == "builtin-sf-dev-tasks" and s["target_profile"] == "host_bash" for s in snippets)
     assert any(s["id"] == "builtin-agy-grill-me" and s["target_profile"] == "agy" for s in snippets)
-    assert any(s["id"] == "builtin-claude-audit-fix" and s["target_profile"] == "claude" for s in snippets)
-    assert any(s["id"] == "builtin-codex-audit-fix" and s["target_profile"] == "codex" for s in snippets)
-    assert any(s["id"] == "builtin-opencode-audit-fix" and s["target_profile"] == "opencode" for s in snippets)
+    assert any(s["id"] == "builtin-claude-tarefas" and s["target_profile"] == "claude" for s in snippets)
+    assert any(s["id"] == "builtin-codex-tarefas" and s["target_profile"] == "codex" for s in snippets)
+    assert any(s["id"] == "builtin-opencode-tarefas" and s["target_profile"] == "opencode" for s in snippets)
     assert any(s["id"] == "builtin-opencode-mcp-list" and s["target_profile"] == "opencode" for s in snippets)
     assert any(s["id"] == "builtin-srv-codex-device-login" and s["target_profile"] == "host_bash" for s in snippets)
     assert any(s["id"] == "builtin-hermes-diagnostico" and s["target_profile"] == "hermes" for s in snippets)
@@ -225,10 +225,10 @@ async def test_terminal_snippets_crud(
     assert updated["auto_execute"] is False
 
     res_update_builtin = await client.put(
-        f"/api/v1/workspaces/{ws_id}/terminal/snippets/builtin-sf-verify",
+        f"/api/v1/workspaces/{ws_id}/terminal/snippets/builtin-git-status",
         headers=auth_headers,
         json={
-            "title": "Verificação Completa via Agy",
+            "title": "Git Status via Agy",
             "target_profile": "agy",
         },
     )
@@ -237,7 +237,7 @@ async def test_terminal_snippets_crud(
 
     # 4. Excluir snippet pré-cadastrado e customizado
     res_del_builtin = await client.delete(
-        f"/api/v1/workspaces/{ws_id}/terminal/snippets/builtin-sf-verify",
+        f"/api/v1/workspaces/{ws_id}/terminal/snippets/builtin-git-status",
         headers=auth_headers,
     )
     assert res_del_builtin.status_code == 204
@@ -256,7 +256,41 @@ async def test_terminal_snippets_crud(
     assert res_after.status_code == 200
     remaining_ids = {s["id"] for s in res_after.json()["items"]}
     assert snippet_id not in remaining_ids
-    assert "builtin-sf-verify" not in remaining_ids
+    assert "builtin-git-status" not in remaining_ids
+
+
+def test_saved_builtin_snippets_leave_dev_directories() -> None:
+    """Comandos nativos salvos saem das pastas de desenvolvimento; os do usuário não mudam."""
+    from src.slices.terminal import service as terminal_service
+
+    dev_dir = "/var/www/dev2-sf.redepronta.com"
+
+    def saved(snippet_id: str, command: str, title: str, *, is_builtin: bool = True):
+        return terminal_service.TerminalSnippetItem(
+            id=snippet_id,
+            workspace_id="ws",
+            title=title,
+            command=command,
+            cwd=dev_dir,
+            is_builtin=is_builtin,
+            created_at=1.0,
+        )
+
+    items, changed = terminal_service._refresh_saved_builtin_snippets(
+        [
+            saved("builtin-sf-verify", "python3 tools/scripts/verify.py", "Verificar"),
+            saved("builtin-git-status", "git status -sb", "Meu título"),
+            saved("builtin-agy-atualizar-producao", "/atualizar-produção", "Promover"),
+            saved("meu-comando", "ls", "Meu comando", is_builtin=False),
+        ]
+    )
+    by_id = {item.id: item for item in items}
+    assert changed is True
+    assert "builtin-sf-verify" not in by_id
+    assert (by_id["builtin-git-status"].title, by_id["builtin-git-status"].cwd) == ("Meu título", None)
+    assert by_id["builtin-agy-atualizar-producao"].command == "/sf-atualiza-prod"
+    assert by_id["meu-comando"].cwd == dev_dir
+    assert terminal_service._refresh_saved_builtin_snippets(items) == (items, False)
 
 
 def test_detect_waiting_for_interaction() -> None:

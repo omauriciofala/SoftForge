@@ -2362,11 +2362,14 @@ def resolve_dev_cwd_for_task(
     *,
     project_dev_path: str | None = None,
     project_prod_path: str | None = None,
+    edits_code: bool = True,
 ) -> str:
-    """Resolve e valida o diretório DEV bloqueando caminhos de produção."""
-    clean_domain = (domain_target or "sf.redepronta.com").strip().strip("/")
-    clean_domain = re.sub(r"^dev2?[-.]", "", clean_domain) or "sf.redepronta.com"
-    derived_cwd = f"/var/www/dev-{clean_domain}"
+    """Resolve e valida o diretório DEV bloqueando caminhos de produção.
+
+    Sem `dev_path` no projeto, este servidor não tem onde programar: tarefa de código é
+    recusada. Entrevista e tarefa operacional não editam código e recebem "", que faz a
+    ponte PTY escolher uma pasta autorizada, nunca a de produção.
+    """
 
     safe_proj_dev = (
         _is_safe_dev_directory(
@@ -2380,7 +2383,16 @@ def resolve_dev_cwd_for_task(
 
     raw = (requested_cwd or "").strip()
     if not raw:
-        return safe_proj_dev or derived_cwd
+        if safe_proj_dev or not edits_code:
+            return safe_proj_dev or ""
+        clean_domain = (domain_target or "").strip() or "sf.redepronta.com"
+        raise AppException(
+            message=(
+                f"O projeto de {clean_domain} não tem pasta de desenvolvimento neste servidor. "
+                "Programe fora dele e envie um pull request para a branch master."
+            ),
+            status_code=400,
+        )
 
     raw_path = Path(raw)
     if not raw_path.is_absolute() or ".." in raw_path.parts:
@@ -2707,7 +2719,7 @@ def _build_resume_incremental_prompt(
     is_operational = _is_operational_carroz_task(task)
     lines = [
         f"Retomando conversa da tarefa {code} — {task.title}",
-        f"Agente: {agent_profile} | Diretório: {cwd} | Estágio atual: {normalized_status}",
+        f"Agente: {agent_profile} | Diretório: {cwd or 'padrão do servidor'} | Estágio atual: {normalized_status}",
     ]
     if normalized_status == DevTaskStatus.IN_PROGRESS.value:
         if is_operational:
@@ -2830,6 +2842,7 @@ async def execute_dev_task(
         req.cwd,
         project_dev_path=project_dev_path,
         project_prod_path=project_prod_path,
+        edits_code=not is_operational,
     )
     assigned_agent = _AGENT_PROFILE_TO_ASSIGNED_AGENT[req.agent_profile]
     code = (task.code or task.formatted_number or str(task.id)).strip().upper()
@@ -2885,6 +2898,7 @@ async def execute_dev_task(
         active_task_marker=marker_payload,
         resume_conversation_id=resume_id,
     )
+    resolved_cwd = resolved_cwd or spawned.cwd
 
     next_conv_id = (
         resume_id
@@ -2978,6 +2992,7 @@ async def start_interview_terminal_session(
         req.cwd,
         project_dev_path=project_dev_path,
         project_prod_path=project_prod_path,
+        edits_code=False,
     )
     code = (task.code or task.formatted_number or str(task.id)).strip().upper()
     saved_conv_id = (getattr(task, "agent_conversation_id", None) or "").strip() or None
@@ -3018,6 +3033,7 @@ async def start_interview_terminal_session(
         rows=req.rows,
         resume_conversation_id=resume_id,
     )
+    resolved_cwd = resolved_cwd or spawned.cwd
 
     task.agent_profile = req.agent_profile
     if req.persistent:
@@ -3102,19 +3118,19 @@ async def resume_dev_task_conversation(
         except ImportError:
             pass
 
+    normalized_status = normalize_dev_task_status(task.status) or task.status
+    is_in_progress = normalized_status == DevTaskStatus.IN_PROGRESS.value
+    is_interview = normalized_status == DevTaskStatus.INTERVIEW.value
+    is_operational = _is_operational_carroz_task(task)
     resolved_cwd = resolve_dev_cwd_for_task(
         task.domain_target,
         req.cwd,
         project_dev_path=project_dev_path,
         project_prod_path=project_prod_path,
+        edits_code=is_in_progress and not is_operational,
     )
-    normalized_status = normalize_dev_task_status(task.status) or task.status
     code = (task.code or task.formatted_number or str(task.id)).strip().upper()
     assigned_agent = _AGENT_PROFILE_TO_ASSIGNED_AGENT[profile]
-
-    is_in_progress = normalized_status == DevTaskStatus.IN_PROGRESS.value
-    is_interview = normalized_status == DevTaskStatus.INTERVIEW.value
-    is_operational = _is_operational_carroz_task(task)
     marker_payload = (
         {
             "code": code,
@@ -3149,6 +3165,7 @@ async def resume_dev_task_conversation(
         rows=req.rows,
         resume_conversation_id=conv_id,
     )
+    resolved_cwd = resolved_cwd or spawned.cwd
 
     try:
         if not is_interview:
@@ -3347,6 +3364,7 @@ async def try_auto_dispatch_dev_task(
             None,
             project_dev_path=project_dev_path,
             project_prod_path=project_prod_path,
+            edits_code=not _is_operational_carroz_task(task),
         )
     except Exception as exc:
         reason = _extract_error_message(exc)

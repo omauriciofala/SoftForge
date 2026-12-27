@@ -673,39 +673,18 @@ MAX_LOCAL_SESSIONS_PER_WORKSPACE = 12
 
 DEFAULT_HOST_CWDS: list[tuple[str, str]] = [
     (
-        "/var/www/dev2-sf.redepronta.com",
-        "SoftForge — DEV2 (/var/www/dev2-sf.redepronta.com)",
-    ),
-    (
         "/var/www/sf.redepronta.com",
         "SoftForge — PROD (/var/www/sf.redepronta.com)",
     ),
     ("/home/mol/Dev/CoreDebian", "Governança CoreDebian (/home/mol/Dev/CoreDebian)"),
     ("/home/mol", "Home do Operador (/home/mol)"),
-    (
-        "/var/www/dev2-conversa.redepronta.com",
-        "Conversa — DEV2 (/var/www/dev2-conversa.redepronta.com)",
-    ),
-    (
-        "/var/www/dev2-carroz.redepronta.com",
-        "Carroz — DEV2 (/var/www/dev2-carroz.redepronta.com)",
-    ),
-    (
-        "/var/www/dev2-rdo.redepronta.com",
-        "RDO — DEV2 (/var/www/dev2-rdo.redepronta.com)",
-    ),
-    ("/var/www/dev-chat.redepronta.com", "Chat — DEV (/var/www/dev-chat.redepronta.com)"),
     ("/app", "Container API (/app)"),
 ]
 
 
 def _default_softforge_root_cwd() -> str:
     env_override = os.environ.get("SOFTFORGE_HOST_PROJECT_ROOT", "").strip()
-    if env_override:
-        return env_override
-    if str(getattr(settings, "environment", "")).lower() in ("production", "prod"):
-        return "/var/www/sf.redepronta.com"
-    return "/var/www/dev2-sf.redepronta.com"
+    return env_override or "/var/www/sf.redepronta.com"
 
 
 def _bridge_settings() -> tuple[str, int, str]:
@@ -2103,7 +2082,7 @@ DEFAULT_TERMINAL_SNIPPETS: list[dict[str, Any]] = [
         "description": "Inicia entrevista interativa com o Agy para alinhar decisões de design antes da implementação.",
         "category": "guardrails",
         "target_profile": "agy",
-        "cwd": "/var/www/dev2-sf.redepronta.com",
+        "cwd": None,
         "auto_execute": False,
     },
     {
@@ -2113,27 +2092,17 @@ DEFAULT_TERMINAL_SNIPPETS: list[dict[str, Any]] = [
         "description": "Solicita ao Agy um plano passo a passo detalhado antes de alterar o código.",
         "category": "guardrails",
         "target_profile": "agy",
-        "cwd": "/var/www/dev2-sf.redepronta.com",
+        "cwd": None,
         "auto_execute": False,
     },
     {
-        "id": "builtin-agy-audit-fix",
-        "title": "Auditar Design System e Guardrails",
-        "command": "Execute ./tools/sf-cli/target/release/sf audit-design e python3 tools/scripts/verify.py e corrija qualquer apontamento.",
-        "description": "Comanda o Agy a validar e corrigir conformidade visual (DESIGN.md) e testes automatizados.",
-        "category": "guardrails",
-        "target_profile": "agy",
-        "cwd": "/var/www/dev2-sf.redepronta.com",
-        "auto_execute": True,
-    },
-    {
         "id": "builtin-agy-atualizar-producao",
-        "title": "Promover para Produção (/atualizar-produção)",
-        "command": "/atualizar-produção",
-        "description": "Dispara o fluxo oficial de promoção Dev -> Produção incrementando a versão SemVer.",
+        "title": "Publicar em Produção (/sf-atualiza-prod)",
+        "command": "/sf-atualiza-prod",
+        "description": "Publica em produção o que está na branch master do GitHub.",
         "category": "git",
         "target_profile": "agy",
-        "cwd": "/var/www/dev2-sf.redepronta.com",
+        "cwd": None,
         "auto_execute": False,
     },
     {
@@ -2143,7 +2112,7 @@ DEFAULT_TERMINAL_SNIPPETS: list[dict[str, Any]] = [
         "description": "Solicita ao Hermes Agent uma checagem operacional completa do host agy1.",
         "category": "servidor",
         "target_profile": "hermes",
-        "cwd": "/var/www/dev2-sf.redepronta.com",
+        "cwd": None,
         "auto_execute": True,
     },
     {
@@ -2153,7 +2122,7 @@ DEFAULT_TERMINAL_SNIPPETS: list[dict[str, Any]] = [
         "description": "Pede ao Hermes para inspecionar a fila de tarefas técnicas do SoftForge.",
         "category": "guardrails",
         "target_profile": "hermes",
-        "cwd": "/var/www/dev2-sf.redepronta.com",
+        "cwd": None,
         "auto_execute": True,
     },
     {
@@ -2163,27 +2132,7 @@ DEFAULT_TERMINAL_SNIPPETS: list[dict[str, Any]] = [
         "description": "Inicia ou renova a autenticação OAuth/Console da sua sessão do Claude Code.",
         "category": "servidor",
         "target_profile": "claude",
-        "cwd": "/var/www/dev2-sf.redepronta.com",
-        "auto_execute": True,
-    },
-    {
-        "id": "builtin-claude-audit-fix",
-        "title": "Auditar Design System e Guardrails",
-        "command": "Execute ./tools/sf-cli/target/release/sf audit-design e python3 tools/scripts/verify.py e corrija qualquer apontamento.",
-        "description": "Comanda o Claude a validar e corrigir conformidade visual (DESIGN.md) e testes automatizados.",
-        "category": "guardrails",
-        "target_profile": "claude",
-        "cwd": "/var/www/dev2-sf.redepronta.com",
-        "auto_execute": True,
-    },
-    {
-        "id": "builtin-claude-code-review",
-        "title": "Revisão Estruturada de Código",
-        "command": "Faça uma revisão estruturada das alterações recentes verificando conformidade arquitetural, blast radius e cobertura de testes.",
-        "description": "Solicita ao Claude uma revisão completa das mudanças recentes antes do commit ou homologação.",
-        "category": "guardrails",
-        "target_profile": "claude",
-        "cwd": "/var/www/dev2-sf.redepronta.com",
+        "cwd": None,
         "auto_execute": True,
     },
     {
@@ -2193,7 +2142,7 @@ DEFAULT_TERMINAL_SNIPPETS: list[dict[str, Any]] = [
         "description": "Pede ao Claude para inspecionar a fila de tarefas técnicas do SoftForge.",
         "category": "guardrails",
         "target_profile": "claude",
-        "cwd": "/var/www/dev2-sf.redepronta.com",
+        "cwd": None,
         "auto_execute": True,
     },
     {
@@ -2203,27 +2152,7 @@ DEFAULT_TERMINAL_SNIPPETS: list[dict[str, Any]] = [
         "description": "Exibe conta autenticada, modelo ativo e uso de tokens da sua sessão do OpenAI Codex CLI.",
         "category": "servidor",
         "target_profile": "codex",
-        "cwd": "/var/www/dev2-sf.redepronta.com",
-        "auto_execute": True,
-    },
-    {
-        "id": "builtin-codex-audit-fix",
-        "title": "Auditar Design System e Guardrails",
-        "command": "Execute ./tools/sf-cli/target/release/sf audit-design e python3 tools/scripts/verify.py e corrija qualquer apontamento.",
-        "description": "Comanda o Codex a validar e corrigir conformidade visual (DESIGN.md) e testes automatizados.",
-        "category": "guardrails",
-        "target_profile": "codex",
-        "cwd": "/var/www/dev2-sf.redepronta.com",
-        "auto_execute": True,
-    },
-    {
-        "id": "builtin-codex-code-review",
-        "title": "Revisão Estruturada de Código (/review)",
-        "command": "/review",
-        "description": "Executa revisão nativa do Codex nas alterações recentes antes do commit ou homologação.",
-        "category": "guardrails",
-        "target_profile": "codex",
-        "cwd": "/var/www/dev2-sf.redepronta.com",
+        "cwd": None,
         "auto_execute": True,
     },
     {
@@ -2233,7 +2162,7 @@ DEFAULT_TERMINAL_SNIPPETS: list[dict[str, Any]] = [
         "description": "Pede ao Codex para inspecionar a fila de tarefas técnicas do SoftForge.",
         "category": "guardrails",
         "target_profile": "codex",
-        "cwd": "/var/www/dev2-sf.redepronta.com",
+        "cwd": None,
         "auto_execute": True,
     },
     {
@@ -2243,27 +2172,7 @@ DEFAULT_TERMINAL_SNIPPETS: list[dict[str, Any]] = [
         "description": "Inspeciona a conectividade dos 5 MCPs configurados em ~/.config/opencode/opencode.json.",
         "category": "servidor",
         "target_profile": "opencode",
-        "cwd": "/var/www/dev2-sf.redepronta.com",
-        "auto_execute": True,
-    },
-    {
-        "id": "builtin-opencode-audit-fix",
-        "title": "Auditar Design System e Guardrails",
-        "command": "Execute ./tools/sf-cli/target/release/sf audit-design e python3 tools/scripts/verify.py e corrija qualquer apontamento.",
-        "description": "Comanda o OpenCode a validar e corrigir conformidade visual (DESIGN.md) e testes automatizados.",
-        "category": "guardrails",
-        "target_profile": "opencode",
-        "cwd": "/var/www/dev2-sf.redepronta.com",
-        "auto_execute": True,
-    },
-    {
-        "id": "builtin-opencode-code-review",
-        "title": "Revisão Estruturada de Código",
-        "command": "Faça uma revisão estruturada das alterações recentes verificando conformidade arquitetural, blast radius e cobertura de testes.",
-        "description": "Solicita ao OpenCode uma revisão completa das mudanças recentes antes do commit ou homologação.",
-        "category": "guardrails",
-        "target_profile": "opencode",
-        "cwd": "/var/www/dev2-sf.redepronta.com",
+        "cwd": None,
         "auto_execute": True,
     },
     {
@@ -2273,37 +2182,7 @@ DEFAULT_TERMINAL_SNIPPETS: list[dict[str, Any]] = [
         "description": "Pede ao OpenCode para inspecionar a fila de tarefas técnicas do SoftForge.",
         "category": "guardrails",
         "target_profile": "opencode",
-        "cwd": "/var/www/dev2-sf.redepronta.com",
-        "auto_execute": True,
-    },
-    {
-        "id": "builtin-sf-audit-design",
-        "title": "Auditoria Estática de Design (sf audit-design)",
-        "command": "./tools/sf-cli/target/release/sf audit-design",
-        "description": "Valida todas as views do frontend contra os guardrails de UI e padrões do DESIGN.md.",
-        "category": "guardrails",
-        "target_profile": "host_bash",
-        "cwd": "/var/www/dev2-sf.redepronta.com",
-        "auto_execute": True,
-    },
-    {
-        "id": "builtin-sf-verify",
-        "title": "Verificação Determinística Completa (verify.py)",
-        "command": "python3 tools/scripts/verify.py",
-        "description": "Executa a suíte completa de guardrails arquiteturais, OpenAPI, Ruff, Mypy e Pytest.",
-        "category": "guardrails",
-        "target_profile": "host_bash",
-        "cwd": "/var/www/dev2-sf.redepronta.com",
-        "auto_execute": True,
-    },
-    {
-        "id": "builtin-sf-export-openapi",
-        "title": "Exportar Contrato OpenAPI 3.1",
-        "command": "python3 tools/scripts/export_openapi.py",
-        "description": "Regenera o arquivo openapi.json sincronizando os schemas Pydantic v2 do backend.",
-        "category": "guardrails",
-        "target_profile": "host_bash",
-        "cwd": "/var/www/dev2-sf.redepronta.com",
+        "cwd": None,
         "auto_execute": True,
     },
     {
@@ -2313,7 +2192,7 @@ DEFAULT_TERMINAL_SNIPPETS: list[dict[str, Any]] = [
         "description": "Exibe a fila de tarefas técnicas atribuídas aos agentes autônomos Antigravity e Hermes.",
         "category": "guardrails",
         "target_profile": "host_bash",
-        "cwd": "/var/www/dev2-sf.redepronta.com",
+        "cwd": None,
         "auto_execute": True,
     },
     {
@@ -2328,23 +2207,13 @@ DEFAULT_TERMINAL_SNIPPETS: list[dict[str, Any]] = [
     },
     {
         "id": "builtin-docker-logs-api",
-        "title": "Logs em Tempo Real — SoftForge Dev API",
-        "command": "docker logs --tail 80 -f softforge-dev-api",
-        "description": "Acompanha os últimos 80 eventos do container da API de desenvolvimento do SoftForge.",
+        "title": "Logs em Tempo Real — SoftForge API",
+        "command": "docker logs --tail 80 -f softforge-prod-api",
+        "description": "Acompanha os últimos 80 eventos do container da API do SoftForge.",
         "category": "docker",
         "target_profile": "host_bash",
-        "cwd": "/var/www/dev2-sf.redepronta.com",
+        "cwd": None,
         "auto_execute": True,
-    },
-    {
-        "id": "builtin-docker-rebuild-dev",
-        "title": "Rebuild & Up — Stack SoftForge Dev",
-        "command": "docker compose -p softforge-dev -f docker-compose.yml -f docker-compose.agy1.yml up -d --build",
-        "description": "Reconstrói e atualiza os containers da stack de desenvolvimento (softforge-dev).",
-        "category": "docker",
-        "target_profile": "host_bash",
-        "cwd": "/var/www/dev2-sf.redepronta.com",
-        "auto_execute": False,
     },
     {
         "id": "builtin-git-status",
@@ -2353,7 +2222,7 @@ DEFAULT_TERMINAL_SNIPPETS: list[dict[str, Any]] = [
         "description": "Verifica o estado da árvore de trabalho e os 5 commits mais recentes da branch atual.",
         "category": "git",
         "target_profile": "host_bash",
-        "cwd": "/var/www/dev2-sf.redepronta.com",
+        "cwd": None,
         "auto_execute": True,
     },
     {
@@ -2419,6 +2288,43 @@ def _resolve_safe_local_pty_cwd(cwd: str | None) -> str:
     return default_cwd
 
 
+_BUILTIN_SNIPPETS_BY_ID: dict[str, dict[str, Any]] = {
+    str(item["id"]): item for item in DEFAULT_TERMINAL_SNIPPETS
+}
+_RETIRED_SNIPPET_PREFIXES = ("/var/www/dev-", "/var/www/dev2-")
+_RETIRED_SNIPPET_COMMANDS = {
+    "/atualizar-produção",
+    "docker logs --tail 80 -f softforge-dev-api",
+}
+
+
+def _refresh_saved_builtin_snippets(
+    items: list[TerminalSnippetItem],
+) -> tuple[list[TerminalSnippetItem], bool]:
+    """Atualiza os comandos nativos já salvos que ainda apontam para pastas de desenvolvimento.
+
+    Os que saíram da biblioteca são removidos; os que ficaram só perdem a pasta antiga,
+    e o texto muda apenas se o comando salvo não funciona mais. Comandos criados pelo
+    usuário não mudam.
+    """
+    kept: list[TerminalSnippetItem] = []
+    changed = False
+    for item in items:
+        stale = item.is_builtin and (item.cwd or "").startswith(_RETIRED_SNIPPET_PREFIXES)
+        if not stale:
+            kept.append(item)
+            continue
+        changed = True
+        current = _BUILTIN_SNIPPETS_BY_ID.get(item.id)
+        if current is None:
+            continue
+        update: dict[str, Any] = {"cwd": current.get("cwd")}
+        if item.command in _RETIRED_SNIPPET_COMMANDS:
+            update |= {key: current[key] for key in ("title", "command", "description")}
+        kept.append(item.model_copy(update=update))
+    return kept, changed
+
+
 def _snippets_file_for_workspace(workspace_id: uuid.UUID) -> Path:
     safe_ws_id = uuid.UUID(str(workspace_id))
     base_dir = Path(settings.STORAGE_LOCAL_DIR) / "_terminal_snippets"
@@ -2470,6 +2376,9 @@ def _load_workspace_snippets_state(
                     seeded_ids = {str(x) for x in raw_seeded}
         except Exception as exc:
             logger.warning("Falha ao ler snippets do terminal (%s): %s", path, exc)
+
+    items, refreshed = _refresh_saved_builtin_snippets(items)
+    dirty = dirty or refreshed
 
     existing_ids = {s.id for s in items}
     for idx, default_item in enumerate(DEFAULT_TERMINAL_SNIPPETS):

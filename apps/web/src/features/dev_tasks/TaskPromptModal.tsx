@@ -183,11 +183,7 @@ function isSafeDevCwd(path?: string | null): boolean {
 
 function resolveDefaultDevCwd(defaultCwd?: string): string {
   const candidate = (defaultCwd || "").trim();
-  if (isSafeDevCwd(candidate)) {
-    return candidate;
-  }
-  const cleanDomain = resolveCurrentDomainTarget().replace(/^dev2?[-.]/, "") || "sf.redepronta.com";
-  return `/var/www/dev-${cleanDomain}`;
+  return isSafeDevCwd(candidate) ? candidate : "";
 }
 
 function deriveDomainTargetFromCwd(cwd: string): string {
@@ -640,7 +636,7 @@ export const TaskPromptModal: React.FC<TaskPromptModalProps> = ({
         rows: 34,
         resume_conversation: false,
         persistent: true,
-        cwd: resolvedCwd,
+        ...(resolvedCwd ? { cwd: resolvedCwd } : {}),
         send_initial_prompt: Boolean(cleanPrompt),
       });
 
@@ -1237,19 +1233,21 @@ export const TaskPromptModal: React.FC<TaskPromptModalProps> = ({
             </div>
           </div>
 
-          <div className="space-y-1.5" data-testid="task-terminal-cwd-field">
-            <label className="flex items-center gap-1.5 text-xs font-medium text-foreground">
-              <IconFolder size={14} className="text-muted-foreground" />
-              <span>Diretório DEV (cwd)</span>
-            </label>
-            <SearchableSelect
-              options={cwdOptions}
-              value={selectedCwd}
-              onChange={(val) => setSelectedCwd(val)}
-              placeholder="Selecionar diretório DEV..."
-              disabled={isStartingTerminal}
-            />
-          </div>
+          {cwdOptions.length > 0 && (
+            <div className="space-y-1.5" data-testid="task-terminal-cwd-field">
+              <label className="flex items-center gap-1.5 text-xs font-medium text-foreground">
+                <IconFolder size={14} className="text-muted-foreground" />
+                <span>Diretório DEV (cwd)</span>
+              </label>
+              <SearchableSelect
+                options={cwdOptions}
+                value={selectedCwd}
+                onChange={(val) => setSelectedCwd(val)}
+                placeholder="Selecionar diretório DEV..."
+                disabled={isStartingTerminal}
+              />
+            </div>
+          )}
 
           <div
             data-testid="task-terminal-prompt-mode-notice"
