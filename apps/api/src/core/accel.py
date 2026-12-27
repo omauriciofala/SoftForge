@@ -60,11 +60,6 @@ for _candidate in _LIB_CANDIDATES:
             continue
 
 
-def is_rust_accelerated() -> bool:
-    """Retorna True se a biblioteca nativa em Rust (libsf_accel.so) estiver ativa."""
-    return _RUST_LIB is not None
-
-
 def get_accel_engine_info() -> dict[str, Any]:
     """Retorna metadados do motor de aceleração ativo."""
     return {

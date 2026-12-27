@@ -26,7 +26,7 @@ async def _seed_valedasmesas_workspace(
 ) -> tuple[Workspace, LegendarioBase, User]:
     owner = User(
         id=uuid.uuid4(),
-        email=f"owner-vdm-{uuid.uuid4().hex[:6]}@redepronta.com",
+        email=f"owner-vdm-{uuid.uuid4().hex[:6]}@exemplo.com",
         full_name="OWNER REDE PRONTA",
         is_active=True,
         is_superuser=False,

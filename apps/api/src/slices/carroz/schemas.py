@@ -85,12 +85,6 @@ class CarrozStoreResponse(BaseModel):
 # ---------------------------------------------------------------------------
 
 
-class CarrozVehiclePhotoAttachRequest(BaseModel):
-    stored_file_id: uuid.UUID
-    is_cover: bool = False
-    sort_order: int = 0
-
-
 class CarrozVehiclePhotoUpdate(BaseModel):
     is_cover: bool | None = None
     sort_order: int | None = Field(default=None, ge=0)

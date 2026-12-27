@@ -1,6 +1,5 @@
 import uuid
 from datetime import datetime
-from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -12,20 +11,6 @@ class KnowledgeDocumentCreate(BaseModel):
     content: str = Field(..., min_length=1, description="Texto completo a ser fatiado (chunking) e vetorizado")
     source_type: str = Field(default="raw_text", max_length=50, description="Tipo de origem: raw_text, faq, file, etc.")
     file_id: uuid.UUID | None = Field(None, description="ID do arquivo original no Storage, se aplicável")
-
-
-class KnowledgeChunkResponse(BaseModel):
-    """Representação de um chunk de texto indexado."""
-
-    model_config = ConfigDict(from_attributes=True)
-
-    id: uuid.UUID
-    document_id: uuid.UUID
-    chunk_index: int
-    content: str
-    token_count: int
-    metadata_json: dict[str, Any] = Field(default_factory=dict)
-    created_at: datetime
 
 
 class KnowledgeDocumentResponse(BaseModel):

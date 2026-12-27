@@ -170,7 +170,7 @@ async def cmd_get(args: argparse.Namespace) -> None:
                 f"Código:       {data['code']} (Nº legado: #{data['task_number']:03d} | ID: {data['id']})"
             )
             print(f"Slice:        {data['slice_name']}")
-            print(f"Domínio:      {data.get('domain_target') or 'sf.redepronta.com'}")
+            print(f"Domínio:      {data.get('domain_target') or settings.default_domain}")
             if data.get("project_name"):
                 slug_part = f" ({data['project_slug']})" if data.get("project_slug") else ""
                 print(f"Projeto:      {data['project_name']}{slug_part}")
@@ -882,7 +882,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     # promote-release
     p_promote = subparsers.add_parser("promote-release", help="Promover tarefas homologadas para '6. Concluída' em produção")
-    p_promote.add_argument("--domain", default="sf.redepronta.com")
+    p_promote.add_argument("--domain", default=settings.default_domain)
     p_promote.add_argument("--version", required=True, help="Versão SemVer publicada (ex: v1.1.18)")
     p_promote.add_argument("--commits", help="Lista de SHAs separados por vírgula (opcional)")
     p_promote.add_argument("--author", default="atualizar-producao")

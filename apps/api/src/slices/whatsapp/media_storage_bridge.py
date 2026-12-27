@@ -138,14 +138,15 @@ def get_candidate_whatsapp_media_roots() -> list[Path]:
 
     roots: list[Path] = []
     host_storage_path = str(getattr(settings, "STORAGE_HOST_PATH", "") or "").strip()
-    if host_storage_path.startswith("/var/repo/"):
+    repo_root = Path(settings.REPO_ROOT)
+    if host_storage_path.startswith(f"{repo_root}/"):
         repo_domain_dir = Path(host_storage_path.rstrip("/")).parent
-        if repo_domain_dir != Path("/var/repo"):
+        if repo_domain_dir != repo_root:
             roots.append(repo_domain_dir / "whatsapp-media")
 
     parsed_host = (urllib.parse.urlparse(settings.FRONTEND_URL or "").hostname or "").strip().lower()
     if parsed_host and parsed_host not in ("localhost", "127.0.0.1", "0.0.0.0"):
-        cand_from_url = Path("/var/repo") / parsed_host / "whatsapp-media"
+        cand_from_url = repo_root / parsed_host / "whatsapp-media"
         if cand_from_url not in roots:
             roots.append(cand_from_url)
 

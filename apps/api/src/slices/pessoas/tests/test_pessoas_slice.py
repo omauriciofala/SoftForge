@@ -654,7 +654,7 @@ def test_migration_0084_uppercase_pessoas_names_retroactive(monkeypatch: pytest.
                 """
             )
         )
-        conn.execute(sa.text("INSERT INTO users VALUES ('u1', 'Maurício de Lima')"))
+        conn.execute(sa.text("INSERT INTO users VALUES ('u1', 'Ana de Souza')"))
         conn.execute(
             sa.text(
                 "INSERT INTO financas_parties VALUES ('fp1', 'água & café', 'Café Central'), ('fp_orphan', 'Fornecedor Avulso', 'Avulso')"
@@ -717,7 +717,7 @@ def test_migration_0084_uppercase_pessoas_names_retroactive(monkeypatch: pytest.
         assert cc_rows["c_unlinked"] == "Amigo WhatsApp"
 
         u_name = conn.execute(sa.text("SELECT full_name FROM users WHERE id = 'u1'")).scalar()
-        assert u_name == "Maurício de Lima"
+        assert u_name == "Ana de Souza"
 
 
 @pytest.mark.asyncio

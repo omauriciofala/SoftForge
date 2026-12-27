@@ -1450,7 +1450,7 @@ async def test_webmail_friendly_slugs_collision_folders_and_lookup(
     # Segundo domínio + colisão da mesma parte local "contato" -> desambiguação com domínio
     dom2_res = await client.post(
         f"/api/v1/workspaces/{ws_id}/webmail/admin/domains",
-        json={"domain_name": "redepronta.com", "description": "Rede Pronta"},
+        json={"domain_name": "exemplo.com", "description": "Rede Pronta"},
         headers=owner_headers,
     )
     assert dom2_res.status_code == 201, dom2_res.text
@@ -1461,7 +1461,7 @@ async def test_webmail_friendly_slugs_collision_folders_and_lookup(
         json={
             "domain_id": dom2_id,
             "local_part": "mauricio",
-            "display_name": "Mauricio RedePronta",
+            "display_name": "Ana Souza",
             "account_type": "shared",
         },
         headers=owner_headers,
@@ -1480,7 +1480,7 @@ async def test_webmail_friendly_slugs_collision_folders_and_lookup(
         headers=owner_headers,
     )
     assert contato_col_res.status_code == 201, contato_col_res.text
-    assert contato_col_res.json()["slug"] == "contato-redepronta-com"
+    assert contato_col_res.json()["slug"] == "contato-exemplo-com"
 
     # Lookup por slug e por UUID legado em threads, mailboxes e thread detail
     threads_by_slug = await client.get(
@@ -1641,7 +1641,7 @@ async def test_webmail_personal_smtp_allowed_from_emails_preset_and_anti_spoofin
     monkeypatch.setattr(webmail_service, "test_smtp_connection", fake_test_smtp)
     monkeypatch.setattr(webmail_service, "send_via_smtp", fake_send_via_smtp)
 
-    headers = await _register_and_login(client, "operador_ext@redepronta.com", "Operador Externo")
+    headers = await _register_and_login(client, "operador_ext@exemplo.com", "Operador Externo")
     ws = (
         await client.post("/api/v1/workspaces", json={"name": "Preset Mail WS"}, headers=headers)
     ).json()
@@ -1678,7 +1678,7 @@ async def test_webmail_personal_smtp_allowed_from_emails_preset_and_anti_spoofin
     assert cfg_get.status_code == 200, cfg_get.text
     body = cfg_get.json()
     assert body["allowed_from_emails"] == [
-        "operador_ext@redepronta.com",
+        "operador_ext@exemplo.com",
         "operador@uai21.com",
         "diretoria@uai21.com",
     ]

@@ -1874,7 +1874,7 @@ async def upsert_page_by_slug(
 
 
 # =========================================================================
-# Portal Público Híbrido (docs.redepronta.com + /developers)
+# Portal Público Híbrido (docs.<domínio> + /developers)
 # =========================================================================
 
 

@@ -77,8 +77,8 @@ def _is_formulario_effective_open(form: LegendarioFormulario, now: datetime | No
 
 def _serialize_formulario(
     form: LegendarioFormulario,
-    respostas_count: int = 0,
-    public_origin: str = "https://app.valedasmesas.com",
+    respostas_count: int,
+    public_origin: str,
 ) -> dict[str, Any]:
     is_eff_open = _is_formulario_effective_open(form)
     dfim = ensure_tz(form.data_fim)
@@ -105,6 +105,7 @@ def _serialize_formulario(
 async def list_formularios(
     session: AsyncSession,
     workspace_id: uuid.UUID,
+    public_origin: str,
     *,
     base_id: uuid.UUID | None = None,
 ) -> dict[str, Any]:
@@ -124,7 +125,7 @@ async def list_formularios(
     ).all()
     counts = {r[0]: int(r[1]) for r in counts_rows}
     return {
-        "formularios": [_serialize_formulario(f, counts.get(f.id, 0)) for f in forms],
+        "formularios": [_serialize_formulario(f, counts.get(f.id, 0), public_origin) for f in forms],
     }
 
 
@@ -132,6 +133,7 @@ async def create_formulario(
     session: AsyncSession,
     workspace_id: uuid.UUID,
     req: FormularioCreateRequest,
+    public_origin: str,
     *,
     base_id: uuid.UUID | None = None,
 ) -> dict[str, Any]:
@@ -164,7 +166,7 @@ async def create_formulario(
     )
     session.add(form)
     await session.flush()
-    return {"message": "Formulário criado com sucesso!", "formulario": _serialize_formulario(form, 0)}
+    return {"message": "Formulário criado com sucesso!", "formulario": _serialize_formulario(form, 0, public_origin)}
 
 
 async def reopen_formulario(
@@ -515,7 +517,7 @@ async def get_formulario_qrcode(
     session: AsyncSession,
     workspace_id: uuid.UUID,
     slug: str,
-    public_origin: str = "https://app.valedasmesas.com",
+    public_origin: str,
     *,
     base_id: uuid.UUID | None = None,
 ) -> dict[str, Any]:

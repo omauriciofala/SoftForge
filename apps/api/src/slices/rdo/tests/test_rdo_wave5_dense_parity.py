@@ -32,7 +32,7 @@ async def _seed_wave5_env(
     monkeypatch.setattr(settings, "STORAGE_LOCAL_DIR", str(tmp_path / "uploads"))
     admin = User(
         id=uuid.uuid4(),
-        email="admin-w5@redepronta.com",
+        email="admin-w5@exemplo.com",
         hashed_password=get_password_hash("AdminW5!123"),
         full_name="ADMIN ONDA 5",
         is_active=True,
@@ -77,7 +77,7 @@ async def _seed_wave5_env(
 async def _auth_headers(client: AsyncClient) -> dict[str, str]:
     resp = await client.post(
         "/api/v1/rdo/auth/login",
-        json={"identifier": "admin-w5@redepronta.com", "password": "AdminW5!123"},
+        json={"identifier": "admin-w5@exemplo.com", "password": "AdminW5!123"},
     )
     assert resp.status_code == 200, resp.text
     return {"Authorization": f"Bearer {resp.json()['access_token']}"}

@@ -9,11 +9,6 @@ from loguru import logger
 from src.config import settings
 
 
-class FakeJob:
-    def __init__(self, job_id: str) -> None:
-        self.job_id = job_id
-
-
 class FakeQueueClient:
     """Fila assíncrona em memória para testes e desenvolvimento 100% offline."""
 

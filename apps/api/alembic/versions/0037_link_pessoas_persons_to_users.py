@@ -77,7 +77,7 @@ def upgrade() -> None:
         )
     )
 
-    # 2. Backfill por nome único PF sem e-mail preenchido (ex.: #261 Maurício -> Maurício de Lima)
+    # 2. Backfill por nome único PF sem e-mail preenchido
     op.execute(
         sa.text(
             """

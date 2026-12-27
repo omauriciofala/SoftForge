@@ -50,7 +50,7 @@ async def test_rdo_cloud_only_miniatura_local_e_original_reidratado(
     try:
         user = User(
             id=uuid.uuid4(),
-            email=f"rdo-nuvem-{uuid.uuid4().hex[:6]}@redepronta.com",
+            email=f"rdo-nuvem-{uuid.uuid4().hex[:6]}@exemplo.com",
             hashed_password=get_password_hash("Nuvem!123"),
             full_name="ADMIN NUVEM",
             is_active=True,

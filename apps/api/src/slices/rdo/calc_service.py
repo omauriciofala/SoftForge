@@ -395,16 +395,6 @@ def _somar_fusoes_unicas_do_mapa(mapa: dict[str, Any], data_iso: str) -> float:
     return total
 
 
-async def calcular_fusoes_unicas_dia(
-    session: AsyncSession,
-    obra_id: uuid.UUID,
-    data_iso: str,
-) -> float:
-    """Calcula total de fusões do dia somando cada elemento 1 única vez na obra (1º dia ativo)."""
-    mapa = await obter_mapa_fusoes_unicas_obra(session, obra_id)
-    return _somar_fusoes_unicas_do_mapa(mapa, data_iso)
-
-
 async def calcular_aplicados_painel_obra(
     session: AsyncSession,
     obra_id: uuid.UUID,

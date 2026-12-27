@@ -33,14 +33,14 @@ async def _seed_ws_with_admin_and_member(
 ) -> tuple[Workspace, LegendarioBase, User, PessoasPerson, str, User, PessoasPerson, str]:
     admin_user = User(
         id=uuid.uuid4(),
-        email=f"admin-vdm-{uuid.uuid4().hex[:6]}@redepronta.com",
+        email=f"admin-vdm-{uuid.uuid4().hex[:6]}@exemplo.com",
         full_name="ADMIN REDE PRONTA",
         is_active=True,
         is_superuser=False,
     )
     member_user = User(
         id=uuid.uuid4(),
-        email=f"membro-vdm-{uuid.uuid4().hex[:6]}@redepronta.com",
+        email=f"membro-vdm-{uuid.uuid4().hex[:6]}@exemplo.com",
         full_name="JOAO LEGENDARIO",
         is_active=True,
         is_superuser=False,

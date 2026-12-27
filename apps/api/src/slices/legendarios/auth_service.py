@@ -20,7 +20,6 @@ from src.slices.legendarios.auth_schemas import (
     CpfLoginRequest,
     CpfRegisterRequest,
     LegendarioAuthResponse,
-    LegendarioGoogleLinkRequest,
     LegendarioMeResponse,
     LegendarioUserSummary,
 )
@@ -101,58 +100,6 @@ def verify_legacy_bcrypt_password(plain_password: str, hashed_password: str) -> 
         )
     except Exception:
         return False
-
-
-def map_papel_to_workspace_role(papel: str | None) -> WorkspaceRole:
-    """Mapeia papéis de domínio Legendários para WorkspaceRole do SoftForge."""
-    clean = (papel or "").strip().lower()
-    if clean == "administrador":
-        return WorkspaceRole.ADMIN
-    if clean in {"coordenadorgeral", "coordenador", "subcoordenador", "legendario"}:
-        return WorkspaceRole.MEMBER
-    return WorkspaceRole.VIEWER
-
-
-async def ensure_legendario_membership(
-    session: AsyncSession,
-    workspace_id: uuid.UUID,
-    user: User,
-    papel: str = "senderista",
-) -> WorkspaceMember:
-    """Mantido apenas para compatibilidade interna de staff já vinculado."""
-    stmt = select(WorkspaceMember).where(
-        WorkspaceMember.workspace_id == workspace_id,
-        WorkspaceMember.user_id == user.id,
-    )
-    member = (await session.execute(stmt)).scalar_one_or_none()
-    mapped_role = map_papel_to_workspace_role(papel)
-
-    if member:
-        if member.role != WorkspaceRole.OWNER:
-            changed = False
-            if member.allowed_modules is None:
-                member.allowed_modules = [LEGENDARIOS_ALLOWED_MODULE]
-                changed = True
-            elif LEGENDARIOS_ALLOWED_MODULE not in member.allowed_modules:
-                member.allowed_modules = [*member.allowed_modules, LEGENDARIOS_ALLOWED_MODULE]
-                changed = True
-            if not member.custom_role_key and papel:
-                member.custom_role_key = papel
-                changed = True
-            if changed:
-                await session.flush()
-        return member
-
-    member = WorkspaceMember(
-        workspace_id=workspace_id,
-        user_id=user.id,
-        role=mapped_role,
-        custom_role_key=papel or "senderista",
-        allowed_modules=[LEGENDARIOS_ALLOWED_MODULE],
-    )
-    session.add(member)
-    await session.flush()
-    return member
 
 
 async def _find_person_by_cpf(
@@ -507,21 +454,6 @@ async def register_with_cpf(
         base_name=base.nome,
         user=summary,
         needs_birthdate_completion=needs_birth,
-    )
-
-
-async def link_or_login_google_by_cpf(
-    session: AsyncSession,
-    req: LegendarioGoogleLinkRequest,
-    *,
-    request: Request | None = None,
-) -> LegendarioAuthResponse:
-    """Endpoint legado desativado por segurança (utilize o broker OAuth centralizado)."""
-    _ = session, req, request
-    raise AppException(
-        message="Vínculo direto Google desativado por segurança. Utilize o login OAuth oficial.",
-        status_code=410,
-        code="LEGACY_UNVERIFIED_OAUTH_LINK_DISABLED",
     )
 
 

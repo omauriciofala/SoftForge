@@ -4,6 +4,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from src.config import settings
 from src.slices.dev_tasks.models import (
     DevTaskExecutionMode,
     DevTaskNoteType,
@@ -80,7 +81,7 @@ class DevTaskCreate(BaseModel):
     interview_summary: str | None = Field(default=None, description="Resumo consolidado da entrevista (/grill-me)")
     plan_markdown: str | None = Field(default=None, description="Plano técnico estruturado em Markdown")
     execution_prompt: str | None = Field(default=None, description="Prompt de execução curado e enxuto para o Momento 2")
-    domain_target: str = Field(default="sf.redepronta.com", max_length=120, description="Domínio alvo no servidor")
+    domain_target: str = Field(default_factory=lambda: settings.default_domain, max_length=120, description="Domínio alvo no servidor")
     initial_status: str | None = Field(
         default=None,
         description=(
@@ -273,7 +274,7 @@ class DevTaskReturn(BaseModel):
 
 
 class DevTaskPromoteRelease(BaseModel):
-    domain_target: str = Field(default="sf.redepronta.com", max_length=120)
+    domain_target: str = Field(default_factory=lambda: settings.default_domain, max_length=120)
     prod_version: str = Field(min_length=2, max_length=32, description="Versão SemVer publicada em produção")
     commit_shas: list[str] | None = Field(default=None, description="Lista opcional de SHAs incluídos na release")
     author: str = Field(default="atualizar-producao", min_length=1, max_length=100)
@@ -317,7 +318,7 @@ class DevTaskResponse(BaseModel):
     delivery_summary: str | None = None
     dev_commit_sha: str | None = None
     prod_version: str | None = None
-    domain_target: str = "sf.redepronta.com"
+    domain_target: str = Field(default_factory=lambda: settings.default_domain)
     task_type: str
     priority: str
     execution_mode: str = "full"

@@ -153,7 +153,7 @@ async def test_tickets_pops_full_crud_bootstrap_and_profile_name(client: AsyncCl
         json={
             "pop_point_id": point_id,
             "equipment_type_id": eq_type_id,
-            "host_name": "dwdm-bh-ctr-01.redepronta.net",
+            "host_name": "dwdm-bh-ctr-01.exemplo.net",
             "tech_id": 2,
         },
     )
@@ -166,10 +166,10 @@ async def test_tickets_pops_full_crud_bootstrap_and_profile_name(client: AsyncCl
     eq_upd = await client.put(
         f"/api/v1/workspaces/{workspace_id}/tickets/pop-equipments/{eq_id}",
         headers=headers,
-        json={"host_name": "dwdm-bh-ctr-02.redepronta.net"},
+        json={"host_name": "dwdm-bh-ctr-02.exemplo.net"},
     )
     assert eq_upd.status_code == 200
-    assert eq_upd.json()["host_name"] == "dwdm-bh-ctr-02.redepronta.net"
+    assert eq_upd.json()["host_name"] == "dwdm-bh-ctr-02.exemplo.net"
 
     # 7. Bootstrap reflects all counts and profile_name priority
     boot_resp = await client.get(

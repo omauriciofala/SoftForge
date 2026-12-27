@@ -366,7 +366,7 @@ class StalwartClient:
     """Cliente assíncrono JMAP + Admin REST/JMAP para o Stalwart Mail Server.
 
     Invariante crítica: todas as URLs são montadas estritamente sobre `settings.STALWART_BASE_URL`
-    (bridge interna `172.18.0.1:18080`), nunca seguindo `apiUrl`/`uploadUrl`/`downloadUrl`
+    (endereço interno do servidor de e-mail), nunca seguindo `apiUrl`/`uploadUrl`/`downloadUrl`
     públicos anunciados em `/jmap/session`.
     """
 

@@ -478,7 +478,7 @@ async def test_provision_user_from_pessoas_lifecycle_and_password_reset(
     assert person["is_user"] is False
 
     # 2. Cria Usuário com Acesso Imediato (senha inicial) a partir dessa Pessoa
-    colab_email = f"lucas_{uuid.uuid4().hex[:6]}@redepronta.com"
+    colab_email = f"lucas_{uuid.uuid4().hex[:6]}@exemplo.com"
     provision_res = await client.post(
         f"/api/v1/workspaces/{workspace_id}/members",
         headers=owner_headers,

@@ -12,6 +12,7 @@ from typing import Any
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.config import settings
 from src.core.errors import AppException
 from src.slices.dev_tasks.models import (
     DEFAULT_SOLICITATION_LABELS,
@@ -637,7 +638,7 @@ async def convert_solicitation_to_task(
         if req.verification_command and req.verification_command.strip()
         else (
             "npm run typecheck && npm run lint && npm test && npm run build"
-            if proj.domain and proj.domain != "sf.redepronta.com"
+            if proj.domain and proj.domain != settings.default_domain
             else "./tools/sf-cli/target/release/sf audit-design && python3 tools/scripts/verify.py"
         )
     )
@@ -647,7 +648,7 @@ async def convert_solicitation_to_task(
         instruction=task_instruction,
         slice_name=req.slice_name,
         project_id=sol.project_id,
-        domain_target=proj.domain or "sf.redepronta.com",
+        domain_target=proj.domain or settings.default_domain,
         task_type=req.task_type,
         priority=req.priority,
         execution_mode=req.execution_mode,

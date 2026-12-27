@@ -316,7 +316,7 @@ class StorageExplorerStats(BaseModel):
     total_files: int = 0
     total_folders: int = 0
     active_shares: int = 0
-    host_repository_path: str = "/var/repo/sf.redepronta.com/uploads"
+    host_repository_path: str = ""
     workspace_repository_path: str = ""
     local_only_count: int = 0
     local_only_bytes: int = 0

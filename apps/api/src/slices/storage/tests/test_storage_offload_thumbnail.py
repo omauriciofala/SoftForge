@@ -38,7 +38,7 @@ def _jpeg() -> bytes:
 async def _workspace(db_session: AsyncSession) -> uuid.UUID:
     user = User(
         id=uuid.uuid4(),
-        email=f"tier-{uuid.uuid4().hex[:6]}@redepronta.com",
+        email=f"tier-{uuid.uuid4().hex[:6]}@exemplo.com",
         hashed_password=get_password_hash("Tier!1234"),
         full_name="ADMIN TIER",
         is_active=True,

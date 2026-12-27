@@ -32,7 +32,7 @@ class TerminalAllowedCwd(BaseModel):
 
 class TerminalCatalogResponse(BaseModel):
     host_bridge_connected: bool = Field(
-        ..., description="Indica se a ponte PTY com o host (agy1) está conectada"
+        ..., description="Indica se a ponte PTY com o host está conectada"
     )
     profiles: list[TerminalProfileInfo] = Field(..., description="Lista de perfis de terminal disponíveis")
     allowed_cwds: list[TerminalAllowedCwd] = Field(

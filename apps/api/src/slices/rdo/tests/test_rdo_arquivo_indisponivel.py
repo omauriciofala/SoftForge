@@ -37,7 +37,7 @@ async def test_evidencia_sem_arquivo_fica_indisponivel_e_fora_do_pdf(
     monkeypatch.setattr(settings, "STORAGE_LOCAL_DIR", str(tmp_path / "uploads"))
     user = User(
         id=uuid.uuid4(),
-        email=f"rdo-ind-{uuid.uuid4().hex[:6]}@redepronta.com",
+        email=f"rdo-ind-{uuid.uuid4().hex[:6]}@exemplo.com",
         hashed_password=get_password_hash("Indisp!123"),
         full_name="ADMIN INDISPONIVEL",
         is_active=True,

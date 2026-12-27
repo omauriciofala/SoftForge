@@ -2,7 +2,7 @@
 # SoftForge API: imagem multi-stage. Build context = RAIZ do repositório.
 #   docker build -f apps/api/Dockerfile --target dev .       -> hot reload + testes
 #   docker build -f apps/api/Dockerfile --target prod .      -> API standalone (sem SPA)
-#   docker build -f apps/api/Dockerfile --target prod-spa .  -> API + bundle SPA embarcado (agy1)
+#   docker build -f apps/api/Dockerfile --target prod-spa .  -> API + bundle SPA embarcado
 
 # --- base: apenas dependências de runtime ---
 FROM python:3.12-slim AS base
@@ -54,7 +54,7 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
 # --proxy-headers: o IP real do cliente chega via Traefik/Caddy (X-Forwarded-For).
 CMD ["uvicorn", "src.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers", "--forwarded-allow-ips", "*"]
 
-# --- prod-spa: API servindo o bundle estático da SPA (sem Caddy no agy1) ---
+# --- prod-spa: API servindo o bundle estático da SPA ---
 FROM prod AS prod-spa
 
 COPY --from=web-build --chown=app:app /repo/apps/web/dist /app/web_dist

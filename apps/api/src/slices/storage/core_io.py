@@ -205,32 +205,6 @@ async def _resolve_workspace_storage_segment(
     return f"ws/{workspace_id.hex[:8]}"
 
 
-_STORAGE_ENTITY_SHORT_SLUGS: dict[str, str] = {
-    "projects": "proj",
-    "project": "proj",
-    "dev_tasks": "ia",
-    "dev_task": "ia",
-    "knowledge": "rag",
-    "knowledge_document": "rag",
-    "tickets": "tkt",
-    "ticket": "tkt",
-    "suprimentos": "sup",
-    "financas": "fin",
-    "pessoas": "pes",
-    "person": "pes",
-    "whatsapp": "crm",
-    "conversa": "crm",
-    "tenant_branding": "empresa",
-    "general": "geral",
-}
-
-_STORAGE_SCOPE_SHORT_SLUGS: dict[str, str] = {
-    "personal": "meus",
-    "shared": "rede",
-    "module": "mod",
-}
-
-
 def build_canonical_storage_path(
     ws_segment: str,
     file_code: str,
@@ -270,30 +244,6 @@ def build_canonical_thumbnail_path(
     if norm.startswith("thumbs/"):
         return norm if norm.endswith(".webp") else f"{norm}.webp"
     return f"thumbs/{norm}.webp"
-
-
-def _shorten_storage_folder_segment(effective_scope: str, entity_type: str | None) -> str:
-    """Converte escopo ou entity_type em subpasta curta canônica no disco (`meus`, `rede`, `sup`, `fin`, etc.)."""
-    if entity_type and entity_type.strip():
-        et = entity_type.strip().lower()
-        if et in _STORAGE_ENTITY_SHORT_SLUGS:
-            return _STORAGE_ENTITY_SHORT_SLUGS[et]
-        if et.startswith("tickets"):
-            return "tkt"
-        if et.startswith("suprimentos"):
-            return "sup"
-        if et.startswith("financas"):
-            return "fin"
-        if et.startswith("conversa"):
-            return "crm"
-        cleaned = re.sub(r"[^a-z0-9_-]", "", sanitize_filename(et).lower())[:12]
-        return cleaned or "mod"
-
-    sc = (effective_scope or "shared").strip().lower()
-    if sc in _STORAGE_SCOPE_SHORT_SLUGS:
-        return _STORAGE_SCOPE_SHORT_SLUGS[sc]
-    cleaned_sc = re.sub(r"[^a-z0-9_-]", "", sanitize_filename(sc).lower())[:12]
-    return cleaned_sc or "rede"
 
 
 def _try_self_heal_missing_storage_file(storage_path: str, target: Path) -> bool:
@@ -778,12 +728,7 @@ async def ensure_pdf_thumbnail_on_demand(
 
 def resolve_host_repository_path() -> str:
     """Retorna o caminho físico base no servidor host (/var/repo/...) para os arquivos de storage."""
-    frontend_url = settings.FRONTEND_URL or ""
-    default_host_repo = (
-        "/var/repo/dev2-sf.redepronta.com/uploads"
-        if ("dev2-" in frontend_url or "dev-" in frontend_url)
-        else "/var/repo/sf.redepronta.com/uploads"
-    )
+    default_host_repo = f"{settings.REPO_ROOT.rstrip('/')}/{settings.default_domain}/uploads"
     return (settings.STORAGE_HOST_PATH or default_host_repo).rstrip("/")
 
 
@@ -1004,19 +949,6 @@ async def _sync_file_person_links_internal(
         file.entity_type = None
         file.entity_id = None
         session.add(file)
-
-
-def _file_has_person(fi: StoredFile, target_person_id: uuid.UUID) -> bool:
-    """Verifica se um arquivo está vinculado à Pessoa informada (via N:N ou entity_id)."""
-    try:
-        for lk in getattr(fi, "person_links", None) or []:
-            if lk.person_id == target_person_id:
-                return True
-    except Exception:
-        pass
-    if (fi.entity_type or "").lower() in ("pessoas", "person") and fi.entity_id == str(target_person_id):
-        return True
-    return False
 
 
 async def upload_workspace_file(

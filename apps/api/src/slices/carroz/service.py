@@ -24,11 +24,11 @@ from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from src.config import settings
 from src.core.errors import AppException, ForbiddenException, NotFoundException
 from src.core.slugs import generate_unique_slug, slugify_kebab
 from src.slices.auth.models import User
-from src.slices.auth.schemas import TokenResponse, UserRegisterRequest
-from src.slices.auth.service import create_tokens_for_user, create_user, get_user_by_email
+from src.slices.auth.service import get_user_by_email
 from src.slices.carroz.extractors import (
     HTTP_SUPPORTED_PLATFORMS,
     ExtractedCatalogResult,
@@ -83,13 +83,9 @@ from src.slices.carroz.schemas import (
     CarrozProposalCreate,
     CarrozProposalResponse,
     CarrozProposalUpdate,
-    CarrozPublicLeadCreate,
-    CarrozPublicLeadResponse,
-    CarrozPublicMarketplaceResponse,
     CarrozPublicStoreCard,
     CarrozPublicStoreDetailResponse,
     CarrozPublicVehicleCard,
-    CarrozPublicVehicleDetailResponse,
     CarrozSaleCreate,
     CarrozSaleResponse,
     CarrozStoreResponse,
@@ -114,10 +110,9 @@ from src.slices.storage.core_io import get_stored_file, upload_workspace_file
 from src.slices.storage.models import StoredFile
 from src.slices.workspaces.dependencies import normalize_allowed_modules
 from src.slices.workspaces.models import Workspace, WorkspaceMember, WorkspaceRole
-from src.slices.workspaces.schemas import AddMemberRequest, UpdateMemberRoleRequest, WorkspaceCreate
+from src.slices.workspaces.schemas import AddMemberRequest, UpdateMemberRoleRequest
 from src.slices.workspaces.service import (
     add_workspace_member,
-    create_workspace,
     get_workspace,
     remove_workspace_member,
     reset_workspace_member_password,
@@ -1461,113 +1456,6 @@ def _map_public_vehicle_card(
     )
 
 
-async def get_public_marketplace(
-    session: AsyncSession,
-    *,
-    q: str | None = None,
-    brand: str | None = None,
-    city: str | None = None,
-    state: str | None = None,
-    min_price_cents: int | None = None,
-    max_price_cents: int | None = None,
-    min_year: int | None = None,
-    max_year: int | None = None,
-    sort: str = "recent",
-    page: int = 1,
-    page_size: int = 24,
-) -> CarrozPublicMarketplaceResponse:
-    base_stmt = (
-        select(CarrozVehicle, CarrozStore)
-        .join(CarrozStore, CarrozVehicle.store_id == CarrozStore.id)
-        .options(selectinload(CarrozVehicle.photos))
-        .where(
-            CarrozStore.status == "active",
-            CarrozStore.is_marketplace_visible.is_(True),
-            CarrozVehicle.status == "available",
-            ~exists(
-                select(1).where(
-                    CarrozExternalSource.id == CarrozVehicle.external_source_id,
-                    CarrozExternalSource.platform_hint == "olx",
-                )
-            ),
-        )
-    )
-
-    # Facetas gerais disponíveis no marketplace
-    all_rows = (await session.execute(base_stmt)).all()
-    brands_by_key: dict[str, str] = {}
-    for v, _ in all_rows:
-        if v.brand and v.brand.strip():
-            norm = _normalize_brand_label(v.brand)
-            brands_by_key.setdefault(norm.lower(), norm)
-    all_brands = sorted(brands_by_key.values(), key=lambda s: s.lower())
-    all_states = sorted({s.state for _, s in all_rows if s.state})
-
-    stmt = base_stmt
-    if q and q.strip():
-        term = f"%{q.strip().lower()}%"
-        stmt = stmt.where(
-            func.lower(CarrozVehicle.brand).like(term)
-            | func.lower(CarrozVehicle.model).like(term)
-            | func.lower(func.coalesce(CarrozVehicle.version, "")).like(term)
-            | func.lower(CarrozStore.name).like(term)
-        )
-    if brand and brand.strip():
-        norm_brand = _normalize_brand_label(brand)
-        brand_variants = {brand.strip().lower(), norm_brand.lower()}
-        if norm_brand == "CITROËN":
-            brand_variants.add("citroen")
-        if norm_brand == "MERCEDES-BENZ":
-            brand_variants.add("mercedes")
-        stmt = stmt.where(func.lower(CarrozVehicle.brand).in_(brand_variants))
-    if city and city.strip():
-        stmt = stmt.where(func.lower(func.coalesce(CarrozStore.city, "")) == city.strip().lower())
-    if state and state.strip():
-        stmt = stmt.where(func.upper(func.coalesce(CarrozStore.state, "")) == state.strip().upper())
-    if min_price_cents is not None:
-        stmt = stmt.where(CarrozVehicle.asking_price_cents >= min_price_cents)
-    if max_price_cents is not None:
-        stmt = stmt.where(CarrozVehicle.asking_price_cents <= max_price_cents)
-    if min_year is not None:
-        stmt = stmt.where(CarrozVehicle.model_year >= min_year)
-    if max_year is not None:
-        stmt = stmt.where(CarrozVehicle.model_year <= max_year)
-
-    has_photo_rank = case(
-        (exists(select(1).where(CarrozVehiclePhoto.vehicle_id == CarrozVehicle.id)), 0),
-        else_=1,
-    )
-
-    if sort == "price_asc":
-        stmt = stmt.order_by(CarrozVehicle.asking_price_cents.asc(), CarrozVehicle.created_at.desc())
-    elif sort == "price_desc":
-        stmt = stmt.order_by(CarrozVehicle.asking_price_cents.desc(), CarrozVehicle.created_at.desc())
-    elif sort == "mileage_asc":
-        stmt = stmt.order_by(CarrozVehicle.mileage_km.asc(), CarrozVehicle.created_at.desc())
-    else:
-        stmt = stmt.order_by(
-            has_photo_rank.asc(),
-            CarrozVehicle.published_at.desc().nullslast(),
-            CarrozVehicle.created_at.desc(),
-        )
-
-    filtered_rows = (await session.execute(stmt)).all()
-    total = len(filtered_rows)
-    safe_page = max(1, page)
-    safe_size = min(60, max(1, page_size))
-    start = (safe_page - 1) * safe_size
-    sliced = filtered_rows[start : start + safe_size]
-
-    return CarrozPublicMarketplaceResponse(
-        total=total,
-        page=safe_page,
-        page_size=safe_size,
-        items=[_map_public_vehicle_card(v, s) for v, s in sliced],
-        brands=all_brands,
-        states=all_states,
-    )
-
-
 async def get_public_store_detail(
     session: AsyncSession,
     slug: str,
@@ -1614,56 +1502,6 @@ async def get_public_store_detail(
     return CarrozPublicStoreDetailResponse(
         store=_map_public_store_card(store, available_count=len(vehicles)),
         vehicles=[_map_public_vehicle_card(v, store) for v in vehicles],
-    )
-
-
-async def get_public_vehicle_detail(
-    session: AsyncSession,
-    store_slug: str,
-    vehicle_slug: str,
-) -> CarrozPublicVehicleDetailResponse:
-    store = (
-        await session.execute(
-            select(CarrozStore).where(
-                CarrozStore.slug == store_slug.strip().lower(),
-                CarrozStore.status == "active",
-            )
-        )
-    ).scalar_one_or_none()
-    if not store:
-        raise NotFoundException(message="Revenda não encontrada.")
-
-    vehicle = (
-        await session.execute(
-            select(CarrozVehicle)
-            .options(selectinload(CarrozVehicle.photos))
-            .where(
-                CarrozVehicle.store_id == store.id,
-                CarrozVehicle.slug == vehicle_slug.strip().lower(),
-                CarrozVehicle.status == "available",
-                ~exists(
-                    select(1).where(
-                        CarrozExternalSource.id == CarrozVehicle.external_source_id,
-                        CarrozExternalSource.platform_hint == "olx",
-                    )
-                ),
-            )
-        )
-    ).scalar_one_or_none()
-    if not vehicle:
-        raise NotFoundException(message="Veículo não encontrado ou indisponível.")
-
-    photos_sorted = sorted(
-        vehicle.photos or [],
-        key=lambda p: (0 if p.is_cover else 1, p.sort_order, p.created_at),
-    )
-    return CarrozPublicVehicleDetailResponse(
-        vehicle=_map_public_vehicle_card(vehicle, store),
-        fipe_code=vehicle.fipe_code,
-        fipe_reference_month=vehicle.fipe_reference_month,
-        description=vehicle.description,
-        photos=[f"/api/v1/public/carroz/photos/{p.id}" for p in photos_sorted],
-        store=_map_public_store_card(store),
     )
 
 
@@ -1948,179 +1786,6 @@ async def delete_carroz_user(
 ) -> None:
     await _get_carroz_only_member_or_error(session, workspace_id, target_user_id)
     await remove_workspace_member(session, workspace_id, target_user_id)
-
-
-async def resolve_public_photo_file(
-    session: AsyncSession,
-    photo_id: uuid.UUID,
-) -> StoredFile:
-    stmt = (
-        select(CarrozVehiclePhoto, CarrozVehicle, CarrozStore)
-        .join(CarrozVehicle, CarrozVehiclePhoto.vehicle_id == CarrozVehicle.id)
-        .join(CarrozStore, CarrozVehicle.store_id == CarrozStore.id)
-        .where(
-            CarrozVehiclePhoto.id == photo_id,
-            CarrozStore.status == "active",
-        )
-    )
-    row = (await session.execute(stmt)).first()
-    if not row:
-        raise NotFoundException(message="Foto pública não encontrada.")
-    photo = row[0]
-    return await get_stored_file(session, photo.stored_file_id)
-
-
-async def resolve_public_store_logo_file(
-    session: AsyncSession,
-    store_slug: str,
-) -> StoredFile:
-    store = (
-        await session.execute(
-            select(CarrozStore).where(
-                CarrozStore.slug == store_slug.strip().lower(),
-                CarrozStore.status == "active",
-            )
-        )
-    ).scalar_one_or_none()
-    if not store or not store.logo_file_id:
-        raise NotFoundException(message="Logo da revenda não encontrado.")
-    return await get_stored_file(session, store.logo_file_id)
-
-
-async def create_public_lead(
-    session: AsyncSession,
-    req: CarrozPublicLeadCreate,
-) -> CarrozPublicLeadResponse:
-    store = (
-        await session.execute(
-            select(CarrozStore).where(
-                CarrozStore.slug == req.store_slug.strip().lower(),
-                CarrozStore.status == "active",
-            )
-        )
-    ).scalar_one_or_none()
-    if not store:
-        raise NotFoundException(message="Revenda não encontrada ou indisponível.")
-
-    vehicle: CarrozVehicle | None = None
-    if req.vehicle_id is not None:
-        vehicle = (
-            await session.execute(
-                select(CarrozVehicle).where(
-                    CarrozVehicle.id == req.vehicle_id,
-                    CarrozVehicle.store_id == store.id,
-                    CarrozVehicle.status == "available",
-                )
-            )
-        ).scalar_one_or_none()
-        if not vehicle:
-            raise NotFoundException(message="Veículo não encontrado para esta revenda.")
-
-    lead = CarrozLead(
-        workspace_id=store.workspace_id,
-        store_id=store.id,
-        vehicle_id=vehicle.id if vehicle else None,
-        name=req.name.strip(),
-        phone=req.phone.strip(),
-        email=req.email.strip().lower() if req.email else None,
-        message=req.message.strip() if req.message else None,
-        source=req.source,
-        stage="new",
-    )
-    session.add(lead)
-    await session.flush()
-
-    proposal_id: uuid.UUID | None = None
-    if vehicle is not None and (req.offered_price_cents is not None or req.has_trade_in):
-        proposal = CarrozProposal(
-            workspace_id=store.workspace_id,
-            store_id=store.id,
-            vehicle_id=vehicle.id,
-            lead_id=lead.id,
-            offered_price_cents=req.offered_price_cents or vehicle.asking_price_cents,
-            financing_requested=req.financing_requested,
-            has_trade_in=req.has_trade_in,
-            trade_in_description=req.trade_in_description.strip() if req.trade_in_description else None,
-            trade_in_year=req.trade_in_year,
-            trade_in_mileage_km=req.trade_in_mileage_km,
-            trade_in_estimated_cents=req.trade_in_estimated_cents,
-            status="pending",
-            notes=req.message.strip() if req.message else None,
-        )
-        session.add(proposal)
-        await session.flush()
-        proposal_id = proposal.id
-
-    return CarrozPublicLeadResponse(lead_id=lead.id, proposal_id=proposal_id, status="received")
-
-
-async def public_signup_store(
-    session: AsyncSession,
-    *,
-    full_name: str,
-    email: str,
-    password: str,
-    store_name: str,
-    store_slug: str | None = None,
-    whatsapp: str | None = None,
-    city: str | None = None,
-    state: str | None = None,
-    cnpj: str | None = None,
-) -> tuple[TokenResponse, uuid.UUID, str, CarrozStore]:
-    user = await create_user(
-        session,
-        UserRegisterRequest(
-            email=email,
-            password=password,
-            full_name=full_name.strip(),
-        ),
-    )
-    ws_resp = await create_workspace(
-        session,
-        user.id,
-        WorkspaceCreate(name=store_name.strip()),
-    )
-
-    desired_slug = store_slug.strip() if store_slug and store_slug.strip() else store_name.strip()
-    clean_desired = slugify_kebab(desired_slug, max_length=120, fallback="revenda")
-    if store_slug and store_slug.strip():
-        dup = (
-            await session.execute(select(CarrozStore).where(CarrozStore.slug == clean_desired))
-        ).scalar_one_or_none()
-        if dup is not None:
-            raise AppException(
-                message=f"O endereço '/{clean_desired}' já está em uso por outra revenda.",
-                status_code=409,
-                code="STORE_SLUG_CONFLICT",
-            )
-        final_slug = clean_desired
-    else:
-        final_slug = await generate_unique_slug(
-            session,
-            CarrozStore,
-            raw_value=clean_desired,
-            fallback="revenda",
-            max_length=120,
-        )
-
-    store = CarrozStore(
-        workspace_id=ws_resp.id,
-        name=store_name.strip(),
-        slug=final_slug,
-        cnpj=cnpj.strip() if cnpj else None,
-        whatsapp=whatsapp.strip() if whatsapp else None,
-        email=email.strip().lower(),
-        city=city.strip() if city else None,
-        state=state.strip().upper()[:10] if state else None,
-        status="active",
-        is_marketplace_visible=True,
-    )
-    session.add(store)
-    await session.flush()
-    await session.refresh(store)
-
-    tokens = await create_tokens_for_user(session, user)
-    return tokens, ws_resp.id, ws_resp.slug, store
 
 
 # ---------------------------------------------------------------------------
@@ -2942,22 +2607,6 @@ WORKER_HTTP_SYNC_TIMEOUT_MINUTES = 5
 AGENTIC_SYNC_TIMEOUT_MINUTES = 20
 
 
-async def _load_dev_task_codes_map(
-    session: AsyncSession,
-    task_ids: set[uuid.UUID],
-) -> dict[uuid.UUID, str]:
-    if not task_ids:
-        return {}
-    try:
-        from src.slices.dev_tasks.models import DevTask
-    except ImportError:
-        return {}
-    rows = (
-        await session.execute(select(DevTask.id, DevTask.code).where(DevTask.id.in_(task_ids)))
-    ).all()
-    return {row[0]: str(row[1]) for row in rows}
-
-
 async def _load_dev_task_telemetry(
     session: AsyncSession,
     workspace_id: uuid.UUID,
@@ -3298,7 +2947,7 @@ async def _dispatch_external_source_via_agent(
             auto_execute_timeout_minutes=AGENTIC_SYNC_TIMEOUT_MINUTES,
             dispatch_status="queued",
             agent_profile=resolved_profile,
-            domain_target="sf.redepronta.com",
+            domain_target=settings.default_domain,
             created_by_id=actor_user_id,
             created_by_actor="carroz:external_sources",
         )

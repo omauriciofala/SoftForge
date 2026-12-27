@@ -221,19 +221,6 @@ class FinancasEntryAllocationInput(BaseModel):
     observations: str | None = None
 
 
-class FinancasEntryAllocationResponse(BaseModel):
-    id: uuid.UUID
-    category_id: uuid.UUID | None = None
-    category_code: str | None = None
-    category_name: str | None = None
-    cost_center_id: uuid.UUID | None = None
-    cost_center_code: str | None = None
-    cost_center_name: str | None = None
-    amount: float
-    percentage: float | None = None
-    observations: str | None = None
-
-
 class FinancasEntryCreate(BaseModel):
     entry_type: str = "payable"  # payable | receivable
     description: str = Field(..., min_length=1, max_length=220)

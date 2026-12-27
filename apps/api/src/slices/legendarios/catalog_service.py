@@ -14,7 +14,6 @@ from src.slices.legendarios.base_service import ensure_person_in_legendarios_gro
 from src.slices.legendarios.deps import (
     SAO_PAULO_TZ,
     clean_display_name,
-    parse_uuid_or_none,
     strip_accents_lower,
 )
 from src.slices.legendarios.models import (
@@ -1387,7 +1386,3 @@ async def get_galeria_file_download(
     if stored.workspace_id != workspace_id or stored.is_trashed:
         raise NotFoundException(message="Imagem não encontrada na galeria.")
     return stored
-
-
-def parse_optional_uuid(raw: str | uuid.UUID | None) -> uuid.UUID | None:
-    return parse_uuid_or_none(raw)

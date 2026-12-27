@@ -156,13 +156,6 @@ class WorkspaceMemberResponse(BaseModel):
     created_at: datetime
 
 
-class WorkspaceMemberListResponse(BaseModel):
-    """Schema para listagem de membros do workspace."""
-
-    items: list[WorkspaceMemberResponse]
-    total: int
-
-
 class WorkspaceInviteCreate(BaseModel):
     """Schema para emissão de um novo convite de usuário (opcionalmente vinculado a uma Pessoa)."""
 
@@ -371,4 +364,3 @@ class WorkspaceSessionTabsUpdate(BaseModel):
     """Payload para atualizar a lista de abas abertas do usuário neste workspace."""
 
     tabs: list[WorkspaceSessionTabItem] = Field(default_factory=list)
-

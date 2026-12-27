@@ -89,14 +89,15 @@ def get_candidate_gateway_cache_roots() -> list[Path]:
 
     roots: list[Path] = []
     host_storage_path = str(getattr(settings, "STORAGE_HOST_PATH", "") or "").strip()
-    if host_storage_path.startswith("/var/repo/"):
+    repo_root = Path(settings.REPO_ROOT)
+    if host_storage_path.startswith(f"{repo_root}/"):
         repo_domain_dir = Path(host_storage_path.rstrip("/")).parent
-        if repo_domain_dir != Path("/var/repo"):
+        if repo_domain_dir != repo_root:
             roots.append(repo_domain_dir / "whatsapp" / "media")
 
     host = (urllib.parse.urlparse(settings.FRONTEND_URL or "").hostname or "").strip().lower()
     if host and host not in ("localhost", "127.0.0.1", "0.0.0.0"):
-        cand = Path("/var/repo") / host / "whatsapp" / "media"
+        cand = repo_root / host / "whatsapp" / "media"
         if cand not in roots:
             roots.append(cand)
     return roots
