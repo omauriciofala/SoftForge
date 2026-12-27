@@ -100,7 +100,7 @@ describe("Tarefa #158 — Envio Rápido unificado no Estúdio AttachmentModal + 
       id: "sh-1",
       workspace_id: mockWs.id,
       token: "aB3xY9",
-      share_url: "https://dev-sf.redepronta.com/s/aB3xY9",
+      share_url: "https://dev-sf.exemplo.com/s/aB3xY9",
       file_id: "file-img-1",
       target_name: "captura_20261119_080000.png",
       target_type: "file",
@@ -168,10 +168,10 @@ describe("Tarefa #158 — Envio Rápido unificado no Estúdio AttachmentModal + 
     });
 
     expect(
-      await screen.findByDisplayValue("https://dev-sf.redepronta.com/s/aB3xY9")
+      await screen.findByDisplayValue("https://dev-sf.exemplo.com/s/aB3xY9")
     ).toBeInTheDocument();
     expect(writeTextSpy).toHaveBeenCalledWith(
-      "https://dev-sf.redepronta.com/s/aB3xY9"
+      "https://dev-sf.exemplo.com/s/aB3xY9"
     );
 
     // Mantém a imagem aberta no Palco com ferramentas Girar e Recortar
@@ -210,7 +210,7 @@ describe("Tarefa #158 — Envio Rápido unificado no Estúdio AttachmentModal + 
     });
     expect(onClose).not.toHaveBeenCalled();
     expect(
-      screen.getByDisplayValue("https://dev-sf.redepronta.com/s/aB3xY9")
+      screen.getByDisplayValue("https://dev-sf.exemplo.com/s/aB3xY9")
     ).toBeInTheDocument();
 
     // Desmarcar "Proteger com senha" oculta o campo e envia clear_password: true ao salvar
@@ -263,7 +263,7 @@ describe("Tarefa #158 — Envio Rápido unificado no Estúdio AttachmentModal + 
           id: "sh-2",
           workspace_id: mockWs.id,
           token: "mN7pQ2",
-          share_url: "https://dev-sf.redepronta.com/s/mN7pQ2",
+          share_url: "https://dev-sf.exemplo.com/s/mN7pQ2",
           file_id: "file-txt-1",
           target_name: "nota_20261119_080100.md",
           target_type: "file",
@@ -310,10 +310,10 @@ describe("Tarefa #158 — Envio Rápido unificado no Estúdio AttachmentModal + 
     });
 
     expect(
-      await screen.findByDisplayValue("https://dev-sf.redepronta.com/s/mN7pQ2")
+      await screen.findByDisplayValue("https://dev-sf.exemplo.com/s/mN7pQ2")
     ).toBeInTheDocument();
     expect(writeTextSpy).toHaveBeenCalledWith(
-      "https://dev-sf.redepronta.com/s/mN7pQ2"
+      "https://dev-sf.exemplo.com/s/mN7pQ2"
     );
 
     await user.click(screen.getByRole("button", { name: /Ver em Links/i }));

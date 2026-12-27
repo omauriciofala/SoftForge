@@ -16,6 +16,8 @@ import { ErrorBoundary } from "./components/ErrorBoundary";
 import { Button, useGlobalSaveShortcut } from "./components/ui/button";
 import { AuthForms } from "./features/auth/AuthForms";
 import { useWorkspaces, WorkspaceProvider } from "./features/workspaces/WorkspaceContext";
+import { AXIOS_INSTANCE } from "./lib/api-client";
+import { isSatelliteHostname, resolveSatelliteOrigin } from "./lib/utils";
 
 const LazyDashboardLayout = React.lazy(() =>
   import("./features/dashboard/DashboardLayout").then((m) => ({
@@ -61,106 +63,6 @@ const PUBLIC_RDO_SLUGS = new Set(["rdo"]);
 const PUBLIC_SKILLS_SLUGS = new Set(["catalogo-skills"]);
 const PUBLIC_DOCS_PREVIEW_SLUGS = new Set(["portal-docs"]);
 
-function isSkillsHostname(): boolean {
-  if (typeof window === "undefined") return false;
-  const host = (window.location.hostname || "").trim().toLowerCase();
-  return (
-    host.startsWith("skills.") ||
-    host.startsWith("dev2-skills.") ||
-    host.startsWith("dev-skills.")
-  );
-}
-
-function isDocsHostname(): boolean {
-  if (typeof window === "undefined") return false;
-  const host = (window.location.hostname || "").trim().toLowerCase();
-  return (
-    host.startsWith("docs.") ||
-    host.startsWith("dev2-docs.") ||
-    host.startsWith("dev-docs.")
-  );
-}
-
-function resolveDocsPortalOriginFromWindow(): string | null {
-  if (typeof window === "undefined") return null;
-  const host = (window.location.hostname || "").trim().toLowerCase();
-  const protocol = window.location.protocol || "https:";
-  if (!host || host === "localhost" || host === "127.0.0.1") {
-    return null;
-  }
-  if (
-    host.startsWith("docs.") ||
-    host.startsWith("dev2-docs.") ||
-    host.startsWith("dev-docs.")
-  ) {
-    return window.location.origin;
-  }
-  if (
-    host.startsWith("dev2-sf.") ||
-    host.startsWith("dev2-softforge.") ||
-    host.startsWith("dev-sf.") ||
-    host.startsWith("dev-softforge.")
-  ) {
-    return `${protocol}//${host.replace(/^dev2?-(?:sf|softforge)\./, "dev2-docs.")}`;
-  }
-  if (host.startsWith("sf.") || host.startsWith("softforge.")) {
-    return `${protocol}//${host.replace(/^(?:sf|softforge)\./, "docs.")}`;
-  }
-  if (host.startsWith("dev2-")) {
-    return `${protocol}//dev2-docs.${host.slice(5)}`;
-  }
-  if (host.startsWith("dev-")) {
-    return `${protocol}//dev2-docs.${host.slice(4)}`;
-  }
-  return `${protocol}//docs.${host}`;
-}
-
-export function resolveCarrozOriginFromWindow(): string {
-  if (typeof window === "undefined") return "http://localhost:5175";
-  const host = (window.location.hostname || "").trim().toLowerCase();
-  const protocol = window.location.protocol || "https:";
-  if (!host || host === "localhost" || host === "127.0.0.1") {
-    return "http://localhost:5175";
-  }
-  if (
-    host.startsWith("dev2-sf.") ||
-    host.startsWith("dev2-softforge.") ||
-    host.startsWith("dev-sf.") ||
-    host.startsWith("dev-softforge.")
-  ) {
-    return `${protocol}//${host.replace(/^dev2?-(?:sf|softforge)\./, "dev2-carroz.")}`;
-  }
-  if (host.startsWith("sf.") || host.startsWith("softforge.")) {
-    return `${protocol}//${host.replace(/^(?:sf|softforge)\./, "carroz.")}`;
-  }
-  if (host.startsWith("dev2-")) {
-    return `${protocol}//dev2-carroz.${host.slice(5)}`;
-  }
-  if (host.startsWith("dev-")) {
-    return `${protocol}//dev2-carroz.${host.slice(4)}`;
-  }
-  return `${protocol}//carroz.${host}`;
-}
-
-export function resolveLegendariosOriginFromWindow(): string {
-  if (typeof window === "undefined") return "http://localhost:5173/dashboard";
-  const host = (window.location.hostname || "").trim().toLowerCase();
-  const protocol = window.location.protocol || "https:";
-  if (!host || host === "localhost" || host === "127.0.0.1") {
-    return "http://localhost:5173/dashboard";
-  }
-  if (
-    host.startsWith("dev2-sf.") ||
-    host.startsWith("dev2-softforge.") ||
-    host.startsWith("dev2-") ||
-    host.startsWith("dev-sf.") ||
-    host.startsWith("dev-softforge.") ||
-    host.startsWith("dev-")
-  ) {
-    return "https://dev2-valedasmesas.agy1.redepronta.com/dashboard";
-  }
-  return `${protocol}//valedasmesas.com/dashboard`;
-}
 const REDIRECT_STORAGE_KEY = "softforge_redirect_after_login";
 
 function extractAutoCadastroToken(pathname: string, search: string): string | null {
@@ -212,6 +114,39 @@ const LoadingScreen: React.FC<{ label?: string }> = ({ label = "Iniciando SoftFo
   </div>
 );
 
+const LegendariosPortalButton: React.FC = () => {
+  const [error, setError] = React.useState("");
+
+  const openPortal = async () => {
+    setError("");
+    try {
+      const res = await AXIOS_INSTANCE.get<{ domains?: string[] }>("/api/v1/legendarios/base/atual");
+      const domain = res.data.domains?.[0];
+      if (domain) {
+        window.location.href = `https://${domain}/dashboard`;
+        return;
+      }
+      setError("A Base ainda não tem um domínio cadastrado.");
+    } catch {
+      setError("Não foi possível abrir o portal. Tente de novo.");
+    }
+  };
+
+  return (
+    <div className="space-y-1">
+      <Button type="button" size="sm" className="gap-1.5" onClick={() => void openPortal()}>
+        <IconExternalLink size={15} stroke={1.75} />
+        <span>Abrir Bora Legendário</span>
+      </Button>
+      {error && (
+        <p role="alert" className="text-xs text-destructive">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+};
+
 export const AuthenticatedShell: React.FC<{ onOpenDocs: () => void }> = ({ onOpenDocs }) => {
   const { user, logout } = useAuth();
   const { workspaces, hasInitialized, isLoading } = useWorkspaces();
@@ -243,7 +178,6 @@ export const AuthenticatedShell: React.FC<{ onOpenDocs: () => void }> = ({ onOpe
   );
 
   if (isLegendariosOnlyRestricted) {
-    const legendariosOrigin = resolveLegendariosOriginFromWindow();
     return (
       <div className="flex min-h-screen items-center justify-center bg-background p-6">
         <div className="w-full max-w-md rounded-lg border border-border bg-card p-6 shadow-xs space-y-5">
@@ -263,17 +197,7 @@ export const AuthenticatedShell: React.FC<{ onOpenDocs: () => void }> = ({ onOpe
           </div>
 
           <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 pt-1">
-            <Button
-              type="button"
-              size="sm"
-              className="gap-1.5"
-              onClick={() => {
-                window.location.href = legendariosOrigin;
-              }}
-            >
-              <IconExternalLink size={15} stroke={1.75} />
-              <span>Abrir Bora Legendário</span>
-            </Button>
+            <LegendariosPortalButton />
             <Button
               type="button"
               variant="outline"
@@ -295,7 +219,7 @@ export const AuthenticatedShell: React.FC<{ onOpenDocs: () => void }> = ({ onOpe
   const isCarrozOnlyRestricted = isRestrictedToAllowedModules;
 
   if (isCarrozOnlyRestricted) {
-    const carrozOrigin = resolveCarrozOriginFromWindow();
+    const carrozOrigin = resolveSatelliteOrigin("carroz") ?? "http://localhost:5175";
     return (
       <div className="flex min-h-screen items-center justify-center bg-background p-6">
         <div className="w-full max-w-md rounded-lg border border-border bg-card p-6 shadow-xs space-y-5">
@@ -365,13 +289,13 @@ const AppContent: React.FC = () => {
   const isPublicAutoCadastro = Boolean(autoCadastroToken);
   const rdoAccessCode = extractRdoAccessCode(pathname);
   const isPublicRdo = Boolean(rdoAccessCode);
-  const isPublicSkills = isSkillsHostname() || PUBLIC_SKILLS_SLUGS.has(firstSegment);
-  const isPublicDocs = isDocsHostname() || PUBLIC_DOCS_PREVIEW_SLUGS.has(firstSegment);
+  const isPublicSkills = isSatelliteHostname("skills") || PUBLIC_SKILLS_SLUGS.has(firstSegment);
+  const isPublicDocs = isSatelliteHostname("docs") || PUBLIC_DOCS_PREVIEW_SLUGS.has(firstSegment);
   const previousAppPathRef = useRef<string>("/");
 
   const docsRedirectTarget = useMemo(() => {
     if (!isDocsRoute || isPublicDocs) return null;
-    const origin = resolveDocsPortalOriginFromWindow();
+    const origin = resolveSatelliteOrigin("docs");
     if (!origin) return null;
     const subSlug = segments.slice(1).join("/");
     return subSlug ? `${origin}/developers/${subSlug}` : `${origin}/developers`;
@@ -396,7 +320,7 @@ const AppContent: React.FC = () => {
     }
   }, [pathname, isDocsRoute, isPublicDocs, isAuthRoute, isPublicAutoCadastro, isPublicRdo, isPublicSkills, user]);
 
-  // Garante que rotas públicas (/docs, docs.redepronta.com, /auto-cadastro, /rdo, /login) também apliquem a cor primária do tenant
+  // Garante que rotas públicas (/docs, docs.<domínio>, /auto-cadastro, /rdo, /login) também apliquem a cor primária do tenant
   useEffect(() => {
     const cached = readCachedPublicBranding();
     if (cached?.primary_color) {
@@ -456,7 +380,7 @@ const AppContent: React.FC = () => {
   }, [user, isLoading, isDocsRoute, isPublicDocs, isAuthRoute, isPublicAutoCadastro, isPublicSkills, pathname, navigate]);
 
   const openDocs = () => {
-    const origin = resolveDocsPortalOriginFromWindow();
+    const origin = resolveSatelliteOrigin("docs");
     if (origin && typeof window !== "undefined") {
       window.open(`${origin}/developers`, "_blank", "noopener,noreferrer");
       return;

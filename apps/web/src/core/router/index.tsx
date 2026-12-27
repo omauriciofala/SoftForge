@@ -122,11 +122,6 @@ export interface SessionAppTab {
 
 let inMemorySessionTabs: SessionAppTab[] | null = null;
 
-export function getAppWindowName(appId: string): string {
-  const normalized = (appId || "core").trim().toLowerCase();
-  return `softforge-app-${normalized}`;
-}
-
 const LEGACY_APP_PATH_PREFIXES: Record<string, string> = {
   "/app/terminal": "/ia",
   "/app/agentico": "/ia",
@@ -372,10 +367,6 @@ export function closeSessionAppTab(appId: string): SessionAppTab[] {
   const current = readSessionAppTabs();
   const next = current.filter((t) => t.app_id !== normalizedAppId);
   return writeSessionAppTabs(next);
-}
-
-export function getOpenAppIds(): Set<string> {
-  return new Set(readSessionAppTabs().map((t) => t.app_id));
 }
 
 export function useSessionAppTabs(): SessionAppTab[] {

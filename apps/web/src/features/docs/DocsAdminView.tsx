@@ -1591,7 +1591,7 @@ export const DocsAdminView: React.FC = () => {
             <Switch
               checked={shelfVis === "public"}
               onCheckedChange={(checked) => setShelfVis(checked ? "public" : "internal")}
-              label="Estante Pública (visível sem login em docs.redepronta.com)"
+              label="Estante Pública (visível sem login no portal de documentação)"
             />
             <Button
               type="button"
@@ -1689,7 +1689,7 @@ export const DocsAdminView: React.FC = () => {
             <Switch
               checked={bookVis === "public"}
               onCheckedChange={(checked) => setBookVis(checked ? "public" : "internal")}
-              label="Livro Público (exposto sem login em docs.redepronta.com)"
+              label="Livro Público (exposto sem login no portal de documentação)"
             />
             <Switch
               checked={bookIsDevManual}

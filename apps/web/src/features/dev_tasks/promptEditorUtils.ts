@@ -130,5 +130,5 @@ export function resolveCurrentDomainTarget(): string {
       return host.replace(/^dev2?[-.]/, "");
     }
   }
-  return "sf.redepronta.com";
+  return "localhost";
 }

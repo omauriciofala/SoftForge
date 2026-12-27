@@ -63,6 +63,7 @@ import {
 import {
   compactPromptForTokenEconomy,
   estimatePromptTokens,
+  resolveCurrentDomainTarget,
 } from "./promptEditorUtils";
 
 const embeddedTerminalModules = import.meta.glob<{
@@ -117,7 +118,7 @@ const INTERVIEW_TERMINAL_AGENTS: Array<{
   {
     id: "hermes",
     label: "Hermes",
-    description: "Hermes Agent TUI conectado ao gateway local agy1.",
+    description: "Hermes Agent TUI conectado ao gateway local.",
   },
 ];
 
@@ -1144,7 +1145,7 @@ export const InterviewWorkspaceModal: React.FC<InterviewWorkspaceModalProps> = (
             <div className="flex items-center justify-between gap-2 flex-wrap">
               <span className="font-semibold text-foreground">Instrução inicial da tarefa</span>
               <span className="font-mono text-[11px] text-muted-foreground">
-                Domínio: {task.domain_target || "sf.redepronta.com"}
+                Domínio: {task.domain_target || resolveCurrentDomainTarget()}
               </span>
             </div>
             <p className="text-xs text-muted-foreground whitespace-pre-wrap break-words leading-relaxed">
@@ -1306,7 +1307,7 @@ export const InterviewWorkspaceModal: React.FC<InterviewWorkspaceModalProps> = (
             <div className="flex items-center justify-between gap-2 flex-wrap">
               <span className="font-semibold text-foreground">Instrução inicial da tarefa</span>
               <span className="font-mono text-[11px] text-muted-foreground">
-                Domínio: {task.domain_target || "sf.redepronta.com"}
+                Domínio: {task.domain_target || resolveCurrentDomainTarget()}
               </span>
             </div>
             <p className="text-xs text-muted-foreground whitespace-pre-wrap break-words leading-relaxed">

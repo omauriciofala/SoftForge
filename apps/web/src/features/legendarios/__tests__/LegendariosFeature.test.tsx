@@ -79,9 +79,9 @@ vi.mock("@/core/router", async () => {
   };
 });
 
-import { AuthenticatedShell, resolveLegendariosOriginFromWindow } from "@/App";
+import { AuthenticatedShell } from "@/App";
 import { StartpageView } from "@/features/startpage/StartpageView";
-import { legendariosApi } from "../legendariosApi";
+import { getLegendariosPortalUrl, legendariosApi } from "../legendariosApi";
 import { LegendariosView } from "../LegendariosView";
 
 const WS_VALE: Workspace = {
@@ -149,34 +149,12 @@ describe("Legendários — App Interno e Guarda de Acesso", () => {
     expect(mockLogout).toHaveBeenCalledTimes(1);
   });
 
-  it("resolve origem do portal Bora Legendário para dev-sf, sf e localhost", () => {
-    const originalLocation = window.location;
-    const setHost = (hostname: string, protocol = "https:") => {
-      Object.defineProperty(window, "location", {
-        configurable: true,
-        value: { hostname, protocol, href: `${protocol}//${hostname}/` },
-      });
-    };
-
-    try {
-      setHost("dev2-sf.redepronta.com", "https:");
-      expect(resolveLegendariosOriginFromWindow()).toBe(
-        "https://dev2-valedasmesas.agy1.redepronta.com/dashboard"
-      );
-      setHost("dev-sf.redepronta.com", "https:");
-      expect(resolveLegendariosOriginFromWindow()).toBe(
-        "https://dev2-valedasmesas.agy1.redepronta.com/dashboard"
-      );
-      setHost("sf.redepronta.com", "https:");
-      expect(resolveLegendariosOriginFromWindow()).toBe("https://valedasmesas.com/dashboard");
-      setHost("localhost", "http:");
-      expect(resolveLegendariosOriginFromWindow()).toBe("http://localhost:5173/dashboard");
-    } finally {
-      Object.defineProperty(window, "location", {
-        configurable: true,
-        value: originalLocation,
-      });
-    }
+  it("o portal abre no primeiro domínio da Base e fica sem link quando ela não tem domínio", () => {
+    expect(getLegendariosPortalUrl({ domains: ["exemplo.com", "app.exemplo.com"] })).toBe(
+      "https://exemplo.com/dashboard"
+    );
+    expect(getLegendariosPortalUrl({ domains: [] })).toBeNull();
+    expect(getLegendariosPortalUrl(null)).toBeNull();
   });
 
   it("renderiza KPIs e envia workspace_slug do workspace ativo no LegendariosView", async () => {
@@ -331,7 +309,7 @@ describe("Legendários — App Interno e Guarda de Acesso", () => {
     fireEvent.change(screen.getByPlaceholderText("Ex.: Vale das Mesas"), {
       target: { value: "Betim" },
     });
-    fireEvent.change(screen.getByPlaceholderText("valedasmesas.com, dev2.valedasmesas.com"), {
+    fireEvent.change(screen.getByPlaceholderText("exemplo.com, app.exemplo.com"), {
       target: { value: "betim.valedasmesas.com" },
     });
     fireEvent.click(screen.getByRole("button", { name: /^Salvar$/i }));

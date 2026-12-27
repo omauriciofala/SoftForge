@@ -40,7 +40,7 @@ vi.mock("@/features/auth/AuthContext", () => ({
     user: {
       id: "u-home-1",
       full_name: "Ana Operadora",
-      email: "ana@redepronta.com",
+      email: "ana@exemplo.com",
     },
   }),
 }));

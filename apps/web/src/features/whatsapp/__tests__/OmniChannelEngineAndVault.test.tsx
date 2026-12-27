@@ -168,7 +168,7 @@ describe("ADR-0010: Motor OmniChannel WhatsApp (/crm/wpp), 3 Objetivos e Acervo 
 
     await user.click(screen.getByRole("tab", { name: /2\. Webhooks & Logs/i }));
     expect(
-      screen.getByPlaceholderText(/https:\/\/sistema\.redepronta\.com/i)
+      screen.getByPlaceholderText(/https:\/\/sistema\.exemplo\.com/i)
     ).toBeInTheDocument();
 
     await user.click(

@@ -392,7 +392,7 @@ export const ProfileCompanySection: React.FC<ProfileCompanySectionProps> = ({
                 onChange={(e) => setWebsiteUrl(e.target.value)}
                 onClear={() => setWebsiteUrl("")}
                 disabled={readOnly}
-                placeholder="https://redepronta.com"
+                placeholder="https://exemplo.com"
               />
             </div>
           </div>

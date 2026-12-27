@@ -278,7 +278,7 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
             </label>
             <ClearableInput
               id="proj-domain"
-              placeholder="Ex: app.redepronta.com"
+              placeholder="Ex: app.exemplo.com"
               value={domain}
               onChange={(e) => handleDomainChange(e.target.value)}
               onClear={() => handleDomainChange("")}
@@ -305,7 +305,7 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
             </label>
             <ClearableInput
               id="proj-dev-path"
-              placeholder="/var/www/dev-app.redepronta.com"
+              placeholder="/var/www/dev-app.exemplo.com"
               value={devPath}
               onChange={(e) => setDevPath(e.target.value)}
               onClear={() => setDevPath("")}
@@ -319,7 +319,7 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
             </label>
             <ClearableInput
               id="proj-prod-path"
-              placeholder="/var/www/app.redepronta.com"
+              placeholder="/var/www/app.exemplo.com"
               value={prodPath}
               onChange={(e) => {
                 setProdPathEdited(true);
@@ -353,7 +353,7 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
             </label>
             <ClearableInput
               id="proj-obsidian"
-              placeholder="5. Agêntico/Projetos/app.redepronta.com"
+              placeholder="5. Agêntico/Projetos/app.exemplo.com"
               value={obsidianPath}
               onChange={(e) => {
                 setObsidianEdited(true);

@@ -157,7 +157,7 @@ export const SnippetFormModal: React.FC<SnippetFormModalProps> = ({
                       </div>
                       <span className="mt-1 line-clamp-1 text-[10px] text-muted-foreground">
                         {isUnavailable
-                          ? prof.unavailable_reason || "Binário indisponível no host agy1"
+                          ? prof.unavailable_reason || "Binário indisponível no servidor"
                           : "Envia prompt/comando direto ao agente em tela"}
                       </span>
                     </button>
@@ -209,7 +209,7 @@ export const SnippetFormModal: React.FC<SnippetFormModalProps> = ({
                       </div>
                       <span className="mt-1 line-clamp-1 text-[10px] text-muted-foreground">
                         {isUnavailable
-                          ? prof.unavailable_reason || "Binário indisponível no host agy1"
+                          ? prof.unavailable_reason || "Binário indisponível no servidor"
                           : "Executa comando shell no terminal do operador"}
                       </span>
                     </button>
@@ -284,7 +284,7 @@ export const SnippetFormModal: React.FC<SnippetFormModalProps> = ({
                 <option value="guardrails">Guardrails SoftForge</option>
                 <option value="docker">Docker & Containers</option>
                 <option value="git">Git & Versionamento</option>
-                <option value="servidor">Servidor agy1</option>
+                <option value="servidor">Servidor</option>
                 <option value="obsidian">Segundo Cérebro (Obsidian)</option>
               </select>
             </div>

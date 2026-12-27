@@ -109,13 +109,7 @@ export default defineConfig(({ mode }) => {
   )
     .trim()
     .toLowerCase();
-  const isDevWorkspaceDir = /^dev2?[-.]/i.test(path.basename(envDir));
-  const isDesignMode =
-    rawDesignFlag === "true"
-      ? true
-      : rawDesignFlag === "false"
-        ? false
-        : isDevWorkspaceDir;
+  const isDesignMode = rawDesignFlag === "true";
 
   return {
     plugins: [
@@ -184,16 +178,11 @@ export default defineConfig(({ mode }) => {
       port: 5173,
       // Só loopback por padrão; o container de dev expõe com `--host 0.0.0.0` (Dockerfile).
       host: "127.0.0.1",
-      // Em dev no agy1 o acesso chega via nginx (Traefik -> nginx -> web:5173)
-      // com o Host do dominio publico; o Vite bloqueia Host desconhecido por
-      // padrao (403). Listar explicitamente os hosts validos de dev.
+      // Atrás de um proxy o acesso chega com o Host do domínio público, que o Vite bloqueia (403).
+      // Libere-o em VITE_ALLOWED_HOSTS, separado por vírgula.
       allowedHosts: [
-        "dev-sf.redepronta.com",
-        "dev-sf.agy1.redepronta.com",
-        "dev-skills.redepronta.com",
-        "skills.redepronta.com",
-        "dev-skills.agy1.redepronta.com",
         "localhost",
+        ...(env.VITE_ALLOWED_HOSTS || "").split(",").map((h) => h.trim()).filter(Boolean),
       ],
       proxy: {
         "/api": {

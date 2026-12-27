@@ -34,11 +34,6 @@ import {
 import { DevelopersPortalView, type DevelopersSubRoute } from "./components/DevelopersPortalPanel";
 import { DocsMarkdownContent } from "./components/DocsMarkdownContent";
 
-export function isPublicDocsHost(hostname: string): boolean {
-  const clean = (hostname || "").trim().toLowerCase().split(":")[0];
-  return clean.startsWith("docs.") || clean.startsWith("dev2-docs.") || clean.startsWith("dev-docs.");
-}
-
 export type PublicDocsRoute =
   | { basePrefix: string; view: "home" }
   | { basePrefix: string; view: "shelf"; shelfSlug: string }

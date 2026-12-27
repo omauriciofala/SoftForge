@@ -250,21 +250,6 @@ function sanitizeElementTree(root: HTMLElement): void {
   }
 }
 
-/**
- * Sanitização defensiva no cliente (remove <style>, <script>, atributos on* e URLs perigosas)
- * garantindo que HTML de e-mails nunca vaze CSS global nem execute código no Modo Fórum.
- */
-export function sanitizeForumHtml(rawHtml: string): string {
-  if (!rawHtml.trim()) return "";
-  if (typeof DOMParser === "undefined") {
-    return `<pre class="whitespace-pre-wrap font-sans m-0">${escapeHtmlText(rawHtml)}</pre>`;
-  }
-  const parser = new DOMParser();
-  const doc = parser.parseFromString(rawHtml, "text/html");
-  sanitizeElementTree(doc.body);
-  return doc.body.innerHTML;
-}
-
 function hasVisibleContent(container: HTMLElement): boolean {
   if ((container.textContent || "").trim().length > 0) return true;
   return Boolean(container.querySelector("img, table, hr, svg, video, audio"));

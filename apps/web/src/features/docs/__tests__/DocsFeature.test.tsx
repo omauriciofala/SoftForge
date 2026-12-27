@@ -196,7 +196,7 @@ const sampleAdminBootstrap: DocsBootstrap = {
     {
       id: "sh-int-1",
       workspace_id: "ws-docs-1",
-      slug: "operacoes-redepronta",
+      slug: "operacoes-exemplo",
       name: "Operações Redepronta",
       description: "Procedimentos internos",
       visibility: "internal",
@@ -232,7 +232,7 @@ const sampleAdminBootstrap: DocsBootstrap = {
       tags: [],
       is_active: true,
       shelf_ids: ["sh-int-1"],
-      shelf_slugs: ["operacoes-redepronta"],
+      shelf_slugs: ["operacoes-exemplo"],
       chapters_count: 1,
       pages_count: 1,
       created_at: "2026-11-20T10:00:00Z",
@@ -368,7 +368,7 @@ describe("App Docs — Registry, Portal Público & Admin", () => {
     mockAuthState.user = {
       id: "user-1",
       full_name: "Operador SoftForge",
-      email: "op@redepronta.com",
+      email: "op@exemplo.com",
     };
     vi.spyOn(docsApi, "getPublicBootstrap").mockResolvedValue({
       ...samplePublicBootstrap,
@@ -453,10 +453,10 @@ describe("App Docs — Registry, Portal Público & Admin", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: /Cancelar/i }));
 
-    // Clica na estante -> drill-down em /doc/estantes/operacoes-redepronta exibindo os livros dela
+    // Clica na estante -> drill-down em /doc/estantes/operacoes-exemplo exibindo os livros dela
     fireEvent.click(screen.getByText("Operações Redepronta"));
     await waitFor(() => {
-      expect(window.location.pathname).toBe("/doc/estantes/operacoes-redepronta");
+      expect(window.location.pathname).toBe("/doc/estantes/operacoes-exemplo");
       expect(screen.getByText("Manual do Desenvolvedor")).toBeInTheDocument();
     });
 
@@ -473,7 +473,7 @@ describe("App Docs — Registry, Portal Público & Admin", () => {
     fireEvent.click(screen.getByText("Manual do Desenvolvedor"));
     await waitFor(() => {
       expect(window.location.pathname).toBe(
-        "/doc/estantes/operacoes-redepronta/manual-do-desenvolvedor"
+        "/doc/estantes/operacoes-exemplo/manual-do-desenvolvedor"
       );
       expect(screen.getByText("Primeiros Passos")).toBeInTheDocument();
     });
@@ -505,28 +505,28 @@ describe("App Docs — Registry, Portal Público & Admin", () => {
 
   it("resolve URL contextual e sincroniza sessão silenciosamente ao abrir Portal Docs", async () => {
     expect(
-      resolveDocsPortalTargetUrl("https://docs.redepronta.com", { section: "estantes" })
-    ).toBe("https://docs.redepronta.com/");
+      resolveDocsPortalTargetUrl("https://docs.exemplo.com", { section: "estantes" })
+    ).toBe("https://docs.exemplo.com/");
     expect(
-      resolveDocsPortalTargetUrl("https://docs.redepronta.com/", {
+      resolveDocsPortalTargetUrl("https://docs.exemplo.com/", {
         section: "estantes",
-        shelfSlug: "operacoes-redepronta",
+        shelfSlug: "operacoes-exemplo",
       })
-    ).toBe("https://docs.redepronta.com/estantes/operacoes-redepronta");
+    ).toBe("https://docs.exemplo.com/estantes/operacoes-exemplo");
     expect(
-      resolveDocsPortalTargetUrl("https://docs.redepronta.com", {
+      resolveDocsPortalTargetUrl("https://docs.exemplo.com", {
         section: "livros",
         bookSlug: "manual-do-desenvolvedor",
       })
-    ).toBe("https://docs.redepronta.com/livros/manual-do-desenvolvedor");
+    ).toBe("https://docs.exemplo.com/livros/manual-do-desenvolvedor");
     expect(
-      resolveDocsPortalTargetUrl("https://docs.redepronta.com", {
+      resolveDocsPortalTargetUrl("https://docs.exemplo.com", {
         section: "manual-dev",
       })
-    ).toBe("https://docs.redepronta.com/developers");
+    ).toBe("https://docs.exemplo.com/developers");
 
     window.localStorage.clear();
-    window.history.replaceState(null, "", "/doc/estantes/operacoes-redepronta");
+    window.history.replaceState(null, "", "/doc/estantes/operacoes-exemplo");
     vi.spyOn(docsApi, "getBootstrap").mockResolvedValue(sampleAdminBootstrap);
     const refreshSpy = vi
       .spyOn(apiClient, "refreshAccessTokenSilently")
@@ -550,7 +550,7 @@ describe("App Docs — Registry, Portal Público & Admin", () => {
 
     await waitFor(() => {
       expect(refreshSpy).toHaveBeenCalledTimes(1);
-      expect(mockPopup.location.href).toMatch(/\/estantes\/operacoes-redepronta$/);
+      expect(mockPopup.location.href).toMatch(/\/estantes\/operacoes-exemplo$/);
     });
     expect(openSpy).toHaveBeenCalledWith("about:blank", "_blank");
   });

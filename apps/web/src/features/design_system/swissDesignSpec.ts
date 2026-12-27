@@ -69,7 +69,7 @@ export const SWISS_PALETTE_TOKENS: SwissPaletteTokenSpec[] = [
 export const SWISS_DESIGN_MD_RAW = `# SoftForge 2ª Geração — Design Suíço (SWISS_DESIGN.md)
 
 > **Sistema de Design Oficial para Frontends Independentes (\`/d/suico-design\`)**
-> **Aplicação de Referência:** \`carroz.redepronta.com\` (Site Público, Autenticação e Painel da Loja)
+> **Aplicação de Referência:** Satélite Carroz (Site Público, Autenticação e Painel da Loja)
 
 ---
 

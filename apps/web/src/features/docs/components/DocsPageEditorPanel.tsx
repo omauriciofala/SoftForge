@@ -369,7 +369,7 @@ export const DocsPageEditorPanel: React.FC<DocsPageEditorPanelProps> = ({
             <Button type="button" variant="ghost" size="sm" onClick={() => insertMarkdownSnippet("`", "`", "codigo")} className="h-7 px-2 text-xs" title="Código inline">
               <IconCode size={14} />
             </Button>
-            <Button type="button" variant="ghost" size="sm" onClick={() => insertMarkdownSnippet("\n```bash\n", "\n```\n", "curl -s https://docs.redepronta.com/llms.txt")} className="h-7 px-2 text-xs" title="Bloco de Código">
+            <Button type="button" variant="ghost" size="sm" onClick={() => insertMarkdownSnippet("\n```bash\n", "\n```\n", "curl -s https://docs.exemplo.com/llms.txt")} className="h-7 px-2 text-xs" title="Bloco de Código">
               <span>{"```"}</span>
             </Button>
             <Button type="button" variant="ghost" size="sm" onClick={() => insertMarkdownSnippet("\n- ", "", "Item da lista")} className="h-7 px-2 text-xs" title="Lista">
@@ -381,7 +381,7 @@ export const DocsPageEditorPanel: React.FC<DocsPageEditorPanelProps> = ({
             <Button type="button" variant="ghost" size="sm" onClick={() => insertMarkdownSnippet("\n| Campo | Tipo | Descrição |\n| :--- | :--- | :--- |\n| `id` | string | Identificador |\n", "", "")} className="h-7 px-2 text-xs" title="Tabela GFM">
               <IconTable size={14} />
             </Button>
-            <Button type="button" variant="ghost" size="sm" onClick={() => insertMarkdownSnippet("[", "](https://docs.redepronta.com)", "Link")} className="h-7 px-2 text-xs" title="Link">
+            <Button type="button" variant="ghost" size="sm" onClick={() => insertMarkdownSnippet("[", "](https://docs.exemplo.com)", "Link")} className="h-7 px-2 text-xs" title="Link">
               <IconLink size={14} />
             </Button>
             <Button

@@ -321,22 +321,22 @@ describe("Hub de Skills, Meta, Vitrine Pública e Painel Admin Sem Modais", () =
   });
 
   it("identifica hostnames, parseia rotas públicas/admin e remove frontmatter na renderização", () => {
-    expect(isPublicSkillsHost("skills.redepronta.com")).toBe(true);
-    expect(isPublicSkillsHost("dev2-skills.redepronta.com")).toBe(true);
-    expect(isPublicSkillsHost("dev2-skills.agy1.redepronta.com:443")).toBe(true);
-    expect(isPublicSkillsHost("dev-skills.redepronta.com")).toBe(true);
-    expect(isPublicSkillsHost("dev-skills.agy1.redepronta.com:443")).toBe(true);
-    expect(isPublicSkillsHost("sf.redepronta.com")).toBe(false);
+    expect(isPublicSkillsHost("skills.exemplo.com")).toBe(true);
+    expect(isPublicSkillsHost("dev2-skills.exemplo.com")).toBe(true);
+    expect(isPublicSkillsHost("dev2-skills.interno.exemplo.com:443")).toBe(true);
+    expect(isPublicSkillsHost("dev-skills.exemplo.com")).toBe(true);
+    expect(isPublicSkillsHost("dev-skills.interno.exemplo.com:443")).toBe(true);
+    expect(isPublicSkillsHost("sf.exemplo.com")).toBe(false);
     expect(isPublicSkillsHost("localhost")).toBe(false);
 
-    expect(resolveSkillsHubOrigin("sf.redepronta.com")).toBe("https://skills.redepronta.com");
-    expect(resolveSkillsHubOrigin("dev2-sf.redepronta.com")).toBe(
-      "https://dev2-skills.redepronta.com"
+    expect(resolveSkillsHubOrigin("sf.exemplo.com")).toBe("https://skills.exemplo.com");
+    expect(resolveSkillsHubOrigin("dev2-sf.exemplo.com")).toBe(
+      "https://dev2-skills.exemplo.com"
     );
-    expect(resolveSkillsHubOrigin("dev-sf.redepronta.com")).toBe(
-      "https://dev2-skills.redepronta.com"
+    expect(resolveSkillsHubOrigin("dev-sf.exemplo.com")).toBe(
+      "https://dev-skills.exemplo.com"
     );
-    expect(resolveSkillsHubOrigin("localhost:5173")).toBe("https://dev2-skills.redepronta.com");
+    expect(resolveSkillsHubOrigin("localhost:5173")).toBe("http://localhost:5173");
 
     expect(parsePublicSkillSlug(["skills", "super-grill-me-pt-br"])).toEqual({
       basePrefix: "",
@@ -468,26 +468,26 @@ describe("Hub de Skills, Meta, Vitrine Pública e Painel Admin Sem Modais", () =
       is_default: false,
     };
 
-    expect(buildCatalogAgentSnippet("claude", publicCat, "https://skills.redepronta.com")).toBe(
-      "claude mcp add --transport http skills-hub https://skills.redepronta.com/mcp"
+    expect(buildCatalogAgentSnippet("claude", publicCat, "https://skills.exemplo.com")).toBe(
+      "claude mcp add --transport http skills-hub https://skills.exemplo.com/mcp"
     );
-    expect(buildCatalogAgentSnippet("claude", privateCat, "https://skills.redepronta.com")).toBe(
-      'claude mcp add --transport http --header "X-API-Key: SUA_CHAVE_API_SOFTFORGE" skills-devops https://skills.redepronta.com/mcp/devops'
+    expect(buildCatalogAgentSnippet("claude", privateCat, "https://skills.exemplo.com")).toBe(
+      'claude mcp add --transport http --header "X-API-Key: SUA_CHAVE_API_SOFTFORGE" skills-devops https://skills.exemplo.com/mcp/devops'
     );
     expect(
-      buildCatalogAgentSnippet("antigravity", privateCat, "https://skills.redepronta.com")
+      buildCatalogAgentSnippet("antigravity", privateCat, "https://skills.exemplo.com")
     ).toContain('"X-API-Key": "SUA_CHAVE_API_SOFTFORGE"');
-    expect(buildCatalogAgentSnippet("codex", publicCat, "https://skills.redepronta.com")).toBe(
-      '[mcp_servers.skills-hub]\nurl = "https://skills.redepronta.com/mcp"'
+    expect(buildCatalogAgentSnippet("codex", publicCat, "https://skills.exemplo.com")).toBe(
+      '[mcp_servers.skills-hub]\nurl = "https://skills.exemplo.com/mcp"'
     );
-    expect(buildCatalogAgentSnippet("codex", privateCat, "https://skills.redepronta.com")).toContain(
+    expect(buildCatalogAgentSnippet("codex", privateCat, "https://skills.exemplo.com")).toContain(
       'http_headers = { "X-API-Key" = "SUA_CHAVE_API_SOFTFORGE" }'
     );
-    expect(buildCatalogAgentSnippet("opencode", publicCat, "https://skills.redepronta.com")).toBe(
-      "opencode mcp add --global --url https://skills.redepronta.com/mcp skills-hub"
+    expect(buildCatalogAgentSnippet("opencode", publicCat, "https://skills.exemplo.com")).toBe(
+      "opencode mcp add --global --url https://skills.exemplo.com/mcp skills-hub"
     );
-    expect(buildCatalogAgentSnippet("opencode", privateCat, "https://skills.redepronta.com")).toBe(
-      'opencode mcp add --global --url https://skills.redepronta.com/mcp/devops --header "X-API-Key=SUA_CHAVE_API_SOFTFORGE" skills-devops'
+    expect(buildCatalogAgentSnippet("opencode", privateCat, "https://skills.exemplo.com")).toBe(
+      'opencode mcp add --global --url https://skills.exemplo.com/mcp/devops --header "X-API-Key=SUA_CHAVE_API_SOFTFORGE" skills-devops'
     );
   });
 

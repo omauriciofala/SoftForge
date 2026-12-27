@@ -68,7 +68,6 @@ export const LegendariosView: React.FC<LegendariosViewProps> = ({
   const [baseDefault, setBaseDefault] = useState(false);
   const [savingBase, setSavingBase] = useState(false);
 
-  const portalUrl = getLegendariosPortalUrl();
   const wsId = activeWorkspace?.id || "";
   const wsSlug = activeWorkspace?.slug || "";
   const wsName = activeWorkspace?.name || "";
@@ -82,8 +81,7 @@ export const LegendariosView: React.FC<LegendariosViewProps> = ({
       null,
     [bases, effectiveBaseId]
   );
-  const isValeDasMesas =
-    wsSlug === "valedasmesas" || wsSlug === "rdp" || activeBase?.slug === "valedasmesas";
+  const portalUrl = getLegendariosPortalUrl(activeBase);
 
   const otherWorkspaces = useMemo(() => {
     return workspaces
@@ -327,9 +325,7 @@ export const LegendariosView: React.FC<LegendariosViewProps> = ({
       : "Legendários";
   const headerSubtitle = activeBase
     ? `Base Regional (${activeBase.slug}) • Plataforma Bora Legendário`
-    : isValeDasMesas
-      ? "Workspace integrado da Plataforma Bora Legendário"
-      : "Painel multi-tenant do módulo Legendários";
+    : "Painel multi-tenant do módulo Legendários";
 
   const kpis = [
     {
@@ -381,7 +377,7 @@ export const LegendariosView: React.FC<LegendariosViewProps> = ({
                   ))}
                 </select>
               )}
-              {isValeDasMesas && (
+              {portalUrl && (
                 <a
                   href={portalUrl}
                   target="_blank"
@@ -753,7 +749,7 @@ export const LegendariosView: React.FC<LegendariosViewProps> = ({
               <Input
                 value={baseSlug}
                 onChange={(e) => setBaseSlug(e.target.value)}
-                placeholder="valedasmesas"
+                placeholder="minha-base"
               />
             </div>
             <div className="space-y-1">
@@ -782,7 +778,7 @@ export const LegendariosView: React.FC<LegendariosViewProps> = ({
             <Input
               value={baseDomains}
               onChange={(e) => setBaseDomains(e.target.value)}
-              placeholder="valedasmesas.com, dev2.valedasmesas.com"
+              placeholder="exemplo.com, app.exemplo.com"
             />
           </div>
 

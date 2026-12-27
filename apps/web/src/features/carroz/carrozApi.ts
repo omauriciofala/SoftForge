@@ -1,4 +1,5 @@
 import { AXIOS_INSTANCE } from "@/lib/api-client";
+import { resolveSatelliteOrigin } from "@/lib/utils";
 
 export type CarrozStoreStatus = "active" | "suspended";
 export type CarrozVehicleStatus = "preparation" | "available" | "reserved" | "sold";
@@ -890,16 +891,7 @@ export function formatVehicleTitle(vehicle: {
 }
 
 export function getCarrozStorefrontUrl(hostname?: string): string {
-  const host = (
-    typeof hostname === "string"
-      ? hostname
-      : typeof window !== "undefined"
-        ? window.location.hostname
-        : ""
-  ).toLowerCase();
-  return host.startsWith("dev2-") || host.startsWith("dev-")
-    ? "https://dev2-carroz.redepronta.com"
-    : "https://carroz.redepronta.com";
+  return resolveSatelliteOrigin("carroz", hostname) ?? "http://localhost:5175";
 }
 
 const OLX_MA_CITY_PATHS: Record<string, string> = {

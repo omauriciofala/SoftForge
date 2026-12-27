@@ -99,7 +99,6 @@ interface ContainerHealthItem {
 
 interface ObserverSnapshotPayload {
   prod_containers?: ContainerHealthItem[];
-  dev_containers?: ContainerHealthItem[];
   worker_queue?: {
     container?: string;
     j_complete?: number;
@@ -107,13 +106,6 @@ interface ObserverSnapshotPayload {
     j_retried?: number;
     j_ongoing?: number;
     queued?: number;
-  };
-  dev_worker_queue?: {
-    container?: string;
-    j_complete?: number;
-    j_failed?: number;
-    j_retried?: number;
-    j_ongoing?: number;
   };
   prod_api_errors_24h?: number;
   prod_incidents_stats?: {
@@ -458,7 +450,7 @@ export const AuditView: React.FC = () => {
         (p.incident_ids?.length
           ? `Incidentes relacionados (Flight Recorder): ${p.incident_ids.join(", ")}\n`
           : "") +
-        ` Diretriz: Diagnosticar a causa raiz em dev-sf.redepronta.com e validar com ./tools/sf-cli/target/release/sf audit-design.`
+        ` Diretriz: Diagnosticar a causa raiz no ambiente de desenvolvimento e validar com ./tools/sf-cli/target/release/sf audit-design.`
     );
     setIsTaskModalOpen(true);
   }, []);
@@ -490,7 +482,7 @@ export const AuditView: React.FC = () => {
         `- Rota: ${inc.method} ${inc.path}\n` +
         `- Latência: ${inc.duration_ms.toFixed(1)} ms\n` +
         (inc.error_type ? `- Exceção: ${inc.error_type}: ${inc.error_message || ""}\n` : "") +
-        `\nInvestigar e corrigir em dev-sf.redepronta.com garantindo 100% nos guardrails.`
+        `\nInvestigar e corrigir no ambiente de desenvolvimento garantindo 100% nos guardrails.`
     );
     setIsTaskModalOpen(true);
   }, []);
@@ -1011,7 +1003,7 @@ export const AuditView: React.FC = () => {
         </div>
       )}
 
-      {/* SECAO 3: OBSERVADOR (MOTOR REAL PROD + DEV + HISTORICO + ACOES RAPIDAS) */}
+      {/* SECAO 3: OBSERVADOR (MOTOR REAL + HISTORICO + ACOES RAPIDAS) */}
       {activeSection === "observador" && (
         <div className="space-y-6">
           <Card className="border-border">
@@ -1213,7 +1205,7 @@ export const AuditView: React.FC = () => {
                         <IconServer size={13} stroke={1.75} />
                         {showContainersDetail
                           ? "Ocultar containers"
-                          : "Ver containers Prod/Dev"}
+                          : "Ver containers"}
                       </button>
                     </div>
 
@@ -1240,7 +1232,7 @@ export const AuditView: React.FC = () => {
                       </div>
                       <div className="flex items-start gap-2">
                         <span className="shrink-0 w-24 font-mono text-[10px] font-semibold text-emerald-600 dark:text-emerald-400 pt-0.5">
-                          DEV
+                          GUARDRAILS
                         </span>
                         <span className="text-foreground/90 leading-relaxed">
                           {renderTextWithClickableIncidents(
@@ -1250,9 +1242,9 @@ export const AuditView: React.FC = () => {
                       </div>
                     </div>
 
-                    {/* Detalhe opcional de containers Prod & Dev */}
+                    {/* Detalhe opcional de containers */}
                     {showContainersDetail && (
-                      <div className="border-t border-border bg-muted/10 p-4 grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+                      <div className="border-t border-border bg-muted/10 p-4 text-xs">
                         <div>
                           <h5 className="font-semibold text-[11px] uppercase tracking-wider text-muted-foreground mb-2">
                             Containers de Produção (softforge-prod-*)
@@ -1260,34 +1252,6 @@ export const AuditView: React.FC = () => {
                           <div className="space-y-1.5">
                             {(
                               activeReport.snapshot_payload?.prod_containers || []
-                            ).map((c) => (
-                              <div
-                                key={c.name}
-                                className="flex items-center justify-between px-2.5 py-1.5 rounded border border-border bg-background font-mono text-[11px]"
-                              >
-                                <span className="font-medium text-foreground">
-                                  {c.name}
-                                </span>
-                                <span
-                                  className={
-                                    c.healthy
-                                      ? "text-emerald-600 dark:text-emerald-400"
-                                      : "text-destructive font-semibold"
-                                  }
-                                >
-                                  {c.status}
-                                </span>
-                              </div>
-                            ))}
-                          </div>
-                        </div>
-                        <div>
-                          <h5 className="font-semibold text-[11px] uppercase tracking-wider text-muted-foreground mb-2">
-                            Containers de Desenvolvimento (softforge-dev-*)
-                          </h5>
-                          <div className="space-y-1.5">
-                            {(
-                              activeReport.snapshot_payload?.dev_containers || []
                             ).map((c) => (
                               <div
                                 key={c.name}

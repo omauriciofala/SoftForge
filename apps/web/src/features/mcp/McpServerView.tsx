@@ -367,7 +367,7 @@ export function McpServerView() {
       mcpServers: {
         softforge: {
           command: "/usr/bin/python3",
-          args: ["/var/www/sf.redepronta.com/tools/bridges/sf-mcp.py"],
+          args: ["/caminho/do/softforge/tools/bridges/sf-mcp.py"],
           env: {
             SOFTFORGE_MCP_URL: endpointUrl,
             SOFTFORGE_API_KEY: displayApiKey,
@@ -385,22 +385,22 @@ claude mcp add -s user --transport http softforge "${endpointUrl}" \\
   --header "Authorization: Bearer ${displayApiKey}" \\
   --header "X-Workspace-Id: ${workspaceIdStr}"
 
-# 2. Ou via Bridge stdio local no servidor agy1
+# 2. Ou via Bridge stdio local no servidor
 claude mcp add -s user softforge \\
   -e SOFTFORGE_MCP_URL="${endpointUrl}" \\
   -e SOFTFORGE_API_KEY="${displayApiKey}" \\
   -e SOFTFORGE_WORKSPACE_ID="${workspaceIdStr}" \\
-  -- /usr/bin/python3 /var/www/sf.redepronta.com/tools/bridges/sf-mcp.py`;
+  -- /usr/bin/python3 /caminho/do/softforge/tools/bridges/sf-mcp.py`;
 
-  const codexCliSnippet = `# 1. Via Bridge stdio local no servidor agy1 (~/.codex/config.toml)
+  const codexCliSnippet = `# 1. Via Bridge stdio local no servidor (~/.codex/config.toml)
 codex mcp add softforge \\
   --env SOFTFORGE_MCP_URL="${endpointUrl}" \\
   --env SOFTFORGE_API_KEY="${displayApiKey}" \\
   --env SOFTFORGE_WORKSPACE_ID="${workspaceIdStr}" \\
-  -- /usr/bin/python3 /var/www/sf.redepronta.com/tools/bridges/sf-mcp.py
+  -- /usr/bin/python3 /caminho/do/softforge/tools/bridges/sf-mcp.py
 
 # 2. Ou usando as credenciais locais (~/.config/sf-mcp/credentials.json)
-codex mcp add softforge -- /usr/bin/python3 /var/www/sf.redepronta.com/tools/bridges/sf-mcp.py`;
+codex mcp add softforge -- /usr/bin/python3 /caminho/do/softforge/tools/bridges/sf-mcp.py`;
 
   const openCodeCliSnippet = `# 1. Via endpoint HTTP remoto no OpenCode CLI (padrão canônico Bearer)
 opencode mcp add --global \\
@@ -409,8 +409,8 @@ opencode mcp add --global \\
   --header "X-Workspace-Id=${workspaceIdStr}" \\
   softforge
 
-# 2. Ou via Bridge stdio local no servidor agy1 (mcp.servers.softforge em ~/.config/opencode/opencode.json)
-# "command": ["/usr/bin/python3", "/var/www/sf.redepronta.com/tools/bridges/sf-mcp.py"]`;
+# 2. Ou via Bridge stdio local no servidor (mcp.servers.softforge em ~/.config/opencode/opencode.json)
+# "command": ["/usr/bin/python3", "/caminho/do/softforge/tools/bridges/sf-mcp.py"]`;
 
   const museSnippet = `URL Streamable HTTP: ${endpointUrl}
 Header canônico:     Authorization: Bearer ${displayApiKey}

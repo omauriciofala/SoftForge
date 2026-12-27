@@ -92,7 +92,7 @@ describe("Carroz — App Interno SoftForge (sf-design) e Moderação Global SaaS
     mockAuthState.user = {
       id: "admin-1",
       full_name: "Superadmin SoftForge",
-      email: "admin@sf.redepronta.com",
+      email: "admin@sf.exemplo.com",
       is_superuser: true,
     };
 
@@ -966,13 +966,13 @@ describe("Carroz — App Interno SoftForge (sf-design) e Moderação Global SaaS
   });
 
   it("resolve URL da vitrine por ambiente e exibe link para o Carroz no cabeçalho e no Drawer de configurações", async () => {
-    expect(getCarrozStorefrontUrl("dev2-sf.redepronta.com")).toBe(
-      "https://dev2-carroz.redepronta.com"
+    expect(getCarrozStorefrontUrl("dev2-sf.exemplo.com")).toBe(
+      "https://dev2-carroz.exemplo.com"
     );
-    expect(getCarrozStorefrontUrl("dev-sf.redepronta.com")).toBe(
-      "https://dev2-carroz.redepronta.com"
+    expect(getCarrozStorefrontUrl("dev-sf.exemplo.com")).toBe(
+      "https://dev-carroz.exemplo.com"
     );
-    expect(getCarrozStorefrontUrl("sf.redepronta.com")).toBe("https://carroz.redepronta.com");
+    expect(getCarrozStorefrontUrl("sf.exemplo.com")).toBe("https://carroz.exemplo.com");
 
     vi.spyOn(carrozApi, "getStore").mockResolvedValue({
       id: "st-1",
@@ -993,7 +993,7 @@ describe("Carroz — App Interno SoftForge (sf-design) e Moderação Global SaaS
     renderWithProviders(<CarrozView />, "/carroz/painel");
 
     const headerLink = await screen.findByRole("link", { name: /Abrir Vitrine Carroz/i });
-    expect(headerLink).toHaveAttribute("href", "https://carroz.redepronta.com");
+    expect(headerLink).toHaveAttribute("href", "http://localhost:5175");
     expect(headerLink).toHaveAttribute("target", "_blank");
 
     // Card no Drawer (engrenagem)
@@ -1023,11 +1023,11 @@ describe("Carroz — App Interno SoftForge (sf-design) e Moderação Global SaaS
 
     expect(screen.getByText("Vitrine / Marketplace Carroz")).toBeInTheDocument();
     const drawerOpenLink = screen.getByRole("link", { name: /^Abrir$/i });
-    expect(drawerOpenLink).toHaveAttribute("href", "https://carroz.redepronta.com");
+    expect(drawerOpenLink).toHaveAttribute("href", "http://localhost:5175");
     expect(drawerOpenLink).toHaveAttribute("target", "_blank");
 
     fireEvent.click(screen.getByRole("button", { name: /Copiar link/i }));
-    expect(copySpy).toHaveBeenCalledWith("https://carroz.redepronta.com", "Link do Carroz");
+    expect(copySpy).toHaveBeenCalledWith("http://localhost:5175", "Link do Carroz");
   });
 
   it("cadastra Vitrine OLX Regional (Imperatriz/MA) e envia lote multi-página na Importação OLX", async () => {

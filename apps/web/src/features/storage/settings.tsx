@@ -13,7 +13,7 @@ export function getDefaultServerRepositoryPath(): string {
       return `/var/repo/${host}/uploads`;
     }
   }
-  return "/var/repo/dev2-sf.redepronta.com/uploads";
+  return "/var/repo/localhost/uploads";
 }
 
 const STORAGE_SLICE_PRESET_FIELDS: SliceParamPresetField[] = [
@@ -21,7 +21,7 @@ const STORAGE_SLICE_PRESET_FIELDS: SliceParamPresetField[] = [
     key: "server_repository_path",
     label: "Caminho Absoluto do Repositório no Servidor",
     description:
-      "Diretório físico no host (agy1) onde os arquivos e anexos deste módulo são persistidos.",
+      "Diretório físico no servidor onde os arquivos e anexos deste módulo são persistidos.",
     type: "text",
     defaultValue: getDefaultServerRepositoryPath(),
   },
@@ -46,7 +46,7 @@ function renderStorageTopBlock(ctx: SliceSettingsRenderContext): React.ReactNode
     <div className="space-y-2">
       <div className="font-bold uppercase tracking-wider text-[10px] text-muted-foreground flex items-center gap-1.5 px-0.5">
         <IconServer size={13} className="text-primary" />
-        <span>Repositório no Servidor (agy1)</span>
+        <span>Repositório no Servidor</span>
       </div>
 
       <div className="rounded-lg border border-border bg-background p-3 space-y-2.5 shadow-2xs">

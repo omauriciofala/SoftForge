@@ -229,7 +229,7 @@ export const TerminalManagementSections: React.FC<TerminalManagementSectionsProp
                 <option value="guardrails">Guardrails SoftForge</option>
                 <option value="docker">Docker & Containers</option>
                 <option value="git">Git & Versionamento</option>
-                <option value="servidor">Servidor agy1</option>
+                <option value="servidor">Servidor</option>
                 <option value="obsidian">Segundo Cérebro (Obsidian)</option>
                 <option value="custom">Customizados</option>
               </select>
@@ -399,7 +399,7 @@ export const TerminalManagementSections: React.FC<TerminalManagementSectionsProp
         <>
           <ListingHeader
             title="Perfis de Execução & Diretórios Homologados"
-            subtitle="Ponte PTY (agy1), perfis, diretórios e sessões ativas."
+            subtitle="Ponte PTY, perfis, diretórios e sessões ativas."
             sliceId="terminal_perfis"
             actions={
               <Button
@@ -418,7 +418,7 @@ export const TerminalManagementSections: React.FC<TerminalManagementSectionsProp
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <div className="rounded-lg border border-border bg-card p-3.5 shadow-2xs">
               <span className="text-[11px] font-medium text-muted-foreground">
-                Ponte PTY Host (agy1)
+                Ponte PTY Host
               </span>
               <div className="mt-1 flex items-center gap-2">
                 <span
@@ -429,7 +429,7 @@ export const TerminalManagementSections: React.FC<TerminalManagementSectionsProp
                 />
                 <span className="text-sm font-semibold text-foreground">
                   {catalog?.host_bridge_connected
-                    ? "Conectada (172.18.0.1:9129)"
+                    ? "Conectada"
                     : "Fallback Local (Container)"}
                 </span>
               </div>

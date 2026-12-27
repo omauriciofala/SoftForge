@@ -55,7 +55,7 @@ vi.mock("@/features/auth/AuthContext", async (importOriginal) => {
     useOptionalAuth: () => ({
       user: {
         id: "u-1",
-        email: "operador@redepronta.com",
+        email: "operador@exemplo.com",
         full_name: "Operador SoftForge",
         is_active: true,
         is_superuser: false,

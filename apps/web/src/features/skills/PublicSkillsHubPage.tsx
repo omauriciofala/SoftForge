@@ -16,7 +16,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { ClearableInput } from "@/components/ui/clearable-input";
 import { EmptyState } from "@/components/ui/data-table-card";
-import { cn } from "@/lib/utils";
+import { cn, isSatelliteHostname } from "@/lib/utils";
 import { BlogPostArticleView } from "./components/SkillBlogPages";
 import { SkillPostView, type SkillPostData } from "./components/SkillPostArticle";
 import type {
@@ -26,12 +26,7 @@ import type {
 } from "./components/skillsTypes";
 
 export function isPublicSkillsHost(hostname: string): boolean {
-  const clean = (hostname || "").trim().toLowerCase().split(":")[0];
-  return (
-    clean.startsWith("skills.") ||
-    clean.startsWith("dev2-skills.") ||
-    clean.startsWith("dev-skills.")
-  );
+  return isSatelliteHostname("skills", hostname);
 }
 
 export type PublicHubRoute =
@@ -205,7 +200,7 @@ export const PublicSkillsHubPage: React.FC = () => {
   const [copiedConnect, setCopiedConnect] = useState(false);
 
   const originUrl =
-    typeof window !== "undefined" ? window.location.origin : "https://skills.redepronta.com";
+    window.location.origin;
 
   // Mantém ?tag= sincronizado com o filtro ativo na Home ou no Blog
   useEffect(() => {

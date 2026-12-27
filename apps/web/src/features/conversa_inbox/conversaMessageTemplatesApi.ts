@@ -97,7 +97,7 @@ export const TEMPLATE_VARIABLE_CATALOG: Record<
   link: {
     key: "link",
     label: "Link gerado",
-    example: "https://sf.redepronta.com/c/8eXTWeKN9I",
+    example: "https://sf.exemplo.com/c/8eXTWeKN9I",
   },
   nome_contato: {
     key: "nome_contato",
@@ -129,15 +129,6 @@ export const TEMPLATE_VARIABLE_CATALOG: Record<
 export const DEFAULT_CUSTOM_AVAILABLE_VARIABLES: (keyof MessageTemplateRenderVars)[] = [
   "nome_contato",
   "primeiro_nome",
-  "empresa",
-  "atendente",
-];
-
-export const DEFAULT_AUTO_CADASTRO_AVAILABLE_VARIABLES: (keyof MessageTemplateRenderVars)[] = [
-  "link",
-  "nome_contato",
-  "primeiro_nome",
-  "validade",
   "empresa",
   "atendente",
 ];

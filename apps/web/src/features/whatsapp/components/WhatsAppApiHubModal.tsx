@@ -582,7 +582,7 @@ curl -s -X POST "${baseUrl}/data/media/ARQ-0001/links" \\
                     <ClearableInput
                       type="url"
                       aria-label="URL do webhook assinante"
-                      placeholder="https://sistema.redepronta.com/api/webhooks/whatsapp"
+                      placeholder="https://sistema.exemplo.com/api/webhooks/whatsapp"
                       value={whUrl}
                       onChange={(e) => setWhUrl(e.target.value)}
                       onClear={() => setWhUrl("")}

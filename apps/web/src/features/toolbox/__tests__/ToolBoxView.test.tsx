@@ -214,7 +214,7 @@ describe("ToolBox — Rotas /api/v1, Resiliência e Telas", () => {
             workspace_override_configured: false,
             effective_configured: false,
             is_enabled: true,
-            redirect_uri: "https://sf.redepronta.com/api/v1/toolbox/oauth/google/callback",
+            redirect_uri: "https://sf.exemplo.com/api/v1/toolbox/oauth/google/callback",
           },
         };
       }
@@ -355,7 +355,7 @@ describe("ToolBox — Rotas /api/v1, Resiliência e Telas", () => {
             workspace_override_configured: false,
             effective_configured: false,
             is_enabled: true,
-            redirect_uri: "https://sf.redepronta.com/api/v1/toolbox/oauth/google/callback",
+            redirect_uri: "https://sf.exemplo.com/api/v1/toolbox/oauth/google/callback",
           },
         };
       }
@@ -366,7 +366,7 @@ describe("ToolBox — Rotas /api/v1, Resiliência e Telas", () => {
             workspace_override_configured: false,
             effective_configured: false,
             is_enabled: true,
-            redirect_uri: "https://sf.redepronta.com/api/v1/toolbox/oauth/conta-azul/callback",
+            redirect_uri: "https://sf.exemplo.com/api/v1/toolbox/oauth/conta-azul/callback",
           },
         };
       }
@@ -468,7 +468,7 @@ describe("ToolBox — Rotas /api/v1, Resiliência e Telas", () => {
             workspace_override_configured: false,
             effective_configured: true,
             is_enabled: true,
-            redirect_uri: "https://sf.redepronta.com/api/v1/toolbox/oauth/conta-azul/callback",
+            redirect_uri: "https://sf.exemplo.com/api/v1/toolbox/oauth/conta-azul/callback",
           },
         };
       }
@@ -621,7 +621,7 @@ describe("ToolBox — Rotas /api/v1, Resiliência e Telas", () => {
             client_id_preview: "ca-cid-sav…",
             has_workspace_secret: true,
             is_enabled: true,
-            redirect_uri: "https://sf.redepronta.com/api/v1/toolbox/oauth/conta-azul/callback",
+            redirect_uri: "https://sf.exemplo.com/api/v1/toolbox/oauth/conta-azul/callback",
             capabilities: {
               import_pessoas: true,
               import_accounts: true,
@@ -758,7 +758,7 @@ describe("ToolBox — Rotas /api/v1, Resiliência e Telas", () => {
             client_id: "ca-cid-1",
             has_workspace_secret: true,
             is_enabled: true,
-            redirect_uri: "https://sf.redepronta.com/api/v1/toolbox/oauth/conta-azul/callback",
+            redirect_uri: "https://sf.exemplo.com/api/v1/toolbox/oauth/conta-azul/callback",
             capabilities: {
               import_pessoas: false,
               import_accounts: true,
@@ -783,7 +783,7 @@ describe("ToolBox — Rotas /api/v1, Resiliência e Telas", () => {
             effective_configured: true,
             has_workspace_secret: true,
             is_enabled: true,
-            redirect_uri: "https://sf.redepronta.com/api/v1/toolbox/oauth/google/callback",
+            redirect_uri: "https://sf.exemplo.com/api/v1/toolbox/oauth/google/callback",
           },
         };
       }
@@ -908,7 +908,7 @@ describe("ToolBox — Rotas /api/v1, Resiliência e Telas", () => {
             workspace_override_configured: false,
             effective_configured: false,
             is_enabled: true,
-            redirect_uri: "https://sf.redepronta.com/api/v1/toolbox/oauth/google/callback",
+            redirect_uri: "https://sf.exemplo.com/api/v1/toolbox/oauth/google/callback",
           },
         };
       }
@@ -937,7 +937,7 @@ describe("ToolBox — Rotas /api/v1, Resiliência e Telas", () => {
 
     const emailInput = await screen.findByPlaceholderText("nome@empresa.com.br");
     const passwordInput = screen.getByPlaceholderText("xxxx xxxx xxxx xxxx");
-    fireEvent.change(emailInput, { target: { value: "milena@redepronta.com" } });
+    fireEvent.change(emailInput, { target: { value: "milena@exemplo.com" } });
     fireEvent.change(passwordInput, { target: { value: "SenhaComum#2026" } });
     fireEvent.click(screen.getByRole("button", { name: /Conectar & Testar/i }));
 
@@ -989,7 +989,7 @@ describe("ToolBox — Rotas /api/v1, Resiliência e Telas", () => {
             client_id: "ca-cid-direct",
             has_workspace_secret: true,
             is_enabled: true,
-            redirect_uri: "https://sf.redepronta.com/api/v1/toolbox/oauth/conta-azul/callback",
+            redirect_uri: "https://sf.exemplo.com/api/v1/toolbox/oauth/conta-azul/callback",
           },
         };
       }
@@ -1017,7 +1017,7 @@ describe("ToolBox — Rotas /api/v1, Resiliência e Telas", () => {
           data: {
             authorization_url: "https://login.contaazul.com/#/oauth/authorize?client_id=ca-cid-direct",
             state: "st-1",
-            redirect_uri: "https://sf.redepronta.com/api/v1/toolbox/oauth/conta-azul/callback",
+            redirect_uri: "https://sf.exemplo.com/api/v1/toolbox/oauth/conta-azul/callback",
           },
         };
       }
@@ -1103,7 +1103,7 @@ describe("ToolBox — Rotas /api/v1, Resiliência e Telas", () => {
             client_id_preview: "ca-cid-v2",
             has_workspace_secret: true,
             is_enabled: true,
-            redirect_uri: "https://sf.redepronta.com/api/v1/toolbox/oauth/conta-azul/callback",
+            redirect_uri: "https://sf.exemplo.com/api/v1/toolbox/oauth/conta-azul/callback",
             capabilities: {
               import_pessoas: true,
               import_accounts: true,
@@ -1151,7 +1151,7 @@ describe("ToolBox — Rotas /api/v1, Resiliência e Telas", () => {
         return {
           data: {
             authorization_url: "https://login.contaazul.com/#/oauth/authorize?client_id=ca-cid-v2",
-            redirect_uri: "https://sf.redepronta.com/api/v1/toolbox/oauth/conta-azul/callback",
+            redirect_uri: "https://sf.exemplo.com/api/v1/toolbox/oauth/conta-azul/callback",
           },
         };
       }
@@ -1338,7 +1338,7 @@ describe("ToolBox — Rotas /api/v1, Resiliência e Telas", () => {
             workspace_override_configured: true,
             effective_configured: true,
             is_enabled: true,
-            redirect_uri: "https://sf.redepronta.com/api/v1/toolbox/oauth/conta-azul/callback",
+            redirect_uri: "https://sf.exemplo.com/api/v1/toolbox/oauth/conta-azul/callback",
             capabilities: {
               allow_import: true,
               allow_delta_sync: true,
@@ -1432,7 +1432,7 @@ describe("ToolBox — Rotas /api/v1, Resiliência e Telas", () => {
             workspace_override_configured: true,
             effective_configured: true,
             is_enabled: true,
-            redirect_uri: "https://sf.redepronta.com/api/v1/toolbox/oauth/conta-azul/callback",
+            redirect_uri: "https://sf.exemplo.com/api/v1/toolbox/oauth/conta-azul/callback",
             capabilities: {
               allow_import: true,
               allow_delta_sync: true,
@@ -1545,7 +1545,7 @@ describe("ToolBox — Rotas /api/v1, Resiliência e Telas", () => {
       connection_id: "conn-1",
       target_webmail_account_id: "acc-1",
       target_email: "mauricio@uai21.com",
-      source_email: "milena@redepronta.com",
+      source_email: "milena@exemplo.com",
       provider: "gmail_imap",
       status: "running",
       options: {
@@ -1611,7 +1611,7 @@ describe("ToolBox — Rotas /api/v1, Resiliência e Telas", () => {
     mockSegments = ["tools", "importar-emails"];
     const view = renderToolBox();
 
-    const jobBtn = await screen.findByText("milena@redepronta.com → mauricio@uai21.com");
+    const jobBtn = await screen.findByText("milena@exemplo.com → mauricio@uai21.com");
     fireEvent.click(jobBtn);
 
     await waitFor(() => {

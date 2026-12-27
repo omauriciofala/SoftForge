@@ -1,4 +1,5 @@
 import { AXIOS_INSTANCE } from "@/lib/api-client";
+import { isSatelliteHostname, resolveSatelliteOrigin } from "@/lib/utils";
 
 export type DocsVisibility = "public" | "internal";
 export type DocsPageStatus = "draft" | "published";
@@ -277,39 +278,15 @@ export const docsKeys = {
 };
 
 export function resolveDocsPublicOrigin(): string {
-  if (typeof window === "undefined") return "https://docs.redepronta.com";
-  const host = (window.location.hostname || "").trim().toLowerCase();
-  if (host.startsWith("docs.") || host.startsWith("dev2-docs.") || host.startsWith("dev-docs.")) {
-    return window.location.origin.replace(/\/+$/, "");
-  }
-  if (host === "dev2-sf.redepronta.com" || host === "dev-sf.redepronta.com") {
-    return "https://dev2-docs.redepronta.com";
-  }
-  if (host === "sf.redepronta.com") {
-    return "https://docs.redepronta.com";
-  }
-  if (host.endsWith(".agy1.redepronta.com")) {
-    return host.startsWith("dev2-") || host.startsWith("dev-")
-      ? "https://dev2-docs.agy1.redepronta.com"
-      : "https://docs.agy1.redepronta.com";
+  if (isSatelliteHostname("sf") || isSatelliteHostname("docs")) {
+    return resolveSatelliteOrigin("docs") as string;
   }
   return `${window.location.origin.replace(/\/+$/, "")}/portal-docs`;
 }
 
 export function resolveSoftForgeAdminOrigin(): string {
-  if (typeof window === "undefined") return "https://sf.redepronta.com";
-  const host = (window.location.hostname || "").trim().toLowerCase();
-  if (host === "dev2-docs.redepronta.com" || host === "dev-docs.redepronta.com") {
-    return "https://dev2-sf.redepronta.com";
-  }
-  if (host === "docs.redepronta.com") {
-    return "https://sf.redepronta.com";
-  }
-  if (host === "dev2-docs.agy1.redepronta.com" || host === "dev-docs.agy1.redepronta.com") {
-    return "https://dev2-sf.agy1.redepronta.com";
-  }
-  if (host === "docs.agy1.redepronta.com") {
-    return "https://sf.agy1.redepronta.com";
+  if (isSatelliteHostname("docs")) {
+    return resolveSatelliteOrigin("sf") as string;
   }
   return window.location.origin.replace(/\/+$/, "");
 }

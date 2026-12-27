@@ -44,10 +44,10 @@ export interface ProtoSolicitation {
 }
 
 export const PROTO_PROJECTS: ProtoProject[] = [
-  { id: "proj-sf", name: "SoftForge", domain: "sf.redepronta.com" },
-  { id: "proj-rdo", name: "RDO", domain: "rdo.redepronta.com" },
-  { id: "proj-conversa", name: "Conversa", domain: "conversa.redepronta.com" },
-  { id: "proj-carroz", name: "Carroz", domain: "carroz.redepronta.com" },
+  { id: "proj-sf", name: "SoftForge", domain: "sf.exemplo.com" },
+  { id: "proj-rdo", name: "RDO", domain: "rdo.exemplo.com" },
+  { id: "proj-conversa", name: "Conversa", domain: "conversa.exemplo.com" },
+  { id: "proj-carroz", name: "Carroz", domain: "carroz.exemplo.com" },
 ];
 
 export const PROTO_LABELS: ProtoLabel[] = [
@@ -68,7 +68,7 @@ export function buildInitialMockSolicitations(): ProtoSolicitation[] {
       status: "em_discussao",
       projectId: "proj-rdo",
       labelIds: ["lbl-bug", "lbl-design"],
-      authorName: "Maurício de Lima",
+      authorName: "Ana de Souza",
       createdAtLabel: "Hoje, 09:15",
       attachments: ["ARQ-0184", "ARQ-0191"],
       thread: [
@@ -84,7 +84,7 @@ export function buildInitialMockSolicitations(): ProtoSolicitation[] {
         {
           id: "m-102",
           authorType: "human",
-          authorName: "Maurício de Lima",
+          authorName: "Ana de Souza",
           content:
             "Perfeito. Pode manter o card compacto na listagem, mas garantir que a foto inteira apareça sem cortar o cabeçalho da metragem.",
           timestampLabel: "Hoje, 09:24",
@@ -99,7 +99,7 @@ export function buildInitialMockSolicitations(): ProtoSolicitation[] {
       status: "aberta",
       projectId: "proj-sf",
       labelIds: ["lbl-melhoria", "lbl-design"],
-      authorName: "Maurício de Lima",
+      authorName: "Ana de Souza",
       createdAtLabel: "Hoje, 10:02",
       attachments: [],
       thread: [
@@ -120,7 +120,7 @@ export function buildInitialMockSolicitations(): ProtoSolicitation[] {
       status: "convertida",
       projectId: "proj-conversa",
       labelIds: ["lbl-melhoria"],
-      authorName: "Maurício de Lima",
+      authorName: "Ana de Souza",
       createdAtLabel: "Ontem, 16:40",
       attachments: ["ARQ-0177"],
       thread: [
@@ -157,7 +157,7 @@ export function buildInitialMockSolicitations(): ProtoSolicitation[] {
       status: "fechada",
       projectId: "proj-carroz",
       labelIds: ["lbl-ideia"],
-      authorName: "Maurício de Lima",
+      authorName: "Ana de Souza",
       createdAtLabel: "23/12, 14:20",
       attachments: [],
       thread: [
