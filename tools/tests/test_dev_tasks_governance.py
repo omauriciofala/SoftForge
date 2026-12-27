@@ -341,6 +341,11 @@ def test_portable_tools_no_hardcoded_home_and_obsidian_opt_in(tmp_path: Path, mo
     assert str(custom_dir) in pty_mod.ALLOWED_CWDS
     assert str(custom_dir) in pty_mod.ALLOWED_AUTONOMOUS_CWDS
     assert pty_mod._build_profile_argv("agy", True, "ola")[0] == "/opt/bin/agy-custom"
+    # Sessão autônoma sem pasta usa a autorizada, nunca a pasta padrão de produção
+    prod_dir = "/var/www/app.example.com"
+    assert pty_mod._resolve_safe_cwd("", prod_dir, dev_only=True) == str(custom_dir)
+    pty_mod.ALLOWED_AUTONOMOUS_CWDS = frozenset()
+    assert pty_mod._resolve_safe_cwd("", prod_dir, dev_only=True) == str(Path.home())
 
     # 3. Testar tools/bridges/sf-mcp.py config JSON
     cred_file = tmp_path / "mcp-creds.json"

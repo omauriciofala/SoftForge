@@ -140,9 +140,7 @@ describe("ProjectsView — Hub de Contexto de Código & Produto (/ia/projetos)",
     fireEvent.change(domainInput, { target: { value: "portal.redepronta.com" } });
 
     expect((screen.getByLabelText(/Slug/i) as HTMLInputElement).value).toBe("novo-portal");
-    expect((screen.getByLabelText(/Diretório DEV/i) as HTMLInputElement).value).toBe(
-      "/var/www/dev-portal.redepronta.com"
-    );
+    expect((screen.getByLabelText(/Diretório DEV/i) as HTMLInputElement).value).toBe("");
     expect((screen.getByLabelText(/Diretório PROD/i) as HTMLInputElement).value).toBe(
       "/var/www/portal.redepronta.com"
     );
@@ -158,7 +156,7 @@ describe("ProjectsView — Hub de Contexto de Código & Produto (/ia/projetos)",
           name: "Novo Portal",
           slug: "novo-portal",
           domain: "portal.redepronta.com",
-          dev_path: "/var/www/dev-portal.redepronta.com",
+          prod_path: "/var/www/portal.redepronta.com",
         })
       );
     });

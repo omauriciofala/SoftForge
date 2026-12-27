@@ -393,7 +393,7 @@ class DevTaskExecuteRequest(BaseModel):
     cwd: str | None = Field(
         default=None,
         max_length=255,
-        description="Diretório DEV alvo no servidor (padrão derivado de domain_target)",
+        description="Diretório DEV alvo no servidor (padrão: dev_path do projeto)",
     )
     skip_permissions: bool = Field(
         default=True,

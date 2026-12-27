@@ -417,6 +417,12 @@ def _resolve_safe_cwd(
     check_exists: bool = True,
 ) -> str:
     raw = (cwd or "").strip()
+    if not raw and dev_only:
+        # Sessão autônoma sem pasta (entrevista, tarefa operacional): nunca abre em produção.
+        for allowed in sorted(ALLOWED_AUTONOMOUS_CWDS):
+            if not check_exists or os.path.isdir(allowed):
+                return allowed
+        return os.path.expanduser("~")
     if not raw:
         candidate = default_cwd
         if not check_exists or os.path.isdir(candidate):

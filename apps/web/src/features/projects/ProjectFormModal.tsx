@@ -74,7 +74,6 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
   const [description, setDescription] = useState("");
 
   const [slugEdited, setSlugEdited] = useState(false);
-  const [devPathEdited, setDevPathEdited] = useState(false);
   const [prodPathEdited, setProdPathEdited] = useState(false);
   const [obsidianEdited, setObsidianEdited] = useState(false);
 
@@ -97,7 +96,6 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
       setObsidianPath(project.obsidian_path || "");
       setDescription(project.description || "");
       setSlugEdited(Boolean(project.slug));
-      setDevPathEdited(Boolean(project.dev_path));
       setProdPathEdited(Boolean(project.prod_path));
       setObsidianEdited(Boolean(project.obsidian_path));
     } else {
@@ -113,7 +111,6 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
       setObsidianPath("");
       setDescription("");
       setSlugEdited(false);
-      setDevPathEdited(false);
       setProdPathEdited(false);
       setObsidianEdited(false);
     }
@@ -129,13 +126,11 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
   const applyDomainSuggestions = (nextDomain: string, nextKind: ProjectKind) => {
     const clean = nextDomain.trim().toLowerCase().replace(/^https?:\/\//, "").replace(/\/+$/, "");
     if (!clean) {
-      if (!devPathEdited) setDevPath("");
       if (!prodPathEdited) setProdPath("");
       if (!obsidianEdited) setObsidianPath("");
       return;
     }
     const bare = clean.replace(/^dev-/, "");
-    if (!devPathEdited) setDevPath(`/var/www/dev-${bare}`);
     if (!prodPathEdited) setProdPath(`/var/www/${bare}`);
     if (!obsidianEdited) setObsidianPath(suggestObsidianPath(bare, nextKind));
   };
@@ -306,20 +301,14 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
 
           <div className="space-y-1">
             <label htmlFor="proj-dev-path" className="text-xs font-medium text-foreground">
-              Diretório DEV
+              Diretório DEV (opcional)
             </label>
             <ClearableInput
               id="proj-dev-path"
               placeholder="/var/www/dev-app.redepronta.com"
               value={devPath}
-              onChange={(e) => {
-                setDevPathEdited(true);
-                setDevPath(e.target.value);
-              }}
-              onClear={() => {
-                setDevPathEdited(false);
-                setDevPath("");
-              }}
+              onChange={(e) => setDevPath(e.target.value)}
+              onClear={() => setDevPath("")}
               className="font-mono"
             />
           </div>

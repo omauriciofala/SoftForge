@@ -53,6 +53,8 @@ async def _create_planned_root_task(
 ) -> dict:
     """Helper de teste para percorrer o ciclo canônico draft/new -> interview -> planned."""
     create_payload: dict[str, object] = {"title": title, "initial_status": "new", **extra_fields}
+    if "project_id" not in extra_fields:
+        create_payload.setdefault("domain_target", "sf.redepronta.com")
     res = await client.post(
         f"/api/v1/workspaces/{workspace_id}/dev-tasks",
         json=create_payload,
@@ -80,6 +82,38 @@ async def _create_planned_root_task(
     )
     assert pl.status_code == 200, pl.text
     return pl.json()
+
+
+async def _create_dev_project(client: AsyncClient, workspace_id: str, headers: dict[str, str]) -> None:
+    """Projeto com pasta DEV própria: sem ela a API recusa executar tarefa de código."""
+    res = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/projects",
+        json={
+            "name": "SoftForge DEV",
+            "slug": "softforge-dev",
+            "kind": "product",
+            "domain": "sf.redepronta.com",
+            "dev_path": "/var/www/dev-sf.redepronta.com",
+        },
+        headers=headers,
+    )
+    assert res.status_code == 201, res.text
+
+
+@pytest.mark.asyncio
+async def test_code_task_without_dev_path_is_refused(client: AsyncClient) -> None:
+    """Sem pasta DEV no projeto, executar tarefa de código dá uma recusa clara."""
+    headers, workspace_id = await _setup_workspace(
+        client, "no_dev_path@softforge.com", "Sem Pasta DEV"
+    )
+    task = await _create_planned_root_task(client, workspace_id, headers, title="Sem pasta DEV")
+    res = await client.post(
+        f"/api/v1/workspaces/{workspace_id}/dev-tasks/{task['id']}/execute",
+        json={"agent_profile": "agy"},
+        headers=headers,
+    )
+    assert res.status_code == 400
+    assert "não tem pasta de desenvolvimento neste servidor" in res.text
 
 
 @pytest.mark.asyncio
@@ -822,6 +856,7 @@ async def test_execute_dev_task_spawns_pty_with_rbac_validation_and_rollback(
     headers, workspace_id = await _setup_workspace(
         client, "exec_owner@softforge.com", "Exec Workspace"
     )
+    await _create_dev_project(client, workspace_id, headers)
 
     # Registra um usuário comum com papel MEMBER (sem permissão ADMIN)
     member_email = "exec_member@softforge.com"
@@ -1991,7 +2026,7 @@ async def test_dev_tasks_interview_terminal_rbac_lifecycle_and_compile(
             user_email=kwargs["user_email"],
             profile=kwargs["profile"],
             title=task_code,
-            cwd=kwargs["cwd"],
+            cwd=kwargs["cwd"] or "/srv/agentes",
             cols=kwargs.get("cols", 120),
             rows=kwargs.get("rows", 34),
             pid=51515,
@@ -2017,7 +2052,9 @@ async def test_dev_tasks_interview_terminal_rbac_lifecycle_and_compile(
     started = res_start.json()
     assert started["session_id"] == "iv-tui-sess-01"
     assert started["agent_profile"] == "agy"
-    assert started["cwd"] == "/var/www/dev-sf.redepronta.com"
+    # Sem pasta DEV no projeto, a ponte escolhe onde abrir e a resposta mostra essa pasta
+    assert captured_spawn_kwargs["cwd"] == ""
+    assert started["cwd"] == "/srv/agentes"
     assert started["prompt_preview"].startswith("/grill-me ")
     assert captured_spawn_kwargs["active_task_marker"] is None
     assert captured_spawn_kwargs["ephemeral"] is True
@@ -3364,6 +3401,7 @@ async def test_dev_task_conversation_persistence_execute_resume_and_rbac(
     headers, workspace_id = await _setup_workspace(
         client, "resume_owner@softforge.com", "Resume Conv Workspace"
     )
+    await _create_dev_project(client, workspace_id, headers)
 
     member_email = "resume_member@softforge.com"
     await client.post(
@@ -3670,6 +3708,7 @@ async def test_auto_execute_hybrid_entry_claim_queue_dequeue_and_e2e_mcp(
     headers, ws_id_str = await _setup_workspace(
         client, f"auto_exec_{uuid.uuid4().hex[:6]}@softforge.com", "WS AutoExec"
     )
+    await _create_dev_project(client, ws_id_str, headers)
 
     spawned_calls: list[dict[str, object]] = []
     live_sessions: dict[str, dict[str, object]] = {}
@@ -3750,6 +3789,7 @@ async def test_auto_execute_hybrid_entry_claim_queue_dequeue_and_e2e_mcp(
                 "name": "create_dev_task",
                 "arguments": {
                     "title": "Tarefa 1 E2E auto_execute",
+                    "domain_target": "sf.redepronta.com",
                     "slice_name": "dev_tasks",
                     "assigned_agent": "agy",
                     "agent_profile": "agy",
@@ -3802,6 +3842,7 @@ async def test_auto_execute_hybrid_entry_claim_queue_dequeue_and_e2e_mcp(
                 "name": "create_dev_task",
                 "arguments": {
                     "title": "Tarefa 2 na fila do mesmo agente",
+                    "domain_target": "sf.redepronta.com",
                     "slice_name": "dev_tasks",
                     "agent_profile": "agy",
                     "auto_execute": True,
@@ -3826,6 +3867,7 @@ async def test_auto_execute_hybrid_entry_claim_queue_dequeue_and_e2e_mcp(
         f"/api/v1/workspaces/{ws_id_str}/dev-tasks",
         json={
             "title": "Tarefa 3 Caminho B auto_execute",
+            "domain_target": "sf.redepronta.com",
             "slice_name": "dev_tasks",
             "auto_execute": True,
         },
@@ -3969,6 +4011,7 @@ async def test_auto_execute_watchdog_kill_switch_and_safety_blocks(
     headers, ws_id_str = await _setup_workspace(
         client, f"auto_guard_{uuid.uuid4().hex[:6]}@softforge.com", "WS AutoGuard"
     )
+    await _create_dev_project(client, ws_id_str, headers)
 
     profiles_state = {"agy_avail": True, "opencode_avail": False}
     closed_sessions: list[str] = []
@@ -4241,6 +4284,7 @@ async def test_carroz_operational_task_auto_dispatch_allows_empty_target_files_a
 
     first_call = spawned_calls[0]
     assert first_call.get("active_task_marker") is None
+    assert first_call.get("cwd") == ""
     initial_prompt = str(first_call.get("initial_prompt") or "")
     assert "Modo: Operacional MCP" in initial_prompt
     assert "reconcile_carroz_external_source" in initial_prompt

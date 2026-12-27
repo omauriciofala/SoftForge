@@ -62,10 +62,6 @@ export function normalizeDomainTarget(domainTarget?: string | null): string {
   return clean || "sf.redepronta.com";
 }
 
-export function deriveDevCwdFromDomain(domainTarget?: string | null): string {
-  return `/var/www/dev-${normalizeDomainTarget(domainTarget)}`;
-}
-
 export function isDevWorkspaceCwd(path: string): boolean {
   return /^\/var\/www\/dev2?[-.][^/]+$/.test(path.trim());
 }
@@ -79,11 +75,14 @@ export function isSafeProjectDevPath(path?: string | null): boolean {
   return true;
 }
 
+/** Captação de vitrines do Carroz: só usa ferramentas MCP e não precisa de pasta de código. */
+const OPERATIONAL_ACTOR = "carroz:external_sources";
+
 export function resolvePreferredDevCwd(task?: DevTask | null): string {
   if (isSafeProjectDevPath(task?.project_dev_path)) {
     return task!.project_dev_path!.trim();
   }
-  return deriveDevCwdFromDomain(task?.domain_target);
+  return "";
 }
 
 function normalizeTaskStatus(status: string): string {
@@ -152,9 +151,10 @@ export const ExecuteTaskModal: React.FC<ExecuteTaskModalProps> = ({
         }>(`/api/v1/workspaces/${workspaceId}/terminal/catalog`);
         if (cancelled) return;
         const devOptions = (res.data?.allowed_cwds || []).filter((item) =>
-          isSafeProjectDevPath(item.path)
+          isDevWorkspaceCwd(item.path)
         );
         setCatalogCwds(devOptions);
+        setCwd((current) => current || devOptions[0]?.path || "");
 
         const availMap: Record<string, { available: boolean; unavailable_reason?: string | null }> =
           {};
@@ -189,22 +189,16 @@ export const ExecuteTaskModal: React.FC<ExecuteTaskModalProps> = ({
 
   const cwdOptions = useMemo(() => {
     const map = new Map<string, CatalogCwdOption>();
-    const hasProjDev = Boolean(
-      task?.project_dev_path && task.project_dev_path.trim() === preferredCwd
-    );
-    map.set(preferredCwd, {
-      path: preferredCwd,
-      label: hasProjDev
-        ? `DEV do projeto (${preferredCwd})`
-        : `DEV do domínio (${preferredCwd})`,
-    });
+    if (preferredCwd) {
+      map.set(preferredCwd, { path: preferredCwd, label: `DEV do projeto (${preferredCwd})` });
+    }
     for (const item of catalogCwds) {
       if (!map.has(item.path)) {
         map.set(item.path, item);
       }
     }
     return Array.from(map.values());
-  }, [catalogCwds, preferredCwd, task?.project_dev_path]);
+  }, [catalogCwds, preferredCwd]);
 
   const concurrentTasks = useMemo(() => {
     if (!task) return [];
@@ -225,6 +219,8 @@ export const ExecuteTaskModal: React.FC<ExecuteTaskModalProps> = ({
   const taskCode = task.code || task.formatted_number || `#${task.task_number}`;
   const selectedAvailability = profileAvailability[agentProfile];
   const isSelectedProfileUnavailable = selectedAvailability?.available === false;
+  const isOperational = task.created_by_actor === OPERATIONAL_ACTOR;
+  const missingDevDir = !cwd && !isOperational;
 
   const handleConfirm = async () => {
     setSubmitting(true);
@@ -232,7 +228,7 @@ export const ExecuteTaskModal: React.FC<ExecuteTaskModalProps> = ({
     try {
       const payload = {
         agent_profile: agentProfile,
-        cwd,
+        cwd: cwd || null,
         skip_permissions: true,
         extra_instruction: extraInstruction.trim() || null,
         resume_conversation: canResumeConversation ? resumeConversation : false,
@@ -276,7 +272,7 @@ export const ExecuteTaskModal: React.FC<ExecuteTaskModalProps> = ({
             variant="default"
             size="sm"
             onClick={() => void handleConfirm()}
-            disabled={submitting || isSelectedProfileUnavailable}
+            disabled={submitting || isSelectedProfileUnavailable || missingDevDir}
             className="gap-1.5"
           >
             <IconPlayerPlay size={14} />
@@ -417,27 +413,38 @@ export const ExecuteTaskModal: React.FC<ExecuteTaskModalProps> = ({
         </div>
 
         {/* Seleção do diretório DEV */}
-        <div className="space-y-1.5">
-          <label
-            htmlFor="execute-task-cwd"
-            className="font-semibold text-foreground flex items-center gap-1.5"
+        {cwdOptions.length > 0 && (
+          <div className="space-y-1.5">
+            <label
+              htmlFor="execute-task-cwd"
+              className="font-semibold text-foreground flex items-center gap-1.5"
+            >
+              <IconFolderCode size={14} className="text-primary" />
+              <span>Diretório DEV (cwd)</span>
+            </label>
+            <select
+              id="execute-task-cwd"
+              value={cwd}
+              onChange={(e) => setCwd(e.target.value)}
+              className="h-9 w-full rounded-md border border-input bg-background px-3 text-xs font-mono text-foreground focus:border-primary focus:outline-hidden"
+            >
+              {cwdOptions.map((item) => (
+                <option key={item.path} value={item.path}>
+                  {item.label}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+        {missingDevDir && (
+          <p
+            role="note"
+            className="rounded-md border border-border bg-muted/40 p-2.5 text-[11px] text-muted-foreground"
           >
-            <IconFolderCode size={14} className="text-primary" />
-            <span>Diretório DEV (cwd)</span>
-          </label>
-          <select
-            id="execute-task-cwd"
-            value={cwd}
-            onChange={(e) => setCwd(e.target.value)}
-            className="h-9 w-full rounded-md border border-input bg-background px-3 text-xs font-mono text-foreground focus:border-primary focus:outline-hidden"
-          >
-            {cwdOptions.map((item) => (
-              <option key={item.path} value={item.path}>
-                {item.label}
-              </option>
-            ))}
-          </select>
-        </div>
+            Este projeto não tem pasta de desenvolvimento neste servidor. Programe fora dele e envie
+            um pull request para a branch master.
+          </p>
+        )}
 
         {/* Instrução adicional opcional */}
         <div className="space-y-1.5">
