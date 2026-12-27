@@ -8,8 +8,8 @@
 ## 1. Fluxo Inegociável `Dev-First + /sf-atualiza-prod`
 
 1. **Todo desenvolvimento ocorre em `dev-*`:**
-   - As alterações são implementadas, testadas (`python tools/scripts/verify.py`) e commitadas exclusivamente no clone de desenvolvimento (branch única `master`).
-   - **NUNCA incremente a versão do projeto a cada commit ou push em `master`**. Enquanto estiverem em homologação, as entregas ficam listadas em `## 🚧 [Em Homologação — DEV]` no `Change-log.md` da documentação do projeto.
+   - As alterações são implementadas, testadas (`python tools/scripts/verify.py`) e commitadas exclusivamente no clone de desenvolvimento. No SoftForge Core, entram na `master` por Pull Request ([`AGENTS.md` §1](../../AGENTS.md)).
+   - **NUNCA incremente a versão do projeto a cada commit ou merge em `master`**. Enquanto estiverem em homologação, as entregas ficam listadas em `## 🚧 [Em Homologação — DEV]` no `Change-log.md` da documentação do projeto.
 2. **Incremento de Patch (`vX.Y.z`) Exclusivo no `/sf-atualiza-prod`:**
    - Somente quando o usuário validar em `dev` e enviar explicitamente **`/sf-atualiza-prod`**, o script `scripts/sf-atualiza-prod.sh` (SoftForge e satélites de `deploy/satellites.json`) avança a tag-raiz vigente (`vX.Y`) para o commit homologado de `master`, incrementa **exclusivamente o último dígito da versão interna (`vX.Y.z`)**, sem criar tag `vX.Y.z` no GitHub, e atualiza o ambiente de produção.
 3. **Promoção de Versão (`v1.1.0`, `v2.0.0`) Exclusiva sob Comando Explícito:**

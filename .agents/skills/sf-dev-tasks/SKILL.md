@@ -21,7 +21,7 @@ description: "Gerencia tarefas autônomas de desenvolvimento criadas e executada
    - Ao receber `executar XXX-XXX`, o agente executa `dev_tasks.py claim XXX-XXX --agent <agente>` (rejeitado pela API em `draft`, `new` e `interview`), criando `/run/user/1001/softforge-active-tasks/XXX-XXX.json`.
    - Para delegar a subagentes, crie **Subtarefas** com `--parent <XXX-XXX>` (nascem em `3. Plano`; o subagente conclui direto em `6. Concluída` após guardrail).
    - Durante a implementação, valide com `python3 tools/scripts/verify.py --mode smart` (só escopos afetados pelo diff); antes do `submit`, rode o `verify.py` completo.
-   - Após guardrail código `0` e `git commit` com `(XXX-XXX)` no ambiente `dev`, entregue com `dev_tasks.py submit XXX-XXX --commit <SHA> --summary "..."`. A Tarefa-Mãe vai sempre para `5. Homologação` (`review`) e gera o relatório automático em `Relatórios/`.
+   - Após guardrail código `0` e `git commit` com `(XXX-XXX)` no ambiente `dev`, envie conforme o `AGENTS.md` §1 (no SoftForge Core, abra o Pull Request como robô) e entregue com `dev_tasks.py submit XXX-XXX --commit <SHA> --summary "..."`. A Tarefa-Mãe vai sempre para `5. Homologação` (`review`) e gera o relatório automático em `Relatórios/`.
    - **Etapas visuais no terminal (2+ passos):** ao iniciar o Momento 2, registre 3 a 7 etapas curtas em PT-BR no rastreador nativo do agente (`agy`→`update_steps`, `claude`→`TodoWrite`/`TaskCreate`+`TaskUpdate`, `codex`→`update_plan`, `opencode`→`todowrite`, `hermes`→`todo`), mantendo 1 `in_progress` por vez; se a tool não estiver disponível, opere em fallback silencioso.
    - A transição `5. Homologação` → `6. Concluída` ocorre via `/sf-atualiza-prod` (`promote-release`, gravando `prod_version`) ou botão `Concluir` na UI (`/ia/tarefas/homologacao`). Se reprovada, `Devolver` retorna para `3. Plano`.
 
@@ -36,7 +36,8 @@ ficam registrados no relatório automático em `Relatórios/` na documentação 
 **Entrega em Homologação concluída!**
 
 - **Tarefa:** `<CODIGO>` — `<Título>`
-- **Commit:** `<hash>` (branch `master`)
+- **Commit:** `<hash>`
+- **Pull Request:** `<url>` (SoftForge Core)
 - **Homologação:** `https://dev-<dominio>/`
 
 ### O que foi implementado

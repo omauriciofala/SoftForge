@@ -5,6 +5,7 @@
 ## Checklist
 
 - [ ] PR aberto contra `master`
+- [ ] Se feito por agente: aberto por `softforge-agentes[bot]`, com o nome do agente na descrição
 - [ ] Testes de integração adicionados ou atualizados
 - [ ] `python3 tools/scripts/verify.py` passa localmente
 - [ ] Contrato OpenAPI exportado (`python tools/scripts/export_openapi.py`), se a API mudou
