@@ -5,7 +5,7 @@ description: Atualiza o Manual do Desenvolvedor (/developers no App Docs) após 
 
 # Skill: `sf-docs-release` — Docs pós-release (App Docs + MCP)
 
-Atualiza **apenas as páginas afetadas** do livro público `manual-do-desenvolvedor` (`https://docs.redepronta.com/developers`) em **PT-BR** depois de uma promoção, agregando a atividade de **todas as tarefas da release**. VitePress e `docs/en/` foram aposentados na entrega do App `Docs` (`ADR-0020`).
+Atualiza **apenas as páginas afetadas** do livro público `manual-do-desenvolvedor` (`https://docs.redepronta.com/developers`) em **PT-BR** depois de uma promoção, agregando a atividade de **todas as tarefas da release**. A fonte é a pasta `docs/` do repositório, que muda no mesmo pull request do código: esta skill só copia para o App `Docs` o que a tag publicada traz.
 
 ## 1. Quando usar
 
@@ -40,8 +40,8 @@ python3 scripts/sf-docs-release.py prepare --version <vX.Y.Z> --with-task
    permanente (refactor interno, CSS, bugfix, performance). Precisão > recall.
 4. **Atualizar as páginas via MCP do SoftForge:**
    - Consulte o conteúdo atual via `get_docs_page` (`book_slug="manual-do-desenvolvedor"`, `page_slug="<slug>"`).
+   - Compare com `docs/<slug>.md` na tag publicada e use esse texto. Se faltar algo, corrija `docs/` por pull request, não direto no App `Docs`.
    - Grave a atualização em **PT-BR** via `upsert_docs_page` (`book_slug="manual-do-desenvolvedor"`, `visibility="public"`, `status="published"`, informando `change_note="Release <vX.Y.Z>"`).
-   - **Não crie página nem capítulo novo** em arquivo estático — toda a documentação reside no App `Docs`.
 5. **Concluir a tarefa pós-release:**
    ```bash
    python3 scripts/sf-docs-release.py apply --version <vX.Y.Z>
@@ -51,7 +51,7 @@ python3 scripts/sf-docs-release.py prepare --version <vX.Y.Z> --with-task
 ## 4. Guardrails
 
 - **Nunca** tocar código de produção (clone em checkout da tag-raiz `vX.Y`) nem alterar `verify.py`.
-- **Nunca** recriar diretórios VitePress (`docs/`) nem traduções `docs/en/`.
+- **Nunca** criar traduções `docs/en/`.
 - Se nenhuma página mudou de estado permanente, apenas encerre a tarefa informando que não houve impacto no estado permanente.
 
 ## 5. Fronteira com `/sf-atualiza-prod`

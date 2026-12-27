@@ -51,6 +51,7 @@ apps/web/dist/
 !apps/web/src/lib/
 !apps/web/src/lib/**
 dist-ssr/
+docs/.vitepress/cache/
 *.local
 docker-compose.agy1.yml
 
