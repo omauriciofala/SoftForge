@@ -1367,6 +1367,12 @@ export const WebmailView: React.FC = () => {
             <WebmailReadingPane
               thread={threadDetailQuery.data || null}
               loading={threadDetailQuery.isFetching}
+              workspaceId={workspaceId}
+              contextScope={isSharedRoute ? "shared" : "personal"}
+              personalSmtp={stateQuery.data?.personal_smtp}
+              accounts={accounts}
+              sharedAccounts={sharedAccounts}
+              currentUserEmail={user?.email || null}
               isListCollapsed={isListCollapsed}
               isSpamFolder={effectiveFolder === "spam"}
               canGoPrevThread={threadNavigation.canGoPrevThread}
@@ -1399,6 +1405,26 @@ export const WebmailView: React.FC = () => {
                 })
               }
               onNavigate={navigate}
+              onInlineSendReply={async (payload) => {
+                const res = await webmailApi.sendEmail(workspaceId, payload);
+                notify({
+                  type: "success",
+                  text: `Resposta enviada no tópico via ${res.from_email || "SMTP"}.`,
+                });
+                invalidateAllWebmail();
+              }}
+              onUploadAttachment={(accId, file) =>
+                webmailApi.uploadAttachment(workspaceId, accId, file)
+              }
+              onAttachFromStorage={(accId, fileId) =>
+                webmailApi.attachFromStorage(workspaceId, accId, fileId)
+              }
+              onExpandDraftToComposer={(draft) => {
+                setComposerDraft(draft);
+                setComposerOpen(true);
+              }}
+              onOpenSmtpConfig={() => navigate("/mail/config/smtp")}
+              onNotify={notify}
             />
           </div>
         </div>

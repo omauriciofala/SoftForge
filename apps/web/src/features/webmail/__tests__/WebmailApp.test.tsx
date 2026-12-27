@@ -3,7 +3,16 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { RouterProvider, useRouter } from "@/core/router";
 import { getRegisteredApps, getRegisteredFeatures } from "@/features/registry";
-import { WebmailReadingPane } from "../components/WebmailReadingPane";
+import {
+  STORAGE_WEBMAIL_VIEW_MODE_KEY,
+  WebmailReadingPane,
+} from "../components/WebmailReadingPane";
+import {
+  cleanTopicSubject,
+  computeDefaultTopicReplyTargets,
+  extractTopicParticipants,
+  splitEmailFreshAndQuoted,
+} from "../utils/emailForumParser";
 import { useWebmailSidebarContribution } from "../sidebar";
 import { WebmailView } from "../WebmailView";
 import {
@@ -372,22 +381,23 @@ describe("App E-mail (`email` / `/mail/*`)", () => {
 
     fireEvent.click(screen.getByText("Contrato Novo Cliente"));
     await waitFor(() => {
-      expect(screen.getByText("Anexos (1)")).toBeInTheDocument();
-    });
-    expect(screen.queryByText("contrato.pdf")).toBeNull();
-    fireEvent.click(screen.getByTestId("webmail-toggle-attachments-btn"));
-    await waitFor(() => {
+      expect(screen.getByTestId("webmail-topic-timeline")).toBeInTheDocument();
       expect(screen.getByText("contrato.pdf")).toBeInTheDocument();
       expect(screen.getByText("Guardar em Arquivos")).toBeInTheDocument();
     });
 
     fireEvent.click(screen.getByRole("button", { name: /^Escrever$/i }));
-    expect(screen.getByText("Nova mensagem")).toBeInTheDocument();
-    expect(screen.getByText(/Configure e ative seu SMTP Pessoal/i)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Configurar SMTP" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Enviar" })).toBeDisabled();
-    fireEvent.click(screen.getByTitle("Minimizar"));
-    expect(screen.getByTitle("Restaurar")).toBeInTheDocument();
+    const composerDock = screen.getByTestId("webmail-composer-dock");
+    expect(within(composerDock).getByText("Nova mensagem")).toBeInTheDocument();
+    expect(
+      within(composerDock).getByText(/Configure e ative seu SMTP Pessoal/i)
+    ).toBeInTheDocument();
+    expect(
+      within(composerDock).getByRole("button", { name: "Configurar SMTP" })
+    ).toBeInTheDocument();
+    expect(within(composerDock).getByRole("button", { name: "Enviar" })).toBeDisabled();
+    fireEvent.click(within(composerDock).getByTitle("Minimizar"));
+    expect(within(composerDock).getByTitle("Restaurar")).toBeInTheDocument();
   });
 
   it("renderiza abas rápidas de pasta em /mail/compartilhado e alternador Caixa Compartilhada vs Meu Usuário", async () => {
@@ -665,8 +675,14 @@ describe("App E-mail (`email` / `/mail/*`)", () => {
     expect(listEl.className).toContain("flex");
     expect(listEl.className).not.toContain("md:flex");
 
-    // Seleciona a conversa
+    // Seleciona a conversa (abre em Modo Tópico por padrão) e alterna para Visão Clássica
     fireEvent.click(screen.getByText("Contrato com Assinatura Inline"));
+
+    await waitFor(() => {
+      expect(screen.getByTestId("webmail-view-mode-classic")).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByTestId("webmail-view-mode-classic"));
+    expect(window.localStorage.getItem(STORAGE_WEBMAIL_VIEW_MODE_KEY)).toBe("classic");
 
     await waitFor(() => {
       expect(screen.getByText("Anexos (1)")).toBeInTheDocument();
@@ -1265,6 +1281,7 @@ describe("App E-mail (`email` / `/mail/*`)", () => {
   });
 
   it("NVJ-DYN: separa seções independentes (Endereços/Corpo/Anexos), usa dropdown Portal Responder ▾ na toolbar superior e remove barra do rodapé", async () => {
+    window.localStorage.setItem(STORAGE_WEBMAIL_VIEW_MODE_KEY, "classic");
     const onReplyAction = vi.fn();
     render(
       <WebmailReadingPane
@@ -1737,6 +1754,10 @@ describe("App E-mail (`email` / `/mail/*`)", () => {
 });
 
 describe("Paginador de mensagens (setas laterais e atalhos ←/→)", () => {
+  beforeEach(() => {
+    window.localStorage.setItem(STORAGE_WEBMAIL_VIEW_MODE_KEY, "classic");
+  });
+
   afterEach(() => {
     cleanup();
     window.localStorage.clear();
@@ -2311,6 +2332,483 @@ describe("Paginador de mensagens (setas laterais e atalhos ←/→)", () => {
     fireEvent.click(screen.getByTestId("webmail-nav-prev-btn"));
     await waitFor(() => {
       expect(screen.getByTestId("webmail-message-card-em-2a")).toBeInTheDocument();
+    });
+  });
+});
+
+describe("C84-BRW — Modo Fórum / Tópico no Webmail (/mail)", () => {
+  afterEach(() => {
+    cleanup();
+    window.localStorage.clear();
+    vi.restoreAllMocks();
+  });
+
+  it("emailForumParser: limpa prefixos do assunto, extrai participantes, calcula Reply-All inteligente e separa citações com sanitização anti-XSS/CSS", () => {
+    expect(cleanTopicSubject("Re: RES: Enc: Fwd: Proposta 2027")).toBe("Proposta 2027");
+    expect(cleanTopicSubject("Re:   ")).toBe("(Sem assunto)");
+    expect(cleanTopicSubject(null)).toBe("(Sem assunto)");
+
+    // Gmail quote + <style> + <script> + onerror + link sem rel
+    const gmailResult = splitEmailFreshAndQuoted(
+      `<style>body { background: red !important; }</style>
+       <script>window.__xss = 1;</script>
+       <p>Aprovado por aqui! <a href="https://softforge.redepronta.com">Ver link</a><img src="https://cdn.ex/ok.png" onerror="alert(1)" /></p>
+       <div class="gmail_quote"><div>Em 26/12/2026, Ana escreveu:</div><blockquote>Texto antigo repetido</blockquote></div>`,
+      ""
+    );
+    expect(gmailResult.hasQuoted).toBe(true);
+    expect(gmailResult.freshHtml).toContain("Aprovado por aqui!");
+    expect(gmailResult.freshHtml).toContain('target="_blank"');
+    expect(gmailResult.freshHtml).toContain('rel="noopener noreferrer"');
+    expect(gmailResult.freshHtml).not.toContain("<style");
+    expect(gmailResult.freshHtml).not.toContain("<script");
+    expect(gmailResult.freshHtml).not.toContain("onerror");
+    expect(gmailResult.freshHtml).not.toContain("Texto antigo repetido");
+    expect(gmailResult.quotedHtml).toContain("Texto antigo repetido");
+
+    // Outlook #divRplyFwdMsg
+    const outlookResult = splitEmailFreshAndQuoted(
+      `<p>Segue atualização do cronograma.</p><hr /><div id="divRplyFwdMsg">De: Carlos<br/>Enviada em: 26/12/2026</div><div>Histórico Outlook</div>`,
+      ""
+    );
+    expect(outlookResult.hasQuoted).toBe(true);
+    expect(outlookResult.freshHtml).toContain("Segue atualização do cronograma.");
+    expect(outlookResult.freshHtml).not.toContain("Histórico Outlook");
+    expect(outlookResult.quotedHtml).toContain("Histórico Outlook");
+
+    // SoftForge blockquote "Em ... escreveu:"
+    const sfQuoteResult = splitEmailFreshAndQuoted(
+      `<p>Fechado, vou emitir o contrato.</p><br/><blockquote><strong>Em 26/12/2026, Bruno escreveu:</strong><br/>Pode emitir hoje?</blockquote>`,
+      ""
+    );
+    expect(sfQuoteResult.hasQuoted).toBe(true);
+    expect(sfQuoteResult.freshHtml).toContain("Fechado, vou emitir o contrato.");
+    expect(sfQuoteResult.quotedHtml).toContain("Pode emitir hoje?");
+
+    // Texto puro com "Em ... escreveu:"
+    const plainResult = splitEmailFreshAndQuoted(
+      "",
+      "Recebido, obrigado!\n\nEm 26/12/2026 às 10:00, Joana escreveu:\n> Segue anexo."
+    );
+    expect(plainResult.hasQuoted).toBe(true);
+    expect(plainResult.freshHtml).toContain("Recebido, obrigado!");
+    expect(plainResult.quotedHtml).toContain("Segue anexo.");
+
+    // Participantes únicos e Reply-All inteligente (excluindo o próprio e-mail)
+    const msgSample = {
+      id: "m-2",
+      thread_id: "th-f",
+      account_id: "acc-pessoal",
+      account_email: "usuario@example.com",
+      subject: "Re: Proposta 2027",
+      from_addresses: [{ name: "Bruno", email: "bruno@cliente.com" }],
+      to_addresses: [
+        { name: "Mauricio", email: "usuario@example.com" },
+        { name: "Ana", email: "ana@cliente.com" },
+      ],
+      cc_addresses: [{ name: "Jurídico", email: "juridico@cliente.com" }],
+      bcc_addresses: [],
+      reply_to_addresses: [],
+      received_at: "2026-12-26T15:00:00Z",
+      sent_at: "2026-12-26T15:00:00Z",
+      is_unread: false,
+      is_starred: false,
+      is_draft: false,
+      mailbox_ids: ["mb-inbox"],
+      html_body: "<p>Ok</p>",
+      text_body: "Ok",
+      attachments: [],
+      message_id_header: ["<m2@cliente.com>"],
+      references: ["<m1@cliente.com>"],
+      sender_person_id: null,
+      sender_person_name: null,
+    };
+
+    const participants = extractTopicParticipants([msgSample]);
+    expect(participants.map((p) => p.email)).toEqual([
+      "bruno@cliente.com",
+      "usuario@example.com",
+      "ana@cliente.com",
+      "juridico@cliente.com",
+    ]);
+
+    const targets = computeDefaultTopicReplyTargets(msgSample, ["usuario@example.com"]);
+    expect(targets.recipients.map((r) => r.email)).toEqual([
+      "bruno@cliente.com",
+      "ana@cliente.com",
+      "juridico@cliente.com",
+    ]);
+    expect(targets.primaryRecipient?.email).toBe("bruno@cliente.com");
+    expect(targets.inReplyTo).toEqual(["<m2@cliente.com>"]);
+    expect(targets.references).toEqual(["<m1@cliente.com>", "<m2@cliente.com>"]);
+  });
+
+  it("abre em Modo Tópico por padrão com todas as mensagens abertas, citação sob ···, anexos visíveis, envio inline com chips editáveis e alternância para Visão Clássica", async () => {
+    window.history.replaceState(null, "", "/mail/inbox");
+
+    const personalAcc = {
+      id: "acc-pessoal",
+      workspace_id: "ws-mail-1",
+      domain_id: "dom-1",
+      email_address: "usuario@example.com",
+      display_name: "Mauricio",
+      stalwart_account_id: "p1",
+      account_type: "personal",
+      owner_user_id: "u-owner",
+      person_id: null,
+      aliases: [],
+      quota_bytes: 0,
+      used_quota_bytes: 0,
+      is_active: true,
+      can_send: true,
+      can_manage: true,
+      unread_count: 1,
+      session_state: "s1",
+      effective_signature: null,
+      members: [],
+    };
+
+    vi.spyOn(AXIOS_INSTANCE, "get").mockImplementation(async (url: string) => {
+      if (url.endsWith("/webmail/state")) {
+        return {
+          data: {
+            configured: true,
+            total_unread: 1,
+            personal_unread: 1,
+            shared_unread: 0,
+            folder_unreads: { inbox: 1 },
+            personal_accounts: [personalAcc],
+            shared_accounts: [],
+            accounts: [personalAcc],
+            custom_mailboxes: [],
+            personal_smtp: {
+              is_configured: true,
+              is_enabled: true,
+              from_email: "usuario@example.com",
+              from_name: "Mauricio",
+              smtp_host: "mail.redepronta.com",
+              smtp_port: 465,
+              security: "ssl",
+              smtp_username: "usuario@example.com",
+              last_tested_at: null,
+              last_test_status: null,
+              last_test_error: null,
+            },
+          },
+        } as never;
+      }
+      if (url.includes("/webmail/threads/acc-pessoal/th-forum-1")) {
+        return {
+          data: {
+            thread_id: "th-forum-1",
+            account_id: "acc-pessoal",
+            account_email: "usuario@example.com",
+            subject: "Re: ENC: Projeto Alpha",
+            messages: [
+              {
+                id: "em-root",
+                thread_id: "th-forum-1",
+                account_id: "acc-pessoal",
+                account_email: "usuario@example.com",
+                subject: "Projeto Alpha",
+                from_addresses: [{ name: "Ana Silva", email: "ana@cliente.com" }],
+                to_addresses: [{ name: "Mauricio", email: "usuario@example.com" }],
+                cc_addresses: [{ name: "Carlos", email: "carlos@cliente.com" }],
+                bcc_addresses: [],
+                reply_to_addresses: [],
+                received_at: "2026-12-26T10:00:00Z",
+                sent_at: "2026-12-26T10:00:00Z",
+                is_unread: false,
+                is_starred: false,
+                is_draft: false,
+                mailbox_ids: ["mb-inbox"],
+                html_body: "<p>Abertura do tópico Projeto Alpha.</p>",
+                text_body: "Abertura do tópico Projeto Alpha.",
+                attachments: [
+                  {
+                    blob_id: "b-inline",
+                    part_id: "2",
+                    name: "logo-inline.png",
+                    content_type: "image/png",
+                    size: 512,
+                    cid: "logo@cliente.com",
+                    is_inline: true,
+                  },
+                  {
+                    blob_id: "b-real",
+                    part_id: "3",
+                    name: "escopo-alpha.pdf",
+                    content_type: "application/pdf",
+                    size: 4096,
+                    cid: null,
+                    is_inline: false,
+                  },
+                ],
+                message_id_header: ["<root@cliente.com>"],
+                references: [],
+                sender_person_id: null,
+                sender_person_name: null,
+              },
+              {
+                id: "em-reply-1",
+                thread_id: "th-forum-1",
+                account_id: "acc-pessoal",
+                account_email: "usuario@example.com",
+                subject: "Re: Projeto Alpha",
+                from_addresses: [{ name: "Carlos", email: "carlos@cliente.com" }],
+                to_addresses: [
+                  { name: "Mauricio", email: "usuario@example.com" },
+                  { name: "Ana Silva", email: "ana@cliente.com" },
+                ],
+                cc_addresses: [],
+                bcc_addresses: [],
+                reply_to_addresses: [],
+                received_at: "2026-12-26T11:30:00Z",
+                sent_at: "2026-12-26T11:30:00Z",
+                is_unread: false,
+                is_starred: false,
+                is_draft: false,
+                mailbox_ids: ["mb-inbox"],
+                html_body:
+                  '<p>Concordo com o escopo proposto.</p><div class="gmail_quote">Em 26/12/2026, Ana escreveu:<blockquote>Abertura do tópico Projeto Alpha antiga.</blockquote></div>',
+                text_body: "Concordo com o escopo proposto.",
+                attachments: [],
+                message_id_header: ["<reply1@cliente.com>"],
+                references: ["<root@cliente.com>"],
+                sender_person_id: null,
+                sender_person_name: null,
+              },
+            ],
+          },
+        } as never;
+      }
+      if (url.includes("/webmail/threads/acc-pessoal/th-forum-2")) {
+        return {
+          data: {
+            thread_id: "th-forum-2",
+            account_id: "acc-pessoal",
+            account_email: "usuario@example.com",
+            subject: "Segundo Tópico",
+            messages: [
+              {
+                id: "em-t2",
+                thread_id: "th-forum-2",
+                account_id: "acc-pessoal",
+                account_email: "usuario@example.com",
+                subject: "Segundo Tópico",
+                from_addresses: [{ name: "Daniel", email: "daniel@cliente.com" }],
+                to_addresses: [{ name: "Mauricio", email: "usuario@example.com" }],
+                cc_addresses: [],
+                bcc_addresses: [],
+                reply_to_addresses: [],
+                received_at: "2026-12-26T09:00:00Z",
+                sent_at: "2026-12-26T09:00:00Z",
+                is_unread: false,
+                is_starred: false,
+                is_draft: false,
+                mailbox_ids: ["mb-inbox"],
+                html_body: "<p>Conteúdo do segundo tópico.</p>",
+                text_body: "Conteúdo do segundo tópico.",
+                attachments: [],
+                message_id_header: ["<t2@cliente.com>"],
+                references: [],
+                sender_person_id: null,
+                sender_person_name: null,
+              },
+            ],
+          },
+        } as never;
+      }
+      if (url.includes("/webmail/threads")) {
+        return {
+          data: {
+            items: [
+              {
+                thread_id: "th-forum-1",
+                latest_email_id: "em-reply-1",
+                account_id: "acc-pessoal",
+                account_email: "usuario@example.com",
+                account_display_name: "Mauricio",
+                subject: "Re: ENC: Projeto Alpha",
+                preview: "Concordo com o escopo proposto.",
+                from_addresses: [{ name: "Carlos", email: "carlos@cliente.com" }],
+                to_addresses: [{ name: "Mauricio", email: "usuario@example.com" }],
+                received_at: "2026-12-26T11:30:00Z",
+                sent_at: "2026-12-26T11:30:00Z",
+                is_unread: false,
+                is_starred: false,
+                has_attachment: true,
+                message_count: 2,
+                mailbox_ids: ["mb-inbox"],
+                sender_person_id: null,
+                sender_person_name: null,
+              },
+              {
+                thread_id: "th-forum-2",
+                latest_email_id: "em-t2",
+                account_id: "acc-pessoal",
+                account_email: "usuario@example.com",
+                account_display_name: "Mauricio",
+                subject: "Segundo Tópico",
+                preview: "Conteúdo do segundo tópico.",
+                from_addresses: [{ name: "Daniel", email: "daniel@cliente.com" }],
+                to_addresses: [{ name: "Mauricio", email: "usuario@example.com" }],
+                received_at: "2026-12-26T09:00:00Z",
+                sent_at: "2026-12-26T09:00:00Z",
+                is_unread: false,
+                is_starred: false,
+                has_attachment: false,
+                message_count: 1,
+                mailbox_ids: ["mb-inbox"],
+                sender_person_id: null,
+                sender_person_name: null,
+              },
+            ],
+            total: 2,
+            has_more: false,
+          },
+        } as never;
+      }
+      return { data: [] } as never;
+    });
+
+    const postSpy = vi.spyOn(AXIOS_INSTANCE, "post").mockImplementation(async (url: string) => {
+      if (url.endsWith("/webmail/send")) {
+        return {
+          data: {
+            email_id: "em-sent-1",
+            submission_id: "sub-1",
+            from_email: "usuario@example.com",
+          },
+        } as never;
+      }
+      return { data: { updated_count: 1, action: "ok" } } as never;
+    });
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { container } = render(
+      <QueryClientProvider client={qc}>
+        <RouterProvider>
+          <WebmailView />
+        </RouterProvider>
+      </QueryClientProvider>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("Re: ENC: Projeto Alpha")).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByText("Re: ENC: Projeto Alpha"));
+
+    // 1. Modo Tópico ativo por padrão: título limpo, 0 iframes, ambos posts abertos
+    await waitFor(() => {
+      expect(screen.getByTestId("webmail-topic-timeline")).toBeInTheDocument();
+    });
+    expect(screen.getByRole("heading", { level: 2, name: "Projeto Alpha" })).toBeInTheDocument();
+    expect(screen.getByTestId("webmail-view-mode-forum")).toHaveAttribute("aria-pressed", "true");
+    expect(container.querySelectorAll("iframe")).toHaveLength(0);
+
+    expect(screen.getByTestId("webmail-message-card-em-root")).toHaveAttribute(
+      "data-forum-role",
+      "root-post"
+    );
+    expect(screen.getByTestId("webmail-message-card-em-reply-1")).toHaveAttribute(
+      "data-forum-role",
+      "reply-post"
+    );
+    expect(screen.getByTestId("webmail-post-body-em-root")).toHaveTextContent(
+      "Abertura do tópico Projeto Alpha."
+    );
+    expect(screen.getByTestId("webmail-post-body-em-reply-1")).toHaveTextContent(
+      "Concordo com o escopo proposto."
+    );
+    expect(screen.getByTestId("webmail-topic-participants")).toHaveTextContent("3 participantes");
+
+    // 2. Histórico citado recolhido sob ··· e expansível sob demanda
+    expect(screen.queryByTestId("webmail-quoted-block-em-reply-1")).toBeNull();
+    const quoteToggle = screen.getByTestId("webmail-quote-toggle-em-reply-1");
+    expect(quoteToggle).toHaveTextContent("Mostrar trecho citado");
+    fireEvent.click(quoteToggle);
+    expect(screen.getByTestId("webmail-quoted-block-em-reply-1")).toHaveTextContent(
+      "Abertura do tópico Projeto Alpha antiga."
+    );
+    fireEvent.click(quoteToggle);
+    expect(screen.queryByTestId("webmail-quoted-block-em-reply-1")).toBeNull();
+
+    // 3. Anexos reais diretamente visíveis no post (inline ocultado)
+    const rootAtts = screen.getByTestId("webmail-post-attachments-em-root");
+    expect(within(rootAtts).getByText("escopo-alpha.pdf")).toBeInTheDocument();
+    expect(within(rootAtts).queryByText("logo-inline.png")).toBeNull();
+    expect(within(rootAtts).getByRole("button", { name: /Baixar/i })).toBeInTheDocument();
+    expect(
+      within(rootAtts).getByRole("button", { name: /Guardar em Arquivos/i })
+    ).toBeInTheDocument();
+
+    // 4. Caixa "Responder no tópico" com Reply-All inteligente e chips editáveis
+    expect(
+      screen.getByTestId("webmail-inline-recipient-chip-carlos@cliente.com")
+    ).toBeInTheDocument();
+    expect(
+      screen.getByTestId("webmail-inline-recipient-chip-ana@cliente.com")
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByTestId("webmail-inline-recipient-chip-usuario@example.com")
+    ).toBeNull();
+
+    // Remove ana@cliente.com e adiciona novo@cliente.com
+    fireEvent.click(screen.getByLabelText("Remover ana@cliente.com"));
+    expect(
+      screen.queryByTestId("webmail-inline-recipient-chip-ana@cliente.com")
+    ).toBeNull();
+    const recipInput = screen.getByTestId("webmail-inline-recipient-input");
+    fireEvent.change(recipInput, { target: { value: "novo@cliente.com" } });
+    fireEvent.keyDown(recipInput, { key: "Enter" });
+    expect(
+      screen.getByTestId("webmail-inline-recipient-chip-novo@cliente.com")
+    ).toBeInTheDocument();
+
+    // Atalho ←/→ não navega quando o foco está no campo de resposta inline
+    const replyInput = screen.getByTestId("webmail-inline-reply-input");
+    fireEvent.change(replyInput, { target: { value: "Perfeito, iniciando execução hoje!" } });
+    fireEvent.keyDown(replyInput, { key: "ArrowRight" });
+    expect(screen.getByTestId("webmail-message-card-em-root")).toBeInTheDocument();
+
+    // Envia diretamente pela caixa inline
+    fireEvent.click(screen.getByTestId("webmail-inline-send-btn"));
+    await waitFor(() => {
+      expect(postSpy).toHaveBeenCalledWith(
+        expect.stringContaining("/webmail/send"),
+        expect.objectContaining({
+          send_mode: "personal_smtp",
+          account_id: "acc-pessoal",
+          to: [{ email: "carlos@cliente.com", name: "Carlos" }],
+          cc: [{ email: "novo@cliente.com", name: null }],
+          subject: "Re: Projeto Alpha",
+          in_reply_to: ["<reply1@cliente.com>"],
+          references: ["<root@cliente.com>", "<reply1@cliente.com>"],
+          text_body: "Perfeito, iniciando execução hoje!",
+        })
+      );
+    });
+
+    // 5. Expandir editor transfere o rascunho atual para o WebmailComposerDock
+    fireEvent.change(replyInput, { target: { value: "Texto para expandir no editor" } });
+    fireEvent.click(screen.getByTestId("webmail-inline-expand-btn"));
+    const composerDock = await screen.findByTestId("webmail-composer-dock");
+    expect(within(composerDock).getByText("Re: Projeto Alpha")).toBeInTheDocument();
+    fireEvent.click(within(composerDock).getByLabelText("Fechar compositor"));
+
+    // 6. Alternador para Visão Clássica persiste no localStorage e renderiza iframe tradicional
+    fireEvent.click(screen.getByTestId("webmail-view-mode-classic"));
+    expect(window.localStorage.getItem(STORAGE_WEBMAIL_VIEW_MODE_KEY)).toBe("classic");
+    expect(container.querySelectorAll("iframe")).toHaveLength(1);
+
+    // Volta para Modo Tópico e navega para o próximo tópico via seta →
+    fireEvent.click(screen.getByTestId("webmail-view-mode-forum"));
+    expect(window.localStorage.getItem(STORAGE_WEBMAIL_VIEW_MODE_KEY)).toBe("forum");
+    fireEvent.keyDown(window, { key: "ArrowRight" });
+    await waitFor(() => {
+      expect(screen.getByTestId("webmail-message-card-em-t2")).toBeInTheDocument();
     });
   });
 });
