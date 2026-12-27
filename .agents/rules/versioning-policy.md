@@ -28,3 +28,9 @@ O Backend (`apps/api`), o Frontend (`apps/web`), o Catálogo de Temas (`themes/`
 1. Migração Alembic fornecida em `apps/api/alembic/versions/`.
 2. Contratos OpenAPI atualizados via `python tools/scripts/export_openapi.py`.
 3. Aprovação integral em `python tools/scripts/verify.py`.
+
+---
+
+## 4. Mudança de Branch, Tag ou Forma de Publicar
+
+A mudança só termina depois de conferir tudo o que os agentes leem: `AGENTS.md`, `CLAUDE.md`, `.agents/`, `.github/`, `README.md`, `CONTRIBUTING.md`, os scripts de publicação e criação de projetos, o manual em `/developers` e o `AGENTS.md` de cada satélite.
