@@ -27,7 +27,7 @@ bash deploy/local/sandbox.sh down
 # Remover containers e volumes exclusivos do sandbox
 bash deploy/local/sandbox.sh reset
 
-# Reaplicar seed idempotente (admin@sandbox.local / Sandbox123!)
+# Reaplicar seed idempotente (admin@example.com / Sandbox123!)
 bash deploy/local/sandbox.sh seed
 ```
 

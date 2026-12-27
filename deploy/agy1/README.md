@@ -95,7 +95,7 @@ Para ciclo rápido de desenvolvimento (`uvicorn --reload` + Vite HMR) totalmente
 # Subir sandbox (cria .env.sandbox, sobe postgres/redis/api:3012/worker/vite:5173, aplica migrações e seed)
 bash deploy/local/sandbox.sh up
 
-# Reaplicar seed idempotente (admin@sandbox.local / Sandbox123!)
+# Reaplicar seed idempotente (admin@example.com / Sandbox123!)
 bash deploy/local/sandbox.sh seed
 
 # Parar apenas containers do sandbox (preserva volumes softforge-sandbox_*)

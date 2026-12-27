@@ -22,7 +22,7 @@ async def seed_sandbox() -> None:
             "Recusado executar seed_sandbox.py em ambiente de produção ou no banco softforge_db!"
         )
 
-    admin_email = "admin@sandbox.local"
+    admin_email = "admin@example.com"
     ws_slug = "sandbox"
 
     async with AsyncSessionLocal() as db:

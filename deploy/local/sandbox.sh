@@ -19,7 +19,7 @@ Comandos:
   down    Para apenas os containers `softforge-sandbox-*` com 'stop' (preserva volumes).
   reset   Remove containers E volumes exclusivos do projeto `softforge-sandbox` ('down -v').
           Nunca toca em volumes de staging ou produção.
-  seed    Executa o seed idempotente (admin@sandbox.local / Sandbox Local) na API sandbox.
+  seed    Executa o seed idempotente (admin@example.com / Sandbox Local) na API sandbox.
   status  Exibe o estado atual dos containers e portas loopback do Sandbox.
 EOF
 }
@@ -177,7 +177,7 @@ cmd_up() {
     exit 1
   fi
 
-  echo "[sandbox] Sandbox pronto! Vite HMR: http://127.0.0.1:${web_port}/ | API dev: http://127.0.0.1:${api_port}/docs (login seed: admin@sandbox.local / Sandbox123!)"
+  echo "[sandbox] Sandbox pronto! Vite HMR: http://127.0.0.1:${web_port}/ | API dev: http://127.0.0.1:${api_port}/docs (login seed: admin@example.com / Sandbox123!)"
 }
 
 cmd_down() {
