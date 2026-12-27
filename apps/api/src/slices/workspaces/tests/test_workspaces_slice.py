@@ -1,7 +1,13 @@
 import uuid
+from typing import Any
 
 import pytest
 from httpx import AsyncClient
+from sqlalchemy import false, update
+
+import src.core.database as core_db
+from src.slices.auth.models import User
+from src.slices.workspaces.service import ensure_workspace_system_roles, get_workspace
 
 
 @pytest.mark.asyncio
@@ -690,3 +696,58 @@ async def test_workspace_member_allowed_modules_enforcement(client: AsyncClient)
 
 
 
+
+
+async def _owner_with_workspace(client: AsyncClient) -> tuple[dict[str, str], str, str]:
+    email = f"owner_{uuid.uuid4().hex[:6]}@company.com"
+    credentials = {"email": email, "password": "Password123!"}
+    registered = await client.post("/api/v1/auth/register", json={**credentials, "full_name": "Dona da Área"})
+    login = await client.post("/api/v1/auth/login", json=credentials)
+    headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+    created = await client.post("/api/v1/workspaces", json={"name": "Área de Teste"}, headers=headers)
+    return headers, created.json()["id"], registered.json()["id"]
+
+
+@pytest.mark.asyncio
+async def test_members_list_survives_legacy_invalid_email(client: AsyncClient) -> None:
+    """Um cadastro legado com e-mail fora do padrão não pode derrubar a lista inteira."""
+    headers, workspace_id, user_id = await _owner_with_workspace(client)
+    async with core_db.AsyncSessionLocal() as session:
+        await session.execute(
+            update(User).where(User.id == uuid.UUID(user_id)).values(email="admin@sandbox.local")
+        )
+        await session.commit()
+
+    res = await client.get(f"/api/v1/workspaces/{workspace_id}/members", headers=headers)
+
+    assert res.status_code == 200, res.text
+    assert [m["email"] for m in res.json()] == ["admin@sandbox.local"]
+
+
+@pytest.mark.asyncio
+async def test_system_roles_creation_tolerates_concurrent_request(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Quem perde a corrida de criação dos papéis nativos usa os que a outra requisição criou."""
+    _, workspace_id, _ = await _owner_with_workspace(client)
+    ws_id = uuid.UUID(workspace_id)
+    async with core_db.AsyncSessionLocal() as winner:
+        await ensure_workspace_system_roles(winner, ws_id)
+
+    async with core_db.AsyncSessionLocal() as loser:
+        workspace = await get_workspace(loser, ws_id)
+        real_execute = loser.execute
+        calls = 0
+
+        async def stale_first_read(statement: Any, *args: Any, **kwargs: Any) -> Any:
+            nonlocal calls
+            calls += 1
+            # A primeira leitura acontece antes de a outra requisição gravar.
+            return await real_execute(statement.where(false()) if calls == 1 else statement, *args, **kwargs)
+
+        monkeypatch.setattr(loser, "execute", stale_first_read)
+        roles = await ensure_workspace_system_roles(loser, ws_id)
+
+        assert sorted(r.role_key for r in roles) == ["admin", "member", "owner", "viewer"]
+        # A sessão continua utilizável: nada carregado antes foi invalidado.
+        assert workspace.owner_id is not None

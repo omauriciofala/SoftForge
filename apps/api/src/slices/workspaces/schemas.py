@@ -137,7 +137,9 @@ class WorkspaceMemberResponse(BaseModel):
 
     id: uuid.UUID
     user_id: uuid.UUID
-    email: EmailStr
+    # Leitura não revalida o e-mail: a validação é na entrada. Com EmailStr, um único
+    # cadastro legado fora do padrão derrubava a lista inteira com erro 500.
+    email: str
     full_name: str
     avatar_url: str | None = None
     role: WorkspaceRole

@@ -8,6 +8,7 @@ from typing import Any, cast
 
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.engine import CursorResult
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.errors import AppException, NotFoundException
@@ -285,27 +286,34 @@ async def ensure_workspace_system_roles(
     )
     res = await session.execute(stmt)
     existing = list(res.scalars().all())
-    by_key = {r.role_key: r for r in existing}
+    existing_keys = {r.role_key for r in existing}
+    missing_specs = [s for s in SYSTEM_ROLE_SPECS if s["role_key"] not in existing_keys]
 
-    created_any = False
-    for spec in SYSTEM_ROLE_SPECS:
-        r_key = spec["role_key"]
-        if r_key not in by_key:
-            base_role: WorkspaceRole = spec["base_role"]
-            role_def = WorkspaceRoleDefinition(
-                workspace_id=workspace_id,
-                role_key=r_key,
-                name=spec["name"],
-                description=spec["description"],
-                base_role=base_role,
-                is_system=True,
-                permissions=build_default_permissions_map(base_role),
-            )
-            session.add(role_def)
-            by_key[r_key] = role_def
-            created_any = True
-
-    if created_any:
+    if missing_specs:
+        try:
+            # Savepoint: a tela abre membros e papéis ao mesmo tempo, e as duas requisições
+            # tentam criar os papéis. Quem perde a corrida desfaz só este trecho e relê.
+            async with session.begin_nested():
+                for spec in missing_specs:
+                    base_role: WorkspaceRole = spec["base_role"]
+                    session.add(
+                        WorkspaceRoleDefinition(
+                            workspace_id=workspace_id,
+                            role_key=spec["role_key"],
+                            name=spec["name"],
+                            description=spec["description"],
+                            base_role=base_role,
+                            is_system=True,
+                            permissions=build_default_permissions_map(base_role),
+                        )
+                    )
+        except IntegrityError:
+            res = await session.execute(stmt)
+            existing = list(res.scalars().all())
+            found = {r.role_key for r in existing}
+            if any(s["role_key"] not in found for s in SYSTEM_ROLE_SPECS):
+                raise
+            return existing
         await session.commit()
         res = await session.execute(stmt)
         existing = list(res.scalars().all())
