@@ -2700,22 +2700,20 @@ describe("C84-BRW — Modo Fórum / Tópico no Webmail (/mail)", () => {
 
     fireEvent.click(screen.getByText("Re: ENC: Projeto Alpha"));
 
-    // 1. Modo Tópico ativo por padrão: título limpo, 0 iframes, ambos posts abertos
+    // 1. Modo Tópico estilo Flarum ativo por padrão: título limpo, 100% horizontal (zero max-w-4xl), 0 iframes, ambos posts abertos
     await waitFor(() => {
       expect(screen.getByTestId("webmail-topic-timeline")).toBeInTheDocument();
     });
+    expect(screen.getByTestId("webmail-topic-timeline").className).toContain("w-full");
+    expect(container.querySelector(".max-w-4xl")).toBeNull();
     expect(screen.getByRole("heading", { level: 2, name: "Projeto Alpha" })).toBeInTheDocument();
     expect(screen.getByTestId("webmail-view-mode-forum")).toHaveAttribute("aria-pressed", "true");
     expect(container.querySelectorAll("iframe")).toHaveLength(0);
 
-    expect(screen.getByTestId("webmail-message-card-em-root")).toHaveAttribute(
-      "data-forum-role",
-      "root-post"
-    );
-    expect(screen.getByTestId("webmail-message-card-em-reply-1")).toHaveAttribute(
-      "data-forum-role",
-      "reply-post"
-    );
+    const rootCard = screen.getByTestId("webmail-message-card-em-root");
+    const replyCard = screen.getByTestId("webmail-message-card-em-reply-1");
+    expect(rootCard).toHaveAttribute("data-forum-role", "root-post");
+    expect(replyCard).toHaveAttribute("data-forum-role", "reply-post");
     expect(screen.getByTestId("webmail-post-body-em-root")).toHaveTextContent(
       "Abertura do tópico Projeto Alpha."
     );
@@ -2723,6 +2721,15 @@ describe("C84-BRW — Modo Fórum / Tópico no Webmail (/mail)", () => {
       "Concordo com o escopo proposto."
     );
     expect(screen.getByTestId("webmail-topic-participants")).toHaveTextContent("3 participantes");
+
+    // Ações no rodapé (.Post-footer) de cada mensagem + placeholder Flarum no fim da stream (sem caixa fixa roubando altura)
+    expect(screen.queryByTestId("webmail-inline-reply-box")).toBeNull();
+    expect(screen.getByTestId("webmail-reply-placeholder-btn")).toBeInTheDocument();
+    const rootFooter = screen.getByTestId("webmail-post-footer-em-root");
+    const replyFooter = screen.getByTestId("webmail-post-footer-em-reply-1");
+    expect(within(rootFooter).getByTestId("webmail-post-reply-em-root")).toBeInTheDocument();
+    expect(within(rootFooter).getByTestId("webmail-post-quote-em-root")).toBeInTheDocument();
+    expect(within(replyFooter).getByTestId("webmail-post-reply-em-reply-1")).toBeInTheDocument();
 
     // 2. Histórico citado recolhido sob ··· e expansível sob demanda
     expect(screen.queryByTestId("webmail-quoted-block-em-reply-1")).toBeNull();
@@ -2744,37 +2751,47 @@ describe("C84-BRW — Modo Fórum / Tópico no Webmail (/mail)", () => {
       within(rootAtts).getByRole("button", { name: /Guardar em Arquivos/i })
     ).toBeInTheDocument();
 
-    // 4. Caixa "Responder no tópico" com Reply-All inteligente e chips editáveis
+    // 4. Responder pelo rodapé da 1ª mensagem abre o compositor inline dentro do próprio Post #1
+    fireEvent.click(within(rootFooter).getByTestId("webmail-post-reply-em-root"));
+    expect(within(rootCard).getByTestId("webmail-inline-reply-box")).toHaveAttribute(
+      "data-reply-anchor-id",
+      "em-root"
+    );
+
+    // Clicar em Responder no rodapé da 2ª mensagem ancora o compositor inline dentro do Post #2 com Reply-All inteligente
+    fireEvent.click(within(replyFooter).getByTestId("webmail-post-reply-em-reply-1"));
+    const replyBoxInPost2 = within(replyCard).getByTestId("webmail-inline-reply-box");
+    expect(replyBoxInPost2).toHaveAttribute("data-reply-anchor-id", "em-reply-1");
     expect(
-      screen.getByTestId("webmail-inline-recipient-chip-carlos@cliente.com")
+      within(replyBoxInPost2).getByTestId("webmail-inline-recipient-chip-carlos@cliente.com")
     ).toBeInTheDocument();
     expect(
-      screen.getByTestId("webmail-inline-recipient-chip-ana@cliente.com")
+      within(replyBoxInPost2).getByTestId("webmail-inline-recipient-chip-ana@cliente.com")
     ).toBeInTheDocument();
     expect(
-      screen.queryByTestId("webmail-inline-recipient-chip-usuario@example.com")
+      within(replyBoxInPost2).queryByTestId("webmail-inline-recipient-chip-usuario@example.com")
     ).toBeNull();
 
     // Remove ana@cliente.com e adiciona novo@cliente.com
-    fireEvent.click(screen.getByLabelText("Remover ana@cliente.com"));
+    fireEvent.click(within(replyBoxInPost2).getByLabelText("Remover ana@cliente.com"));
     expect(
-      screen.queryByTestId("webmail-inline-recipient-chip-ana@cliente.com")
+      within(replyBoxInPost2).queryByTestId("webmail-inline-recipient-chip-ana@cliente.com")
     ).toBeNull();
-    const recipInput = screen.getByTestId("webmail-inline-recipient-input");
+    const recipInput = within(replyBoxInPost2).getByTestId("webmail-inline-recipient-input");
     fireEvent.change(recipInput, { target: { value: "novo@cliente.com" } });
     fireEvent.keyDown(recipInput, { key: "Enter" });
     expect(
-      screen.getByTestId("webmail-inline-recipient-chip-novo@cliente.com")
+      within(replyBoxInPost2).getByTestId("webmail-inline-recipient-chip-novo@cliente.com")
     ).toBeInTheDocument();
 
     // Atalho ←/→ não navega quando o foco está no campo de resposta inline
-    const replyInput = screen.getByTestId("webmail-inline-reply-input");
+    const replyInput = within(replyBoxInPost2).getByTestId("webmail-inline-reply-input");
     fireEvent.change(replyInput, { target: { value: "Perfeito, iniciando execução hoje!" } });
     fireEvent.keyDown(replyInput, { key: "ArrowRight" });
     expect(screen.getByTestId("webmail-message-card-em-root")).toBeInTheDocument();
 
-    // Envia diretamente pela caixa inline
-    fireEvent.click(screen.getByTestId("webmail-inline-send-btn"));
+    // Envia diretamente pela caixa inline no rodapé do Post #2 e fecha após enviar
+    fireEvent.click(within(replyBoxInPost2).getByTestId("webmail-inline-send-btn"));
     await waitFor(() => {
       expect(postSpy).toHaveBeenCalledWith(
         expect.stringContaining("/webmail/send"),
@@ -2789,10 +2806,13 @@ describe("C84-BRW — Modo Fórum / Tópico no Webmail (/mail)", () => {
           text_body: "Perfeito, iniciando execução hoje!",
         })
       );
+      expect(screen.queryByTestId("webmail-inline-reply-box")).toBeNull();
     });
 
-    // 5. Expandir editor transfere o rascunho atual para o WebmailComposerDock
-    fireEvent.change(replyInput, { target: { value: "Texto para expandir no editor" } });
+    // 5. Clicar no placeholder Flarum ao final da conversa abre compositor e Expandir editor transfere para WebmailComposerDock
+    fireEvent.click(screen.getByTestId("webmail-reply-placeholder-btn"));
+    const bottomReplyInput = screen.getByTestId("webmail-inline-reply-input");
+    fireEvent.change(bottomReplyInput, { target: { value: "Texto para expandir no editor" } });
     fireEvent.click(screen.getByTestId("webmail-inline-expand-btn"));
     const composerDock = await screen.findByTestId("webmail-composer-dock");
     expect(within(composerDock).getByText("Re: Projeto Alpha")).toBeInTheDocument();

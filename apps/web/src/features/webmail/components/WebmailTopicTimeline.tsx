@@ -84,6 +84,8 @@ export interface WebmailTopicTimelineProps {
   onNotify?: (feedback: { type: "success" | "error"; text: string }) => void;
 }
 
+const BOTTOM_REPLY_KEY = "__bottom__";
+
 function formatDateTime(iso: string | null): string {
   if (!iso) return "—";
   const d = new Date(iso);
@@ -149,6 +151,7 @@ export const WebmailTopicTimeline: React.FC<WebmailTopicTimelineProps> = ({
 }) => {
   const messages = thread.messages;
   const latestMessage = messages[messages.length - 1];
+  const rootAuthorEmail = (messages[0]?.from_addresses[0]?.email || "").toLowerCase();
   const threadKey = `${thread.account_id}:${thread.thread_id}`;
 
   const [expandedQuotes, setExpandedQuotes] = useState<Record<string, boolean>>({});
@@ -158,8 +161,8 @@ export const WebmailTopicTimeline: React.FC<WebmailTopicTimelineProps> = ({
     Record<string, WebmailSaveAttachmentResult>
   >({});
 
-  // Estado da caixa inline "Responder no tópico"
-  const [replyAnchorId, setReplyAnchorId] = useState<string>(latestMessage?.id || "");
+  // Compositor inline ancorado ao rodapé de uma mensagem específica ou ao final da stream
+  const [activeReplyTarget, setActiveReplyTarget] = useState<string | null>(null);
   const [recipients, setRecipients] = useState<EmailAddressEntry[]>([]);
   const [recipientInput, setRecipientInput] = useState("");
   const [recipientFocused, setRecipientFocused] = useState(false);
@@ -200,8 +203,11 @@ export const WebmailTopicTimeline: React.FC<WebmailTopicTimelineProps> = ({
   }, [messages]);
 
   const replyAnchorMsg = useMemo(() => {
-    return messages.find((m) => m.id === replyAnchorId) || latestMessage;
-  }, [latestMessage, messages, replyAnchorId]);
+    if (!activeReplyTarget || activeReplyTarget === BOTTOM_REPLY_KEY) {
+      return latestMessage;
+    }
+    return messages.find((m) => m.id === activeReplyTarget) || latestMessage;
+  }, [activeReplyTarget, latestMessage, messages]);
 
   const defaultReplyTargets = useMemo(() => {
     if (!replyAnchorMsg) return null;
@@ -210,20 +216,14 @@ export const WebmailTopicTimeline: React.FC<WebmailTopicTimelineProps> = ({
 
   // Reseta estado inline ao trocar de tópico
   useEffect(() => {
-    const anchor = messages[messages.length - 1];
     setExpandedQuotes({});
     setExpandedHeaders({});
-    setReplyAnchorId(anchor?.id || "");
+    setActiveReplyTarget(null);
+    setRecipients([]);
     setReplyText("");
     setRecipientInput("");
     setAttachments([]);
     setStorageAttachments([]);
-    if (anchor) {
-      const computed = computeDefaultTopicReplyTargets(anchor, selfEmails);
-      setRecipients(computed.recipients);
-    } else {
-      setRecipients([]);
-    }
   }, [threadKey]);
 
   // Autocomplete de destinatários ao digitar no chip input
@@ -307,17 +307,27 @@ export const WebmailTopicTimeline: React.FC<WebmailTopicTimelineProps> = ({
     }
   };
 
-  const handleFocusReplyToPost = (msg: WebmailMessageDetail, includeQuote: boolean) => {
-    setReplyAnchorId(msg.id);
-    const computed = computeDefaultTopicReplyTargets(msg, selfEmails);
+  const handleOpenInlineReply = (
+    targetKey: string,
+    anchorMsg: WebmailMessageDetail,
+    includeQuote: boolean
+  ) => {
+    setActiveReplyTarget(targetKey);
+    const computed = computeDefaultTopicReplyTargets(anchorMsg, selfEmails);
     setRecipients(computed.recipients);
     if (includeQuote) {
-      const snippet = extractPlainSnippetForQuote(msg);
+      const snippet = extractPlainSnippetForQuote(anchorMsg);
       setReplyText((prev) => (prev.trim() ? `${prev.trimEnd()}\n\n${snippet}` : snippet));
     }
     window.setTimeout(() => {
       replyTextareaRef.current?.focus();
     }, 0);
+  };
+
+  const handleCancelInlineReply = () => {
+    setActiveReplyTarget(null);
+    setRecipientInput("");
+    setSuggestions([]);
   };
 
   const handleLocalUpload = async (files: FileList | null) => {
@@ -396,6 +406,7 @@ export const WebmailTopicTimeline: React.FC<WebmailTopicTimelineProps> = ({
       references: defaultReplyTargets.references,
       attachments,
     });
+    setActiveReplyTarget(null);
   };
 
   const handleInlineSend = async () => {
@@ -460,6 +471,7 @@ export const WebmailTopicTimeline: React.FC<WebmailTopicTimelineProps> = ({
       setRecipientInput("");
       setAttachments([]);
       setStorageAttachments([]);
+      setActiveReplyTarget(null);
     } catch {
       onNotify?.({
         type: "error",
@@ -478,53 +490,384 @@ export const WebmailTopicTimeline: React.FC<WebmailTopicTimelineProps> = ({
     recipients[0].email.toLowerCase() ===
       defaultReplyTargets.primaryRecipient.email.toLowerCase();
 
-  return (
-    <div className="flex-1 min-h-0 flex flex-col overflow-hidden bg-background">
-      {/* Linha do tempo rolável do Tópico */}
+  const renderInlineReplyComposer = (anchorMsg: WebmailMessageDetail, anchorIndex: number) => {
+    const anchorFrom = anchorMsg.from_addresses[0];
+    const anchorAuthor = anchorFrom?.name || anchorFrom?.email || anchorMsg.account_email;
+
+    return (
       <div
-        data-testid="webmail-topic-timeline"
-        className="flex-1 min-h-0 overflow-y-auto px-3 md:px-6 py-4"
+        data-testid="webmail-inline-reply-box"
+        data-reply-anchor-id={anchorMsg.id}
+        className="mt-3 w-full max-w-none rounded-lg border border-primary/30 bg-card p-3.5 shadow-xs space-y-2.5"
       >
-        <div className="w-full max-w-4xl mx-auto flex flex-col">
-          {/* Barra resumo de participantes do tópico */}
-          <div
-            data-testid="webmail-topic-participants"
-            className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/70 bg-muted/30 px-3.5 py-2 text-xs text-muted-foreground"
-          >
-            <div className="flex items-center gap-2 flex-wrap min-w-0">
-              <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
-                <IconUsers size={14} stroke={1.75} className="text-primary" />
-                <span>
-                  {participants.length}{" "}
-                  {participants.length === 1 ? "participante" : "participantes"}
+        {/* Linha de destinatários editáveis + alternador Todos/Remetente + Expandir + Cancelar */}
+        <div className="relative flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-1 flex-wrap items-center gap-1 min-w-0 text-xs">
+            <span className="text-[11px] font-semibold text-muted-foreground shrink-0">
+              Respondendo a #{anchorIndex + 1} ({anchorAuthor}):
+            </span>
+            {recipients.map((entry) => (
+              <span
+                key={entry.email}
+                data-testid={`webmail-inline-recipient-chip-${entry.email}`}
+                className="inline-flex items-center gap-1 rounded bg-muted px-2 py-0.5 text-[11px] font-medium text-foreground"
+              >
+                <span className="truncate max-w-[200px]">
+                  {entry.name ? `${entry.name} <${entry.email}>` : entry.email}
                 </span>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  onClick={() =>
+                    setRecipients((prev) =>
+                      prev.filter((r) => r.email !== entry.email)
+                    )
+                  }
+                  className="h-4 w-4 p-0 text-muted-foreground hover:text-destructive hover:bg-transparent"
+                  aria-label={`Remover ${entry.email}`}
+                >
+                  <IconX size={11} />
+                </Button>
               </span>
-              <span className="text-border">•</span>
-              <div className="flex items-center gap-1.5 flex-wrap">
-                {participants.slice(0, 6).map((p) => (
-                  <span
-                    key={p.email.toLowerCase()}
-                    title={p.name ? `${p.name} <${p.email}>` : p.email}
-                    className="inline-flex items-center gap-1 rounded bg-background border border-border/70 px-1.5 py-0.5 text-[11px] text-foreground/90"
-                  >
-                    <span className="truncate max-w-[140px]">
-                      {p.name || p.email}
-                    </span>
+            ))}
+            <input
+              type="text"
+              data-testid="webmail-inline-recipient-input"
+              value={recipientInput}
+              onFocus={() => setRecipientFocused(true)}
+              onBlur={() => {
+                window.setTimeout(() => {
+                  setRecipientFocused(false);
+                  if (recipientInput.trim().includes("@")) {
+                    addRecipientEntry({ email: recipientInput.trim() });
+                  }
+                }, 150);
+              }}
+              onChange={(e) => setRecipientInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (
+                  (e.key === "Enter" || e.key === "," || e.key === ";") &&
+                  recipientInput.trim()
+                ) {
+                  e.preventDefault();
+                  addRecipientEntry({
+                    email: recipientInput.replace(/[,;]/g, "").trim(),
+                  });
+                } else if (
+                  e.key === "Backspace" &&
+                  !recipientInput &&
+                  recipients.length > 0
+                ) {
+                  setRecipients((prev) => prev.slice(0, -1));
+                }
+              }}
+              placeholder={
+                recipients.length === 0 ? "Digite um e-mail..." : "+ destinatário"
+              }
+              className="flex-1 min-w-[120px] bg-transparent py-0.5 text-xs text-foreground outline-none placeholder:text-muted-foreground"
+            />
+
+            {hasMultipleDefaultTargets && defaultReplyTargets?.primaryRecipient && (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                data-testid="webmail-inline-reply-scope-btn"
+                onClick={() => {
+                  if (isSingleOnlyMode) {
+                    setRecipients(defaultReplyTargets.recipients);
+                  } else if (defaultReplyTargets.primaryRecipient) {
+                    setRecipients([defaultReplyTargets.primaryRecipient]);
+                  }
+                }}
+                className="h-6 px-1.5 py-0 text-[10px] font-medium text-muted-foreground hover:text-foreground shrink-0"
+              >
+                {isSingleOnlyMode
+                  ? `Todos (${defaultReplyTargets.recipients.length})`
+                  : "Só remetente"}
+              </Button>
+            )}
+          </div>
+
+          <div className="flex items-center gap-1 shrink-0">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              data-testid="webmail-inline-expand-btn"
+              onClick={handleExpandToComposer}
+              className="h-7 gap-1 px-2 text-[11px] font-medium text-muted-foreground hover:text-foreground"
+              title="Abrir rascunho no editor completo"
+            >
+              <IconMaximize size={12} />
+              <span>Expandir editor</span>
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              data-testid="webmail-inline-cancel-btn"
+              onClick={handleCancelInlineReply}
+              className="h-7 w-7 p-0 text-muted-foreground hover:text-foreground"
+              title="Fechar resposta"
+              aria-label="Fechar resposta"
+            >
+              <IconX size={14} />
+            </Button>
+          </div>
+
+          {recipientFocused && suggestions.length > 0 && (
+            <div className="absolute left-0 right-0 top-full z-40 mt-1 max-h-44 overflow-y-auto rounded-md border border-border bg-card shadow-lg py-1">
+              {suggestions.map((sug) => (
+                <Button
+                  key={`${sug.source}:${sug.email}`}
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    addRecipientEntry({ email: sug.email, name: sug.name });
+                  }}
+                  className="h-auto w-full justify-between gap-2 rounded-none px-3 py-1.5 text-left text-xs font-normal"
+                >
+                  <div className="min-w-0">
+                    <div className="font-medium text-foreground truncate">{sug.name}</div>
+                    <div className="text-[11px] text-muted-foreground truncate">
+                      {sug.email}
+                    </div>
+                  </div>
+                  <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                    {sug.source === "pessoas" ? "Pessoa" : "Equipe"}
                   </span>
-                ))}
-                {participants.length > 6 && (
-                  <span className="text-[11px] text-muted-foreground">
-                    +{participants.length - 6}
-                  </span>
-                )}
-              </div>
+                </Button>
+              ))}
             </div>
-            <span className="text-[11px] shrink-0">
-              {messages.length} {messages.length === 1 ? "post" : "posts"}
+          )}
+        </div>
+
+        {/* Alerta ADR-0013 quando SMTP Pessoal não está ativo */}
+        {isPersonalBlocked && (
+          <div
+            role="alert"
+            data-testid="webmail-inline-smtp-alert"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-1.5 text-xs text-amber-900 dark:text-amber-200"
+          >
+            <span>
+              Configure e ative seu SMTP Pessoal para enviar respostas como{" "}
+              <strong className="font-mono">{personalSenderEmail}</strong>.
+            </span>
+            {onOpenSmtpConfig && (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={onOpenSmtpConfig}
+                className="h-7 px-2.5 text-[11px] shrink-0"
+              >
+                Configurar SMTP
+              </Button>
+            )}
+          </div>
+        )}
+
+        {/* Campo de texto da resposta (100% horizontal) */}
+        <textarea
+          ref={replyTextareaRef}
+          data-testid="webmail-inline-reply-input"
+          rows={3}
+          value={replyText}
+          onChange={(e) => setReplyText(e.target.value)}
+          onKeyDown={(e) => {
+            if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+              e.preventDefault();
+              void handleInlineSend();
+            } else if (e.key === "Escape") {
+              e.preventDefault();
+              handleCancelInlineReply();
+            }
+          }}
+          placeholder="Escreva sua resposta... (Ctrl+Enter para enviar)"
+          className="w-full resize-y min-h-[78px] max-h-56 rounded-lg border border-input bg-background px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary"
+        />
+
+        {/* Chips de anexos prontos na resposta */}
+        {(attachments.length > 0 || storageAttachments.length > 0) && (
+          <div className="flex flex-wrap gap-1.5">
+            {attachments.map((att, idx) => (
+              <span
+                key={`${att.blob_id}-${idx}`}
+                className="inline-flex items-center gap-1.5 rounded border border-border bg-muted/50 px-2 py-0.5 text-[11px] text-foreground"
+              >
+                <IconPaperclip size={12} className="text-muted-foreground" />
+                <span className="max-w-[180px] truncate font-medium">{att.name}</span>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  onClick={() =>
+                    setAttachments((prev) => prev.filter((_, i) => i !== idx))
+                  }
+                  className="h-4 w-4 p-0 text-muted-foreground hover:text-destructive hover:bg-transparent"
+                  title="Remover anexo"
+                >
+                  <IconTrash size={12} />
+                </Button>
+              </span>
+            ))}
+            {storageAttachments.map((sAtt, idx) => (
+              <span
+                key={`${sAtt.file_id}-${idx}`}
+                className="inline-flex items-center gap-1.5 rounded border border-border bg-muted/50 px-2 py-0.5 text-[11px] text-foreground"
+              >
+                <IconPaperclip size={12} className="text-muted-foreground" />
+                <span className="max-w-[180px] truncate font-medium">
+                  {sAtt.code ? `${sAtt.code} — ${sAtt.name}` : sAtt.name}
+                </span>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  onClick={() =>
+                    setStorageAttachments((prev) => prev.filter((_, i) => i !== idx))
+                  }
+                  className="h-4 w-4 p-0 text-muted-foreground hover:text-destructive hover:bg-transparent"
+                  title="Remover anexo"
+                >
+                  <IconTrash size={12} />
+                </Button>
+              </span>
+            ))}
+          </div>
+        )}
+
+        {/* Rodapé de ações do compositor inline */}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-1">
+            {onUploadAttachment && (
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                disabled={uploading || sending}
+                onClick={() => fileInputRef.current?.click()}
+                className="h-8 gap-1 text-xs"
+                title="Anexar arquivo do computador"
+              >
+                <IconUpload size={14} />
+                <span>{uploading ? "Enviando..." : "Anexar"}</span>
+              </Button>
+            )}
+            {workspaceId && onAttachFromStorage && (
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                disabled={uploading || sending}
+                onClick={() => setStoragePickerOpen(true)}
+                className="h-8 gap-1 text-xs"
+                title="Anexar documento existente do módulo Arquivos"
+              >
+                <IconFolders size={14} />
+                <span>Arquivos</span>
+              </Button>
+            )}
+            <span className="hidden sm:inline text-[11px] text-muted-foreground ml-1">
+              {sendMode === "shared_account"
+                ? `Via ${effectiveAccount?.email_address || thread.account_email}`
+                : `Via ${personalSenderEmail}`}
             </span>
           </div>
 
-          {/* Posts abertos em sequência contínua */}
+          <div className="flex items-center gap-1.5">
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              disabled={sending}
+              onClick={handleCancelInlineReply}
+              className="h-8 text-xs text-muted-foreground"
+            >
+              Cancelar
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              data-testid="webmail-inline-send-btn"
+              disabled={
+                sending ||
+                uploading ||
+                isPersonalBlocked ||
+                recipients.length === 0 ||
+                (!replyText.trim() &&
+                  attachments.length === 0 &&
+                  storageAttachments.length === 0)
+              }
+              onClick={() => void handleInlineSend()}
+              className="h-8 gap-1.5 text-xs"
+            >
+              <IconSend size={14} />
+              <span>{sending ? "Enviando..." : "Enviar resposta"}</span>
+            </Button>
+          </div>
+        </div>
+      </div>
+    );
+  };
+
+  return (
+    <div className="flex-1 min-h-0 flex flex-col overflow-hidden w-full max-w-none bg-background">
+      <input
+        ref={fileInputRef}
+        type="file"
+        multiple
+        className="hidden"
+        onChange={(e) => void handleLocalUpload(e.target.files)}
+      />
+
+      {/* Stream contínua estilo Flarum ocupando 100% na horizontal */}
+      <div
+        data-testid="webmail-topic-timeline"
+        className="flex-1 min-h-0 overflow-y-auto w-full max-w-none"
+      >
+        {/* Faixa resumo de participantes do tópico (100% horizontal) */}
+        <div
+          data-testid="webmail-topic-participants"
+          className="w-full max-w-none border-b border-border bg-muted/20 px-4 md:px-6 py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground"
+        >
+          <div className="flex items-center gap-2 flex-wrap min-w-0">
+            <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
+              <IconUsers size={14} stroke={1.75} className="text-primary" />
+              <span>
+                {participants.length}{" "}
+                {participants.length === 1 ? "participante" : "participantes"}
+              </span>
+            </span>
+            <span className="text-border">•</span>
+            <div className="flex items-center gap-1.5 flex-wrap">
+              {participants.slice(0, 8).map((p) => (
+                <span
+                  key={p.email.toLowerCase()}
+                  title={p.name ? `${p.name} <${p.email}>` : p.email}
+                  className="inline-flex items-center rounded bg-background border border-border/70 px-1.5 py-0.5 text-[11px] text-foreground/90"
+                >
+                  <span className="truncate max-w-[160px]">{p.name || p.email}</span>
+                </span>
+              ))}
+              {participants.length > 8 && (
+                <span className="text-[11px] text-muted-foreground">
+                  +{participants.length - 8}
+                </span>
+              )}
+            </div>
+          </div>
+          <span className="text-[11px] shrink-0">
+            {messages.length} {messages.length === 1 ? "post" : "posts"}
+          </span>
+        </div>
+
+        {/* Stream flat de posts (divide-y divide-border, 100% horizontal) */}
+        <div className="w-full max-w-none divide-y divide-border">
           {messages.map((msg, index) => {
             const isRootPost = index === 0;
             const visibleAttachments = msg.attachments.filter((att) => !att.is_inline);
@@ -533,7 +876,10 @@ export const WebmailTopicTimeline: React.FC<WebmailTopicTimelineProps> = ({
               email: msg.account_email,
             };
             const senderDisplay = primaryFrom.name || primaryFrom.email;
-            const isSelfSender = selfSet.has((primaryFrom.email || "").toLowerCase());
+            const senderEmailLower = (primaryFrom.email || "").toLowerCase();
+            const isTopicStarter =
+              isRootPost || (Boolean(rootAuthorEmail) && senderEmailLower === rootAuthorEmail);
+            const isSelfSender = selfSet.has(senderEmailLower);
             const parsed = parsedByMessageId[msg.id] || {
               freshHtml: "",
               quotedHtml: "",
@@ -541,48 +887,37 @@ export const WebmailTopicTimeline: React.FC<WebmailTopicTimelineProps> = ({
             };
             const isQuoteOpen = Boolean(expandedQuotes[msg.id]);
             const isHeaderOpen = Boolean(expandedHeaders[msg.id]);
+            const isReplyingHere = activeReplyTarget === msg.id;
 
             return (
-              <React.Fragment key={msg.id}>
-                {index > 0 && (
+              <article
+                key={msg.id}
+                data-testid={`webmail-message-card-${msg.id}`}
+                data-forum-role={isRootPost ? "root-post" : "reply-post"}
+                className={cn(
+                  "w-full max-w-none px-4 md:px-6 py-5 transition-colors",
+                  isRootPost && "bg-primary/[0.02]"
+                )}
+              >
+                <div className="flex items-start gap-3.5 md:gap-4 w-full">
+                  {/* Coluna esquerda: Avatar circular estilo Flarum */}
                   <div
                     aria-hidden="true"
-                    className="ml-6 h-3.5 w-0.5 bg-border shrink-0"
-                  />
-                )}
-                <article
-                  data-testid={`webmail-message-card-${msg.id}`}
-                  data-forum-role={isRootPost ? "root-post" : "reply-post"}
-                  className={cn(
-                    "rounded-xl border bg-card transition-colors",
-                    isRootPost
-                      ? "border-primary/30 shadow-xs"
-                      : isSelfSender
-                        ? "border-border border-l-2 border-l-primary/50 shadow-2xs"
-                        : "border-border shadow-2xs"
-                  )}
-                >
-                  {/* Cabeçalho do Post */}
-                  <div
                     className={cn(
-                      "px-4 py-2.5 border-b border-border/60 flex flex-wrap items-center justify-between gap-2 rounded-t-xl",
-                      isRootPost ? "bg-primary/5" : "bg-muted/20"
+                      "h-10 w-10 max-md:h-8 max-md:w-8 shrink-0 rounded-full flex items-center justify-center text-xs font-bold select-none mt-0.5",
+                      isTopicStarter
+                        ? "bg-primary text-primary-foreground ring-2 ring-primary/20"
+                        : "bg-muted text-foreground border border-border"
                     )}
                   >
-                    <div className="flex items-center gap-2.5 min-w-0 flex-wrap">
-                      <div
-                        aria-hidden="true"
-                        className={cn(
-                          "h-7 w-7 shrink-0 rounded-full flex items-center justify-center text-[11px] font-semibold",
-                          isRootPost
-                            ? "bg-primary text-primary-foreground"
-                            : "bg-muted text-foreground"
-                        )}
-                      >
-                        {getInitials(senderDisplay)}
-                      </div>
+                    {getInitials(senderDisplay)}
+                  </div>
 
-                      <div className="min-w-0 flex items-center gap-2 flex-wrap">
+                  {/* Coluna direita: 100% horizontal (.Post-header / .Post-body / .Post-footer) */}
+                  <div className="flex-1 min-w-0 w-full">
+                    {/* .Post-header */}
+                    <header className="flex flex-wrap items-center justify-between gap-2 w-full">
+                      <div className="flex items-center gap-2 flex-wrap min-w-0">
                         <span className="text-sm font-semibold text-foreground truncate">
                           {senderDisplay}
                         </span>
@@ -591,7 +926,7 @@ export const WebmailTopicTimeline: React.FC<WebmailTopicTimelineProps> = ({
                         </span>
                         {isRootPost && (
                           <span className="rounded bg-primary/10 px-1.5 py-0.5 text-[10px] font-semibold text-primary">
-                            Post principal
+                            Autor do tópico
                           </span>
                         )}
                         {!isRootPost && isSelfSender && (
@@ -652,526 +987,281 @@ export const WebmailTopicTimeline: React.FC<WebmailTopicTimelineProps> = ({
                           </Button>
                         )}
                       </div>
+
+                      <div className="flex items-center gap-1.5 text-xs text-muted-foreground shrink-0">
+                        <time className="text-[11px]">
+                          {formatDateTime(msg.received_at || msg.sent_at)}
+                        </time>
+                        <span className="text-[11px] font-mono text-muted-foreground/75">
+                          #{index + 1}
+                        </span>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          aria-expanded={isHeaderOpen}
+                          title={isHeaderOpen ? "Ocultar destinatários" : "Ver destinatários"}
+                          aria-label={
+                            isHeaderOpen ? "Ocultar destinatários" : "Ver destinatários"
+                          }
+                          onClick={() =>
+                            setExpandedHeaders((prev) => ({
+                              ...prev,
+                              [msg.id]: !prev[msg.id],
+                            }))
+                          }
+                          className="h-6 w-6 p-0 text-muted-foreground hover:text-foreground"
+                        >
+                          {isHeaderOpen ? (
+                            <IconChevronUp size={13} />
+                          ) : (
+                            <IconChevronDown size={13} />
+                          )}
+                        </Button>
+                      </div>
+                    </header>
+
+                    {/* Detalhes expansíveis de Para / Cc */}
+                    {isHeaderOpen && (
+                      <div className="mt-2 rounded-md border border-border/60 bg-muted/20 px-3 py-1.5 text-[11px] text-muted-foreground space-y-0.5 w-full">
+                        <div>
+                          <span className="font-medium text-foreground/80">Para:</span>{" "}
+                          {formatAddressList(msg.to_addresses)}
+                        </div>
+                        {msg.cc_addresses.length > 0 && (
+                          <div>
+                            <span className="font-medium text-foreground/80">Cc:</span>{" "}
+                            {formatAddressList(msg.cc_addresses)}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {/* .Post-body (100% horizontal, altura fluida) */}
+                    <div className="mt-2.5 w-full max-w-none space-y-2.5">
+                      <div
+                        data-testid={`webmail-post-body-${msg.id}`}
+                        className="w-full max-w-none text-sm leading-relaxed text-foreground break-words [&_a]:text-primary [&_a]:underline [&_blockquote]:border-l-2 [&_blockquote]:border-border [&_blockquote]:my-2 [&_blockquote]:pl-3 [&_blockquote]:text-muted-foreground [&_img]:max-w-full [&_img]:h-auto [&_ol]:list-decimal [&_ol]:pl-5 [&_p]:my-1.5 [&_pre]:overflow-x-auto [&_pre]:whitespace-pre-wrap [&_table]:max-w-full [&_ul]:list-disc [&_ul]:pl-5"
+                        dangerouslySetInnerHTML={{ __html: parsed.freshHtml }}
+                      />
+
+                      {parsed.hasQuoted && (
+                        <div className="pt-0.5">
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            data-testid={`webmail-quote-toggle-${msg.id}`}
+                            aria-expanded={isQuoteOpen}
+                            onClick={() =>
+                              setExpandedQuotes((prev) => ({
+                                ...prev,
+                                [msg.id]: !prev[msg.id],
+                              }))
+                            }
+                            className="h-auto gap-1.5 bg-muted/40 px-2.5 py-1 text-[11px] font-medium text-muted-foreground hover:bg-muted hover:text-foreground"
+                          >
+                            <span aria-hidden="true" className="font-bold tracking-widest">
+                              ···
+                            </span>
+                            <span>
+                              {isQuoteOpen ? "Ocultar trecho citado" : "Mostrar trecho citado"}
+                            </span>
+                          </Button>
+
+                          {isQuoteOpen && (
+                            <div
+                              data-testid={`webmail-quoted-block-${msg.id}`}
+                              className="mt-2 w-full rounded-md border border-border/70 bg-muted/25 px-3 py-2.5 text-xs leading-relaxed text-muted-foreground break-words [&_a]:text-primary [&_a]:underline [&_blockquote]:border-l-2 [&_blockquote]:border-border [&_blockquote]:pl-3 [&_img]:max-w-full [&_img]:h-auto"
+                              dangerouslySetInnerHTML={{ __html: parsed.quotedHtml }}
+                            />
+                          )}
+                        </div>
+                      )}
                     </div>
 
-                    {/* Metadados + Ações rápidas do Post */}
-                    <div className="flex items-center gap-1 text-xs text-muted-foreground shrink-0">
-                      <span className="mr-1 text-[11px]">
-                        {formatDateTime(msg.received_at || msg.sent_at)}
-                      </span>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        data-testid={`webmail-post-reply-${msg.id}`}
-                        onClick={() => handleFocusReplyToPost(msg, false)}
-                        title="Responder a este post"
-                        aria-label="Responder a este post"
-                        className="h-7 px-2 gap-1 border-border/70 text-[11px] font-medium text-foreground"
+                    {/* Anexos não-inline diretamente visíveis */}
+                    {visibleAttachments.length > 0 && (
+                      <div
+                        data-testid={`webmail-post-attachments-${msg.id}`}
+                        className="mt-3 flex flex-wrap gap-2 w-full"
                       >
-                        <IconArrowBackUp size={13} />
-                        <span className="hidden sm:inline">Responder</span>
-                      </Button>
+                        {visibleAttachments.map((att) => {
+                          const key = `${msg.id}:${att.blob_id}`;
+                          const saved = savedStorageMap[key];
+                          const isSaving = savingAttKey === key;
+
+                          return (
+                            <div
+                              key={key}
+                              className="flex flex-wrap items-center justify-between gap-2.5 rounded-md border border-border bg-card px-3 py-2 text-xs max-w-full"
+                            >
+                              <div className="flex items-center gap-2 min-w-0">
+                                <IconPaperclip
+                                  size={14}
+                                  className="shrink-0 text-muted-foreground"
+                                />
+                                <div className="min-w-0">
+                                  <div className="font-medium text-foreground truncate max-w-[240px]">
+                                    {att.name}
+                                  </div>
+                                  <div className="text-[11px] text-muted-foreground">
+                                    {formatBytes(att.size)}
+                                  </div>
+                                </div>
+                              </div>
+
+                              <div className="flex items-center gap-1 shrink-0">
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  className="h-7 px-2 text-[11px] gap-1"
+                                  onClick={() => onDownloadAttachment(msg.id, att)}
+                                >
+                                  <IconDownload size={13} />
+                                  <span>Baixar</span>
+                                </Button>
+                                {saved ? (
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="ghost"
+                                    onClick={() => onNavigate?.("/arq/modulos?module=email")}
+                                    className="h-7 gap-1 border border-emerald-500/30 bg-emerald-500/10 px-2 text-[11px] font-medium text-emerald-700 hover:bg-emerald-500/20"
+                                    title="Abrir no Hub Arquivos"
+                                  >
+                                    <IconCheck size={12} />
+                                    <span>{saved.code || "Arquivos"}</span>
+                                  </Button>
+                                ) : (
+                                  <Button
+                                    size="sm"
+                                    variant="secondary"
+                                    disabled={isSaving}
+                                    className="h-7 px-2 text-[11px] gap-1"
+                                    onClick={() => void handleSaveStorage(msg, att)}
+                                  >
+                                    <IconFolderPlus size={13} />
+                                    <span>
+                                      {isSaving ? "Guardando..." : "Guardar em Arquivos"}
+                                    </span>
+                                  </Button>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    {/* .Post-footer (Rodapé de cada mensagem — ações estilo Flarum) */}
+                    <footer
+                      data-testid={`webmail-post-footer-${msg.id}`}
+                      className="mt-3 pt-1 flex flex-wrap items-center justify-end gap-1 w-full"
+                    >
                       <Button
                         type="button"
                         size="sm"
-                        variant="outline"
-                        data-testid={`webmail-post-quote-${msg.id}`}
-                        onClick={() => handleFocusReplyToPost(msg, true)}
-                        title="Citar este post na resposta"
-                        aria-label="Citar este post na resposta"
-                        className="h-7 w-7 p-0 border-border/70 text-muted-foreground hover:text-foreground"
-                      >
-                        <IconQuote size={13} />
-                      </Button>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        onClick={() => onReplyAction("forward", msg)}
-                        title="Encaminhar este post"
-                        aria-label="Encaminhar este post"
-                        className="h-7 w-7 p-0 border-border/70 text-muted-foreground hover:text-foreground"
-                      >
-                        <IconArrowForwardUp size={13} />
-                      </Button>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
+                        variant="ghost"
                         onClick={() =>
                           onMessageAction(msg.is_starred ? "unstar" : "star", [msg.id])
                         }
                         title={msg.is_starred ? "Remover estrela" : "Marcar com estrela"}
                         aria-label={msg.is_starred ? "Remover estrela" : "Marcar com estrela"}
-                        className="h-7 w-7 p-0 border-border/70 text-muted-foreground"
+                        className="h-7 px-2 gap-1 text-xs text-muted-foreground hover:text-foreground"
                       >
                         {msg.is_starred ? (
-                          <IconStarFilled size={13} className="text-amber-500" />
+                          <IconStarFilled size={14} className="text-amber-500" />
                         ) : (
-                          <IconStar size={13} />
+                          <IconStar size={14} />
                         )}
                       </Button>
                       <Button
                         type="button"
                         size="sm"
-                        variant="outline"
-                        aria-expanded={isHeaderOpen}
-                        title={isHeaderOpen ? "Ocultar destinatários" : "Ver destinatários"}
-                        aria-label={
-                          isHeaderOpen ? "Ocultar destinatários" : "Ver destinatários"
-                        }
-                        onClick={() =>
-                          setExpandedHeaders((prev) => ({
-                            ...prev,
-                            [msg.id]: !prev[msg.id],
-                          }))
-                        }
-                        className="h-7 w-7 p-0 border-border/70 text-muted-foreground hover:text-foreground"
+                        variant="ghost"
+                        onClick={() => onReplyAction("forward", msg)}
+                        title="Encaminhar esta mensagem"
+                        aria-label="Encaminhar esta mensagem"
+                        className="h-7 px-2 gap-1 text-xs font-medium text-muted-foreground hover:text-foreground"
                       >
-                        {isHeaderOpen ? (
-                          <IconChevronUp size={13} />
-                        ) : (
-                          <IconChevronDown size={13} />
-                        )}
+                        <IconArrowForwardUp size={14} />
+                        <span>Encaminhar</span>
                       </Button>
-                    </div>
-                  </div>
-
-                  {/* Detalhes opcionais de Para / Cc do Post */}
-                  {isHeaderOpen && (
-                    <div className="px-4 py-2 border-b border-border/50 bg-muted/10 text-[11px] text-muted-foreground space-y-0.5">
-                      <div>
-                        <span className="font-medium text-foreground/80">Para:</span>{" "}
-                        {formatAddressList(msg.to_addresses)}
-                      </div>
-                      {msg.cc_addresses.length > 0 && (
-                        <div>
-                          <span className="font-medium text-foreground/80">Cc:</span>{" "}
-                          {formatAddressList(msg.cc_addresses)}
-                        </div>
-                      )}
-                    </div>
-                  )}
-
-                  {/* Corpo fluido do Post (altura natural + corte de citações repetidas) */}
-                  <div className="px-4 py-3 space-y-2.5">
-                    <div
-                      data-testid={`webmail-post-body-${msg.id}`}
-                      className="text-sm leading-relaxed text-foreground break-words [&_a]:text-primary [&_a]:underline [&_blockquote]:border-l-2 [&_blockquote]:border-border [&_blockquote]:my-2 [&_blockquote]:pl-3 [&_blockquote]:text-muted-foreground [&_img]:max-w-full [&_img]:h-auto [&_ol]:list-decimal [&_ol]:pl-5 [&_p]:my-1.5 [&_pre]:overflow-x-auto [&_pre]:whitespace-pre-wrap [&_table]:max-w-full [&_ul]:list-disc [&_ul]:pl-5"
-                      dangerouslySetInnerHTML={{ __html: parsed.freshHtml }}
-                    />
-
-                    {parsed.hasQuoted && (
-                      <div className="pt-1">
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="outline"
-                          data-testid={`webmail-quote-toggle-${msg.id}`}
-                          aria-expanded={isQuoteOpen}
-                          onClick={() =>
-                            setExpandedQuotes((prev) => ({
-                              ...prev,
-                              [msg.id]: !prev[msg.id],
-                            }))
-                          }
-                          className="h-auto gap-1.5 bg-muted/40 px-2.5 py-1 text-[11px] font-medium text-muted-foreground hover:bg-muted hover:text-foreground"
-                        >
-                          <span aria-hidden="true" className="font-bold tracking-widest">
-                            ···
-                          </span>
-                          <span>
-                            {isQuoteOpen ? "Ocultar trecho citado" : "Mostrar trecho citado"}
-                          </span>
-                        </Button>
-
-                        {isQuoteOpen && (
-                          <div
-                            data-testid={`webmail-quoted-block-${msg.id}`}
-                            className="mt-2 rounded-md border border-border/70 bg-muted/25 px-3 py-2.5 text-xs leading-relaxed text-muted-foreground break-words [&_a]:text-primary [&_a]:underline [&_blockquote]:border-l-2 [&_blockquote]:border-border [&_blockquote]:pl-3 [&_img]:max-w-full [&_img]:h-auto"
-                            dangerouslySetInnerHTML={{ __html: parsed.quotedHtml }}
-                          />
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        data-testid={`webmail-post-quote-${msg.id}`}
+                        onClick={() => handleOpenInlineReply(msg.id, msg, true)}
+                        title="Citar esta mensagem na resposta"
+                        aria-label="Citar esta mensagem na resposta"
+                        className="h-7 px-2 gap-1 text-xs font-medium text-muted-foreground hover:text-foreground"
+                      >
+                        <IconQuote size={14} />
+                        <span>Citar</span>
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        data-testid={`webmail-post-reply-${msg.id}`}
+                        onClick={() => handleOpenInlineReply(msg.id, msg, false)}
+                        title="Responder a esta mensagem"
+                        aria-label="Responder a esta mensagem"
+                        className={cn(
+                          "h-7 px-2.5 gap-1 text-xs font-medium",
+                          isReplyingHere
+                            ? "bg-primary/10 text-primary hover:bg-primary/15"
+                            : "text-muted-foreground hover:text-primary"
                         )}
-                      </div>
-                    )}
+                      >
+                        <IconArrowBackUp size={14} />
+                        <span>Responder</span>
+                      </Button>
+                    </footer>
+
+                    {/* Compositor inline aberto no rodapé desta própria mensagem */}
+                    {isReplyingHere && renderInlineReplyComposer(msg, index)}
                   </div>
-
-                  {/* Rodapé de anexos não-inline diretamente visíveis */}
-                  {visibleAttachments.length > 0 && (
-                    <div
-                      data-testid={`webmail-post-attachments-${msg.id}`}
-                      className="px-4 pb-3 pt-2 border-t border-border/50 flex flex-wrap gap-2"
-                    >
-                      {visibleAttachments.map((att) => {
-                        const key = `${msg.id}:${att.blob_id}`;
-                        const saved = savedStorageMap[key];
-                        const isSaving = savingAttKey === key;
-
-                        return (
-                          <div
-                            key={key}
-                            className="flex flex-wrap items-center justify-between gap-2.5 rounded-md border border-border bg-background px-3 py-2 text-xs max-w-full"
-                          >
-                            <div className="flex items-center gap-2 min-w-0">
-                              <IconPaperclip
-                                size={14}
-                                className="shrink-0 text-muted-foreground"
-                              />
-                              <div className="min-w-0">
-                                <div className="font-medium text-foreground truncate max-w-[220px]">
-                                  {att.name}
-                                </div>
-                                <div className="text-[11px] text-muted-foreground">
-                                  {formatBytes(att.size)}
-                                </div>
-                              </div>
-                            </div>
-
-                            <div className="flex items-center gap-1 shrink-0">
-                              <Button
-                                size="sm"
-                                variant="outline"
-                                className="h-7 px-2 text-[11px] gap-1"
-                                onClick={() => onDownloadAttachment(msg.id, att)}
-                              >
-                                <IconDownload size={13} />
-                                <span>Baixar</span>
-                              </Button>
-                              {saved ? (
-                                <Button
-                                  type="button"
-                                  size="sm"
-                                  variant="ghost"
-                                  onClick={() => onNavigate?.("/arq/modulos?module=email")}
-                                  className="h-7 gap-1 border border-emerald-500/30 bg-emerald-500/10 px-2 text-[11px] font-medium text-emerald-700 hover:bg-emerald-500/20"
-                                  title="Abrir no Hub Arquivos"
-                                >
-                                  <IconCheck size={12} />
-                                  <span>{saved.code || "Arquivos"}</span>
-                                </Button>
-                              ) : (
-                                <Button
-                                  size="sm"
-                                  variant="secondary"
-                                  disabled={isSaving}
-                                  className="h-7 px-2 text-[11px] gap-1"
-                                  onClick={() => void handleSaveStorage(msg, att)}
-                                >
-                                  <IconFolderPlus size={13} />
-                                  <span>
-                                    {isSaving ? "Guardando..." : "Guardar em Arquivos"}
-                                  </span>
-                                </Button>
-                              )}
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-                </article>
-              </React.Fragment>
+                </div>
+              </article>
             );
           })}
-        </div>
-      </div>
 
-      {/* Caixa fixa "Responder no tópico" no rodapé */}
-      <div
-        data-testid="webmail-inline-reply-box"
-        className="shrink-0 border-t border-border bg-card px-3 md:px-6 py-2.5 max-md:pb-safe"
-      >
-        <div className="w-full max-w-4xl mx-auto space-y-2">
-          {/* Linha de destinatários editáveis + alternador Todos/Remetente + Expandir editor */}
-          <div className="relative flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-1 flex-wrap items-center gap-1 min-w-0 text-xs">
-              <span className="text-[11px] font-semibold text-muted-foreground shrink-0">
-                Respondendo a:
-              </span>
-              {recipients.map((entry) => (
-                <span
-                  key={entry.email}
-                  data-testid={`webmail-inline-recipient-chip-${entry.email}`}
-                  className="inline-flex items-center gap-1 rounded bg-muted px-2 py-0.5 text-[11px] font-medium text-foreground"
-                >
-                  <span className="truncate max-w-[180px]">
-                    {entry.name ? `${entry.name} <${entry.email}>` : entry.email}
-                  </span>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="ghost"
-                    onClick={() =>
-                      setRecipients((prev) =>
-                        prev.filter((r) => r.email !== entry.email)
-                      )
-                    }
-                    className="h-4 w-4 p-0 text-muted-foreground hover:text-destructive hover:bg-transparent"
-                    aria-label={`Remover ${entry.email}`}
-                  >
-                    <IconX size={11} />
-                  </Button>
-                </span>
-              ))}
-              <input
-                type="text"
-                data-testid="webmail-inline-recipient-input"
-                value={recipientInput}
-                onFocus={() => setRecipientFocused(true)}
-                onBlur={() => {
-                  window.setTimeout(() => {
-                    setRecipientFocused(false);
-                    if (recipientInput.trim().includes("@")) {
-                      addRecipientEntry({ email: recipientInput.trim() });
-                    }
-                  }, 150);
-                }}
-                onChange={(e) => setRecipientInput(e.target.value)}
-                onKeyDown={(e) => {
-                  if (
-                    (e.key === "Enter" || e.key === "," || e.key === ";") &&
-                    recipientInput.trim()
-                  ) {
-                    e.preventDefault();
-                    addRecipientEntry({
-                      email: recipientInput.replace(/[,;]/g, "").trim(),
-                    });
-                  } else if (
-                    e.key === "Backspace" &&
-                    !recipientInput &&
-                    recipients.length > 0
-                  ) {
-                    setRecipients((prev) => prev.slice(0, -1));
-                  }
-                }}
-                placeholder={
-                  recipients.length === 0 ? "Digite um e-mail..." : "+ destinatário"
-                }
-                className="flex-1 min-w-[110px] bg-transparent py-0.5 text-xs text-foreground outline-none placeholder:text-muted-foreground"
-              />
-
-              {hasMultipleDefaultTargets && defaultReplyTargets?.primaryRecipient && (
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  data-testid="webmail-inline-reply-scope-btn"
-                  onClick={() => {
-                    if (isSingleOnlyMode) {
-                      setRecipients(defaultReplyTargets.recipients);
-                    } else if (defaultReplyTargets.primaryRecipient) {
-                      setRecipients([defaultReplyTargets.primaryRecipient]);
-                    }
-                  }}
-                  className="h-6 px-1.5 py-0 text-[10px] font-medium text-muted-foreground hover:text-foreground shrink-0"
-                >
-                  {isSingleOnlyMode
-                    ? `Todos (${defaultReplyTargets.recipients.length})`
-                    : "Só remetente"}
-                </Button>
-              )}
-            </div>
-
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              data-testid="webmail-inline-expand-btn"
-              onClick={handleExpandToComposer}
-              className="h-7 gap-1 px-2 text-[11px] font-medium text-muted-foreground hover:text-foreground shrink-0"
-              title="Abrir rascunho no editor completo"
-            >
-              <IconMaximize size={12} />
-              <span>Expandir editor</span>
-            </Button>
-
-            {recipientFocused && suggestions.length > 0 && (
-              <div className="absolute left-0 right-0 bottom-full z-40 mb-1 max-h-44 overflow-y-auto rounded-md border border-border bg-card shadow-lg py-1">
-                {suggestions.map((sug) => (
-                  <Button
-                    key={`${sug.source}:${sug.email}`}
-                    type="button"
-                    size="sm"
-                    variant="ghost"
-                    onMouseDown={(e) => {
-                      e.preventDefault();
-                      addRecipientEntry({ email: sug.email, name: sug.name });
-                    }}
-                    className="h-auto w-full justify-between gap-2 rounded-none px-3 py-1.5 text-left text-xs font-normal"
-                  >
-                    <div className="min-w-0">
-                      <div className="font-medium text-foreground truncate">{sug.name}</div>
-                      <div className="text-[11px] text-muted-foreground truncate">
-                        {sug.email}
-                      </div>
-                    </div>
-                    <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
-                      {sug.source === "pessoas" ? "Pessoa" : "Equipe"}
-                    </span>
-                  </Button>
-                ))}
-              </div>
-            )}
-          </div>
-
-          {/* Alerta ADR-0013 quando SMTP Pessoal não está ativo */}
-          {isPersonalBlocked && (
+          {/* Placeholder estilo Flarum ao final da stream ("Escreva uma resposta...") */}
+          {latestMessage && (
             <div
-              role="alert"
-              data-testid="webmail-inline-smtp-alert"
-              className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-1.5 text-xs text-amber-900 dark:text-amber-200"
+              data-testid="webmail-reply-placeholder"
+              className="w-full max-w-none px-4 md:px-6 py-4 max-md:pb-safe"
             >
-              <span>
-                Configure e ative seu SMTP Pessoal para enviar respostas como{" "}
-                <strong className="font-mono">{personalSenderEmail}</strong>.
-              </span>
-              {onOpenSmtpConfig && (
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  onClick={onOpenSmtpConfig}
-                  className="h-7 px-2.5 text-[11px] shrink-0"
+              <div className="flex items-start gap-3.5 md:gap-4 w-full">
+                <div
+                  aria-hidden="true"
+                  className="h-10 w-10 max-md:h-8 max-md:w-8 shrink-0 rounded-full bg-muted border border-border text-muted-foreground flex items-center justify-center text-xs font-bold select-none mt-0.5"
                 >
-                  Configurar SMTP
-                </Button>
-              )}
+                  {getInitials(personalSenderEmail)}
+                </div>
+                <div className="flex-1 min-w-0 w-full">
+                  {activeReplyTarget === BOTTOM_REPLY_KEY ? (
+                    renderInlineReplyComposer(latestMessage, messages.length - 1)
+                  ) : (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      data-testid="webmail-reply-placeholder-btn"
+                      onClick={() =>
+                        handleOpenInlineReply(BOTTOM_REPLY_KEY, latestMessage, false)
+                      }
+                      className="w-full justify-start h-10 px-3.5 text-sm font-normal text-muted-foreground hover:text-foreground hover:border-primary/40 bg-card/60"
+                    >
+                      Escreva uma resposta...
+                    </Button>
+                  )}
+                </div>
+              </div>
             </div>
           )}
-
-          {/* Campo de texto da resposta */}
-          <textarea
-            ref={replyTextareaRef}
-            data-testid="webmail-inline-reply-input"
-            rows={2}
-            value={replyText}
-            onChange={(e) => setReplyText(e.target.value)}
-            onKeyDown={(e) => {
-              if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
-                e.preventDefault();
-                void handleInlineSend();
-              }
-            }}
-            placeholder="Responder no tópico... (Ctrl+Enter para enviar)"
-            className="w-full resize-y max-h-40 rounded-lg border border-input bg-background px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary"
-          />
-
-          {/* Chips de anexos prontos na resposta */}
-          {(attachments.length > 0 || storageAttachments.length > 0) && (
-            <div className="flex flex-wrap gap-1.5">
-              {attachments.map((att, idx) => (
-                <span
-                  key={`${att.blob_id}-${idx}`}
-                  className="inline-flex items-center gap-1.5 rounded border border-border bg-muted/50 px-2 py-0.5 text-[11px] text-foreground"
-                >
-                  <IconPaperclip size={12} className="text-muted-foreground" />
-                  <span className="max-w-[180px] truncate font-medium">{att.name}</span>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="ghost"
-                    onClick={() =>
-                      setAttachments((prev) => prev.filter((_, i) => i !== idx))
-                    }
-                    className="h-4 w-4 p-0 text-muted-foreground hover:text-destructive hover:bg-transparent"
-                    title="Remover anexo"
-                  >
-                    <IconTrash size={12} />
-                  </Button>
-                </span>
-              ))}
-              {storageAttachments.map((sAtt, idx) => (
-                <span
-                  key={`${sAtt.file_id}-${idx}`}
-                  className="inline-flex items-center gap-1.5 rounded border border-border bg-muted/50 px-2 py-0.5 text-[11px] text-foreground"
-                >
-                  <IconPaperclip size={12} className="text-muted-foreground" />
-                  <span className="max-w-[180px] truncate font-medium">
-                    {sAtt.code ? `${sAtt.code} — ${sAtt.name}` : sAtt.name}
-                  </span>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="ghost"
-                    onClick={() =>
-                      setStorageAttachments((prev) => prev.filter((_, i) => i !== idx))
-                    }
-                    className="h-4 w-4 p-0 text-muted-foreground hover:text-destructive hover:bg-transparent"
-                    title="Remover anexo"
-                  >
-                    <IconTrash size={12} />
-                  </Button>
-                </span>
-              ))}
-            </div>
-          )}
-
-          {/* Rodapé de ações: Anexar / Arquivos / Enviar resposta */}
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-1">
-              <input
-                ref={fileInputRef}
-                type="file"
-                multiple
-                className="hidden"
-                onChange={(e) => void handleLocalUpload(e.target.files)}
-              />
-              {onUploadAttachment && (
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="ghost"
-                  disabled={uploading || sending}
-                  onClick={() => fileInputRef.current?.click()}
-                  className="h-8 gap-1 text-xs"
-                  title="Anexar arquivo do computador"
-                >
-                  <IconUpload size={14} />
-                  <span>{uploading ? "Enviando..." : "Anexar"}</span>
-                </Button>
-              )}
-              {workspaceId && onAttachFromStorage && (
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="ghost"
-                  disabled={uploading || sending}
-                  onClick={() => setStoragePickerOpen(true)}
-                  className="h-8 gap-1 text-xs"
-                  title="Anexar documento existente do módulo Arquivos"
-                >
-                  <IconFolders size={14} />
-                  <span>Arquivos</span>
-                </Button>
-              )}
-              <span className="hidden sm:inline text-[11px] text-muted-foreground ml-1">
-                {sendMode === "shared_account"
-                  ? `Via ${effectiveAccount?.email_address || thread.account_email}`
-                  : `Via ${personalSenderEmail}`}
-              </span>
-            </div>
-
-            <Button
-              type="button"
-              size="sm"
-              data-testid="webmail-inline-send-btn"
-              disabled={
-                sending ||
-                uploading ||
-                isPersonalBlocked ||
-                recipients.length === 0 ||
-                (!replyText.trim() &&
-                  attachments.length === 0 &&
-                  storageAttachments.length === 0)
-              }
-              onClick={() => void handleInlineSend()}
-              className="h-8 gap-1.5 text-xs"
-            >
-              <IconSend size={14} />
-              <span>{sending ? "Enviando..." : "Enviar resposta"}</span>
-            </Button>
-          </div>
         </div>
       </div>
 
