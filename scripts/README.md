@@ -49,5 +49,5 @@ scripts/sf-atualiza-prod.sh --allow-data-recreate
 ```
 
 Escopo **exclusivo** de `sf.redepronta.com`. Utilitários compartilhados
-(`db-backup.sh`, `sync-obsidian.sh`, `apply-container-limits.sh`) são chamados por caminho
+(`db-backup.sh`, `apply-container-limits.sh`) são chamados por caminho
 absoluto e podem ser sobrescritos por variável de ambiente.

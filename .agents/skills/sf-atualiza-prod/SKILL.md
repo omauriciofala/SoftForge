@@ -46,9 +46,9 @@ Comando canônico do **próprio projeto** para promover `dev` → produção de 
 ## 4. Comportamento (Promoção Inteligente por Diff)
 
 - **Escopo por diff (modelo unificado Core + Satélites):**
-  - Só o núcleo mudou → valida branch `master` e tag-raiz vigente (`vX.Y`, ex.: `v2.0`), move a tag-raiz + GitHub Release (`1 tag = 1 release`) para o commit homologado (ou respeita exatamente o commit da nova tag-raiz manual `v2.1` na virada de série), atualiza produção via `checkout --detach refs/tags/<ROOT_TAG>` (sem `rsync` de código) e incrementa a versão interna (`APP_VERSION` em `.env.prod`, `DevTasks`, `Change-log.md`: `v2.0.x` ou reinício em `v2.1.1`).
-  - Só satélite mudou → valida branch `master` e tag-raiz vigente (`v1.0`/`v2.0`), roda `verify_cmd`/build exatamente no commit alvo da tag (usando `git worktree` temporário em viradas de série), avança a tag-raiz + GitHub Release 1:1, estaciona produção em `checkout --detach refs/tags/<ROOT_TAG>`, sincroniza apenas o bundle `dist/`, grava `APP_VERSION` em `.env.prod`, valida healthcheck HTTP, executa `promote-release` e atualiza `Change-log.md` **sem reiniciar API/Worker/Postgres/Redis**.
-  - Ambos mudaram → promove `sf.redepronta.com` e os satélites alterados na mesma janela, cada um com sua tag-raiz, GitHub Release, `.env.prod` e `Change-log.md` próprios.
+  - Só o núcleo mudou → valida branch `master` e tag-raiz vigente (`vX.Y`, ex.: `v2.0`), move a tag-raiz + GitHub Release (`1 tag = 1 release`) para o commit homologado (ou respeita exatamente o commit da nova tag-raiz manual `v2.1` na virada de série), atualiza produção via `checkout --detach refs/tags/<ROOT_TAG>` (sem `rsync` de código) e incrementa a versão interna (`APP_VERSION` em `.env.prod` e `DevTasks`: `v2.0.x` ou reinício em `v2.1.1`).
+  - Só satélite mudou → valida branch `master` e tag-raiz vigente (`v1.0`/`v2.0`), roda `verify_cmd`/build exatamente no commit alvo da tag (usando `git worktree` temporário em viradas de série), avança a tag-raiz + GitHub Release 1:1, estaciona produção em `checkout --detach refs/tags/<ROOT_TAG>`, sincroniza apenas o bundle `dist/`, grava `APP_VERSION` em `.env.prod`, valida healthcheck HTTP, executa `promote-release` **sem reiniciar API/Worker/Postgres/Redis**.
+  - Ambos mudaram → promove `sf.redepronta.com` e os satélites alterados na mesma janela, cada um com sua tag-raiz, GitHub Release e `.env.prod` próprios.
 - **Proteção da camada de dados:** em promoções rotineiras, `softforge-prod-postgres` e
   `softforge-prod-redis` são preservados (`--no-recreate`); redes declaradas faltantes são
   conectadas a quente via `docker network connect`. Apenas `api`, `worker` e
@@ -107,4 +107,4 @@ script) e agrupe em **um subbloco por produto/domínio promovido**:
 
 ## 6. Utilitários do Host
 
-- Backup canônico, sincronização da documentação e limites de containers são utilitários do host, chamados pelo script por caminho configurável (`DB_BACKUP_SCRIPT`, `SYNC_OBSIDIAN_SCRIPT`, `APPLY_CONTAINER_LIMITS`). Os caminhos reais ficam no `AGENTS.local.md`.
+- Backup canônico e limites de containers são utilitários do host, chamados pelo script por caminho configurável (`DB_BACKUP_SCRIPT`, `APPLY_CONTAINER_LIMITS`). Os caminhos reais ficam no `AGENTS.local.md`.

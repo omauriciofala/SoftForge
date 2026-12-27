@@ -10,8 +10,8 @@
 #
 # Escopo: EXCLUSIVO do SoftForge (self-contained). Sem dependência da lógica
 # multi-domínio do CoreDebian. Utilitários compartilhados (backup canônico e
-# sincronização do Obsidian) são chamados por caminho absoluto e podem ser
-# sobrescritos por variáveis de ambiente (ver DB_BACKUP_SCRIPT e SYNC_OBSIDIAN_SCRIPT).
+# limites de containers) são chamados por caminho absoluto e podem ser
+# sobrescritos por variáveis de ambiente (ver DB_BACKUP_SCRIPT e APPLY_CONTAINER_LIMITS).
 # ==============================================================================
 set -euo pipefail
 
@@ -25,9 +25,7 @@ WWW_ROOT="${SOFTFORGE_WWW_ROOT:-/var/www}"
 
 # Utilitários compartilhados (CoreDebian). Chamados por caminho absoluto; não modificados.
 DB_BACKUP_SCRIPT="${DB_BACKUP_SCRIPT:-/home/mol/Dev/CoreDebian/.agents/skills/data-backup-ops/scripts/db-backup.sh}"
-SYNC_OBSIDIAN_SCRIPT="${SYNC_OBSIDIAN_SCRIPT:-/home/mol/Dev/CoreDebian/scripts/host/sync-obsidian.sh}"
 APPLY_CONTAINER_LIMITS="${APPLY_CONTAINER_LIMITS:-/home/mol/Dev/CoreDebian/scripts/host/apply-container-limits.sh}"
-OBSIDIAN_PROJECTS_DIR="${OBSIDIAN_PROJECTS_DIR:-/home/mol/Obsidian/Cerebro/5. Agêntico/Projetos}"
 SOFTFORGE_HEALTH_WAIT_SLEEP="${SOFTFORGE_HEALTH_WAIT_SLEEP:-2}"
 
 load_satellites_tsv() {
@@ -50,7 +48,6 @@ for sat in data.get("satellites") or []:
         str(sat.get("prod_path") or ""),
         str(sat.get("verify_cmd") or ""),
         str(sat.get("health_url") or ""),
-        str(sat.get("obsidian_project") or sat.get("domain") or ""),
         str(sat.get("tag_prefix") or "v"),
         ",".join(str(x) for x in (sat.get("diff_excludes") or [])),
         ",".join(str(x) for x in (sat.get("rsync_excludes") or [])),
@@ -190,18 +187,14 @@ read_prod_app_version() {
 read_prod_app_version_with_fallback() {
   local env_file="$1"
   local prod_repo_dir="$2"
-  local changelog_file="$3"
-  local root_tag="$4"
-  local tag_prefix="${5:-v}"
+  local root_tag="$3"
+  local tag_prefix="${4:-v}"
   local raw=""
   if [[ -f "${env_file}" ]]; then
     raw="$(grep -E '^APP_VERSION=' "${env_file}" | tail -n1 | cut -d= -f2- | tr -d '[:space:]"'\''' || true)"
   fi
   if [[ -z "${raw}" && -e "${prod_repo_dir}/.git" ]]; then
     raw="$(git -C "${prod_repo_dir}" tag -l "${tag_prefix}*" | grep -E "^${tag_prefix}[0-9]+\.[0-9]+\.[0-9]+$" | sort -V | tail -n1 || true)"
-  fi
-  if [[ -z "${raw}" && -f "${changelog_file}" ]]; then
-    raw="$(grep -E '^versao_atual:' "${changelog_file}" | head -n1 | cut -d: -f2- | tr -d '[:space:]"'\''' || true)"
   fi
   raw="${raw#"${tag_prefix}"}"
   raw="${raw#v}"
@@ -317,73 +310,6 @@ sync_github_release_for_repo() {
 
 sync_github_release_for_root_tag() {
   sync_github_release_for_repo "$1" "SoftForge" "$2" "$3" "$4" "$5"
-}
-
-update_obsidian_release_docs() {
-  local proj_obs_dir="$1"
-  local rel_domain="$2"
-  local rel_version="$3"
-  local rel_commit="$4"
-  local rel_msg="$5"
-  [[ -d "${proj_obs_dir}" ]] || return 0
-  python3 - "${proj_obs_dir}" "${rel_domain}" "${rel_version}" "${rel_commit}" "${rel_msg}" << 'PY'
-import re
-import sys
-from datetime import datetime
-from pathlib import Path
-
-proj_dir = Path(sys.argv[1])
-domain = sys.argv[2]
-version = sys.argv[3]
-commit_hash = sys.argv[4]
-commit_msg = sys.argv[5]
-today = datetime.now().strftime("%Y-%m-%d")
-
-changelog = proj_dir / "Change-log.md"
-ficha = proj_dir / "Ficha-Tecnica.md"
-index_file = proj_dir.parent / "INDEX.md"
-
-for md_file in (changelog, ficha):
-    if md_file.exists():
-        txt = md_file.read_text(encoding="utf-8")
-        txt = re.sub(r"^updated:\s*.*$", f"updated: {today}", txt, flags=re.M)
-        txt = re.sub(r"^versao_atual:\s*.*$", f"versao_atual: {version}", txt, flags=re.M)
-        md_file.write_text(txt, encoding="utf-8")
-
-if changelog.exists():
-    txt = changelog.read_text(encoding="utf-8")
-    if f"## [{version}]" not in txt:
-        pattern = re.compile(
-            r"(## 🚧 \[Em Homologação — DEV\][^\n]*\n)(.*?)(\n---\n)",
-            re.S,
-        )
-        m = pattern.search(txt)
-        if m:
-            dev_header, dev_body, sep = m.group(1), m.group(2).strip(), m.group(3)
-            if not dev_body or dev_body.startswith("*Nenhuma alteração pendente"):
-                release_body = f"### 🚀 Melhorias e Correções Promovidas\n- **Release de Produção (`{commit_hash}`):** {commit_msg}"
-            else:
-                release_body = dev_body
-            new_dev_placeholder = f"*Nenhuma alteração pendente de promoção no momento (ambiente `dev` sincronizado com `{version}`).*"
-            new_section = (
-                f"{dev_header}{new_dev_placeholder}{sep}\n"
-                f"## [{version}] — {today} (`{commit_hash}`)\n"
-                f"{release_body}\n\n---\n"
-            )
-            txt = txt[:m.start()] + new_section + txt[m.end():]
-            changelog.write_text(txt, encoding="utf-8")
-
-if index_file.exists():
-    idx_txt = index_file.read_text(encoding="utf-8")
-    idx_txt = re.sub(r"^updated:\s*.*$", f"updated: {today}", idx_txt, flags=re.M)
-    idx_txt = re.sub(
-        rf"(\|\s*\*\*`{re.escape(domain)}`\*\*[^|]*\|[^|]*\|[^|]*\|\s*)`v[0-9.]+`(\s*\|)",
-        rf"\g<1>`{version}`\2",
-        idx_txt,
-    )
-    index_file.write_text(idx_txt, encoding="utf-8")
-PY
-  echo "      Change-log.md e Ficha-Tecnica.md atualizados em 5. Agêntico/Projetos/${rel_domain}/ (${rel_version})"
 }
 
 softforge_check_data_drift() {
@@ -651,7 +577,7 @@ declare -A SAT_TARGET_SHORT_MAP=()
 declare -A SAT_TARGET_MSG_MAP=()
 declare -A SAT_TARGET_VER_MAP=()
 
-while IFS=$'\t' read -r sat_slug sat_domain sat_dev sat_prod sat_verify sat_health sat_obs sat_prefix sat_diff_excl sat_rsync_excl sat_min_ver; do
+while IFS=$'\t' read -r sat_slug sat_domain sat_dev sat_prod sat_verify sat_health sat_prefix sat_diff_excl sat_rsync_excl sat_min_ver; do
   [[ -z "${sat_domain}" ]] && continue
   if [[ ! -e "${sat_dev}/.git" ]]; then
     echo "[ERRO] Repositório Dev do satélite ${sat_domain} não encontrado em ${sat_dev}" >&2
@@ -686,7 +612,7 @@ while IFS=$'\t' read -r sat_slug sat_domain sat_dev sat_prod sat_verify sat_heal
   sat_root_sha="$(git -C "${sat_dev}" rev-parse "${sat_root_tag}^{commit}")"
   sat_dev_sha="$(git -C "${sat_dev}" rev-parse HEAD)"
   sat_prod_sha="$(git -C "${sat_prod}" rev-parse HEAD)"
-  sat_cur_ver="$(read_prod_app_version_with_fallback "${sat_prod}/.env.prod" "${sat_prod}" "${OBSIDIAN_PROJECTS_DIR}/${sat_obs}/Change-log.md" "${sat_root_tag}" "${sat_prefix}")"
+  sat_cur_ver="$(read_prod_app_version_with_fallback "${sat_prod}/.env.prod" "${sat_prod}" "${sat_root_tag}" "${sat_prefix}")"
   sat_cur_series="${sat_prefix}$(printf '%s' "${sat_cur_ver}" | cut -d. -f1,2)"
   if [[ "${sat_root_tag}" != "${sat_cur_series}" ]]; then
     sat_target_sha="${sat_root_sha}"
@@ -755,7 +681,7 @@ fi
 
 ANY_SAT_DIFF=0
 declare -a SAT_DIFF_FLAGS=()
-while IFS=$'\t' read -r sat_slug sat_domain sat_dev sat_prod sat_verify sat_health sat_obs sat_prefix sat_diff_excl sat_rsync_excl sat_min_ver; do
+while IFS=$'\t' read -r sat_slug sat_domain sat_dev sat_prod sat_verify sat_health sat_prefix sat_diff_excl sat_rsync_excl sat_min_ver; do
   [[ -z "${sat_domain}" ]] && continue
   sat_root_tag="${SAT_ROOT_TAG_MAP["${sat_domain}"]}"
   sat_root_sha="${SAT_ROOT_SHA_MAP["${sat_domain}"]}"
@@ -797,7 +723,6 @@ if [[ "${SF_HAS_DIFF}" -eq 0 && "${ANY_SAT_DIFF}" -eq 0 ]]; then
   exit 0
 fi
 
-OBS_NEEDS_SYNC=0
 SF_SUMMARY_LINE=""
 
 # 3/4. Promoção do Core SoftForge (somente se SF_HAS_DIFF == 1)
@@ -1072,12 +997,12 @@ PY
     echo "      Healthcheck OK: https://sf.redepronta.com/health -> HTTP ${HTTP_CODE}"
   fi
 
-  # 5. Sincronização de GitHub Release (1 tag-raiz = 1 release) e Atualização de 5. Agêntico/Projetos/<dominio>/
+  # 5. Sincronização de GitHub Release (1 tag-raiz = 1 release)
   if [[ "${SKIP_TAG}" -eq 1 ]]; then
     echo "[5/5] Etapa de sincronização de tag/release do SoftForge pulada (--skip-tag ativo)."
     SF_SUMMARY_LINE=" ${DOMAIN}: master (${TARGET_PROMOTE_SHORT}) -> Produção (${PROD_AFTER}) [sem release]"
   else
-    echo "[5/5] Sincronizando GitHub Release (${ROOT_TAG}) e atualizando 5. Agêntico/Projetos/${DOMAIN}/Change-log.md (${NEW_VERSION})..."
+    echo "[5/5] Sincronizando GitHub Release (${ROOT_TAG}, build ${NEW_VERSION})..."
     sync_github_release_for_root_tag "${DEV_DIR}" "${ROOT_TAG}" "${NEW_VERSION}" "${PROD_AFTER}" "${TARGET_PROMOTE_MSG}"
 
     if [[ -f "${PROD_DIR}/tools/scripts/dev_tasks.py" ]]; then
@@ -1088,8 +1013,6 @@ PY
         --json >/dev/null || true
     fi
 
-    update_obsidian_release_docs "${OBSIDIAN_PROJECTS_DIR}/${DOMAIN}" "${DOMAIN}" "${NEW_VERSION}" "${PROD_AFTER}" "${TARGET_PROMOTE_MSG}"
-    OBS_NEEDS_SYNC=1
     SF_SUMMARY_LINE=" ${DOMAIN}: master (${TARGET_PROMOTE_SHORT}) -> tag ${ROOT_TAG} em Produção (${PROD_AFTER}) [${NEW_VERSION}]"
   fi
 
@@ -1105,7 +1028,7 @@ else
 fi
 
 # Promoção dos Satélites 2ª Geração com diff detectado (branch única master + tag-raiz vX.Y + GitHub Release 1:1)
-while IFS=$'\t' read -r sat_slug sat_domain sat_dev sat_prod sat_verify sat_health sat_obs sat_prefix sat_diff_excl sat_rsync_excl sat_min_ver; do
+while IFS=$'\t' read -r sat_slug sat_domain sat_dev sat_prod sat_verify sat_health sat_prefix sat_diff_excl sat_rsync_excl sat_min_ver; do
   [[ -z "${sat_domain}" ]] && continue
   sat_flag="0"
   for entry in "${SAT_DIFF_FLAGS[@]}"; do
@@ -1228,15 +1151,9 @@ while IFS=$'\t' read -r sat_slug sat_domain sat_dev sat_prod sat_verify sat_heal
         --json >/dev/null || true
     fi
 
-    update_obsidian_release_docs "${OBSIDIAN_PROJECTS_DIR}/${sat_obs}" "${sat_domain}" "${sat_new_ver}" "${sat_prod_after}" "${sat_target_msg}"
-    OBS_NEEDS_SYNC=1
     SAT_PROMO_LINES+=(" ${sat_domain}: master (${sat_target_short}) -> tag ${sat_root_tag} em Produção (${sat_prod_after}) [${sat_new_ver}]")
   fi
 done <<< "${SATELLITE_ROWS}"
-
-if [[ "${OBS_NEEDS_SYNC}" -eq 1 && -x "${SYNC_OBSIDIAN_SCRIPT}" ]]; then
-  "${SYNC_OBSIDIAN_SCRIPT}" >/dev/null 2>&1 &
-fi
 
 PROMO_DATETIME="$(TZ='America/Sao_Paulo' date +'%d/%m/%Y às %H:%M')"
 echo "=================================================================="

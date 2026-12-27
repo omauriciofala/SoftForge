@@ -7,7 +7,6 @@
       "prod_path": "/var/www/carroz.redepronta.com",
       "verify_cmd": "npm run typecheck && npm run lint && npm test && npm run build",
       "health_url": "https://carroz.redepronta.com/",
-      "obsidian_project": "carroz.redepronta.com",
       "tag_prefix": "v",
       "diff_excludes": [
         ".git/",
@@ -36,7 +35,6 @@
       "prod_path": "/var/www/valedasmesas.com",
       "verify_cmd": "npm run typecheck && npm run build",
       "health_url": "https://valedasmesas.com/",
-      "obsidian_project": "valedasmesas.com",
       "tag_prefix": "v",
       "diff_excludes": [
         ".git/",
@@ -65,7 +63,6 @@
       "prod_path": "/var/www/app.valedasmesas.com",
       "verify_cmd": "npm run typecheck && npm run build",
       "health_url": "https://valedasmesas.com/login",
-      "obsidian_project": "valedasmesas.com",
       "tag_prefix": "v",
       "diff_excludes": [
         ".git/",
@@ -94,7 +91,6 @@
       "prod_path": "/var/www/conversa.redepronta.com",
       "verify_cmd": "npm run typecheck && npm run lint && npm test && npm run build",
       "health_url": "https://conversa.redepronta.com/",
-      "obsidian_project": "conversa.redepronta.com",
       "tag_prefix": "v",
       "diff_excludes": [
         ".git/",
@@ -125,7 +121,6 @@
       "prod_path": "/var/www/rdo.redepronta.com",
       "verify_cmd": "npm run typecheck && npm run lint && npm test && npm run build",
       "health_url": "https://rdo.redepronta.com/",
-      "obsidian_project": "rdo.redepronta.com",
       "tag_prefix": "v",
       "diff_excludes": [
         ".git/",
