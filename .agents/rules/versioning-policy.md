@@ -34,3 +34,5 @@ O Backend (`apps/api`), o Frontend (`apps/web`), o Catálogo de Temas (`themes/`
 ## 4. Mudança de Branch, Tag ou Forma de Publicar
 
 A mudança só termina depois de conferir tudo o que os agentes leem: `AGENTS.md`, `CLAUDE.md`, `.agents/`, `.github/`, `README.md`, `CONTRIBUTING.md`, os scripts de publicação e criação de projetos, o manual em `/developers` e o `AGENTS.md` de cada satélite.
+
+Branch aberta para um pull request é temporária: apague-a depois que ela entrar na `master`.
