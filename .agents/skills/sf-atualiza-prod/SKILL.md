@@ -18,7 +18,7 @@ Comando canônico do **próprio projeto** para promover `dev` → produção de 
 
 ## 2. Pré-condições obrigatórias
 
-1. **Ambiente de desenvolvimento limpo (`Git Clean`):** todas as mudanças validadas commitadas na branch única **`master`** em `/var/www/dev2-sf.redepronta.com` e nos repositórios `dev_path` de todos os satélites em `deploy/satellites.json`.
+1. **Ambiente de desenvolvimento limpo (`Git Clean`):** todas as mudanças validadas já na branch única **`master`** (no SoftForge Core, por Pull Request aprovado e com o clone atualizado por `git pull --ff-only`) em `/var/www/dev2-sf.redepronta.com` e nos repositórios `dev_path` de todos os satélites em `deploy/satellites.json`.
 2. **`5. Homologação` populada:** as entregas descritas na seção
    `## 🚧 [Em Homologação — DEV]` de
    `Change-log.md` na documentação do projeto (ver `AGENTS.local.md`).
