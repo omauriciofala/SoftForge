@@ -43,6 +43,8 @@ from src.slices.auth.schemas import (
     OAuthLinkResultResponse,
     OAuthProvidersListResponse,
     OAuthProviderStatusResponse,
+    OAuthTransferPreviewResponse,
+    OAuthTransferRequest,
     RefreshTokenRequest,
     RevokeOtherSessionsResponse,
     TableColumnSavedState,
@@ -59,12 +61,15 @@ from src.slices.auth.service import (
     authenticate_linked_oauth_user,
     authenticate_user,
     change_user_password,
+    confirm_oauth_transfer,
     create_tokens_for_user,
     create_user,
     get_user_by_id,
     get_user_security_summary,
     link_oauth_account_to_user,
+    preview_oauth_transfer,
     refresh_tokens,
+    request_oauth_transfer,
     revoke_other_user_sessions,
     revoke_refresh_token,
     unlink_oauth_account_from_user,
@@ -484,6 +489,51 @@ async def unlink_my_oauth(
     return summary
 
 
+@router.post(
+    "/me/oauth/transfer/preview",
+    response_model=OAuthTransferPreviewResponse,
+    summary="Consultar a troca de cadastro de uma conta OAuth",
+    description="Mostra de qual cadastro a conta OAuth sai e para qual vai, sem alterar nada.",
+)
+async def preview_my_oauth_transfer(
+    body: OAuthTransferRequest,
+    current_user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> OAuthTransferPreviewResponse:
+    return await preview_oauth_transfer(session, current_user, body.ticket)
+
+
+@router.post(
+    "/me/oauth/transfer",
+    response_model=UserSecuritySummaryResponse,
+    summary="Confirmar a troca de cadastro de uma conta OAuth",
+    description=(
+        "Desvincula a conta OAuth do outro cadastro e a vincula ao usuário autenticado. "
+        "Recusa se o outro cadastro ficar sem nenhuma forma de entrar."
+    ),
+)
+async def confirm_my_oauth_transfer(
+    body: OAuthTransferRequest,
+    request: Request,
+    current_user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> UserSecuritySummaryResponse:
+    source = await confirm_oauth_transfer(session, current_user, body.ticket)
+    for action, affected in (
+        ("auth.oauth_transfer_out", source),
+        ("auth.oauth_transfer_in", current_user),
+    ):
+        await log_audit_event(
+            action=action,
+            resource_type="user",
+            resource_id=str(affected.id),
+            user_id=current_user.id,
+            user_email=current_user.email,
+            request=request,
+        )
+    return await get_user_security_summary(session, current_user)
+
+
 @router.get(
     "/oauth/{provider}/callback",
     response_model=None,
@@ -663,7 +713,17 @@ async def oauth_callback(
                     code="OAUTH_USER_INACTIVE",
                 )
 
-            account = await link_oauth_account_to_user(session, target_user, user_info)
+            try:
+                account = await link_oauth_account_to_user(session, target_user, user_info)
+            except AppException as exc:
+                if response_mode != "redirect" or exc.code != "OAUTH_ALREADY_LINKED_OTHER_USER":
+                    raise
+                # Quem voltou do Google provou que a conta é sua: a tela pergunta se quer trocar.
+                transfer_ticket = await request_oauth_transfer(session, target_user, user_info)
+                return RedirectResponse(
+                    url=_append_query_params(return_to, {"oauth_transfer": transfer_ticket}),
+                    status_code=302,
+                )
             await log_audit_event(
                 action="auth.oauth_link",
                 resource_type="user",

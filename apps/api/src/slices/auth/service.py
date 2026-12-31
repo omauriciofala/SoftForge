@@ -17,9 +17,15 @@ from src.core.security import (
     verify_password,
 )
 from src.slices.auth.models import OAuthAccount, RefreshToken, User
-from src.slices.auth.oauth import GoogleOAuthProvider, OAuthUserInfo
+from src.slices.auth.oauth import (
+    GoogleOAuthProvider,
+    OAuthUserInfo,
+    create_oauth_transfer_request,
+    read_oauth_transfer_request,
+)
 from src.slices.auth.schemas import (
     OAuthLinkedAccountResponse,
+    OAuthTransferPreviewResponse,
     TokenResponse,
     UserLoginRequest,
     UserPasswordChangeRequest,
@@ -196,6 +202,118 @@ async def link_oauth_account_to_user(
     await session.commit()
     await session.refresh(account)
     return account
+
+
+async def request_oauth_transfer(
+    session: AsyncSession,
+    user: User,
+    oauth_info: OAuthUserInfo,
+) -> str:
+    """Registra o pedido para trazer a este usuário uma conta OAuth que está em outro cadastro."""
+    provider = oauth_info.provider.strip().lower()
+    source_user_id = await session.scalar(
+        select(OAuthAccount.user_id).where(
+            OAuthAccount.provider == provider,
+            OAuthAccount.provider_user_id == oauth_info.provider_user_id,
+        )
+    )
+    return await create_oauth_transfer_request(
+        {
+            "user_id": str(user.id),
+            "source_user_id": str(source_user_id),
+            "provider": provider,
+            "provider_user_id": oauth_info.provider_user_id,
+            "email": oauth_info.email.strip().lower(),
+            "full_name": oauth_info.full_name,
+            "avatar_url": oauth_info.avatar_url,
+        }
+    )
+
+
+async def _load_oauth_transfer(
+    session: AsyncSession,
+    user: User,
+    ticket: str,
+    *,
+    consume: bool,
+) -> tuple[OAuthUserInfo, OAuthAccount, User, bool]:
+    """Valida o pedido contra o usuário logado e a situação atual do vínculo."""
+    expired = AppException(
+        message="Este pedido expirou ou já foi usado. Vincule a conta Google de novo.",
+        status_code=400,
+        code="OAUTH_TRANSFER_INVALID",
+    )
+    data = await read_oauth_transfer_request(ticket, consume=consume)
+    if not data or data.get("user_id") != str(user.id):
+        raise expired
+
+    account = await session.scalar(
+        select(OAuthAccount)
+        .where(
+            OAuthAccount.provider == data["provider"],
+            OAuthAccount.provider_user_id == data["provider_user_id"],
+        )
+        .with_for_update()
+    )
+    if not account or str(account.user_id) != data["source_user_id"]:
+        raise expired
+    source = await get_user_by_id(session, account.user_id)
+    if not source:
+        raise expired
+
+    other_account = await session.scalar(
+        select(OAuthAccount.id)
+        .where(OAuthAccount.user_id == source.id, OAuthAccount.id != account.id)
+        .limit(1)
+    )
+    can_transfer = bool(source.hashed_password or other_account)
+    info = OAuthUserInfo(
+        provider=data["provider"],
+        provider_user_id=data["provider_user_id"],
+        email=data["email"],
+        full_name=data["full_name"],
+        avatar_url=data["avatar_url"],
+    )
+    return info, account, source, can_transfer
+
+
+async def preview_oauth_transfer(
+    session: AsyncSession,
+    user: User,
+    ticket: str,
+) -> OAuthTransferPreviewResponse:
+    """Mostra de onde a conta OAuth sai e para onde vai, sem alterar nada."""
+    info, _, source, can_transfer = await _load_oauth_transfer(
+        session, user, ticket, consume=False
+    )
+    return OAuthTransferPreviewResponse(
+        provider=info.provider,
+        provider_email=info.email,
+        from_email=source.email,
+        to_email=user.email,
+        can_transfer=can_transfer,
+    )
+
+
+async def confirm_oauth_transfer(
+    session: AsyncSession,
+    user: User,
+    ticket: str,
+) -> User:
+    """Tira a conta OAuth do outro cadastro e a vincula a este; devolve o cadastro de origem."""
+    info, account, source, can_transfer = await _load_oauth_transfer(
+        session, user, ticket, consume=True
+    )
+    if not can_transfer:
+        raise AppException(
+            message="O outro cadastro ficaria sem acesso. Crie uma senha nele antes de trocar.",
+            status_code=409,
+            code="OAUTH_TRANSFER_LAST_AUTH_METHOD",
+        )
+    await session.delete(account)
+    await session.flush()
+    await link_oauth_account_to_user(session, user, info)
+    return source
 
 
 async def unlink_oauth_account_from_user(

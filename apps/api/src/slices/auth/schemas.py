@@ -178,6 +178,24 @@ class OAuthLinkResultResponse(BaseModel):
     provider_email: str | None = None
 
 
+class OAuthTransferRequest(BaseModel):
+    """Pedido de troca de cadastro emitido no retorno do provedor OAuth."""
+
+    ticket: str = Field(..., min_length=16, max_length=200)
+
+
+class OAuthTransferPreviewResponse(BaseModel):
+    """O que muda se o usuário confirmar a troca da conta OAuth para o cadastro atual."""
+
+    provider: str
+    provider_email: str
+    from_email: str
+    to_email: str
+    can_transfer: bool = Field(
+        ..., description="Falso quando o outro cadastro ficaria sem nenhuma forma de entrar."
+    )
+
+
 class UserSecuritySummaryResponse(BaseModel):
     """Resumo de métodos de acesso e sessões ativas do usuário autenticado."""
 

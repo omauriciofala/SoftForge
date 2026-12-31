@@ -599,9 +599,12 @@ describe("App Minha Conta (/conta/*) — Perfil, Meu Feed, Endereço, Segurança
 
     const unlinkBtn = screen.getByRole("button", { name: /Desvincular conta Google/i });
     fireEvent.click(unlinkBtn);
+    expect(deleteSpy).not.toHaveBeenCalled();
+    expect(screen.getByText("Desvincular o Google?")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Desvincular" }));
     await waitFor(() => {
       expect(deleteSpy).toHaveBeenCalledWith("/api/v1/auth/me/oauth/google");
-      expect(screen.getByText("Conta Google desvinculada com sucesso.")).toBeInTheDocument();
+      expect(screen.getByText("Google desvinculado. Entre com e-mail e senha.")).toBeInTheDocument();
       expect(screen.getByRole("button", { name: /Vincular conta Google/i })).toBeInTheDocument();
     });
   });
