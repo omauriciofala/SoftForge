@@ -245,6 +245,7 @@ export const APP_CATALOG: Record<string, AppMetadata> = {
     description: "Base mestra unificada de Pessoas Físicas e Jurídicas, Clientes, Fornecedores, Colaboradores, Usuários & RBAC e Grupos.",
     icon: IconUsers,
     order: 5,
+    mobileReady: true,
   },
   suprimentos: {
     id: "suprimentos",
@@ -1454,6 +1455,7 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     order: 40,
     showInSidebar: true,
     sidebarSection: "Cadastro Único",
+    mobileReady: true,
   },
   pessoas_contatos: {
     id: "pessoas_contatos",

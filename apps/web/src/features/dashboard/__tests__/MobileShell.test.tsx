@@ -65,12 +65,12 @@ describe("DP2-AST — Governança mobileReady, MobileHomeView e MobileShell", ()
     document.documentElement.classList.remove("dark");
   });
 
-  it("expõe mobileReady para Conversa, E-mail, Agêntico e Conta/Perfil no registry com abas dedicadas e guarda Desktop", () => {
+  it("expõe mobileReady para Conversa, E-mail, Pessoas, Agêntico e Conta/Perfil no registry com abas dedicadas e guarda Desktop", () => {
     const features = getRegisteredFeatures();
     const apps = getRegisteredApps(features);
     const mobileApps = getMobileReadyApps(apps);
 
-    expect(mobileApps.map((a) => a.id)).toEqual(["conversa", "email", "agentico"]);
+    expect(mobileApps.map((a) => a.id)).toEqual(["conversa", "email", "pessoas", "agentico"]);
     expect(apps.find((a) => a.id === "conta")?.mobileReady).toBe(true);
     expect(apps.find((a) => a.id === "financas")?.mobileReady).not.toBe(true);
 
@@ -119,7 +119,7 @@ describe("DP2-AST — Governança mobileReady, MobileHomeView e MobileShell", ()
     expect(screen.getByTestId("mobile-home-app-email")).toBeInTheDocument();
     expect(screen.getByTestId("mobile-home-app-agentico")).toBeInTheDocument();
     expect(screen.queryByTestId("mobile-home-app-financas")).toBeNull();
-    expect(screen.queryByTestId("mobile-home-app-pessoas")).toBeNull();
+    expect(screen.getByTestId("mobile-home-app-pessoas")).toBeInTheDocument();
 
     await user.click(screen.getByTestId("mobile-home-app-conversa"));
     expect(navigate).toHaveBeenCalledWith("/crm/inbox");
@@ -127,11 +127,47 @@ describe("DP2-AST — Governança mobileReady, MobileHomeView e MobileShell", ()
     await user.click(screen.getByTestId("mobile-home-app-email"));
     expect(navigate).toHaveBeenCalledWith("/mail/inbox");
 
+    await user.click(screen.getByTestId("mobile-home-app-pessoas"));
+    expect(navigate).toHaveBeenCalledWith("/pes/colab");
+
     await user.click(screen.getByTestId("mobile-home-app-agentico"));
     expect(navigate).toHaveBeenCalledWith("/ia/tarefas/todas");
 
     await user.click(screen.getByRole("button", { name: "Minha Conta e Perfil" }));
     expect(navigate).toHaveBeenCalledWith("/conta/perfil");
+  });
+
+  it("abre só Colaboradores no app Pessoas; as demais páginas seguem no computador", () => {
+    const features = getRegisteredFeatures();
+    const apps = getRegisteredApps(features);
+    const pessoasApp = apps.find((a) => a.id === "pessoas")!;
+    const pessoasFeatures = features.filter((f) => f.appId === "pessoas");
+    expect(pessoasFeatures.filter((f) => f.mobileReady).map((f) => f.id)).toEqual([
+      "pessoas_colaboradores",
+    ]);
+
+    for (const feature of pessoasFeatures) {
+      render(
+        <MobileShell
+          activeAppId="pessoas"
+          activeAppMeta={pessoasApp}
+          activeFeature={feature}
+          registeredApps={apps}
+          accessibleFeatures={features}
+          navigate={vi.fn()}
+        >
+          <div>Página de Pessoas</div>
+        </MobileShell>
+      );
+      if (feature.id === "pessoas_colaboradores") {
+        expect(screen.getByTestId("mobile-shell-header")).toHaveTextContent("Colaboradores");
+        expect(screen.getByText("Página de Pessoas")).toBeInTheDocument();
+        expect(screen.queryByTestId("mobile-bottom-nav")).toBeNull();
+      } else {
+        expect(screen.getByTestId("mobile-desktop-only-guard")).toBeInTheDocument();
+      }
+      cleanup();
+    }
   });
 
   it("renderiza MobileShell com 4 abas do Conversa, fullscreen 100dvh ocultando chrome, aba Agentes ativa em Claude e guarda Disponível no Desktop", async () => {

@@ -1,5 +1,5 @@
 import { AXIOS_INSTANCE } from "@/lib/api-client";
-import { normalizeUppercaseText } from "@/lib/text";
+import { normalizeSearchText, normalizeUppercaseText } from "@/lib/text";
 
 export interface PessoasGroupSummary {
   id: string;
@@ -427,6 +427,52 @@ export function formatPersonCredentialsCopyText(
   }
 
   return lines.join("\n");
+}
+
+/** Campos que sairiam em branco no texto de `formatPersonCredentialsCopyText`. */
+export function getMissingPersonCredentialLabels(
+  person: PersonCredentialsSource,
+  detailLevel: PersonCredentialsDetailLevel
+): string[] {
+  const phone = person.ct_whatsapp_phone || person.ct_mobile_phone || person.ct_landline_phone;
+  const missing: string[] = [];
+  if (!formatPhoneBr(phone)) missing.push("telefone");
+  if (!onlyDigits(person.doc_num)) missing.push("CPF");
+  if (detailLevel === "expanded") {
+    if (!normalizeUppercaseText(person.pf_rg)) missing.push("RG");
+    if (!normalizeUppercaseText(person.mother_name)) missing.push("nome da mãe");
+  }
+  return missing;
+}
+
+/** Abre o WhatsApp com o texto pronto, para a pessoa escolher a conversa. */
+export function buildWhatsAppShareUrl(text: string): string {
+  return `https://wa.me/?text=${encodeURIComponent(text)}`;
+}
+
+/** Busca por nome (sem acento nem caixa), telefone ou CPF (com ou sem pontuação). */
+export function matchesNamePhoneOrDoc(person: PersonCredentialsSource, query: string): boolean {
+  const text = normalizeSearchText(query);
+  if (!text) return true;
+  if (normalizeSearchText(person.name).includes(text)) return true;
+  if (/[a-z]/.test(text)) return false;
+  const digits = onlyDigits(text);
+  if (!digits) return false;
+  return [
+    person.doc_num,
+    person.ct_whatsapp_phone,
+    person.ct_mobile_phone,
+    person.ct_landline_phone,
+  ].some((value) => onlyDigits(value).includes(digits));
+}
+
+/** Colaboradores ativos do workspace; a rota devolve a lista inteira, sem páginas. */
+export async function listActiveEmployees(workspaceId: string): Promise<PessoasPerson[]> {
+  const res = await AXIOS_INSTANCE.get<PessoasPerson[]>(
+    `/api/v1/workspaces/${workspaceId}/pessoas/list`,
+    { params: { role: "employee", status: "active" } }
+  );
+  return res.data;
 }
 
 export function formatCollaboratorsContactBlocks(

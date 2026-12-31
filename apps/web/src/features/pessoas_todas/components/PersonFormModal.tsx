@@ -46,6 +46,7 @@ import {
   PERSON_ROLE_DEFINITIONS,
   type PessoasGroup,
   type PessoasInviteRead,
+  type PersonCredentialsSource,
   type PessoasPerson,
   brToIsoDate,
   copyTextToClipboard,
@@ -60,6 +61,7 @@ import {
   PersonUserAccessModal,
   type PersonUserAccessFeedback,
 } from "./PersonUserAccessModal";
+import { PersonAccessDataDialog } from "./PersonAccessDataDialog";
 import { PersonFinancialAccountsSection } from "./PersonFinancialAccountsSection";
 import { PersonFinancialStatementSection } from "./PersonFinancialStatementSection";
 
@@ -322,6 +324,7 @@ export const PersonFormModal: React.FC<PersonFormModalProps> = ({
   const [inviteResult, setInviteResult] = useState<PessoasInviteRead | null>(null);
   const [inviteCopied, setInviteCopied] = useState(false);
   const [copiedCredentials, setCopiedCredentials] = useState(false);
+  const [accessData, setAccessData] = useState<PersonCredentialsSource | null>(null);
 
   // Modal secundário de Credenciais / RBAC
   const [userAccessPerson, setUserAccessPerson] = useState<PessoasPerson | null>(null);
@@ -731,19 +734,20 @@ export const PersonFormModal: React.FC<PersonFormModalProps> = ({
   const canCopyCredentials = isEditMode && (presetRole === "employee" || presetRole === "contact");
 
   const handleCopyFormCredentials = async () => {
-    const variant = presetRole === "employee" ? "employee" : "contact";
-    const text = formatPersonCredentialsCopyText(
-      {
-        name: form.name || loadedPerson?.name || "",
-        ct_whatsapp_phone: form.ct_whatsapp_phone || loadedPerson?.ct_whatsapp_phone || null,
-        ct_mobile_phone: form.ct_mobile_phone || loadedPerson?.ct_mobile_phone || null,
-        ct_landline_phone: form.ct_landline_phone || loadedPerson?.ct_landline_phone || null,
-        doc_num: form.doc_num || loadedPerson?.doc_num || null,
-        pf_rg: form.pf_rg || loadedPerson?.pf_rg || null,
-        mother_name: form.mother_name || loadedPerson?.mother_name || null,
-      },
-      variant
-    );
+    const source: PersonCredentialsSource = {
+      name: form.name || loadedPerson?.name || "",
+      ct_whatsapp_phone: form.ct_whatsapp_phone || loadedPerson?.ct_whatsapp_phone || null,
+      ct_mobile_phone: form.ct_mobile_phone || loadedPerson?.ct_mobile_phone || null,
+      ct_landline_phone: form.ct_landline_phone || loadedPerson?.ct_landline_phone || null,
+      doc_num: form.doc_num || loadedPerson?.doc_num || null,
+      pf_rg: form.pf_rg || loadedPerson?.pf_rg || null,
+      mother_name: form.mother_name || loadedPerson?.mother_name || null,
+    };
+    if (presetRole === "employee") {
+      setAccessData(source);
+      return;
+    }
+    const text = formatPersonCredentialsCopyText(source, "contact");
     const ok = await copyTextToClipboard(text);
     if (ok) {
       setCopiedCredentials(true);
@@ -775,6 +779,7 @@ export const PersonFormModal: React.FC<PersonFormModalProps> = ({
         allowFullscreenToggle={false}
         closeOnEsc={
           !userAccessPerson &&
+          !accessData &&
           !personAttachmentModalOpen &&
           !inviteModalOpen &&
           !financialSubModalOpen
@@ -2049,6 +2054,8 @@ export const PersonFormModal: React.FC<PersonFormModalProps> = ({
           </div>
         )}
       </Modal>
+
+      <PersonAccessDataDialog person={accessData} onClose={() => setAccessData(null)} />
 
       <PersonUserAccessModal
         open={Boolean(userAccessPerson)}
