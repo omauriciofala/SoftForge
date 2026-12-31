@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import set_committed_value
 
 from src.config import settings
-from src.core.errors import AppException, NotFoundException
+from src.core.errors import AppException, ForbiddenException, NotFoundException
 from src.core.security import get_password_hash
 from src.slices.apikeys.dependencies import get_current_api_key
 from src.slices.audit.service import log_audit_event
@@ -1809,6 +1809,12 @@ async def add_dev_task_note(
     return note
 
 
+def _require_human_operator(action: str) -> None:
+    """Homologar é decisão de uma pessoa: recusa requisições autenticadas por chave de API."""
+    if get_current_api_key() is not None:
+        raise ForbiddenException(message=f"Chaves de API não podem {action}. Esta decisão é de uma pessoa.")
+
+
 async def _run_strict_verification(
     session: AsyncSession,
     task: DevTask,
@@ -1823,6 +1829,24 @@ async def _run_strict_verification(
             ),
             status_code=400,
         )
+
+    if get_current_api_key() is not None:
+        # O agente trabalha em outro ambiente: nunca executa o comando da tarefa neste servidor.
+        reported = (preverified_output or "").strip()
+        if reported:
+            task.verification_output = reported
+        session.add(
+            DevTaskNote(
+                task_id=task.id,
+                author="System/Guardrail",
+                note_type=DevTaskNoteType.VERIFICATION.value,
+                content=(
+                    "Verificação não executada neste servidor (entrega por chave de API). "
+                    + (f"Resultado informado pelo agente:\n{reported[:500]}" if reported else "Nenhum resultado informado.")
+                ),
+            )
+        )
+        return
 
     if not execute_verification:
         if preverified_output:
@@ -2047,6 +2071,7 @@ async def approve_dev_task(
     task_id: uuid.UUID | str | int,
     req: DevTaskApprove,
 ) -> DevTask:
+    _require_human_operator("aprovar tarefas")
     task = await resolve_dev_task_by_ref(session, workspace_id, task_id)
     if task.status != DevTaskStatus.REVIEW.value:
         raise AppException(
@@ -2150,6 +2175,7 @@ async def promote_release_tasks(
     workspace_id: uuid.UUID,
     req: DevTaskPromoteRelease,
 ) -> list[DevTask]:
+    _require_human_operator("concluir tarefas de uma versão")
     domain = (req.domain_target or settings.default_domain).strip()
     version = req.prod_version.strip()
     shas = [s.strip().lower() for s in (req.commit_shas or []) if s.strip()]

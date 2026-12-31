@@ -417,7 +417,12 @@ TOOLS_DEFINITIONS = [
                 "task_id": {"type": "string"},
                 "summary": {"type": "string"},
                 "dev_commit_sha": {"type": "string"},
-                "execute_verification": {"type": "boolean", "default": True},
+                "execute_verification": {
+                    "type": "boolean",
+                    "default": True,
+                    "description": "Ignorado com chave de API: o comando nunca é executado no servidor",
+                },
+                "verification_output": {"type": "string", "description": "Resultado da verificação feita no ambiente do agente"},
                 "workspace_id": {"type": "string"},
             },
             "required": ["task_id", "summary"],
@@ -464,7 +469,12 @@ TOOLS_DEFINITIONS = [
                 "task_id": {"type": "string"},
                 "summary": {"type": "string"},
                 "dev_commit_sha": {"type": "string"},
-                "execute_verification": {"type": "boolean", "default": True},
+                "execute_verification": {
+                    "type": "boolean",
+                    "default": True,
+                    "description": "Ignorado com chave de API: o comando nunca é executado no servidor",
+                },
+                "verification_output": {"type": "string", "description": "Resultado da verificação feita no ambiente do agente"},
                 "workspace_id": {"type": "string"},
             },
             "required": ["task_id", "summary"],
@@ -879,6 +889,7 @@ async def execute_slice_tool(
             delivery_summary=arguments["summary"],
             dev_commit_sha=arguments.get("dev_commit_sha"),
             execute_verification=arguments.get("execute_verification", True),
+            verification_output=arguments.get("verification_output"),
         )
         try:
             task = await submit_dev_task(
@@ -950,6 +961,7 @@ async def execute_slice_tool(
                 task_id=task_ref,
                 summary=summary,
                 execute_verification=execute_verification,
+                verification_output=arguments.get("verification_output"),
                 dev_commit_sha=arguments.get("dev_commit_sha"),
             )
             await session.commit()

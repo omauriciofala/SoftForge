@@ -45,3 +45,58 @@ def has_required_scope(granted_scopes: list[str], required_scope: str) -> bool:
                 return True
 
     return False
+
+
+def has_slice_scope(granted_scopes: list[str] | None, slice_id: str, required_scope: str) -> bool:
+    """Valida escopos globais (`*`, `admin`, `read`, `write`) e por fatia (`financas:read`, `financas:*`)."""
+    scopes = {str(s).strip().lower() for s in (granted_scopes or []) if str(s).strip()}
+    req = required_scope.strip().lower()
+    sl = slice_id.strip().lower()
+    return bool(scopes & {"*", "admin", req, f"*:{req}", f"{sl}:{req}", f"{sl}:*"})
+
+
+_API_PREFIX = "/api/v1/"
+_READ_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+# Segmentos de rota cujo nome difere do `slice_id` usado nos escopos.
+_SEGMENT_TO_SLICE = {
+    "api_keys": "apikeys",
+    "solicitations": "dev_tasks",
+    "audit_logs": "audit",
+    "incidents": "audit",
+    "observer": "audit",
+    "features": "feature_flags",
+    "theme": "themes",
+    "tenant_profile": "themes",
+    "ai_prompts": "ai_assistants",
+    "members": "workspaces",
+    "roles": "workspaces",
+    "invites": "workspaces",
+    "accept": "workspaces",
+    "session_tabs": "workspaces",
+    "slices": "workspaces",
+    "users": "storage",
+    "s": "storage",
+}
+
+
+def resolve_request_slice(path: str) -> str:
+    """Identifica a fatia de uma rota (`/api/v1/workspaces/<id>/dev-tasks/...` -> `dev_tasks`)."""
+    relative = path[len(_API_PREFIX) :] if path.startswith(_API_PREFIX) else path
+    parts = [part for part in relative.split("/") if part]
+    if len(parts) > 2 and parts[0] == "workspaces":
+        parts = parts[2:]
+    segment = parts[0].lower().replace("-", "_") if parts else ""
+    return _SEGMENT_TO_SLICE.get(segment, segment)
+
+
+def is_request_allowed_by_scopes(granted_scopes: list[str] | None, method: str, path: str) -> bool:
+    """Valida se os escopos da chave de API cobrem a fatia e o tipo de acesso da requisição HTTP."""
+    slice_id = resolve_request_slice(path)
+    if slice_id == "mcp":
+        # O servidor MCP usa POST até para leitura e valida o escopo de cada ferramenta.
+        return True
+    is_read = method.upper() in _READ_METHODS
+    if is_read and slice_id in {"auth", "workspaces"} and path.rstrip("/").count("/") <= 4:
+        # Identificação do dono da chave e do workspace, necessária a qualquer integração.
+        return True
+    return has_slice_scope(granted_scopes, slice_id, "read" if is_read else "write")

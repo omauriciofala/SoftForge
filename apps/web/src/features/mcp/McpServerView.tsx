@@ -101,18 +101,8 @@ export function McpServerView() {
   const [newKeyName, setNewKeyName] = useState<string>("Xará (Muse)");
   const [newKeyScopeMode, setNewKeyScopeMode] = useState<string>("read_only");
   const [newKeySliceMode, setNewKeySliceMode] = useState<"all" | "selected">("all");
-  const [selectedKeySlices, setSelectedKeySlices] = useState<string[]>([
-    "financas",
-    "conversa",
-    "pessoas",
-    "dev_tasks",
-  ]);
-  const [sliceAccessMap, setSliceAccessMap] = useState<Record<string, "read" | "read_write">>({
-    financas: "read",
-    conversa: "read",
-    pessoas: "read",
-    dev_tasks: "read_write",
-  });
+  const [selectedKeySlices, setSelectedKeySlices] = useState<string[]>([]);
+  const [sliceAccessMap, setSliceAccessMap] = useState<Record<string, "read" | "read_write">>({});
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   const loadCatalog = useCallback(async () => {
@@ -280,8 +270,7 @@ export function McpServerView() {
       }
       setSliceAccessMap((mapPrev) => ({
         ...mapPrev,
-        [sliceId]:
-          mapPrev[sliceId] ?? (newKeyScopeMode === "read_only" ? "read" : "read_write"),
+        [sliceId]: newKeyScopeMode === "read_only" ? "read" : "read_write",
       }));
       return [...prev, sliceId];
     });
