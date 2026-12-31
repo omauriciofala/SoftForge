@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.core.discovery import discover_mcp_modules
 from src.core.errors import AppException, ForbiddenException, NotFoundException
 from src.slices.apikeys.dependencies import get_current_api_key
+from src.slices.apikeys.security import has_slice_scope
 from src.slices.audit.service import log_audit_event
 from src.slices.auth.models import User
 from src.slices.mcp.schemas import (
@@ -86,28 +87,6 @@ def normalize_input_schema(raw_schema: dict[str, Any] | None) -> dict[str, Any]:
         else:
             schema.pop("required", None)
     return schema
-
-
-def has_mcp_tool_scope(
-    granted_scopes: list[str] | None,
-    slice_id: str,
-    required_scope: str,
-) -> bool:
-    """Valida escopos globais (`*`, `admin`, `read`, `write`) e granulares por fatia (`financas:read`, `financas:*`)."""
-    scopes = [str(s).strip().lower() for s in (granted_scopes or []) if str(s).strip()]
-    if "*" in scopes or "admin" in scopes:
-        return True
-
-    req = required_scope.strip().lower()
-    sl = slice_id.strip().lower()
-
-    if req in scopes or f"*:{req}" in scopes:
-        return True
-
-    if f"{sl}:{req}" in scopes or f"{sl}:*" in scopes:
-        return True
-
-    return False
 
 
 def collect_mcp_registry() -> tuple[list[McpSliceCatalogEntry], dict[str, tuple[McpToolDescriptor, Any]]]:
@@ -190,7 +169,7 @@ async def build_mcp_catalog(
             filtered_tools = [
                 t
                 for t in entry.tools
-                if has_mcp_tool_scope(api_key.scopes, entry.slice_id, t.required_scope)
+                if has_slice_scope(api_key.scopes, entry.slice_id, t.required_scope)
             ]
         if not filtered_tools:
             continue
@@ -290,7 +269,7 @@ async def verify_mcp_access_and_scope(
         if api_key.workspace_id and api_key.workspace_id != workspace_id:
             raise ForbiddenException(message="Chave de API não autorizada para este Workspace.")
         scopes = api_key.scopes or []
-        if not has_mcp_tool_scope(scopes, slice_id, required_scope):
+        if not has_slice_scope(scopes, slice_id, required_scope):
             raise ForbiddenException(
                 message=(
                     f"A Chave de API utilizada não possui o escopo '{slice_id}:{required_scope}' "

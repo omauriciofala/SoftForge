@@ -60,18 +60,8 @@ export const ApiKeysView: React.FC = () => {
   const [newKeyName, setNewKeyName] = useState("");
   const [accessMode, setAccessMode] = useState<"read" | "read_write">("read");
   const [sliceMode, setSliceMode] = useState<"all" | "selected">("all");
-  const [selectedSlices, setSelectedSlices] = useState<string[]>([
-    "financas",
-    "conversa",
-    "pessoas",
-    "dev_tasks",
-  ]);
-  const [sliceAccessMap, setSliceAccessMap] = useState<Record<string, "read" | "read_write">>({
-    financas: "read",
-    conversa: "read",
-    pessoas: "read",
-    dev_tasks: "read_write",
-  });
+  const [selectedSlices, setSelectedSlices] = useState<string[]>([]);
+  const [sliceAccessMap, setSliceAccessMap] = useState<Record<string, "read" | "read_write">>({});
   const [expiresInDays, setExpiresInDays] = useState<string>("none");
   const [createError, setCreateError] = useState<string | null>(null);
   const [createdKeyData, setCreatedKeyData] = useState<NewKeyCreated | null>(null);
@@ -110,7 +100,7 @@ export const ApiKeysView: React.FC = () => {
       }
       setSliceAccessMap((mapPrev) => ({
         ...mapPrev,
-        [sliceId]: mapPrev[sliceId] ?? accessMode,
+        [sliceId]: accessMode,
       }));
       return [...prev, sliceId];
     });

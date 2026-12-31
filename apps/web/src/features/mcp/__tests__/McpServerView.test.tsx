@@ -146,6 +146,23 @@ describe("Frentes 2, 4 e 5 — MCP Granular Xará, Bearer canônico e disponibil
     });
   });
 
+  it("ApiKeysView abre 'Fatias específicas' sem nenhuma fatia marcada", async () => {
+    vi.spyOn(AXIOS_INSTANCE, "get").mockResolvedValue({
+      data: { items: [], total: 0 },
+    } as never);
+    const postSpy = vi.spyOn(AXIOS_INSTANCE, "post").mockResolvedValue({ data: {} } as never);
+
+    render(<ApiKeysView />);
+    fireEvent.click(screen.getByRole("button", { name: /Gerar Chave de API/i }));
+    fireEvent.click(await screen.findByText(/Todas as fatias/i));
+    fireEvent.click(await screen.findByText(/Fatias específicas/i));
+
+    const boxes = await screen.findAllByRole("checkbox");
+    expect(boxes.length).toBeGreaterThan(0);
+    boxes.forEach((box) => expect((box as HTMLInputElement).checked).toBe(false));
+    expect(postSpy).not.toHaveBeenCalled();
+  });
+
   it("ExecuteTaskModal desabilita perfil OpenCode quando catálogo reporta available=false e exibe motivo", async () => {
     vi.spyOn(AXIOS_INSTANCE, "get").mockResolvedValue({
       data: {
