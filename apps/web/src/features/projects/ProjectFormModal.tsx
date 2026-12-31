@@ -68,6 +68,7 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
   const [domain, setDomain] = useState("");
   const [stack, setStack] = useState("");
   const [devPath, setDevPath] = useState("");
+  const [executionHost, setExecutionHost] = useState("");
   const [prodPath, setProdPath] = useState("");
   const [gitRepoUrl, setGitRepoUrl] = useState("");
   const [obsidianPath, setObsidianPath] = useState("");
@@ -91,6 +92,7 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
       setDomain(project.domain || "");
       setStack(project.stack || "");
       setDevPath(project.dev_path || "");
+      setExecutionHost(project.execution_host || "");
       setProdPath(project.prod_path || "");
       setGitRepoUrl(project.git_repo_url || "");
       setObsidianPath(project.obsidian_path || "");
@@ -106,6 +108,7 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
       setDomain("");
       setStack("");
       setDevPath("");
+      setExecutionHost("");
       setProdPath("");
       setGitRepoUrl("");
       setObsidianPath("");
@@ -164,6 +167,7 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
       domain: domain.trim() || null,
       stack: stack.trim() || null,
       dev_path: devPath.trim() || null,
+      execution_host: executionHost.trim().toLowerCase() || null,
       prod_path: prodPath.trim() || null,
       git_repo_url: gitRepoUrl.trim() || null,
       obsidian_path: obsidianPath.trim() || null,
@@ -309,6 +313,21 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
               value={devPath}
               onChange={(e) => setDevPath(e.target.value)}
               onClear={() => setDevPath("")}
+              className="font-mono"
+            />
+          </div>
+
+          <div className="space-y-1">
+            <label htmlFor="proj-execution-host" className="text-xs font-medium text-foreground">
+              Servidor de execução (opcional)
+            </label>
+            <ClearableInput
+              id="proj-execution-host"
+              placeholder="Vazio usa o terminal deste servidor"
+              value={executionHost}
+              maxLength={64}
+              onChange={(e) => setExecutionHost(e.target.value)}
+              onClear={() => setExecutionHost("")}
               className="font-mono"
             />
           </div>

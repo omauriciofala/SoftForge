@@ -51,6 +51,7 @@ class Project(Base):
     domain: Mapped[str | None] = mapped_column(String(160), index=True, nullable=True)
     dev_path: Mapped[str | None] = mapped_column(String(255), nullable=True)
     prod_path: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    execution_host: Mapped[str | None] = mapped_column(String(64), nullable=True)
     git_repo_url: Mapped[str | None] = mapped_column(String(255), nullable=True)
     stack: Mapped[str | None] = mapped_column(String(160), nullable=True)
     obsidian_path: Mapped[str | None] = mapped_column(String(255), nullable=True)

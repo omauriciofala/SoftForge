@@ -284,6 +284,13 @@ export const ProjectDetailDrawer: React.FC<ProjectDetailDrawerProps> = ({
                 )}
               </div>
 
+              {project.execution_host && (
+                <div className="rounded-md border border-border bg-background/60 p-2.5">
+                  <div className="text-[10px] uppercase text-muted-foreground">Servidor de execução</div>
+                  <div className="font-mono text-foreground break-all">{project.execution_host}</div>
+                </div>
+              )}
+
               {project.prod_path && (
                 <div className="flex items-center justify-between gap-2 rounded-md border border-amber-500/30 bg-amber-500/5 p-2.5">
                   <div className="min-w-0">

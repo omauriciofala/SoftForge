@@ -306,6 +306,7 @@ class DevTaskResponse(BaseModel):
     project_dev_path: str | None = None
     project_prod_path: str | None = None
     project_obsidian_path: str | None = None
+    project_execution_host: str | None = None
     assistant_id: uuid.UUID | None = None
     assistant_name: str | None = None
     title: str
@@ -338,6 +339,9 @@ class DevTaskResponse(BaseModel):
     dispatch_error: str | None = None
     created_by_actor: str | None = None
     dispatched_by_actor: str | None = None
+    execution_host: str | None = None
+    remote_state: Literal["queued", "running", "cancelling"] | None = None
+    executor_online: bool | None = None
     verification_status: str | None = None
     created_at: datetime
     updated_at: datetime
@@ -409,15 +413,24 @@ class DevTaskExecuteRequest(BaseModel):
         default=True,
         description="Quando verdadeiro e houver agent_conversation_id do mesmo agente salvo na tarefa, retoma a conversa anterior em vez de iniciar limpa",
     )
+    timeout_minutes: int | None = Field(
+        default=None,
+        ge=5,
+        le=480,
+        description="Tempo máximo em minutos quando o projeto roda em um servidor de execução (padrão: 120)",
+    )
 
 
 class DevTaskExecuteResponse(BaseModel):
     task: DevTaskResponse
-    session_id: str
+    session_id: str | None = Field(default=None, description="Sessão do terminal local; vazio na execução remota")
     agent_profile: AgentExecutorProfile
-    agent_route: str
-    cwd: str
+    agent_route: str | None = None
+    cwd: str | None = None
     prompt_preview: str
+    execution_host: str | None = Field(
+        default=None, description="Servidor de execução em cuja fila a tarefa entrou; vazio no terminal local"
+    )
 
 
 class DevTaskInterviewTerminalRequest(BaseModel):

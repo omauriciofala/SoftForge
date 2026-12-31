@@ -9,17 +9,19 @@ import { Button } from "@/components/ui/button";
 import { Modal } from "@/components/ui/modal";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
 import type { DevTask } from "./DevTasksView";
+import { resolveExecutionHost } from "./remoteExecution";
 import { estimatePromptTokens, resolveCurrentDomainTarget } from "./promptEditorUtils";
 
 export type AgentExecutorProfile = "agy" | "claude" | "codex" | "opencode" | "hermes";
 
 export interface DevTaskExecuteResponse {
   task: DevTask;
-  session_id: string;
+  session_id: string | null;
   agent_profile: AgentExecutorProfile;
-  agent_route: string;
-  cwd: string;
+  agent_route: string | null;
+  cwd: string | null;
   prompt_preview: string;
+  execution_host?: string | null;
 }
 
 interface CatalogCwdOption {
@@ -32,6 +34,14 @@ interface CatalogProfileAvailability {
   available?: boolean;
   unavailable_reason?: string | null;
 }
+
+const REMOTE_TIMEOUT_OPTIONS = [
+  { value: 30, label: "30 minutos" },
+  { value: 60, label: "1 hora" },
+  { value: 120, label: "2 horas" },
+  { value: 240, label: "4 horas" },
+];
+const DEFAULT_REMOTE_TIMEOUT = 120;
 
 const AGENT_OPTIONS: {
   id: AgentExecutorProfile;
@@ -111,6 +121,8 @@ export const ExecuteTaskModal: React.FC<ExecuteTaskModalProps> = ({
   onExecuted,
 }) => {
   const preferredCwd = useMemo(() => resolvePreferredDevCwd(task), [task]);
+  const isOperational = task?.created_by_actor === OPERATIONAL_ACTOR;
+  const remoteHost = isOperational ? "" : resolveExecutionHost(task);
 
   const [agentProfile, setAgentProfile] = useState<AgentExecutorProfile>("agy");
   const [cwd, setCwd] = useState<string>(preferredCwd);
@@ -121,6 +133,7 @@ export const ExecuteTaskModal: React.FC<ExecuteTaskModalProps> = ({
   const [extraInstruction, setExtraInstruction] = useState<string>("");
   const [resumeConversation, setResumeConversation] = useState<boolean>(true);
   const [autoOpen, setAutoOpen] = useState<boolean>(true);
+  const [timeoutMinutes, setTimeoutMinutes] = useState<number>(DEFAULT_REMOTE_TIMEOUT);
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -137,11 +150,12 @@ export const ExecuteTaskModal: React.FC<ExecuteTaskModalProps> = ({
     setExtraInstruction("");
     setResumeConversation(Boolean(task.agent_conversation_id));
     setAutoOpen(true);
+    setTimeoutMinutes(DEFAULT_REMOTE_TIMEOUT);
     setErrorMsg(null);
   }, [open, task]);
 
   useEffect(() => {
-    if (!open || !workspaceId) return;
+    if (!open || !workspaceId || remoteHost) return;
     let cancelled = false;
     void (async () => {
       try {
@@ -185,7 +199,7 @@ export const ExecuteTaskModal: React.FC<ExecuteTaskModalProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [open, workspaceId, task?.agent_profile, task?.assigned_agent]);
+  }, [open, workspaceId, remoteHost, task?.agent_profile, task?.assigned_agent]);
 
   const cwdOptions = useMemo(() => {
     const map = new Map<string, CatalogCwdOption>();
@@ -201,14 +215,14 @@ export const ExecuteTaskModal: React.FC<ExecuteTaskModalProps> = ({
   }, [catalogCwds, preferredCwd]);
 
   const concurrentTasks = useMemo(() => {
-    if (!task) return [];
+    if (!task || remoteHost) return [];
     const targetDomain = normalizeDomainTarget(task.domain_target);
     return allTasks.filter((item) => {
       if (item.id === task.id) return false;
       if (normalizeTaskStatus(item.status) !== "in_progress") return false;
       return normalizeDomainTarget(item.domain_target) === targetDomain;
     });
-  }, [allTasks, task]);
+  }, [allTasks, task, remoteHost]);
 
   if (!task) {
     return null;
@@ -218,32 +232,44 @@ export const ExecuteTaskModal: React.FC<ExecuteTaskModalProps> = ({
   const isRetry = normalizedStatus === "blocked" || normalizedStatus === "failed";
   const taskCode = task.code || task.formatted_number || `#${task.task_number}`;
   const selectedAvailability = profileAvailability[agentProfile];
-  const isSelectedProfileUnavailable = selectedAvailability?.available === false;
-  const isOperational = task.created_by_actor === OPERATIONAL_ACTOR;
-  const missingDevDir = !cwd && !isOperational;
+  const isSelectedProfileUnavailable = !remoteHost && selectedAvailability?.available === false;
+  const missingDevDir = !remoteHost && !cwd && !isOperational;
+  const startLabel = remoteHost
+    ? `Entra na fila do servidor ${remoteHost}`
+    : isRetry
+      ? "Reexecução -> 4. Em Execução em nova sessão PTY limpa"
+      : "3. Plano -> 4. Em Execução em nova sessão PTY limpa";
 
   const handleConfirm = async () => {
     setSubmitting(true);
     setErrorMsg(null);
     try {
-      const payload = {
-        agent_profile: agentProfile,
-        cwd: cwd || null,
-        skip_permissions: true,
-        extra_instruction: extraInstruction.trim() || null,
-        resume_conversation: canResumeConversation ? resumeConversation : false,
-      };
+      const payload = remoteHost
+        ? {
+            agent_profile: "claude",
+            extra_instruction: extraInstruction.trim() || null,
+            timeout_minutes: timeoutMinutes,
+          }
+        : {
+            agent_profile: agentProfile,
+            cwd: cwd || null,
+            skip_permissions: true,
+            extra_instruction: extraInstruction.trim() || null,
+            resume_conversation: canResumeConversation ? resumeConversation : false,
+          };
       const res = await AXIOS_INSTANCE.post<DevTaskExecuteResponse>(
         `/api/v1/workspaces/${workspaceId}/dev-tasks/${task.id}/execute`,
         payload
       );
-      onExecuted(res.data, autoOpen);
+      onExecuted(res.data, autoOpen && !remoteHost);
     } catch (err: unknown) {
       const detail =
         (err as { response?: { data?: { message?: string; detail?: string } } })?.response?.data
           ?.message ||
         (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail ||
-        "Não foi possível iniciar a sessão PTY do agente para esta tarefa.";
+        (remoteHost
+          ? "Não foi possível colocar a tarefa na fila."
+          : "Não foi possível iniciar a sessão PTY do agente para esta tarefa.");
       setErrorMsg(detail);
     } finally {
       setSubmitting(false);
@@ -257,11 +283,7 @@ export const ExecuteTaskModal: React.FC<ExecuteTaskModalProps> = ({
       size="lg"
       icon={<IconPlayerPlay size={18} className="text-primary" />}
       title={isRetry ? `Reexecutar tarefa ${taskCode}` : `Executar tarefa ${taskCode}`}
-      subtitle={
-        isRetry
-          ? "Reexecução -> 4. Em Execução em nova sessão PTY limpa"
-          : "3. Plano -> 4. Em Execução em nova sessão PTY limpa"
-      }
+      subtitle={startLabel}
       footer={
         <>
           <Button type="button" variant="outline" size="sm" onClick={onClose} disabled={submitting}>
@@ -368,52 +390,86 @@ export const ExecuteTaskModal: React.FC<ExecuteTaskModalProps> = ({
           </div>
         )}
 
-        {/* Escolha do Agente PTY */}
-        <div className="space-y-1.5">
-          <div className="font-semibold text-foreground flex items-center gap-1.5">
-            <IconRobot size={14} className="text-primary" />
-            <span>Agente Executor</span>
-          </div>
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
-            {AGENT_OPTIONS.map((opt) => {
-              const selected = agentProfile === opt.id;
-              const avail = profileAvailability[opt.id];
-              const isAvailable = avail ? avail.available !== false : true;
-              const unavailableReason = avail?.unavailable_reason || "Indisponível no host";
-              return (
-                <button
-                  key={opt.id}
-                  type="button"
-                  disabled={!isAvailable}
-                  onClick={() => setAgentProfile(opt.id)}
-                  aria-pressed={selected}
-                  title={!isAvailable ? unavailableReason : opt.hint}
-                  className={`rounded-md border px-3 py-2 text-left transition-colors ${
-                    !isAvailable
-                      ? "cursor-not-allowed border-border/60 bg-muted/40 text-muted-foreground opacity-60"
-                      : selected
-                        ? "border-primary bg-primary/10 text-foreground"
-                        : "border-border bg-card text-muted-foreground hover:bg-muted/40 hover:text-foreground"
-                  }`}
-                >
-                  <div className="font-semibold text-xs text-foreground">{opt.label}</div>
-                  <div className="text-[10px] font-mono text-muted-foreground truncate">
-                    {!isAvailable ? unavailableReason : opt.hint}
-                  </div>
-                </button>
-              );
-            })}
-          </div>
-          {isSelectedProfileUnavailable && (
-            <p className="text-[11px] text-destructive" role="alert">
-              {selectedAvailability?.unavailable_reason ||
-                "O perfil selecionado não possui binário disponível no host."}
+        {remoteHost && (
+          <>
+            <p
+              role="note"
+              data-testid="execute-remote-note"
+              className="rounded-md border border-border bg-muted/40 p-2.5 text-[11px] text-muted-foreground"
+            >
+              O Claude executa esta tarefa no servidor {remoteHost}, uma por vez. No fim, ele abre um
+              pull request e a tarefa vai para 5. Homologação.
+              {task.executor_online === false &&
+                ` O ${remoteHost} não está respondendo agora: a tarefa começa quando ele voltar.`}
             </p>
-          )}
-        </div>
+            <div className="space-y-1.5">
+              <label htmlFor="execute-task-timeout" className="block font-semibold text-foreground">
+                Tempo máximo
+              </label>
+              <select
+                id="execute-task-timeout"
+                value={timeoutMinutes}
+                onChange={(e) => setTimeoutMinutes(Number(e.target.value))}
+                className="h-9 w-full rounded-md border border-input bg-background px-3 text-xs text-foreground focus:border-primary focus:outline-hidden"
+              >
+                {REMOTE_TIMEOUT_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </>
+        )}
+
+        {/* Escolha do Agente PTY */}
+        {!remoteHost && (
+          <div className="space-y-1.5">
+            <div className="font-semibold text-foreground flex items-center gap-1.5">
+              <IconRobot size={14} className="text-primary" />
+              <span>Agente Executor</span>
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
+              {AGENT_OPTIONS.map((opt) => {
+                const selected = agentProfile === opt.id;
+                const avail = profileAvailability[opt.id];
+                const isAvailable = avail ? avail.available !== false : true;
+                const unavailableReason = avail?.unavailable_reason || "Indisponível no host";
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    disabled={!isAvailable}
+                    onClick={() => setAgentProfile(opt.id)}
+                    aria-pressed={selected}
+                    title={!isAvailable ? unavailableReason : opt.hint}
+                    className={`rounded-md border px-3 py-2 text-left transition-colors ${
+                      !isAvailable
+                        ? "cursor-not-allowed border-border/60 bg-muted/40 text-muted-foreground opacity-60"
+                        : selected
+                          ? "border-primary bg-primary/10 text-foreground"
+                          : "border-border bg-card text-muted-foreground hover:bg-muted/40 hover:text-foreground"
+                    }`}
+                  >
+                    <div className="font-semibold text-xs text-foreground">{opt.label}</div>
+                    <div className="text-[10px] font-mono text-muted-foreground truncate">
+                      {!isAvailable ? unavailableReason : opt.hint}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+            {isSelectedProfileUnavailable && (
+              <p className="text-[11px] text-destructive" role="alert">
+                {selectedAvailability?.unavailable_reason ||
+                  "O perfil selecionado não possui binário disponível no host."}
+              </p>
+            )}
+          </div>
+        )}
 
         {/* Seleção do diretório DEV */}
-        {cwdOptions.length > 0 && (
+        {!remoteHost && cwdOptions.length > 0 && (
           <div className="space-y-1.5">
             <label
               htmlFor="execute-task-cwd"
@@ -465,7 +521,8 @@ export const ExecuteTaskModal: React.FC<ExecuteTaskModalProps> = ({
         </div>
 
         {/* Retomada de conversa persistida (ou aviso ao trocar de agente) */}
-        {savedConversationId &&
+        {!remoteHost &&
+          savedConversationId &&
           (canResumeConversation ? (
             <label className="flex items-center gap-2 cursor-pointer select-none pt-1">
               <input
@@ -493,17 +550,19 @@ export const ExecuteTaskModal: React.FC<ExecuteTaskModalProps> = ({
           ))}
 
         {/* Checkbox Abrir sessão automaticamente */}
-        <label className="flex items-center gap-2 cursor-pointer select-none pt-1">
-          <input
-            type="checkbox"
-            checked={autoOpen}
-            onChange={(e) => setAutoOpen(e.target.checked)}
-            className="h-4 w-4 rounded border-input text-primary focus:ring-primary"
-          />
-          <span className="text-xs font-medium text-foreground">
-            Abrir sessão do agente automaticamente
-          </span>
-        </label>
+        {!remoteHost && (
+          <label className="flex items-center gap-2 cursor-pointer select-none pt-1">
+            <input
+              type="checkbox"
+              checked={autoOpen}
+              onChange={(e) => setAutoOpen(e.target.checked)}
+              className="h-4 w-4 rounded border-input text-primary focus:ring-primary"
+            />
+            <span className="text-xs font-medium text-foreground">
+              Abrir sessão do agente automaticamente
+            </span>
+          </label>
+        )}
       </div>
     </Modal>
   );

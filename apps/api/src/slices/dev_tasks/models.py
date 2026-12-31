@@ -106,6 +106,13 @@ class DevTaskNoteType(enum.StrEnum):
     HOMOLOGATION = "homologation"
 
 
+# Estados da fila remota. Os nomes são próprios para o despacho automático local nunca os escolher.
+REMOTE_QUEUED = "remote_queued"
+REMOTE_RUNNING = "remote_running"
+REMOTE_CANCELLING = "remote_cancelling"
+REMOTE_ACTIVE_STATUSES = frozenset({REMOTE_QUEUED, REMOTE_RUNNING, REMOTE_CANCELLING})
+
+
 class DevTask(Base):
     __tablename__ = "dev_tasks"
     __table_args__ = (
@@ -235,6 +242,25 @@ class DevTask(Base):
         return str(val) if val else None
 
     @property
+    def project_execution_host(self) -> str | None:
+        val = getattr(self, "_project_execution_host", None)
+        return str(val) if val else None
+
+    @property
+    def remote_state(self) -> str | None:
+        """Situação na fila remota; fica vazia assim que a tarefa sai da etapa correspondente."""
+        if self.status == DevTaskStatus.PLANNED.value and self.dispatch_status == REMOTE_QUEUED:
+            return "queued"
+        if self.status == DevTaskStatus.IN_PROGRESS.value:
+            return {REMOTE_RUNNING: "running", REMOTE_CANCELLING: "cancelling"}.get(self.dispatch_status or "")
+        return None
+
+    @property
+    def executor_online(self) -> bool | None:
+        val = getattr(self, "_executor_online", None)
+        return bool(val) if val is not None else None
+
+    @property
     def assistant_name(self) -> str | None:
         val = getattr(self, "_assistant_name", None)
         return str(val) if val else None
@@ -321,6 +347,11 @@ class DevTask(Base):
         String(160),
         nullable=True,
     )
+    execution_host: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    execution_run_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True), index=True, nullable=True)
+    execution_prompt_snapshot: Mapped[str | None] = mapped_column(Text, nullable=True)
+    execution_timeout_minutes: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    executor_heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     subtasks: Mapped[list["DevTask"]] = relationship(
         "DevTask",
@@ -471,6 +502,24 @@ class DevTaskWhatsAppMessageLink(Base):
     task_code: Mapped[str | None] = mapped_column(String(16), index=True, nullable=True)
     sender_key: Mapped[str | None] = mapped_column(String(120), index=True, nullable=True)
     pending_confirmation_json: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+
+
+class DevTaskExecutor(Base):
+    """Último contato de cada servidor de execução com a fila remota do workspace."""
+
+    __tablename__ = "dev_task_executors"
+    __table_args__ = (
+        UniqueConstraint("workspace_id", "host", name="uq_dev_task_executors_workspace_host"),
+    )
+
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    host: Mapped[str] = mapped_column(String(64), nullable=False)
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
 # Re-exporta modelos de Solicitações para autodiscovery via Base.metadata
