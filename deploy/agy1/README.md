@@ -172,3 +172,13 @@ Em caso de necessidade de retornar temporariamente ao Caddy em `prod`:
    ```
 3. Restaurar os arquivos de Traefik (`/srv/docker/core/traefik/dynamic/{sf-site,skills-site}.yml`) e `docker-compose.agy1.yml` a partir do backup em `/var/repo/<dominio>/backups/`.
 4. Subir novamente `docker compose ... up -d` e validar `/health`. Nenhum dado ou schema é alterado.
+
+---
+
+## Porta do Nilo (`nilo-porta.py`)
+
+Única coisa que a chave SSH do Nilo, o agente de TI que trabalha no servidor de desenvolvimento, executa na produção. As ações são uma lista fechada, descrita no começo do arquivo.
+
+- **Primeira instalação, por quem administra o servidor:** `sudo install -o root -g root -m 755 nilo-porta.py /usr/local/sbin/nilo-porta`. O `authorized_keys` traz a chave com `restrict,from="<ip>",command="/usr/local/sbin/nilo-porta"`.
+- **Depois disso:** `atualizar <commit>` troca as ações pela versão da `master`. Só aceita o commit de um merge feito pelo mantenedor, com `api` e `web` verdes, e testa a versão nova antes de trocar.
+- **Desfazer:** apagar a linha da chave no `authorized_keys`.
