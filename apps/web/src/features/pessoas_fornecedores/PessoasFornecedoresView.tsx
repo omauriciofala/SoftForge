@@ -2,11 +2,13 @@ import React, { useState } from "react";
 import { IconPlus } from "@tabler/icons-react";
 import { ListingHeader } from "@/components/ui/page-header";
 import { Button } from "@/components/ui/button";
+import { useIsMobile } from "@/core/mobile/useIsMobile";
 import { PessoasDirectoryEngine } from "../pessoas_todas/PessoasDirectoryEngine";
+import { PessoasMobile } from "../pessoas_todas/mobile/PessoasMobile";
 
 export { FEATURE_META } from "./meta";
 
-export const PessoasFornecedoresView: React.FC = () => {
+const PessoasFornecedoresViewDesktop: React.FC = () => {
   const [createCounter, setCreateCounter] = useState(0);
 
   return (
@@ -33,5 +35,8 @@ export const PessoasFornecedoresView: React.FC = () => {
     </div>
   );
 };
+
+export const PessoasFornecedoresView: React.FC = () =>
+  useIsMobile() ? <PessoasMobile section="fornecedores" /> : <PessoasFornecedoresViewDesktop />;
 
 export default PessoasFornecedoresView;

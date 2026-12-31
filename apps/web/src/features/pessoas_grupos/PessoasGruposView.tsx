@@ -17,8 +17,10 @@ import { ClearableInput } from "@/components/ui/clearable-input";
 import { DataTableCard, EmptyState } from "@/components/ui/data-table-card";
 import { ListingFilters, ListingHeader } from "@/components/ui/page-header";
 import { Switch } from "@/components/ui/switch";
+import { useIsMobile } from "@/core/mobile/useIsMobile";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
 import { PessoasGroup, isoToBrDate } from "../pessoas_todas/pessoasApi";
+import { PessoasMobile } from "../pessoas_todas/mobile/PessoasMobile";
 
 export { FEATURE_META } from "./meta";
 
@@ -32,7 +34,7 @@ const GROUP_COLOR_SWATCHES = [
   "#4263eb",
 ];
 
-export const PessoasGruposView: React.FC = () => {
+const PessoasGruposViewDesktop: React.FC = () => {
   const { activeWorkspace } = useWorkspaces();
   const [groups, setGroups] = useState<PessoasGroup[]>([]);
   const [loading, setLoading] = useState(true);
@@ -422,5 +424,8 @@ export const PessoasGruposView: React.FC = () => {
     </div>
   );
 };
+
+export const PessoasGruposView: React.FC = () =>
+  useIsMobile() ? <PessoasMobile section="grupos" /> : <PessoasGruposViewDesktop />;
 
 export default PessoasGruposView;

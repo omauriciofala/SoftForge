@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
@@ -220,7 +220,7 @@ describe("Q5C-4A3 — Copiar Dados de Credenciais e Contatos em MAIÚSCULAS", ()
     );
   });
 
-  it("exibe 'Copiar Dados' no ActionMenu de Colaboradores e copia formato correto", async () => {
+  it("abre a janela de dados de acesso em 'Copiar Dados' de Colaboradores, com Curto marcado e Completo como opção", async () => {
     const user = userEvent.setup();
     const writeTextMock = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", {
@@ -242,8 +242,25 @@ describe("Q5C-4A3 — Copiar Dados de Credenciais e Contatos em MAIÚSCULAS", ()
     const copyItem = await screen.findByText("Copiar Dados");
     await user.click(copyItem);
 
+    const dialog = await screen.findByRole("dialog");
+    expect(writeTextMock).not.toHaveBeenCalled();
+    expect(within(dialog).getByRole("radio", { name: "Curto" })).toBeChecked();
+    expect(within(dialog).getByRole("link", { name: "WhatsApp" })).toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: "Copiar" }));
+    expect(writeTextMock).toHaveBeenLastCalledWith(
+      [
+        "*DADOS DO COLABORADOR:*",
+        "NOME: JOÃO DA SILVA",
+        "TEL.: (11) 99999-8888",
+        "CPF: 123.456.789-00",
+      ].join("\n")
+    );
+
+    await user.click(within(dialog).getByRole("radio", { name: "Completo" }));
+    await user.click(within(dialog).getByRole("button", { name: "Copiar" }));
+
     await waitFor(() => {
-      expect(writeTextMock).toHaveBeenCalledWith(
+      expect(writeTextMock).toHaveBeenLastCalledWith(
         [
           "*DADOS DO COLABORADOR:*",
           "NOME: JOÃO DA SILVA",
@@ -361,6 +378,29 @@ describe("Q5C-4A3 — Copiar Dados de Credenciais e Contatos em MAIÚSCULAS", ()
         })
       );
     });
+  });
+
+  it("oferece as mesmas opções na ficha do colaborador, sem fechar a ficha com Esc", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(AXIOS_INSTANCE, "get").mockResolvedValue({ data: [] } as never);
+    const onClose = vi.fn();
+    render(
+      <PersonFormModal
+        open
+        workspaceId={mockWs.id}
+        person={makePerson()}
+        presetRole="employee"
+        onClose={onClose}
+      />
+    );
+
+    await user.click(await screen.findByRole("button", { name: /Copiar Dados/i }));
+    expect(screen.getByRole("radio", { name: "Curto" })).toBeChecked();
+    expect(screen.getByRole("link", { name: "WhatsApp" })).toBeInTheDocument();
+
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("radio", { name: "Curto" })).toBeNull();
+    expect(onClose).not.toHaveBeenCalled();
   });
 
   it("exibe CAIXA ALTA na digitação e normaliza nome, apelido, mãe e pai em qualquer papel ao salvar", async () => {

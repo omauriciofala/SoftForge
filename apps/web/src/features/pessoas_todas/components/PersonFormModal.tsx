@@ -46,6 +46,7 @@ import {
   PERSON_ROLE_DEFINITIONS,
   type PessoasGroup,
   type PessoasInviteRead,
+  type PersonCredentialsSource,
   type PessoasPerson,
   brToIsoDate,
   copyTextToClipboard,
@@ -60,6 +61,7 @@ import {
   PersonUserAccessModal,
   type PersonUserAccessFeedback,
 } from "./PersonUserAccessModal";
+import { PersonAccessDataDialog } from "./PersonAccessDataDialog";
 import { PersonFinancialAccountsSection } from "./PersonFinancialAccountsSection";
 import { PersonFinancialStatementSection } from "./PersonFinancialStatementSection";
 
@@ -124,8 +126,22 @@ export interface PersonFormState {
   whatsapp_contact_name: string | null;
 }
 
+/** No celular, o financeiro e o acesso de usuários ficam só no computador. */
+const MOBILE_TABS: Array<{ id: PersonModalTab; label: string }> = [
+  { id: "main", label: "Principal" },
+  { id: "documents", label: "Documentos" },
+  { id: "contact", label: "Contato" },
+  { id: "address", label: "Endereço" },
+];
+
+/** Alvos de toque maiores e campos de 16px, para o iPhone não ampliar a tela ao digitar. */
+const MOBILE_FORM_CLASSES =
+  "pb-6 [&_input]:text-base [&_input:not([type=checkbox])]:min-h-11 [&_textarea]:text-base [&_button[role=combobox]]:min-h-11";
+
 export interface PersonFormModalProps {
   open: boolean;
+  /** Versão simplificada para o celular, sem financeiro nem usuários. */
+  mobile?: boolean;
   workspaceId?: string;
   currentUserRole?: string;
   person?: PessoasPerson | null;
@@ -259,6 +275,7 @@ export function personToForm(p: PessoasPerson): PersonFormState {
  */
 export const PersonFormModal: React.FC<PersonFormModalProps> = ({
   open,
+  mobile = false,
   workspaceId,
   currentUserRole,
   person,
@@ -322,6 +339,7 @@ export const PersonFormModal: React.FC<PersonFormModalProps> = ({
   const [inviteResult, setInviteResult] = useState<PessoasInviteRead | null>(null);
   const [inviteCopied, setInviteCopied] = useState(false);
   const [copiedCredentials, setCopiedCredentials] = useState(false);
+  const [accessData, setAccessData] = useState<PersonCredentialsSource | null>(null);
 
   // Modal secundário de Credenciais / RBAC
   const [userAccessPerson, setUserAccessPerson] = useState<PessoasPerson | null>(null);
@@ -731,19 +749,20 @@ export const PersonFormModal: React.FC<PersonFormModalProps> = ({
   const canCopyCredentials = isEditMode && (presetRole === "employee" || presetRole === "contact");
 
   const handleCopyFormCredentials = async () => {
-    const variant = presetRole === "employee" ? "employee" : "contact";
-    const text = formatPersonCredentialsCopyText(
-      {
-        name: form.name || loadedPerson?.name || "",
-        ct_whatsapp_phone: form.ct_whatsapp_phone || loadedPerson?.ct_whatsapp_phone || null,
-        ct_mobile_phone: form.ct_mobile_phone || loadedPerson?.ct_mobile_phone || null,
-        ct_landline_phone: form.ct_landline_phone || loadedPerson?.ct_landline_phone || null,
-        doc_num: form.doc_num || loadedPerson?.doc_num || null,
-        pf_rg: form.pf_rg || loadedPerson?.pf_rg || null,
-        mother_name: form.mother_name || loadedPerson?.mother_name || null,
-      },
-      variant
-    );
+    const source: PersonCredentialsSource = {
+      name: form.name || loadedPerson?.name || "",
+      ct_whatsapp_phone: form.ct_whatsapp_phone || loadedPerson?.ct_whatsapp_phone || null,
+      ct_mobile_phone: form.ct_mobile_phone || loadedPerson?.ct_mobile_phone || null,
+      ct_landline_phone: form.ct_landline_phone || loadedPerson?.ct_landline_phone || null,
+      doc_num: form.doc_num || loadedPerson?.doc_num || null,
+      pf_rg: form.pf_rg || loadedPerson?.pf_rg || null,
+      mother_name: form.mother_name || loadedPerson?.mother_name || null,
+    };
+    if (presetRole === "employee") {
+      setAccessData(source);
+      return;
+    }
+    const text = formatPersonCredentialsCopyText(source, "contact");
     const ok = await copyTextToClipboard(text);
     if (ok) {
       setCopiedCredentials(true);
@@ -761,10 +780,11 @@ export const PersonFormModal: React.FC<PersonFormModalProps> = ({
   };
 
   const modalTitle = useMemo(() => {
+    if (mobile) return isEditMode ? "Editar cadastro" : "Novo cadastro";
     if (!isEditMode) return "Novo Cadastro de Pessoa (PF / PJ)";
     const displayName = form.name || loadedPerson?.name;
     return displayName ? `Editar Pessoa — ${displayName}` : "Editar Pessoa";
-  }, [isEditMode, form.name, loadedPerson?.name]);
+  }, [mobile, isEditMode, form.name, loadedPerson?.name]);
 
   return (
     <>
@@ -775,15 +795,20 @@ export const PersonFormModal: React.FC<PersonFormModalProps> = ({
         allowFullscreenToggle={false}
         closeOnEsc={
           !userAccessPerson &&
+          !accessData &&
           !personAttachmentModalOpen &&
           !inviteModalOpen &&
           !financialSubModalOpen
         }
         icon={<IconUser size={18} />}
         title={modalTitle}
-        subtitle="Cadastro Único Mestre sincronizado automaticamente com Finanças e Conversa."
+        subtitle={
+          mobile
+            ? undefined
+            : "Cadastro Único Mestre sincronizado automaticamente com Finanças e Conversa."
+        }
         headerActions={
-          !isEditMode ? (
+          !isEditMode && !mobile ? (
             <Button
               type="button"
               size="sm"
@@ -797,125 +822,161 @@ export const PersonFormModal: React.FC<PersonFormModalProps> = ({
           ) : undefined
         }
         subHeader={
-          <div className="flex flex-wrap items-center gap-1 -mb-2.5">
-            <button
-              type="button"
-              onClick={() => setActiveTab("main")}
-              className={`inline-flex items-center gap-1.5 border-b-2 px-4 py-2 text-xs font-semibold transition-colors ${
-                activeTab === "main"
-                  ? "border-primary text-primary"
-                  : "border-transparent text-muted-foreground hover:text-foreground"
-              }`}
-            >
-              <IconUser size={15} />
-              1. Principal & Papéis
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setActiveTab("documents")}
-              className={`inline-flex items-center gap-1.5 border-b-2 px-4 py-2 text-xs font-semibold transition-colors ${
-                activeTab === "documents"
-                  ? "border-primary text-primary"
-                  : "border-transparent text-muted-foreground hover:text-foreground"
-              }`}
-            >
-              <IconIdBadge2 size={15} />
-              2. Documentos ({form.person_type})
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setActiveTab("contact")}
-              className={`inline-flex items-center gap-1.5 border-b-2 px-4 py-2 text-xs font-semibold transition-colors ${
-                activeTab === "contact"
-                  ? "border-primary text-primary"
-                  : "border-transparent text-muted-foreground hover:text-foreground"
-              }`}
-            >
-              <IconPhone size={15} />
-              3. Contatos & WhatsApp
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setActiveTab("address")}
-              className={`inline-flex items-center gap-1.5 border-b-2 px-4 py-2 text-xs font-semibold transition-colors ${
-                activeTab === "address"
-                  ? "border-primary text-primary"
-                  : "border-transparent text-muted-foreground hover:text-foreground"
-              }`}
-            >
-              <IconMapPin size={15} />
-              4. Endereço (BrasilAPI)
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setActiveTab("financial")}
-              className={`inline-flex items-center gap-1.5 border-b-2 px-4 py-2 text-xs font-semibold transition-colors ${
-                activeTab === "financial"
-                  ? "border-primary text-primary"
-                  : "border-transparent text-muted-foreground hover:text-foreground"
-              }`}
-            >
-              <IconCurrencyDollar size={15} />
-              5. Financeiro
-            </button>
-          </div>
-        }
-        bodyClassName="p-5 sm:p-6 bg-muted/10"
-        footer={
-          <div className="flex w-full items-center justify-between gap-3">
-            <div className="text-xs text-muted-foreground">
-              {loadedPerson?.code ? (
-                <span>
-                  Registro{" "}
-                  <strong className="font-mono font-semibold text-foreground">
-                    #{loadedPerson.code}
-                  </strong>
-                </span>
-              ) : (
-                <span>Preencha os dados cadastrais e papéis da Pessoa.</span>
-              )}
-            </div>
-            <div className="flex items-center gap-2">
-              {canCopyCredentials && (
-                <Button
+          mobile ? (
+            <div className="-mx-3 -my-2.5 grid grid-cols-4">
+              {MOBILE_TABS.map((tab) => (
+                <button
+                  key={tab.id}
                   type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => void handleCopyFormCredentials()}
-                  disabled={loadingPerson}
+                  onClick={() => setActiveTab(tab.id)}
+                  aria-pressed={activeTab === tab.id}
+                  className={`min-h-12 border-b-2 text-xs font-semibold transition-colors ${
+                    activeTab === tab.id
+                      ? "border-primary text-primary"
+                      : "border-transparent text-muted-foreground"
+                  }`}
                 >
-                  {copiedCredentials ? (
-                    <IconCheck size={14} className="mr-1.5 text-emerald-500" />
-                  ) : (
-                    <IconCopy size={14} className="mr-1.5" />
-                  )}
-                  {copiedCredentials ? "Copiado!" : "Copiar Dados"}
-                </Button>
-              )}
-              <Button type="button" variant="outline" size="sm" onClick={onClose}>
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+          ) : (
+            <div className="flex flex-wrap items-center gap-1 -mb-2.5">
+              <button
+                type="button"
+                onClick={() => setActiveTab("main")}
+                className={`inline-flex items-center gap-1.5 border-b-2 px-4 py-2 text-xs font-semibold transition-colors ${
+                  activeTab === "main"
+                    ? "border-primary text-primary"
+                    : "border-transparent text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                <IconUser size={15} />
+                1. Principal & Papéis
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setActiveTab("documents")}
+                className={`inline-flex items-center gap-1.5 border-b-2 px-4 py-2 text-xs font-semibold transition-colors ${
+                  activeTab === "documents"
+                    ? "border-primary text-primary"
+                    : "border-transparent text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                <IconIdBadge2 size={15} />
+                2. Documentos ({form.person_type})
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setActiveTab("contact")}
+                className={`inline-flex items-center gap-1.5 border-b-2 px-4 py-2 text-xs font-semibold transition-colors ${
+                  activeTab === "contact"
+                    ? "border-primary text-primary"
+                    : "border-transparent text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                <IconPhone size={15} />
+                3. Contatos & WhatsApp
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setActiveTab("address")}
+                className={`inline-flex items-center gap-1.5 border-b-2 px-4 py-2 text-xs font-semibold transition-colors ${
+                  activeTab === "address"
+                    ? "border-primary text-primary"
+                    : "border-transparent text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                <IconMapPin size={15} />
+                4. Endereço (BrasilAPI)
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setActiveTab("financial")}
+                className={`inline-flex items-center gap-1.5 border-b-2 px-4 py-2 text-xs font-semibold transition-colors ${
+                  activeTab === "financial"
+                    ? "border-primary text-primary"
+                    : "border-transparent text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                <IconCurrencyDollar size={15} />
+                5. Financeiro
+              </button>
+            </div>
+          )
+        }
+        bodyClassName={mobile ? "p-3 bg-muted/10" : "p-5 sm:p-6 bg-muted/10"}
+        footer={
+          mobile ? (
+            <div className="pb-safe grid w-full grid-cols-2 gap-2.5">
+              <Button type="button" variant="outline" onClick={onClose} className="h-12 text-base">
                 Cancelar
               </Button>
               <Button
                 type="submit"
                 form="person-master-form"
-                size="sm"
                 disabled={saving || loadingPerson}
+                className="h-12 text-base"
               >
-                <IconCheck size={15} className="mr-1.5" />
                 {saving ? "Salvando..." : "Salvar"}
               </Button>
             </div>
-          </div>
+          ) : (
+            <div className="flex w-full items-center justify-between gap-3">
+              <div className="text-xs text-muted-foreground">
+                {loadedPerson?.code ? (
+                  <span>
+                    Registro{" "}
+                    <strong className="font-mono font-semibold text-foreground">
+                      #{loadedPerson.code}
+                    </strong>
+                  </span>
+                ) : (
+                  <span>Preencha os dados cadastrais e papéis da Pessoa.</span>
+                )}
+              </div>
+              <div className="flex items-center gap-2">
+                {canCopyCredentials && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => void handleCopyFormCredentials()}
+                    disabled={loadingPerson}
+                  >
+                    {copiedCredentials ? (
+                      <IconCheck size={14} className="mr-1.5 text-emerald-500" />
+                    ) : (
+                      <IconCopy size={14} className="mr-1.5" />
+                    )}
+                    {copiedCredentials ? "Copiado!" : "Copiar Dados"}
+                  </Button>
+                )}
+                <Button type="button" variant="outline" size="sm" onClick={onClose}>
+                  Cancelar
+                </Button>
+                <Button
+                  type="submit"
+                  form="person-master-form"
+                  size="sm"
+                  disabled={saving || loadingPerson}
+                >
+                  <IconCheck size={15} className="mr-1.5" />
+                  {saving ? "Salvando..." : "Salvar"}
+                </Button>
+              </div>
+            </div>
+          )
         }
       >
         <form
           id="person-master-form"
           onSubmit={handleSavePerson}
-          className="max-w-6xl mx-auto space-y-5"
+          className={`max-w-6xl mx-auto space-y-5 ${mobile ? MOBILE_FORM_CLASSES : ""}`}
         >
           {localFeedback && (
             <div
@@ -1080,7 +1141,9 @@ export const PersonFormModal: React.FC<PersonFormModalProps> = ({
                     </div>
 
                     <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
-                      {PERSON_ROLE_DEFINITIONS.map((roleDef) => {
+                      {PERSON_ROLE_DEFINITIONS.filter(
+                        (roleDef) => !mobile || roleDef.key !== "is_user"
+                      ).map((roleDef) => {
                         const checked = form[roleDef.key];
                         return (
                           <label
@@ -1103,7 +1166,7 @@ export const PersonFormModal: React.FC<PersonFormModalProps> = ({
                       })}
                     </div>
 
-                    {loadedPerson && (
+                    {loadedPerson && !mobile && (
                       <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-muted/20 px-3.5 py-2.5 text-xs">
                         <div className="flex items-center gap-2.5">
                           <IconShieldCheck
@@ -2049,6 +2112,8 @@ export const PersonFormModal: React.FC<PersonFormModalProps> = ({
           </div>
         )}
       </Modal>
+
+      <PersonAccessDataDialog person={accessData} onClose={() => setAccessData(null)} />
 
       <PersonUserAccessModal
         open={Boolean(userAccessPerson)}
