@@ -50,6 +50,7 @@ import {
   ExecuteTaskModal,
   resolveDefaultAgentProfile,
 } from "./ExecuteTaskModal";
+import { describeRemoteState } from "./remoteExecution";
 import {
   type InterviewTabKey,
   InterviewWorkspaceModal,
@@ -176,6 +177,10 @@ export interface DevTask {
   project_name?: string | null;
   project_slug?: string | null;
   project_dev_path?: string | null;
+  project_execution_host?: string | null;
+  execution_host?: string | null;
+  remote_state?: "queued" | "running" | "cancelling" | null;
+  executor_online?: boolean | null;
   assistant_id?: string | null;
   assistant_name?: string | null;
   title: string;
@@ -227,6 +232,8 @@ export interface DevTask {
   subtasks?: DevTaskSubtask[];
   notes: DevTaskNote[];
 }
+
+const REMOTE_REFRESH_MS = 10_000;
 
 const TASK_TYPE_LABELS: Record<string, string> = {
   feature: "Feature",
@@ -464,9 +471,12 @@ export const DevTasksView: React.FC = () => {
   const [answerFeedback, setAnswerFeedback] = useState<string | null>(null);
   const [executionBanner, setExecutionBanner] = useState<{
     taskCode: string;
-    agentRoute: string;
+    agentRoute: string | null;
     agentProfile: string;
+    executionHost?: string | null;
   } | null>(null);
+  const [cancellingTask, setCancellingTask] = useState<DevTask | null>(null);
+  const [isCancellingExecution, setIsCancellingExecution] = useState(false);
   const [autoDispatchSettings, setAutoDispatchSettings] = useState<{
     enabled: boolean;
     default_timeout_minutes: number;
@@ -501,6 +511,35 @@ export const DevTasksView: React.FC = () => {
   useEffect(() => {
     void fetchTasks();
   }, [activeWorkspace?.id]);
+
+  // Com tarefa na fila remota, atualiza sozinho: quem muda a situação é o outro servidor.
+  const hasRemoteActivity = tasks.some((t) => Boolean(t.remote_state));
+  useEffect(() => {
+    const workspaceId = activeWorkspace?.id;
+    if (!workspaceId || !hasRemoteActivity) return;
+    let cancelled = false;
+    const timer = window.setInterval(() => {
+      if (document.hidden) return;
+      void (async () => {
+        const base = `/api/v1/workspaces/${workspaceId}/dev-tasks`;
+        try {
+          const [list, detail] = await Promise.all([
+            AXIOS_INSTANCE.get<{ items: DevTask[] }>(`${base}?limit=100&root_only=true`),
+            selectedTaskId ? AXIOS_INSTANCE.get<DevTask>(`${base}/${selectedTaskId}`) : null,
+          ]);
+          if (cancelled) return;
+          setTasks(list.data.items || []);
+          if (detail) setSelectedTaskDetail(detail.data);
+        } catch {
+          // Mantém o que está na tela e tenta de novo no próximo ciclo
+        }
+      })();
+    }, REMOTE_REFRESH_MS);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [activeWorkspace?.id, hasRemoteActivity, selectedTaskId]);
 
   useEffect(() => {
     const role = (activeWorkspace?.role || "").trim().toLowerCase();
@@ -888,12 +927,14 @@ export const DevTasksView: React.FC = () => {
     }
     return fromList;
   }, [tasks, selectedTaskId, selectedTaskDetail]);
+  const selectedRemoteInfo = selectedTask ? describeRemoteState(selectedTask) : null;
 
   useEffect(() => {
     if (
       !selectedTaskId ||
       isPromptModalOpen ||
       Boolean(deletingDraftTask) ||
+      Boolean(cancellingTask) ||
       Boolean(interviewModalTask) ||
       Boolean(answeringQuestion)
     ) {
@@ -906,7 +947,7 @@ export const DevTasksView: React.FC = () => {
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [selectedTaskId, isPromptModalOpen, deletingDraftTask, interviewModalTask, answeringQuestion]);
+  }, [selectedTaskId, isPromptModalOpen, deletingDraftTask, cancellingTask, interviewModalTask, answeringQuestion]);
 
   const handleCopyCliRef = (task: DevTask) => {
     const taskRef = formatTaskNumber(task) || task.id;
@@ -1214,7 +1255,7 @@ export const DevTasksView: React.FC = () => {
       })
     );
     void fetchTasks();
-    if (autoOpen) {
+    if (autoOpen && result.agent_route) {
       navigate(result.agent_route);
       return;
     }
@@ -1222,7 +1263,33 @@ export const DevTasksView: React.FC = () => {
       taskCode: result.task.code || formatTaskNumber(result.task),
       agentRoute: result.agent_route,
       agentProfile: result.agent_profile,
+      executionHost: result.execution_host,
     });
+  };
+
+  const handleCancelExecution = async () => {
+    if (!activeWorkspace || !cancellingTask) return;
+    setIsCancellingExecution(true);
+    setActionError(null);
+    setErrorMsg(null);
+    try {
+      const res = await AXIOS_INSTANCE.post<DevTask>(
+        `/api/v1/workspaces/${activeWorkspace.id}/dev-tasks/${cancellingTask.id}/cancel-execution`,
+        {}
+      );
+      if (selectedTaskId === res.data.id) setSelectedTaskDetail(res.data);
+      setExecutionBanner(null);
+      await fetchTasks();
+    } catch (err: unknown) {
+      const message =
+        (err as { response?: { data?: { message?: string } } })?.response?.data?.message ||
+        "Não foi possível cancelar a execução.";
+      setActionError(message);
+      setErrorMsg(message);
+    } finally {
+      setIsCancellingExecution(false);
+      setCancellingTask(null);
+    }
   };
 
   const handleApproveTask = async (task: DevTask) => {
@@ -1428,23 +1495,32 @@ export const DevTasksView: React.FC = () => {
         <div className="p-3 text-xs bg-emerald-500/10 border border-emerald-500/30 text-emerald-900 dark:text-emerald-200 rounded-md flex items-center justify-between gap-3 flex-wrap">
           <div className="flex items-center gap-2">
             <IconTerminal2 size={15} className="text-emerald-600 dark:text-emerald-400 shrink-0" />
-            <span>
-              Sessão <strong className="font-mono">{executionBanner.agentProfile}</strong> iniciada
-              para a tarefa <strong className="font-mono">{executionBanner.taskCode}</strong> em{" "}
-              <strong>4. Em Execução</strong>.
-            </span>
+            {executionBanner.executionHost ? (
+              <span>
+                Tarefa <strong className="font-mono">{executionBanner.taskCode}</strong> na fila do
+                servidor <strong className="font-mono">{executionBanner.executionHost}</strong>.
+              </span>
+            ) : (
+              <span>
+                Sessão <strong className="font-mono">{executionBanner.agentProfile}</strong> iniciada
+                para a tarefa <strong className="font-mono">{executionBanner.taskCode}</strong> em{" "}
+                <strong>4. Em Execução</strong>.
+              </span>
+            )}
           </div>
           <div className="flex items-center gap-2">
-            <Button
-              type="button"
-              size="sm"
-              variant="default"
-              onClick={() => navigate(executionBanner.agentRoute)}
-              className="h-7 text-xs gap-1"
-            >
-              <IconTerminal2 size={13} />
-              <span>Ver Execução</span>
-            </Button>
+            {executionBanner.agentRoute && (
+              <Button
+                type="button"
+                size="sm"
+                variant="default"
+                onClick={() => navigate(executionBanner.agentRoute!)}
+                className="h-7 text-xs gap-1"
+              >
+                <IconTerminal2 size={13} />
+                <span>Ver Execução</span>
+              </Button>
+            )}
             <Button
               type="button"
               size="sm"
@@ -1728,6 +1804,7 @@ export const DevTasksView: React.FC = () => {
               const instructionText = getTaskInstruction(task);
               const priorityInfo = PRIORITY_META[task.priority] || PRIORITY_META.medium;
               const statusInfo = STATUS_META[task.status] || STATUS_META.planned;
+              const remoteInfo = describeRemoteState(task);
               const typeLabel = TASK_TYPE_LABELS[task.task_type] || task.task_type;
               return (
                 <div
@@ -1770,6 +1847,13 @@ export const DevTasksView: React.FC = () => {
                     <p className="text-xs text-muted-foreground line-clamp-2 leading-relaxed">
                       {instructionText}
                     </p>
+                  )}
+
+                  {remoteInfo && (
+                    <div className="flex items-center gap-1.5 text-xs text-foreground">
+                      <span className={`h-2 w-2 rounded-full shrink-0 ${remoteInfo.dotClass}`} />
+                      <span>{remoteInfo.label}</span>
+                    </div>
                   )}
 
                   <div className="flex items-center justify-between gap-2 pt-1 text-[11px] text-muted-foreground border-t border-border/50">
@@ -1848,6 +1932,7 @@ export const DevTasksView: React.FC = () => {
               const priorityInfo = PRIORITY_META[task.priority] || PRIORITY_META.medium;
               const normalizedStatus = normalizeStatusKey(task.status);
               const statusInfo = STATUS_META[task.status] || STATUS_META.planned;
+              const remoteInfo = describeRemoteState(task);
               const typeLabel = TASK_TYPE_LABELS[task.task_type] || task.task_type;
               const subTotal = task.subtasks_total || 0;
               const subDone = task.subtasks_completed || 0;
@@ -1918,7 +2003,18 @@ export const DevTasksView: React.FC = () => {
                           />
                         </>
                       )}
-                      {(normalizedStatus === "planned" ||
+                      {task.remote_state && task.remote_state !== "cancelling" && (
+                        <>
+                          <ActionMenuSeparator />
+                          <ActionMenuItem
+                            icon={<IconX size={14} />}
+                            label="Cancelar execução"
+                            onClick={() => setCancellingTask(task)}
+                          />
+                        </>
+                      )}
+                      {!task.remote_state &&
+                        (normalizedStatus === "planned" ||
                         normalizedStatus === "blocked" ||
                         normalizedStatus === "failed") && (
                         <>
@@ -1930,7 +2026,7 @@ export const DevTasksView: React.FC = () => {
                           />
                         </>
                       )}
-                      {normalizedStatus === "in_progress" && (
+                      {normalizedStatus === "in_progress" && !task.remote_state && (
                         <>
                           <ActionMenuSeparator />
                           <ActionMenuItem
@@ -1940,7 +2036,9 @@ export const DevTasksView: React.FC = () => {
                           />
                         </>
                       )}
-                      {task.agent_conversation_id && !task.terminal_session_id && (
+                      {task.agent_conversation_id &&
+                        !task.terminal_session_id &&
+                        !task.project_execution_host && (
                         <>
                           <ActionMenuSeparator />
                           <ActionMenuItem
@@ -2043,6 +2141,16 @@ export const DevTasksView: React.FC = () => {
                         {statusInfo.label}
                       </span>
                     </div>
+                    {remoteInfo && (
+                      <div
+                        data-testid={`remote-state-${task.id}`}
+                        title={remoteInfo.hint}
+                        className="mt-1 flex items-center gap-1.5 text-[11px] text-foreground"
+                      >
+                        <span className={`h-2 w-2 rounded-full shrink-0 ${remoteInfo.dotClass}`} />
+                        <span>{remoteInfo.label}</span>
+                      </div>
+                    )}
                     <div className="mt-1 font-mono text-[10px] text-muted-foreground flex items-center gap-1">
                       <IconRobot size={11} className="text-primary shrink-0" />
                       <span>{task.assigned_agent || "autônomo"}</span>
@@ -2232,7 +2340,21 @@ export const DevTasksView: React.FC = () => {
                       <span>Entrevista</span>
                     </Button>
                   )}
-                  {(normalizeStatusKey(selectedTask.status) === "planned" ||
+                  {selectedTask.remote_state && selectedTask.remote_state !== "cancelling" && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      data-testid="drawer-cancel-execution-btn"
+                      onClick={() => setCancellingTask(selectedTask)}
+                      className="h-7 px-2.5 text-[11px] gap-1"
+                    >
+                      <IconX size={13} />
+                      <span>Cancelar execução</span>
+                    </Button>
+                  )}
+                  {!selectedTask.remote_state &&
+                    (normalizeStatusKey(selectedTask.status) === "planned" ||
                     normalizeStatusKey(selectedTask.status) === "blocked" ||
                     normalizeStatusKey(selectedTask.status) === "failed") && (
                     <>
@@ -2240,7 +2362,11 @@ export const DevTasksView: React.FC = () => {
                         size="sm"
                         variant="default"
                         onClick={() => setExecuteModalTask(selectedTask)}
-                        title="Iniciar sessão PTY do agente para esta tarefa"
+                        title={
+                          selectedTask.project_execution_host
+                            ? `Colocar na fila do servidor ${selectedTask.project_execution_host}`
+                            : "Iniciar sessão PTY do agente para esta tarefa"
+                        }
                         className="h-7 px-2.5 text-[11px] gap-1"
                       >
                         <IconPlayerPlay size={13} />
@@ -2292,7 +2418,7 @@ export const DevTasksView: React.FC = () => {
                       <span>Excluir</span>
                     </Button>
                   )}
-                  {normalizeStatusKey(selectedTask.status) === "in_progress" && (
+                  {normalizeStatusKey(selectedTask.status) === "in_progress" && !selectedTask.remote_state && (
                     <Button
                       size="sm"
                       variant="default"
@@ -2310,6 +2436,7 @@ export const DevTasksView: React.FC = () => {
                     </Button>
                   )}
                   {selectedTask.agent_conversation_id &&
+                    !selectedTask.project_execution_host &&
                     (!selectedTask.terminal_session_id ||
                       noActiveSessionNotice?.taskId === selectedTask.id) && (
                       <Button
@@ -2432,7 +2559,7 @@ export const DevTasksView: React.FC = () => {
                     Auto-execução: Ativa ({selectedTask.auto_execute_timeout_minutes ?? 30} min)
                   </span>
                 )}
-                {selectedTask.dispatch_status && (
+                {selectedTask.dispatch_status && !selectedTask.dispatch_status.startsWith("remote_") && (
                   <span className="text-foreground">
                     Despacho: {selectedTask.dispatch_status}
                   </span>
@@ -2447,6 +2574,20 @@ export const DevTasksView: React.FC = () => {
             </div>
 
             <div className="flex-1 overflow-y-auto p-5 space-y-5 text-xs">
+              {selectedRemoteInfo && (
+                <div
+                  role="status"
+                  data-testid="drawer-remote-state"
+                  className="flex items-start gap-2 rounded-md border border-border bg-muted/40 px-3 py-2"
+                >
+                  <span className={`mt-1 h-2 w-2 rounded-full shrink-0 ${selectedRemoteInfo.dotClass}`} />
+                  <div>
+                    <div className="font-semibold text-foreground">{selectedRemoteInfo.label}</div>
+                    <div className="text-[11px] text-muted-foreground">{selectedRemoteInfo.hint}</div>
+                  </div>
+                </div>
+              )}
+
               {selectedTask.dispatch_error && (
                 <div
                   role="alert"
@@ -3016,6 +3157,48 @@ export const DevTasksView: React.FC = () => {
             onClose={() => setAnsweringQuestion(null)}
             onAnswered={handleQuestionAnswered}
           />
+          <Modal
+            open={Boolean(cancellingTask)}
+            onClose={() => {
+              if (!isCancellingExecution) setCancellingTask(null);
+            }}
+            size="sm"
+            icon={<IconX size={17} />}
+            title="Cancelar execução"
+            subtitle={
+              cancellingTask
+                ? `${formatTaskNumber(cancellingTask)} — ${cancellingTask.title}`
+                : undefined
+            }
+            footer={
+              <>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={isCancellingExecution}
+                  onClick={() => setCancellingTask(null)}
+                >
+                  Voltar
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="destructive"
+                  disabled={isCancellingExecution}
+                  onClick={() => void handleCancelExecution()}
+                >
+                  {isCancellingExecution ? "Cancelando..." : "Confirmar cancelamento"}
+                </Button>
+              </>
+            }
+          >
+            <p className="text-xs text-muted-foreground leading-relaxed">
+              {cancellingTask?.remote_state === "queued"
+                ? "A tarefa sai da fila e continua em 3. Plano."
+                : "O servidor encerra a sessão e a tarefa fica bloqueada. O que ainda não foi enviado ao GitHub pode se perder."}
+            </p>
+          </Modal>
           <Modal
             open={Boolean(deletingDraftTask)}
             onClose={() => {

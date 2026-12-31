@@ -21,6 +21,7 @@ export interface ProjectItem {
   domain: string | null;
   dev_path: string | null;
   prod_path: string | null;
+  execution_host?: string | null;
   git_repo_url: string | null;
   stack: string | null;
   obsidian_path: string | null;
@@ -49,6 +50,7 @@ export interface ProjectCreateInput {
   domain?: string | null;
   dev_path?: string | null;
   prod_path?: string | null;
+  execution_host?: string | null;
   git_repo_url?: string | null;
   stack?: string | null;
   obsidian_path?: string | null;
