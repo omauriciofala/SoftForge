@@ -6,6 +6,7 @@ import {
   IconCheck,
   IconCopy,
   IconIdBadge2,
+  IconUser,
   IconX,
 } from "@tabler/icons-react";
 import { Button } from "@/components/ui/button";
@@ -117,6 +118,8 @@ export interface PersonAccessDataDialogProps {
   /** Colaborador escolhido; `null` mantém a janela fechada. */
   person: PersonCredentialsSource | null;
   onClose: () => void;
+  /** Mostra "Ver cadastro completo", que leva à ficha da pessoa. */
+  onOpenPerson?: () => void;
 }
 
 /**
@@ -126,12 +129,17 @@ export interface PersonAccessDataDialogProps {
 export const PersonAccessDataDialog: React.FC<PersonAccessDataDialogProps> = ({
   person,
   onClose,
-}) => (person ? <AccessDataContent person={person} onClose={onClose} /> : null);
+  onOpenPerson,
+}) =>
+  person ? (
+    <AccessDataContent person={person} onClose={onClose} onOpenPerson={onOpenPerson} />
+  ) : null;
 
 const AccessDataContent: React.FC<{
   person: PersonCredentialsSource;
   onClose: () => void;
-}> = ({ person, onClose }) => {
+  onOpenPerson?: () => void;
+}> = ({ person, onClose, onOpenPerson }) => {
   const isMobile = useIsMobile();
   const radioName = useId();
   const [detailLevel, setDetailLevel] = useState<PersonCredentialsDetailLevel>("simple");
@@ -224,6 +232,18 @@ const AccessDataContent: React.FC<{
           </a>
         </Button>
       </div>
+
+      {onOpenPerson && (
+        <Button
+          type="button"
+          variant="outline"
+          onClick={onOpenPerson}
+          className="h-12 w-full gap-2 text-sm"
+        >
+          <IconUser size={18} />
+          Ver cadastro completo
+        </Button>
+      )}
     </div>
   );
 

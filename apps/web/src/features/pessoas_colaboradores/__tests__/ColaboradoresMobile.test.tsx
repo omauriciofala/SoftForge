@@ -1,7 +1,8 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { RouterProvider } from "@/core/router";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
 import type { PessoasPerson } from "../../pessoas_todas/pessoasApi";
 import { PessoasColaboradoresView } from "../PessoasColaboradoresView";
@@ -46,16 +47,20 @@ const CARLOS = person({ id: "p-carlos", name: "Carlos Teste", ct_mobile_phone: "
 const originalWidth = window.innerWidth;
 const originalClipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
 
+const bootstrap = (persons: PessoasPerson[]) => ({ data: { persons, groups: [] } }) as never;
+
 function setup(people: PessoasPerson[] = [ANA, JOAO, CARLOS]) {
   const user = userEvent.setup();
   const writeText = vi.fn().mockResolvedValue(undefined);
   Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
-  const get = vi.spyOn(AXIOS_INSTANCE, "get").mockResolvedValue({ data: people } as never);
+  const get = vi.spyOn(AXIOS_INSTANCE, "get").mockResolvedValue(bootstrap(people));
   render(
     <QueryClientProvider
       client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
     >
-      <PessoasColaboradoresView />
+      <RouterProvider>
+        <PessoasColaboradoresView />
+      </RouterProvider>
     </QueryClientProvider>
   );
   return { user, writeText, get };
@@ -69,6 +74,7 @@ const names = () =>
 describe("NED-GY2 — Colaboradores no celular", () => {
   beforeEach(() => {
     window.innerWidth = 390;
+    window.history.replaceState(null, "", "/pes/colab");
   });
   afterEach(() => {
     vi.restoreAllMocks();
@@ -81,12 +87,14 @@ describe("NED-GY2 — Colaboradores no celular", () => {
     const many = Array.from({ length: 45 }, (_, i) =>
       person({ id: `p-${i}`, name: `Pessoa Fictícia ${i}` })
     );
+    many.push(
+      person({ id: "p-inativo", name: "Inativo Teste", status: "inactive" }),
+      person({ id: "p-cliente", name: "Cliente Teste", is_employee: false })
+    );
     const { get } = setup(many);
     await screen.findByRole("button", { name: /PESSOA FICTÍCIA 44/ });
     expect(names()).toHaveLength(45);
-    expect(get).toHaveBeenCalledWith(`/api/v1/workspaces/${mockWs.id}/pessoas/list`, {
-      params: { role: "employee", status: "active" },
-    });
+    expect(get).toHaveBeenCalledWith(`/api/v1/workspaces/${mockWs.id}/pessoas/bootstrap`);
     expect(screen.queryByRole("table")).toBeNull();
     expect(screen.queryByText("Novo Colaborador")).toBeNull();
   });
@@ -100,7 +108,7 @@ describe("NED-GY2 — Colaboradores no celular", () => {
   ])("busca por %s", async (_label, query, expected) => {
     const { user } = setup();
     await screen.findByRole("button", { name: /ANA FICTÍCIA/ });
-    await user.type(screen.getByRole("textbox", { name: "Buscar colaborador" }), query);
+    await user.type(screen.getByRole("textbox", { name: "Buscar em Colaboradores" }), query);
     expect(names()).toHaveLength(1);
     expect(names()[0]).toContain(expected);
   });
@@ -108,8 +116,8 @@ describe("NED-GY2 — Colaboradores no celular", () => {
   it("avisa quando a busca não encontra ninguém e volta à lista ao limpar", async () => {
     const { user } = setup();
     await screen.findByRole("button", { name: /ANA FICTÍCIA/ });
-    await user.type(screen.getByRole("textbox", { name: "Buscar colaborador" }), "zzz");
-    expect(screen.getByText("Nenhum colaborador encontrado.")).toBeInTheDocument();
+    await user.type(screen.getByRole("textbox", { name: "Buscar em Colaboradores" }), "zzz");
+    expect(screen.getByText("Nenhuma pessoa encontrada.")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Limpar campo" }));
     expect(names()).toHaveLength(3);
   });
@@ -169,13 +177,13 @@ describe("NED-GY2 — Colaboradores no celular", () => {
     await open();
     await user.click(screen.getByRole("radio", { name: "Completo" }));
     await user.click(screen.getByRole("button", { name: "Fechar" }));
-    expect(screen.queryByRole("dialog")).toBeNull();
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     await open();
     fireEvent.click(screen.getByTestId("person-access-data-backdrop"));
-    expect(screen.queryByRole("dialog")).toBeNull();
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     await open();
     await user.keyboard("{Escape}");
-    expect(screen.queryByRole("dialog")).toBeNull();
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
   it("avisa quando o aparelho não deixa copiar", async () => {
@@ -194,12 +202,14 @@ describe("NED-GY2 — Colaboradores no celular", () => {
       <QueryClientProvider
         client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
       >
-        <PessoasColaboradoresView />
+        <RouterProvider>
+          <PessoasColaboradoresView />
+        </RouterProvider>
       </QueryClientProvider>
     );
     const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent("Não foi possível carregar os colaboradores.");
-    get.mockResolvedValue({ data: [CARLOS] } as never);
+    expect(alert).toHaveTextContent("Não foi possível carregar as pessoas.");
+    get.mockResolvedValue(bootstrap([CARLOS]));
     await user.click(within(alert).getByRole("button", { name: "Tentar" }));
     expect(await screen.findAllByRole("button", { name: /CARLOS TESTE/ })).toHaveLength(2);
   });

@@ -102,7 +102,7 @@ export const Modal: React.FC<ModalProps> = ({
       : size === "full" || size === "xl";
 
   const containerClasses = isFullscreen
-    ? "w-screen h-screen max-w-none max-h-none rounded-none border-0"
+    ? "w-screen h-screen max-md:h-dvh max-w-none max-h-none rounded-none border-0"
     : `${
         size === "full" ? "w-[94vw] max-w-6xl h-[88vh]" : SIZE_CLASSES[size]
       } rounded-xl border border-border shadow-2xl`;

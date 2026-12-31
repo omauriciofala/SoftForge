@@ -11,4 +11,5 @@ export const FEATURE_META: Partial<FeatureMetadata> = {
   category: "core",
   order: 42,
   showInSidebar: true,
+  mobileReady: true,
 };

@@ -1416,6 +1416,7 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     order: 10,
     showInSidebar: true,
     sidebarSection: "Cadastro Único",
+    mobileReady: true,
   },
   pessoas_clientes: {
     id: "pessoas_clientes",
@@ -1429,6 +1430,7 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     order: 20,
     showInSidebar: true,
     sidebarSection: "Cadastro Único",
+    mobileReady: true,
   },
   pessoas_fornecedores: {
     id: "pessoas_fornecedores",
@@ -1442,6 +1444,7 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     order: 30,
     showInSidebar: true,
     sidebarSection: "Cadastro Único",
+    mobileReady: true,
   },
   pessoas_colaboradores: {
     id: "pessoas_colaboradores",
@@ -1469,6 +1472,7 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     order: 42,
     showInSidebar: true,
     sidebarSection: "Cadastro Único",
+    mobileReady: true,
   },
   members: {
     id: "members",
@@ -1494,6 +1498,7 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     category: "addon",
     order: 50,
     showInSidebar: false,
+    mobileReady: true,
   },
   suprimentos_saldos: {
     id: "suprimentos_saldos",

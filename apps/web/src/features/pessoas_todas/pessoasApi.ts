@@ -466,14 +466,16 @@ export function matchesNamePhoneOrDoc(person: PersonCredentialsSource, query: st
   ].some((value) => onlyDigits(value).includes(digits));
 }
 
-/** Colaboradores ativos do workspace; a rota devolve a lista inteira, sem páginas. */
-export async function listActiveEmployees(workspaceId: string): Promise<PessoasPerson[]> {
-  const res = await AXIOS_INSTANCE.get<PessoasPerson[]>(
-    `/api/v1/workspaces/${workspaceId}/pessoas/list`,
-    { params: { role: "employee", status: "active" } }
-  );
-  return res.data;
+/** Tipos da pessoa, como "Cliente" e "Colaborador"; ela pode ter mais de um. */
+export function getPersonRoleLabels(person: PessoasPerson): string[] {
+  return PERSON_ROLE_DEFINITIONS.filter((role) => person[role.key]).map((role) => role.shortLabel);
 }
+
+export const PERSON_STATUS_LABELS: Record<PessoasPerson["status"], string> = {
+  active: "Ativo",
+  inactive: "Inativo",
+  blocked: "Bloqueado",
+};
 
 export function formatCollaboratorsContactBlocks(
   persons: PersonCredentialsSource[],
@@ -517,6 +519,14 @@ export function buildWhatsAppUrl(raw: string | null | undefined): string | null 
   if (d.length < 10) return null;
   const full = d.startsWith("55") ? d : `55${d}`;
   return `https://wa.me/${full}`;
+}
+
+/** Link que abre o discador do aparelho. */
+export function buildPhoneCallUrl(raw: string | null | undefined): string | null {
+  const d = onlyDigits(raw);
+  if (d.length < 8) return null;
+  if (d.length === 10 || d.length === 11) return `tel:+55${d}`;
+  return d.length >= 12 && d.startsWith("55") ? `tel:+${d}` : `tel:${d}`;
 }
 
 export function isoToBrDate(iso: string | null | undefined): string {

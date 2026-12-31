@@ -128,7 +128,7 @@ describe("DP2-AST — Governança mobileReady, MobileHomeView e MobileShell", ()
     expect(navigate).toHaveBeenCalledWith("/mail/inbox");
 
     await user.click(screen.getByTestId("mobile-home-app-pessoas"));
-    expect(navigate).toHaveBeenCalledWith("/pes/colab");
+    expect(navigate).toHaveBeenCalledWith("/pes/todas");
 
     await user.click(screen.getByTestId("mobile-home-app-agentico"));
     expect(navigate).toHaveBeenCalledWith("/ia/tarefas/todas");
@@ -137,13 +137,18 @@ describe("DP2-AST — Governança mobileReady, MobileHomeView e MobileShell", ()
     expect(navigate).toHaveBeenCalledWith("/conta/perfil");
   });
 
-  it("abre só Colaboradores no app Pessoas; as demais páginas seguem no computador", () => {
+  it("abre o cadastro no app Pessoas; Usuários segue só no computador", () => {
     const features = getRegisteredFeatures();
     const apps = getRegisteredApps(features);
     const pessoasApp = apps.find((a) => a.id === "pessoas")!;
     const pessoasFeatures = features.filter((f) => f.appId === "pessoas");
-    expect(pessoasFeatures.filter((f) => f.mobileReady).map((f) => f.id)).toEqual([
+    expect(pessoasFeatures.filter((f) => f.mobileReady).map((f) => f.id).sort()).toEqual([
+      "pessoas_clientes",
       "pessoas_colaboradores",
+      "pessoas_contatos",
+      "pessoas_fornecedores",
+      "pessoas_grupos",
+      "pessoas_todas",
     ]);
 
     for (const feature of pessoasFeatures) {
@@ -159,8 +164,8 @@ describe("DP2-AST — Governança mobileReady, MobileHomeView e MobileShell", ()
           <div>Página de Pessoas</div>
         </MobileShell>
       );
-      if (feature.id === "pessoas_colaboradores") {
-        expect(screen.getByTestId("mobile-shell-header")).toHaveTextContent("Colaboradores");
+      if (feature.id !== "members") {
+        expect(screen.getByTestId("mobile-shell-header")).toHaveTextContent(feature.label);
         expect(screen.getByText("Página de Pessoas")).toBeInTheDocument();
         expect(screen.queryByTestId("mobile-bottom-nav")).toBeNull();
       } else {
