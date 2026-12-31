@@ -25,6 +25,7 @@ from src.slices.dev_tasks.interview import (
     evaluate_dev_task_readiness,
 )
 from src.slices.dev_tasks.models import (
+    REMOTE_ACTIVE_STATUSES,
     TASK_CODE_ALPHABET,
     DevSolicitation,
     DevSolicitationTaskLink,
@@ -36,6 +37,13 @@ from src.slices.dev_tasks.models import (
     generate_random_task_code,
     normalize_dev_task_status,
     normalize_task_code,
+)
+from src.slices.dev_tasks.remote_execution import (
+    discard_queued_dispatch,
+    enqueue_remote_execution,
+    executors_last_seen,
+    is_executor_online,
+    sweep_remote_executions,
 )
 from src.slices.dev_tasks.schemas import (
     AgentExecutorProfile,
@@ -258,7 +266,7 @@ async def hydrate_dev_tasks_subtasks(
 
     project_info_by_id: dict[
         uuid.UUID,
-        tuple[str, str, str | None, str | None, str | None, str | None],
+        tuple[str, str, str | None, str | None, str | None, str | None, str | None],
     ] = {}
     project_ids = list({t.project_id for t in tasks if t.project_id is not None})
     if project_ids:
@@ -275,13 +283,14 @@ async def hydrate_dev_tasks_subtasks(
                         Project.dev_path,
                         Project.prod_path,
                         Project.obsidian_path,
+                        Project.execution_host,
                     ).where(
                         Project.workspace_id == workspace_id,
                         Project.id.in_(project_ids),
                     )
                 )
             ).all()
-            for pid, pname, pslug, pkind, pdev, pprod, pobs in proj_rows:
+            for pid, pname, pslug, pkind, pdev, pprod, pobs, phost in proj_rows:
                 project_info_by_id[pid] = (
                     str(pname),
                     str(pslug),
@@ -289,6 +298,7 @@ async def hydrate_dev_tasks_subtasks(
                     str(pdev) if pdev else None,
                     str(pprod) if pprod else None,
                     str(pobs) if pobs else None,
+                    str(phost) if phost else None,
                 )
         except ImportError:
             pass
@@ -330,6 +340,10 @@ async def hydrate_dev_tasks_subtasks(
             if tid in sol_codes_by_task:
                 sol_codes_by_task[tid].append(str(scode))
 
+    hosts = {info[6] for info in project_info_by_id.values() if info[6]}
+    hosts |= {t.execution_host for t in tasks if t.execution_host and t.remote_state}
+    last_seen_by_host = await executors_last_seen(session, workspace_id, hosts)
+
     for t in tasks:
         info = project_info_by_id.get(t.project_id) if t.project_id is not None else None
         t.__dict__["_project_name"] = info[0] if info else None
@@ -338,6 +352,11 @@ async def hydrate_dev_tasks_subtasks(
         t.__dict__["_project_dev_path"] = info[3] if info else None
         t.__dict__["_project_prod_path"] = info[4] if info else None
         t.__dict__["_project_obsidian_path"] = info[5] if info else None
+        t.__dict__["_project_execution_host"] = info[6] if info else None
+        task_host = (t.execution_host if t.remote_state else None) or (info[6] if info else None)
+        t.__dict__["_executor_online"] = (
+            is_executor_online(last_seen_by_host.get(task_host)) if task_host else None
+        )
         t.__dict__["_assistant_name"] = (
             assistant_name_by_id.get(t.assistant_id) if t.assistant_id is not None else None
         )
@@ -1190,6 +1209,7 @@ async def plan_dev_task(
             status_code=400,
         )
 
+    discard_queued_dispatch(task)
     task.plan_markdown = plan_md
     task.target_files = target_files_clean
     task.acceptance_criteria = criteria_clean
@@ -1618,6 +1638,7 @@ async def reopen_interview_dev_task(
             status_code=400,
         )
 
+    discard_queued_dispatch(task)
     task.status = DevTaskStatus.INTERVIEW.value
     task.terminal_session_id = None
     task.updated_at = datetime.now(UTC)
@@ -1709,6 +1730,9 @@ async def claim_dev_task(
         caller_sid, _, caller_profile = await resolve_caller_pty_session_details(workspace_id)
         resolved_sid = caller_sid
 
+    if task.status != DevTaskStatus.IN_PROGRESS.value and task.dispatch_status in REMOTE_ACTIVE_STATUSES:
+        # Outro agente assumiu: a tarefa deixa de pertencer à fila remota.
+        task.dispatch_status = None
     task.assigned_agent = agent_name
     task.status = DevTaskStatus.IN_PROGRESS.value
     if resolved_sid:
@@ -2004,6 +2028,9 @@ async def submit_dev_task(
         task.delivery_summary = summary_text
         task.dev_commit_sha = commit_sha or task.dev_commit_sha
         task.status = DevTaskStatus.REVIEW.value
+        if task.dispatch_status in REMOTE_ACTIVE_STATUSES:
+            task.dispatch_status = None
+            task.dispatch_error = None
         task.updated_at = datetime.now(UTC)
 
         commit_label = f" (commit `{task.dev_commit_sha}`)" if task.dev_commit_sha else ""
@@ -2247,6 +2274,8 @@ async def fail_dev_task(
     if is_blocked:
         task.dispatch_status = "blocked"
         task.dispatch_error = reason
+    elif task.dispatch_status in REMOTE_ACTIVE_STATUSES:
+        task.dispatch_status = None
 
     author = task.assigned_agent or "Agent"
     note_type = DevTaskNoteType.BLOCKER.value if is_blocked else DevTaskNoteType.DECISION.value
@@ -2794,6 +2823,7 @@ async def execute_dev_task(
     user_id: uuid.UUID,
     user_email: str,
     dispatch_source: str = "UI (/ia/tarefas)",
+    logged_in_operator: bool = False,
 ) -> DevTaskExecuteResponse:
     """Dispara sessão PTY limpa ou retomada para a tarefa, gravando marcador safety-gate e assumindo '4. Em Execução'."""
     task = await resolve_dev_task_by_ref(session, workspace_id, task_id)
@@ -2834,6 +2864,7 @@ async def execute_dev_task(
     project_dev_path: str | None = None
     project_prod_path: str | None = None
     project_obsidian_path: str | None = None
+    project_execution_host: str | None = None
     if task.project_id is not None:
         try:
             from src.slices.projects.models import Project
@@ -2846,6 +2877,7 @@ async def execute_dev_task(
                         Project.dev_path,
                         Project.prod_path,
                         Project.obsidian_path,
+                        Project.execution_host,
                     ).where(
                         Project.workspace_id == workspace_id,
                         Project.id == task.project_id,
@@ -2859,9 +2891,31 @@ async def execute_dev_task(
                     project_dev_path,
                     project_prod_path,
                     project_obsidian_path,
+                    project_execution_host,
                 ) = proj_row
         except ImportError:
             pass
+
+    if project_execution_host and not is_operational:
+        await hydrate_dev_tasks_subtasks(session, workspace_id, [task])
+        await enqueue_remote_execution(
+            session,
+            task,
+            host=project_execution_host,
+            agent_profile=req.agent_profile,
+            actor=user_email or "Operador",
+            logged_in_operator=logged_in_operator,
+            extra_instruction=req.extra_instruction,
+            timeout_minutes=req.timeout_minutes,
+        )
+        await session.refresh(task)
+        await hydrate_dev_tasks_subtasks(session, workspace_id, [task])
+        return DevTaskExecuteResponse(
+            task=DevTaskResponse.model_validate(task),
+            agent_profile=req.agent_profile,
+            prompt_preview=(task.execution_prompt_snapshot or "")[:500],
+            execution_host=project_execution_host,
+        )
 
     resolved_cwd = resolve_dev_cwd_for_task(
         task.domain_target,
@@ -3287,6 +3341,9 @@ async def _find_in_progress_task_for_profile(
     )
     rows = (await session.execute(stmt)).scalars().all()
     for candidate in rows:
+        if candidate.dispatch_status in REMOTE_ACTIVE_STATUSES:
+            # Roda em outro servidor: não ocupa o agente deste.
+            continue
         if exclude_task_id is not None and candidate.id == exclude_task_id:
             continue
         prof = _resolve_agent_profile_for_resume(
@@ -3311,6 +3368,20 @@ async def try_auto_dispatch_dev_task(
         return task
     if normalize_dev_task_status(task.status) != DevTaskStatus.PLANNED.value:
         return task
+
+    if task.dispatch_status in REMOTE_ACTIVE_STATUSES:
+        return task
+    if task.project_id is not None and not _is_operational_carroz_task(task):
+        await hydrate_dev_tasks_subtasks(session, workspace_id, [task])
+        if task.project_execution_host:
+            task.dispatch_status = "manual_only"
+            task.dispatch_error = (
+                f"Este projeto roda no servidor {task.project_execution_host}: "
+                "uma pessoa precisa clicar em Executar."
+            )
+            task.updated_at = datetime.now(UTC)
+            await session.flush()
+            return task
 
     agent_profile = _resolve_agent_profile_for_resume(
         None,
@@ -3603,7 +3674,7 @@ async def sweep_auto_dispatch_and_timeouts(session: AsyncSession) -> dict[str, i
     active_tasks = (await session.execute(active_stmt)).scalars().all()
     for task in active_tasks:
         dispatched_at = task.dispatched_at
-        if dispatched_at is None:
+        if dispatched_at is None or task.dispatch_status in REMOTE_ACTIVE_STATUSES:
             continue
         if dispatched_at.tzinfo is None:
             dispatched_at = dispatched_at.replace(tzinfo=UTC)
@@ -3660,4 +3731,9 @@ async def sweep_auto_dispatch_and_timeouts(session: AsyncSession) -> dict[str, i
         drained = await dispatch_queued_dev_tasks_for_workspace(session, ws_id)
         dispatched_count += len(drained)
 
-    return {"timed_out": timed_out_count, "dispatched": dispatched_count}
+    remote_blocked = await sweep_remote_executions(session)
+    return {
+        "timed_out": timed_out_count,
+        "dispatched": dispatched_count,
+        "remote_blocked": remote_blocked,
+    }

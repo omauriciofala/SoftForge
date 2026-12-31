@@ -9,7 +9,8 @@ from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.engine import CursorResult
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.core.errors import AppException, NotFoundException
+from src.core.errors import AppException, ForbiddenException, NotFoundException
+from src.slices.apikeys.dependencies import get_current_api_key
 from src.slices.projects.models import Project, ProjectStatus
 from src.slices.projects.schemas import (
     PaginatedProjectsResponse,
@@ -21,6 +22,11 @@ from src.slices.projects.schemas import (
 _OPEN_DEV_TASK_STATUSES = frozenset(
     {"draft", "new", "interview", "planned", "todo", "in_progress", "review", "homologation", "blocked", "failed"}
 )
+
+
+def _require_person_for_execution_host() -> None:
+    if get_current_api_key() is not None:
+        raise ForbiddenException(message="Só uma pessoa logada pode mudar o servidor de execução do projeto.")
 
 
 def slugify_project_name(raw: str) -> str:
@@ -192,6 +198,7 @@ def _to_response(
         domain=proj.domain,
         dev_path=proj.dev_path,
         prod_path=proj.prod_path,
+        execution_host=proj.execution_host,
         git_repo_url=proj.git_repo_url,
         stack=proj.stack,
         obsidian_path=proj.obsidian_path,
@@ -218,6 +225,8 @@ async def create_project(
         req.name,
         explicit=bool(req.slug),
     )
+    if req.execution_host:
+        _require_person_for_execution_host()
     status_val = req.status
     is_archived = status_val == ProjectStatus.ARCHIVED.value
 
@@ -231,6 +240,7 @@ async def create_project(
         domain=req.domain.lower() if req.domain else None,
         dev_path=_normalize_optional_path(req.dev_path),
         prod_path=_normalize_optional_path(req.prod_path),
+        execution_host=req.execution_host,
         git_repo_url=req.git_repo_url,
         stack=req.stack,
         obsidian_path=req.obsidian_path,
@@ -363,6 +373,9 @@ async def update_project(
         proj.dev_path = _normalize_optional_path(req.dev_path)
     if "prod_path" in fields_set:
         proj.prod_path = _normalize_optional_path(req.prod_path)
+    if "execution_host" in fields_set and req.execution_host != proj.execution_host:
+        _require_person_for_execution_host()
+        proj.execution_host = req.execution_host
     if "git_repo_url" in fields_set:
         proj.git_repo_url = req.git_repo_url
     if "stack" in fields_set:

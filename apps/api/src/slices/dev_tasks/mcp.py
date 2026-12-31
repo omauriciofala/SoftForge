@@ -14,12 +14,18 @@ from typing import Any
 
 from src.config import settings
 from src.core.database import AsyncSessionLocal, Base, discover_and_import_models, engine
+from src.core.errors import AppException
 from src.slices.dev_tasks.models import (
     DevSolicitationAuthorType,
     DevTaskExecutionMode,
     DevTaskNoteType,
     DevTaskPriority,
     DevTaskType,
+)
+from src.slices.dev_tasks.remote_execution import (
+    claim_next_remote_task,
+    finish_remote_task,
+    heartbeat_remote_task,
 )
 from src.slices.dev_tasks.schemas import (
     DevTaskApprove,
@@ -494,6 +500,48 @@ TOOLS_DEFINITIONS = [
                 "workspace_id": {"type": "string"},
             },
             "required": ["task_id", "reason"],
+        },
+    },
+    {
+        "name": "claim_next_remote_task",
+        "description": "Uso do executor remoto: retira a próxima tarefa da fila do servidor informado, uma por vez.",
+        "required_scope": "write",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "host": {"type": "string", "description": "Nome do servidor de execução, igual ao cadastrado no projeto"},
+                "workspace_id": {"type": "string"},
+            },
+            "required": ["host"],
+        },
+    },
+    {
+        "name": "heartbeat_remote_task",
+        "description": "Uso do executor remoto: envia o sinal de vida e recebe a ação (continue, cancel, finished ou lost).",
+        "required_scope": "write",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "host": {"type": "string", "description": "Nome do servidor de execução, igual ao cadastrado no projeto"},
+                "run_id": {"type": "string", "description": "Identificador recebido ao retirar a tarefa"},
+                "workspace_id": {"type": "string"},
+            },
+            "required": ["host", "run_id"],
+        },
+    },
+    {
+        "name": "finish_remote_task",
+        "description": "Uso do executor remoto: avisa que a sessão terminou. Sem entrega registrada, a tarefa fica bloqueada com o motivo.",
+        "required_scope": "write",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "host": {"type": "string", "description": "Nome do servidor de execução, igual ao cadastrado no projeto"},
+                "run_id": {"type": "string", "description": "Identificador recebido ao retirar a tarefa"},
+                "reason": {"type": "string", "description": "Motivo do fim da sessão"},
+                "workspace_id": {"type": "string"},
+            },
+            "required": ["host", "run_id"],
         },
     },
     {
@@ -990,6 +1038,27 @@ async def execute_slice_tool(
         await session.commit()
         task_dict = DevTaskResponse.model_validate(task).model_dump(mode="json")
         return {"content": [{"type": "text", "text": json.dumps(task_dict, indent=2)}]}
+
+    elif tool_name in ("claim_next_remote_task", "heartbeat_remote_task", "finish_remote_task"):
+        host = str(arguments.get("host") or "")
+        run_id = str(arguments.get("run_id") or "")
+        try:
+            remote_result: dict[str, Any]
+            if tool_name == "claim_next_remote_task":
+                remote_result = await claim_next_remote_task(session, ws_id, host)
+            elif tool_name == "heartbeat_remote_task":
+                remote_result = dict(await heartbeat_remote_task(session, ws_id, host, run_id))
+            else:
+                reason = str(arguments.get("reason") or "")
+                remote_result = dict(await finish_remote_task(session, ws_id, host, run_id, reason))
+            await session.commit()
+        except AppException as exc:
+            await session.rollback()
+            return {"content": [{"type": "text", "text": exc.message}], "isError": True}
+        return {
+            "content": [{"type": "text", "text": json.dumps(remote_result, ensure_ascii=False)}],
+            "structuredContent": remote_result,
+        }
 
     elif tool_name == "confirm_dev_task":
         task_ref = str(arguments["task_id"])

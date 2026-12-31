@@ -17,6 +17,7 @@ from src.slices.dev_tasks.interview import (
     self_evaluate_dev_task,
 )
 from src.slices.dev_tasks.models import DevTaskStatus, normalize_dev_task_status
+from src.slices.dev_tasks.remote_execution import cancel_remote_execution
 from src.slices.dev_tasks.schemas import (
     DevTaskAnswerQuestionRequest,
     DevTaskAnswerQuestionResponse,
@@ -715,6 +716,7 @@ async def execute(
         req=req,
         user_id=current_user.id,
         user_email=current_user.email,
+        logged_in_operator=True,
     )
     await log_audit_event(
         action="dev_task.executed",
@@ -740,6 +742,30 @@ async def execute(
         },
     )
     return result
+
+
+@router.post("/{task_id}/cancel-execution", response_model=DevTaskResponse)
+async def cancel_execution(
+    workspace_id: uuid.UUID,
+    task_id: str,
+    current_user: Annotated[User, Depends(get_current_user)],
+    membership: Annotated[WorkspaceMember, Depends(require_workspace_role(WorkspaceRole.ADMIN))],
+    session: Annotated[AsyncSession, Depends(get_db)],
+    request: Request,
+) -> DevTaskResponse:
+    """Tira a tarefa da fila remota ou encerra a sessão no servidor de execução."""
+    _ = membership
+    task = await cancel_remote_execution(session, workspace_id, task_id, actor=current_user.email)
+    await log_audit_event(
+        action="dev_task.execution_cancelled",
+        resource_type="dev_task",
+        resource_id=str(task.id),
+        workspace_id=workspace_id,
+        user_id=current_user.id,
+        user_email=current_user.email,
+        request=request,
+    )
+    return DevTaskResponse.model_validate(task)
 
 
 @router.post("/{task_id}/resume-conversation", response_model=DevTaskResumeConversationResponse)
