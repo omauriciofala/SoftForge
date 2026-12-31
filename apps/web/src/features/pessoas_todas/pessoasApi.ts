@@ -1,5 +1,5 @@
 import { AXIOS_INSTANCE } from "@/lib/api-client";
-import { normalizeUppercaseText } from "@/lib/text";
+import { normalizeSearchText, normalizeUppercaseText } from "@/lib/text";
 
 export interface PessoasGroupSummary {
   id: string;
@@ -429,6 +429,54 @@ export function formatPersonCredentialsCopyText(
   return lines.join("\n");
 }
 
+/** Campos que sairiam em branco no texto de `formatPersonCredentialsCopyText`. */
+export function getMissingPersonCredentialLabels(
+  person: PersonCredentialsSource,
+  detailLevel: PersonCredentialsDetailLevel
+): string[] {
+  const phone = person.ct_whatsapp_phone || person.ct_mobile_phone || person.ct_landline_phone;
+  const missing: string[] = [];
+  if (!formatPhoneBr(phone)) missing.push("telefone");
+  if (!onlyDigits(person.doc_num)) missing.push("CPF");
+  if (detailLevel === "expanded") {
+    if (!normalizeUppercaseText(person.pf_rg)) missing.push("RG");
+    if (!normalizeUppercaseText(person.mother_name)) missing.push("nome da mãe");
+  }
+  return missing;
+}
+
+/** Abre o WhatsApp com o texto pronto, para a pessoa escolher a conversa. */
+export function buildWhatsAppShareUrl(text: string): string {
+  return `https://wa.me/?text=${encodeURIComponent(text)}`;
+}
+
+/** Busca por nome (sem acento nem caixa), telefone ou CPF (com ou sem pontuação). */
+export function matchesNamePhoneOrDoc(person: PersonCredentialsSource, query: string): boolean {
+  const text = normalizeSearchText(query);
+  if (!text) return true;
+  if (normalizeSearchText(person.name).includes(text)) return true;
+  if (/[a-z]/.test(text)) return false;
+  const digits = onlyDigits(text);
+  if (!digits) return false;
+  return [
+    person.doc_num,
+    person.ct_whatsapp_phone,
+    person.ct_mobile_phone,
+    person.ct_landline_phone,
+  ].some((value) => onlyDigits(value).includes(digits));
+}
+
+/** Tipos da pessoa, como "Cliente" e "Colaborador"; ela pode ter mais de um. */
+export function getPersonRoleLabels(person: PessoasPerson): string[] {
+  return PERSON_ROLE_DEFINITIONS.filter((role) => person[role.key]).map((role) => role.shortLabel);
+}
+
+export const PERSON_STATUS_LABELS: Record<PessoasPerson["status"], string> = {
+  active: "Ativo",
+  inactive: "Inativo",
+  blocked: "Bloqueado",
+};
+
 export function formatCollaboratorsContactBlocks(
   persons: PersonCredentialsSource[],
   detailLevel: PersonCredentialsDetailLevel = "simple"
@@ -471,6 +519,14 @@ export function buildWhatsAppUrl(raw: string | null | undefined): string | null 
   if (d.length < 10) return null;
   const full = d.startsWith("55") ? d : `55${d}`;
   return `https://wa.me/${full}`;
+}
+
+/** Link que abre o discador do aparelho. */
+export function buildPhoneCallUrl(raw: string | null | undefined): string | null {
+  const d = onlyDigits(raw);
+  if (d.length < 8) return null;
+  if (d.length === 10 || d.length === 11) return `tel:+55${d}`;
+  return d.length >= 12 && d.startsWith("55") ? `tel:+${d}` : `tel:${d}`;
 }
 
 export function isoToBrDate(iso: string | null | undefined): string {

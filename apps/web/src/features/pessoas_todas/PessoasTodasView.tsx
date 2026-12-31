@@ -2,11 +2,13 @@ import React, { useState } from "react";
 import { IconLink, IconPlus } from "@tabler/icons-react";
 import { ListingHeader } from "@/components/ui/page-header";
 import { Button } from "@/components/ui/button";
+import { useIsMobile } from "@/core/mobile/useIsMobile";
 import { PessoasDirectoryEngine } from "./PessoasDirectoryEngine";
+import { PessoasMobile } from "./mobile/PessoasMobile";
 
 export { FEATURE_META } from "./meta";
 
-export const PessoasTodasView: React.FC = () => {
+const PessoasTodasViewDesktop: React.FC = () => {
   const [createCounter, setCreateCounter] = useState(0);
   const [inviteCounter, setInviteCounter] = useState(0);
 
@@ -44,5 +46,8 @@ export const PessoasTodasView: React.FC = () => {
     </div>
   );
 };
+
+export const PessoasTodasView: React.FC = () =>
+  useIsMobile() ? <PessoasMobile section="todas" /> : <PessoasTodasViewDesktop />;
 
 export default PessoasTodasView;

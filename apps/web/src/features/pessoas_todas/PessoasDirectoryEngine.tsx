@@ -44,6 +44,7 @@ import {
   onlyDigits,
 } from "./pessoasApi";
 import { AutoCadastroInviteModal } from "./components/AutoCadastroInviteModal";
+import { PersonAccessDataDialog } from "./components/PersonAccessDataDialog";
 import { PersonFormModal, type PersonModalTab } from "./components/PersonFormModal";
 import { PersonUserAccessModal } from "./components/PersonUserAccessModal";
 
@@ -118,6 +119,9 @@ export const PessoasDirectoryEngine: React.FC<PessoasDirectoryEngineProps> = ({
 
   // Provisionamento & Gestão de Usuário de Acesso a partir de Pessoas
   const [userAccessPerson, setUserAccessPerson] = useState<PessoasPerson | null>(null);
+
+  // Dados de acesso do colaborador (Curto/Completo, Copiar e WhatsApp)
+  const [accessDataPerson, setAccessDataPerson] = useState<PessoasPerson | null>(null);
 
   const tableKey = `pessoas-directory-${presetRole || "all"}`;
 
@@ -232,10 +236,13 @@ export const PessoasDirectoryEngine: React.FC<PessoasDirectoryEngineProps> = ({
   };
 
   const canCopyCredentials = presetRole === "employee" || presetRole === "contact";
-  const copyVariant = presetRole === "employee" ? "employee" : "contact";
 
   const handleCopyCredentials = async (person: PessoasPerson) => {
-    const formatted = formatPersonCredentialsCopyText(person, copyVariant);
+    if (presetRole === "employee") {
+      setAccessDataPerson(person);
+      return;
+    }
+    const formatted = formatPersonCredentialsCopyText(person, "contact");
     const ok = await copyTextToClipboard(formatted);
     if (ok) {
       const displayName = normalizePersonNameUppercase(person.name);
@@ -930,6 +937,11 @@ export const PessoasDirectoryEngine: React.FC<PessoasDirectoryEngineProps> = ({
         workspaceId={activeWorkspace?.id}
         presetRoles={presetRole ? [presetRole] : ["customer"]}
         onClose={() => setInviteModalOpen(false)}
+      />
+
+      <PersonAccessDataDialog
+        person={accessDataPerson}
+        onClose={() => setAccessDataPerson(null)}
       />
 
       <PersonUserAccessModal
