@@ -21,6 +21,9 @@ from src.core.errors import AppException
 logger = logging.getLogger(__name__)
 _memory_oauth_tickets: dict[str, tuple[float, str]] = {}
 _OAUTH_TICKET_PREFIX = "sf:oauth:ticket:"
+# Prefixo próprio: um pedido de troca de cadastro nunca pode ser aceito como ticket de login.
+_OAUTH_TRANSFER_PREFIX = "sf:oauth:transfer:"
+OAUTH_TRANSFER_TTL_SECONDS = 600
 
 _AUTH_STATE_PREFIX = "authoauth1."
 _INTERNAL_OAUTH_HOSTS = {
@@ -354,6 +357,49 @@ async def consume_oauth_handoff_ticket(ticket: str | None) -> dict[str, Any] | N
         return parsed if isinstance(parsed, dict) else None
     except Exception:
         return None
+
+
+async def create_oauth_transfer_request(payload: dict[str, Any]) -> str:
+    """Guarda por 10 minutos o pedido de troca de cadastro de uma conta OAuth já comprovada."""
+    token = secrets.token_urlsafe(32)
+    raw = json.dumps(payload, separators=(",", ":"))
+    if _is_test_environment():
+        now = time.time()
+        _prune_memory_oauth_tickets(now)
+        _memory_oauth_tickets[f"{_OAUTH_TRANSFER_PREFIX}{token}"] = (
+            now + OAUTH_TRANSFER_TTL_SECONDS,
+            raw,
+        )
+        return token
+
+    client = Redis.from_url(settings.REDIS_URL, decode_responses=True)
+    try:
+        await client.setex(f"{_OAUTH_TRANSFER_PREFIX}{token}", OAUTH_TRANSFER_TTL_SECONDS, raw)
+    finally:
+        await client.aclose()
+    return token
+
+
+async def read_oauth_transfer_request(token: str, *, consume: bool) -> dict[str, Any] | None:
+    """Lê o pedido de troca; com `consume=True` ele deixa de existir na mesma operação."""
+    key = f"{_OAUTH_TRANSFER_PREFIX}{token.strip()}"
+    raw: str | None = None
+    if _is_test_environment():
+        _prune_memory_oauth_tickets(time.time())
+        entry = (
+            _memory_oauth_tickets.pop(key, None) if consume else _memory_oauth_tickets.get(key)
+        )
+        raw = entry[1] if entry else None
+    else:
+        client = Redis.from_url(settings.REDIS_URL, decode_responses=True)
+        try:
+            raw = await (client.getdel(key) if consume else client.get(key))
+        finally:
+            await client.aclose()
+    if not raw:
+        return None
+    parsed = json.loads(raw)
+    return parsed if isinstance(parsed, dict) else None
 
 
 def resolve_auth_oauth_redirect_uri(request: Request, provider: str) -> str:

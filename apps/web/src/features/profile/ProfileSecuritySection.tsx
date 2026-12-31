@@ -13,10 +13,14 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input";
 import { useAuth } from "@/features/auth/AuthContext";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
+import { OAuthTransferDialog, OAuthUnlinkDialog } from "./OAuthAccountDialogs";
 import {
+  type OAuthTransferPreview,
   type UserSecuritySummary,
   authorizeLinkOAuthAccount,
+  confirmOAuthTransfer,
   getMySecurity,
+  previewOAuthTransfer,
   revokeOtherSessions,
   unlinkOAuthAccount,
 } from "./profileApi";
@@ -40,6 +44,12 @@ function formatProviderName(provider: string): string {
   return PROVIDER_LABELS[clean] || clean.charAt(0).toUpperCase() + clean.slice(1);
 }
 
+function apiErrorMessage(err: unknown, fallback: string): string {
+  return (
+    (err as { response?: { data?: { message?: string } } })?.response?.data?.message || fallback
+  );
+}
+
 export const ProfileSecuritySection: React.FC = () => {
   const { user } = useAuth();
 
@@ -55,6 +65,12 @@ export const ProfileSecuritySection: React.FC = () => {
   const [revokingOthers, setRevokingOthers] = useState(false);
   const [linkingGoogle, setLinkingGoogle] = useState(false);
   const [unlinkingGoogle, setUnlinkingGoogle] = useState(false);
+  const [confirmingUnlink, setConfirmingUnlink] = useState(false);
+  const [transfer, setTransfer] = useState<{
+    ticket: string;
+    preview: OAuthTransferPreview;
+  } | null>(null);
+  const [transferring, setTransferring] = useState(false);
   const [oauthFeedback, setOauthFeedback] = useState<{
     type: "success" | "error";
     text: string;
@@ -85,9 +101,19 @@ export const ProfileSecuritySection: React.FC = () => {
     const params = new URLSearchParams(window.location.search);
     const linked = params.get("oauth_linked");
     const oauthErr = params.get("oauth_error");
-    if (!linked && !oauthErr) return;
+    const transferTicket = params.get("oauth_transfer");
+    if (!linked && !oauthErr && !transferTicket) return;
 
-    if (linked) {
+    if (transferTicket) {
+      previewOAuthTransfer(transferTicket)
+        .then((preview) => setTransfer({ ticket: transferTicket, preview }))
+        .catch((err: unknown) =>
+          setOauthFeedback({
+            type: "error",
+            text: apiErrorMessage(err, "Não foi possível vincular a conta Google."),
+          })
+        );
+    } else if (linked) {
       setOauthFeedback({
         type: "success",
         text: `Conta ${formatProviderName(linked)} vinculada com sucesso! Você já pode usá-la para fazer login.`,
@@ -103,6 +129,7 @@ export const ProfileSecuritySection: React.FC = () => {
 
     params.delete("oauth_linked");
     params.delete("oauth_error");
+    params.delete("oauth_transfer");
     const nextSearch = params.toString();
     const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ""}${window.location.hash}`;
     window.history.replaceState({}, "", nextUrl);
@@ -194,15 +221,36 @@ export const ProfileSecuritySection: React.FC = () => {
       setSecurity(updated);
       setOauthFeedback({
         type: "success",
-        text: "Conta Google desvinculada com sucesso.",
+        text: "Google desvinculado. Entre com e-mail e senha.",
       });
     } catch (err: unknown) {
-      const msg =
-        (err as { response?: { data?: { message?: string } } })?.response?.data
-          ?.message || "Não foi possível desvincular a conta Google.";
-      setOauthFeedback({ type: "error", text: msg });
+      setOauthFeedback({
+        type: "error",
+        text: apiErrorMessage(err, "Não foi possível desvincular a conta Google."),
+      });
     } finally {
       setUnlinkingGoogle(false);
+      setConfirmingUnlink(false);
+    }
+  };
+
+  const handleConfirmTransfer = async () => {
+    if (!transfer) return;
+    setTransferring(true);
+    try {
+      setSecurity(await confirmOAuthTransfer(transfer.ticket));
+      setOauthFeedback({
+        type: "success",
+        text: "Pronto. O Google agora entra neste cadastro.",
+      });
+    } catch (err: unknown) {
+      setOauthFeedback({
+        type: "error",
+        text: apiErrorMessage(err, "Não foi possível trocar a conta Google de cadastro."),
+      });
+    } finally {
+      setTransferring(false);
+      setTransfer(null);
     }
   };
 
@@ -398,7 +446,11 @@ export const ProfileSecuritySection: React.FC = () => {
                     variant="outline"
                     size="sm"
                     disabled={loadingSecurity || unlinkingGoogle}
-                    onClick={() => void handleUnlinkGoogle()}
+                    onClick={() => {
+                      // Sem senha local a API recusa e explica o que fazer.
+                      if (security?.has_password) setConfirmingUnlink(true);
+                      else void handleUnlinkGoogle();
+                    }}
                     className="w-full text-xs"
                   >
                     {unlinkingGoogle ? "Desvinculando Google..." : "Desvincular conta Google"}
@@ -450,6 +502,24 @@ export const ProfileSecuritySection: React.FC = () => {
             </Button>
           </CardContent>
         </Card>
+
+        {transfer && (
+          <OAuthTransferDialog
+            preview={transfer.preview}
+            busy={transferring}
+            onConfirm={() => void handleConfirmTransfer()}
+            onClose={() => setTransfer(null)}
+          />
+        )}
+        {confirmingUnlink && (
+          <OAuthUnlinkDialog
+            googleEmail={googleAccount?.provider_email || "esta conta Google"}
+            accountEmail={security?.email || user?.email || ""}
+            busy={unlinkingGoogle}
+            onConfirm={() => void handleUnlinkGoogle()}
+            onClose={() => setConfirmingUnlink(false)}
+          />
+        )}
       </div>
   );
 };

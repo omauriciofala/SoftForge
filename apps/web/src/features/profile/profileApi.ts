@@ -47,6 +47,14 @@ export interface OAuthAuthorizeResponse {
   provider: string;
 }
 
+export interface OAuthTransferPreview {
+  provider: string;
+  provider_email: string;
+  from_email: string;
+  to_email: string;
+  can_transfer: boolean;
+}
+
 export interface UserSecuritySummary {
   email: string;
   has_password: boolean;
@@ -329,6 +337,22 @@ export async function authorizeLinkOAuthAccount(
         response_mode: "redirect",
       },
     }
+  );
+  return res.data;
+}
+
+export async function previewOAuthTransfer(ticket: string): Promise<OAuthTransferPreview> {
+  const res = await AXIOS_INSTANCE.post<OAuthTransferPreview>(
+    "/api/v1/auth/me/oauth/transfer/preview",
+    { ticket }
+  );
+  return res.data;
+}
+
+export async function confirmOAuthTransfer(ticket: string): Promise<UserSecuritySummary> {
+  const res = await AXIOS_INSTANCE.post<UserSecuritySummary>(
+    "/api/v1/auth/me/oauth/transfer",
+    { ticket }
   );
   return res.data;
 }
