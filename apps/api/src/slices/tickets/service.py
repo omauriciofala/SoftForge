@@ -5,6 +5,7 @@ import string
 import uuid
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException
 from sqlalchemy import func, select, update
@@ -69,6 +70,10 @@ from src.slices.tickets.schemas import (
 )
 
 _ACCESS_CODE_ALPHABET = string.ascii_uppercase + string.digits
+
+
+# O ano do protocolo vira à meia-noite do Brasil, não à do UTC (21h de 31/12).
+_PROTOCOL_TZ = ZoneInfo("America/Sao_Paulo")
 
 
 def _utcnow() -> datetime:
@@ -736,11 +741,20 @@ async def get_tickets_bootstrap(
 
 
 async def _next_protocol(db: AsyncSession, model: Any, workspace_id: uuid.UUID, prefix: str) -> str:
-    rows = (
-        await db.execute(select(model.id).where(model.workspace_id == workspace_id))
+    """Gera `PREFIXO-ANO-NNNN` com o ano corrente no Brasil e a sequência reiniciada a cada ano."""
+    year_prefix = f"{prefix}-{_utcnow().astimezone(_PROTOCOL_TZ).year}-"
+    protocols = (
+        await db.execute(
+            select(model.protocol).where(
+                model.workspace_id == workspace_id,
+                model.protocol.startswith(year_prefix, autoescape=True),
+            )
+        )
     ).scalars().all()
-    seq = len(rows) + 1
-    return f"{prefix}-2026-{seq:04d}"
+    # Usa o maior número já emitido, e não a quantidade: excluir um registro não repete número.
+    suffixes = (protocol.removeprefix(year_prefix) for protocol in protocols)
+    seq = max((int(s) for s in suffixes if s.isascii() and s.isdigit()), default=0) + 1
+    return f"{year_prefix}{seq:04d}"
 
 
 async def _generate_access_code(db: AsyncSession, model: Any) -> str:
