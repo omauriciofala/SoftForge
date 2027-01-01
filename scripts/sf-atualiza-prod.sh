@@ -354,6 +354,48 @@ PY
   chmod 600 "${env_file}"
 }
 
+# Conclui só as tarefas em homologação cujo commit está na versão publicada.
+# Sem --commits (ou com ele vazio) a API conclui todas: na dúvida, não chamar promote-release.
+# Nunca derruba a publicação: falhas só avisam.
+promote_release_for_version() {
+  local dev_tasks="$1" repo_dir="$2" domain="$3" version="$4"
+  local helper="${SRC_DIR}/scripts/sf-tarefas-da-versao.py"
+  local none="[AVISO] Nenhuma tarefa de ${domain} foi concluída:"
+  local published listed commits result
+  [[ -f "${dev_tasks}" ]] || return 0
+
+  echo "      Promovendo tarefas homologadas de ${domain} (5. Homologação -> 6. Concluída) para ${version}..."
+  if ! published="$(git -C "${repo_dir}" rev-parse HEAD)"; then
+    echo "      ${none} commit publicado não identificado em ${repo_dir}." >&2
+    return 0
+  fi
+  if ! listed="$(python3 "${dev_tasks}" list --status review --limit 10000 --json)"; then
+    echo "      ${none} falha ao listar as tarefas em homologação." >&2
+    return 0
+  fi
+  if ! commits="$(python3 "${helper}" "${repo_dir}" "${published}" "${domain}" <<< "${listed}")"; then
+    echo "      ${none} falha ao conferir os commits das tarefas." >&2
+    return 0
+  fi
+  if [[ -z "${commits}" ]]; then
+    echo "      Nenhuma tarefa concluída: nenhuma em homologação tem commit na versão publicada."
+    return 0
+  fi
+  if ! result="$(python3 "${dev_tasks}" promote-release \
+    --domain "${domain}" \
+    --version "${version}" \
+    --commits "${commits}" \
+    --json)"; then
+    echo "      [AVISO] Falha no promote-release de ${domain}; confira as tarefas em homologação." >&2
+    return 0
+  fi
+  python3 -c '
+import json, sys
+codes = json.load(sys.stdin)["promoted_codes"]
+print("      Tarefas concluídas:", ", ".join(codes) or "(nenhuma)")
+' <<< "${result}" 2>/dev/null || echo "      Commits de tarefas achados na versão: ${commits}"
+}
+
 sync_github_release_for_repo() {
   local repo_dir="$1"
   local label="$2"
@@ -1046,13 +1088,7 @@ PY
     echo "[5/5] Sincronizando GitHub Release (${ROOT_TAG}, build ${NEW_VERSION})..."
     sync_github_release_for_root_tag "${SRC_DIR}" "${ROOT_TAG}" "${NEW_VERSION}" "${PROD_AFTER}" "${TARGET_PROMOTE_MSG}"
 
-    if [[ -f "${PROD_DIR}/tools/scripts/dev_tasks.py" ]]; then
-      echo "      Promovendo tarefas homologadas (5. Homologação -> 6. Concluída) para ${NEW_VERSION}..."
-      python3 "${PROD_DIR}/tools/scripts/dev_tasks.py" promote-release \
-        --domain "${DOMAIN}" \
-        --version "${NEW_VERSION}" \
-        --json >/dev/null || true
-    fi
+    promote_release_for_version "${PROD_DIR}/tools/scripts/dev_tasks.py" "${PROD_DIR}" "${DOMAIN}" "${NEW_VERSION}"
 
     SF_SUMMARY_LINE=" ${DOMAIN}: master (${TARGET_PROMOTE_SHORT}) -> tag ${ROOT_TAG} em Produção (${PROD_AFTER}) [${NEW_VERSION}]"
   fi
@@ -1182,13 +1218,7 @@ while IFS=$'\t' read -r sat_slug sat_domain sat_prod sat_verify sat_health sat_p
   else
     sync_github_release_for_repo "${sat_src}" "${sat_domain}" "${sat_root_tag}" "${sat_new_ver}" "${sat_prod_after}" "${sat_target_msg}"
 
-    if [[ -f "${SRC_DIR}/tools/scripts/dev_tasks.py" ]]; then
-      echo "      Promovendo tarefas homologadas de ${sat_domain} para ${sat_new_ver}..."
-      python3 "${SRC_DIR}/tools/scripts/dev_tasks.py" promote-release \
-        --domain "${sat_domain}" \
-        --version "${sat_new_ver}" \
-        --json >/dev/null || true
-    fi
+    promote_release_for_version "${SRC_DIR}/tools/scripts/dev_tasks.py" "${sat_prod}" "${sat_domain}" "${sat_new_ver}"
 
     SAT_PROMO_LINES+=(" ${sat_domain}: master (${sat_target_short}) -> tag ${sat_root_tag} em Produção (${sat_prod_after}) [${sat_new_ver}]")
   fi

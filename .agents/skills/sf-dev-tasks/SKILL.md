@@ -23,7 +23,7 @@ description: "Gerencia tarefas autônomas de desenvolvimento criadas e executada
    - Durante a implementação, valide com `python3 tools/scripts/verify.py --mode smart` (só escopos afetados pelo diff); antes do `submit`, rode o `verify.py` completo.
    - Após guardrail código `0` e `git commit` com `(XXX-XXX)` no ambiente `dev`, envie conforme o `AGENTS.md` §1 (no SoftForge Core, abra o Pull Request como robô) e entregue com `dev_tasks.py submit XXX-XXX --commit <SHA> --summary "..."`. A Tarefa-Mãe vai sempre para `5. Homologação` (`review`) e gera o relatório automático em `Relatórios/`.
    - **Etapas visuais no terminal (2+ passos):** ao iniciar o Momento 2, registre 3 a 7 etapas curtas em PT-BR no rastreador nativo do agente (`agy`→`update_steps`, `claude`→`TodoWrite`/`TaskCreate`+`TaskUpdate`, `codex`→`update_plan`, `opencode`→`todowrite`, `hermes`→`todo`), mantendo 1 `in_progress` por vez; se a tool não estiver disponível, opere em fallback silencioso.
-   - A transição `5. Homologação` → `6. Concluída` ocorre via `/sf-atualiza-prod` (`promote-release`, gravando `prod_version`) ou botão `Concluir` na UI (`/ia/tarefas/homologacao`). Se reprovada, `Devolver` retorna para `3. Plano`.
+   - A transição `5. Homologação` → `6. Concluída` ocorre via `/sf-atualiza-prod` (`promote-release --commits`, gravando `prod_version`), que **só conclui tarefas com o commit na versão publicada** (as demais continuam em Homologação), ou pelo botão `Concluir` na UI (`/ia/tarefas/homologacao`). Se reprovada, `Devolver` retorna para `3. Plano`.
 
 ### Resposta obrigatória no chat após `submit` (Momento 2)
 
@@ -95,7 +95,8 @@ python3 tools/scripts/dev_tasks.py submit XXX-XXX --commit HEAD --summary "Resum
 # Homologação e Promoção para Produção
 python3 tools/scripts/dev_tasks.py approve XXX-XXX --version v1.1.18
 python3 tools/scripts/dev_tasks.py return XXX-XXX --reason "Ajustar detalhe X"
-python3 tools/scripts/dev_tasks.py promote-release --domain sf.redepronta.com --version v1.1.18
+# Sem --commits, conclui TODAS as tarefas em homologação do domínio
+python3 tools/scripts/dev_tasks.py promote-release --domain sf.redepronta.com --version v1.1.18 --commits <sha1>,<sha2>
 ```
 
 Tools MCP equivalentes em `/api/v1/mcp` e `dev_tasks.py mcp`: `list_solicitations`, `get_solicitation`, `create_solicitation`, `comment_solicitation`, `convert_solicitation_to_task`, `escalate_dev_task`, `list_dev_tasks`, `get_dev_task`, `create_dev_task`, `confirm_dev_task`, `start_interview_dev_task`, `plan_dev_task`, `consolidate_dev_tasks`, `reopen_interview_dev_task`, `claim_dev_task`, `log_dev_task_progress`, `submit_dev_task`, `approve_dev_task`, `return_dev_task`, `complete_dev_task`, `fail_dev_task`.
