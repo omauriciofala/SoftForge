@@ -403,6 +403,8 @@ describe("Legendários — App Interno e Guarda de Acesso", () => {
     await waitFor(() => {
       expect(AXIOS_INSTANCE.get).toHaveBeenCalledWith("/api/v1/workspaces/ws-rdp/slices");
     });
-    expect(screen.queryByText("Legendários")).not.toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.queryByText("Legendários")).not.toBeInTheDocument();
+    });
   });
 });
