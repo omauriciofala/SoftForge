@@ -50,7 +50,12 @@ const Input = React.forwardRef<HTMLInputElement, InputProps>(
       };
       apply();
       if (typeof window !== "undefined" && typeof window.requestAnimationFrame === "function") {
-        window.requestAnimationFrame(apply);
+        // Se outra tecla chegou antes do quadro, a posição guardada já não vale:
+        // reaplicá-la tiraria o espaço do lugar ("ANA LIMA" viraria "ANALIMA ").
+        const texto = target.value;
+        window.requestAnimationFrame(() => {
+          if (target.value === texto) apply();
+        });
       }
     };
 
