@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import io
+import re
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -50,6 +51,7 @@ def ask(porta: ModuleType, monkeypatch: pytest.MonkeyPatch, command: str) -> int
 @pytest.mark.parametrize("command", [
     "", "ls /", "estado; id", "atualizar master", f"atualizar {COMMIT} extra", "executar-em softforge",
     "executar-em softforge 'a b'", "executar-em 'x;id' agy0", "executar-em --help agy0", "executar-em softforge -x",
+    "criar-nilo outro@exemplo.com",
 ])
 def test_recusa_fora_da_lista(porta: ModuleType, monkeypatch: pytest.MonkeyPatch, command: str) -> None:
     monkeypatch.setattr(porta, "na_api", lambda *_: pytest.fail("não podia executar"))
@@ -61,6 +63,37 @@ def test_executar_em_passa_argumentos_e_nao_codigo(porta: ModuleType, monkeypatc
     monkeypatch.setattr(porta, "na_api", lambda _program, *args: calls.append(args) or 0)
     assert ask(porta, monkeypatch, "executar-em softforge agy0") == 0
     assert calls == [("softforge", "agy0")]
+
+
+def test_criar_nilo_nao_expoe_a_senha(porta: ModuleType, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]) -> None:
+    password = "s" * 43
+    calls: list[tuple[list[str], dict[str, Any]]] = []
+
+    def run(cmd: list[str], **kwargs: Any) -> Any:
+        calls.append((cmd, kwargs))
+        return porta.subprocess.CompletedProcess(cmd, 0)
+
+    monkeypatch.setattr(porta.subprocess, "run", run)
+    monkeypatch.setattr(porta.sys, "stdin", io.StringIO(password + "\n"))
+    assert ask(porta, monkeypatch, "criar-nilo") == 0
+    [(cmd, kwargs)] = calls
+    assert kwargs["env"]["SENHA_NILO"] == password
+    assert password not in " ".join(cmd) + kwargs["input"] + (porta.PASTA / "registro.log").read_text() + capfd.readouterr().out
+
+
+@pytest.mark.parametrize("password", ["", "curta", "a" * 31, "a" * 40 + " b"])
+def test_criar_nilo_recusa_senha_fraca(porta: ModuleType, monkeypatch: pytest.MonkeyPatch, password: str) -> None:
+    monkeypatch.setattr(porta.subprocess, "run", lambda *_, **__: pytest.fail("não podia executar"))
+    monkeypatch.setattr(porta.sys, "stdin", io.StringIO(password + "\n"))
+    assert ask(porta, monkeypatch, "criar-nilo") == 3
+
+
+def test_modulos_do_nilo_sao_os_do_agentico(porta: ModuleType) -> None:
+    source = (SCRIPT.parents[2] / "apps/web/src/features/workspaces/accessScope.ts").read_text()
+    block = re.search(r"AGENTICO_MODULES = \[(.*?)\]", source, re.DOTALL)
+    mine = re.search(r"MODULOS = \[(.*?)\]", porta.USUARIO_DO_NILO, re.DOTALL)
+    assert block and mine
+    assert re.findall(r'"([^"]+)"', mine[1]) == re.findall(r'"([^"]+)"', block[1])
 
 
 def test_atualiza_com_merge_do_mantenedor(porta: ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
