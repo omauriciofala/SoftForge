@@ -16,7 +16,7 @@ O **SoftForge** é um framework SaaS multi-tenant e fábrica modular de software
 - **Hub Único de Arquivos (`ARQ-XXXX` — [`apps/api/src/slices/storage/`](apps/api/src/slices/storage/)):** Consolidação transversal de anexos de todos os módulos com deduplicação binária `SHA-256`, miniaturas WebP e controle de visibilidade por workspace.
 - **SoftForge WhatsApp API ([`services/whatsapp-gateway/`](services/whatsapp-gateway/)):** Motor nativo `whatsmeow` em Go (`CGO_ENABLED=0`) com persistência criptográfica Signal E2E em PostgreSQL (`schema whatsmeow`), Fan-Out Multi-Webhook assíncrono (`Arq`) e API M2M para sistemas consumidores.
 - **Fábrica de Projetos ([`tools/scripts/prune_slices.py`](tools/scripts/prune_slices.py)):** Provisionamento de projetos derivados a partir do núcleo com poda cirúrgica de fatias opcionais e consolidação automática de baseline Alembic.
-- **Guardrails Determinísticos ([`tools/scripts/verify.py`](tools/scripts/verify.py)):** Pipeline unificado validando `sf audit-design`, integridade do catálogo UI, contrato OpenAPI 3.1 ([`apps/api/openapi.json`](apps/api/openapi.json)), `pytest` assíncrono, migrações SQL offline, `ruff`, `mypy`, `tsc --noEmit`, `eslint --max-warnings 0` e `vitest`.
+- **Guardrails Determinísticos ([`tools/scripts/verify.py`](tools/scripts/verify.py)):** Pipeline unificado validando `sf audit-design`, integridade do catálogo UI, contrato OpenAPI 3.1 (`apps/api/openapi.json`), `pytest` assíncrono, migrações SQL offline, `ruff`, `mypy`, `tsc --noEmit`, `eslint --max-warnings 0` e `vitest`.
 
 ---
 
@@ -72,7 +72,7 @@ bash docker/dev.sh up
 ```
 - **Aplicação Web local:** `http://localhost:5173` ([`apps/web/`](apps/web/))
 - **Manual do Desenvolvedor integrado (`App Docs`):** `http://localhost:5173/developers` ([`apps/api/src/slices/docs/`](apps/api/src/slices/docs/))
-- **Especificação OpenAPI 3.1:** `http://localhost:3012/api/v1/openapi.json` ([`apps/api/openapi.json`](apps/api/openapi.json))
+- **Especificação OpenAPI 3.1:** `http://localhost:3012/api/v1/openapi.json` (`apps/api/openapi.json`, gerado por `python3 tools/scripts/export_openapi.py`)
 - **Servidor MCP Nativo (JSON-RPC 2.0):** `http://localhost:3012/api/v1/mcp` ([`apps/api/src/slices/mcp/`](apps/api/src/slices/mcp/))
 - **SoftForge WhatsApp API:** `http://localhost:3012/api/wa/instance/status` ([`services/whatsapp-gateway/`](services/whatsapp-gateway/))
 
