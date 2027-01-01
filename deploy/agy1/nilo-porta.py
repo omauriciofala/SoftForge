@@ -7,13 +7,14 @@ e passa os outros pedidos à versão em uso, em ~/.local/lib/nilo. Assim, uma ve
   estado                      versão no ar e commit publicado
   publicar <commit> simular   mostra o que sairia, sem alterar nada
   publicar <commit>           publica a master do SoftForge, só se ela for exatamente esse commit
+  publicar-satelite <rdo|conversa> <commit> [simular]   publica só esse satélite, e só um merge feito por Maurício
   desativar <e-mail>          bloqueia o login de um cadastro, sem apagar
   reativar <e-mail>           desfaz
   executar-em <projeto> <servidor|nenhum>   indica o servidor de execução das tarefas de um projeto
   criar-nilo                  cria o usuário do Nilo no SoftForge, só com o Agêntico; a senha chega pela entrada padrão
   atualizar <commit>          troca este programa pelo da master, só se Maurício fez o merge daquele commit
 
-Publicar, desativar e indicar servidor dependem da ordem de Maurício em cada caso. Satélites não são publicados por aqui.
+Publicar, desativar e indicar servidor dependem da ordem de Maurício em cada caso.
 """
 import datetime, fcntl, json, os, pathlib, re, shlex, subprocess, sys, syslog, tempfile, time, urllib.request
 
@@ -25,6 +26,7 @@ REPO = "https://api.github.com/repos/omauriciofala/SoftForge"
 CHECKS = REPO + "/commits/{}/check-runs?per_page=100"
 CODIGO = "https://raw.githubusercontent.com/omauriciofala/SoftForge/{}/deploy/agy1/nilo-porta.py"
 MANTENEDOR = "omauriciofala"
+SATELITES = ("rdo", "conversa")
 EM_USO = pathlib.Path.home() / ".local/lib/nilo/nilo-porta.py"
 PASTA = pathlib.Path.home() / ".local/state/nilo"
 COMMIT = re.compile(r"[0-9a-f]{40}")
@@ -169,6 +171,26 @@ def recusa_da_master(commit):
     return None
 
 
+def no_github(caminho):
+    """Só leitura, com o gh que a publicação já usa neste servidor: os satélites são repositórios privados."""
+    return json.loads(saida("bash", "-lc", 'exec gh api "$0"', f"repos/{MANTENEDOR}/{caminho}"))
+
+
+def recusa_do_satelite(dominio, pasta, commit):
+    """A master dos satélites não é protegida: aqui o merge de Maurício é conferido, e não suposto."""
+    atual = saida("git", "-C", pasta, "ls-remote", "origin", "refs/heads/master").split()[0]
+    if atual != commit:
+        return f"RECUSADO: a master está em {atual}, e não no commit aprovado."
+    pedidos = [p["number"] for p in no_github(f"{dominio}/commits/{commit}/pulls") if p["merge_commit_sha"] == commit]
+    if len(pedidos) != 1 or (no_github(f"{dominio}/pulls/{pedidos[0]}").get("merged_by") or {}).get("login") != MANTENEDOR:
+        return "RECUSADO: esse commit não é um merge feito por Maurício."
+    # O RDO não tem testes no GitHub. Os dos satélites rodam de novo na publicação, antes de qualquer mudança.
+    testes = no_github(f"{dominio}/commits/{commit}/check-runs?per_page=100")["check_runs"]
+    if any(t["conclusion"] not in ("success", "skipped", "neutral") for t in testes):
+        return "RECUSADO: há teste da master que falhou ou ainda não terminou."
+    return None
+
+
 def atualizar(commit):
     if recusa := recusa_da_master(commit):
         print(recusa)
@@ -201,13 +223,27 @@ def publicar(commit, simular):
     if recusa := recusa_da_master(commit):
         print(recusa)
         return 3
+    return rodar_publicacao(PROD, commit, simular, [])
+
+
+def publicar_satelite(nome, commit, simular):
+    lista = json.loads(pathlib.Path(PROD, "deploy/satellites.json").read_text(encoding="utf-8"))["satellites"]
+    [satelite] = [s for s in lista if s["slug"] == nome]
+    if recusa := recusa_do_satelite(satelite["domain"], satelite["prod_path"], commit):
+        print(recusa)
+        return 3
+    return rodar_publicacao(satelite["prod_path"], commit, simular, [satelite])
+
+
+def rodar_publicacao(pasta, commit, simular, satelites):
+    """Roda o sf-atualiza-prod.sh. Sem satélites, publica só o SoftForge; com um, só ele."""
     trava = open(PASTA / "publicar.lock", "w")
     try:
         fcntl.flock(trava, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
         print("RECUSADO: já há uma publicação em andamento.")
         return 3
-    if not simular:
+    if not simular and not satelites:  # satélite é só tela: não muda o banco
         copia = PASTA / f"antes-de-publicar-{int(time.time())}.dump"
         with open(copia, "wb") as f:
             subprocess.run(["docker", "exec", POSTGRES, "sh", "-c", 'pg_dump -Fc -U "$POSTGRES_USER" "$POSTGRES_DB"'],
@@ -215,15 +251,16 @@ def publicar(commit, simular):
         for velha in sorted(PASTA.glob("antes-de-publicar-*.dump"))[:-3]:
             velha.unlink()
         print(f"Cópia do banco: {copia} ({copia.stat().st_size // 1024} KB)", flush=True)
-    vazio = PASTA / "sem-satelites.json"
-    vazio.write_text('{"satellites": []}')
+    manifesto = PASTA / "satelites-da-vez.json"
+    manifesto.write_text(json.dumps({"satellites": satelites}), encoding="utf-8")
     log = PASTA / f"publicar-{int(time.time())}.log"
     # O exec evita o ~/.bash_logout, que trocava o código de saída por 1 mesmo com sucesso.
     cmd = ["bash", "-lc", 'exec bash "$0" "$@"', f"{PROD}/scripts/sf-atualiza-prod.sh"] + (["--dry-run"] if simular else [])
+    ambiente = {**os.environ, "SATELLITES_MANIFEST": str(manifesto), "SF_ONLY_SATELLITES": "1" if satelites else "0"}
     # Sessão própria: se a conexão cair, a publicação termina assim mesmo, com a trava presa a ela.
     with open(log, "wb") as f:
         p = subprocess.Popen(cmd, stdout=f, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True,
-                             pass_fds=(trava.fileno(),), env={**os.environ, "SATELLITES_MANIFEST": str(vazio)})
+                             pass_fds=(trava.fileno(),), env=ambiente)
     with open(log, encoding="utf-8", errors="replace") as f:
         while True:
             fim = p.poll() is not None
@@ -232,7 +269,7 @@ def publicar(commit, simular):
                 break
             time.sleep(0.5)
     if p.returncode == 0 and not simular:
-        no_ar = saida("git", "-C", PROD, "rev-parse", "HEAD")
+        no_ar = saida("git", "-C", pasta, "rev-parse", "HEAD")
         if no_ar != commit:
             print(f"ATENÇÃO: a produção ficou em {no_ar}, e não no commit aprovado.")
             return 4
@@ -256,6 +293,10 @@ def main():
             acao = lambda: publicar(c, False)
         case ["publicar", c, "simular"] if COMMIT.fullmatch(c):
             acao = lambda: publicar(c, True)
+        case ["publicar-satelite", n, c] if n in SATELITES and COMMIT.fullmatch(c):
+            acao = lambda: publicar_satelite(n, c, False)
+        case ["publicar-satelite", n, c, "simular"] if n in SATELITES and COMMIT.fullmatch(c):
+            acao = lambda: publicar_satelite(n, c, True)
         case ["desativar" | "reativar" as a, e] if EMAIL.fullmatch(e):
             acao = lambda: na_api(CADASTRO, a, e)
         case ["executar-em", p, h] if PROJETO.fullmatch(p) and SERVIDOR.fullmatch(h):
@@ -266,7 +307,7 @@ def main():
             acao = lambda: atualizar(c)
         case _:
             registrar(f"NEGADO {pedido[:200]!r}")
-            print("NEGADO: esta chave só aceita estado, publicar, desativar, reativar, executar-em, criar-nilo e atualizar.")
+            print("NEGADO: esta chave só aceita estado, publicar, publicar-satelite, desativar, reativar, executar-em, criar-nilo e atualizar.")
             return 2
     registrar(f"PEDIDO {shlex.join(partes)}")
     try:

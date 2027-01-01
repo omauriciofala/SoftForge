@@ -700,9 +700,17 @@ if [[ "${ALLOW_DATA_RECREATE}" -eq 1 || "${FORCE_REBUILD}" -eq 1 ]]; then
   SF_HAS_DIFF=1
   SF_RUNTIME_CHANGED=1
 fi
+# Publicar só satélites: o que estiver pendente na master do Core não sai junto.
+SF_ONLY_SATELLITES="${SF_ONLY_SATELLITES:-0}"
+if [[ "${SF_ONLY_SATELLITES}" == "1" ]]; then
+  SF_HAS_DIFF=0
+  SF_RUNTIME_CHANGED=0
+fi
 
 echo "[2/4] Análise de diff por produto:"
-if [[ "${SF_HAS_DIFF}" -eq 1 ]]; then
+if [[ "${SF_ONLY_SATELLITES}" == "1" ]]; then
+  echo "      - ${DOMAIN}: fora desta publicação (só satélites; v${CURRENT_APP_VER} preservada)"
+elif [[ "${SF_HAS_DIFF}" -eq 1 ]]; then
   if [[ "${SF_RUNTIME_CHANGED}" -eq 1 ]]; then
     echo "      - ${DOMAIN}: ALTERAÇÕES DETECTADAS (tag-raiz ${ROOT_TAG} -> ${TARGET_PROMOTE_SHORT}, versão interna alvo ${TARGET_INTERNAL_VERSION}; runtime: build/restart + Alembic)"
   else
