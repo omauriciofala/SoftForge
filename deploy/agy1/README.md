@@ -181,6 +181,7 @@ Em caso de necessidade de retornar temporariamente ao Caddy em `prod`:
 
 - **Primeira instalação, por quem administra o servidor:** `sudo install -o root -g root -m 755 nilo-porta.py /usr/local/sbin/nilo-porta`. O `authorized_keys` traz a chave com `restrict,from="<ip>",command="/usr/local/sbin/nilo-porta"`.
 - **Depois disso:** `atualizar <commit>` troca as ações pela versão da `master`. Só aceita o commit de um merge feito pelo mantenedor, com `api` e `web` verdes, e testa a versão nova antes de trocar.
-- **`criar-nilo`:** cria só o usuário do Nilo, administrador restrito ao Agêntico. A senha entra pela entrada padrão e não vai para registro nem lista de processos. Não altera um usuário que já existe.
+- **`criar-nilo`:** cria só o usuário do Nilo, administrador restrito ao Agêntico sem o Console. A senha entra pela entrada padrão e não vai para registro nem lista de processos. Não altera um usuário que já existe.
+- **`acesso-nilo`:** põe a lista de módulos do usuário do Nilo igual à do programa (o Agêntico sem o Console). Não aceita argumentos e não muda papel, senha nem outro usuário. Recusa se o usuário não existir, não tiver exatamente uma participação ou for proprietário.
 - **`publicar-satelite <rdo|conversa> <commit>`:** publica só aquele satélite, sem levar o que estiver pendente na `master` do Core (`SF_ONLY_SATELLITES=1`). Como a `master` dos satélites não é protegida, confere pelo `gh` do servidor se o commit é um merge feito pelo mantenedor e se nenhum teste falhou. Com `simular` no fim, só mostra o que sairia.
 - **Desfazer:** apagar a linha da chave no `authorized_keys`.

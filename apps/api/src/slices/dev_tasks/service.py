@@ -72,6 +72,7 @@ from src.slices.terminal.service import (
     rollback_spawned_agent_session,
     spawn_agent_session_for_task,
 )
+from src.slices.workspaces.dependencies import module_access_restricted
 from src.slices.workspaces.models import (
     Workspace,
     WorkspaceMember,
@@ -2824,6 +2825,7 @@ async def execute_dev_task(
     user_email: str,
     dispatch_source: str = "UI (/ia/tarefas)",
     logged_in_operator: bool = False,
+    can_use_terminal: bool = True,
 ) -> DevTaskExecuteResponse:
     """Dispara sessão PTY limpa ou retomada para a tarefa, gravando marcador safety-gate e assumindo '4. Em Execução'."""
     task = await resolve_dev_task_by_ref(session, workspace_id, task_id)
@@ -2916,6 +2918,10 @@ async def execute_dev_task(
             prompt_preview=(task.execution_prompt_snapshot or "")[:500],
             execution_host=project_execution_host,
         )
+
+    # Daqui em diante a execução abre um terminal neste servidor.
+    if not can_use_terminal:
+        raise module_access_restricted()
 
     resolved_cwd = resolve_dev_cwd_for_task(
         task.domain_target,

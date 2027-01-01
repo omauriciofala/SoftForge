@@ -52,7 +52,7 @@ def ask(porta: ModuleType, monkeypatch: pytest.MonkeyPatch, command: str) -> int
 @pytest.mark.parametrize("command", [
     "", "ls /", "estado; id", "atualizar master", f"atualizar {COMMIT} extra", "executar-em softforge",
     "executar-em softforge 'a b'", "executar-em 'x;id' agy0", "executar-em --help agy0", "executar-em softforge -x",
-    "criar-nilo outro@exemplo.com", "publicar-satelite rdo", f"publicar-satelite carroz {COMMIT}",
+    "criar-nilo outro@exemplo.com", "acesso-nilo outro@exemplo.com", "acesso-nilo terminal", "publicar-satelite rdo", f"publicar-satelite carroz {COMMIT}",
     f"publicar-satelite ../rdo {COMMIT}", f"publicar-satelite rdo {COMMIT} agora", "publicar-satelite rdo master",
 ])
 def test_recusa_fora_da_lista(porta: ModuleType, monkeypatch: pytest.MonkeyPatch, command: str) -> None:
@@ -90,12 +90,24 @@ def test_criar_nilo_recusa_senha_fraca(porta: ModuleType, monkeypatch: pytest.Mo
     assert ask(porta, monkeypatch, "criar-nilo") == 3
 
 
-def test_modulos_do_nilo_sao_os_do_agentico(porta: ModuleType) -> None:
+def test_acesso_nilo_vai_sem_argumentos(porta: ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[tuple[str, ...]] = []
+    monkeypatch.setattr(porta, "na_api", lambda *args: calls.append(args) or 0)
+    assert ask(porta, monkeypatch, "acesso-nilo") == 0
+    assert calls == [(porta.ACESSO_DO_NILO,)]
+    for program in (porta.ACESSO_DO_NILO, porta.USUARIO_DO_NILO):
+        assert program.startswith(porta.DADOS_DO_NILO)
+        compile(program, "programa", "exec")
+
+
+def test_modulos_do_nilo_sao_os_do_agentico_sem_o_console(porta: ModuleType) -> None:
     source = (SCRIPT.parents[2] / "apps/web/src/features/workspaces/accessScope.ts").read_text()
     block = re.search(r"AGENTICO_MODULES = \[(.*?)\]", source, re.DOTALL)
     mine = re.search(r"MODULOS = \[(.*?)\]", porta.USUARIO_DO_NILO, re.DOTALL)
     assert block and mine
-    assert re.findall(r'"([^"]+)"', mine[1]) == re.findall(r'"([^"]+)"', block[1])
+    agentico = re.findall(r'"([^"]+)"', block[1])
+    assert "terminal" in agentico
+    assert re.findall(r'"([^"]+)"', mine[1]) == [m for m in agentico if m != "terminal"]
 
 
 def test_atualiza_com_merge_do_mantenedor(porta: ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:

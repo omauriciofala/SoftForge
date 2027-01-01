@@ -100,7 +100,11 @@ from src.slices.dev_tasks.whatsapp_channel import (
     update_whatsapp_group,
 )
 from src.slices.webhooks.service import trigger_webhook_event
-from src.slices.workspaces.dependencies import require_workspace_role
+from src.slices.workspaces.dependencies import (
+    member_can_use_module,
+    module_access_restricted,
+    require_workspace_role,
+)
 from src.slices.workspaces.models import WorkspaceMember, WorkspaceRole
 
 router = APIRouter(prefix="/workspaces/{workspace_id}/dev-tasks", tags=["Tarefas de Desenvolvimento (DevTasks)"])
@@ -483,7 +487,8 @@ async def start_interview_terminal(
     session: Annotated[AsyncSession, Depends(get_db)],
     request: Request,
 ) -> DevTaskInterviewTerminalResponse:
-    _ = membership
+    if not member_can_use_module(membership, "terminal"):
+        raise module_access_restricted()
     result = await start_interview_terminal_session(
         session=session,
         workspace_id=workspace_id,
@@ -708,7 +713,6 @@ async def execute(
     session: Annotated[AsyncSession, Depends(get_db)],
     request: Request,
 ) -> DevTaskExecuteResponse:
-    _ = membership
     result = await execute_dev_task(
         session=session,
         workspace_id=workspace_id,
@@ -717,6 +721,7 @@ async def execute(
         user_id=current_user.id,
         user_email=current_user.email,
         logged_in_operator=True,
+        can_use_terminal=member_can_use_module(membership, "terminal"),
     )
     await log_audit_event(
         action="dev_task.executed",
@@ -778,7 +783,8 @@ async def resume_conversation(
     request: Request,
     req: Annotated[DevTaskResumeConversationRequest | None, Body()] = None,
 ) -> DevTaskResumeConversationResponse:
-    _ = membership
+    if not member_can_use_module(membership, "terminal"):
+        raise module_access_restricted()
     result = await resume_dev_task_conversation(
         session=session,
         workspace_id=workspace_id,

@@ -1175,3 +1175,56 @@ async def test_pty_bridge_binary_availability_and_enforcement(
 
 
 
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("role", "modules", "allowed"),
+    [
+        ("admin", ["dev-tasks"], False),
+        ("admin", ["dev-tasks", "terminal"], True),
+        ("admin", None, True),
+        ("owner", ["dev-tasks"], True),
+    ],
+)
+async def test_terminal_websocket_respects_module_list(
+    db_session: AsyncSession,
+    test_workspace: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+    role: str,
+    modules: list[str] | None,
+    allowed: bool,
+) -> None:
+    from unittest.mock import AsyncMock
+
+    from sqlalchemy import select
+
+    from src.core.security import create_access_token
+    from src.slices.terminal import router as terminal_router
+    from src.slices.workspaces.models import WorkspaceMember, WorkspaceRole
+
+    ws_id = uuid.UUID(test_workspace["id"])
+    member = (
+        await db_session.execute(select(WorkspaceMember).where(WorkspaceMember.workspace_id == ws_id))
+    ).scalar_one()
+    member.role = WorkspaceRole(role)
+    member.allowed_modules = modules
+    await db_session.commit()
+
+    stream = AsyncMock()
+    monkeypatch.setattr(terminal_router, "stream_terminal_websocket", stream)
+    websocket = AsyncMock()
+    await terminal_router.terminal_websocket_endpoint(
+        websocket=websocket,
+        workspace_id=ws_id,
+        session_id="sid",
+        session=db_session,
+        token=create_access_token({"sub": str(member.user_id)}),
+        cols=None,
+        rows=None,
+    )
+
+    assert websocket.accept.await_count == int(allowed)
+    assert stream.await_count == int(allowed)
+    if not allowed:
+        websocket.close.assert_awaited_once_with(code=1008)

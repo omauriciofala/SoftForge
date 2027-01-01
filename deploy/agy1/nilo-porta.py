@@ -11,7 +11,8 @@ e passa os outros pedidos à versão em uso, em ~/.local/lib/nilo. Assim, uma ve
   desativar <e-mail>          bloqueia o login de um cadastro, sem apagar
   reativar <e-mail>           desfaz
   executar-em <projeto> <servidor|nenhum>   indica o servidor de execução das tarefas de um projeto
-  criar-nilo                  cria o usuário do Nilo no SoftForge, só com o Agêntico; a senha chega pela entrada padrão
+  criar-nilo                  cria o usuário do Nilo no SoftForge, só com o Agêntico sem o Console; a senha chega pela entrada padrão
+  acesso-nilo                 põe os módulos do usuário do Nilo iguais à lista daqui, e não mexe em mais nada
   atualizar <commit>          troca este programa pelo da master, só se Maurício fez o merge daquele commit
 
 Publicar, desativar e indicar servidor dependem da ordem de Maurício em cada caso.
@@ -94,8 +95,15 @@ print(r)
 sys.exit(3 if r.startswith("RECUSADO") else 0)
 '''
 
+# O usuário do Nilo é fixo: os dois programas abaixo só alcançam este.
+DADOS_DO_NILO = r'''
+EMAIL = "nilo@redepronta.com"
+# O Agêntico sem o Console: AGENTICO_MODULES (apps/web/src/features/workspaces/accessScope.ts) menos "terminal".
+MODULOS = ["dev-tasks", "solicitations", "projects", "ai-assistants", "ai-prompts", "ai-providers", "ai-chat", "skills", "knowledge", "mcp"]
+'''
+
 # Só cria este usuário, com papel e módulos fixos. A senha chega pelo ambiente, para não aparecer em lista de processos.
-USUARIO_DO_NILO = r'''
+USUARIO_DO_NILO = DADOS_DO_NILO + r'''
 import asyncio, os, sys
 from sqlalchemy import text
 from src.core.database import AsyncSessionLocal
@@ -103,9 +111,6 @@ from src.core.discovery import iter_slice_modules
 list(iter_slice_modules("models"))
 from src.slices.workspaces.schemas import AddMemberRequest
 from src.slices.workspaces.service import add_workspace_member
-EMAIL = "nilo@redepronta.com"
-# A mesma lista de AGENTICO_MODULES, em apps/web/src/features/workspaces/accessScope.ts.
-MODULOS = ["dev-tasks", "solicitations", "projects", "ai-assistants", "ai-prompts", "ai-providers", "ai-chat", "skills", "knowledge", "mcp", "terminal"]
 async def main():
     async with AsyncSessionLocal() as s:
         if await s.scalar(text("select 1 from users where lower(email) = :e"), {"e": EMAIL}):
@@ -118,6 +123,33 @@ async def main():
         await s.execute(text("insert into audit_logs (id, workspace_id, action, resource_type, resource_id, user_email, user_agent, created_at, updated_at) values (gen_random_uuid(), :w, 'member.added', 'workspace_member', :r, 'nilo@agy0', 'nilo-porta', now(), now())"), {"w": empresas[0], "r": str(m.user_id)})
         await s.commit()
         return f"FEITO: usuário {EMAIL} criado, administrador só do Agêntico."
+r = asyncio.run(main())
+print(r)
+sys.exit(3 if r.startswith("RECUSADO") else 0)
+'''
+
+# Só troca a lista de módulos desse usuário. Papel, senha e os outros usuários ficam como estão.
+ACESSO_DO_NILO = DADOS_DO_NILO + r'''
+import asyncio, json, sys
+from sqlalchemy import text
+from src.core.database import AsyncSessionLocal
+async def main():
+    async with AsyncSessionLocal() as s:
+        u = (await s.execute(text("select id from users where lower(email) = :e for update"), {"e": EMAIL})).all()
+        if len(u) != 1:
+            return "RECUSADO: " + ("o usuário do Nilo não existe." if not u else "há mais de um cadastro com o e-mail do Nilo.")
+        achados = (await s.execute(text("select id, workspace_id, user_id, role, cast(allowed_modules as text) as modulos from workspace_members where user_id = :i for update"), {"i": u[0].id})).all()
+        if len(achados) != 1:
+            return f"RECUSADO: o usuário do Nilo deveria ter uma única participação, e tem {len(achados)}."
+        m = achados[0]
+        if m.role.lower() == "owner" or await s.scalar(text("select count(*) from workspaces where owner_id = :i"), {"i": u[0].id}):
+            return "RECUSADO: o usuário do Nilo é proprietário."
+        if json.loads(m.modulos or "null") == MODULOS:
+            return "NADA A FAZER: o acesso do Nilo já é esse."
+        await s.execute(text("update workspace_members set allowed_modules = cast(:m as json), updated_at = now() where id = :i"), {"m": json.dumps(MODULOS), "i": m.id})
+        await s.execute(text("insert into audit_logs (id, workspace_id, action, resource_type, resource_id, user_email, user_agent, created_at, updated_at) values (gen_random_uuid(), :w, 'member.modules', 'workspace_member', :r, 'nilo@agy0', 'nilo-porta', now(), now())"), {"w": m.workspace_id, "r": str(m.user_id)})
+        await s.commit()
+        return "FEITO: módulos do Nilo atualizados: " + ", ".join(MODULOS) + "."
 r = asyncio.run(main())
 print(r)
 sys.exit(3 if r.startswith("RECUSADO") else 0)
@@ -303,11 +335,13 @@ def main():
             acao = lambda: na_api(SERVIDOR_DO_PROJETO, p, h)
         case ["criar-nilo"]:
             acao = criar_nilo
+        case ["acesso-nilo"]:
+            acao = lambda: na_api(ACESSO_DO_NILO)
         case ["atualizar", c] if COMMIT.fullmatch(c):
             acao = lambda: atualizar(c)
         case _:
             registrar(f"NEGADO {pedido[:200]!r}")
-            print("NEGADO: esta chave só aceita estado, publicar, publicar-satelite, desativar, reativar, executar-em, criar-nilo e atualizar.")
+            print("NEGADO: esta chave só aceita estado, publicar, publicar-satelite, desativar, reativar, executar-em, criar-nilo, acesso-nilo e atualizar.")
             return 2
     registrar(f"PEDIDO {shlex.join(partes)}")
     try:
