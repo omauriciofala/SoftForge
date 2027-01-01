@@ -46,7 +46,10 @@ from src.slices.terminal.service import (
     update_terminal_agent_settings,
     update_terminal_snippet,
 )
-from src.slices.workspaces.dependencies import require_workspace_role
+from src.slices.workspaces.dependencies import (
+    member_can_use_module,
+    require_workspace_role,
+)
 from src.slices.workspaces.models import WorkspaceMember, WorkspaceRole
 
 router = APIRouter(
@@ -331,7 +334,7 @@ async def terminal_websocket_endpoint(
     )
     result = await session.execute(stmt)
     member = result.scalar_one_or_none()
-    if not member:
+    if not member or not member_can_use_module(member, "terminal"):
         await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
         return
 

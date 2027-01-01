@@ -30,6 +30,20 @@ def normalize_allowed_modules(modules: list[str] | None) -> list[str] | None:
     return cleaned or None
 
 
+def member_can_use_module(member: WorkspaceMember, module: str) -> bool:
+    """Proprietário e lista vazia/nula têm acesso completo; os demais, só aos módulos da lista."""
+    allowed = normalize_allowed_modules(member.allowed_modules)
+    return member.role == WorkspaceRole.OWNER or allowed is None or module in allowed
+
+
+def module_access_restricted() -> AppException:
+    return AppException(
+        message="Acesso restrito aos módulos autorizados neste workspace.",
+        status_code=status.HTTP_403_FORBIDDEN,
+        code="MODULE_ACCESS_RESTRICTED",
+    )
+
+
 def require_workspace_role(
     min_role: WorkspaceRole = WorkspaceRole.VIEWER,
 ) -> Callable[..., object]:
@@ -79,11 +93,7 @@ def require_workspace_role(
             if not is_workspace_root_read:
                 module_segment = clean_suffix.split("/", 1)[0].lower() if clean_suffix else ""
                 if module_segment not in allowed_modules:
-                    raise AppException(
-                        message="Acesso restrito aos módulos autorizados neste workspace.",
-                        status_code=status.HTTP_403_FORBIDDEN,
-                        code="MODULE_ACCESS_RESTRICTED",
-                    )
+                    raise module_access_restricted()
 
         if member.role != WorkspaceRole.OWNER:
             try:

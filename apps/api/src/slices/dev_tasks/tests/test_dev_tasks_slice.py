@@ -13,6 +13,7 @@ from src.core.errors import AppException
 from src.slices.auth.models import User
 from src.slices.dev_tasks.mcp import handle_tool_call
 from src.slices.dev_tasks.models import TASK_CODE_RE
+from src.slices.projects.models import Project
 from src.slices.workspaces.models import WorkspaceMember, WorkspaceRole
 
 
@@ -4347,3 +4348,82 @@ async def test_carroz_operational_task_auto_dispatch_allows_empty_target_files_a
 
 
 
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("role", "modules", "allowed"),
+    [
+        (WorkspaceRole.ADMIN, ["dev-tasks", "projects"], False),
+        (WorkspaceRole.ADMIN, ["dev-tasks", "projects", "terminal"], True),
+        (WorkspaceRole.ADMIN, None, True),
+        (WorkspaceRole.OWNER, ["dev-tasks", "projects"], True),
+    ],
+)
+async def test_module_list_applies_to_terminal_actions(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+    role: WorkspaceRole,
+    modules: list[str] | None,
+    allowed: bool,
+) -> None:
+    async def fake_bridge_rpc(payload: dict[str, object], **_: object) -> dict[str, object]:
+        # Ponte indisponível: quem passa pela lista de módulos para aqui, sem abrir terminal.
+        raise AppException(message="ponte de teste", status_code=503)
+
+    monkeypatch.setattr(terminal_service, "_bridge_rpc", fake_bridge_rpc)
+    headers, workspace_id = await _setup_workspace(client, "modules@softforge.com", "Módulos")
+    await _create_dev_project(client, workspace_id, headers)
+    task = await _create_planned_root_task(client, workspace_id, headers, title="Local")
+    interview = await _create_planned_root_task(client, workspace_id, headers, title="Entrevista")
+    base = f"/api/v1/workspaces/{workspace_id}"
+    reopened = await client.post(
+        f"{base}/dev-tasks/{interview['id']}/reopen-interview", json={"reason": "Entrevista"}, headers=headers
+    )
+    assert reopened.status_code == 200, reopened.text
+
+    remote_project = await client.post(
+        f"{base}/projects",
+        json={"name": "Remoto", "slug": "remoto", "kind": "product", "domain": "r.exemplo.com"},
+        headers=headers,
+    )
+    assert remote_project.status_code == 201, remote_project.text
+    project = await db_session.get(Project, uuid.UUID(remote_project.json()["id"]))
+    assert project
+    project.execution_host = "agy0"
+    member = (
+        await db_session.execute(
+            select(WorkspaceMember).where(WorkspaceMember.workspace_id == uuid.UUID(workspace_id))
+        )
+    ).scalar_one()
+    member.role = role
+    member.allowed_modules = modules
+    await db_session.commit()
+    remote = await _create_planned_root_task(
+        client, workspace_id, headers, title="Remota", project_id=str(project.id)
+    )
+
+    url = f"{base}/dev-tasks/{task['id']}"
+    before = (await client.get(url, headers=headers)).json()
+    calls = [
+        (f"{url}/execute", {"agent_profile": "agy"}),
+        (f"{base}/dev-tasks/{interview['id']}/interview/terminal", {"agent_profile": "agy"}),
+        # Sem conversa salva: quem tem acesso recebe 400, quem não tem para antes.
+        (f"{url}/resume-conversation", {}),
+    ]
+    for path, body in calls:
+        res = await client.post(path, json=body, headers=headers)
+        if allowed:
+            assert res.status_code != 403, res.text
+        else:
+            assert res.status_code == 403, res.text
+            assert "MODULE_ACCESS_RESTRICTED" in res.text
+    if not allowed:
+        assert (await client.get(url, headers=headers)).json() == before
+
+    queued = await client.post(
+        f"{base}/dev-tasks/{remote['id']}/execute", json={"agent_profile": "claude"}, headers=headers
+    )
+    assert queued.status_code == 200, queued.text
+    assert queued.json()["execution_host"] == "agy0"
