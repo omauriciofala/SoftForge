@@ -2,7 +2,7 @@ import type { Workspace } from "./WorkspaceContext";
 
 /**
  * Trechos da API (`/workspaces/{id}/<trecho>`) que o app Agêntico usa. O servidor recusa os demais
- * para quem tem `allowed_modules`. Chaves de API e Configurações de módulos ficam de fora.
+ * para quem tem `allowed_modules`. Console, Chaves de API e Configurações de módulos ficam de fora.
  */
 export const AGENTICO_MODULES = [
   "dev-tasks",
@@ -15,7 +15,6 @@ export const AGENTICO_MODULES = [
   "skills",
   "knowledge",
   "mcp",
-  "terminal",
 ];
 
 /** `custom` é uma lista montada fora da tela de Usuários, como a dos Legendários. */
@@ -47,4 +46,15 @@ const AGENTICO_SCOPE_APPS = new Set(["agentico", "home", "conta"]);
 export function canOpenApp(appId: string | undefined, workspace: AccessSubject | null): boolean {
   if (!workspace || getAccessScope(workspace) !== "agentico") return true;
   return AGENTICO_SCOPE_APPS.has(appId ?? "core");
+}
+
+/** Dentro do Agêntico, o Console e as telas dele só aparecem para quem tem o módulo `terminal`. */
+export function canOpenFeature(
+  feature: { id: string; appId?: string },
+  workspace: AccessSubject | null
+): boolean {
+  if (!canOpenApp(feature.appId, workspace)) return false;
+  if (!workspace || getAccessScope(workspace) !== "agentico") return true;
+  const isConsole = feature.id === "terminal" || feature.id.startsWith("terminal_");
+  return !isConsole || Boolean(workspace.allowed_modules?.includes("terminal"));
 }

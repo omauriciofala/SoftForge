@@ -100,14 +100,14 @@ def test_acesso_nilo_vai_sem_argumentos(porta: ModuleType, monkeypatch: pytest.M
         compile(program, "programa", "exec")
 
 
-def test_modulos_do_nilo_sao_os_do_agentico_sem_o_console(porta: ModuleType) -> None:
+def test_modulos_do_nilo_sao_os_do_perfil_agentico(porta: ModuleType) -> None:
     source = (SCRIPT.parents[2] / "apps/web/src/features/workspaces/accessScope.ts").read_text()
     block = re.search(r"AGENTICO_MODULES = \[(.*?)\]", source, re.DOTALL)
     mine = re.search(r"MODULOS = \[(.*?)\]", porta.USUARIO_DO_NILO, re.DOTALL)
     assert block and mine
     agentico = re.findall(r'"([^"]+)"', block[1])
-    assert "terminal" in agentico
-    assert re.findall(r'"([^"]+)"', mine[1]) == [m for m in agentico if m != "terminal"]
+    assert "terminal" not in agentico
+    assert re.findall(r'"([^"]+)"', mine[1]) == agentico
 
 
 def test_atualiza_com_merge_do_mantenedor(porta: ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
