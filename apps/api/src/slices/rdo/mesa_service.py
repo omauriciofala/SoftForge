@@ -25,6 +25,7 @@ from src.slices.rdo.calc_service import (
     evidencia_media_urls,
     normalizar_codigo_elemento_mesa_canonico,
     normalizar_data_iso_estrita,
+    obter_mapa_fusoes_unicas_obra,
 )
 from src.slices.rdo.midia_nuvem import carregar_tiers_evidencias
 from src.slices.rdo.models import (
@@ -2465,6 +2466,12 @@ async def _coletar_contexto_distribuicao_servicos(
         normalizar_codigo_elemento_mesa_canonico(c) for (c,) in reprovados_rows if c
     }
 
+    # Mesma contagem do total do dia: as fusões pertencem ao elemento e valem uma única vez,
+    # no primeiro dia com foto aceita (elemento recusado que volta conta no dia das fotos novas).
+    fusoes_por_elemento: dict[str, dict[str, Any]] = (
+        await obter_mapa_fusoes_unicas_obra(session, obra.id)
+    )["por_elemento"]
+
     trechos_rows = (
         await session.execute(
             select(
@@ -2504,7 +2511,7 @@ async def _coletar_contexto_distribuicao_servicos(
     )
     prestadores_obra_ids: set[uuid.UUID] = set()
 
-    for rd_id, _, sec_raw, lote_raw, bob_raw, caixa_raw, qtd_raw, pid in trechos_rows:
+    for rd_id, dt_rd, sec_raw, lote_raw, bob_raw, caixa_raw, qtd_raw, pid in trechos_rows:
         sec = (sec_raw or "lancamento").strip().lower()
         if sec == "lancamento":
             qtd_f = float(qtd_raw or 0.0)
@@ -2526,7 +2533,11 @@ async def _coletar_contexto_distribuicao_servicos(
                 prestadores_fusao_por_dia[rd_id].add(pid)
                 prestadores_obra_ids.add(pid)
                 if float(qtd_raw or 0.0) > 0:
-                    trechos_fusao_qtd_por_dia_prest[(rd_id, "1.1")][pid] += float(qtd_raw or 0.0)
+                    dia_cx = (fusoes_por_elemento.get(cx_norm) or {}).get("primeiro_dia")
+                    conta = not dia_cx or dia_cx == normalizar_data_iso_curta(dt_rd)
+                    trechos_fusao_qtd_por_dia_prest[(rd_id, "1.1")][pid] += (
+                        float(qtd_raw or 0.0) if conta else 0.0
+                    )
             sub_t = classificar_subtipo_ceo(cx_norm)
             if sub_t in ("CEOSP", "CEOLR"):
                 trechos_ceo_keys_por_dia[rd_id][sub_t].add(cx_norm)
@@ -2616,8 +2627,14 @@ async def _coletar_contexto_distribuicao_servicos(
             produzido = []
             if area in ("CTO", "CEO"):
                 produzido.append(("1.4" if area == "CTO" else "1.2", 1.0))
-            if ev.qtd_fusoes and int(ev.qtd_fusoes) > 0:
-                produzido.append(("1.1", float(ev.qtd_fusoes)))
+            fusoes = float(ev.qtd_fusoes or 0)
+            info_el = fusoes_por_elemento.get(cod_c) if cod_c else None
+            if info_el:
+                fusoes = float(info_el["qtd_fusoes"] or 0)
+            if fusoes > 0:
+                if info_el and info_el["primeiro_dia"] != dt_m:
+                    fusoes = 0.0  # já contada no dia em que a caixa entrou
+                produzido.append(("1.1", fusoes))
             for lpu_f, qtd_f in produzido:
                 elementos = ev_elementos_por_data_prest[(dt_m, pid)][("fusao", lpu_f)]
                 novo = bool(cod_c) and cod_c not in elementos
