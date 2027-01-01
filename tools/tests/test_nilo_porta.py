@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import io
+import json
 import re
 from pathlib import Path
 from types import ModuleType
@@ -51,7 +52,8 @@ def ask(porta: ModuleType, monkeypatch: pytest.MonkeyPatch, command: str) -> int
 @pytest.mark.parametrize("command", [
     "", "ls /", "estado; id", "atualizar master", f"atualizar {COMMIT} extra", "executar-em softforge",
     "executar-em softforge 'a b'", "executar-em 'x;id' agy0", "executar-em --help agy0", "executar-em softforge -x",
-    "criar-nilo outro@exemplo.com",
+    "criar-nilo outro@exemplo.com", "publicar-satelite rdo", f"publicar-satelite carroz {COMMIT}",
+    f"publicar-satelite ../rdo {COMMIT}", f"publicar-satelite rdo {COMMIT} agora", "publicar-satelite rdo master",
 ])
 def test_recusa_fora_da_lista(porta: ModuleType, monkeypatch: pytest.MonkeyPatch, command: str) -> None:
     monkeypatch.setattr(porta, "na_api", lambda *_: pytest.fail("não podia executar"))
@@ -126,3 +128,80 @@ def test_copia_fixa_passa_o_pedido_a_versao_em_uso(porta: ModuleType, monkeypatc
     monkeypatch.setattr(porta.os, "execv", execv)
     with pytest.raises(SystemExit, match="nilo-porta.py"):
         ask(porta, monkeypatch, "estado")
+
+
+def satellite(porta: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, *, master: str = COMMIT,
+              checks: tuple[str | None, ...] = (), merged_by: str = "omauriciofala", merge_sha: str = COMMIT,
+              live: str = COMMIT) -> list[dict[str, Any]]:
+    """Produção falsa: o script de publicação só registra o que recebeu."""
+    prod = tmp_path / "prod"
+    (prod / "deploy").mkdir(parents=True)
+    (prod / "deploy/satellites.json").write_text(json.dumps({"satellites": [
+        {"slug": slug, "domain": f"{slug}.exemplo.com", "prod_path": f"/www/{slug}"} for slug in ("carroz", "rdo", "conversa")]}))
+    runs: list[dict[str, Any]] = []
+
+    def saida(*cmd: str) -> str:
+        if cmd[0] == "git":
+            assert cmd[2] == "/www/rdo"
+            return f"{master}\trefs/heads/master" if "ls-remote" in cmd else live
+        path = cmd[-1]
+        assert path.startswith("repos/omauriciofala/rdo.exemplo.com/")
+        if "check-runs" in path:
+            return json.dumps({"check_runs": [{"name": "web", "conclusion": c} for c in checks]})
+        if path.endswith(f"/commits/{COMMIT}/pulls"):
+            return json.dumps([{"number": 2, "merge_commit_sha": merge_sha}])
+        assert path.endswith("/pulls/2")
+        return json.dumps({"merged_by": {"login": merged_by}})
+
+    class Popen:
+        returncode = 0
+
+        def __init__(self, cmd: list[str], **kwargs: Any) -> None:
+            manifest = json.loads(Path(kwargs["env"]["SATELLITES_MANIFEST"]).read_text())
+            runs.append({"cmd": cmd, "only": kwargs["env"]["SF_ONLY_SATELLITES"], "slugs": [s["slug"] for s in manifest["satellites"]]})
+
+        def poll(self) -> int:
+            return 0
+
+    monkeypatch.setattr(porta, "PROD", str(prod))
+    monkeypatch.setattr(porta, "saida", saida)
+    monkeypatch.setattr(porta.subprocess, "Popen", Popen)
+    monkeypatch.setattr(porta.subprocess, "run", lambda *_, **__: pytest.fail("satélite não mexe no banco"))
+    return runs
+
+
+@pytest.mark.parametrize("checks", [(), ("success",), ("success", "skipped")])
+def test_publica_so_o_satelite_pedido(porta: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, checks: tuple[str, ...]) -> None:
+    runs = satellite(porta, monkeypatch, tmp_path, checks=checks)
+    assert ask(porta, monkeypatch, f"publicar-satelite rdo {COMMIT}") == 0
+    [run] = runs
+    assert (run["only"], run["slugs"]) == ("1", ["rdo"])
+    assert "--dry-run" not in run["cmd"]
+
+
+def test_simular_satelite_nao_altera(porta: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    runs = satellite(porta, monkeypatch, tmp_path, live="b" * 40)
+    assert ask(porta, monkeypatch, f"publicar-satelite rdo {COMMIT} simular") == 0
+    assert runs[0]["cmd"][-1] == "--dry-run"
+
+
+@pytest.mark.parametrize("change", [
+    {"master": "b" * 40}, {"merged_by": "claudio-dev-sf[bot]"}, {"merge_sha": "b" * 40},
+    {"checks": ("failure",)}, {"checks": ("success", None)},
+])
+def test_nao_publica_satelite_sem_aprovacao(porta: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, change: dict[str, Any]) -> None:
+    runs = satellite(porta, monkeypatch, tmp_path, **change)
+    assert ask(porta, monkeypatch, f"publicar-satelite rdo {COMMIT}") == 3
+    assert runs == []
+
+
+def test_avisa_se_o_satelite_ficou_em_outro_commit(porta: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    satellite(porta, monkeypatch, tmp_path, live="b" * 40)
+    assert ask(porta, monkeypatch, f"publicar-satelite rdo {COMMIT}") == 4
+
+
+def test_publicar_o_core_continua_sem_satelites(porta: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    runs = satellite(porta, monkeypatch, tmp_path)
+    monkeypatch.setattr(porta, "recusa_da_master", lambda _: None)
+    assert ask(porta, monkeypatch, f"publicar {COMMIT} simular") == 0
+    assert (runs[0]["only"], runs[0]["slugs"]) == ("0", [])
