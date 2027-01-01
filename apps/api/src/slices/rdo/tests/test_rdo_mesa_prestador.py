@@ -9,6 +9,7 @@ from sqlalchemy import select
 from src.slices.rdo.mesa_service import (
     calcular_relatorio_financeiro_mesa,
     garantir_elemento_mesa_e_fusoes,
+    listar_pendencias_mesa,
     listar_servicos_executados_mesa,
     reprovar_elemento_mesa,
 )
@@ -201,3 +202,104 @@ async def test_recusado_sai_e_volta_no_dia_das_fotos_novas(cen: Cenario) -> None
     assert await fusoes_de(a, DIA) == 0
     assert await fusoes_de(a, DIA_2) == 4
     assert await fusoes_de(b, DIA_2) == 4
+
+
+async def _dois_prestadores(cen: Cenario, **filtros: Any) -> list[dict[str, Any]]:  # noqa: F811
+    r = await listar_pendencias_mesa(
+        cen.session, cen.ws.id, cen.obra.id, tipo_pendencia="DOIS_PRESTADORES", **filtros
+    )
+    itens: list[dict[str, Any]] = r["itens"]
+    return itens
+
+
+async def test_dois_prestadores_no_mesmo_dia_vira_pendencia_ate_corrigir(
+    cen: Cenario,  # noqa: F811
+) -> None:
+    a, b = await _preparar(cen, ctos=3, fusoes=12)
+    await _cto(cen, a, f"{CAIXA}1", 4)
+    await _cto(cen, b, f"{CAIXA}2", 4)
+    await _cto(cen, a, f"{CAIXA}3", 4)
+    errada = await _cto(cen, b, f"{CAIXA}3", 4)
+
+    assert await _totais(cen, a) == {"1.4": 1, "1.1": 4}
+    assert await _totais(cen, b) == {"1.4": 1, "1.1": 4}
+    assert await _totais(cen, "__sem_prestador__") == {"1.4": 1, "1.1": 4}
+    assert await _totais(cen, None) == {"1.4": 3, "1.1": 12}
+
+    (pendencia,) = await _dois_prestadores(cen)
+    assert pendencia["codigo"] == f"{CAIXA}3"
+    assert pendencia["status_pendencia"] == "aberta"
+    assert pendencia["dias_afetados"] == [DIA]
+    assert set(pendencia["prestador_ids"]) == {a, b}
+    assert len(await _dois_prestadores(cen, prestador_id=str(a))) == 1
+    assert await _dois_prestadores(cen, prestador_id="__sem_prestador__") == []
+    assert await _dois_prestadores(cen, status="RESOLVIDAS") == []
+
+    errada.prestador_profile_id = a
+    await cen.session.commit()
+    assert await _dois_prestadores(cen) == []
+    assert await _totais(cen, a) == {"1.4": 2, "1.1": 8}
+    assert await _totais(cen, "__sem_prestador__") == {}
+
+
+async def test_dois_prestadores_com_trechos_nao_passa_producao_a_outro(
+    cen: Cenario,  # noqa: F811
+) -> None:
+    a, b = await _preparar(cen, ctos=2, fusoes=8)
+    diario = (
+        await cen.session.execute(select(RdoDiario).where(RdoDiario.obra_id == cen.obra.id))
+    ).scalar_one()
+    await _cto(cen, a, f"{CAIXA}1", 4)
+    await _cto(cen, a, f"{CAIXA}2", 4)
+    await _cto(cen, b, f"{CAIXA}2", 4)
+    for n in (1, 2):
+        cen.session.add(
+            RdoTrecho(
+                workspace_id=cen.ws.id,
+                rdo_diario_id=diario.id,
+                secao="fusao",
+                caixa=f"{CAIXA}{n}",
+                quantidade=4,
+                prestador_profile_id=a,
+            )
+        )
+    await cen.session.commit()
+
+    assert await _totais(cen, a) == {"1.4": 1, "1.1": 4}
+    assert await _totais(cen, b) == {}
+    assert await _totais(cen, "__sem_prestador__") == {"1.4": 1, "1.1": 4}
+
+
+async def test_prestadores_em_dias_diferentes_so_avisa(cen: Cenario) -> None:  # noqa: F811
+    a, b = await _preparar(cen, ctos=1, fusoes=4)
+    await _cto(cen, a, f"{CAIXA}1", 4)
+    await _cto(cen, b, f"{CAIXA}1", 4, DIA_2)
+
+    (pendencia,) = await _dois_prestadores(cen)
+    assert pendencia["dias_afetados"] == [DIA, DIA_2]
+    assert await _totais(cen, a) == {"1.4": 1, "1.1": 4}
+
+
+async def test_caixa_recusada_sai_de_dois_prestadores(cen: Cenario) -> None:  # noqa: F811
+    a, b = await _preparar(cen, ctos=1, fusoes=4)
+    await _cto(cen, a, f"{CAIXA}1", 4)
+    foto = await _cto(cen, b, f"{CAIXA}1", 4)
+    await garantir_elemento_mesa_e_fusoes(
+        cen.session,
+        cen.ws.id,
+        cen.obra.id,
+        f"{CAIXA}1",
+        qtd_fusoes=4,
+        data_foto=foto.data_msg,
+        foto_obj=foto,
+    )
+    assert len(await _dois_prestadores(cen)) == 1
+    elemento = (
+        await cen.session.execute(
+            select(RdoProjetoElemento).where(RdoProjetoElemento.obra_id == cen.obra.id)
+        )
+    ).scalar_one()
+    await reprovar_elemento_mesa(
+        cen.session, cen.ws.id, cen.obra.id, elemento.id, motivo="Foto ruim"
+    )
+    assert await _dois_prestadores(cen) == []

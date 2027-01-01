@@ -84,7 +84,11 @@ LABELS_TIPO_PENDENCIA_MESA: dict[str, str] = {
     "FINANCEIRO": "Pendência Financeira",
     "MATERIAL": "Falta de Material",
     "SEM_EVIDENCIA": "Sem Evidência Fotográfica",
+    "DOIS_PRESTADORES": "Dois Prestadores",
 }
+
+# Pendência calculada pelas fotos: aparece e some sozinha, sem recusar o elemento.
+PENDENCIA_DOIS_PRESTADORES = "DOIS_PRESTADORES"
 
 _HORA_MSG_RE = re.compile(r"\(\d{1,2}:\d{2}\)")
 _EXTENSAO_ARQ_RE = re.compile(r"\.(JPG|JPEG|PNG|WEBP|GIF|PDF)$", re.IGNORECASE)
@@ -2235,6 +2239,127 @@ async def exportar_elementos_pendentes_txt(
 # =============================================================================
 
 
+def mapear_caixas_com_dois_prestadores(
+    evidencias: Iterable[Any],
+    reprovados_cods: set[str],
+) -> dict[str, dict[str, dict[uuid.UUID, int]]]:
+    """Caixas com fotos ativas de mais de um prestador: `{codigo: {dia: {prestador: fotos}}}`."""
+    caixas: dict[str, dict[str, dict[uuid.UUID, int]]] = defaultdict(
+        lambda: defaultdict(lambda: defaultdict(int))
+    )
+    for ev in evidencias:
+        dia = normalizar_data_iso_curta(ev.data_msg)
+        if ev.prestador_profile_id is None or not dia:
+            continue
+        if classificar_area_evidencia(ev.secao, ev.elemento, ev.nome_elemento) not in (
+            "CTO",
+            "CEO",
+        ):
+            continue
+        bruto = (ev.nome_elemento or "").strip() or (ev.lote or "").strip()
+        cod = normalizar_codigo_elemento_mesa_canonico(bruto) if bruto else ""
+        if cod and cod not in reprovados_cods:
+            caixas[cod][dia][ev.prestador_profile_id] += 1
+    return {
+        cod: {dia: dict(fotos) for dia, fotos in dias.items()}
+        for cod, dias in caixas.items()
+        if len({pid for fotos in dias.values() for pid in fotos}) > 1
+    }
+
+
+async def _pendencias_dois_prestadores(
+    session: AsyncSession,
+    obra_id: uuid.UUID,
+    pessoas_map: dict[uuid.UUID, dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Monta as pendências abertas das caixas com mais de um prestador."""
+    elementos: dict[str, tuple[uuid.UUID, str, str, str]] = {}
+    for el_id, codigo, tipo, status in (
+        await session.execute(
+            select(
+                RdoProjetoElemento.id,
+                RdoProjetoElemento.codigo,
+                RdoProjetoElemento.tipo,
+                RdoProjetoElemento.status_conferencia,
+            ).where(RdoProjetoElemento.obra_id == obra_id)
+        )
+    ).all():
+        cod = normalizar_codigo_elemento_mesa_canonico(codigo)
+        if cod:
+            elementos[cod] = (el_id, codigo, tipo, (status or "").strip().lower())
+
+    evidencias = (
+        await session.execute(
+            select(
+                RdoEvidencia.data_msg,
+                RdoEvidencia.secao,
+                RdoEvidencia.elemento,
+                RdoEvidencia.nome_elemento,
+                RdoEvidencia.lote,
+                RdoEvidencia.prestador_profile_id,
+            ).where(
+                RdoEvidencia.obra_id == obra_id,
+                RdoEvidencia.excluida.is_(False),
+                RdoEvidencia.incluir_relatorio.is_(True),
+            )
+        )
+    ).all()
+    caixas = mapear_caixas_com_dois_prestadores(
+        evidencias, {cod for cod, el in elementos.items() if el[3] == "reprovado"}
+    )
+
+    def nome(pid: uuid.UUID) -> str:
+        return str(pessoas_map.get(pid, {}).get("nome", f"Prestador {str(pid)[:8]}"))
+
+    itens: list[dict[str, Any]] = []
+    for cod, dias in caixas.items():
+        cadastro = elementos.get(cod)
+        detalhe = "; ".join(
+            f"{formatar_data_iso_para_br(dia)}: "
+            + ", ".join(
+                f"{nome(pid)} ({qtd} {'foto' if qtd == 1 else 'fotos'})"
+                for pid, qtd in sorted(fotos.items(), key=lambda x: nome(x[0]))
+            )
+            for dia, fotos in sorted(dias.items())
+        )
+        mesmo_dia = any(len(fotos) > 1 for fotos in dias.values())
+        motivo = (
+            "Dois prestadores no mesmo dia. A produção fica em Sem Prestador até corrigir as fotos."
+            if mesmo_dia
+            else "Prestadores diferentes em dias diferentes. Confira de quem é a caixa."
+        )
+        pids = {pid for fotos in dias.values() for pid in fotos}
+        ultimo_dia = max(dias)
+        itens.append(
+            {
+                "id": uuid.uuid5(obra_id, f"{PENDENCIA_DOIS_PRESTADORES}:{cod}"),
+                "obra_id": obra_id,
+                "projeto_elemento_id": cadastro[0] if cadastro else None,
+                "codigo": cadastro[1] if cadastro else cod,
+                "elemento_tipo": cadastro[2] if cadastro else inferir_tipo_elemento_mesa(cod),
+                "status_atual_elemento": (cadastro[3] if cadastro else "") or "pendente",
+                "status_pendencia": "aberta",
+                "tipo_pendencia": PENDENCIA_DOIS_PRESTADORES,
+                "tipo_pendencia_label": LABELS_TIPO_PENDENCIA_MESA[PENDENCIA_DOIS_PRESTADORES],
+                "motivo": f"{motivo} {detalhe}",
+                "dias_afetados": sorted(dias),
+                "qtd_fotos_afetadas": sum(q for fotos in dias.values() for q in fotos.values()),
+                "usuario_nome": None,
+                "data_hora": formatar_data_iso_para_br(ultimo_dia),
+                "data_iso": ultimo_dia,
+                "prestador_ids": sorted(pids, key=str),
+                "prestador_nome": ", ".join(sorted(nome(pid) for pid in pids)),
+                "_mesmo_dia": mesmo_dia,
+            }
+        )
+    # Primeiro as que tiram produção do prestador; depois, as mais recentes.
+    itens.sort(key=lambda it: str(it["codigo"]))
+    itens.sort(key=lambda it: (it["_mesmo_dia"], it["data_iso"]), reverse=True)
+    for it in itens:
+        del it["_mesmo_dia"]
+    return itens
+
+
 async def listar_pendencias_mesa(
     session: AsyncSession,
     workspace_id: uuid.UUID,
@@ -2260,7 +2385,11 @@ async def listar_pendencias_mesa(
 
     tipo_filtro: str | None = None
     if tipo_pendencia and tipo_pendencia.strip().lower() not in ("todos", "todas"):
-        tipo_filtro = normalizar_tipo_pendencia_mesa(tipo_pendencia)
+        tipo_filtro = (
+            PENDENCIA_DOIS_PRESTADORES
+            if tipo_pendencia.strip().upper() == PENDENCIA_DOIS_PRESTADORES
+            else normalizar_tipo_pendencia_mesa(tipo_pendencia)
+        )
 
     busca_low = (busca or "").strip().lower()
 
@@ -2312,7 +2441,12 @@ async def listar_pendencias_mesa(
         if h.projeto_elemento_id not in ultimo_hist_por_elem:
             ultimo_hist_por_elem[h.projeto_elemento_id] = h.id
 
-    itens_base: list[dict[str, Any]] = []
+    itens_base: list[dict[str, Any]] = [
+        it
+        for it in await _pendencias_dois_prestadores(session, obra_id, pessoas_map)
+        if modo_prest != "sem_prestador"
+        and (modo_prest != "id" or pid_sel is None or pid_sel in it["prestador_ids"])
+    ]
     for h, pe in hist_rows:
         cod_exibido = ((pe.codigo if pe else None) or h.codigo or "").strip()
         cod_canon = normalizar_codigo_elemento_mesa_canonico(cod_exibido)
@@ -2369,7 +2503,9 @@ async def listar_pendencias_mesa(
 
     total_abertas = sum(1 for it in itens_base if it["status_pendencia"] == "aberta")
     total_resolvidas = sum(1 for it in itens_base if it["status_pendencia"] == "resolvida")
-    por_tipo: dict[str, int] = dict.fromkeys(TIPOS_PENDENCIA_MESA_VALIDOS, 0)
+    por_tipo: dict[str, int] = dict.fromkeys(
+        (*TIPOS_PENDENCIA_MESA_VALIDOS, PENDENCIA_DOIS_PRESTADORES), 0
+    )
     for it in itens_base:
         por_tipo[it["tipo_pendencia"]] = por_tipo.get(it["tipo_pendencia"], 0) + 1
 
@@ -2472,6 +2608,29 @@ async def _coletar_contexto_distribuicao_servicos(
         await obter_mapa_fusoes_unicas_obra(session, obra.id)
     )["por_elemento"]
 
+    # Evidências ativas (ignorando reprovados)
+    evs = list(
+        (
+            await session.execute(
+                select(RdoEvidencia).where(
+                    RdoEvidencia.obra_id == obra.id,
+                    RdoEvidencia.excluida.is_(False),
+                    RdoEvidencia.incluir_relatorio.is_(True),
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+
+    # Caixa com dois prestadores no mesmo dia fica sem dono até alguém corrigir as fotos.
+    indefinidas_por_dia: dict[str, dict[str, set[uuid.UUID]]] = defaultdict(dict)
+    for cod_i, dias_i in mapear_caixas_com_dois_prestadores(evs, reprovados_cods).items():
+        for dia_i, fotos_i in dias_i.items():
+            if len(fotos_i) > 1:
+                indefinidas_por_dia[dia_i][cod_i] = set(fotos_i)
+    elementos_indefinidos: dict[tuple[str, str], set[str]] = defaultdict(set)
+
     trechos_rows = (
         await session.execute(
             select(
@@ -2529,6 +2688,8 @@ async def _coletar_contexto_distribuicao_servicos(
             cx_norm = normalizar_codigo_elemento_mesa_canonico(caixa_raw)
             if not cx_norm or cx_norm in reprovados_cods:
                 continue
+            if cx_norm in indefinidas_por_dia.get(normalizar_data_iso_curta(dt_rd), {}):
+                continue
             if pid is not None:
                 prestadores_fusao_por_dia[rd_id].add(pid)
                 prestadores_obra_ids.add(pid)
@@ -2547,21 +2708,6 @@ async def _coletar_contexto_distribuicao_servicos(
             elif "CTO" in cx_norm or re.search(r"-C\d+", cx_norm):
                 if pid is not None:
                     trechos_fusao_qtd_por_dia_prest[(rd_id, "1.4")][pid] += 1.0
-
-    # Evidências ativas (ignorando reprovados)
-    evs = list(
-        (
-            await session.execute(
-                select(RdoEvidencia).where(
-                    RdoEvidencia.obra_id == obra.id,
-                    RdoEvidencia.excluida.is_(False),
-                    RdoEvidencia.incluir_relatorio.is_(True),
-                )
-            )
-        )
-        .scalars()
-        .all()
-    )
 
     prestadores_ev_lanc_por_data: dict[str, set[uuid.UUID]] = defaultdict(set)
     prestadores_ev_fusao_por_data: dict[str, set[uuid.UUID]] = defaultdict(set)
@@ -2599,6 +2745,7 @@ async def _coletar_contexto_distribuicao_servicos(
             continue
 
         pid = ev.prestador_profile_id
+        indefinida = area in ("CTO", "CEO") and cod_c in indefinidas_por_dia.get(dt_m, {})
         if area == "CEO":
             sub_c = classificar_subtipo_ceo(cod_c, ev.elemento or "")
             if sub_c in ("CEOSP", "CEOLR"):
@@ -2606,7 +2753,7 @@ async def _coletar_contexto_distribuicao_servicos(
                 ceo_split_ev_por_data[dt_m][sub_c].add(
                     f"{pid}::{chave_un}" if pid else chave_un
                 )
-                if pid is not None:
+                if pid is not None and not indefinida:
                     ceo_split_ev_por_data_prest[(dt_m, pid)][sub_c].add(chave_un)
 
         if pid is None:
@@ -2636,6 +2783,10 @@ async def _coletar_contexto_distribuicao_servicos(
                     fusoes = 0.0  # já contada no dia em que a caixa entrou
                 produzido.append(("1.1", fusoes))
             for lpu_f, qtd_f in produzido:
+                if indefinida:
+                    elementos_indefinidos[(dt_m, lpu_f)].add(cod_c)
+                    ev_servicos_por_data_prest[(dt_m, pid)][("fusao", lpu_f)] += 0.0
+                    continue
                 elementos = ev_elementos_por_data_prest[(dt_m, pid)][("fusao", lpu_f)]
                 novo = bool(cod_c) and cod_c not in elementos
                 if novo:
@@ -2660,6 +2811,8 @@ async def _coletar_contexto_distribuicao_servicos(
         "ev_servicos_por_data_prest": ev_servicos_por_data_prest,
         "ev_elementos_por_data_prest": ev_elementos_por_data_prest,
         "prestadores_obra_ids": prestadores_obra_ids,
+        "dias_com_indefinidas": {dia for dia, cods in indefinidas_por_dia.items() if cods},
+        "elementos_indefinidos": elementos_indefinidos,
     }
 
 
@@ -2706,6 +2859,9 @@ def _resolver_distribuicao_prestadores_dia(
     if len(p_set_f) == 1:
         return {next(iter(p_set_f)): qtd_rdo}
     if mapa_tr_f:
+        if data_iso in ctx_dist["dias_com_indefinidas"]:
+            # A parte sem dono não pode ir para quem sobrou: zero avisa que falta alguém.
+            return {**dict.fromkeys(p_set_f, 0.0), **mapa_tr_f}
         if len(mapa_tr_f) == 1:
             return {next(iter(mapa_tr_f.keys())): qtd_rdo}
         return dict(mapa_tr_f)
@@ -2900,14 +3056,22 @@ async def listar_servicos_executados_mesa(
             else:
                 continue
             prestador_nome_dia = "Sem Prestador"
-            elementos_dia = []
+            elementos_dia = (
+                sorted(ctx_dist["elementos_indefinidos"].get((data_iso, lpu_k), set()))
+                if t == "fusao"
+                else []
+            )
         else:
             qtd = qtd_rdo
             nomes_dia = sorted(
                 pessoas_map[p]["nome"] for p, q in dist.items() if q > 0 and p in pessoas_map
             )
             prestador_nome_dia = ", ".join(nomes_dia) if nomes_dia else "-"
-            elems_set: set[str] = set()
+            elems_set: set[str] = (
+                set(ctx_dist["elementos_indefinidos"].get((data_iso, lpu_k), set()))
+                if t == "fusao"
+                else set()
+            )
             for pid_e in dist:
                 elems_set.update(
                     ctx_dist["ev_elementos_por_data_prest"]
