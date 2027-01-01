@@ -52,7 +52,7 @@ import {
   getSidebarPluginForApp,
   type RegisteredAppSidebarPlugin,
 } from "@/features/sidebar-registry";
-import { canOpenApp } from "@/features/workspaces/accessScope";
+import { canOpenFeature } from "@/features/workspaces/accessScope";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
 import { SessionAppTabBar } from "./SessionAppTabBar";
 import {
@@ -214,7 +214,7 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
   const accessibleFeatures = useMemo(
     () =>
       registeredFeatures.filter((f) => {
-        if (!canOpenApp(f.appId, activeWorkspace)) {
+        if (!canOpenFeature(f, activeWorkspace)) {
           return false;
         }
         if (

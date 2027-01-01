@@ -24,7 +24,7 @@ import {
   getRegisteredApps,
   getRegisteredFeatures,
 } from "@/features/registry";
-import { canOpenApp } from "@/features/workspaces/accessScope";
+import { canOpenFeature } from "@/features/workspaces/accessScope";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
 import { cn } from "@/lib/utils";
@@ -320,7 +320,7 @@ export const StartpageView: React.FC = () => {
   const accessibleFeatures = useMemo(
     () =>
       registeredFeatures.filter((f) => {
-        if (!canOpenApp(f.appId, activeWorkspace)) {
+        if (!canOpenFeature(f, activeWorkspace)) {
           return false;
         }
         if (

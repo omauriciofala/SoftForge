@@ -755,7 +755,7 @@ async def test_system_roles_creation_tolerates_concurrent_request(
 
 @pytest.mark.asyncio
 async def test_agentico_only_admin_reaches_only_agentico_modules(client: AsyncClient) -> None:
-    """Admin com "Apenas Agêntico" usa o Agêntico e recebe 403 em usuários, chaves, módulos e Pessoas."""
+    """Admin com "Apenas Agêntico" usa o Agêntico e recebe 403 no Console, usuários, chaves, módulos e Pessoas."""
     # Mesma lista de AGENTICO_MODULES em apps/web/src/features/workspaces/accessScope.ts
     agentico_modules = [
         "dev-tasks",
@@ -768,7 +768,6 @@ async def test_agentico_only_admin_reaches_only_agentico_modules(client: AsyncCl
         "skills",
         "knowledge",
         "mcp",
-        "terminal",
     ]
     password = "Password123!"
     owner_email = f"agt_owner_{uuid.uuid4().hex[:6]}@company.com"
@@ -808,7 +807,7 @@ async def test_agentico_only_admin_reaches_only_agentico_modules(client: AsyncCl
         response = await client.get(f"{base}/{module}", headers=headers)
         assert response.status_code == 200, (module, response.text)
 
-    for module in ("members", "invites", "roles", "api-keys", "slices", "pessoas/list"):
+    for module in ("terminal/sessions", "members", "invites", "roles", "api-keys", "slices", "pessoas/list"):
         response = await client.get(f"{base}/{module}", headers=headers)
         assert response.status_code == 403, (module, response.text)
         assert response.json()["error"] == "MODULE_ACCESS_RESTRICTED", module

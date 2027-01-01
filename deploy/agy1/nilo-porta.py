@@ -98,7 +98,7 @@ sys.exit(3 if r.startswith("RECUSADO") else 0)
 # O usuário do Nilo é fixo: os dois programas abaixo só alcançam este.
 DADOS_DO_NILO = r'''
 EMAIL = "nilo@redepronta.com"
-# O Agêntico sem o Console: AGENTICO_MODULES (apps/web/src/features/workspaces/accessScope.ts) menos "terminal".
+# O perfil Apenas Agêntico, sem o Console: AGENTICO_MODULES (apps/web/src/features/workspaces/accessScope.ts).
 MODULOS = ["dev-tasks", "solicitations", "projects", "ai-assistants", "ai-prompts", "ai-providers", "ai-chat", "skills", "knowledge", "mcp"]
 '''
 
