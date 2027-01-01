@@ -1,6 +1,11 @@
 import React from "react";
 import { IconBolt, IconLogout, IconMoon, IconSun, IconUser } from "@tabler/icons-react";
-import { Button } from "@/components/ui/button";
+import {
+  ActionMenu,
+  ActionMenuItem,
+  ActionMenuSeparator,
+} from "@/components/ui/action-menu";
+import { getInitials } from "@/components/ui/contact-avatar";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { useTheme } from "@/core/theme";
 import { useColorMode } from "@/core/theme/colorMode";
@@ -28,9 +33,14 @@ export const MobileHomeScreen: React.FC<MobileHomeScreenProps> = ({
 
   const mobileApps = getMobileReadyApps(registeredApps);
 
+  // Guarda a URL que falhou, para uma foto nova voltar a ser tentada.
+  const [failedAvatarUrl, setFailedAvatarUrl] = React.useState<string | null>(null);
+  const avatarUrl = user?.avatar_url;
+  const showAvatar = Boolean(avatarUrl) && avatarUrl !== failedAvatarUrl;
+
   return (
     <div data-testid="mobile-home-view" className="min-h-dvh flex flex-col bg-background">
-      {/* Cabeçalho enxuto com Workspace Switcher, Tema, Perfil e Sair */}
+      {/* Cabeçalho enxuto com Workspace Switcher e menu da conta */}
       <header
         data-testid="mobile-home-header"
         className="pt-safe border-b border-border bg-card shrink-0"
@@ -61,38 +71,46 @@ export const MobileHomeScreen: React.FC<MobileHomeScreenProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center gap-1 shrink-0">
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              onClick={toggleLightDark}
-              aria-label={isDark ? "Alternar para modo claro" : "Alternar para modo escuro"}
-              className="h-10 w-10 p-0"
-            >
-              {isDark ? <IconSun size={18} /> : <IconMoon size={18} />}
-            </Button>
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
+          <ActionMenu
+            title="Menu da conta"
+            align="right"
+            triggerClassName="h-11 w-11 rounded-full border-0 bg-transparent shadow-none ring-0 hover:bg-transparent"
+            triggerContent={
+              <span className="flex h-[38px] w-[38px] items-center justify-center overflow-hidden rounded-full border border-primary/20 bg-primary/10 text-xs font-bold text-primary">
+                {showAvatar ? (
+                  <img
+                    src={avatarUrl ?? undefined}
+                    alt=""
+                    onError={() => setFailedAvatarUrl(avatarUrl ?? null)}
+                    className="h-full w-full object-cover"
+                  />
+                ) : (
+                  getInitials(user?.full_name || user?.email || "Operador")
+                )}
+              </span>
+            }
+          >
+            <ActionMenuItem
+              icon={<IconUser size={16} />}
+              label="Minha Conta"
               onClick={() => onNavigate("/conta/perfil")}
-              aria-label="Minha Conta e Perfil"
-              className="h-10 w-10 p-0"
-            >
-              <IconUser size={18} />
-            </Button>
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
+              className="min-h-11"
+            />
+            <ActionMenuItem
+              icon={isDark ? <IconSun size={16} /> : <IconMoon size={16} />}
+              label={isDark ? "Modo claro" : "Modo escuro"}
+              onClick={toggleLightDark}
+              className="min-h-11"
+            />
+            <ActionMenuSeparator />
+            <ActionMenuItem
+              icon={<IconLogout size={16} />}
+              label="Sair"
+              variant="danger"
               onClick={() => logout()}
-              aria-label="Sair"
-              className="h-10 w-10 p-0 text-muted-foreground hover:text-destructive"
-            >
-              <IconLogout size={18} />
-            </Button>
-          </div>
+              className="min-h-11"
+            />
+          </ActionMenu>
         </div>
 
         {workspaces.length > 1 && activeWorkspace ? (

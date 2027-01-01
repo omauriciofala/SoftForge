@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -24,10 +24,20 @@ const mockWs = {
   created_at: "2026-11-01T00:00:00Z",
 };
 
+const authMock = vi.hoisted(() => ({
+  avatarUrl: null as string | null,
+  logout: vi.fn(),
+}));
+
 vi.mock("@/features/auth/AuthContext", () => ({
   useAuth: () => ({
-    user: { id: "u-1", full_name: "Ana Operadora", email: "ana@beta.com" },
-    logout: vi.fn(),
+    user: {
+      id: "u-1",
+      full_name: "Ana Operadora",
+      email: "ana@beta.com",
+      avatar_url: authMock.avatarUrl,
+    },
+    logout: authMock.logout,
   }),
 }));
 
@@ -61,6 +71,8 @@ const FullscreenToggleChild = () => {
 describe("DP2-AST — Governança mobileReady, MobileHomeView e MobileShell", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+    authMock.avatarUrl = null;
+    authMock.logout.mockClear();
     window.localStorage.clear();
     document.documentElement.classList.remove("dark");
   });
@@ -132,9 +144,98 @@ describe("DP2-AST — Governança mobileReady, MobileHomeView e MobileShell", ()
 
     await user.click(screen.getByTestId("mobile-home-app-agentico"));
     expect(navigate).toHaveBeenCalledWith("/ia/tarefas/todas");
+  });
 
-    await user.click(screen.getByRole("button", { name: "Minha Conta e Perfil" }));
+  const renderHome = (onNavigate = vi.fn()) => {
+    render(<MobileHomeScreen registeredApps={getRegisteredApps()} onNavigate={onNavigate} />);
+    return screen.getByRole("button", { name: "Menu da conta" });
+  };
+
+  it("mostra no cabeçalho só o botão da conta, com o menu fechado, e leva à Minha Conta", async () => {
+    const user = userEvent.setup();
+    const navigate = vi.fn();
+    const trigger = renderHome(navigate);
+
+    const header = screen.getByTestId("mobile-home-header");
+    expect(header.querySelectorAll("button")).toHaveLength(1);
+    expect(trigger).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("button", { name: "Minha Conta" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Modo / })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Sair" })).toBeNull();
+
+    await user.click(trigger);
+    expect(trigger).toHaveAttribute("aria-expanded", "true");
+    const items = screen.getByTestId("action-menu-content").querySelectorAll("button");
+    expect(Array.from(items, (item) => item.textContent)).toEqual([
+      "Minha Conta",
+      "Modo escuro",
+      "Sair",
+    ]);
+    items.forEach((item) => expect(item).toHaveClass("min-h-11"));
+    expect(screen.getByRole("button", { name: "Sair" })).toHaveClass("text-destructive");
+
+    await user.click(screen.getByRole("button", { name: "Minha Conta" }));
     expect(navigate).toHaveBeenCalledWith("/conta/perfil");
+    expect(screen.queryByTestId("action-menu-content")).toBeNull();
+  });
+
+  it("troca o tema pelo menu nos dois sentidos", async () => {
+    const user = userEvent.setup();
+    const trigger = renderHome();
+
+    await user.click(trigger);
+    await user.click(screen.getByRole("button", { name: "Modo escuro" }));
+    expect(document.documentElement).toHaveClass("dark");
+    expect(screen.queryByTestId("action-menu-content")).toBeNull();
+
+    await user.click(trigger);
+    await user.click(screen.getByRole("button", { name: "Modo claro" }));
+    expect(document.documentElement).not.toHaveClass("dark");
+  });
+
+  it("sai do sistema somente pelo item Sair do menu", async () => {
+    const user = userEvent.setup();
+    const trigger = renderHome();
+
+    await user.click(trigger);
+    expect(authMock.logout).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Sair" }));
+    expect(authMock.logout).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId("action-menu-content")).toBeNull();
+  });
+
+  it("fecha o menu da conta ao tocar fora e com Escape", async () => {
+    const user = userEvent.setup();
+    const trigger = renderHome();
+
+    await user.click(trigger);
+    await user.click(screen.getByText("Aplicativos"));
+    expect(screen.queryByTestId("action-menu-content")).toBeNull();
+
+    await user.click(trigger);
+    await user.keyboard("{Escape}");
+    expect(screen.queryByTestId("action-menu-content")).toBeNull();
+    expect(trigger).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("mostra a foto do usuário e cai para as iniciais quando ela falha", () => {
+    authMock.avatarUrl = "/fotos/ana.png";
+    const trigger = renderHome();
+
+    const photo = trigger.querySelector("img")!;
+    expect(photo).toHaveAttribute("src", "/fotos/ana.png");
+    expect(trigger).not.toHaveTextContent("AO");
+
+    fireEvent.error(photo);
+    expect(trigger.querySelector("img")).toBeNull();
+    expect(trigger).toHaveTextContent("AO");
+  });
+
+  it("mostra as iniciais quando o usuário não tem foto", () => {
+    const trigger = renderHome();
+
+    expect(trigger.querySelector("img")).toBeNull();
+    expect(trigger).toHaveTextContent("AO");
   });
 
   it("abre no app Pessoas o cadastro e os Usuários", () => {

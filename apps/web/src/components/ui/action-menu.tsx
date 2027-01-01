@@ -162,6 +162,10 @@ export interface ActionMenuProps {
   title?: string;
   onOpenChange?: (open: boolean) => void;
   className?: string;
+  /** Substitui os três pontinhos do botão que abre o menu. */
+  triggerContent?: React.ReactNode;
+  /** Classes aplicadas por último ao botão, sobrepondo o visual padrão. */
+  triggerClassName?: string;
 }
 
 // Regra Pétrea 2 (DESIGN.md §4): Dropdown renderizado via createPortal(..., document.body) com position: fixed e auto-flip para nunca gerar scroll na tabela.
@@ -172,6 +176,8 @@ export const ActionMenu: React.FC<ActionMenuProps> = ({
   title = "Ações do registro",
   onOpenChange,
   className,
+  triggerContent,
+  triggerClassName,
 }) => {
   const { open, updateOpen, coords, triggerRef, menuRef } = useActionMenuPortal({
     align,
@@ -196,10 +202,11 @@ export const ActionMenu: React.FC<ActionMenuProps> = ({
           }}
           className={cn(
             "flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-border bg-background text-muted-foreground shadow-2xs transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
-            open && "border-primary bg-primary/10 text-primary ring-1 ring-primary/30"
+            open && "border-primary bg-primary/10 text-primary ring-1 ring-primary/30",
+            triggerClassName
           )}
         >
-          <IconDotsVertical size={15} stroke={1.8} />
+          {triggerContent ?? <IconDotsVertical size={15} stroke={1.8} />}
         </button>
 
         {open &&
