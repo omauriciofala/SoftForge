@@ -15,6 +15,7 @@ import { AppVersionUpdateBanner } from "./components/AppVersionUpdateBanner";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { Button, useGlobalSaveShortcut } from "./components/ui/button";
 import { AuthForms } from "./features/auth/AuthForms";
+import { getAccessScope } from "./features/workspaces/accessScope";
 import { useWorkspaces, WorkspaceProvider } from "./features/workspaces/WorkspaceContext";
 import { AXIOS_INSTANCE } from "./lib/api-client";
 import { isSatelliteHostname, resolveSatelliteOrigin } from "./lib/utils";
@@ -216,7 +217,8 @@ export const AuthenticatedShell: React.FC<{ onOpenDocs: () => void }> = ({ onOpe
     );
   }
 
-  const isCarrozOnlyRestricted = isRestrictedToAllowedModules;
+  const isCarrozOnlyRestricted =
+    isRestrictedToAllowedModules && !workspaces.some((ws) => getAccessScope(ws) === "agentico");
 
   if (isCarrozOnlyRestricted) {
     const carrozOrigin = resolveSatelliteOrigin("carroz") ?? "http://localhost:5175";

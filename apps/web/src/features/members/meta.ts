@@ -56,6 +56,7 @@ export const FEATURE_META: Partial<FeatureMetadata> = {
   category: "core",
   order: 45,
   showInSidebar: true,
+  mobileReady: true,
   subNavSearchPlaceholder: "Filtrar seção de usuários...",
   subNav: MEMBERS_SUB_NAV,
 };

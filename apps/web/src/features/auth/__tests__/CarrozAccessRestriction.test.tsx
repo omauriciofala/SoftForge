@@ -68,6 +68,7 @@ vi.mock("@/core/theme", async () => {
 });
 
 import { AuthenticatedShell } from "@/App";
+import { AGENTICO_MODULES } from "@/features/workspaces/accessScope";
 
 describe("AuthenticatedShell — Bloqueio de acesso ao SoftForge para contas exclusivas Carroz", () => {
   beforeEach(() => {
@@ -158,5 +159,23 @@ describe("AuthenticatedShell — Bloqueio de acesso ao SoftForge para contas exc
 
     render(<AuthenticatedShell onOpenDocs={vi.fn()} />);
     expect(screen.queryByText("Acesso restrito ao módulo Carroz")).not.toBeInTheDocument();
+  });
+
+  it("deixa entrar no painel quem é restrito ao Agêntico", () => {
+    mockWorkspaceState.workspaces = [
+      {
+        id: "ws-1",
+        name: "Rede Pronta",
+        slug: "rede-pronta",
+        owner_id: "owner-1",
+        role: "admin",
+        allowed_modules: AGENTICO_MODULES,
+        created_at: "2026-12-31T10:00:00Z",
+      },
+    ];
+
+    render(<AuthenticatedShell onOpenDocs={vi.fn()} />);
+    expect(screen.queryByText("Acesso restrito ao módulo Carroz")).not.toBeInTheDocument();
+    expect(screen.getByText("Iniciando SoftForge...")).toBeInTheDocument();
   });
 });

@@ -8,12 +8,14 @@ import {
   IconIdBadge2,
   IconPlus,
   IconSearch,
+  IconShieldCheck,
   IconUserCheck,
   IconUsers,
   IconUsersGroup,
 } from "@tabler/icons-react";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
 import { matchesSearchText } from "@/lib/text";
+import { useRouter } from "@/core/router";
 import { Button } from "@/components/ui/button";
 import { ClearableInput } from "@/components/ui/clearable-input";
 import { getInitials } from "@/components/ui/contact-avatar";
@@ -216,7 +218,8 @@ const Hub: React.FC<{
   groupsCount: number;
   onOpenSection: (section: PessoasMobileSection) => void;
   onSelect: (person: PessoasPerson) => void;
-}> = ({ persons, groupsCount, onOpenSection, onSelect }) => {
+  onOpenUsers?: () => void;
+}> = ({ persons, groupsCount, onOpenSection, onSelect, onOpenUsers }) => {
   const [search, setSearch] = useState("");
   const query = search.trim();
   const results = useMemo(
@@ -257,6 +260,16 @@ const Hub: React.FC<{
               </span>
             </button>
           ))}
+          {onOpenUsers && (
+            <button
+              type="button"
+              onClick={onOpenUsers}
+              className="col-span-2 flex min-h-14 items-center justify-center gap-2 rounded-2xl border border-border bg-card p-3 text-sm font-semibold text-foreground transition-transform active:scale-[0.98]"
+            >
+              <IconShieldCheck size={20} stroke={1.8} className="text-primary" />
+              Usuários e acesso
+            </button>
+          )}
         </nav>
       )}
     </>
@@ -345,6 +358,8 @@ export const PessoasMobile: React.FC<{ section: PessoasMobileSection }> = ({ sec
   const workspaceId = activeWorkspace?.id ?? "";
   // A API exige `member` para gravar; quem só consulta não vê cadastrar nem editar.
   const canEdit = Boolean(activeWorkspace) && activeWorkspace?.role !== "viewer";
+  const canManageUsers = activeWorkspace?.role === "owner" || activeWorkspace?.role === "admin";
+  const { navigate } = useRouter();
   const queryClient = useQueryClient();
   const { location, open, goBack } = usePessoasMobileNavigation(section);
   const { setMobileFullscreen } = useMobileViewport();
@@ -496,6 +511,7 @@ export const PessoasMobile: React.FC<{ section: PessoasMobileSection }> = ({ sec
                 open(target === "todas" ? { lista: "1" } : {}, { section: target })
               }
               onSelect={handleSelect}
+              onOpenUsers={canManageUsers ? () => navigate("/pes/usuarios") : undefined}
             />
           ) : isGroupsIndex ? (
             <GroupsList

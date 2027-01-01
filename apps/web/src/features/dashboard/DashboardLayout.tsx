@@ -52,6 +52,7 @@ import {
   getSidebarPluginForApp,
   type RegisteredAppSidebarPlugin,
 } from "@/features/sidebar-registry";
+import { canOpenApp } from "@/features/workspaces/accessScope";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
 import { SessionAppTabBar } from "./SessionAppTabBar";
 import {
@@ -213,6 +214,9 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
   const accessibleFeatures = useMemo(
     () =>
       registeredFeatures.filter((f) => {
+        if (!canOpenApp(f.appId, activeWorkspace)) {
+          return false;
+        }
         if (
           f.allowedRoles &&
           activeWorkspace?.role &&
@@ -229,7 +233,7 @@ const DashboardLayoutInner: React.FC<DashboardLayoutProps> = ({ onOpenDocs }) =>
         }
         return true;
       }),
-    [registeredFeatures, activeWorkspace?.role, disabledSlices]
+    [registeredFeatures, activeWorkspace, disabledSlices]
   );
 
   const registeredApps = useMemo(
