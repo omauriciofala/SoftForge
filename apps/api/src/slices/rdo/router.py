@@ -1844,6 +1844,9 @@ async def rdo_list_fotos(
     origem: str | None = Query(default=None),
     incluir_relatorio: bool | None = Query(default=None),
     lixeira: bool = Query(default=False),
+    data_inicio: str | None = Query(default=None),
+    data_fim: str | None = Query(default=None),
+    sem_caixa: bool = Query(default=False),
     limit: int = Query(default=200, ge=1, le=2500),
     offset: int = Query(default=0, ge=0),
 ) -> dict[str, Any]:
@@ -1860,6 +1863,9 @@ async def rdo_list_fotos(
         origem=origem,
         incluir_relatorio=incluir_relatorio,
         lixeira=lixeira,
+        data_inicio=data_inicio,
+        data_fim=data_fim,
+        sem_caixa=sem_caixa,
         limit=limit,
         offset=offset,
     )
