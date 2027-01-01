@@ -2566,9 +2566,6 @@ async def _coletar_contexto_distribuicao_servicos(
     ev_elementos_por_data_prest: dict[tuple[str, uuid.UUID], dict[tuple[str, str], set[str]]] = (
         defaultdict(lambda: defaultdict(set))
     )
-    fusao_elem_counted: dict[tuple[str, uuid.UUID], set[str]] = defaultdict(set)
-    cto_elem_counted: dict[tuple[str, uuid.UUID], set[str]] = defaultdict(set)
-    ceo_elem_counted: dict[tuple[str, uuid.UUID], set[str]] = defaultdict(set)
 
     for ev in evs:
         dt_m = normalizar_data_iso_curta(ev.data_msg)
@@ -2614,29 +2611,19 @@ async def _coletar_contexto_distribuicao_servicos(
                 )
         else:
             prestadores_ev_fusao_por_data[dt_m].add(pid)
-            if area == "CTO":
-                ch_u = cod_c or f"ID_{ev.id}"
-                if ch_u not in cto_elem_counted[(dt_m, pid)]:
-                    cto_elem_counted[(dt_m, pid)].add(ch_u)
-                    ev_servicos_por_data_prest[(dt_m, pid)][("fusao", "1.4")] += 1.0
-                    if cod_c:
-                        ev_elementos_por_data_prest[(dt_m, pid)][("fusao", "1.4")].add(cod_c)
-            elif area == "CEO":
-                ch_u = cod_c or f"ID_{ev.id}"
-                if ch_u not in ceo_elem_counted[(dt_m, pid)]:
-                    ceo_elem_counted[(dt_m, pid)].add(ch_u)
-                    ev_servicos_por_data_prest[(dt_m, pid)][("fusao", "1.2")] += 1.0
-                    if cod_c:
-                        ev_elementos_por_data_prest[(dt_m, pid)][("fusao", "1.2")].add(cod_c)
+            # Só caixa identificada conta como produção. Foto sem código entra com zero:
+            # não soma caixa nem fusões, mas avisa que há produção a identificar no dia.
+            produzido = []
+            if area in ("CTO", "CEO"):
+                produzido.append(("1.4" if area == "CTO" else "1.2", 1.0))
             if ev.qtd_fusoes and int(ev.qtd_fusoes) > 0:
-                ch_f = cod_c or f"ID_{ev.id}"
-                if ch_f not in fusao_elem_counted[(dt_m, pid)]:
-                    fusao_elem_counted[(dt_m, pid)].add(ch_f)
-                    ev_servicos_por_data_prest[(dt_m, pid)][("fusao", "1.1")] += float(
-                        ev.qtd_fusoes
-                    )
-                    if cod_c:
-                        ev_elementos_por_data_prest[(dt_m, pid)][("fusao", "1.1")].add(cod_c)
+                produzido.append(("1.1", float(ev.qtd_fusoes)))
+            for lpu_f, qtd_f in produzido:
+                elementos = ev_elementos_por_data_prest[(dt_m, pid)][("fusao", lpu_f)]
+                novo = bool(cod_c) and cod_c not in elementos
+                if novo:
+                    elementos.add(cod_c)
+                ev_servicos_por_data_prest[(dt_m, pid)][("fusao", lpu_f)] += qtd_f if novo else 0.0
 
     return {
         "reprovados_cods": reprovados_cods,
@@ -2707,13 +2694,13 @@ def _resolver_distribuicao_prestadores_dia(
         return dict(mapa_tr_f)
     if len(p_set_f) > 1:
         for pid_c in p_set_f:
-            q_c = float(
+            q_f = (
                 ctx_dist["ev_servicos_por_data_prest"]
                 .get((data_iso, pid_c), {})
-                .get(("fusao", lpu_k), 0.0)
+                .get(("fusao", lpu_k))
             )
-            if q_c > 0:
-                dist[pid_c] = q_c
+            if q_f is not None:
+                dist[pid_c] = float(q_f)
         if len(dist) == 1:
             return {next(iter(dist.keys())): qtd_rdo}
     return dist

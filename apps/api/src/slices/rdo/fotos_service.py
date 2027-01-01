@@ -9,7 +9,7 @@ import io
 import mimetypes
 import re
 import uuid
-from collections import defaultdict
+from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any
 
@@ -34,6 +34,7 @@ from src.slices.rdo.mesa_service import (
     _carregar_mapa_prestadores_workspace,
     _ensure_obra,
     _get_or_create_diario_para_data,
+    classificar_area_evidencia,
     formatar_data_iso_para_br,
     formatar_mensagem_bloqueio_reprovacao,
     garantir_elemento_mesa_e_fusoes,
@@ -184,6 +185,37 @@ def serialize_evidencia_item(
     }
 
 
+def _sem_caixa(secao: str | None, elemento: str | None, nome: str | None, lote: str | None) -> bool:
+    """Foto de CTO ou caixa de emenda (LR/SP) ainda sem o código da caixa."""
+    if (elemento or "").strip().upper().startswith("DIO"):
+        return False
+    if classificar_area_evidencia(secao, elemento, nome) not in ("CTO", "CEO"):
+        return False
+    return not normalizar_codigo_elemento_mesa_canonico((nome or "").strip() or (lote or "").strip())
+
+
+async def _fotos_sem_caixa(
+    session: AsyncSession, workspace_id: uuid.UUID, obra_id: uuid.UUID
+) -> dict[uuid.UUID, uuid.UUID | None]:
+    """Evidência sem caixa -> prestador. Ocultas e excluídas já saíram do RDO e não contam."""
+    rows = await session.execute(
+        select(
+            RdoEvidencia.id,
+            RdoEvidencia.prestador_profile_id,
+            RdoEvidencia.secao,
+            RdoEvidencia.elemento,
+            RdoEvidencia.nome_elemento,
+            RdoEvidencia.lote,
+        ).where(
+            RdoEvidencia.workspace_id == workspace_id,
+            RdoEvidencia.obra_id == obra_id,
+            RdoEvidencia.excluida.is_(False),
+            RdoEvidencia.incluir_relatorio.is_(True),
+        )
+    )
+    return {ev_id: pid for ev_id, pid, *campos in rows.all() if _sem_caixa(*campos)}
+
+
 async def listar_fotos_obra(
     session: AsyncSession,
     workspace_id: uuid.UUID,
@@ -198,6 +230,9 @@ async def listar_fotos_obra(
     origem: str | None = None,
     incluir_relatorio: bool | None = None,
     lixeira: bool = False,
+    data_inicio: str | None = None,
+    data_fim: str | None = None,
+    sem_caixa: bool = False,
     limit: int = 200,
     offset: int = 0,
 ) -> dict[str, Any]:
@@ -256,6 +291,10 @@ async def listar_fotos_obra(
         if data and data.strip():
             dt_flt = normalizar_data_iso_estrita(data, campo="data", obrigatorio=True)
             stmt = stmt.where(RdoEvidencia.data_msg == dt_flt)
+        if d_ini := normalizar_data_iso_estrita(data_inicio, campo="data_inicio", obrigatorio=False):
+            stmt = stmt.where(RdoEvidencia.data_msg >= d_ini)
+        if d_fim := normalizar_data_iso_estrita(data_fim, campo="data_fim", obrigatorio=False):
+            stmt = stmt.where(RdoEvidencia.data_msg <= d_fim)
         if incluir_relatorio is not None:
             stmt = stmt.where(RdoEvidencia.incluir_relatorio.is_(bool(incluir_relatorio)))
         if secao and secao.strip().lower() in ("fusao", "lancamento", "outros"):
@@ -313,6 +352,10 @@ async def listar_fotos_obra(
             )
         )
     ).all()
+
+    fotos_sem_caixa = await _fotos_sem_caixa(session, workspace_id, obra_id)
+    if sem_caixa:
+        all_matching = [row for row in all_matching if row[0].id in fotos_sem_caixa]
 
     total_filtrado = len(all_matching)
     lim = max(1, min(int(limit or 200), 2500))
@@ -420,6 +463,8 @@ async def listar_fotos_obra(
         "total_lixeira": total_lixeira,
         "total_auto_classificadas": total_auto_classificadas,
         "contagem_origens": contagem_origens,
+        "total_sem_caixa": len(fotos_sem_caixa),
+        "sem_caixa_por_prestador": dict(Counter(str(pid) for pid in fotos_sem_caixa.values())),
         "obra_data_inicio": (obra.data_inicio or "").strip(),
         "obra_data_termino": (obra.data_termino or "").strip(),
         "primeira_foto_data": normalizar_data_iso_curta(dt_bounds[0]),
