@@ -181,4 +181,5 @@ Em caso de necessidade de retornar temporariamente ao Caddy em `prod`:
 
 - **Primeira instalação, por quem administra o servidor:** `sudo install -o root -g root -m 755 nilo-porta.py /usr/local/sbin/nilo-porta`. O `authorized_keys` traz a chave com `restrict,from="<ip>",command="/usr/local/sbin/nilo-porta"`.
 - **Depois disso:** `atualizar <commit>` troca as ações pela versão da `master`. Só aceita o commit de um merge feito pelo mantenedor, com `api` e `web` verdes, e testa a versão nova antes de trocar.
+- **`criar-nilo`:** cria só o usuário do Nilo, administrador restrito ao Agêntico. A senha entra pela entrada padrão e não vai para registro nem lista de processos. Não altera um usuário que já existe.
 - **Desfazer:** apagar a linha da chave no `authorized_keys`.
