@@ -137,12 +137,13 @@ describe("DP2-AST — Governança mobileReady, MobileHomeView e MobileShell", ()
     expect(navigate).toHaveBeenCalledWith("/conta/perfil");
   });
 
-  it("abre o cadastro no app Pessoas; Usuários segue só no computador", () => {
+  it("abre no app Pessoas o cadastro e os Usuários", () => {
     const features = getRegisteredFeatures();
     const apps = getRegisteredApps(features);
     const pessoasApp = apps.find((a) => a.id === "pessoas")!;
     const pessoasFeatures = features.filter((f) => f.appId === "pessoas");
     expect(pessoasFeatures.filter((f) => f.mobileReady).map((f) => f.id).sort()).toEqual([
+      "members",
       "pessoas_clientes",
       "pessoas_colaboradores",
       "pessoas_contatos",
@@ -164,13 +165,9 @@ describe("DP2-AST — Governança mobileReady, MobileHomeView e MobileShell", ()
           <div>Página de Pessoas</div>
         </MobileShell>
       );
-      if (feature.id !== "members") {
-        expect(screen.getByTestId("mobile-shell-header")).toHaveTextContent(feature.label);
-        expect(screen.getByText("Página de Pessoas")).toBeInTheDocument();
-        expect(screen.queryByTestId("mobile-bottom-nav")).toBeNull();
-      } else {
-        expect(screen.getByTestId("mobile-desktop-only-guard")).toBeInTheDocument();
-      }
+      expect(screen.getByTestId("mobile-shell-header")).toHaveTextContent(feature.label);
+      expect(screen.getByText("Página de Pessoas")).toBeInTheDocument();
+      expect(screen.queryByTestId("mobile-bottom-nav")).toBeNull();
       cleanup();
     }
   });

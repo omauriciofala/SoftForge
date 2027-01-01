@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "@/core/i18n";
 import { RouterProvider } from "@/core/router";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
+import { AGENTICO_MODULES } from "@/features/workspaces/accessScope";
 import { MembersView } from "../MembersView";
 
 const mockWorkspace = {
@@ -246,5 +247,60 @@ describe("MembersView — Escopo de Acesso (allowed_modules)", () => {
     renderMembers("/pes/usuarios/membros");
     await screen.findByText("Gestor Completo");
     expect(screen.getByRole("button", { name: "Novo Usuário" })).toBeInTheDocument();
+  });
+
+  it("grava só os módulos do Agêntico ao escolher Apenas Agêntico", async () => {
+    const patchSpy = vi.spyOn(AXIOS_INSTANCE, "patch").mockResolvedValue({ data: {} } as any);
+    renderMembers("/pes/usuarios/membros");
+    await screen.findByText("Gestor Completo");
+    fireEvent.click(screen.getByTitle("Ações para Gestor Completo"));
+    fireEvent.click(await screen.findByRole("button", { name: /Alterar Papel/ }));
+    fireEvent.change(screen.getByLabelText("Escopo de Acesso"), { target: { value: "agentico" } });
+    fireEvent.click(screen.getByRole("button", { name: "Salvar" }));
+    await waitFor(() => {
+      expect(patchSpy).toHaveBeenCalledWith(
+        "/api/v1/workspaces/ws-1/members/user-full",
+        expect.objectContaining({ role: "admin", allowed_modules: AGENTICO_MODULES })
+      );
+    });
+  });
+
+  describe("no celular", () => {
+    const desktopWidth = window.innerWidth;
+    beforeEach(() => {
+      window.innerWidth = 390;
+    });
+    afterEach(() => {
+      window.innerWidth = desktopWidth;
+    });
+
+    it("troca a tabela por cartões e mantém a edição de acesso", async () => {
+      renderMembers("/pes/usuarios/membros");
+      await screen.findByText("Gestor Completo");
+      expect(screen.queryByRole("table")).not.toBeInTheDocument();
+      expect(screen.getByRole("list", { name: "Usuários" }).children).toHaveLength(3);
+      fireEvent.click(screen.getByTitle("Ações para Vendedor Carroz"));
+      fireEvent.click(await screen.findByRole("button", { name: /Alterar Papel/ }));
+      expect(screen.getByLabelText("Escopo de Acesso")).toHaveValue("carroz");
+    });
+
+    it("só revoga o acesso depois da confirmação", async () => {
+      const deleteSpy = vi.spyOn(AXIOS_INSTANCE, "delete").mockResolvedValue({ data: {} } as any);
+      const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(false);
+      renderMembers("/pes/usuarios/membros");
+      await screen.findByText("Gestor Completo");
+      const revoke = async () => {
+        fireEvent.click(screen.getByTitle("Ações para Gestor Completo"));
+        fireEvent.click(await screen.findByRole("button", { name: /Revogar Acesso/ }));
+      };
+      await revoke();
+      expect(confirmSpy).toHaveBeenCalled();
+      expect(deleteSpy).not.toHaveBeenCalled();
+      confirmSpy.mockReturnValue(true);
+      await revoke();
+      await waitFor(() =>
+        expect(deleteSpy).toHaveBeenCalledWith("/api/v1/workspaces/ws-1/members/user-full")
+      );
+    });
   });
 });

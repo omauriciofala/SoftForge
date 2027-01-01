@@ -210,7 +210,7 @@ export const ListingFilters: React.FC<ListingFiltersProps> = ({
     >
       {/* Lado Esquerdo: Abas Segmentadas com Contadores ou Slot Contextual */}
       {tabs.length > 0 ? (
-        <div className="inline-flex h-8 items-center gap-0.5 rounded-md bg-muted/50 p-0.5 border border-border/60">
+        <div className="inline-flex h-8 items-center gap-0.5 rounded-md bg-muted/50 p-0.5 border border-border/60 max-md:max-w-full max-md:overflow-x-auto">
           {tabs.map((tab) => {
             const isActive = tab.id === activeTab;
             return (
@@ -219,7 +219,7 @@ export const ListingFilters: React.FC<ListingFiltersProps> = ({
                 type="button"
                 onClick={() => onTabChange?.(tab.id)}
                 className={cn(
-                  "h-full inline-flex items-center gap-1.5 rounded px-2.5 text-xs font-semibold transition-all",
+                  "h-full inline-flex items-center gap-1.5 rounded px-2.5 text-xs font-semibold transition-all max-md:shrink-0 max-md:whitespace-nowrap",
                   isActive
                     ? "bg-background text-primary shadow-2xs border border-border"
                     : "text-muted-foreground hover:text-foreground"

@@ -751,3 +751,64 @@ async def test_system_roles_creation_tolerates_concurrent_request(
         assert sorted(r.role_key for r in roles) == ["admin", "member", "owner", "viewer"]
         # A sessão continua utilizável: nada carregado antes foi invalidado.
         assert workspace.owner_id is not None
+
+
+@pytest.mark.asyncio
+async def test_agentico_only_admin_reaches_only_agentico_modules(client: AsyncClient) -> None:
+    """Admin com "Apenas Agêntico" usa o Agêntico e recebe 403 em usuários, chaves, módulos e Pessoas."""
+    # Mesma lista de AGENTICO_MODULES em apps/web/src/features/workspaces/accessScope.ts
+    agentico_modules = [
+        "dev-tasks",
+        "solicitations",
+        "projects",
+        "ai-assistants",
+        "ai-prompts",
+        "ai-providers",
+        "ai-chat",
+        "skills",
+        "knowledge",
+        "mcp",
+        "terminal",
+    ]
+    password = "Password123!"
+    owner_email = f"agt_owner_{uuid.uuid4().hex[:6]}@company.com"
+    await client.post(
+        "/api/v1/auth/register",
+        json={"email": owner_email, "password": password, "full_name": "Agt Owner"},
+    )
+    login = await client.post("/api/v1/auth/login", json={"email": owner_email, "password": password})
+    owner_headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+    workspace = await client.post("/api/v1/workspaces", json={"name": "Agentico Restrito"}, headers=owner_headers)
+    base = f"/api/v1/workspaces/{workspace.json()['id']}"
+
+    agent_email = f"agentico_{uuid.uuid4().hex[:6]}@company.com"
+    added = await client.post(
+        f"{base}/members",
+        headers=owner_headers,
+        json={
+            "email": agent_email,
+            "role": "admin",
+            "person_name": "Suporte Agentico",
+            "initial_password": password,
+            "allowed_modules": agentico_modules,
+        },
+    )
+    assert added.status_code == 201, added.text
+    login = await client.post("/api/v1/auth/login", json={"email": agent_email, "password": password})
+    headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+
+    for module in (
+        "dev-tasks",
+        "projects",
+        "solicitations",
+        "ai-assistants",
+        "ai-providers/drivers",
+        "skills/articles",
+    ):
+        response = await client.get(f"{base}/{module}", headers=headers)
+        assert response.status_code == 200, (module, response.text)
+
+    for module in ("members", "invites", "roles", "api-keys", "slices", "pessoas/list"):
+        response = await client.get(f"{base}/{module}", headers=headers)
+        assert response.status_code == 403, (module, response.text)
+        assert response.json()["error"] == "MODULE_ACCESS_RESTRICTED", module

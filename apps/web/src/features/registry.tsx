@@ -1485,6 +1485,7 @@ const FEATURE_CATALOG: Record<string, FeatureMetadata> = {
     category: "core",
     order: 45,
     showInSidebar: true,
+    mobileReady: true,
     sidebarSection: "Acesso",
   },
   pessoas_grupos: {

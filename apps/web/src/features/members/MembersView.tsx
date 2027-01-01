@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   IconCheck,
   IconCopy,
@@ -20,6 +20,7 @@ import {
 } from "@tabler/icons-react";
 import { AXIOS_INSTANCE } from "@/lib/api-client";
 import { generateSecurePassword } from "@/lib/url-safety";
+import { useIsMobile } from "@/core/mobile/useIsMobile";
 import { useRouter } from "@/core/router";
 import { ActionMenu, ActionMenuItem, ActionMenuSeparator } from "@/components/ui/action-menu";
 import { Button } from "@/components/ui/button";
@@ -37,13 +38,20 @@ import {
   getRegisteredFeatures,
   parseAppRouteSegments,
 } from "@/features/registry";
+import {
+  ACCESS_SCOPE_LABELS,
+  type AccessScope,
+  getAccessScope,
+  getAccessScopeModules,
+} from "@/features/workspaces/accessScope";
 import { useWorkspaces } from "@/features/workspaces/WorkspaceContext";
 import { PersonFormModal } from "@/features/pessoas_todas/components/PersonFormModal";
+import { MembersMobileList } from "./MembersMobileList";
 
 export { MEMBERS_SUB_NAV, FEATURE_META } from "./meta";
 
 type BaseRoleType = "owner" | "admin" | "member" | "viewer";
-type AccessScopeValue = "full" | "carroz";
+type SelectableScope = Exclude<AccessScope, "custom">;
 
 interface MemberItem {
   id: string;
@@ -84,14 +92,35 @@ interface InviteItem {
 }
 
 function formatMemberAccessScope(member: Pick<MemberItem, "role" | "allowed_modules">): string {
-  if (member.role === "owner" || !member.allowed_modules?.length) {
-    return "SoftForge Completo";
-  }
-  if (member.allowed_modules.includes("carroz")) {
-    return "Apenas Carroz";
-  }
-  return member.allowed_modules.join(", ");
+  const scope = getAccessScope(member);
+  return scope === "custom"
+    ? (member.allowed_modules ?? []).join(", ")
+    : ACCESS_SCOPE_LABELS[scope];
 }
+
+const AccessScopeSelect: React.FC<{
+  id: string;
+  value: AccessScope;
+  ownerOnly: boolean;
+  /** Mostra a opção de manter uma lista que esta tela não monta. */
+  customLabel?: string;
+  onChange: (scope: AccessScope) => void;
+}> = ({ id, value, ownerOnly, customLabel, onChange }) => (
+  <select
+    id={id}
+    value={ownerOnly ? "full" : value}
+    disabled={ownerOnly}
+    onChange={(e) => onChange(e.target.value as AccessScope)}
+    className="w-full h-11 md:h-8 rounded-md border border-input bg-background px-2.5 text-base md:text-xs disabled:opacity-50"
+  >
+    {(Object.keys(ACCESS_SCOPE_LABELS) as SelectableScope[]).map((scope) => (
+      <option key={scope} value={scope}>
+        {ACCESS_SCOPE_LABELS[scope]}
+      </option>
+    ))}
+    {customLabel && <option value="custom">{customLabel}</option>}
+  </select>
+);
 
 interface RoleDefinitionItem {
   id: string;
@@ -163,6 +192,8 @@ const SLICE_LABELS_FALLBACK: Record<string, string> = {
 export const MembersView: React.FC = () => {
   const { activeWorkspace } = useWorkspaces();
   const { pathname, segments, search, navigate } = useRouter();
+  const isMobile = useIsMobile();
+  const memberFormRef = useRef<HTMLDivElement>(null);
 
   const activeSubPage = useMemo(() => {
     const parsed = parseAppRouteSegments(segments);
@@ -255,14 +286,14 @@ export const MembersView: React.FC = () => {
   const [initialPassword, setInitialPassword] = useState(() => generateSecurePassword());
   const [selectedRoleKeyForAdd, setSelectedRoleKeyForAdd] = useState("member");
   const [selectedAccessScopeForAdd, setSelectedAccessScopeForAdd] =
-    useState<AccessScopeValue>("full");
+    useState<AccessScope>("full");
   const [submittingMember, setSubmittingMember] = useState(false);
 
   // Edição de Papel e Redefinição de Senha
   const [editingMember, setEditingMember] = useState<MemberItem | null>(null);
   const [editingMemberRoleKey, setEditingMemberRoleKey] = useState("member");
   const [editingMemberAccessScope, setEditingMemberAccessScope] =
-    useState<AccessScopeValue>("full");
+    useState<AccessScope>("full");
   const [resetPasswordMember, setResetPasswordMember] = useState<MemberItem | null>(null);
   const [newPasswordInput, setNewPasswordInput] = useState("");
   const [savingPasswordReset, setSavingPasswordReset] = useState(false);
@@ -485,6 +516,13 @@ export const MembersView: React.FC = () => {
     editingMemberRoleKey === "owner" ||
     matchedRoleForEdit?.base_role === "owner";
 
+  // No celular, o formulário abre acima da lista e ficaria fora da tela.
+  useEffect(() => {
+    if (isMobile && (editingMember || resetPasswordMember)) {
+      memberFormRef.current?.scrollIntoView?.({ block: "start" });
+    }
+  }, [isMobile, editingMember, resetPasswordMember]);
+
   // --- Handlers de Usuários & Convites ---
 
   const handleAddOrInviteSubmit = async (
@@ -522,7 +560,9 @@ export const MembersView: React.FC = () => {
     const matchedRole = roles.find((r) => r.role_key === selectedRoleKeyForAdd);
     const baseRole: BaseRoleType = matchedRole ? matchedRole.base_role : "member";
     const allowedModulesForAdd =
-      baseRole === "owner" || selectedAccessScopeForAdd === "full" ? null : ["carroz"];
+      baseRole === "owner" || selectedAccessScopeForAdd === "custom"
+        ? null
+        : getAccessScopeModules(selectedAccessScopeForAdd);
 
     const personPayload =
       personSourceMode === "existing" && selectedPersonId
@@ -605,8 +645,8 @@ export const MembersView: React.FC = () => {
       role: baseRole,
       custom_role_key: editingMemberRoleKey,
     };
-    if (!isOwnerMemberOrRole) {
-      patchPayload.allowed_modules = editingMemberAccessScope === "carroz" ? ["carroz"] : null;
+    if (!isOwnerMemberOrRole && editingMemberAccessScope !== "custom") {
+      patchPayload.allowed_modules = getAccessScopeModules(editingMemberAccessScope);
     }
 
     try {
@@ -695,6 +735,13 @@ export const MembersView: React.FC = () => {
 
   const handleRemoveMember = async (member: MemberItem) => {
     if (!activeWorkspace) return;
+    // No celular, um toque errado bastaria para tirar o acesso.
+    if (
+      isMobile &&
+      !window.confirm(`Revogar o acesso de ${member.full_name || member.email}?`)
+    ) {
+      return;
+    }
     setFeedback(null);
     try {
       await AXIOS_INSTANCE.delete(
@@ -1037,6 +1084,94 @@ export const MembersView: React.FC = () => {
   // Mesma regra da API: gerir usuários, convites e papéis exige papel mínimo "admin".
   const canManageUsers = isCurrentOperatorOwner || activeWorkspace?.role === "admin";
 
+  const renderMemberActions = (m: MemberItem) => {
+    const isOwnerMember = m.role === "owner";
+    const canResetThisPassword = !isOwnerMember || isCurrentOperatorOwner;
+    return (
+      <ActionMenu title={`Ações para ${m.full_name || m.email}`}>
+        {canManageUsers && (
+          <>
+            <ActionMenuItem
+              icon={<IconEdit size={14} />}
+              label="Alterar Papel / Cargo"
+              disabled={isOwnerMember}
+              onClick={() => {
+                setEditingMember(m);
+                setEditingMemberRoleKey(m.custom_role_key || m.role);
+                setEditingMemberAccessScope(getAccessScope(m));
+              }}
+            />
+            <ActionMenuItem
+              icon={<IconKey size={14} />}
+              label="Redefinir Senha de Acesso"
+              disabled={!canResetThisPassword}
+              onClick={() => {
+                setResetPasswordMember(m);
+                setNewPasswordInput(generateSecurePassword());
+              }}
+            />
+            {m.access_suspended && (
+              <ActionMenuItem
+                icon={<IconUserCheck size={14} />}
+                label="Reativar Acesso da Pessoa"
+                onClick={() => handleReactivatePersonAccess(m)}
+              />
+            )}
+          </>
+        )}
+        <ActionMenuItem
+          icon={m.person_id ? <IconExternalLink size={14} /> : <IconUsers size={14} />}
+          label={m.person_id ? "Editar Pessoa" : "Ver Cadastro em Pessoas"}
+          onClick={() => {
+            if (m.person_id) {
+              setEditingPersonId(m.person_id);
+            } else {
+              navigate("/pes/todas");
+            }
+          }}
+        />
+        <ActionMenuItem
+          icon={<IconCopy size={14} />}
+          label={
+            copiedId === m.id ? "E-mail Copiado!" : "Copiar E-mail"
+          }
+          onClick={() => handleCopyText(m.email, m.id)}
+        />
+        {canManageUsers && (
+          <>
+            <ActionMenuSeparator />
+            <ActionMenuItem
+              icon={<IconTrash size={14} />}
+              label="Revogar Acesso de Usuário"
+              variant="danger"
+              disabled={isOwnerMember}
+              onClick={() => handleRemoveMember(m)}
+            />
+          </>
+        )}
+      </ActionMenu>
+    );
+  };
+
+  const renderMemberStatus = (m: MemberItem) =>
+    m.access_suspended ? (
+      <span className="inline-flex items-center gap-1.5 text-xs font-medium text-destructive">
+        <span className="h-1.5 w-1.5 rounded-full bg-destructive" />
+        Suspenso (
+        {m.person_is_trashed
+          ? "Na Lixeira"
+          : m.person_status === "blocked"
+            ? "Bloqueado"
+            : "Inativo"}
+        )
+      </span>
+    ) : (
+      <span className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-600 dark:text-emerald-400">
+        <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+        Ativo
+      </span>
+    );
+
   return (
     <div className="space-y-6">
       {/* Banner de Feedback Operacional */}
@@ -1261,20 +1396,12 @@ export const MembersView: React.FC = () => {
                         >
                           Escopo de Acesso
                         </label>
-                        <select
+                        <AccessScopeSelect
                           id="add-member-access-scope"
-                          value={isAddRoleOwner ? "full" : selectedAccessScopeForAdd}
-                          disabled={isAddRoleOwner}
-                          onChange={(e) =>
-                            setSelectedAccessScopeForAdd(e.target.value as AccessScopeValue)
-                          }
-                          className="w-full h-8 rounded-md border border-input bg-background px-2.5 text-xs disabled:opacity-50"
-                        >
-                          <option value="full">SoftForge Completo</option>
-                          <option value="carroz" disabled={isAddRoleOwner}>
-                            Apenas Carroz
-                          </option>
-                        </select>
+                          value={selectedAccessScopeForAdd}
+                          ownerOnly={isAddRoleOwner}
+                          onChange={setSelectedAccessScopeForAdd}
+                        />
                       </div>
 
                       {addMode === "direct" && (
@@ -1355,147 +1482,146 @@ export const MembersView: React.FC = () => {
             </Card>
           )}
 
-          {editingMember && (
-            <Card className="border-primary/40 bg-card shadow-xs">
-              <CardHeader className="pb-3">
-                <CardTitle className="text-sm sm:text-base font-bold">
-                  Alterar Papel RBAC de {editingMember.full_name || editingMember.email}
-                </CardTitle>
-                <CardDescription className="text-xs">
-                  Selecione um papel nativo ou customizado para atualizar as permissões deste usuário.
-                </CardDescription>
-              </CardHeader>
-              <CardContent>
-                <form onSubmit={handleUpdateMemberRole} className="space-y-4 max-w-xl">
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div className="space-y-1">
-                      <label className="text-xs font-normal text-muted-foreground">
-                        Papel / Cargo RBAC
-                      </label>
-                      <SearchableSelect
-                        options={roleOptionsForSelect}
-                        value={editingMemberRoleKey}
-                        onChange={(val: string) => setEditingMemberRoleKey(val || "member")}
-                        placeholder="Selecionar novo papel..."
-                      />
+          <div ref={memberFormRef} className="empty:hidden space-y-4">
+            {editingMember && (
+              <Card className="border-primary/40 bg-card shadow-xs">
+                <CardHeader className="pb-3">
+                  <CardTitle className="text-sm sm:text-base font-bold">
+                    Alterar Papel RBAC de {editingMember.full_name || editingMember.email}
+                  </CardTitle>
+                  <CardDescription className="text-xs">
+                    Selecione um papel nativo ou customizado para atualizar as permissões deste usuário.
+                  </CardDescription>
+                </CardHeader>
+                <CardContent>
+                  <form onSubmit={handleUpdateMemberRole} className="space-y-4 max-w-xl">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div className="space-y-1">
+                        <label className="text-xs font-normal text-muted-foreground">
+                          Papel / Cargo RBAC
+                        </label>
+                        <SearchableSelect
+                          options={roleOptionsForSelect}
+                          value={editingMemberRoleKey}
+                          onChange={(val: string) => setEditingMemberRoleKey(val || "member")}
+                          placeholder="Selecionar novo papel..."
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label
+                          htmlFor="edit-member-access-scope"
+                          className="text-xs font-normal text-muted-foreground"
+                        >
+                          Escopo de Acesso
+                        </label>
+                        <AccessScopeSelect
+                          id="edit-member-access-scope"
+                          value={editingMemberAccessScope}
+                          ownerOnly={isEditRoleOwner}
+                          customLabel={
+                            getAccessScope(editingMember) === "custom"
+                              ? `Manter: ${formatMemberAccessScope(editingMember)}`
+                              : undefined
+                          }
+                          onChange={setEditingMemberAccessScope}
+                        />
+                      </div>
                     </div>
-                    <div className="space-y-1">
-                      <label
-                        htmlFor="edit-member-access-scope"
-                        className="text-xs font-normal text-muted-foreground"
+                    <div className="flex items-center gap-2">
+                      <Button type="submit" size="sm" className="h-8 text-xs gap-1.5">
+                        <IconCheck size={14} />
+                        <span>Salvar</span>
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => setEditingMember(null)}
+                        className="h-8 text-xs"
                       >
-                        Escopo de Acesso
-                      </label>
-                      <select
-                        id="edit-member-access-scope"
-                        value={isEditRoleOwner ? "full" : editingMemberAccessScope}
-                        disabled={isEditRoleOwner}
-                        onChange={(e) =>
-                          setEditingMemberAccessScope(e.target.value as AccessScopeValue)
-                        }
-                        className="w-full h-8 rounded-md border border-input bg-background px-2.5 text-xs disabled:opacity-50"
-                      >
-                        <option value="full">SoftForge Completo</option>
-                        <option value="carroz" disabled={isEditRoleOwner}>
-                          Apenas Carroz
-                        </option>
-                      </select>
+                        Cancelar
+                      </Button>
                     </div>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <Button type="submit" size="sm" className="h-8 text-xs gap-1.5">
-                      <IconCheck size={14} />
-                      <span>Salvar</span>
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      onClick={() => setEditingMember(null)}
-                      className="h-8 text-xs"
-                    >
-                      Cancelar
-                    </Button>
-                  </div>
-                </form>
-              </CardContent>
-            </Card>
-          )}
+                  </form>
+                </CardContent>
+              </Card>
+            )}
 
-          {resetPasswordMember && (
-            <Card className="border-primary/40 bg-card shadow-xs">
-              <CardHeader className="pb-3">
-                <CardTitle className="text-sm sm:text-base font-bold">
-                  Redefinir Senha de {resetPasswordMember.full_name || resetPasswordMember.email}
-                </CardTitle>
-                <CardDescription className="text-xs">
-                  A nova senha entrará em vigor imediatamente e todas as sessões anteriores deste
-                  usuário serão revogadas por segurança.
-                </CardDescription>
-              </CardHeader>
-              <CardContent>
-                <form onSubmit={handleResetMemberPassword} className="space-y-4 max-w-xl">
-                  <div className="flex items-center gap-2">
-                    <ClearableInput
-                      type="text"
-                      required
-                      minLength={8}
-                      placeholder="Nova senha (mínimo 8 caracteres)"
-                      value={newPasswordInput}
-                      onChange={(e) => setNewPasswordInput(e.target.value)}
-                      onClear={() => setNewPasswordInput("")}
-                      containerClassName="flex-1"
-                      className="h-8 text-xs font-mono"
-                    />
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      onClick={() => setNewPasswordInput(generateSecurePassword())}
-                      className="h-8 text-xs gap-1"
-                    >
-                      <IconSparkles size={14} />
-                      <span>Gerar</span>
-                    </Button>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      disabled={!newPasswordInput}
-                      onClick={() => handleCopyText(newPasswordInput, "reset-pwd")}
-                      className="h-8 text-xs gap-1"
-                    >
-                      <IconCopy size={14} />
-                      <span>{copiedId === "reset-pwd" ? "Copiada!" : "Copiar"}</span>
-                    </Button>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <Button
-                      type="submit"
-                      size="sm"
-                      disabled={savingPasswordReset || newPasswordInput.trim().length < 8}
-                      className="h-8 text-xs gap-1.5"
-                    >
-                      <IconCheck size={14} />
-                      <span>{savingPasswordReset ? "Salvando..." : "Salvar"}</span>
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      onClick={() => {
-                        setResetPasswordMember(null);
-                        setNewPasswordInput("");
-                      }}
-                      className="h-8 text-xs"
-                    >
-                      Cancelar
-                    </Button>
-                  </div>
-                </form>
-              </CardContent>
-            </Card>
-          )}
+            {resetPasswordMember && (
+              <Card className="border-primary/40 bg-card shadow-xs">
+                <CardHeader className="pb-3">
+                  <CardTitle className="text-sm sm:text-base font-bold">
+                    Redefinir Senha de {resetPasswordMember.full_name || resetPasswordMember.email}
+                  </CardTitle>
+                  <CardDescription className="text-xs">
+                    A nova senha entrará em vigor imediatamente e todas as sessões anteriores deste
+                    usuário serão revogadas por segurança.
+                  </CardDescription>
+                </CardHeader>
+                <CardContent>
+                  <form onSubmit={handleResetMemberPassword} className="space-y-4 max-w-xl">
+                    <div className="flex items-center gap-2">
+                      <ClearableInput
+                        type="text"
+                        required
+                        minLength={8}
+                        placeholder="Nova senha (mínimo 8 caracteres)"
+                        value={newPasswordInput}
+                        onChange={(e) => setNewPasswordInput(e.target.value)}
+                        onClear={() => setNewPasswordInput("")}
+                        containerClassName="flex-1"
+                        className="h-8 text-xs font-mono"
+                      />
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => setNewPasswordInput(generateSecurePassword())}
+                        className="h-8 text-xs gap-1"
+                      >
+                        <IconSparkles size={14} />
+                        <span>Gerar</span>
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={!newPasswordInput}
+                        onClick={() => handleCopyText(newPasswordInput, "reset-pwd")}
+                        className="h-8 text-xs gap-1"
+                      >
+                        <IconCopy size={14} />
+                        <span>{copiedId === "reset-pwd" ? "Copiada!" : "Copiar"}</span>
+                      </Button>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <Button
+                        type="submit"
+                        size="sm"
+                        disabled={savingPasswordReset || newPasswordInput.trim().length < 8}
+                        className="h-8 text-xs gap-1.5"
+                      >
+                        <IconCheck size={14} />
+                        <span>{savingPasswordReset ? "Salvando..." : "Salvar"}</span>
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => {
+                          setResetPasswordMember(null);
+                          setNewPasswordInput("");
+                        }}
+                        className="h-8 text-xs"
+                      >
+                        Cancelar
+                      </Button>
+                    </div>
+                  </form>
+                </CardContent>
+              </Card>
+            )}
+          </div>
 
           <ListingFilters
             tabs={[
@@ -1554,188 +1680,120 @@ export const MembersView: React.FC = () => {
             }
           />
 
-          <DataTableCard
-            pagination={{
-              page: 1,
-              pageSize: Math.max(filteredMembers.length, 10),
-              totalItems: filteredMembers.length,
-            }}
-          >
-            <table className="w-full text-left border-collapse">
-              <thead>
-                <tr className="border-b border-border bg-muted/40 text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
-                  <th className="w-12 py-2.5 px-3 text-center">Ações</th>
-                  <th className="py-2.5 px-4">Usuário & Vínculo em Pessoas</th>
-                  <th className="py-2.5 px-4">E-mail de Login</th>
-                  <th className="py-2.5 px-4">Papel / Cargo Atribuído</th>
-                  <th className="py-2.5 px-4">Escopo de Acesso</th>
-                  <th className="py-2.5 px-4">Status de Acesso</th>
-                  <th className="py-2.5 px-4">Ingresso</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-border text-xs">
-                {filteredMembers.map((m, idx) => {
-                  const isOwnerMember = m.role === "owner";
-                  const canResetThisPassword = !isOwnerMember || isCurrentOperatorOwner;
-                  const roleTitle = getRoleDisplayName(
-                    m.role,
-                    m.custom_role_key,
-                    m.role_label
-                  );
-                  return (
-                    <tr
-                      key={m.id}
-                      className={`${
-                        idx % 2 === 1 ? "bg-muted/20" : "bg-card"
-                      } hover:bg-muted/50 transition-colors`}
-                    >
-                      <td className="w-12 py-2.5 px-3 text-center">
-                        <ActionMenu title={`Ações para ${m.full_name || m.email}`}>
-                          {canManageUsers && (
-                            <>
-                              <ActionMenuItem
-                                icon={<IconEdit size={14} />}
-                                label="Alterar Papel / Cargo"
-                                disabled={isOwnerMember}
-                                onClick={() => {
-                                  setEditingMember(m);
-                                  setEditingMemberRoleKey(m.custom_role_key || m.role);
-                                  setEditingMemberAccessScope(
-                                    m.role !== "owner" && m.allowed_modules?.includes("carroz")
-                                      ? "carroz"
-                                      : "full"
-                                  );
-                                }}
-                              />
-                              <ActionMenuItem
-                                icon={<IconKey size={14} />}
-                                label="Redefinir Senha de Acesso"
-                                disabled={!canResetThisPassword}
-                                onClick={() => {
-                                  setResetPasswordMember(m);
-                                  setNewPasswordInput(generateSecurePassword());
-                                }}
-                              />
-                              {m.access_suspended && (
-                                <ActionMenuItem
-                                  icon={<IconUserCheck size={14} />}
-                                  label="Reativar Acesso da Pessoa"
-                                  onClick={() => handleReactivatePersonAccess(m)}
-                                />
-                              )}
-                            </>
-                          )}
-                          <ActionMenuItem
-                            icon={m.person_id ? <IconExternalLink size={14} /> : <IconUsers size={14} />}
-                            label={m.person_id ? "Editar Pessoa" : "Ver Cadastro em Pessoas"}
-                            onClick={() => {
-                              if (m.person_id) {
-                                setEditingPersonId(m.person_id);
-                              } else {
-                                navigate("/pes/todas");
-                              }
-                            }}
-                          />
-                          <ActionMenuItem
-                            icon={<IconCopy size={14} />}
-                            label={
-                              copiedId === m.id ? "E-mail Copiado!" : "Copiar E-mail"
-                            }
-                            onClick={() => handleCopyText(m.email, m.id)}
-                          />
-                          {canManageUsers && (
-                            <>
-                              <ActionMenuSeparator />
-                              <ActionMenuItem
-                                icon={<IconTrash size={14} />}
-                                label="Revogar Acesso de Usuário"
-                                variant="danger"
-                                disabled={isOwnerMember}
-                                onClick={() => handleRemoveMember(m)}
-                              />
-                            </>
-                          )}
-                        </ActionMenu>
-                      </td>
-                      <td className="py-2.5 px-4">
-                        <div className="font-semibold text-foreground">
-                          {m.person_name || m.full_name || "Usuário"}
-                        </div>
-                        {m.person_code ? (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              if (m.person_id) {
-                                setEditingPersonId(m.person_id);
-                              } else {
-                                navigate("/pes/todas");
-                              }
-                            }}
-                            title={m.person_id ? "Editar Pessoa vinculada" : "Ver em Pessoas"}
-                            className="inline-flex items-center gap-1 text-[11px] font-mono text-primary hover:underline"
-                          >
-                            <span>
-                              Pessoa #{m.person_code} · {m.person_name || m.full_name}
+          {isMobile && filteredMembers.length > 0 ? (
+            <MembersMobileList
+              key={`${memberTab}:${memberSearch}`}
+              items={filteredMembers.map((m) => ({
+                id: m.id,
+                name: m.person_name || m.full_name || "Usuário",
+                email: m.email,
+                role: getRoleDisplayName(m.role, m.custom_role_key, m.role_label),
+                scope: formatMemberAccessScope(m),
+                status: renderMemberStatus(m),
+                actions: renderMemberActions(m),
+              }))}
+            />
+          ) : (
+            <DataTableCard
+              pagination={{
+                page: 1,
+                pageSize: Math.max(filteredMembers.length, 10),
+                totalItems: filteredMembers.length,
+              }}
+            >
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-border bg-muted/40 text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+                    <th className="w-12 py-2.5 px-3 text-center">Ações</th>
+                    <th className="py-2.5 px-4">Usuário & Vínculo em Pessoas</th>
+                    <th className="py-2.5 px-4">E-mail de Login</th>
+                    <th className="py-2.5 px-4">Papel / Cargo Atribuído</th>
+                    <th className="py-2.5 px-4">Escopo de Acesso</th>
+                    <th className="py-2.5 px-4">Status de Acesso</th>
+                    <th className="py-2.5 px-4">Ingresso</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border text-xs">
+                  {filteredMembers.map((m, idx) => {
+                    const roleTitle = getRoleDisplayName(
+                      m.role,
+                      m.custom_role_key,
+                      m.role_label
+                    );
+                    return (
+                      <tr
+                        key={m.id}
+                        className={`${
+                          idx % 2 === 1 ? "bg-muted/20" : "bg-card"
+                        } hover:bg-muted/50 transition-colors`}
+                      >
+                        <td className="w-12 py-2.5 px-3 text-center">
+                          {renderMemberActions(m)}
+                        </td>
+                        <td className="py-2.5 px-4">
+                          <div className="font-semibold text-foreground">
+                            {m.person_name || m.full_name || "Usuário"}
+                          </div>
+                          {m.person_code ? (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (m.person_id) {
+                                  setEditingPersonId(m.person_id);
+                                } else {
+                                  navigate("/pes/todas");
+                                }
+                              }}
+                              title={m.person_id ? "Editar Pessoa vinculada" : "Ver em Pessoas"}
+                              className="inline-flex items-center gap-1 text-[11px] font-mono text-primary hover:underline"
+                            >
+                              <span>
+                                Pessoa #{m.person_code} · {m.person_name || m.full_name}
+                              </span>
+                              {m.person_id ? (
+                                <IconExternalLink size={11} className="shrink-0" />
+                              ) : null}
+                            </button>
+                          ) : (
+                            <span className="text-[11px] text-muted-foreground">
+                              Conta vinculada
                             </span>
-                            {m.person_id ? (
-                              <IconExternalLink size={11} className="shrink-0" />
-                            ) : null}
-                          </button>
-                        ) : (
-                          <span className="text-[11px] text-muted-foreground">
-                            Conta vinculada
+                          )}
+                        </td>
+                        <td className="py-2.5 px-4 font-mono text-muted-foreground">
+                          {m.email}
+                        </td>
+                        <td className="py-2.5 px-4">
+                          <span className="font-semibold text-foreground">{roleTitle}</span>
+                          <span className="ml-1.5 font-mono text-[10px] uppercase text-muted-foreground">
+                            [{m.role}]
                           </span>
-                        )}
-                      </td>
-                      <td className="py-2.5 px-4 font-mono text-muted-foreground">
-                        {m.email}
-                      </td>
-                      <td className="py-2.5 px-4">
-                        <span className="font-semibold text-foreground">{roleTitle}</span>
-                        <span className="ml-1.5 font-mono text-[10px] uppercase text-muted-foreground">
-                          [{m.role}]
-                        </span>
-                      </td>
-                      <td className="py-2.5 px-4 text-xs text-muted-foreground">
-                        {formatMemberAccessScope(m)}
-                      </td>
-                      <td className="py-2.5 px-4">
-                        {m.access_suspended ? (
-                          <span className="inline-flex items-center gap-1.5 text-xs font-medium text-destructive">
-                            <span className="h-1.5 w-1.5 rounded-full bg-destructive" />
-                            Suspenso (
-                            {m.person_is_trashed
-                              ? "Na Lixeira"
-                              : m.person_status === "blocked"
-                                ? "Bloqueado"
-                                : "Inativo"}
-                            )
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-600 dark:text-emerald-400">
-                            <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-                            Ativo
-                          </span>
-                        )}
-                      </td>
-                      <td className="py-2.5 px-4 font-mono text-muted-foreground">
-                        {new Date(m.created_at).toLocaleDateString("pt-BR")}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+                        </td>
+                        <td className="py-2.5 px-4 text-xs text-muted-foreground">
+                          {formatMemberAccessScope(m)}
+                        </td>
+                        <td className="py-2.5 px-4">
+                          {renderMemberStatus(m)}
+                        </td>
+                        <td className="py-2.5 px-4 font-mono text-muted-foreground">
+                          {new Date(m.created_at).toLocaleDateString("pt-BR")}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
 
-            {filteredMembers.length === 0 && !loading && (
-              <EmptyState
-                title="Nenhum usuário encontrado para este filtro"
-                description="Limpe a busca ou crie um novo usuário a partir do cadastro de Pessoas."
-                actionLabel={canManageUsers ? "Novo Usuário" : undefined}
-                onAction={() => setShowAddMemberCard(true)}
-              />
-            )}
-          </DataTableCard>
+              {filteredMembers.length === 0 && !loading && (
+                <EmptyState
+                  title="Nenhum usuário encontrado para este filtro"
+                  description="Limpe a busca ou crie um novo usuário a partir do cadastro de Pessoas."
+                  actionLabel={canManageUsers ? "Novo Usuário" : undefined}
+                  onAction={() => setShowAddMemberCard(true)}
+                />
+              )}
+            </DataTableCard>
+          )}
         </>
       )}
 
@@ -1827,20 +1885,12 @@ export const MembersView: React.FC = () => {
                       >
                         Escopo de Acesso
                       </label>
-                      <select
-                        id="invite-member-access-scope"
-                        value={isAddRoleOwner ? "full" : selectedAccessScopeForAdd}
-                        disabled={isAddRoleOwner}
-                        onChange={(e) =>
-                          setSelectedAccessScopeForAdd(e.target.value as AccessScopeValue)
-                        }
-                        className="w-full h-8 rounded-md border border-input bg-background px-2.5 text-xs disabled:opacity-50"
-                      >
-                        <option value="full">SoftForge Completo</option>
-                        <option value="carroz" disabled={isAddRoleOwner}>
-                          Apenas Carroz
-                        </option>
-                      </select>
+                      <AccessScopeSelect
+                          id="invite-member-access-scope"
+                          value={selectedAccessScopeForAdd}
+                          ownerOnly={isAddRoleOwner}
+                          onChange={setSelectedAccessScopeForAdd}
+                        />
                     </div>
                   </div>
 
