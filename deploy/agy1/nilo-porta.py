@@ -14,9 +14,10 @@ e passa os outros pedidos à versão em uso, em ~/.local/lib/nilo. Assim, uma ve
   executar-em <projeto> <servidor|nenhum>   indica o servidor de execução das tarefas de um projeto
   criar-nilo                  cria o usuário do Nilo no SoftForge, só com o Agêntico sem o Console; a senha chega pela entrada padrão
   acesso-nilo                 põe os módulos do usuário do Nilo iguais à lista daqui, e não mexe em mais nada
+  acertar-listas-2812 [simular]   acerto único das listas de presença de 28/12/2026 do Vale das Mesas
   atualizar <commit>          troca este programa pelo da master, só se Maurício fez o merge daquele commit
 
-Publicar, desativar e indicar servidor dependem da ordem de Maurício em cada caso.
+Publicar, desativar, indicar servidor e acertar listas dependem da ordem de Maurício em cada caso.
 """
 import datetime, fcntl, json, os, pathlib, re, shlex, subprocess, sys, syslog, tempfile, time, urllib.request
 
@@ -156,6 +157,63 @@ print(r)
 sys.exit(3 if r.startswith("RECUSADO") else 0)
 '''
 
+# Acerto único, com listas e quantidades fixas: se algo na produção não for o esperado, não altera nada.
+# Simular faz as mesmas mudanças e as desfaz no fim. Sai do programa depois de usado.
+ACERTO_DAS_LISTAS = r'''
+import asyncio, sys
+from sqlalchemy import text
+from src.core.database import AsyncSessionLocal
+simular = sys.argv[1] == "simular"
+CERTA = "6a99c115-ebf5-4268-b1c8-2af13d55345a"      # on-line de 28/12, aberta no horário do encontro
+REPETIDA = "7313a105-46b7-46e3-9c8f-ce83dd605601"   # on-line de 28/12, aberta às 7h22
+ANTIGA = "01a21e9f-cf27-734f-82a3-72d5fda668d4"     # presencial de 27/11, que ficou aberta sem prazo
+async def main():
+    async with AsyncSessionLocal() as s:
+        q = lambda sql, **v: s.execute(text(sql), v)
+        linhas = (await q("select id::text, workspace_id, evento_id, recorrente, is_open, data_fim, data_referencia::text as dia from legendarios_presencas where id::text in (:c, :r, :a) for update", c=CERTA, r=REPETIDA, a=ANTIGA)).all()
+        l = {x.id: x for x in linhas}
+        if len(l) != 3:
+            return "RECUSADO: não achei as três listas. O acerto já pode ter sido feito."
+        certa, repetida, antiga = l[CERTA], l[REPETIDA], l[ANTIGA]
+        ev = (await q("select recorrencia_duracao_minutos as minutos from legendarios_eventos where id = :e for update", e=certa.evento_id)).one()
+        pessoas = lambda lista: q("select id, person_id, (created_at at time zone 'America/Sao_Paulo')::date::text as dia from legendarios_presencas_pessoas where presenca_id::text = :l for update", l=lista)
+        c, r, a = [(await pessoas(x)).all() for x in (CERTA, REPETIDA, ANTIGA)]
+        na_certa, na_repetida = {x.person_id for x in c}, {x.person_id for x in r}
+        sobras = [x for x in a if x.dia == "2026-12-28"]
+        print(f"Antes: on-line de 28/12 com {len(c)} e {len(r)} pessoas; presencial de 27/11 com {len(a)}, {len(sobras)} delas de 28/12; on-line com {ev.minutos} minutos.")
+        esperado = (
+            certa.dia == repetida.dia == "2026-12-28" and certa.evento_id == repetida.evento_id != antiga.evento_id
+            and certa.workspace_id == repetida.workspace_id == antiga.workspace_id
+            and not (certa.recorrente or repetida.recorrente or antiga.recorrente) and antiga.data_fim is None
+            and (len(c), len(r), len(na_certa | na_repetida)) == (10, 13, 14) and (len(a), len(sobras)) == (20, 3)
+            and {x.person_id for x in sobras} <= na_certa & na_repetida and ev.minutos == 120
+        )
+        if not esperado:
+            return "RECUSADO: os dados não são os que Maurício aprovou. Nada foi alterado."
+        for x in r:
+            if x.person_id not in na_certa:
+                await q("update legendarios_presencas_pessoas set presenca_id = cast(:l as uuid), updated_at = now() where id = :i", l=CERTA, i=x.id)
+        await q("delete from legendarios_presencas where id::text = :l", l=REPETIDA)
+        for x in sobras:
+            await q("delete from legendarios_presencas_pessoas where id = :i", i=x.id)
+        await q("update legendarios_presencas set is_open = false, updated_at = now() where id::text = :l", l=ANTIGA)
+        await q("update legendarios_eventos set recorrencia_duracao_minutos = 45, updated_at = now() where id = :e", e=certa.evento_id)
+        for lista in (CERTA, REPETIDA, ANTIGA):
+            await q("insert into audit_logs (id, workspace_id, action, resource_type, resource_id, user_email, user_agent, created_at, updated_at) values (gen_random_uuid(), :w, 'legendarios.acerto_2812', 'legendario_presenca', :r, 'nilo@agy0', 'nilo-porta', now(), now())", w=certa.workspace_id, r=lista)
+        c, r, a = [(await pessoas(x)).all() for x in (CERTA, REPETIDA, ANTIGA)]
+        if {x.person_id for x in c} != na_certa | na_repetida or (len(c), len(r), len(a)) != (14, 0, 17):
+            return "RECUSADO: o resultado não bateu. Nada foi alterado."
+        print(f"Depois: on-line de 28/12 com {len(c)} pessoas, em uma lista só; presencial de 27/11 com {len(a)}, fechada; on-line com 45 minutos.")
+        if simular:
+            await s.rollback()
+            return "SIMULADO: nada foi alterado."
+        await s.commit()
+        return "FEITO: listas acertadas."
+r = asyncio.run(main())
+print(r)
+sys.exit(3 if r.startswith("RECUSADO") else 0)
+'''
+
 
 def registrar(texto):
     linha = f"{datetime.datetime.now().astimezone().isoformat(timespec='seconds')} {texto}"
@@ -268,6 +326,23 @@ def publicar_satelite(nome, commit, simular):
     return rodar_publicacao(satelite["prod_path"], commit, simular, [satelite])
 
 
+def copiar_banco():
+    """Cópia do banco antes de mudar a produção. Guarda as três últimas."""
+    copia = PASTA / f"antes-de-publicar-{int(time.time())}.dump"
+    with open(copia, "wb") as f:
+        subprocess.run(["docker", "exec", POSTGRES, "sh", "-c", 'pg_dump -Fc -U "$POSTGRES_USER" "$POSTGRES_DB"'],
+                       stdout=f, stdin=subprocess.DEVNULL, check=True, timeout=600)
+    for velha in sorted(PASTA.glob("antes-de-publicar-*.dump"))[:-3]:
+        velha.unlink()
+    print(f"Cópia do banco: {copia} ({copia.stat().st_size // 1024} KB)", flush=True)
+
+
+def acertar_listas(simular):
+    if not simular:
+        copiar_banco()
+    return na_api(ACERTO_DAS_LISTAS, "simular" if simular else "aplicar")
+
+
 def rodar_publicacao(pasta, commit, simular, satelites):
     """Roda o sf-atualiza-prod.sh. Sem satélites, publica só o SoftForge; com um, só ele."""
     trava = open(PASTA / "publicar.lock", "w")
@@ -277,13 +352,7 @@ def rodar_publicacao(pasta, commit, simular, satelites):
         print("RECUSADO: já há uma publicação em andamento.")
         return 3
     if not simular and not satelites:  # satélite é só tela: não muda o banco
-        copia = PASTA / f"antes-de-publicar-{int(time.time())}.dump"
-        with open(copia, "wb") as f:
-            subprocess.run(["docker", "exec", POSTGRES, "sh", "-c", 'pg_dump -Fc -U "$POSTGRES_USER" "$POSTGRES_DB"'],
-                           stdout=f, stdin=subprocess.DEVNULL, check=True, timeout=600)
-        for velha in sorted(PASTA.glob("antes-de-publicar-*.dump"))[:-3]:
-            velha.unlink()
-        print(f"Cópia do banco: {copia} ({copia.stat().st_size // 1024} KB)", flush=True)
+        copiar_banco()
     manifesto = PASTA / "satelites-da-vez.json"
     manifesto.write_text(json.dumps({"satellites": satelites}), encoding="utf-8")
     log = PASTA / f"publicar-{int(time.time())}.log"
@@ -338,11 +407,15 @@ def main():
             acao = criar_nilo
         case ["acesso-nilo"]:
             acao = lambda: na_api(ACESSO_DO_NILO)
+        case ["acertar-listas-2812"]:
+            acao = lambda: acertar_listas(False)
+        case ["acertar-listas-2812", "simular"]:
+            acao = lambda: acertar_listas(True)
         case ["atualizar", c] if COMMIT.fullmatch(c):
             acao = lambda: atualizar(c)
         case _:
             registrar(f"NEGADO {pedido[:200]!r}")
-            print("NEGADO: esta chave só aceita estado, publicar, publicar-satelite, desativar, reativar, executar-em, criar-nilo, acesso-nilo e atualizar.")
+            print("NEGADO: esta chave só aceita estado, publicar, publicar-satelite, desativar, reativar, executar-em, criar-nilo, acesso-nilo, acertar-listas-2812 e atualizar.")
             return 2
     registrar(f"PEDIDO {shlex.join(partes)}")
     try:
