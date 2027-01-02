@@ -223,3 +223,16 @@ def test_satelites_da_lista_existem_no_manifesto(porta: ModuleType) -> None:
     manifesto = json.loads((Path(__file__).parents[2] / "deploy/satellites.json").read_text(encoding="utf-8"))
     slugs = [s["slug"] for s in manifesto["satellites"]]
     assert all(slugs.count(nome) == 1 for nome in porta.SATELITES)
+
+
+@pytest.mark.parametrize(("command", "steps"), [
+    ("acertar-listas-2812 simular", ["simular"]), ("acertar-listas-2812", ["cópia", "aplicar"]),
+])
+def test_acerto_das_listas_copia_o_banco_antes(porta: ModuleType, monkeypatch: pytest.MonkeyPatch, command: str, steps: list[str]) -> None:
+    done: list[str] = []
+    monkeypatch.setattr(porta, "copiar_banco", lambda: done.append("cópia"))
+    monkeypatch.setattr(porta, "na_api", lambda _program, mode: done.append(mode) or 0)
+    assert ask(porta, monkeypatch, command) == 0
+    assert done == steps
+    compile(porta.ACERTO_DAS_LISTAS, "programa", "exec")
+    assert ask(porta, monkeypatch, "acertar-listas-2812 agora") == 2
