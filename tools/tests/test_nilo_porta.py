@@ -217,3 +217,9 @@ def test_publicar_o_core_continua_sem_satelites(porta: ModuleType, monkeypatch: 
     monkeypatch.setattr(porta, "recusa_da_master", lambda _: None)
     assert ask(porta, monkeypatch, f"publicar {COMMIT} simular") == 0
     assert (runs[0]["only"], runs[0]["slugs"]) == ("0", [])
+
+
+def test_satelites_da_lista_existem_no_manifesto(porta: ModuleType) -> None:
+    manifesto = json.loads((Path(__file__).parents[2] / "deploy/satellites.json").read_text(encoding="utf-8"))
+    slugs = [s["slug"] for s in manifesto["satellites"]]
+    assert all(slugs.count(nome) == 1 for nome in porta.SATELITES)
