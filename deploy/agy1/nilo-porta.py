@@ -7,7 +7,8 @@ e passa os outros pedidos à versão em uso, em ~/.local/lib/nilo. Assim, uma ve
   estado                      versão no ar e commit publicado
   publicar <commit> simular   mostra o que sairia, sem alterar nada
   publicar <commit>           publica a master do SoftForge, só se ela for exatamente esse commit
-  publicar-satelite <rdo|conversa> <commit> [simular]   publica só esse satélite, e só um merge feito por Maurício
+  publicar-satelite <satélite> <commit> [simular]   publica só esse satélite, e só um merge feito por Maurício;
+                              aceita rdo, conversa, valedasmesas-site e valedasmesas-app
   desativar <e-mail>          bloqueia o login de um cadastro, sem apagar
   reativar <e-mail>           desfaz
   executar-em <projeto> <servidor|nenhum>   indica o servidor de execução das tarefas de um projeto
@@ -27,7 +28,7 @@ REPO = "https://api.github.com/repos/omauriciofala/SoftForge"
 CHECKS = REPO + "/commits/{}/check-runs?per_page=100"
 CODIGO = "https://raw.githubusercontent.com/omauriciofala/SoftForge/{}/deploy/agy1/nilo-porta.py"
 MANTENEDOR = "omauriciofala"
-SATELITES = ("rdo", "conversa")
+SATELITES = ("rdo", "conversa", "valedasmesas-site", "valedasmesas-app")
 EM_USO = pathlib.Path.home() / ".local/lib/nilo/nilo-porta.py"
 PASTA = pathlib.Path.home() / ".local/state/nilo"
 COMMIT = re.compile(r"[0-9a-f]{40}")
