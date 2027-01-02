@@ -125,3 +125,74 @@ async def test_data_preparada_antes_abre_no_horario(client: AsyncClient, db_sess
     info = (await client.get(f"{API}/presenca/confirmacao/{fixa.id}", headers=member)).json()
     assert info["state"] == "ready"
     assert info["presenca"] == gerada.json()["occurrence_id"]
+
+
+@pytest.mark.asyncio
+async def test_evento_recorrente_tem_um_link_e_um_qr_so(
+    client: AsyncClient, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ev, fixa, admin, member = await _seed(db_session, aberto_agora=False)
+    fixa.created_at = datetime.now(UTC) - timedelta(days=60)
+    outra = _lista(ev, recorrente=True, is_open=True)
+    db_session.add(outra)
+    await db_session.flush()
+    agora = datetime.now(UTC)
+    encontro = _lista(
+        ev,
+        presenca_pai_id=outra.id,
+        data_referencia=datetime.now(SAO_PAULO_TZ).date(),
+        is_open=True,
+        data_inicio=agora,
+        data_fim=agora + timedelta(hours=1),
+    )
+    db_session.add(encontro)
+    await db_session.commit()
+    unico = f"/presenca/confirmacao/{fixa.id}"
+
+    detalhe = (await client.get(f"{API}/dashboard/eventos/oracao", headers=admin)).json()
+    assert detalhe["qrPresenca"]["id"] == str(fixa.id)
+    assert [p["id"] for p in detalhe["presencas"] if p["recorrente"]] == [str(fixa.id)]
+
+    cartazes: list[str] = []
+
+    def _cartaz(**kwargs: Any) -> bytes:
+        cartazes.append(kwargs["confirm_url"])
+        return b"%PDF-"
+
+    monkeypatch.setattr("src.slices.legendarios.router.generate_qrcode_poster_pdf", _cartaz)
+    for ref in (fixa.id, outra.id, encontro.id):
+        qr = (await client.get(f"{API}/presenca/qrcode/{ref}", headers=admin)).json()
+        assert qr["confirmUrl"].endswith(unico)
+        assert qr["presenca"]["effective_id"] == str(encontro.id)
+        assert (await client.get(f"{API}/presenca/qrcode/{ref}/pdf", headers=admin)).status_code == 200
+    assert len(cartazes) == 3 and all(u.endswith(unico) for u in cartazes)
+
+    # O link único abre o encontro criado pela duplicata, e o link antigo dela continua valendo.
+    for ref in (fixa.id, outra.id):
+        info = (await client.get(f"{API}/presenca/confirmacao/{ref}", headers=member)).json()
+        assert info["presenca"] == str(encontro.id)
+
+
+@pytest.mark.asyncio
+async def test_pausar_e_ativar_valem_para_o_evento_inteiro(client: AsyncClient, db_session: AsyncSession) -> None:
+    ev, fixa, admin, member = await _seed(db_session)
+    outra = _lista(ev, recorrente=True, is_open=True)
+    db_session.add(outra)
+    await db_session.commit()
+
+    async def estados() -> set[str]:
+        return {
+            (await client.get(f"{API}/presenca/confirmacao/{p}", headers=member)).json()["state"]
+            for p in (fixa.id, outra.id)
+        }
+
+    agenda = {
+        "recorrencia_dia_semana": ev.recorrencia_dia_semana,
+        "recorrencia_hora_inicio": ev.recorrencia_hora_inicio,
+        "expiracao": 45,
+    }
+    url = f"{API}/dashboard/presenca/{fixa.id}/recorrencia"
+    assert (await client.put(url, headers=admin, json={**agenda, "status": False})).status_code == 200
+    assert await estados() == {"expired"}
+    assert (await client.put(url, headers=admin, json={**agenda, "status": True})).status_code == 200
+    assert await estados() == {"ready"}
