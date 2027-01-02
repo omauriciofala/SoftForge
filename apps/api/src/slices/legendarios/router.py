@@ -105,6 +105,7 @@ from src.slices.legendarios.events_presence_service import (
     manual_store_presence,
     reopen_presenca,
     resolve_effective_active_presence,
+    resolve_link_presence,
     resolve_presenca_by_ref,
     selectable_presence_users,
     show_evento,
@@ -609,7 +610,7 @@ async def presenca_qrcode_pdf(
         base_slug=base_slug,
         workspace_slug=workspace_slug,
     )
-    pres = await resolve_presenca_by_ref(session, ws.id, lista)
+    pres = await resolve_link_presence(session, await resolve_presenca_by_ref(session, ws.id, lista))
     ev = (
         await session.execute(select(LegendarioEvento).where(LegendarioEvento.id == pres.evento_id))
     ).scalar_one_or_none()

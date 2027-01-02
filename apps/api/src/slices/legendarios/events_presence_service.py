@@ -118,8 +118,84 @@ def _resolve_active_scheduled_window(
         w_start = cand_day.replace(hour=hour, minute=minute, second=0, microsecond=0)
         w_end = w_start + timedelta(minutes=dur_minutes)
         if w_start <= ref_sp <= w_end:
-            return w_start.date(), w_start, w_end
+            return w_start.date(), w_start.astimezone(UTC), w_end.astimezone(UTC)
     return None
+
+
+def _event_list_candidates(
+    listas: Sequence[LegendarioPresenca],
+    now: datetime | None = None,
+) -> list[LegendarioPresenca]:
+    """Listas que podem valer como a presença atual do evento, na ordem de preferência.
+
+    Com lista fixa ativa, ela vem primeiro, e uma avulsa sem prazo só vale no dia em que abriu: esquecida
+    aberta, ela recebia as presenças dos encontros seguintes. O link direto da avulsa continua funcionando.
+    """
+    fixed = [p for p in listas if p.recorrente and p.is_open]
+    if not fixed:
+        return list(listas)
+    ref_now = ensure_tz(now or datetime.now(UTC))
+    assert ref_now is not None
+    today = ref_now.astimezone(SAO_PAULO_TZ).date()
+
+    def is_forgotten(p: LegendarioPresenca) -> bool:
+        if p.recorrente or p.data_fim is not None:
+            return False
+        opened = ensure_tz(p.data_inicio or p.created_at)
+        return opened is None or opened.astimezone(SAO_PAULO_TZ).date() != today
+
+    return fixed + [p for p in listas if p not in fixed and not is_forgotten(p)]
+
+
+async def _find_event_occurrence(
+    session: AsyncSession,
+    master: LegendarioPresenca,
+    ref_date: date,
+) -> LegendarioPresenca | None:
+    """Encontro do evento na data, criado por qualquer link fixo dele: dois links não dividem as presenças."""
+    return (
+        await session.execute(
+            select(LegendarioPresenca)
+            .where(
+                LegendarioPresenca.workspace_id == master.workspace_id,
+                LegendarioPresenca.evento_id == master.evento_id,
+                LegendarioPresenca.presenca_pai_id.is_not(None),
+                LegendarioPresenca.data_referencia == ref_date,
+            )
+            .order_by(LegendarioPresenca.created_at, LegendarioPresenca.id)
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+
+
+async def _event_fixed_lists(session: AsyncSession, evento_id: uuid.UUID) -> list[LegendarioPresenca]:
+    """Listas fixas do evento. A primeira é a do link único; as demais são duplicatas antigas."""
+    return list(
+        (
+            await session.execute(
+                select(LegendarioPresenca)
+                .where(LegendarioPresenca.evento_id == evento_id, LegendarioPresenca.recorrente.is_(True))
+                .order_by(LegendarioPresenca.created_at, LegendarioPresenca.id)
+            )
+        ).scalars().all()
+    )
+
+
+async def resolve_link_presence(session: AsyncSession, pres: LegendarioPresenca) -> LegendarioPresenca:
+    """Presença cujo link, QR Code e cartaz devem ser divulgados.
+
+    O evento recorrente tem um link só: o da lista fixa mais antiga, que é o dos cartazes já impressos.
+    Encontros por data e listas fixas duplicadas apontam para ele. Lista avulsa usa o próprio link.
+    """
+    if not pres.recorrente and pres.presenca_pai_id is None:
+        return pres
+    fixed = await _event_fixed_lists(session, pres.evento_id)
+    return fixed[0] if fixed else pres
+
+
+async def _lock_event(session: AsyncSession, evento_id: uuid.UUID) -> None:
+    """Evita que dois acessos simultâneos criem a mesma lista."""
+    await session.execute(select(LegendarioEvento.id).where(LegendarioEvento.id == evento_id).with_for_update())
 
 
 async def ensure_current_window_occurrence(
@@ -133,19 +209,20 @@ async def ensure_current_window_occurrence(
         return None
     ref_date, w_start, w_end = win
 
-    existing = (
-        await session.execute(
-            select(LegendarioPresenca).where(
-                LegendarioPresenca.workspace_id == master.workspace_id,
-                LegendarioPresenca.presenca_pai_id == master.id,
-                LegendarioPresenca.data_referencia == ref_date,
-            )
-        )
-    ).scalar_one_or_none()
+    existing = await _find_event_occurrence(session, master, ref_date)
+    if existing is None:
+        await _lock_event(session, master.evento_id)
+        existing = await _find_event_occurrence(session, master, ref_date)
     if existing:
+        if not existing.is_open and existing.data_inicio is None:
+            # Data preparada antes e nunca aberta: abre no horário do encontro.
+            existing.is_open = True
+            existing.data_inicio = w_start
+            existing.data_fim = w_end
+            await session.flush()
         return existing
 
-    day_name = WEEKDAY_NAMES.get((w_start.weekday() + 1) % 7) or "Encontro"
+    day_name = WEEKDAY_NAMES.get((ref_date.weekday() + 1) % 7) or "Encontro"
     occ = LegendarioPresenca(
         workspace_id=master.workspace_id,
         base_id=master.base_id,
@@ -156,7 +233,7 @@ async def ensure_current_window_occurrence(
         recorrente=False,
         data_inicio=w_start,
         data_fim=w_end,
-        observacoes=f"{day_name} • {w_start.strftime('%d/%m/%Y')}",
+        observacoes=f"{day_name} • {ref_date.strftime('%d/%m/%Y')}",
     )
     session.add(occ)
     await session.flush()
@@ -201,7 +278,8 @@ async def resolve_effective_active_presence(
                     select(LegendarioPresenca)
                     .where(
                         LegendarioPresenca.workspace_id == presenca.workspace_id,
-                        LegendarioPresenca.presenca_pai_id == presenca.id,
+                        LegendarioPresenca.evento_id == presenca.evento_id,
+                        LegendarioPresenca.presenca_pai_id.is_not(None),
                         LegendarioPresenca.is_open.is_(True),
                     )
                     .order_by(LegendarioPresenca.data_referencia.desc(), LegendarioPresenca.created_at.desc())
@@ -351,11 +429,11 @@ async def list_dashboard_eventos(
         )
     ).scalars().all()
     pres_by_event: dict[uuid.UUID, list[LegendarioPresenca]] = {}
-    children_by_parent: dict[uuid.UUID, list[LegendarioPresenca]] = {}
+    occurrences_by_event: dict[uuid.UUID, list[LegendarioPresenca]] = {}
     for p in pres_rows:
         pres_by_event.setdefault(p.evento_id, []).append(p)
         if p.presenca_pai_id is not None:
-            children_by_parent.setdefault(p.presenca_pai_id, []).append(p)
+            occurrences_by_event.setdefault(p.evento_id, []).append(p)
 
     confirmed_pres_ids = set(
         (
@@ -375,12 +453,12 @@ async def list_dashboard_eventos(
         item = _serialize_evento_dict(ev, cidade=c_map.get(ev.cidade_id) if ev.cidade_id else None, imagem=i_map.get(ev.imagem_id) if ev.imagem_id else None)
         listas = pres_by_event.get(ev.id, [])
         active: LegendarioPresenca | None = None
-        for p in listas:
+        for p in _event_list_candidates(listas):
             eff = await resolve_effective_active_presence(
                 session,
                 p,
                 ev,
-                preloaded_children=children_by_parent.get(p.id, []) if p.recorrente else None,
+                preloaded_children=occurrences_by_event.get(ev.id, []) if p.recorrente else None,
             )
             if eff is not None:
                 active = eff
@@ -424,18 +502,17 @@ async def show_evento(
     ).scalars().all()
 
     active: LegendarioPresenca | None = None
-    qr_pres: LegendarioPresenca | None = None
-    for p in listas:
+    for p in _event_list_candidates(listas):
         eff = await resolve_effective_active_presence(session, p, ev)
         if eff is not None:
             active = eff
-            if eff.presenca_pai_id:
-                qr_pres = next((x for x in listas if x.id == eff.presenca_pai_id), eff)
-            else:
-                qr_pres = eff
             break
-    if qr_pres is None:
-        qr_pres = next((p for p in listas if p.recorrente and p.is_open), None)
+    fixed = await _event_fixed_lists(session, ev.id)
+    link_pres = fixed[0] if fixed else None
+    # O link a divulgar é o fixo, quando está ativo; senão, o da lista aberta.
+    qr_pres = link_pres if link_pres and link_pres.is_open else active
+    if qr_pres is not None:
+        qr_pres = await resolve_link_presence(session, qr_pres)
 
     confirmed_active_row = (
         (
@@ -466,6 +543,8 @@ async def show_evento(
     presencas_list: list[dict[str, Any]] = []
     if ctx.is_manager:
         for p in listas:
+            if p.recorrente and p is not link_pres:
+                continue  # duplicata antiga: o evento mostra um link só
             eff = await resolve_effective_active_presence(session, p, ev)
             presencas_list.append(
                 _serialize_presenca_dict(
@@ -791,7 +870,7 @@ async def list_open_presences(
     for ev in events:
         if ev.tipo == "top_service" and ev.evento_pai_id is None:
             continue
-        for p in pres_by_ev.get(ev.id, []):
+        for p in _event_list_candidates(pres_by_ev.get(ev.id, [])):
             eff = await resolve_effective_active_presence(session, p, ev)
             if eff is None:
                 continue
@@ -829,6 +908,20 @@ async def create_presenca(
     obs = clean_display_name(req.descricao or req.observacoes) if (req.descricao or req.observacoes) else None
 
     if req.recorrente:
+        await _lock_event(session, ev.id)
+        has_fixed = (
+            await session.execute(
+                select(LegendarioPresenca.id)
+                .where(LegendarioPresenca.evento_id == ev.id, LegendarioPresenca.recorrente.is_(True))
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        if has_fixed is not None:
+            raise AppException(
+                message="Este evento já tem um link fixo. Use Gerar Data para abrir uma lista ou mude o horário do link fixo.",
+                status_code=422,
+                code="RECURRING_PRESENCE_EXISTS",
+            )
         dia = req.recorrencia_dia_semana if req.recorrencia_dia_semana is not None else ev.recorrencia_dia_semana
         hora = req.recorrencia_hora_inicio or ev.recorrencia_hora_inicio or "06:00"
         ev.recorrente = True
@@ -886,7 +979,8 @@ async def reopen_presenca(
         ev = (await session.execute(select(LegendarioEvento).where(LegendarioEvento.id == pres.evento_id))).scalar_one_or_none()
         if ev and req.expiracao > 0:
             ev.recorrencia_duracao_minutos = req.expiracao
-        pres.is_open = True
+        for fixed in await _event_fixed_lists(session, pres.evento_id):
+            fixed.is_open = True
         await session.flush()
         await ensure_current_window_occurrence(session, pres, ev)
         return {"message": "Agendamento recorrente ativado com sucesso!"}
@@ -905,6 +999,9 @@ async def close_presenca(
 ) -> dict[str, str]:
     pres = await resolve_presenca_by_ref(session, workspace_id, presenca_ref)
     pres.is_open = False
+    if pres.recorrente:
+        for fixed in await _event_fixed_lists(session, pres.evento_id):
+            fixed.is_open = False
     await session.flush()
     return {
         "message": (
@@ -934,15 +1031,8 @@ async def generate_recurring_occurrence(
             code="INVALID_REFERENCE_DATE",
         )
 
-    existing = (
-        await session.execute(
-            select(LegendarioPresenca).where(
-                LegendarioPresenca.workspace_id == workspace_id,
-                LegendarioPresenca.presenca_pai_id == master.id,
-                LegendarioPresenca.data_referencia == ref_date,
-            )
-        )
-    ).scalar_one_or_none()
+    await _lock_event(session, master.evento_id)
+    existing = await _find_event_occurrence(session, master, ref_date)
 
     now_utc = datetime.now(UTC)
     dur_min = req.expiracao if req.expiracao is not None else 120
@@ -998,7 +1088,8 @@ async def update_recurring_presence(
         ev.recorrencia_dia_semana = req.recorrencia_dia_semana
         ev.recorrencia_hora_inicio = req.recorrencia_hora_inicio
         ev.recorrencia_duracao_minutos = req.expiracao
-    master.is_open = bool(req.status)
+    for fixed in await _event_fixed_lists(session, master.evento_id):
+        fixed.is_open = bool(req.status)
     master.observacoes = clean_display_name(req.descricao) if req.descricao else (format_event_schedule_label(ev) if ev else None)
     await session.flush()
     if master.is_open:
@@ -1065,7 +1156,7 @@ async def get_qrcode_info(
     lista_ref: str,
     public_origin: str,
 ) -> dict[str, Any]:
-    pres = await resolve_presenca_by_ref(session, workspace_id, lista_ref)
+    pres = await resolve_link_presence(session, await resolve_presenca_by_ref(session, workspace_id, lista_ref))
     ev = (await session.execute(select(LegendarioEvento).where(LegendarioEvento.id == pres.evento_id))).scalar_one_or_none()
     eff = await resolve_effective_active_presence(session, pres, ev)
     expired = eff is None
@@ -1128,7 +1219,7 @@ async def get_qrcode_status(
     workspace_id: uuid.UUID,
     lista_ref: str,
 ) -> dict[str, Any]:
-    pres = await resolve_presenca_by_ref(session, workspace_id, lista_ref)
+    pres = await resolve_link_presence(session, await resolve_presenca_by_ref(session, workspace_id, lista_ref))
     ev = (await session.execute(select(LegendarioEvento).where(LegendarioEvento.id == pres.evento_id))).scalar_one_or_none()
     eff = await resolve_effective_active_presence(session, pres, ev)
     target = eff or pres
